@@ -199,7 +199,11 @@ namespace SashaRX.UnityMeshLab
         // Written by the worker too (stage names), read by the GUI.
         private volatile string _stage;
 
-        public ProbeRun(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones, ProbeLayout.Tetrahedralizer tetrahedralize)
+        // boxRooms: rooms given by boxes instead of an object of the scene (ProbeRoomFinder's, by their names; a room of any shape
+        // by several boxes of its name): the geometry under no room is filed under the room whose box it stands in
+        // (ProbeGeometrySnapshot.AssignAreas). They can be among zones, each as the box around its boxes.
+        public ProbeRun(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones, ProbeLayout.Tetrahedralizer tetrahedralize,
+            IReadOnlyList<(string room, Bounds box)> boxRooms = null)
         {
             _scene = scene;
             // Rooms by their keys: two buildings may each hold a room of one name.
@@ -207,6 +211,32 @@ namespace SashaRX.UnityMeshLab
             _settings = settings.Copy();
             _zones = zones.ToArray();
             _tetrahedralize = tetrahedralize;
+            _boxRooms = boxRooms?.ToList();
+        }
+
+        private readonly List<(string room, Bounds box)> _boxRooms;
+
+        // The rooms of the scene by their keys with their boxes, the rooms given by a box among them (a scene's room of the
+        // name first).
+        private Dictionary<string, Bounds> SceneZones()
+        {
+            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            if (_boxRooms != null)
+            {
+                var around = new Dictionary<string, Bounds>();
+                foreach (var (room, box) in _boxRooms)
+                {
+                    if (around.TryGetValue(room, out var bounds))
+                        bounds.Encapsulate(box);
+                    else
+                        bounds = box;
+                    around[room] = bounds;
+                }
+                foreach (var pair in around)
+                    if (!zones.ContainsKey(pair.Key))
+                        zones.Add(pair.Key, pair.Value);
+            }
+            return zones;
         }
 
         // The open space of a scene instead of its rooms. within: the objects whose colliders make the region; none or null:
@@ -451,7 +481,7 @@ namespace SashaRX.UnityMeshLab
                     yield return step;
                 yield break;
             }
-            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            var zones = SceneZones();
             if (_zones.Length > 1 && !FitTogether(zones, _zones, _settings))
             {
                 foreach (string step in RoomByRoom())
@@ -485,18 +515,23 @@ namespace SashaRX.UnityMeshLab
             var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing);
             if (centres.Count == 0)
                 return;
-            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            var zones = SceneZones();
+            var sceneZones = _boxRooms != null ? ProbeSceneCapture.Zones(_scene, _rules) : null;
+            // A room given by boxes holds what is in its shape, not in the box around it.
+            bool Holds(string name, Vector3 point) => sceneZones != null && !sceneZones.ContainsKey(name)
+                ? _boxRooms.Any(shape => shape.room == name && shape.box.Contains(point))
+                : zones.TryGetValue(name, out var box) && box.Contains(point);
             int added = 0;
             foreach (var centre in centres)
             {
-                string zone = _zones.FirstOrDefault(name => zones.TryGetValue(name, out var box) && box.Contains(centre.position));
+                string zone = _zones.FirstOrDefault(name => Holds(name, centre.position));
                 if (zone == null)
                     continue;
                 candidates.Add(ProbeMovingCentres.Candidate(centre, zone));
                 added++;
             }
             if (added > 0)
-                layout.Notes.Add(MovingNote(centres.Where(centre => _zones.Any(name => zones.TryGetValue(name, out var box) && box.Contains(centre.position))).ToList(), "kept whatever the checks say."));
+                layout.Notes.Add(MovingNote(centres.Where(centre => _zones.Any(name => Holds(name, centre.position))).ToList(), "kept whatever the checks say."));
         }
 
         // What the moving objects' probes are: at the centres of their renderers that are not baked, or at the sides of their
@@ -554,13 +589,15 @@ namespace SashaRX.UnityMeshLab
                 // Only render geometry participates in the lighting check. Collider clearance runs in either case.
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
                 _stage = "the ground the player can stand on";
-                var surface = ProbeOutdoorSurface.Build(new ProbeGeometryIndex(colliders.Triangles, token), region, navMesh, scope.Interiors, settings, token, scope.Excluded);
+                var stops = new ProbeGeometryIndex(colliders.Triangles, token);
+                var surface = ProbeOutdoorSurface.Build(stops, region, navMesh, scope.Interiors, settings, token, scope.Excluded);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";
                 surface.MarkSun(geometry, snapshot.Sources, settings, token);
                 _stage = "the kinds of places";
                 surface.Classify(geometry, snapshot.Sources, settings, token);
+                surface.MarkRoomWalls(stops, settings, token);
                 _stage = "probes where the light changes";
                 // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
                 // Without geometry nothing is measured: the probes where the light changes stay.
@@ -925,7 +962,8 @@ namespace SashaRX.UnityMeshLab
 
         private Captured Capture(IReadOnlyList<string> names)
         {
-            var zones = ProbeSceneCapture.Zones(_scene, _rules);
+            var sceneZones = ProbeSceneCapture.Zones(_scene, _rules);
+            var zones = SceneZones();
             var region = new Bounds();
             bool started = false;
             foreach (string name in names)
@@ -939,9 +977,12 @@ namespace SashaRX.UnityMeshLab
             if (!started)
                 throw new InvalidOperationException("No zone is selected.");
             region.Expand(_settings.Margin * 2f);
+            var snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize);
+            if (_boxRooms != null)
+                snapshot.AssignAreas(_boxRooms.Where(shape => region.Intersects(shape.box) && !sceneZones.ContainsKey(shape.room)).ToList());
             return new Captured
             {
-                Snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize),
+                Snapshot = snapshot,
                 Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
                 Region = region,
                 Selected = new HashSet<string>(names),

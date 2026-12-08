@@ -139,7 +139,11 @@ namespace SashaRX.UnityMeshLab
             public float coreShapeAngle, corePixelError, coreAllowance;
             public int coreScreenHeight, coreFreeShapeEdgesFrom;
             public LodUv2Seams coreUv2Seams;
+            /// <summary>The defaults the core's settings were stored under: 2 frees shape edges from LOD1 (before: LOD2).</summary>
+            public int coreVersion;
         }
+
+        const int CoreSettingsVersion = 2;
 
         /// <summary>
         /// Takes the settings kept from the last session, once, when the tab is first drawn. A
@@ -165,7 +169,9 @@ namespace SashaRX.UnityMeshLab
             restored.pixelError = MeshLabWindowPreferences.Clamp(saved.corePixelError, .25f, 8, defaults.pixelError);
             restored.allowance = MeshLabWindowPreferences.Clamp(saved.coreAllowance, 1, 4, defaults.allowance);
             restored.screenHeight = Mathf.Clamp(saved.coreScreenHeight, 240, 4320);
-            restored.freeShapeEdgesFrom = Mathf.Clamp(saved.coreFreeShapeEdgesFrom, 0, 8);
+            // Stored under the older default (LOD2), the setting takes the new one; a later store keeps the user's.
+            restored.freeShapeEdgesFrom = saved.coreVersion >= CoreSettingsVersion
+                ? Mathf.Clamp(saved.coreFreeShapeEdgesFrom, 0, 8) : defaults.freeShapeEdgesFrom;
             restored.uv2Seams = MeshLabWindowPreferences.ValidEnum(saved.coreUv2Seams, defaults.uv2Seams);
             return restored;
         }
@@ -190,7 +196,7 @@ namespace SashaRX.UnityMeshLab
                 coreSaved = true,
                 coreShapeAngle = core.shapeAngle, corePixelError = core.pixelError, coreAllowance = core.allowance,
                 coreScreenHeight = core.screenHeight, coreFreeShapeEdgesFrom = core.freeShapeEdgesFrom,
-                coreUv2Seams = core.uv2Seams,
+                coreUv2Seams = core.uv2Seams, coreVersion = CoreSettingsVersion,
             });
         }
 
@@ -508,27 +514,10 @@ namespace SashaRX.UnityMeshLab
 
         void StartGenerate()
         {
-            if (Context?.LodGroup == null || !ConfirmPrefabUnpack()) return;
+            if (Context?.LodGroup == null) return;
             var job = GenerateJob(baselineStartLod);
             if (job != null) Run(job);
             Repaint();
-        }
-
-        /// <summary>
-        /// Generate adds objects under the LODGroup, which a prefab instance does not take, so it
-        /// unpacks the outermost instance completely. That loses the link of the whole instance
-        /// (a level or a set the model is nested in), so the user is asked first.
-        /// </summary>
-        bool ConfirmPrefabUnpack()
-        {
-            var root = Context.LodGroup ? Context.LodGroup.gameObject : null;
-            if (root == null || !PrefabUtility.IsPartOfPrefabInstance(root)) return true;
-            var outer = PrefabUtility.GetOutermostPrefabInstanceRoot(root);
-            if (outer == null) return true;
-            return EditorUtility.DisplayDialog("Unpack the prefab instance?",
-                $"'{root.name}' is part of the prefab instance '{outer.name}'. Generated LODs are new objects under it, which a prefab instance does not take: " +
-                $"'{outer.name}' is unpacked completely first and loses its link to the prefab, with everything nested in it.\n\n" +
-                "Undo restores the instance together with the generation.", "Unpack and generate", "Cancel");
         }
 
         /// <summary>

@@ -13,10 +13,11 @@ stays as it is; new interface code is written through the layer from the start.
 |------|---------------------|
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
 | `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view; as wide as its words, or at a width where chips fill a row of a Scene view panel), `Segments` (one of several, as joined buttons) |
-| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `DelayedInt`, `Text`, `Object`, `Vector`, `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
+| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `DelayedInt`, `Text`, `Object`, `Vector`, `Colour`, `Ramp` (a colour gradient), `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box) |
 | `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
 | `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
 | `UiStageRow` | A stage of a pipeline in a sidebar tab (Foliage Normals, Remesh & Bake, UV2 Transfer): `Header` (number, state icon, title, what the stage holds, "(settings changed)" while out of date; a fold kept per project; a switch for a stage that can be off), `Action` (the stage's button, its work in flight drawn on it in the state's colour) |
+| `UiCheckRow` | A check of a tab that checks and fixes (Cleanup, Prefab Builder): the state's icon, the name, what the last run found ("not checked", "OK", "3 meshes", "(out of date)" after a change), Show once the run found problems that have a place on the model, one button: Check, turning into Fix once the run found something a fix mends; `Summary` / `Counted` for a group's closed header |
 | `UiFlow` | What stands in a pane wider than a column: `Fields` (rows of fields in as many columns as fit), `Toolbars` (two rows of buttons on one line where both fit) |
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
 | `UiList` | A long list: `Header` (column titles; with the tab's `UiSort`, a title that orders the list is a button marked ↕, ▲ or ▼), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
@@ -79,6 +80,13 @@ another tab.
   the header, and its settings go while it is off. The whole run is the tab's primary
   action under the stages, Apply and Clear beside each other under it. All three
   pipelines look and work the same.
+- A tab that checks and fixes (Cleanup, Prefab Builder) has its checks as `UiCheckRow`s
+  in folds by subject, each closed fold counting what its checks found ("1 error, 2
+  observations"). A row's button is Check (reads, changes nothing) until its run found
+  something a fix can mend, then Fix; what the row found in detail stands under it as
+  lines in their state's colour. A fold's Check All / Fix All stand side by side over
+  its rows; candidates a fix takes one by one (Split, Merge) are listed under their row
+  with a switch each and one button for the chosen ones.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short
   numbers has a 92 px label and 34 px numbers with their own small labels.
@@ -224,6 +232,26 @@ The window never freezes the editor.
   beside other tabs' jobs) keeps the same rule: its worker part still running
   `UiJob.CancelSeconds` after the cancel is handed to `UiJob.LeaveBehind` and the run
   is over without it.
+- A job that hangs is stopped; one that is slow runs on. The watchdog judges signs of
+  life, never the time a stage takes. A worker stage gives one with every
+  `UiJobWorker.Report`, `Alive`, `ThrowIfCancelled` or look at `Cancelled`; one that
+  gives none for `UiJob.StallSeconds` (5 min, or the `stallSeconds` the stage passes to
+  `OnWorker`) is cancelled by the watchdog and the job ends as Failed with a
+  `UiJobStalledException` naming the stage. A stage that sits in one native call with
+  no callback sets a longer limit; 0 (none) only with a comment saying why. A step on
+  the main thread cannot be stopped from outside: a watch thread names the job and
+  stage holding the editor in the log after `UiJob.HoldWarnSeconds` (10 s) and again
+  later, so a frozen editor leaves its cause in Editor.log. A long loop in a
+  main-thread step calls `UiJob.Checkpoint(progress)`: it runs on while the progress
+  moves, and is stopped at the checkpoint when it has stood still for
+  `UiJob.MainStallSeconds` (1 min). A loop whose end hangs on the data (`while (true)`,
+  a front, a queue) takes a `UiLoopGuard` with a limit well above any real run: past
+  it the loop throws an error naming it, and the guard is a checkpoint too.
+  While the editor is held, the strip's Cancel cannot be pressed: holding Escape in
+  the editor's window (Windows) asks the cancelable operation in flight to stop, from
+  a watch thread (`UiEscapeStop`), as Cancel does. A loop on the main thread therefore
+  looks at its cancel (`UvProgress.CancelRequested`, or `UiJob.Checkpoint`) every so
+  often, and its operation is begun with `cancelable: true`.
 - A file is written whole or not at all: `WholeFile` writes a temporary file beside
   the target and swaps it in when it is complete (an FBX through `FbxExport`, which
   does the same). Never `File.WriteAll…` on the file itself. Files, assets and the

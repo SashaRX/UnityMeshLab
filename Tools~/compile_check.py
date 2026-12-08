@@ -73,6 +73,8 @@ SHIMS = [
      "PrefabStageUtility.OpenPrefab is 2021.2+; the check only needs the call to type."),
     ("**/FbxSceneSaveGuardTests.cs", r"EditorSceneManager\.OpenPreviewScene", "PreviewSceneShim.OpenPreviewScene",
      "The 2021.1 references lack the public preview-scene loader used in the real Unity save/reopen test."),
+    ("**/*.cs", r"PrefabUtility\.ReplacePrefabAssetOfPrefabInstance\(", "PrefabReplaceShim.ReplacePrefabAssetOfPrefabInstance(",
+     "PrefabUtility.ReplacePrefabAssetOfPrefabInstance and PrefabReplacingSettings are 2022.2+; the shim below stands in."),
     ("**/RemeshNormalPreviewPacking.cs", r"UnityEditor\.Build\.NamedBuildTarget\.FromBuildTargetGroup\(([^()]*)\)", r"\1",
      "NamedBuildTarget is 2021.2+; the 2021.1 GetNormalMapEncoding overload takes BuildTargetGroup."),
 ]
@@ -105,6 +107,19 @@ namespace UnityEngine.Networking
     {
         public static UnityWebRequest GetTexture(string uri, DownloadedTextureParams parameters) =>
             UnityWebRequestTexture.GetTexture(uri, !parameters.readable);
+    }
+}
+namespace UnityEditor
+{
+    public class PrefabReplacingSettings
+    {
+        public bool logInfo { get; set; }
+        public bool changeRootNameToAssetName { get; set; }
+    }
+    public static class PrefabReplaceShim
+    {
+        public static void ReplacePrefabAssetOfPrefabInstance(UnityEngine.GameObject prefabInstanceRoot, UnityEngine.GameObject prefabAssetRoot,
+            PrefabReplacingSettings settings, InteractionMode mode) => throw new System.NotSupportedException();
     }
 }
 namespace UnityEditor.SceneManagement

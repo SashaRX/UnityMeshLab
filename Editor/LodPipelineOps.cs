@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab
             {
                 shapeAngle = LodFeatures.Settings.Default.shapeAngle,
                 pixelError = 1, screenHeight = 1080, allowance = 2, uv2Seams = LodUv2Seams.Keep,
-                freeShapeEdgesFrom = 2
+                freeShapeEdgesFrom = 1
             };
 
             internal bool IsValid => shapeAngle > 0 && shapeAngle < 180 && allowance >= 1 && freeShapeEdgesFrom >= 0 &&
@@ -135,7 +135,10 @@ namespace SashaRX.UnityMeshLab
             Result result = null;
             return new UiJob($"Generate LODs ({opts.count} levels)")
                 .InSlices("Reading meshes", run.Read)
-                .OnWorker("Reducing", worker => run.Reduce(worker.Token, (fraction, words) => worker.Report(fraction, words)))
+                .OnWorker("Reducing", worker => run.Reduce(worker.Token, (fraction, words) => worker.Report(fraction, words)),
+                    // Reports once per source, around a LodChain.Run that only reads the token: a large mesh can take
+                    // longer than the stall limit with no sign of life. No limit until the chain gives signs of life.
+                    stallSeconds: 0)
                 .AtOnce("Writing levels", () =>
                 {
                     result = run.Commit(null, ownProgress: false);
@@ -198,7 +201,7 @@ namespace SashaRX.UnityMeshLab
                         var settings = core.Chain(new[] { ratio }, new[] { entryHeight }, lodIndex, chains[i].size);
                         chains[i].levels = LodChain.Run(chains[i].source.Surface, settings, worker.Token);
                     }
-                })
+                }, stallSeconds: 0) // one report per chain around LodChain.Run, as Reducing above: no limit yet
                 .AtOnce("Writing meshes", () =>
                 {
                     // The level may have changed while it was made (a renderer moved to another level,
@@ -438,15 +441,6 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 CheckGenerationCancellation(cancelled);
-                if (PrefabUtility.IsPartOfPrefabInstance(lgGo))
-                {
-                    var outer = PrefabUtility.GetOutermostPrefabInstanceRoot(lgGo);
-                    if (outer != null)
-                    {
-                        UvtLog.Info($"[LodPipelineOps] Unpacking prefab instance '{outer.name}' before LOD regeneration.");
-                        PrefabUtility.UnpackPrefabInstance(outer, PrefabUnpackMode.Completely, InteractionMode.UserAction);
-                    }
-                }
                 if (replaceGenerated) LodGroupUtility.ClearGeneratedLods(ctx, refreshContext: false);
                 UvToolContext.CompactLodArray(ctx.LodGroup, removeEmptySlots: true);
                 var newLods = new List<LOD>(ctx.LodGroup.GetLODs());
@@ -551,7 +545,7 @@ namespace SashaRX.UnityMeshLab
                             if (oldRenderers != null)
                                 foreach (var oldR in oldRenderers)
                                     if (oldR != null && oldR.gameObject != null)
-                                        Undo.DestroyObjectImmediate(oldR.gameObject);
+                                        LodGroupUtility.RemoveLevelObject(oldR.gameObject);
                             newLods[lodLevel] = new LOD(newLods[lodLevel].screenRelativeTransitionHeight, lodRenderers.ToArray());
                         }
                         else

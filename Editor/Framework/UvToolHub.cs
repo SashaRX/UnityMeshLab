@@ -168,6 +168,20 @@ namespace SashaRX.UnityMeshLab
 
             UvProgress.OnChanged -= OnProgressChanged;
             UvProgress.OnChanged += OnProgressChanged;
+            // The Target fold shows the shown model's levels and its overrides: read again after a change of either.
+            ObjectChangeEvents.changesPublished -= OnObjectChanges;
+            ObjectChangeEvents.changesPublished += OnObjectChanges;
+            EditorApplication.projectChanged -= ForgetEditTarget;
+            EditorApplication.projectChanged += ForgetEditTarget;
+        }
+
+        void OnObjectChanges(ref ObjectChangeEventStream stream) => ForgetEditTarget();
+
+        void ForgetEditTarget()
+        {
+            if (ctx == null) return;
+            ctx.ForgetEditTarget();
+            Repaint();
         }
 
         void OnProgressChanged()
@@ -200,6 +214,8 @@ namespace SashaRX.UnityMeshLab
             SceneView.duringSceneGui -= OnSceneGUI;
             Undo.undoRedoPerformed -= OnUndoRedo;
             UvProgress.OnChanged -= OnProgressChanged;
+            ObjectChangeEvents.changesPublished -= OnObjectChanges;
+            EditorApplication.projectChanged -= ForgetEditTarget;
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
             DeactivateTool();
@@ -382,6 +398,7 @@ namespace SashaRX.UnityMeshLab
 
         void OnContextEntriesChanged()
         {
+            ctx.ForgetEditTarget();
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = ctx.LodGroup ? CountValidRenderers(ctx.LodGroup) : ctx.MeshEntries.Count;
             cachedLodRendererKey = LodRendererKey(ctx.LodGroup);
@@ -490,7 +507,11 @@ namespace SashaRX.UnityMeshLab
             sideScroll = EditorGUILayout.BeginScrollView(sideScroll);
             // The sidebar is a settings column as wide as the user dragged it: its fields fit it (UiFields).
             float outerColumn = UiFields.BeginColumn(widths.x);
-            try { ActiveTool?.OnDrawSidebar(); }
+            try
+            {
+                if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget);
+                ActiveTool?.OnDrawSidebar();
+            }
             finally { UiFields.EndColumn(outerColumn); }
             EditorGUILayout.EndScrollView();
             DrawSidebarFooter();
@@ -2237,6 +2258,7 @@ namespace SashaRX.UnityMeshLab
             var layers = new List<PreviewSafetyGuard.MaterialLayer>();
             CheckerTexturePreview.CollectMaterialLayers(renderer, layers);
             ShellColorModelPreview.CollectMaterialLayers(renderer, layers);
+            PreviewMeshSwaps.CollectMaterialLayers(renderer, layers);
             if (PreviewSafetyGuard.HasLightmapPreviewLayers)
             {
                 foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>()) {
@@ -2271,6 +2293,9 @@ namespace SashaRX.UnityMeshLab
 
         void RestorePreviewOverrides()
         {
+            // A tab's mesh swaps were laid over the viewport previews: they come off first, so each
+            // preview gives back what it found.
+            PreviewMeshSwaps.RestoreAll(false);
             canvas.CheckerEnabled = false;
             if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
             if (ShellColorModelPreview.IsActive)

@@ -1,0 +1,101 @@
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // Prefab Builder's names and LOD levels written at the level Names & LOD levels picks: the
+    // instance's overrides, or the prefab the instance comes from, loaded, edited and saved.
+    public sealed class PrefabBuilderLevelsTests
+    {
+        const string Folder = "Assets/__MeshLabPrefabBuilderLevelsTests";
+        const string PrefabPath = Folder + "/Crate.prefab";
+        GameObject instance;
+
+        [SetUp]
+        public void CreatePrefab()
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", Folder.Substring("Assets/".Length));
+            var go = new GameObject("Crate", typeof(LODGroup));
+            var lod0 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod0.name = "Crate_LOD0"; lod0.transform.SetParent(go.transform, false);
+            var lod1 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod1.name = "Crate_LOD1"; lod1.transform.SetParent(go.transform, false);
+            go.GetComponent<LODGroup>().SetLODs(new[]
+            {
+                new LOD(.5f, new Renderer[] { lod0.GetComponent<Renderer>() }),
+                new LOD(.1f, new Renderer[] { lod1.GetComponent<Renderer>() }),
+            });
+            var prefab = PrefabUtility.SaveAsPrefabAsset(go, PrefabPath);
+            Object.DestroyImmediate(go);
+            instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+        }
+
+        [TearDown]
+        public void Cleanup()
+        {
+            if (instance) Object.DestroyImmediate(instance);
+            AssetDatabase.DeleteAsset(Folder);
+        }
+
+        static GameObject Saved() => AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
+
+        bool AtPrefab(EditTargetWrite.Edit edit) => EditTargetWrite.Run(EditTargetChain.Resolve(instance).NearestPrefab, instance, "Test", edit);
+
+        [Test]
+        public void RenameAtThePrefabIsSavedThere()
+        {
+            var lod1 = instance.transform.Find("Crate_LOD1").gameObject;
+            var names = new[] { new System.Collections.Generic.KeyValuePair<GameObject, string>(lod1, "Crate_LOD2") };
+
+            Assert.IsTrue(AtPrefab((root, map) => PrefabBuilderTool.RenameMapped(names, map)));
+            Assert.IsNotNull(Saved().transform.Find("Crate_LOD2"));
+            Assert.IsFalse(PrefabUtility.GetObjectOverrides(instance).Any(o => o.instanceObject == lod1), "The instance takes the name from the prefab.");
+        }
+
+        [Test]
+        public void AddedLevelIsSavedInThePrefab()
+        {
+            var shown = instance.GetComponent<LODGroup>();
+            Assert.IsTrue(AtPrefab((root, map) => PrefabBuilderTool.AddLevel(map(shown.gameObject).GetComponent<LODGroup>())));
+            Assert.AreEqual(3, Saved().GetComponent<LODGroup>().lodCount);
+        }
+
+        [Test]
+        public void RemoveIsRefusedWhereTheLevelCountDiffers()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            Assert.IsFalse(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 3), "The tab showed three levels: index 1 names another level here.");
+            Assert.AreEqual(2, lodGroup.lodCount);
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 2));
+            Assert.AreEqual(1, lodGroup.lodCount);
+        }
+
+        [Test]
+        public void MovedRendererLeavesWhicheverLevelHeldIt()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lod1 = instance.transform.Find("Crate_LOD1").GetComponent<Renderer>();
+
+            Assert.IsTrue(PrefabBuilderTool.MoveRenderer(lodGroup, lod1, 0));
+            var lods = lodGroup.GetLODs();
+            Assert.Contains(lod1, lods[0].renderers);
+            Assert.IsFalse(lods[1].renderers.Contains(lod1));
+            Assert.IsFalse(PrefabBuilderTool.MoveRenderer(lodGroup, lod1, 0), "Already there: nothing changes.");
+            Assert.IsFalse(PrefabBuilderTool.MoveRenderer(lodGroup, lod1, 5), "No such level.");
+        }
+
+        [Test]
+        public void MoveAtThePrefabMapsTheRenderer()
+        {
+            var shown = instance.GetComponent<LODGroup>();
+            var lod1 = instance.transform.Find("Crate_LOD1").GetComponent<Renderer>();
+
+            Assert.IsTrue(AtPrefab((root, map) =>
+                PrefabBuilderTool.MoveRenderer(map(shown.gameObject).GetComponent<LODGroup>(), map(lod1.gameObject).GetComponent<Renderer>(), 0)));
+            var saved = Saved().GetComponent<LODGroup>().GetLODs();
+            Assert.AreEqual(2, saved[0].renderers.Length);
+            Assert.AreEqual(0, saved[1].renderers.Length);
+        }
+    }
+}

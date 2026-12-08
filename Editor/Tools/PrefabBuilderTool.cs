@@ -7,11 +7,12 @@ using System.Linq;
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("prefab_builder", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets, MeshLabLibraries.Collision)]
-    public class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy
+    public partial class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -289,6 +290,7 @@ namespace SashaRX.UnityMeshLab
 
             // Apply / Normalize buttons
             EditorGUILayout.Space(4);
+            UiEditTarget.Operation(ctx.EditTarget, StructureOperation);
             EditorGUILayout.BeginHorizontal();
 
             bool hasPending = pendingNames != null && pendingNames.Count > 0;
@@ -387,26 +389,14 @@ namespace SashaRX.UnityMeshLab
         {
             if (pendingNames == null || pendingNames.Count == 0) return;
 
-            Undo.SetCurrentGroupName("Prefab Builder: Rename");
-            int group = Undo.GetCurrentGroup();
-
+            var names = new List<KeyValuePair<GameObject, string>>();
             foreach (var kvp in pendingNames)
-            {
-                var go = EditorUtility.InstanceIDToObject(kvp.Key) as GameObject;
-                if (go == null || go.name == kvp.Value) continue;
-
-                Undo.RecordObject(go, "Rename");
-                UvtLog.Info($"Renamed: {go.name} -> {kvp.Value}");
-                go.name = kvp.Value;
-            }
-
-            Undo.CollapseUndoOperations(group);
+                if (EditorUtility.InstanceIDToObject(kvp.Key) is GameObject go && go.name != kvp.Value)
+                    names.Add(new KeyValuePair<GameObject, string>(go, kvp.Value));
             pendingNames.Clear();
+            if (names.Count == 0) return;
 
-
-            // Refresh context since names changed
-            if (ctx.LodGroup != null) ctx.Refresh(ctx.LodGroup);
-            requestRepaint?.Invoke();
+            WriteStructure("Prefab Builder: Rename", names.Select(n => (Object)n.Key), (root, map) => RenameMapped(names, map));
         }
 
         void NormalizeHierarchy()
@@ -961,6 +951,9 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
+            UiEditTarget.Operation(ctx.EditTarget, StructureOperation);
+            UiEditTarget.Operation(ctx.EditTarget, TransitionsOperation);
+
             var lods = ctx.LodGroup.GetLODs();
             bool changed = false;
 
@@ -1039,7 +1032,7 @@ namespace SashaRX.UnityMeshLab
                         GUI.enabled = li > 0;
                         if (GUILayout.Button("\u25B2", GUILayout.Width(22), GUILayout.Height(16)))
                         {
-                            MoveRendererBetweenLods(r, li, li - 1);
+                            MoveRendererBetweenLods(r, li - 1);
                             return;
                         }
                         GUI.enabled = true;
@@ -1048,7 +1041,7 @@ namespace SashaRX.UnityMeshLab
                         GUI.enabled = li < lods.Length - 1;
                         if (GUILayout.Button("\u25BC", GUILayout.Width(22), GUILayout.Height(16)))
                         {
-                            MoveRendererBetweenLods(r, li, li + 1);
+                            MoveRendererBetweenLods(r, li + 1);
                             return;
                         }
                         GUI.enabled = true;
@@ -1072,49 +1065,17 @@ namespace SashaRX.UnityMeshLab
 
         void AddLodLevel()
         {
-            if (ctx.LodGroup == null) return;
-
-            var lods = ctx.LodGroup.GetLODs();
-            if (lods.Length >= MeshHygieneUtility.MaxLodLevels)
-            {
-                UvtLog.Warn($"LODGroup already has {lods.Length} levels — " +
-                            $"a LODGroup holds at most {MeshHygieneUtility.MaxLodLevels}, " +
-                            "and _LOD suffixes past that are not recognised.");
-                return;
-            }
-
-            Undo.RecordObject(ctx.LodGroup, "Add LOD Level");
-            var newLods = new LOD[lods.Length + 1];
-            System.Array.Copy(lods, newLods, lods.Length);
-
-            float lastTrans = lods.Length > 0 ? lods[lods.Length - 1].screenRelativeTransitionHeight : 0.5f;
-            newLods[lods.Length] = new LOD(lastTrans * 0.5f, new Renderer[0]);
-
-            LodGroupUtility.ApplyLods(ctx.LodGroup, newLods);
-            ctx.Refresh(ctx.LodGroup);
-            requestRepaint?.Invoke();
-            UvtLog.Info($"Added LOD{lods.Length} (transition: {lastTrans * 0.5f:F3})");
+            var shown = ctx.LodGroup;
+            if (shown == null) return;
+            WriteStructure("Add LOD Level", new Object[] { shown }, (root, map) => AddLevel(MappedLodGroup(map, shown)));
         }
 
         void RemoveLodLevel(int lodIndex)
         {
-            if (ctx.LodGroup == null) return;
-
-            var lods = ctx.LodGroup.GetLODs();
-            if (lodIndex < 0 || lodIndex >= lods.Length) return;
-
-            var newLods = new LOD[lods.Length - 1];
-            for (int i = 0, j = 0; i < lods.Length; i++)
-            {
-                if (i == lodIndex) continue;
-                newLods[j++] = lods[i];
-            }
-
-            LodGroupUtility.ApplyLods(ctx.LodGroup, newLods);
-            ctx.LodGroup.RecalculateBounds();
-            ctx.Refresh(ctx.LodGroup);
-            requestRepaint?.Invoke();
-            UvtLog.Info($"Removed LOD{lodIndex}");
+            var shown = ctx.LodGroup;
+            if (shown == null) return;
+            int shownCount = shown.lodCount;
+            WriteStructure("Remove LOD Level", new Object[] { shown }, (root, map) => RemoveLevel(MappedLodGroup(map, shown), lodIndex, shownCount));
         }
 
         // Make one level's meshes again from the LOD0 meshes of the same name key (LOD0 'Wall'
@@ -1179,33 +1140,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        void MoveRendererBetweenLods(Renderer renderer, int fromLod, int toLod)
+        void MoveRendererBetweenLods(Renderer renderer, int toLod)
         {
-            if (ctx.LodGroup == null) return;
-
-            Undo.RecordObject(ctx.LodGroup, "Move Renderer LOD");
-            var lods = ctx.LodGroup.GetLODs();
-            if (fromLod < 0 || fromLod >= lods.Length || toLod < 0 || toLod >= lods.Length) return;
-
-            // Remove from source LOD
-            var srcList = new List<Renderer>(lods[fromLod].renderers ?? new Renderer[0]);
-            srcList.Remove(renderer);
-            lods[fromLod].renderers = srcList.ToArray();
-
-            // Add to target LOD
-            var dstList = new List<Renderer>(lods[toLod].renderers ?? new Renderer[0]);
-            dstList.Add(renderer);
-            lods[toLod].renderers = dstList.ToArray();
-
-            ctx.LodGroup.SetLODs(lods);
-            // Persist the LOD-array change on prefab instances; otherwise the
-            // move survives only in the live scene and is lost on scene reload
-            // or prefab reapply.
-            if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
-            ctx.Refresh(ctx.LodGroup);
-            requestRepaint?.Invoke();
-            UvtLog.Info($"Moved {renderer.name}: LOD{fromLod} -> LOD{toLod}");
+            var shown = ctx.LodGroup;
+            if (shown == null || renderer == null) return;
+            WriteStructure("Move Renderer LOD", new Object[] { shown },
+                (root, map) => MoveRenderer(MappedLodGroup(map, shown), MappedRenderer(map, renderer), toLod));
         }
 
         // ═══════════════════════════════════════════════════════════

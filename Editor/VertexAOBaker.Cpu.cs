@@ -139,9 +139,7 @@ namespace SashaRX.UnityMeshLab
                 float extent = Mathf.Max(bounds.extents.magnitude, 0.0001f);
                 float normalOffset = 0.001f * extent;
                 float minHitDist   = 0.003f * extent; // skip self-intersection on sharp edges
-                float groundY = settings.groundPlane
-                    ? bounds.min.y - settings.groundOffset
-                    : float.NegativeInfinity;
+                float groundY = settings.GroundY(bounds);
                 float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
                 bool isThickness = settings.bakeType == AOBakeType.Thickness;
 
@@ -243,9 +241,7 @@ namespace SashaRX.UnityMeshLab
                 float extent = Mathf.Max(bounds.extents.magnitude, 0.0001f);
                 float normalOffset = 0.001f * extent;
                 float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
-                float groundY = settings.groundPlane
-                    ? bounds.min.y - settings.groundOffset
-                    : float.NegativeInfinity;
+                float groundY = settings.GroundY(bounds);
                 for (int i = 0; i < targets.Count; i++)
                 {
                     var target = targets[i];

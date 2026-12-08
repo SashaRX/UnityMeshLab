@@ -31,15 +31,13 @@ namespace SashaRX.UnityMeshLab
             !float.IsNaN(value) && !float.IsInfinity(value) && value >= 0 && value <= MaxConcavity;
 
         /// <summary>
-        /// Positions welded where they are bit for bit equal (a model's vertices split at UV
-        /// seams and hard edges), degenerate and repeated faces left out (<see cref="CollisionFaceFilter"/>):
+        /// Positions welded by position alone (a model's vertices split at UV seams and hard
+        /// edges, or left a hair apart; <see cref="CollisionWeld"/>), degenerate and repeated faces left out (<see cref="CollisionFaceFilter"/>):
         /// a face exported twice would otherwise read as an edge used three times, not closed.
         /// </summary>
         internal static void Weld(Vector3[] positions, int[] indices, out Vector3[] welded, out int[] faces)
         {
-            var slots = MeshGeometry.WeldPositions(positions, out int count);
-            welded = new Vector3[count];
-            for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
+            var slots = CollisionWeld.Slots(positions, CollisionWeld.Tolerance(positions), out _, out welded);
             var mapped = new int[indices.Length - indices.Length % 3];
             for (int i = 0; i < mapped.Length; i++) mapped[i] = slots[indices[i]];
             faces = CollisionFaceFilter.Filter(welded, mapped);

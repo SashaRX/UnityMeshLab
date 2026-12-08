@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     int a = j * around + i, b = j * around + (i + 1) % around;
                     indices.AddRange(new[] { a, a + around, b, b, a + around, b + around });
                 }
-            var result = CollisionSimplifier.Simplify(positions, indices.ToArray(), new CollisionSimplifier.Settings { maxError = maxError, featureAngle = 20 });
+            var result = CollisionSimplifier.Simplify(positions, indices.ToArray(), new CollisionSimplifier.Settings { maxError = maxError, featureAngle = 20, openMeshes = CollisionMeshBuilder.OpenMeshes.Leave });
             Assert.IsTrue(result.ok, result.error);
             Assert.Less(result.indices.Length, indices.Count);
             int open = 0;
