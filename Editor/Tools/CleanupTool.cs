@@ -1331,6 +1331,8 @@ namespace SashaRX.UnityMeshLab
             if (go == null) return null;
             if (MeshNaming.IsCollision(go.name)) return "is a collision node";
             if (go.GetComponent<Renderer>() == null) return "has no renderer";
+            // The scan finds orphans only under a LODGroup: a level without one (the instance added it) has none.
+            if (lodGroup == null) return "has no LODGroup over it";
             if (UsedBy(lodGroup, go)) return "is used by the LODGroup";
             // Without a LOD suffix the scan calls a child orphaned only when the prefab it comes from has no child of
             // its name. At another level than the one scanned the object is that prefab's own child: it is kept.

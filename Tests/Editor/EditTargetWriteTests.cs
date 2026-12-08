@@ -274,7 +274,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 var shownGlass = shown.transform.Find("Glass").gameObject;
                 shownGlass.name = "Glass_LOD2";
                 PrefabUtility.RecordPrefabInstancePropertyModifications(shownGlass);
-                Assert.IsNull(CleanupTool.OrphanKeptBecause(null, shownGlass, shownGlass), "On the instance its overridden name reads as a LOD.");
+                var shownLods = shown.AddComponent<LODGroup>();
+                Assert.IsNull(CleanupTool.OrphanKeptBecause(shownLods, shownGlass, shownGlass), "On the instance its overridden name reads as a LOD.");
 
                 string kept = null;
                 EditTargetWrite.Run(EditTargetChain.Resolve(shown).NearestPrefab, shown, "Test", (root, map) =>
@@ -285,6 +286,20 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotNull(kept, "At the prefab it is Glass, the prefab's own renderer: Fix Scene must not delete it.");
             }
             finally { Object.DestroyImmediate(shown); }
+        }
+
+        [Test]
+        public void NoOrphanWhereTheLevelHasNoLodGroup()
+        {
+            // The instance added the LODGroup: its prefab's LOD children are no orphans there.
+            var root = new GameObject("Lods");
+            try
+            {
+                var lod1 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod1.name = "Body_LOD1"; lod1.transform.SetParent(root.transform, false);
+                Assert.IsNotNull(CleanupTool.OrphanKeptBecause(null, lod1, lod1));
+                Assert.IsNull(CleanupTool.OrphanKeptBecause(root.AddComponent<LODGroup>(), lod1, lod1));
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         [Test]
