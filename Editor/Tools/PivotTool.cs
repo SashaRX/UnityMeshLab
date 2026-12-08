@@ -409,11 +409,11 @@ namespace SashaRX.UnityMeshLab
                     RowMenu(id).ShowAsContext();
                     e.Use();
                     break;
-                case EventType.KeyDown when id == selectedItem && (e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace) && id > 0 && renaming < 0:
+                case EventType.KeyDown when id == selectedItem && (e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace) && id > 0 && renaming < 0 && !EditorGUIUtility.editingTextField:
                     Later(() => DeleteItem(id, false));
                     e.Use();
                     break;
-                case EventType.KeyDown when id == selectedItem && e.keyCode == KeyCode.F2 && id > 0:
+                case EventType.KeyDown when id == selectedItem && e.keyCode == KeyCode.F2 && id > 0 && !EditorGUIUtility.editingTextField:
                     StartRenaming(id);
                     e.Use();
                     break;

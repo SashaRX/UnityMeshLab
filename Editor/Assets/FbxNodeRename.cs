@@ -232,7 +232,13 @@ namespace SashaRX.UnityMeshLab
         // What would be lost with the removed objects: what scenes and prefabs did to them, and the sidecar's data for their meshes.
         static string RemovalRefusal(Plan plan, Transform[] removed)
         {
-            var meshes = new HashSet<string>(removed.Select(t => t.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh != null ? f.sharedMesh.name : null)
+            // A mesh another node still shows stays in the file (RemoveSubtree keeps it): it is no loss.
+            var gone = new HashSet<Transform>(removed);
+            var kept = new HashSet<Mesh>(plan.model.GetComponentsInChildren<MeshFilter>(true)
+                .Where(f => !gone.Contains(f.transform) && f.sharedMesh != null).Select(f => f.sharedMesh)
+                .Concat(plan.model.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .Where(r => !gone.Contains(r.transform) && r.sharedMesh != null).Select(r => r.sharedMesh)));
+            var meshes = new HashSet<string>(removed.Select(t => t.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh != null && !kept.Contains(f.sharedMesh) ? f.sharedMesh.name : null)
                 .Where(n => n != null), StringComparer.Ordinal);
             var data = SidecarStore.Load(plan.modelPath);
             if (data != null && (data.entries.Any(e => meshes.Contains(e.meshName)) || data.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName))))
@@ -242,7 +248,7 @@ namespace SashaRX.UnityMeshLab
             var ids = new List<long>();
             foreach (var t in removed)
                 foreach (var (_, obj) in Objects(t))
-                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids.Add(id);
+                    if (!(obj is Mesh shared && kept.Contains(shared)) && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids.Add(id);
             var files = FileIdRebind.References(AssetDatabase.AssetPathToGUID(plan.modelPath), ids);
             return files.Count == 0 ? null
                 : $"{files.Count} scene/prefab file(s) override, add to or refer to '{plan.removed.name}' or a node below it " +
