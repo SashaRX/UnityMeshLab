@@ -825,7 +825,7 @@ namespace SashaRX.UnityMeshLab
                 + (consumers.notes.Count > 0 ? "; " + string.Join("; ", consumers.notes) : "");
             if (unsaved.Count > 0) UvtLog.Warn(LogPrefix + line + ".");
             else UvtLog.Info(LogPrefix + line + ".");
-            End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok);
+            End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 || consumers.notes.Count > 0 ? UiState.Warning : UiState.Ok);
         }
     }
 #endif
