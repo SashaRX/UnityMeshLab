@@ -47,7 +47,10 @@ namespace SashaRX.UnityMeshLab
         GameObject model;
 
         /// <summary>Why an instance could not be kept in place, so the write must not happen; empty when it may.</summary>
-        internal IReadOnlyList<string> Refusals => refusals.Select(why => refusedAt[why].Count == 0 ? why : $"{why} (in {string.Join(", ", refusedAt[why])})").ToList();
+        internal List<string> RefusalLines() => refusals.Select(why => $"{why} (in {string.Join(", ", refusedAt[why])})").ToList();
+
+        /// <summary>Whether any instance could not be kept in place.</summary>
+        internal bool Refused => refusals.Count > 0;
 
         // A collision mesh whose MeshColliders stand on another node than its own: its points take the shift
         // that keeps them with those colliders (in its own space), not its node's.
@@ -69,7 +72,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (!refusedAt.TryGetValue(why, out var places))
             {
-                refusedAt.Add(why, places = new List<string>());
+                places = new List<string>();
+                refusedAt.Add(why, places);
                 refusals.Add(why);
             }
             string place = prefab != null ? $"'{prefab}'" : "the open scenes";

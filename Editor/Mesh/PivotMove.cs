@@ -604,13 +604,13 @@ namespace SashaRX.UnityMeshLab
             consumers = PivotConsumers.Begin(target.model, target.fbxPath, inModel, target.reference);
             var steps = consumers.Scanning();
             while (steps.MoveNext()) yield return steps.Current;
-            if (consumers.Refusals.Count == 0)
+            if (!consumers.Refused)
             {
                 // A collision mesh shown by MeshColliders on another node moves with them, not with its node.
                 foreach (var pair in consumers.MeshOffsets) PivotMove.Reshift(plan, pair.Key, pair.Value);
                 yield break;
             }
-            string why = NotWritten(string.Join("; ", consumers.Refusals));
+            string why = NotWritten(string.Join("; ", consumers.RefusalLines()));
             UvtLog.Error(LogPrefix + why + ".");
             End(why);
         }
