@@ -36,6 +36,14 @@ namespace SashaRX.UnityMeshLab
         /// tab draws and picks on. The pivot the tab places is in this space.
         /// </summary>
         public readonly List<(Mesh mesh, Matrix4x4 rootFromNode, Material[] materials)> shown = new List<(Mesh, Matrix4x4, Material[])>();
+        /// <summary>The model's node behind each of <see cref="shown"/>.</summary>
+        public readonly List<Transform> shownSource = new List<Transform>();
+        /// <summary>The model's node of each of <see cref="meshes"/>.</summary>
+        public readonly List<Transform> meshNodes = new List<Transform>();
+        /// <summary>The model's hierarchy, a parent before its children (the Hierarchy window's order): the root first.</summary>
+        public readonly List<PivotNode> nodes = new List<PivotNode>();
+        /// <summary>Each mesh's vertices, read once.</summary>
+        public readonly Dictionary<Mesh, Vector3[]> vertices = new Dictionary<Mesh, Vector3[]>();
         /// <summary>The model's mesh node that relates the instance to the model (its first).</summary>
         public Transform reference;
         /// <summary>From the instance root's space (the pivot as placed) to the model root's (the pivot written).</summary>
@@ -49,6 +57,29 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What the user should know before writing: nodes that do not move with the meshes.</summary>
         public readonly List<string> notes = new List<string>();
         public int triangles;
+    }
+
+    /// <summary>A node of the model's hierarchy as the Pivot tab shows it.</summary>
+    internal sealed class PivotNode
+    {
+        /// <summary>The node in the model asset.</summary>
+        public Transform model;
+        /// <summary>The instance's object for it; null when the instance has none.</summary>
+        public Transform shownAt;
+        public string name;
+        /// <summary>Its path below the model's root; empty for the root.</summary>
+        public string path;
+        /// <summary>The index of its parent in <see cref="PivotTarget.nodes"/>; -1 for the root.</summary>
+        public int parent = -1;
+        public int depth;
+        public bool hasMesh;
+        public int children;
+        /// <summary>From the node's space to the instance root's, as the instance places it.</summary>
+        public Matrix4x4 shown = Matrix4x4.identity;
+        /// <summary>Its meshes and those below it, in its own space (read once, when the node is picked; see <see cref="PivotMove.Shape"/>).</summary>
+        public bool shaped;
+        public Bounds bounds;
+        public Vector3[] points = Array.Empty<Vector3>();
     }
 
     internal static class PivotMove
@@ -121,10 +152,12 @@ namespace SashaRX.UnityMeshLab
                 }
                 var rootFromNode = root.worldToLocalMatrix * node.localToWorldMatrix;
                 target.meshes.Add((node.name, mesh, rootFromNode));
+                target.meshNodes.Add(node);
                 if (target.reference == null) target.reference = node;
             }
             ReadShown(target);
-            var vertices = new Dictionary<Mesh, Vector3[]>();
+            ReadNodes(target);
+            var vertices = target.vertices;
             foreach (var (mesh, rootFromNode, _) in target.shown)
             {
                 if (!vertices.TryGetValue(mesh, out var points))
@@ -167,13 +200,92 @@ namespace SashaRX.UnityMeshLab
                     || source.sharedMesh != filter.sharedMesh || !source.transform.IsChildOf(modelRoot)) continue;
                 var placed = instance.worldToLocalMatrix * filter.transform.localToWorldMatrix;
                 target.shown.Add((filter.sharedMesh, placed, filter.TryGetComponent(out Renderer renderer) ? renderer.sharedMaterials : null));
+                target.shownSource.Add(source.transform);
                 found.Add(filter.sharedMesh);
                 if (source.transform != target.reference) continue;
                 var inModel = modelRoot.worldToLocalMatrix * source.transform.localToWorldMatrix;
                 if (Mathf.Abs(placed.determinant) > 1e-12f) target.modelFromShown = inModel * placed.inverse;
             }
-            foreach (var (_, mesh, rootFromNode) in target.meshes)
-                if (found.Add(mesh)) target.shown.Add((mesh, rootFromNode, null));
+            for (int i = 0; i < target.meshes.Count; i++)
+            {
+                var (_, mesh, rootFromNode) = target.meshes[i];
+                if (!found.Add(mesh)) continue;
+                target.shown.Add((mesh, rootFromNode, null));
+                target.shownSource.Add(target.meshNodes[i]);
+            }
+        }
+
+        // The model's hierarchy, each node where the instance places it (a node the instance lacks where the
+        // model puts it), a parent before its children.
+        static void ReadNodes(PivotTarget target)
+        {
+            var modelRoot = target.model.transform;
+            var placed = new Dictionary<Transform, Transform>();
+            foreach (var t in target.instance.GetComponentsInChildren<Transform>(true))
+                if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(t) is Transform source && source.IsChildOf(modelRoot) && !placed.ContainsKey(source))
+                    placed.Add(source, t);
+            var shownFromModel = Mathf.Abs(target.modelFromShown.determinant) > 1e-12f ? target.modelFromShown.inverse : Matrix4x4.identity;
+            var stack = new Stack<(Transform t, int parent, int depth)>();
+            stack.Push((modelRoot, -1, 0));
+            while (stack.Count > 0)
+            {
+                var (t, parent, depth) = stack.Pop();
+                int index = target.nodes.Count;
+                placed.TryGetValue(t, out var at);
+                var node = new PivotNode
+                {
+                    model = t, shownAt = at, name = t.name, parent = parent, depth = depth,
+                    path = parent < 0 ? "" : NodePath(target.nodes[parent].path, t.name),
+                    hasMesh = MeshOf(t, out _) != null, children = t.childCount,
+                };
+                if (parent >= 0)
+                    node.shown = at != null
+                        ? target.instance.worldToLocalMatrix * at.localToWorldMatrix
+                        : shownFromModel * (modelRoot.worldToLocalMatrix * t.localToWorldMatrix);
+                target.nodes.Add(node);
+                for (int c = t.childCount - 1; c >= 0; c--) stack.Push((t.GetChild(c), index, depth + 1));
+            }
+        }
+
+        static string NodePath(string parent, string name) => parent.Length == 0 ? name : parent + "/" + name;
+
+        /// <summary>
+        /// The points and bounds of a node's meshes and of those below it, in the node's space: what the
+        /// tab snaps to while that node is picked. Read once per node, on the event that picks it. The
+        /// root's are the model's.
+        /// </summary>
+        internal static void Shape(PivotTarget target, int index)
+        {
+            var node = target.nodes[index];
+            if (node.shaped) return;
+            node.shaped = true;
+            if (index == 0)
+            {
+                node.bounds = target.bounds;
+                node.points = target.points;
+                return;
+            }
+            if (Mathf.Abs(node.shown.determinant) < 1e-12f) return;
+            var nodeFromRoot = node.shown.inverse;
+            var unique = new HashSet<Vector3>();
+            bool any = false;
+            var bounds = new Bounds();
+            for (int k = 0; k < target.shown.Count; k++)
+            {
+                var source = target.shownSource[k];
+                var (mesh, placed, _) = target.shown[k];
+                if (source == null || !source.IsChildOf(node.model) || !target.vertices.TryGetValue(mesh, out var points)) continue;
+                var toNode = nodeFromRoot * placed;
+                foreach (var v in points)
+                {
+                    var p = toNode.MultiplyPoint3x4(v);
+                    if (!unique.Add(p)) continue;
+                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
+                    else bounds.Encapsulate(p);
+                }
+            }
+            node.points = unique.ToArray();
+            node.bounds = bounds;
         }
 
         static Mesh MeshOf(Transform node, out bool skinned)
@@ -728,6 +840,8 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Vertex = new Color(.3f, 1f, .9f, .8f);
         /// <summary>Where the pivot is now.</summary>
         internal static readonly Color Current = new Color(.95f, .95f, .95f, 1f);
+        /// <summary>A node of the model's hierarchy: its pivot, and the line to its parent's.</summary>
+        internal static readonly Color Node = new Color(.75f, .55f, 1f, .9f);
         /// <summary>Where it moves to, and the line from the current one.</summary>
         internal static readonly Color Pending = new Color(.35f, .75f, 1f, 1f);
         /// <summary>The point a click takes, under the cursor, and the new pivot while it is dragged.</summary>

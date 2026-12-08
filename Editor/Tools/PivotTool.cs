@@ -9,6 +9,11 @@
 // meshes. Apply writes it into the FBX (PivotMove): every mesh's points move against the root, and
 // the objects that show the model are moved so that nothing moves in the scene.
 //
+// The model's whole hierarchy is listed in the tab and drawn in both views: every node's pivot, joined
+// to its parent's. A node is picked in the list, by a click on its pivot in either view, or by
+// selecting its object in the Hierarchy; the new pivot is then placed in that node's space, snapped to
+// its meshes and those below it. Only the root's pivot is written into the FBX so far.
+//
 // The target is read on an event (selection, refresh, hierarchy), never on a repaint.
 
 using System;
@@ -65,7 +70,17 @@ namespace SashaRX.UnityMeshLab
         Vector3[] boundsPoints = Array.Empty<Vector3>();
         readonly List<Vector3> boundsEdges = new List<Vector3>();
 
-        /// <summary>The new pivot in the model root's space: zero is where it is now.</summary>
+        /// <summary>The node whose pivot is placed: an index of <see cref="PivotTarget.nodes"/>, 0 the root.</summary>
+        int edited;
+        /// <summary>The nodes' pivots and the lines to their parents', in the instance root's space.</summary>
+        Vector3[] nodePivots = Array.Empty<Vector3>();
+        readonly List<Vector3> nodeLinks = new List<Vector3>();
+        /// <summary>Folded nodes of the list, by path.</summary>
+        readonly HashSet<string> folded = new HashSet<string>();
+        readonly List<int> treeRows = new List<int>();
+        Vector2 treeScroll;
+
+        /// <summary>The new pivot in the picked node's space: zero is where it is now.</summary>
         Vector3 pivot;
 
         // ── The Scene view ──
@@ -75,6 +90,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Mesh Lab's 3D view ──
         int previewHover = -1;   // a bounds point (BBox) or a vertex (Vertex) under the cursor
+        int previewNode = -1;    // a node's pivot under the cursor
         bool previewDragging;
         bool toolsHidden;
         bool toolsWereHidden; // Tools.hidden as it was before the tab hid it
@@ -155,7 +171,7 @@ namespace SashaRX.UnityMeshLab
         void ReadTarget()
         {
             stale = false;
-            hoverVertex = hoverBounds = previewHover = -1;
+            hoverVertex = hoverBounds = previewHover = previewNode = -1;
             previewDragging = false;
             var selected = Selection.activeGameObject;
             if (selected == null && Context != null)
@@ -164,20 +180,72 @@ namespace SashaRX.UnityMeshLab
             if (instance == null)
             {
                 target = null;
-                boundsPoints = Array.Empty<Vector3>();
+                boundsPoints = nodePivots = Array.Empty<Vector3>();
                 boundsEdges.Clear();
+                nodeLinks.Clear();
                 return;
             }
-            // The same model again (after a write, a refresh) keeps the point being placed; another starts at its pivot.
+            // The same model again (after a write, a refresh) keeps the node and the point being placed; another starts at its root's pivot.
             bool same = target != null && target.instance == instance && target.model == model;
+            string editedPath = same && edited < target.nodes.Count ? target.nodes[edited].path : "";
             target = PivotMove.Read(instance, model, fbxPath);
-            boundsPoints = PivotMove.BoundsPoints(target.bounds);
-            BoxEdges(target.bounds, boundsEdges);
+            ReadHierarchy();
             if (!same)
             {
-                pivot = Vector3.zero;
+                folded.Clear();
                 resultLine = null;
             }
+            // An object of the instance selected in the Hierarchy picks its node; otherwise the node stays.
+            int picked = selected != null ? target.nodes.FindIndex(n => n.shownAt == selected.transform) : -1;
+            if (picked < 0) picked = Math.Max(0, target.nodes.FindIndex(n => n.path == editedPath));
+            if (!same || picked != edited) pivot = Vector3.zero;
+            Edit(picked);
+        }
+
+        void ReadHierarchy()
+        {
+            nodePivots = new Vector3[target.nodes.Count];
+            nodeLinks.Clear();
+            for (int i = 0; i < target.nodes.Count; i++)
+            {
+                nodePivots[i] = target.nodes[i].shown.MultiplyPoint3x4(Vector3.zero);
+                if (target.nodes[i].parent < 0) continue;
+                nodeLinks.Add(nodePivots[target.nodes[i].parent]);
+                nodeLinks.Add(nodePivots[i]);
+            }
+        }
+
+        // The node whose pivot is placed from now on: its meshes and those below it are what the tab snaps to.
+        void Edit(int index)
+        {
+            edited = Mathf.Clamp(index, 0, target.nodes.Count - 1);
+            PivotMove.Shape(target, edited);
+            boundsPoints = PivotMove.BoundsPoints(Bounds);
+            BoxEdges(Bounds, boundsEdges);
+            hoverVertex = hoverBounds = previewHover = previewNode = -1;
+        }
+
+        PivotNode Node => target.nodes[edited];
+
+        /// <summary>From the picked node's space to the instance root's.</summary>
+        Matrix4x4 Frame => Node.shown;
+
+        /// <summary>The picked node's meshes and those below it, in its space.</summary>
+        Bounds Bounds => Node.bounds;
+
+        Vector3[] Points => Node.points;
+
+        // A node picked in the list or in a view: the Hierarchy selects its object, which the tab reads back.
+        void PickNode(int index)
+        {
+            if (index == edited || index < 0 || index >= target.nodes.Count) return;
+            pivot = Vector3.zero;
+            resultLine = null;
+            Edit(index);
+            var at = target.nodes[index].shownAt;
+            if (at != null && Selection.activeTransform != at) Selection.activeTransform = at;
+            Repaint();
+            SceneView.RepaintAll();
         }
 
         // ── Drawing ──
@@ -198,6 +266,8 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             DrawModel();
             UiSection.Gap();
+            DrawHierarchy();
+            UiSection.Gap();
             DrawPivot();
             UiSection.Gap();
             if (UiActions.Primary("Apply Pivot to FBX", WriteTooltip, WriteBlockedBy()))
@@ -214,6 +284,60 @@ namespace SashaRX.UnityMeshLab
                 foreach (string note in target.notes) UiStatus.Line(UiState.Warning, note);
                 if (target.blockedBy != null) UiStatus.Line(UiState.Error, target.blockedBy);
             }, "The model the pivot moves in: the FBX behind the selected instance. Every mesh of the file moves with it.");
+        }
+
+        // The model's nodes like the Hierarchy: a click picks the node whose pivot is placed.
+        void DrawHierarchy()
+        {
+            UiSection.Draw("Hierarchy", () =>
+            {
+                treeRows.Clear();
+                int hiddenBelow = int.MaxValue;
+                for (int i = 0; i < target.nodes.Count; i++)
+                {
+                    var node = target.nodes[i];
+                    if (node.depth > hiddenBelow) continue;
+                    hiddenBelow = int.MaxValue;
+                    treeRows.Add(i);
+                    if (node.children > 0 && folded.Contains(node.path)) hiddenBelow = node.depth;
+                }
+                float height = Mathf.Min(treeRows.Count * UiTheme.RowHeight + UiTheme.RowGap, UiTheme.StackedListHeight);
+                treeScroll = EditorGUILayout.BeginScrollView(treeScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(height));
+                UiList.InView(treeScroll.y, height, treeRows.Count, out int first, out int last);
+                GUILayout.Space(first * UiTheme.RowHeight);
+                for (int r = first; r < last; r++) DrawNodeRow(treeRows[r]);
+                GUILayout.Space((treeRows.Count - last) * UiTheme.RowHeight);
+                EditorGUILayout.EndScrollView();
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    UiStatus.Swatch(PivotPalette.Node, "Node pivots", "Every node's pivot, joined to its parent's: click one to pick it.", true);
+                    GUILayout.FlexibleSpace();
+                }
+            }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot.");
+        }
+
+        void DrawNodeRow(int index)
+        {
+            var node = target.nodes[index];
+            var row = GUILayoutUtility.GetRect(0f, UiTheme.RowHeight, GUILayout.ExpandWidth(true));
+            float indent = node.depth * UiTheme.CheckWidth;
+            if (node.children > 0)
+            {
+                bool open = !folded.Contains(node.path);
+                bool now = EditorGUI.Foldout(new Rect(row.x + indent, row.y, UiTheme.CheckWidth, row.height), open, GUIContent.none, true);
+                if (now != open)
+                {
+                    if (now) folded.Remove(node.path);
+                    else folded.Add(node.path);
+                }
+            }
+            var label = new Rect(row.x + indent + UiTheme.CheckWidth, row.y, Mathf.Max(0f, row.width - indent - UiTheme.CheckWidth), row.height);
+            string kind = index == 0 ? "root" : node.hasMesh ? "mesh" : "group";
+            var content = new GUIContent($"{node.name}  ({kind})", index == 0
+                ? "The model's root: its pivot is the model's. Moving it moves every mesh of the file."
+                : $"'{node.path}': click to place its pivot.");
+            bool chosen = GUI.Toggle(label, index == edited, content, index == edited ? EditorStyles.boldLabel : EditorStyles.label);
+            if (chosen && index != edited) Later(() => PickNode(index));
         }
 
         void DrawPivot()
@@ -237,31 +361,31 @@ namespace SashaRX.UnityMeshLab
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    UiStatus.Swatch(PivotPalette.Current, "Current", "Where the pivot is now: the instance's root, (0, 0, 0).", true);
+                    UiStatus.Swatch(PivotPalette.Current, "Current", $"Where the pivot of '{Node.name}' is now, (0, 0, 0) in its space.", true);
                     UiStatus.Swatch(PivotPalette.Pending, "New", "Where the pivot moves to.", true);
                     if (snap != Snap.Free) UiStatus.Swatch(snap == Snap.Vertex ? PivotPalette.Vertex : PivotPalette.BoundsPoint,
                         snap == Snap.Vertex ? "Vertices" : "Box points", "What a click picks.", true);
                     GUILayout.FlexibleSpace();
                 }
-                var typed = UiFields.Vector("New pivot", "Where the new pivot stands, against the current one, in the instance root's space. Zero leaves it where it is.", pivot);
+                var typed = UiFields.Vector("New pivot", $"Where the new pivot stands, against the current one, in the space of '{Node.name}'. Zero leaves it where it is.", pivot);
                 if (typed != pivot) SetPivot(typed);
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (UiActions.Button("Bottom Centre", "The centre of the bounds' bottom face: where a prop stands on the ground."))
-                        SetPivot(new Vector3(target.bounds.center.x, target.bounds.min.y, target.bounds.center.z));
+                        SetPivot(new Vector3(Bounds.center.x, Bounds.min.y, Bounds.center.z));
                     if (UiActions.Button("Centre", "The centre of the bounds."))
-                        SetPivot(target.bounds.center);
-                    if (UiActions.Button("Reset", "Back to the pivot the model has now.", UiRole.Neutral,
-                            PivotMove.IsNoMove(pivot, target.bounds) ? "The new pivot is the current one" : null))
+                        SetPivot(Bounds.center);
+                    if (UiActions.Button("Reset", "Back to the pivot the node has now.", UiRole.Neutral,
+                            PivotMove.IsNoMove(pivot, Bounds) ? "The new pivot is the current one" : null))
                         SetPivot(Vector3.zero);
                 }
-                if (!PivotMove.IsNoMove(pivot, target.bounds))
+                if (!PivotMove.IsNoMove(pivot, Bounds))
                     UiStatus.Note($"The pivot moves by {PivotMove.Format(pivot)}; nothing moves in the scene.");
 
                 if (UiSection.Fold("Pivot.Axes", "Bounds per axis", false, "min, centre or max along X, Y, Z"))
                     for (int axis = 0; axis < 3; axis++) DrawAlong(axis);
-            }, "The point the model's root will stand on. Pick it in the 3D view or the Scene view, or type it.");
+            }, "The point the picked node's pivot moves to. Pick it in the 3D view or the Scene view, or type it.");
         }
 
         // One axis of the bounds: its minimum, centre or maximum, the pressed one where the pivot stands.
@@ -270,12 +394,12 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiFields.Label(AxisNames[axis], $"Put the pivot at the bounds' minimum, centre or maximum along {AxisNames[axis]}; the other axes stay.");
-                int at = PivotMove.AtAlong(target.bounds, axis, pivot[axis]);
+                int at = PivotMove.AtAlong(Bounds, axis, pivot[axis]);
                 int pressed = UiActions.SegmentPressed(at, AlongOptions);
                 if (pressed >= 0)
                 {
                     var next = pivot;
-                    next[axis] = PivotMove.Along(target.bounds, axis, pressed);
+                    next[axis] = PivotMove.Along(Bounds, axis, pressed);
                     SetPivot(next);
                 }
                 GUILayout.FlexibleSpace();
@@ -291,8 +415,10 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (edited != 0)
+                return $"Only the model's pivot is written into the FBX so far: pick the root ('{target.nodes[0].name}', the list's first row) to move it";
             if (target.blockedBy != null) return target.blockedBy;
-            if (PivotMove.IsNoMove(pivot, target.bounds)) return "Pick the new pivot first: click a point in the 3D view or the Scene view";
+            if (PivotMove.IsNoMove(pivot, Bounds)) return "Pick the new pivot first: click a point in the 3D view or the Scene view";
             return null;
 #else
             return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
@@ -376,33 +502,40 @@ namespace SashaRX.UnityMeshLab
         {
             if (!Ready) return;
             var identity = Matrix4x4.identity;
+            var frame = Frame;
             float size = Mathf.Max(target.bounds.size.magnitude, 1e-3f);
             // The markers stand inside the model as often as not: drawn through it.
             bool xray = view.XRay;
             view.XRay = true;
             try
             {
-                view.DrawLines(boundsEdges, identity, PivotPalette.Bounds, 1.5f);
+                // The hierarchy: every node's pivot joined to its parent's, the one under the cursor lit.
+                view.DrawLines(nodeLinks, identity, PivotPalette.Node, 1f);
+                view.DrawPoints(nodePivots, identity, PivotPalette.Node, 7f);
+                if (previewNode >= 0 && previewNode < nodePivots.Length)
+                    view.DrawPoints(new[] { nodePivots[previewNode] }, identity, PivotPalette.Hover, 12f);
+
+                view.DrawLines(boundsEdges, frame, PivotPalette.Bounds, 1.5f);
                 if (snap == Snap.Bounds)
                 {
-                    view.DrawPoints(boundsPoints, identity, PivotPalette.BoundsPoint, 9f);
+                    view.DrawPoints(boundsPoints, frame, PivotPalette.BoundsPoint, 9f);
                     if (previewHover >= 0 && previewHover < boundsPoints.Length)
-                        view.DrawPoints(new[] { boundsPoints[previewHover] }, identity, PivotPalette.Hover, 16f);
+                        view.DrawPoints(new[] { boundsPoints[previewHover] }, frame, PivotPalette.Hover, 16f);
                 }
                 else if (snap == Snap.Vertex)
                 {
-                    if (target.points.Length <= VertexDotsLimit) view.DrawPoints(target.points, identity, PivotPalette.Vertex, 4f);
-                    if (previewHover >= 0 && previewHover < target.points.Length)
-                        view.DrawPoints(new[] { target.points[previewHover] }, identity, PivotPalette.Hover, 14f);
+                    if (Points.Length <= VertexDotsLimit) view.DrawPoints(Points, frame, PivotPalette.Vertex, 4f);
+                    if (previewHover >= 0 && previewHover < Points.Length)
+                        view.DrawPoints(new[] { Points[previewHover] }, frame, PivotPalette.Hover, 14f);
                 }
-                view.DrawLines(Cross(Vector3.zero, size * .06f), identity, PivotPalette.Current, 2f);
-                view.DrawPoints(new[] { Vector3.zero }, identity, PivotPalette.Current, 10f);
-                if (!PivotMove.IsNoMove(pivot, target.bounds))
+                view.DrawLines(Cross(Vector3.zero, size * .06f), frame, PivotPalette.Current, 2f);
+                view.DrawPoints(new[] { Vector3.zero }, frame, PivotPalette.Current, 10f);
+                if (!PivotMove.IsNoMove(pivot, Bounds))
                 {
-                    view.DrawLines(new[] { Vector3.zero, pivot }, identity, PivotPalette.Pending, 1.5f);
-                    view.DrawLines(Cross(pivot, size * .1f), identity, PivotPalette.Pending, 3f);
+                    view.DrawLines(new[] { Vector3.zero, pivot }, frame, PivotPalette.Pending, 1.5f);
+                    view.DrawLines(Cross(pivot, size * .1f), frame, PivotPalette.Pending, 3f);
                 }
-                view.DrawPoints(new[] { pivot }, identity, previewDragging ? PivotPalette.Hover : PivotPalette.Pending, 16f);
+                view.DrawPoints(new[] { pivot }, frame, previewDragging ? PivotPalette.Hover : PivotPalette.Pending, 16f);
             }
             finally { view.XRay = xray; }
         }
@@ -418,34 +551,46 @@ namespace SashaRX.UnityMeshLab
                 {
                     // A move with no button down: a drag released outside the view has ended.
                     previewDragging = false;
-                    int hover = PreviewPick(view, input.mousePosition);
-                    if (hover != previewHover)
+                    int hover = PreviewPick(view, input.mousePosition, out float snapDistance);
+                    int node = NodePick(view, input.mousePosition, out float nodeDistance);
+                    // The nearer of the two lights up: a click takes it.
+                    if (node >= 0 && (hover < 0 || nodeDistance < snapDistance)) hover = -1;
+                    else node = -1;
+                    if (hover != previewHover || node != previewNode)
                     {
                         previewHover = hover;
+                        previewNode = node;
                         Repaint();
                     }
                     break;
                 }
                 case EventType.MouseDown when input.button == 0:
                 {
-                    if (view.TryProject(pivot, out var at, out _) && (at - input.mousePosition).magnitude <= SnapReach)
+                    if (view.TryProject(Frame.MultiplyPoint3x4(pivot), out var at, out _) && (at - input.mousePosition).magnitude <= SnapReach)
                     {
                         previewDragging = true;
                         input.Use();
                         Repaint();
                         break;
                     }
-                    int picked = PreviewPick(view, input.mousePosition);
+                    int picked = PreviewPick(view, input.mousePosition, out float snapDistance);
+                    int node = NodePick(view, input.mousePosition, out float nodeDistance);
+                    if (node >= 0 && (picked < 0 || nodeDistance < snapDistance))
+                    {
+                        PickNode(node);
+                        input.Use();
+                        break;
+                    }
                     if (picked < 0) break;
-                    SetPivot(snap == Snap.Vertex ? target.points[picked] : boundsPoints[picked]);
+                    SetPivot(snap == Snap.Vertex ? Points[picked] : boundsPoints[picked]);
                     input.Use();
                     break;
                 }
                 case EventType.MouseDrag when previewDragging:
                 {
-                    int snapped = PreviewPick(view, input.mousePosition);
+                    int snapped = PreviewPick(view, input.mousePosition, out _);
                     previewHover = snapped;
-                    if (snapped >= 0) SetPivot(snap == Snap.Vertex ? target.points[snapped] : boundsPoints[snapped]);
+                    if (snapped >= 0) SetPivot(snap == Snap.Vertex ? Points[snapped] : boundsPoints[snapped]);
                     else if (snap == Snap.Free && DragPoint(view, input.mousePosition, out var free)) SetPivot(free);
                     input.Use();
                     break;
@@ -458,26 +603,39 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The bounds point (BBox) or vertex (Vertex) nearest the cursor within reach; -1 for none or in Free mode.
-        int PreviewPick(MeshViewport3D view, Vector2 cursor)
+        // The bounds point (BBox) or vertex (Vertex) nearest the cursor within reach, and how far; -1 for none or in Free mode.
+        int PreviewPick(MeshViewport3D view, Vector2 cursor, out float distance)
         {
+            distance = float.MaxValue;
             if (snap == Snap.Free) return -1;
-            var points = snap == Snap.Vertex ? target.points : boundsPoints;
-            screen.Clear();
-            foreach (var point in points)
-                screen.Add(view.TryProject(point, out var at, out _) ? at : new Vector2(float.MaxValue, float.MaxValue));
-            return PivotMove.Nearest(screen, cursor, SnapReach);
+            return ProjectedNearest(view, snap == Snap.Vertex ? Points : boundsPoints, Frame, cursor, -1, out distance);
         }
 
-        // Where the cursor's ray meets the plane through the new pivot facing the camera.
+        // The pivot of a node other than the picked one nearest the cursor within reach, and how far; -1 for none.
+        int NodePick(MeshViewport3D view, Vector2 cursor, out float distance)
+            => ProjectedNearest(view, nodePivots, Matrix4x4.identity, cursor, edited, out distance);
+
+        int ProjectedNearest(MeshViewport3D view, Vector3[] points, Matrix4x4 frame, Vector2 cursor, int skip, out float distance)
+        {
+            screen.Clear();
+            for (int i = 0; i < points.Length; i++)
+                screen.Add(i != skip && view.TryProject(frame.MultiplyPoint3x4(points[i]), out var at, out _) ? at : new Vector2(float.MaxValue, float.MaxValue));
+            int nearest = PivotMove.Nearest(screen, cursor, SnapReach);
+            distance = nearest >= 0 ? (screen[nearest] - cursor).magnitude : float.MaxValue;
+            return nearest;
+        }
+
+        // Where the cursor's ray meets the plane through the new pivot facing the camera, in the picked node's space.
         bool DragPoint(MeshViewport3D view, Vector2 cursor, out Vector3 point)
         {
             point = pivot;
-            if (!view.TryProject(pivot, out var at, out _) || !view.TryScreenRay(at, out _, out var facing)
+            var frame = Frame;
+            var shown = frame.MultiplyPoint3x4(pivot);
+            if (Mathf.Abs(frame.determinant) < 1e-12f || !view.TryProject(shown, out var at, out _) || !view.TryScreenRay(at, out _, out var facing)
                 || !view.TryScreenRay(cursor, out var origin, out var direction)) return false;
-            var plane = new Plane(-facing, pivot);
+            var plane = new Plane(-facing, shown);
             if (!plane.Raycast(new Ray(origin, direction), out float distance)) return false;
-            point = origin + direction * distance;
+            point = frame.inverse.MultiplyPoint3x4(origin + direction * distance);
             return true;
         }
 
@@ -520,21 +678,23 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             var root = target.instance;
-            var toWorld = root.localToWorldMatrix;
+            var rootToWorld = root.localToWorldMatrix;
+            var toWorld = rootToWorld * Frame;
             var e = Event.current;
             HideUnityTools();
 
+            DrawNodePivots(rootToWorld, e);
             using (new Handles.DrawingScope(PivotPalette.Bounds, toWorld))
-                Handles.DrawWireCube(target.bounds.center, target.bounds.size);
+                Handles.DrawWireCube(Bounds.center, Bounds.size);
 
-            var current = root.position;
+            var current = toWorld.MultiplyPoint3x4(Vector3.zero);
             var world = toWorld.MultiplyPoint3x4(pivot);
             if (e.type == EventType.Repaint)
             {
                 Handles.color = PivotPalette.Current;
                 Handles.SphereHandleCap(0, current, Quaternion.identity, HandleUtility.GetHandleSize(current) * .2f, EventType.Repaint);
-                Handles.Label(current, "  Current pivot", EditorStyles.whiteMiniLabel);
-                if (!PivotMove.IsNoMove(pivot, target.bounds))
+                Handles.Label(current, $"  {Node.name}: current pivot", EditorStyles.whiteMiniLabel);
+                if (!PivotMove.IsNoMove(pivot, Bounds))
                 {
                     Handles.color = PivotPalette.Pending;
                     Handles.DrawDottedLine(current, world, 4f);
@@ -547,9 +707,27 @@ namespace SashaRX.UnityMeshLab
             if (snap == Snap.Vertex) VertexPicking(sv, toWorld, e);
 
             EditorGUI.BeginChangeCheck();
-            var rotation = Tools.pivotRotation == PivotRotation.Local ? root.rotation : Quaternion.identity;
+            var rotation = Tools.pivotRotation == PivotRotation.Local ? toWorld.rotation : Quaternion.identity;
             var dragged = Handles.PositionHandle(world, rotation);
-            if (EditorGUI.EndChangeCheck()) SetPivot(Snapped(root.InverseTransformPoint(dragged), toWorld, e.mousePosition));
+            if (EditorGUI.EndChangeCheck() && Mathf.Abs(toWorld.determinant) > 1e-12f)
+                SetPivot(Snapped(toWorld.inverse.MultiplyPoint3x4(dragged), toWorld, e.mousePosition));
+        }
+
+        // Every node's pivot joined to its parent's; a click on one picks that node.
+        void DrawNodePivots(Matrix4x4 rootToWorld, Event e)
+        {
+            if (e.type == EventType.Repaint)
+                using (new Handles.DrawingScope(PivotPalette.Node, rootToWorld))
+                    for (int i = 0; i + 1 < nodeLinks.Count; i += 2) Handles.DrawLine(nodeLinks[i], nodeLinks[i + 1]);
+            for (int i = 0; i < nodePivots.Length; i++)
+            {
+                if (i == edited) continue;
+                var at = rootToWorld.MultiplyPoint3x4(nodePivots[i]);
+                float size = HandleUtility.GetHandleSize(at) * .06f;
+                Handles.color = PivotPalette.Node;
+                int node = i;
+                if (Handles.Button(at, Quaternion.identity, size, size * 1.6f, Handles.DotHandleCap)) Later(() => PickNode(node));
+            }
         }
 
         // The 27 points of the bounds as buttons, the one under the cursor larger and lit.
@@ -589,16 +767,16 @@ namespace SashaRX.UnityMeshLab
                     sv.Repaint();
                 }
             }
-            if (hoverVertex >= target.points.Length) hoverVertex = -1;
+            if (hoverVertex >= Points.Length) hoverVertex = -1;
             if (hoverVertex >= 0 && e.type == EventType.Repaint)
             {
-                var at = toWorld.MultiplyPoint3x4(target.points[hoverVertex]);
+                var at = toWorld.MultiplyPoint3x4(Points[hoverVertex]);
                 Handles.color = PivotPalette.Hover;
                 Handles.DotHandleCap(0, at, Quaternion.identity, HandleUtility.GetHandleSize(at) * .1f, EventType.Repaint);
             }
             if (e.type == EventType.MouseDown && e.button == 0 && !e.alt && HandleUtility.nearestControl == control && hoverVertex >= 0)
             {
-                SetPivot(target.points[hoverVertex]);
+                SetPivot(Points[hoverVertex]);
                 e.Use();
             }
         }
@@ -618,7 +796,7 @@ namespace SashaRX.UnityMeshLab
                 case Snap.Vertex:
                 {
                     int nearest = NearestVertex(toWorld, cursor);
-                    return nearest >= 0 ? target.points[nearest] : local;
+                    return nearest >= 0 ? Points[nearest] : local;
                 }
                 default:
                     return local;
@@ -627,7 +805,7 @@ namespace SashaRX.UnityMeshLab
 
         int NearestVertex(Matrix4x4 toWorld, Vector2 cursor)
         {
-            Project(target.points, toWorld);
+            Project(Points, toWorld);
             return PivotMove.Nearest(screen, cursor, SnapReach);
         }
 
