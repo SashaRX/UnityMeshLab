@@ -785,7 +785,7 @@ namespace SashaRX.UnityMeshLab
         void DrawSolidBakeActionsRow()
         {
             if (UiActions.Primary("Bake & Export All", "Paint each variant's colour and write its FBX next to the source.", UiJob.BusyReason))
-                Later(ExecuteBakeAndExportVariants);
+                Later(() => ExecuteBakeAndExportVariants(variants));
             if (UiActions.Button("Preview First Variant", "Paint the first variant's colour on the model, to look at it. Nothing is written.", UiRole.Check))
                 ExecuteBakeFirstVariant();
         }
@@ -821,11 +821,11 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        void ExecuteBakeAndExportVariants()
+        void ExecuteBakeAndExportVariants(List<VariantExportPipeline.Variant> toExport)
         {
-            if (variants.Count == 0)
+            if (toExport.Count == 0)
             {
-                UvtLog.Warn("[Vertex Colors] No variants defined.");
+                UvtLog.Warn("[Vertex Colors] No toExport defined.");
                 return;
             }
             var entries = ActiveEntries()
@@ -886,12 +886,12 @@ namespace SashaRX.UnityMeshLab
 
             var results = VariantExportPipeline.ExportVariants(
                 fbxExporter, sourceFbxPath, sourcePrefab,
-                entries, variants,
-                VariantExportPipeline.ConflictPolicy.Overwrite);
+                entries, toExport,
+                VariantExportPipeline.ConflictPolicy.Overwrite, LayerModelRoot(entries));
 
             int ok = results.Count(r => r.ok);
             int fail = results.Count - ok;
-            UvtLog.Info($"[Vertex Colors] Variant export — {ok} ok, {fail} failed (of {variants.Count}).");
+            UvtLog.Info($"[Vertex Colors] Variant export — {ok} ok, {fail} failed (of {toExport.Count}).");
             foreach (var r in results)
                 if (!r.ok) UvtLog.Error($"[Vertex Colors] '{r.suffix}': {r.error}");
 

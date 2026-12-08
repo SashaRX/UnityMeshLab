@@ -17,6 +17,9 @@ namespace SashaRX.UnityMeshLab
         {
             public Color  color;
             public string suffix;
+            // The variant's vertex colours as a layer stack (the Vertex Color tab's Layers); null paints color
+            // over the whole model, as a stack of one solid layer would.
+            public VertexColorStack stack;
         }
 
         public struct Result
@@ -78,6 +81,12 @@ namespace SashaRX.UnityMeshLab
         // asset meshes are never painted, and a Read/Write-disabled import (which the save
         // otherwise counts as unedited) is no exception. The copies go into owned.
         internal static List<MeshEntry> PaintedCopies(IEnumerable<MeshEntry> entries, Color color, List<Mesh> owned)
+            => PaintedCopies(entries, new Variant { color = color }, null, owned);
+
+        // As above, the copies painted with the variant's stack when it has one: the stack worked out over the
+        // copies together, in the frame of modelRoot (null: world space), each entry at its LOD, so a gradient
+        // spans the whole model and an element's colour is the same on every LOD, as the tab's preview shows.
+        internal static List<MeshEntry> PaintedCopies(IEnumerable<MeshEntry> entries, Variant variant, Transform modelRoot, List<Mesh> owned)
         {
             var copies = new List<MeshEntry>();
             if (entries == null) return copies;
@@ -91,12 +100,30 @@ namespace SashaRX.UnityMeshLab
                 mesh.name = seed.name;
                 mesh.hideFlags = HideFlags.HideAndDontSave;
                 owned.Add(mesh);
-                VertexChannels.FillColors(mesh, color, null);
+                if (variant.stack == null) VertexChannels.FillColors(mesh, variant.color, null);
                 var copy = entry.PreviewCopy(mesh);
                 copy.writtenChannels |= FbxExportIntent.VertexColors;
                 copies.Add(copy);
             }
+            if (variant.stack != null) PaintStack(copies, variant.stack, modelRoot);
             return copies;
+        }
+
+        // The copies read as one model, the stack worked out over it and each copy given its colours.
+        static void PaintStack(List<MeshEntry> copies, VertexColorStack stack, Transform modelRoot)
+        {
+            var worldToModel = modelRoot != null ? modelRoot.worldToLocalMatrix : Matrix4x4.identity;
+            var meshes = new List<VertexPaintMesh>(copies.Count);
+            for (int i = 0; i < copies.Count; i++)
+            {
+                var e = copies[i];
+                var toModel = worldToModel * e.renderer.transform.localToWorldMatrix;
+                meshes.Add(VertexPaintMesh.Read(e.originalMesh, toModel, e.lodIndex, i));
+            }
+            var colors = VertexColorStackEval.Evaluate(stack, new VertexPaintModel(meshes));
+            for (int i = 0; i < copies.Count; i++)
+                if (colors[i] != null && colors[i].Length == copies[i].originalMesh.vertexCount)
+                    VertexChannels.SetColors(copies[i].originalMesh, colors[i]);
         }
 
         // Run a batch of variants against the same source FBX/prefab. Each
@@ -113,7 +140,8 @@ namespace SashaRX.UnityMeshLab
             GameObject sourcePrefab,
             IList<MeshEntry> entries,
             IList<Variant> variants,
-            ConflictPolicy conflictPolicy)
+            ConflictPolicy conflictPolicy,
+            Transform modelRoot = null)
         {
             var results = new List<Result>();
 
@@ -170,7 +198,7 @@ namespace SashaRX.UnityMeshLab
             // Each variant paints copies of the meshes (PaintedCopies), never the
             // scene or asset meshes, so nothing is left to restore afterwards.
             foreach (var v in variants)
-                results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, v, conflictPolicy));
+                results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, v, conflictPolicy, modelRoot));
             return results;
         }
 
@@ -180,7 +208,8 @@ namespace SashaRX.UnityMeshLab
             GameObject sourcePrefab,
             IList<MeshEntry> entries,
             Variant variant,
-            ConflictPolicy policy)
+            ConflictPolicy policy,
+            Transform modelRoot)
         {
             if (!ResolveOutputPaths(sourceFbxPath, sourcePrefab, variant.suffix, policy,
                                     out string outFbxPath, out string outPrefabPath, out string err))
@@ -189,7 +218,7 @@ namespace SashaRX.UnityMeshLab
             var owned = new List<Mesh>();
             try
             {
-                var painted = PaintedCopies(entries, variant.color, owned);
+                var painted = PaintedCopies(entries, variant, modelRoot, owned);
                 if (painted.Count == 0)
                     return Fail(variant.suffix, variant.color, "No paintable meshes (all collision, excluded, or empty).");
                 if (!fbxExporter.ExportVertexColorsToFbxAs(sourceFbxPath, outFbxPath, painted))

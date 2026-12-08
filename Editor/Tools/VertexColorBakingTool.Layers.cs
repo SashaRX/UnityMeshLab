@@ -65,6 +65,62 @@ namespace SashaRX.UnityMeshLab
                 UiSection.Gap();
             }
             UiSection.Draw("Result", DrawLayerResult);
+            UiSection.Gap();
+            UiSection.Draw("Variants", DrawLayerVariants);
+            DrawVariantOffer();
+        }
+
+        // ── Variants: each a stack of its own, saved as an FBX of its own ──
+
+        readonly List<VariantExportPipeline.Variant> layerVariants = new List<VariantExportPipeline.Variant>();
+
+        void DrawLayerVariants()
+        {
+            int? remove = null, load = null;
+            for (int i = 0; i < layerVariants.Count; i++)
+            {
+                var v = layerVariants[i];
+                using (UiList.Row())
+                {
+                    v.suffix = EditorGUILayout.TextField(v.suffix, GUILayout.Width(UiFields.FieldWidth));
+                    int count = v.stack?.layers?.Count ?? 0;
+                    GUILayout.Label(count == 1 ? "1 layer" : $"{count} layers", EditorStyles.miniLabel);
+                    GUILayout.FlexibleSpace();
+                    if (UiActions.Row("Edit", "Put this variant's stack in the editor above (the stack there now is replaced).",
+                            UiTheme.RowWideButtonWidth)) load = i;
+                    if (UiActions.Row("−", "Remove this variant.", UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
+                }
+                layerVariants[i] = v;
+            }
+            if (load.HasValue)
+            {
+                layerStack = layerVariants[load.Value].stack.Clone();
+                selectedLayer = layerStack.layers.Count - 1;
+                rampGradients.Clear();
+                RequestLayers();
+            }
+            if (remove.HasValue) layerVariants.RemoveAt(remove.Value);
+
+            if (UiActions.Button("Add Stack as Variant", "Keep a copy of the stack above as a variant: its own FBX and Prefab Variant on export."))
+                layerVariants.Add(new VariantExportPipeline.Variant
+                {
+                    suffix = $"Variant{layerVariants.Count + 1}",
+                    stack = layerStack.Clone(),
+                    color = Color.white,
+                });
+
+            if (layerVariants.Count == 0)
+            {
+                UiStatus.Note("No variants yet. Add the stack as one, change it, add again: each is saved as its own FBX.");
+                return;
+            }
+            string fbxPath = ctx?.SourceFbxPath;
+            string baseName = !string.IsNullOrEmpty(fbxPath) ? System.IO.Path.GetFileNameWithoutExtension(fbxPath) : "(no FBX)";
+            UiStatus.Note("Writes " + string.Join(", ", layerVariants.Select(v => $"{baseName}_{v.suffix}.fbx")) +
+                ", and for a prefab's instance a Prefab Variant of that prefab showing each FBX. Collision meshes are skipped; a file there is overwritten.");
+            if (UiActions.Primary("Export Variants", "Work out each variant's stack on copies of the meshes and write its FBX next to the source.",
+                    UiJob.BusyReason))
+                Later(() => ExecuteBakeAndExportVariants(layerVariants));
         }
 
         VertexColorLayer SelectedLayer =>

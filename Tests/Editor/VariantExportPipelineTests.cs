@@ -100,6 +100,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(meshes, "Nothing is copied for an entry that is left out.");
         }
 
+        [Test]
+        public void PaintedCopies_WithAStack_WorkItOutAcrossTheWholeModel()
+        {
+            var low = Entry("Low", Quad("Low", Color.blue));
+            var high = Entry("High", Quad("High", Color.blue));
+            high.renderer.transform.position = new Vector3(0, 10, 0);
+            var stack = new VertexColorStack();
+            stack.layers.Add(new VertexColorLayer
+            {
+                source = VertexColorSourceKind.Ramp,
+                field = new VertexColorField { kind = VertexColorFieldKind.Linear, direction = Vector3.up },
+                ramp = VertexColorRamp.Of(new VertexColorRampStop(0, Color.black), new VertexColorRampStop(1, Color.white)),
+            });
+            var meshes = new List<Mesh>();
+
+            var copies = VariantExportPipeline.PaintedCopies(new[] { low, high },
+                new VariantExportPipeline.Variant { suffix = "Height", stack = stack }, null, meshes);
+            owned.AddRange(meshes);
+
+            Assert.AreEqual(2, copies.Count);
+            float lowTop = copies[0].originalMesh.colors.Max(c => c.r);
+            float highBottom = copies[1].originalMesh.colors.Min(c => c.r);
+            Assert.Less(lowTop, highBottom, "The ramp runs over both meshes together, the lower one darker.");
+            Assert.AreEqual(0f, copies[0].originalMesh.colors.Min(c => c.r), 1e-3f, "The model's bottom is the ramp's start.");
+            Assert.AreEqual(1f, copies[1].originalMesh.colors.Max(c => c.r), 1e-3f, "The model's top is the ramp's end.");
+            Assert.IsTrue(copies.All(c => (c.writtenChannels & FbxExportIntent.VertexColors) != 0));
+            CollectionAssert.AreEqual(Enumerable.Repeat((Color32)Color.blue, 4).ToArray(), low.originalMesh.colors32, "The scene mesh keeps its colours.");
+        }
+
         // A prefab placed inside another (a bus stop in a street prefab), as the user selects it in a scene.
         sealed class NestedPrefabs : System.IDisposable
         {
