@@ -507,8 +507,13 @@ namespace SashaRX.UnityMeshLab
             int after = before - (node.GetParent() == sceneRoot ? 1 : 0) + (parent == sceneRoot ? 1 : 0);
             if (!preserveHierarchy && (before == 1) != (after == 1))
                 throw new FbxStructureRefusalException("the move would change which node Unity imports as the model's root");
+            var parentGlobal = FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform());
+            // The file's default inherit type (RrSs) takes the parent's scale after the node's own rotation: the
+            // same as a product of matrices only where that scale is alike along every axis.
+            if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrSs && !Conformal(parentGlobal.linear))
+                throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled differently along its axes, which '{name}' would inherit otherwise than it shows");
             var local = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Of(node.EvaluateGlobalTransform()),
-                Inverse(FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform()))
+                Inverse(parentGlobal)
                 ?? throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled to zero in the FBX"));
             if (!Decompose(local.linear, out var scaling, out var euler))
                 throw new FbxStructureRefusalException($"'{name}' would need a shear under '{plan.newParent.name}' (a turn inside a scale that differs along its axes)");
@@ -532,11 +537,22 @@ namespace SashaRX.UnityMeshLab
             static bool Zero(FbxVector4 v) => Math.Abs(v.X) < 1e-12 && Math.Abs(v.Y) < 1e-12 && Math.Abs(v.Z) < 1e-12;
             node.GetRotationOrder(pivot, out int order);
             if (order != 0) return "has a rotation order other than XYZ";
-            if (node.InheritType.Get() != FbxTransform.EInheritType.eInheritRSrs) return "inherits its parent's scale otherwise than by default";
+            if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrs) return "does not inherit its parent's scale";
             if (!Zero(node.GetRotationOffset(pivot)) || !Zero(node.GetRotationPivot(pivot)) || !Zero(node.GetScalingOffset(pivot))
                 || !Zero(node.GetScalingPivot(pivot)) || !Zero(node.GetPreRotation(pivot)) || !Zero(node.GetPostRotation(pivot)))
                 return "has pivots, offsets or a pre- or post-rotation";
             return FbxStructureEdit.HasTransformCurves(node) ? "has transform curves" : null;
+        }
+
+        // Whether a linear map (row by row) is a turn, maybe mirrored, times one scale: columns at right angles and of one length.
+        static bool Conformal(double[] m)
+        {
+            double Dot(int a, int b) => m[a] * m[b] + m[3 + a] * m[3 + b] + m[6 + a] * m[6 + b];
+            double size = Math.Max(Dot(0, 0), Math.Max(Dot(1, 1), Dot(2, 2)));
+            if (size <= 0) return false;
+            double tolerance = 1e-6 * size;
+            return Math.Abs(Dot(0, 0) - Dot(1, 1)) <= tolerance && Math.Abs(Dot(0, 0) - Dot(2, 2)) <= tolerance
+                && Math.Abs(Dot(0, 1)) <= tolerance && Math.Abs(Dot(0, 2)) <= tolerance && Math.Abs(Dot(1, 2)) <= tolerance;
         }
 
         static FbxPolygonCopy.Affine Inverse(FbxPolygonCopy.Affine a)
