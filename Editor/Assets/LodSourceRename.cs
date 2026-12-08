@@ -47,7 +47,15 @@ namespace SashaRX.UnityMeshLab
                 if (source.transform == root) continue;
                 pending.Add(new Pending(modelPath, new FbxNodeRename.Change(CollisionHierarchyAnalyzer.RelativePath(root, source.transform), go.name)));
             }
-            return pending;
+            // Several instances of one node ask for it once; instances that ask for different names leave it as it is.
+            var result = new List<Pending>();
+            foreach (var node in pending.GroupBy(p => (p.modelPath, p.change.path)))
+            {
+                var names = node.Select(p => p.change.name).Distinct(StringComparer.Ordinal).ToList();
+                if (names.Count == 1) result.Add(node.First());
+                else UvtLog.Warn($"[LOD] '{node.Key.path}' in '{node.Key.modelPath}' is named {string.Join(" and ", names.Select(n => $"'{n}'"))} by its instances; its node keeps its name.");
+            }
+            return result;
         }
 
         /// <summary>
@@ -76,10 +84,11 @@ namespace SashaRX.UnityMeshLab
             return FindAgain(scenePath, groupPath);
         }
 
+        // Names with sibling indices: two objects of one name under one parent stay apart.
         static string HierarchyPath(Transform t)
         {
             var parts = new List<string>();
-            for (; t != null; t = t.parent) parts.Add(t.name);
+            for (; t != null; t = t.parent) parts.Add($"{t.name}#{t.GetSiblingIndex()}");
             parts.Reverse();
             return string.Join("/", parts);
         }
