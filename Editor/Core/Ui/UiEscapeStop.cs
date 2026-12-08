@@ -61,6 +61,9 @@ namespace SashaRX.UnityMeshLab
         // The main thread drew a frame.
         static void Frame() => Interlocked.Exchange(ref lastFrame, Stopwatch.GetTimestamp());
 
+        /// <summary>Forgets the looks that saw Escape down (tests start from none).</summary>
+        internal static void ForgetLooks() => downInRow = 0;
+
         /// <summary>How long since the main thread's last frame, in seconds.</summary>
         internal static double SinceFrame(long now) => (now - Interlocked.Read(ref lastFrame)) / (double)Stopwatch.Frequency;
 

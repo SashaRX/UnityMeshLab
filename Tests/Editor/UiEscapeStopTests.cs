@@ -24,6 +24,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assume.That(UvProgress.IsActive, Is.False, "No other operation holds the progress strip");
             UiEscapeStop.Paused = true;
+            UiEscapeStop.ForgetLooks();
             keyboard = UiEscapeStop.EscapeDown;
             escape = false;
             UiEscapeStop.EscapeDown = () => escape;

@@ -93,6 +93,9 @@ namespace SashaRX.UnityMeshLab
         // The top-level operation as other threads may read it: whether it can be cancelled, and its title.
         static volatile bool _cancelableNow;
         static volatile string _cancelableTitle;
+        // Held while the top-level operation begins or ends, and while another thread asks it to stop: a stop asked of
+        // an operation that has ended can never land on the next one.
+        static readonly object _crossGate = new object();
 
         /// <summary>Whether a cancelable operation is in flight. Safe to read from any thread.</summary>
         internal static bool CancelableNow => _cancelableNow;
@@ -107,8 +110,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool RequestCancelFromAnyThread()
         {
-            if (!_cancelableNow) return false;
-            return System.Threading.Interlocked.CompareExchange(ref _cancelFlag, 1, 0) == 0;
+            lock (_crossGate)
+            {
+                if (!_cancelableNow) return false;
+                return System.Threading.Interlocked.CompareExchange(ref _cancelFlag, 1, 0) == 0;
+            }
         }
 
         /// <summary>
@@ -149,9 +155,12 @@ namespace SashaRX.UnityMeshLab
                 Last = default;
                 // Reset cross-thread cancel flag first so background phases
                 // racing the strict-after-Begin path don't see a stale '1'.
-                System.Threading.Volatile.Write(ref _cancelFlag, 0);
-                _cancelableTitle = title;
-                _cancelableNow = cancelable;
+                lock (_crossGate)
+                {
+                    System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                    _cancelableTitle = title;
+                    _cancelableNow = cancelable;
+                }
                 // A new operation starts with its own watchdog: a stop asked of the last one is not its.
                 _stopAsked = false;
                 _quietNamed = false;
@@ -274,9 +283,12 @@ namespace SashaRX.UnityMeshLab
                     status   = status,
                 };
                 _snapshot.active = false;
-                _cancelableNow = false;
-                _cancelableTitle = null;
-                System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                lock (_crossGate)
+                {
+                    _cancelableNow = false;
+                    _cancelableTitle = null;
+                    System.Threading.Volatile.Write(ref _cancelFlag, 0);
+                }
                 Notify(force: true);
             }
         }
