@@ -126,7 +126,7 @@ namespace SashaRX.UnityMeshLab
             KeepPointBindings(objects, BitConverter.ToInt64(mesh.properties[0], 1), newIndex);
         }
 
-        // Clusters and shapes on the mesh's points keep the entries of the points that stay, renumbered.
+        // Clusters, shapes and a skin's blend weights on the mesh's points keep the entries of the points that stay, renumbered.
         static void KeepPointBindings(Node objects, long meshId, int[] newIndex)
         {
             var pending = new Queue<long>(); pending.Enqueue(meshId);
@@ -147,8 +147,8 @@ namespace SashaRX.UnityMeshLab
         static void KeepPointBinding(Node child, int[] newIndex)
         {
             string kind = StringValue(child.properties[2]);
-            if (kind == "Skin" || kind == "BlendShape" || kind == "BlendShapeChannel") return;
-            if (kind != "Cluster" && kind != "Shape") throw new IOException($"FBX cleanup cannot keep the '{kind}' deformer's points.");
+            if (kind == "BlendShape" || kind == "BlendShapeChannel") return;
+            if (kind != "Cluster" && kind != "Shape" && kind != "Skin") throw new IOException($"FBX cleanup cannot keep the '{kind}' deformer's points.");
             var indexNode = child.Child("Indexes");
             if (indexNode == null) return;
             var indices = IntArray(indexNode);
@@ -161,7 +161,9 @@ namespace SashaRX.UnityMeshLab
                 entries.Add(i); renumbered.Add(newIndex[v]);
             }
             if (entries.Count == indices.Length && renumbered.SequenceEqual(indices)) return;
-            foreach (string field in kind == "Cluster" ? new[] { "Weights" } : new[] { "Vertices", "Normals" })
+            // A skin's own Indexes hold its blend weights (linear against dual quaternion) by point.
+            var fields = kind == "Cluster" ? new[] { "Weights" } : kind == "Skin" ? new[] { "BlendWeights" } : new[] { "Vertices", "Normals" };
+            foreach (string field in fields)
             {
                 var array = child.Child(field);
                 if (array != null && indices.Length > 0) RemapArray(array, entries.ToArray(), indices.Length, false);
