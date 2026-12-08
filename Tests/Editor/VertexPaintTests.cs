@@ -412,5 +412,24 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertColor(new Color(0.5f, 0, 0, 1), ramp.Evaluate(0.25f));
             AssertColor(Color.white, ramp.Evaluate(2f));
         }
-    }
+
+        [Test]
+        public void Ramp_FromGradient_KeepsNoMoreStopsThanAGradientShows()
+        {
+            var g = new Gradient();
+            var colours = new GradientColorKey[8];
+            var alphas = new GradientAlphaKey[8];
+            for (int i = 0; i < 8; i++)
+            {
+                colours[i] = new GradientColorKey(Color.white * (i / 7f), i / 7f);
+                alphas[i] = new GradientAlphaKey(1f, i / 7f + 0.05f);
+            }
+            g.SetKeys(colours, alphas);
+
+            var ramp = VertexColorRamp.FromGradient(g);
+
+            Assert.That(ramp.stops.Count, Is.LessThanOrEqualTo(VertexColorRamp.MaxStops));
+            Assert.That(VertexColorRamp.FromGradient(ramp.ToGradient()).stops.Count, Is.EqualTo(ramp.stops.Count));
+        }
+}
 }
