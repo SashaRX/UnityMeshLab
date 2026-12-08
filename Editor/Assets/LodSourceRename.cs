@@ -59,17 +59,18 @@ namespace SashaRX.UnityMeshLab
         {
             var pending = Find(group);
             if (pending.Count == 0) return group;
-            string scenePath = group.gameObject.scene.path;
-            string groupPath = HierarchyPath(group.transform);
             var dirty = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).Where(s => s.isLoaded && s.isDirty).ToArray();
             if (dirty.Length > 0) EditorSceneManager.SaveModifiedScenesIfUserWantsTo(dirty);
+            // Read after the prompt: a scene saved there for the first time has its path only now.
+            string scenePath = group.gameObject.scene.path;
+            string groupPath = HierarchyPath(group.transform);
             foreach (var model in pending.GroupBy(p => p.modelPath))
             {
                 var changes = model.Select(p => p.change).ToList();
                 var outcome = FbxNodeRename.Apply(model.Key, changes);
                 string names = string.Join(", ", changes.Select(c => $"'{c.name}'"));
                 if (outcome.Done) UvtLog.Info($"[LOD] {names} written into '{model.Key}' (node and mesh).");
-                else UvtLog.Warn($"[LOD] {names} not written into '{model.Key}': {outcome.refusal}. The scene keeps the name; save again to write it.");
+                else UvtLog.Warn($"[LOD] {names} not written into '{model.Key}': {outcome.refusal}. The scene keeps the name; the next save of the model writes it.");
             }
             if (group != null) return group;
             return FindAgain(scenePath, groupPath);
