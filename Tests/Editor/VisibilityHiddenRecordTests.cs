@@ -1,0 +1,122 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// The Visibility tab's record of what it turned off: kept per scene under a folder, an entry per object, read back
+    /// whole; nothing kept for a scene never saved.
+    /// </summary>
+    public sealed class VisibilityHiddenRecordTests
+    {
+        const string Scene = "Assets/Levels/Level_A.unity";
+        string folder;
+
+        [SetUp]
+        public void SetUp() => folder = Path.Combine(Path.GetTempPath(), "MeshLabVisibilityHidden_" + System.Guid.NewGuid().ToString("N"));
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+
+        static VisibilityHiddenRecord.Entry Entry(string id, params string[] renderers) =>
+            new VisibilityHiddenRecord.Entry { id = id, name = id, path = "Root/" + id, state = "Never seen", when = "2026-12-08T10:00:00.0000000Z", renderers = renderers.ToList() };
+
+        [Test]
+        public void AnObjectTurnedOffAgainKeepsOneEntryWithEveryRendererTheTabTurnedOff()
+        {
+            var record = VisibilityHiddenRecord.Load(folder, Scene);
+            record.Add(Entry("A", "r1"));
+            var again = Entry("A", "r2");
+            again.state = "Mostly hidden";
+            record.Add(again);
+            record.Add(Entry("B", "r3"));
+            Assert.AreEqual(2, record.entries.Count);
+            var a = record.entries.Single(e => e.id == "A");
+            Assert.AreEqual("Mostly hidden", a.state);
+            CollectionAssert.AreEquivalent(new[] { "r1", "r2" }, a.renderers);
+        }
+
+        [Test]
+        public void RemoveDropsOnlyThatObject()
+        {
+            var record = VisibilityHiddenRecord.Load(folder, Scene);
+            record.Add(Entry("A", "r1"));
+            record.Add(Entry("B", "r2"));
+            Assert.IsTrue(record.Remove("A"));
+            Assert.IsFalse(record.Remove("A"));
+            Assert.AreEqual("B", record.entries.Single().id);
+        }
+
+        [Test]
+        public void ARecordIsReadBackAsSaved()
+        {
+            var record = VisibilityHiddenRecord.Load(folder, Scene);
+            record.Add(Entry("A", "r1", "r2"));
+            record.Add(Entry("B"));
+            record.Save(folder);
+            var loaded = VisibilityHiddenRecord.Load(folder, Scene);
+            Assert.AreEqual(2, loaded.entries.Count);
+            var a = loaded.entries.Single(e => e.id == "A");
+            CollectionAssert.AreEqual(new[] { "r1", "r2" }, a.renderers);
+            Assert.AreEqual("Root/A", a.path);
+            Assert.AreEqual("Never seen", a.state);
+            Assert.IsNotNull(loaded.entries.Single(e => e.id == "B").renderers);
+            Assert.AreEqual(0, VisibilityHiddenRecord.Load(folder, "Assets/Levels/Level_B.unity").entries.Count, "Each scene has its own record.");
+        }
+
+        [Test]
+        public void AnEmptyRecordLeavesNoFile()
+        {
+            var record = VisibilityHiddenRecord.Load(folder, Scene);
+            record.Add(Entry("A", "r1"));
+            record.Save(folder);
+            string path = VisibilityHiddenRecord.PathFor(folder, Scene);
+            Assert.IsTrue(File.Exists(path));
+            record.Remove("A");
+            record.Save(folder);
+            Assert.IsFalse(File.Exists(path));
+        }
+
+        [Test]
+        public void ADamagedFileIsSetAsideAndReadAsEmpty()
+        {
+            Directory.CreateDirectory(folder);
+            string path = VisibilityHiddenRecord.PathFor(folder, Scene);
+            File.WriteAllText(path, "{\"entries\": 5}");
+            var loaded = VisibilityHiddenRecord.Load(folder, Scene);
+            Assert.AreEqual(0, loaded.entries.Count);
+            Assert.IsFalse(File.Exists(path), "The damaged file is moved out of the way, not overwritten.");
+            Assert.AreEqual(1, Directory.GetFiles(folder).Length, "The damaged file is kept beside.");
+        }
+
+        [Test]
+        public void ASceneNeverSavedKeepsNothing()
+        {
+            var record = VisibilityHiddenRecord.Load(folder, "");
+            record.Add(Entry("A", "r1"));
+            record.Save(folder);
+            Assert.IsFalse(Directory.Exists(folder) && Directory.GetFiles(folder).Length > 0);
+
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            try
+            {
+                var go = new GameObject("Unsaved");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
+                var renderer = go.AddComponent<MeshRenderer>();
+                Assert.IsNull(VisibilityHiddenRecord.IdOf(go));
+                Assert.IsNull(VisibilityHiddenRecord.EntryFor(go, new List<Renderer> { renderer }, "Unsaved", "Never seen"));
+            }
+            finally
+            {
+                EditorSceneManager.CloseScene(scene, true);
+            }
+        }
+    }
+}
