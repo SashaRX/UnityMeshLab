@@ -86,8 +86,9 @@ namespace SashaRX.UnityMeshLab
         static int EntryOfCollapsedSide(int from, int to, int[] oldPoints, int[] oldNext, double[] coordinates, Dictionary<(int, int), int> entryOf)
         {
             if (coordinates == null || oldNext[from] == to) return -1;
-            bool SamePlace(int a, int b) => coordinates[a * 3] == coordinates[b * 3]
-                && coordinates[a * 3 + 1] == coordinates[b * 3 + 1] && coordinates[a * 3 + 2] == coordinates[b * 3 + 2];
+            // The same place as the plan reads it (FbxGeometryCleanup's point slots): the same coordinates exactly.
+            bool SamePlace(int a, int b) => (coordinates[a * 3], coordinates[a * 3 + 1], coordinates[a * 3 + 2])
+                .Equals((coordinates[b * 3], coordinates[b * 3 + 1], coordinates[b * 3 + 2]));
             int found = -1;
             for (int corner = from, steps = 0; corner != to; corner = oldNext[corner], ++steps)
             {
