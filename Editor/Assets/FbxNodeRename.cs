@@ -237,6 +237,8 @@ namespace SashaRX.UnityMeshLab
             var data = SidecarStore.Load(plan.modelPath);
             if (data != null && (data.entries.Any(e => meshes.Contains(e.meshName)) || data.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName))))
                 return $"the sidecar keeps UV2 or collision of a mesh below '{plan.removed.name}'; it would be left behind";
+            // The files are read as saved: unsaved references would be written by Run's save after this check.
+            AssetDatabase.SaveAssets();
             var ids = new List<long>();
             foreach (var t in removed)
                 foreach (var (_, obj) in Objects(t))
