@@ -247,16 +247,29 @@ namespace SashaRX.UnityMeshLab
         bool CheckPart(Transform instanceRoot, string prefab)
         {
             if (InstanceNode(instanceRoot, part) == null) return false;
+            // A child carried with the part moves by the pivot in the part's space; its points shift by -pivot in
+            // its own, which cancels only where it stands against the part with no turn or scale, as in the model.
+            foreach (var node in instanceRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (node == null || !carried.Contains(PrefabUtility.GetCorrespondingObjectFromOriginalSource(node))) continue;
+                if (Quaternion.Angle(node.localRotation, Quaternion.identity) > 1e-3f || (node.localScale - Vector3.one).sqrMagnitude > 1e-10f)
+                {
+                    Refuse(prefab, $"'{instanceRoot.name}/{node.name}' moves with '{part.name}' and is turned or scaled against it here: its points would not stay; revert that override first");
+                    return false;
+                }
+            }
             foreach (var filter in instanceRoot.GetComponentsInChildren<MeshFilter>(true))
             {
                 var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter);
-                bool onPart = OnPart(filter.transform) && source != null;
-                if (onPart && filter.sharedMesh != source.sharedMesh)
+                // Whether its object moves with the part, and whether the filter is the model's own there.
+                bool hostMoves = OnPart(filter.transform);
+                if (hostMoves && filter.sharedMesh != null && (source == null || filter.sharedMesh != source.sharedMesh))
                 {
-                    Refuse(prefab, $"'{instanceRoot.name}/{filter.name}' shows '{(filter.sharedMesh != null ? filter.sharedMesh.name : "no mesh")}' instead of the model's mesh (an edit not saved into the FBX): save it or revert it first");
+                    string what = source == null ? "was added on it" : "replaces the model's mesh (an edit not saved into the FBX)";
+                    Refuse(prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', which {what}: it would move with '{part.name}' while its points do not; remove or revert it first");
                     return false;
                 }
-                if (!onPart && filter.sharedMesh != null && partMeshes.Contains(filter.sharedMesh))
+                if (!hostMoves && filter.sharedMesh != null && partMeshes.Contains(filter.sharedMesh))
                 {
                     Refuse(prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', which moves with '{part.name}' while this object does not: remove it or use a copy of the mesh first");
                     return false;
