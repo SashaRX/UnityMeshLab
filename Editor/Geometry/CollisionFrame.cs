@@ -96,11 +96,10 @@ namespace SashaRX.UnityMeshLab
                 for (int side = 0; side < 2; side++)
                 {
                     var key = Cell(side == 0 ? normal : -normal, cell);
-                    for (int dx = -1; dx <= 1; dx++)
-                    for (int dy = -1; dy <= 1; dy++)
-                    for (int dz = -1; dz <= 1; dz++)
+                    for (int around = 0; around < 27; around++)
                     {
-                        if (!cells.TryGetValue((key.Item1 + dx, key.Item2 + dy, key.Item3 + dz), out var near)) continue;
+                        var at = (key.Item1 + around % 3 - 1, key.Item2 + around / 3 % 3 - 1, key.Item3 + around / 9 - 1);
+                        if (!cells.TryGetValue(at, out var near)) continue;
                         foreach (int d in near)
                         {
                             if (found >= 0 && d >= found) continue;
