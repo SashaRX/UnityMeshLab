@@ -124,6 +124,12 @@ namespace SashaRX.UnityMeshLab
                 throw new FbxStructureRefusalException($"'{name}' is scaled differently along its axes: turned inside that scale its mesh would shear");
             if (parent != null && !Conformal(parentGlobal.linear))
                 throw new FbxStructureRefusalException($"'{parent.GetName()}' is scaled differently along its axes, which '{name}' would inherit otherwise once turned");
+            // Under the default inherit type a parent's mirror comes after the child's own turn, not as a product of
+            // matrices: the turn would land mirrored. So for the node's parent, and for the node over its own children.
+            if (parent != null && Determinant(parentGlobal.linear) <= 0)
+                throw new FbxStructureRefusalException($"'{parent.GetName()}' is mirrored, which '{name}' would inherit otherwise once turned");
+            if (!plan.alignToWorld && node.GetChildCount() > 0 && Determinant(global.linear) <= 0)
+                throw new FbxStructureRefusalException($"'{name}' is mirrored, which its children would inherit otherwise once it turns");
             if (plan.alignToWorld && Determinant(global.linear) <= 0)
                 throw new FbxStructureRefusalException($"'{name}' is mirrored: turned to the model's axes it would show its other side");
             const FbxNode.EPivotSet pivot = FbxNode.EPivotSet.eSourcePivot;
