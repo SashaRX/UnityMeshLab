@@ -58,6 +58,9 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<Mesh, string> colliderNodes = new Dictionary<Mesh, string>();
         // The meshes something shows where their own node's shift is the one that keeps them in place.
         readonly HashSet<Mesh> standard = new HashSet<Mesh>();
+        // Where each was first met: a prefab's path, or null for the open scenes.
+        readonly Dictionary<Mesh, string> standardAt = new Dictionary<Mesh, string>();
+        readonly Dictionary<Mesh, string> colliderAt = new Dictionary<Mesh, string>();
 
         /// <summary>
         /// The collision meshes whose points move otherwise than by their node's shift, so that the
@@ -142,11 +145,16 @@ namespace SashaRX.UnityMeshLab
             {
                 var meshNode = modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == pair.Key);
                 if (meshNode == null) continue;
-                var own = PivotMove.MeshOffset(modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, pivot);
-                if (Near(own, pair.Value)) continue;
+                // Compared where the node puts them, in the root's space: a node's scale makes a small
+                // difference in the mesh's own space a large one on the model.
+                var inModel = modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix;
+                var own = PivotMove.MeshOffset(inModel, pivot);
+                if (Near(inModel.MultiplyVector(own), inModel.MultiplyVector(pair.Value))) continue;
                 if (standard.Contains(pair.Key))
                 {
-                    Refuse(null, $"'{pair.Key.name}' is the mesh of MeshColliders on '{colliderNodes[pair.Key]}' and also stands with its own node '{meshNode.name}', placed otherwise: its points cannot follow both; remove one of them first");
+                    var why = $"'{pair.Key.name}' is the mesh of MeshColliders on '{colliderNodes[pair.Key]}' and also stands with its own node '{meshNode.name}', placed otherwise: its points cannot follow both; remove one of them first";
+                    Refuse(colliderAt[pair.Key], why);
+                    Refuse(standardAt[pair.Key], why);
                     continue;
                 }
                 notes.Add($"'{pair.Key.name}' moved with the MeshCollider on '{colliderNodes[pair.Key]}'; its own node '{meshNode.name}' no longer lines up with the model");
@@ -197,7 +205,7 @@ namespace SashaRX.UnityMeshLab
             var moved = new Dictionary<Transform, Vector3>();
             KeepNodes(t, t, Vector3.zero, pivot, shift, modelRoot, edits, moved);
             KeepAdded(t, t, shift, modelRoot, edits, moved);
-            string why = ColliderLeft(t, shift, moved);
+            string why = ColliderLeft(t, shift, moved, prefab);
             if (why != null) Refuse(prefab, why);
             return edits;
         }
@@ -207,7 +215,7 @@ namespace SashaRX.UnityMeshLab
         // on the geometry only where the two add up to the root's shift back. A collision mesh (_COL) that
         // would part takes, instead of its node's shift, the one that keeps it with this collider: one
         // shift for every such collider, checked against those already met.
-        string ColliderLeft(Transform instanceRoot, Vector3 shift, Dictionary<Transform, Vector3> moved)
+        string ColliderLeft(Transform instanceRoot, Vector3 shift, Dictionary<Transform, Vector3> moved, string prefab)
         {
             var modelRoot = model.transform;
             foreach (var collider in instanceRoot.GetComponentsInChildren<MeshCollider>(true))
@@ -216,7 +224,7 @@ namespace SashaRX.UnityMeshLab
                 if (mesh == null || !meshes.Contains(mesh)) continue;
                 if (FollowsOwnNode(collider))
                 {
-                    standard.Add(mesh);
+                    Standard(mesh, prefab);
                     continue;
                 }
                 if (!moved.TryGetValue(collider.transform, out var nodeMoved)) continue; // on an added object: Mismatch refuses it
@@ -230,7 +238,7 @@ namespace SashaRX.UnityMeshLab
                 float tolerance = 1e-5f * Mathf.Max(1f, Mathf.Max(pivot.magnitude, shift.magnitude));
                 if (left.magnitude <= tolerance)
                 {
-                    if (!colliderOffsets.ContainsKey(mesh)) standard.Add(mesh);
+                    if (!colliderOffsets.ContainsKey(mesh)) Standard(mesh, prefab);
                     continue;
                 }
                 string where = $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{mesh.name}'";
@@ -241,8 +249,14 @@ namespace SashaRX.UnityMeshLab
                 // The collision mesh's points take the shift that keeps them with this collider.
                 colliderOffsets.Add(mesh, placed.inverse.MultiplyVector(-(shift + nodeMoved)));
                 colliderNodes.Add(mesh, collider.name);
+                colliderAt.Add(mesh, prefab);
             }
             return null;
+        }
+
+        void Standard(Mesh mesh, string prefab)
+        {
+            if (standard.Add(mesh)) standardAt.Add(mesh, prefab);
         }
 
         /// <summary>
