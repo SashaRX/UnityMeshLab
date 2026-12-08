@@ -53,40 +53,47 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Why the node cannot be turned onto its box: what it shows, the sidecar, and what scenes and prefabs set on it.
-        static string AlignRefusal(Plan plan, Transform node, bool toWorld)
+        static string AlignRefusal(Plan plan, Transform node, bool toWorld) => FrameRefusal(plan, node, toWorld, "turn", needsMesh: true);
+
+        // Why the node's own space cannot change (a turn, a scale baked into its points) with nothing moving in the
+        // scene, or, with sceneChanges, with the node itself changing on screen; change words what happens ("turn").
+        static string FrameRefusal(Plan plan, Transform node, bool sceneChanges, string change, bool needsMesh)
         {
             if (node.GetComponent<SkinnedMeshRenderer>() != null) return $"'{node.name}' is skinned: its mesh follows its bones";
             var mesh = node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
-            if (mesh == null) return $"'{node.name}' shows no mesh of its own";
-            var other = plan.model.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.transform != node && f.sharedMesh == mesh);
-            if (other != null) return $"'{other.name}' shows the mesh of '{node.name}' too, and would turn with it";
-            if (toWorld && MeshNaming.LodIndex(node.name) >= 0)
-                return $"'{node.name}' is a LOD level: turned alone it would part from its other levels. Keep its place instead, or turn their parent";
+            if (mesh == null && needsMesh) return $"'{node.name}' shows no mesh of its own";
+            if (mesh != null)
+            {
+                var other = plan.model.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.transform != node && f.sharedMesh == mesh);
+                if (other != null) return $"'{other.name}' shows the mesh of '{node.name}' too, and its points would {change} with it";
+            }
+            if (sceneChanges && MeshNaming.LodIndex(node.name) >= 0)
+                return $"'{node.name}' is a LOD level: changed alone it would part from its other levels. Keep its place instead, or change their parent";
             var data = SidecarStore.Load(plan.modelPath);
-            if (data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name)))
+            if (mesh != null && data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name)))
                 return $"the sidecar keeps UV2 or collision of '{mesh.name}', made for its points as they stand now";
             // The files are read as saved: unsaved references would be written by Run's save after this check.
             AssetDatabase.SaveAssets();
             string guid = AssetDatabase.AssetPathToGUID(plan.modelPath);
-            // The mesh's points turn: whatever shows or collides with it elsewhere (another MeshFilter, a MeshCollider,
-            // an instance's own mesh set on this node's filter) would not take the node's turn with them.
+            // The mesh's points change: whatever shows or collides with it elsewhere (another MeshFilter, a MeshCollider,
+            // an instance's own mesh set on this node's filter) would not take the node's change with them.
             var drawn = new List<long>();
             foreach (var obj in new UnityEngine.Object[] { mesh, filter })
-                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) drawn.Add(id);
+                if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) drawn.Add(id);
             var users = FileIdRebind.References(guid, drawn);
             if (users.Count > 0)
                 return $"{users.Count} scene/prefab file(s) refer to the mesh of '{node.name}' or set its filter ({string.Join(", ", users.Take(3))}): " +
-                    "its points turn, which they would not follow. Revert or remove those first";
-            if (toWorld)
+                    $"its points {change}, which they would not follow. Revert or remove those first";
+            if (sceneChanges)
             {
-                // The part turns on screen: what an instance adds turns with it, but a placement of its own would not follow.
+                // The part changes on screen: what an instance adds changes with it, but a placement of its own would not follow.
                 var placed = AssetDatabase.TryGetGUIDAndLocalFileIdentifier(node, out _, out long nodeId)
                     ? FileIdRebind.PlacementOverrides(guid, new[] { nodeId }) : new List<string>();
                 return placed.Count == 0 ? null
                     : $"{placed.Count} scene/prefab file(s) override the place of '{node.name}' ({string.Join(", ", placed.Take(3))}): " +
-                      "the turn would not reach it there. Revert those overrides first";
+                      $"the {change} would not reach it there. Revert those overrides first";
             }
-            // Kept in place, the node's axes still turn: whatever an instance sets or adds on it would turn with them,
+            // Kept in place, the node's own space still changes: whatever an instance sets or adds on it would change with it,
             // and a child's placed by an instance would no longer stand where the file now keeps it.
             var ids = new List<long>();
             foreach (var obj in new UnityEngine.Object[] { node.gameObject, node })
@@ -94,14 +101,14 @@ namespace SashaRX.UnityMeshLab
             var files = FileIdRebind.References(guid, ids);
             if (files.Count > 0)
                 return $"{files.Count} scene/prefab file(s) override, add to or refer to '{node.name}' ({string.Join(", ", files.Take(3))}): " +
-                    "what they set or added would turn with its new axes. Revert or remove those first";
+                    $"what they set or added would {change} with its new space. Revert or remove those first";
             var children = new List<long>();
             foreach (Transform child in node)
                 if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(child, out _, out long id)) children.Add(id);
             var moved = FileIdRebind.PlacementOverrides(guid, children);
             return moved.Count == 0 ? null
                 : $"{moved.Count} scene/prefab file(s) override the place of a child of '{node.name}' ({string.Join(", ", moved.Take(3))}): " +
-                  "its values change with the turn, and the override would put it elsewhere. Revert those overrides first";
+                  $"its values change with the {change}, and the override would put it elsewhere. Revert those overrides first";
         }
 
         // The node's rotation takes the turn onto its mesh's least box, found here in the file's own space; the
