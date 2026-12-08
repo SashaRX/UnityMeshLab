@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Fixed
+- Cleanup ▸ Colliders: a collision mesh inside the FBX that no scene object uses is no longer reported as "has normals, tangents, UVs (can strip)" with the advice to Overwrite the FBX. Unity's model import gives every mesh normals and tangents whatever the file holds, so no FBX save could clear it and the finding stayed after every Overwrite; a MeshCollider reads only positions and triangles. A scene collision object's mesh is still checked and Fix still replaces it with a stripped copy.
 - UV2 Transfer: the list of meshes beside the canvas while each mesh has its own atlas stands behind a divider that is dragged (its width kept per project, a double click for the default), and a narrower window no longer pushes it out of the canvas column: the canvas gives way down to its least, then the two share the column. The list says what it is for (a title, a line and a tooltip), each mesh as a switch with its colour; **Per-mesh repack** is named **Atlas per mesh**, its tooltip saying what on and off give and that the list follows.
 - LOD Generator: the `_LOD0` name a generation gives the source object now reaches the FBX. When the save writes the generated levels, the source node and its mesh take the name through the FBX node rename (mesh IDs kept, scenes and prefabs using the model rebound); scenes with unsaved changes are offered to be saved first, and a refusal is logged with its reason.
 
