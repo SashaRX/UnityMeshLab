@@ -506,7 +506,8 @@ namespace SashaRX.UnityMeshLab
         void CheckHold(bool told, float progress, string detail)
         {
             if (stall != null) throw stall;
-            if (cancelRequested) throw new OperationCanceledException();
+            // Cancel asked while the step holds the editor (Escape, UiEscapeStop) is seen here: the strip cannot be pressed.
+            if (cancelRequested || UvProgress.CancelRequested) throw new OperationCanceledException();
             long now = Stopwatch.GetTimestamp();
             // The step's first progress told is a move: none was told before it (NaN).
             bool moved = float.IsNaN(holdFraction) || Math.Abs(progress - holdFraction) > 1e-6f || detail != holdDetail;

@@ -247,6 +247,11 @@ The window never freezes the editor.
   `UiJob.MainStallSeconds` (1 min). A loop whose end hangs on the data (`while (true)`,
   a front, a queue) takes a `UiLoopGuard` with a limit well above any real run: past
   it the loop throws an error naming it, and the guard is a checkpoint too.
+  While the editor is held, the strip's Cancel cannot be pressed: holding Escape in
+  the editor's window (Windows) asks the cancelable operation in flight to stop, from
+  a watch thread (`UiEscapeStop`), as Cancel does. A loop on the main thread therefore
+  looks at its cancel (`UvProgress.CancelRequested`, or `UiJob.Checkpoint`) every so
+  often, and its operation is begun with `cancelable: true`.
 - A file is written whole or not at all: `WholeFile` writes a temporary file beside
   the target and swaps it in when it is complete (an FBX through `FbxExport`, which
   does the same). Never `File.WriteAll…` on the file itself. Files, assets and the
