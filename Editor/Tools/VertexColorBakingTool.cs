@@ -732,6 +732,7 @@ namespace SashaRX.UnityMeshLab
                 RestorePreview();
             if (bakeKind != BakeKind.Layers) RestoreLayerPreview();
             else RequestLayers();
+            if (bakeKind == BakeKind.AO && !BakeInFlight) ActivatePreview();
             Repaint();
         }
 
@@ -2386,7 +2387,8 @@ namespace SashaRX.UnityMeshLab
 
         void ActivatePreview()
         {
-            if (bakedFinalAO == null || previewActive) return;
+            // The Layers preview owns the model while Layers is chosen; AO's comes back on a switch to AO.
+            if (bakedFinalAO == null || previewActive || bakeKind == BakeKind.Layers) return;
             PreviewMaterial();
             ActivateAoPreview();
         }

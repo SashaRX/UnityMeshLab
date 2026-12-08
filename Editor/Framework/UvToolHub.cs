@@ -2258,6 +2258,7 @@ namespace SashaRX.UnityMeshLab
             var layers = new List<PreviewSafetyGuard.MaterialLayer>();
             CheckerTexturePreview.CollectMaterialLayers(renderer, layers);
             ShellColorModelPreview.CollectMaterialLayers(renderer, layers);
+            PreviewMeshSwaps.CollectMaterialLayers(renderer, layers);
             if (PreviewSafetyGuard.HasLightmapPreviewLayers)
             {
                 foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>()) {

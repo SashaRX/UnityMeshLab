@@ -269,7 +269,7 @@ namespace SashaRX.UnityMeshLab
                     break;
             }
             if (!UiSection.Fold(shapeFold, "Shape", false, ShapeSummary(field))) return;
-            UiFields.Range("In Range", "The part of the field stretched to 0..1.", ref field.inMin, ref field.inMax, -1f, 2f);
+            UiFields.Range("In Range", "The part of the field stretched to 0..1.", ref field.inMin, ref field.inMax, -1f, 2f, whole: false);
             field.repeat = Mathf.Max(0.01f, UiFields.Float("Repeat", "How many times the field runs over its range: with Repeat or Ping-Pong, stripes and bands.", field.repeat));
             field.wrap = UiFields.Choice("Wrap", "Past 1: held (Clamp), starting again (Repeat) or turning back (Ping-Pong).", field.wrap);
             field.cut = UiFields.Choice("Cut", "Smooth keeps the value; Step is 1 past the edge; Window is 1 between the two edges.", field.cut);
@@ -446,6 +446,8 @@ namespace SashaRX.UnityMeshLab
             if (task.IsFaulted)
             {
                 layerFailed = true;
+                layerColors = null;
+                RestoreLayerPreview();
                 UvtLog.Error("[Vertex Colors] The layer stack failed: " + task.Exception?.GetBaseException().Message);
             }
             else if (!task.IsCanceled && task.Result != null && layerTaskTargets == layerTargets && !layerDirty)
@@ -460,6 +462,7 @@ namespace SashaRX.UnityMeshLab
         void StartLayerRun()
         {
             layerDirty = false;
+            layerFailed = false;
             if (layerTargets.Count == 0) { layerColors = null; return; }
             if (layerModel == null)
             {
@@ -499,7 +502,7 @@ namespace SashaRX.UnityMeshLab
 
         void ShowLayerPreview()
         {
-            if (!shown || bakeKind != BakeKind.Layers || layerColors == null || layerColors.Length != layerTargets.Count) return;
+            if (!shown || !layerPreviewOn || bakeKind != BakeKind.Layers || layerColors == null || layerColors.Length != layerTargets.Count) return;
             var material = PreviewMaterial();
             for (int i = 0; i < layerTargets.Count; i++)
             {
@@ -557,8 +560,16 @@ namespace SashaRX.UnityMeshLab
         // steps, where its colours still hold.
         static void LayerPreviewOwner(VertexColorBakingTool tool, bool on)
         {
-            if (on) PreviewMeshSwaps.Register(tool, tool.RestoreLayerPreviewFor);
+            if (on) PreviewMeshSwaps.Register(tool, tool.RestoreLayerPreviewFor, tool.CollectLayerMaterialLayers);
             else PreviewMeshSwaps.Unregister(tool);
+        }
+
+        // The authored slots under the preview material, so a material inspection reads them, not the preview.
+        void CollectLayerMaterialLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
+        {
+            foreach (var (filter, _, materials) in layerPreviewBackups)
+                if (filter != null && filter.GetComponent<Renderer>() == renderer)
+                    layers.Add(new PreviewSafetyGuard.MaterialLayer(previewMaterial, materials));
         }
 
         // showAgain: a save or play mode puts the preview back afterwards; another preview taking the

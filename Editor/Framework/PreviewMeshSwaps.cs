@@ -6,29 +6,45 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
     internal static class PreviewMeshSwaps
     {
         static readonly Dictionary<object, Action<bool>> restores = new Dictionary<object, Action<bool>>();
+        static readonly Dictionary<object, Action<Renderer, List<PreviewSafetyGuard.MaterialLayer>>> materialLayers =
+            new Dictionary<object, Action<Renderer, List<PreviewSafetyGuard.MaterialLayer>>>();
 
         /// <summary>An owner's swaps stand in the scene; <paramref name="restore"/> puts the model's own back,
         /// and its argument says whether the owner may show its preview again once the caller is done.</summary>
-        internal static void Register(object owner, Action<bool> restore)
+        internal static void Register(object owner, Action<bool> restore,
+            Action<Renderer, List<PreviewSafetyGuard.MaterialLayer>> collectMaterialLayers = null)
         {
-            if (owner != null && restore != null) restores[owner] = restore;
+            if (owner == null || restore == null) return;
+            restores[owner] = restore;
+            if (collectMaterialLayers != null) materialLayers[owner] = collectMaterialLayers;
         }
 
         /// <summary>An owner's swaps are gone.</summary>
         internal static void Unregister(object owner)
         {
-            if (owner != null) restores.Remove(owner);
+            if (owner == null) return;
+            restores.Remove(owner);
+            materialLayers.Remove(owner);
         }
 
         /// <summary>Every registered owner puts the model's own meshes and materials back. With
         /// <paramref name="showAgain"/> (a save, play mode) an owner shows its preview again afterwards; without
         /// it (another preview takes the model, a rebuild) it leaves the model to the caller.</summary>
+        /// <summary>The preview materials the owners put on <paramref name="renderer"/> and the slots they
+        /// replaced, for UvToolHub.OriginalPreviewMaterials to unwind.</summary>
+        internal static void CollectMaterialLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
+        {
+            foreach (var collect in materialLayers.Values.ToList())
+                collect(renderer, layers);
+        }
+
         internal static void RestoreAll(bool showAgain)
         {
             foreach (var restore in restores.Values.ToList())
