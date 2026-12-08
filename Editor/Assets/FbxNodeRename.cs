@@ -306,6 +306,23 @@ namespace SashaRX.UnityMeshLab
             var named = meshes.Select(m => m.name).ToList();
             if (data != null && (data.entries.Any(e => named.Contains(e.meshName)) || data.collisionEntries.Any(e => named.Contains(e.sourceMeshName))))
                 return "the sidecar keeps UV2 or collision of a picked mesh, which the merge would leave behind";
+            // An instance that places one branch otherwise than the file would put the merged polygons elsewhere there.
+            var placed = new HashSet<Transform>();
+            foreach (var t in plan.mergedAway)
+            {
+                var common = t.parent;
+                while (common != null && !plan.mergeInto.IsChildOf(common)) common = common.parent;
+                for (var at = t.parent; at != null && at != common; at = at.parent) placed.Add(at);
+                for (var at = plan.mergeInto; at != null && at != common; at = at.parent) placed.Add(at);
+            }
+            AssetDatabase.SaveAssets();
+            var placedIds = new List<long>();
+            foreach (var t in placed)
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id)) placedIds.Add(id);
+            var overridden = FileIdRebind.PlacementOverrides(AssetDatabase.AssetPathToGUID(plan.modelPath), placedIds);
+            if (overridden.Count > 0)
+                return $"{overridden.Count} scene/prefab file(s) override the place of '{string.Join("', '", placed.Select(t => t.name))}' " +
+                    $"({string.Join(", ", overridden.Take(3))}): the merged polygons would stand elsewhere there. Revert those overrides first";
             return RemovalRefusal(plan, plan.mergedAway.ToArray(),
                 plan.mergedAway.Count == 1 ? $"'{plan.mergedAway[0].name}'" : $"the {plan.mergedAway.Count} nodes merged away");
         }
