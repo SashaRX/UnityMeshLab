@@ -329,8 +329,8 @@ namespace SashaRX.UnityMeshLab
                 FbxCollisionPlacement.Verify(document, sourceFbxPath, structure.rootPlacements);
             // A pivot move is imported once more too: each shifted mesh must come back with every
             // vertex where the shift put it.
-            if (hasStructure && structure.pointShifts.Count > 0)
-                PivotMove.Verify(document, sourceFbxPath, structure.pointShifts);
+            if (hasStructure && (structure.pointShifts.Count > 0 || structure.nodeMoves.Count > 0))
+                PivotMove.Verify(document, sourceFbxPath, structure);
             var wholeMeshes = options.wholeMeshes;
             if (wholeMeshes.Count > 0)
             {

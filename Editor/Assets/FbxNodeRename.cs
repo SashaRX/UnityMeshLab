@@ -3,7 +3,8 @@
 // prefabs that override or extend the model's objects are rebound to the objects' new IDs (Unity
 // numbers a model's objects by their place in its hierarchy, so a rename moves a node and all
 // below it), and the sidecar's names and paths follow. The one rename every tool uses (Prefab
-// Builder among them): never rename a node in a tool's own FBX write.
+// Builder among them): never rename a node in a tool's own FBX write. A node is moved under another
+// parent (Reparent) the same way: it keeps its place in the scene, and what uses the model is rebound.
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 using System;
@@ -58,6 +59,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The meshes the import named otherwise, old name to new (told by the first import).</summary>
             internal readonly Dictionary<string, string> meshNames = new Dictionary<string, string>(StringComparer.Ordinal);
             internal readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
+            /// <summary>A node moved under another parent (Reparent), and that parent; null for a rename.</summary>
+            internal Transform moved, newParent;
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
@@ -87,7 +90,29 @@ namespace SashaRX.UnityMeshLab
             var plan = MakePlan(modelPath, changes, out outcome.refusal);
             outcome.refusal ??= OpenWorkRefusal(modelPath);
             if (!outcome.Done || plan.changed.Count == 0) return outcome;
+            return Run(plan, outcome);
+        }
 
+        /// <summary>
+        /// Moves the node of the model at <paramref name="modelPath"/> at <paramref name="path"/> under the
+        /// node at <paramref name="newParentPath"/> ("." for the model's root), in its FBX, keeping its place
+        /// in the scene, and rebinds the project's uses of the model to the moved objects. Refused where an
+        /// instance overrides the place of the node or of a node between its old and new parent, which the
+        /// move would put elsewhere.
+        /// </summary>
+        internal static Outcome Reparent(string modelPath, string path, string newParentPath)
+        {
+            var outcome = new Outcome();
+            var plan = MakeMovePlan(modelPath, path, newParentPath, out outcome.refusal);
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            outcome.refusal ??= OverrideRefusal(plan);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
+        static Outcome Run(Plan plan, Outcome outcome)
+        {
+            string modelPath = plan.modelPath;
             // The rebind rewrites the saved files and reimports them: an asset's unsaved edits go
             // to its file first, or the reimport would drop them (scenes and Prefab Mode are refused above).
             AssetDatabase.SaveAssets();
@@ -100,7 +125,7 @@ namespace SashaRX.UnityMeshLab
                 outcome.refusal = ex.Message;
                 return outcome;
             }
-            outcome.renamed = plan.changed.Count;
+            outcome.renamed = plan.changed.Count + (plan.moved != null ? 1 : 0);
             // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
             RenameInSidecar(plan, null);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
@@ -122,8 +147,10 @@ namespace SashaRX.UnityMeshLab
             outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
             foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             ReloadScenes(outcome.rebound);
-            UvtLog.Info($"[FBX Rename] '{modelPath}': {string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"))}; " +
-                $"{outcome.rebound.Count} scene/prefab file(s) rebound");
+            string what = plan.moved != null
+                ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
+                : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
+            UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
             foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
             return outcome;
         }
@@ -160,9 +187,62 @@ namespace SashaRX.UnityMeshLab
             return plan;
         }
 
+        static Plan MakeMovePlan(string modelPath, string path, string newParentPath, out string refusal)
+        {
+            var plan = new Plan { modelPath = modelPath };
+            refusal = ModelRefusal(modelPath, null);
+            if (refusal != null) return plan;
+            plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            var root = plan.model.transform;
+            var node = string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
+            var parent = newParentPath == "." ? root : CollisionHierarchyAnalyzer.Find(root, newParentPath);
+            refusal = node == null ? "pick a part of the model: its root stands for the file and has no parent in it"
+                : parent == null ? $"'{CollisionHierarchyAnalyzer.NodeName(newParentPath)}' is not a node of the model"
+                : parent == node.parent ? $"'{node.name}' is under '{parent.name}' already"
+                : parent.IsChildOf(node) ? $"'{node.name}' cannot go under '{parent.name}', which is below it"
+                : null;
+            if (refusal != null) return plan;
+            plan.moved = node;
+            plan.newParent = parent;
+            var names = new Dictionary<Transform, string>();
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == root) continue;
+                var entry = new Node
+                {
+                    transform = t, oldName = t.name, newName = t.name,
+                    oldPath = CollisionHierarchyAnalyzer.RelativePath(root, t),
+                    newPath = NewPath(root, t, names, node, parent),
+                };
+                plan.nodes.Add(entry);
+                plan.paths[entry.oldPath] = entry.newPath;
+            }
+            return plan;
+        }
+
+        // The model's instances keep a node where the model puts it, unless one overrides its place: the
+        // moved node's own, or one of the nodes it hung under or will hang under (below the parent both
+        // share), whose override it no longer, or newly, follows.
+        static string OverrideRefusal(Plan plan)
+        {
+            if (plan.moved == null) return null;
+            var common = plan.moved.parent;
+            while (!plan.newParent.IsChildOf(common)) common = common.parent;
+            var placed = new List<Transform> { plan.moved };
+            for (var t = plan.moved.parent; t != common; t = t.parent) placed.Add(t);
+            for (var t = plan.newParent; t != common; t = t.parent) placed.Add(t);
+            var ids = new List<long>();
+            foreach (var t in placed)
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id)) ids.Add(id);
+            var files = FileIdRebind.PlacementOverrides(AssetDatabase.AssetPathToGUID(plan.modelPath), ids);
+            if (files.Count == 0) return null;
+            return $"{files.Count} scene/prefab file(s) override the place of '{string.Join("', '", placed.Select(t => t.name))}' " +
+                $"({string.Join(", ", files.Take(3))}): the move would put '{plan.moved.name}' elsewhere there. Revert those overrides first";
+        }
+
         static string ModelRefusal(string modelPath, IReadOnlyList<Change> changes)
         {
-            if (changes == null || changes.Count == 0) return "no node to rename";
+            if (changes != null && changes.Count == 0) return "no node to rename";
             if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
                 return $"'{modelPath}' is not an FBX";
             if (!(AssetImporter.GetAtPath(modelPath) is ModelImporter) || AssetDatabase.LoadAssetAtPath<GameObject>(modelPath) == null)
@@ -204,22 +284,33 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        static string NewPath(Transform root, Transform node, Dictionary<Transform, string> names)
+        static string NewPath(Transform root, Transform node, Dictionary<Transform, string> names, Transform moved = null, Transform newParent = null)
         {
+            string Name(Transform t) => names.TryGetValue(t, out string n) ? n : t.name;
             var parts = new List<string>();
-            for (; node != null && node != root; node = node.parent)
+            while (node != null && node != root)
             {
-                string name = names.TryGetValue(node, out string n) ? n : node.name;
+                var parent = node == moved ? newParent : node.parent;
+                string name = Name(node);
                 int ordinal = 0;
-                for (int i = 0; i < node.GetSiblingIndex(); i++)
+                foreach (var sibling in FinalChildren(parent, moved, newParent))
                 {
-                    var sibling = node.parent.GetChild(i);
-                    if ((names.TryGetValue(sibling, out string s) ? s : sibling.name) == name) ordinal++;
+                    if (sibling == node) break;
+                    if (Name(sibling) == name) ordinal++;
                 }
                 parts.Add(CollisionHierarchyAnalyzer.PathPart(name, ordinal));
+                node = parent;
             }
             parts.Reverse();
             return string.Join("/", parts);
+        }
+
+        // A parent's children after the move: the moved node leaves its old parent and comes last under its new one (FBX AddChild).
+        static IEnumerable<Transform> FinalChildren(Transform parent, Transform moved, Transform newParent)
+        {
+            foreach (Transform child in parent)
+                if (child != moved) yield return child;
+            if (moved != null && parent == newParent) yield return moved;
         }
 
         // A scene or prefab that holds the model and is open with unsaved changes would lose its
@@ -386,17 +477,188 @@ namespace SashaRX.UnityMeshLab
                     mesh.SetName(node.newName);
                 fbx.SetName(node.newName);
             }
+            if (plan.moved != null) MoveNode(document, root, plan, importer.preserveHierarchy);
             document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
         }
 
+        // The moved node under its new parent, its translation, rotation and scaling set so that it stands
+        // where it stood: refused where its transform is more than those three (pivots, offsets, pre- or
+        // post-rotation, another rotation order or inherit type) or the new parent would need a shear.
+        static void MoveNode(FbxSourceDocument document, FbxNode root, Plan plan, bool preserveHierarchy)
+        {
+            string oldPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.moved);
+            string parentPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.newParent);
+            string name = plan.moved.name;
+            var node = FbxNodeAt(root, oldPath)
+                ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
+            var parent = parentPath == "." ? root : FbxNodeAt(root, parentPath)
+                ?? throw new FbxStructureRefusalException($"'{plan.newParent.name}' was not found in the FBX at the place the import shows it");
+            string why = PlacementRefusal(node);
+            if (why != null) throw new FbxStructureRefusalException($"'{name}' {why}; it cannot be moved under another node keeping its place");
+            for (var at = node; at != null; at = at.GetParent())
+                if (FbxStructureEdit.HasTransformAnimation(at))
+                    throw new FbxStructureRefusalException($"'{name}': '{at.GetName()}' is animated; an animated node keeps its place only under its own parent");
+            for (var at = parent; at != null; at = at.GetParent())
+                if (FbxStructureEdit.HasTransformAnimation(at))
+                    throw new FbxStructureRefusalException($"'{plan.newParent.name}': '{at.GetName()}' is animated; '{name}' would move with it");
+            // Unity takes the file's only top-level node as the model's root: the move must not change how many there are.
+            var sceneRoot = document.Scene.GetRootNode();
+            int before = sceneRoot.GetChildCount();
+            int after = before - (node.GetParent() == sceneRoot ? 1 : 0) + (parent == sceneRoot ? 1 : 0);
+            if (!preserveHierarchy && (before == 1) != (after == 1))
+                throw new FbxStructureRefusalException("the move would change which node Unity imports as the model's root");
+            var parentGlobal = FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform());
+            // The file's default inherit type (RrSs) takes the parent's scale after the node's own rotation: the
+            // same as a product of matrices only where that scale is alike along every axis and mirrors nothing
+            // (a mirror is a scale of -1 along one axis, which does not commute with the node's turn).
+            if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrSs
+                && (!Conformal(parentGlobal.linear) || Determinant(parentGlobal.linear) <= 0))
+                throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled differently along its axes or mirrored, which '{name}' would inherit otherwise than it shows");
+            var local = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Of(node.EvaluateGlobalTransform()),
+                Inverse(parentGlobal)
+                ?? throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled to zero in the FBX"));
+            if (!Decompose(local.linear, out var scaling, out var euler))
+                throw new FbxStructureRefusalException($"'{name}' would need a shear under '{plan.newParent.name}' (a turn inside a scale that differs along its axes)");
+            var t = new FbxVector4(local.translation[0], local.translation[1], local.translation[2], 1);
+            var r = new FbxVector4(euler[0], euler[1], euler[2], 0);
+            var s = new FbxVector4(scaling[0], scaling[1], scaling[2], 0);
+            // The SDK's own matrix for those values must be the one wanted: the rotation order and its signs are the SDK's.
+            if (!Same(FbxPolygonCopy.Affine.Of(new FbxAMatrix(t, r, s)), local))
+                throw new FbxStructureRefusalException($"'{name}': its place under '{plan.newParent.name}' could not be written as a translation, rotation and scaling");
+            // A child that does not inherit its parent's scale (Rrs) undoes the parent's own local scaling: a
+            // new scaling of the moved node would resize it. Children of the other inherit types take the
+            // parent's global transform, which the move keeps.
+            var oldScaling = node.LclScaling.Get();
+            bool rescaled = Math.Abs(oldScaling.X - s.X) > 1e-9 * Math.Max(1, Math.Abs(s.X))
+                || Math.Abs(oldScaling.Y - s.Y) > 1e-9 * Math.Max(1, Math.Abs(s.Y))
+                || Math.Abs(oldScaling.Z - s.Z) > 1e-9 * Math.Max(1, Math.Abs(s.Z));
+            if (rescaled)
+                for (int i = 0; i < node.GetChildCount(); i++)
+                    if (node.GetChild(i).InheritType.Get() == FbxTransform.EInheritType.eInheritRrs)
+                        throw new FbxStructureRefusalException($"'{name}' would take a new scaling under '{plan.newParent.name}', and its child '{node.GetChild(i).GetName()}', which does not inherit its parent's scale, would change size");
+            node.GetParent()?.RemoveChild(node);
+            parent.AddChild(node);
+            node.LclTranslation.Set(new FbxDouble3(t.X, t.Y, t.Z));
+            node.LclRotation.Set(new FbxDouble3(r.X, r.Y, r.Z));
+            node.LclScaling.Set(new FbxDouble3(s.X, s.Y, s.Z));
+        }
+
+        // Why the node's local transform is more than a translation, an XYZ rotation and a scaling; null when it is not.
+        static string PlacementRefusal(FbxNode node)
+        {
+            const FbxNode.EPivotSet pivot = FbxNode.EPivotSet.eSourcePivot;
+            static bool Zero(FbxVector4 v) => Math.Abs(v.X) < 1e-12 && Math.Abs(v.Y) < 1e-12 && Math.Abs(v.Z) < 1e-12;
+            node.GetRotationOrder(pivot, out int order);
+            if (order != 0) return "has a rotation order other than XYZ";
+            if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrs) return "does not inherit its parent's scale";
+            if (!Zero(node.GetRotationOffset(pivot)) || !Zero(node.GetRotationPivot(pivot)) || !Zero(node.GetScalingOffset(pivot))
+                || !Zero(node.GetScalingPivot(pivot)) || !Zero(node.GetPreRotation(pivot)) || !Zero(node.GetPostRotation(pivot)))
+                return "has pivots, offsets or a pre- or post-rotation";
+            return FbxStructureEdit.HasTransformCurves(node) ? "has transform curves" : null;
+        }
+
+        // Whether a linear map (row by row) is a turn, maybe mirrored, times one scale: columns at right angles and of one length.
+        static bool Conformal(double[] m)
+        {
+            double Dot(int a, int b) => m[a] * m[b] + m[3 + a] * m[3 + b] + m[6 + a] * m[6 + b];
+            double size = Math.Max(Dot(0, 0), Math.Max(Dot(1, 1), Dot(2, 2)));
+            if (size <= 0) return false;
+            double tolerance = 1e-6 * size;
+            return Math.Abs(Dot(0, 0) - Dot(1, 1)) <= tolerance && Math.Abs(Dot(0, 0) - Dot(2, 2)) <= tolerance
+                && Math.Abs(Dot(0, 1)) <= tolerance && Math.Abs(Dot(0, 2)) <= tolerance && Math.Abs(Dot(1, 2)) <= tolerance;
+        }
+
+        static double Determinant(double[] m) =>
+            m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+
+        static FbxPolygonCopy.Affine Inverse(FbxPolygonCopy.Affine a)
+        {
+            var m = a.linear;
+            double det = Determinant(m);
+            if (Math.Abs(det) < 1e-18) return null;
+            var inv = new FbxPolygonCopy.Affine();
+            var l = inv.linear;
+            l[0] = (m[4] * m[8] - m[5] * m[7]) / det; l[1] = (m[2] * m[7] - m[1] * m[8]) / det; l[2] = (m[1] * m[5] - m[2] * m[4]) / det;
+            l[3] = (m[5] * m[6] - m[3] * m[8]) / det; l[4] = (m[0] * m[8] - m[2] * m[6]) / det; l[5] = (m[2] * m[3] - m[0] * m[5]) / det;
+            l[6] = (m[3] * m[7] - m[4] * m[6]) / det; l[7] = (m[1] * m[6] - m[0] * m[7]) / det; l[8] = (m[0] * m[4] - m[1] * m[3]) / det;
+            for (int r = 0; r < 3; r++)
+                inv.translation[r] = -(l[r * 3] * a.translation[0] + l[r * 3 + 1] * a.translation[1] + l[r * 3 + 2] * a.translation[2]);
+            return inv;
+        }
+
+        static bool Same(FbxPolygonCopy.Affine a, FbxPolygonCopy.Affine b)
+        {
+            double scale = 1;
+            for (int i = 0; i < 9; i++) scale = Math.Max(scale, Math.Abs(a.linear[i]));
+            for (int i = 0; i < 3; i++) scale = Math.Max(scale, Math.Abs(a.translation[i]));
+            for (int i = 0; i < 9; i++) if (Math.Abs(a.linear[i] - b.linear[i]) > 1e-6 * scale) return false;
+            for (int i = 0; i < 3; i++) if (Math.Abs(a.translation[i] - b.translation[i]) > 1e-6 * scale) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// A linear map (row by row) as a rotation after a scaling along the axes: the scaling, and the rotation
+        /// as XYZ Euler angles in degrees (X first, then Y, then Z: R = Rz·Ry·Rx). False where the map has a
+        /// shear (no such pair gives it back) or no inverse. A mirror goes into the X scaling.
+        /// </summary>
+        internal static bool Decompose(double[] m, out double[] scaling, out double[] euler)
+        {
+            scaling = new double[3];
+            euler = new double[3];
+            for (int c = 0; c < 3; c++) scaling[c] = Math.Sqrt(m[c] * m[c] + m[3 + c] * m[3 + c] + m[6 + c] * m[6 + c]);
+            if (scaling.Any(v => v < 1e-12)) return false;
+            double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+            if (det < 0) scaling[0] = -scaling[0];
+            var r = new double[9];
+            for (int row = 0; row < 3; row++)
+                for (int c = 0; c < 3; c++) r[row * 3 + c] = m[row * 3 + c] / scaling[c];
+            double y = Math.Asin(Math.Max(-1, Math.Min(1, -r[6])));
+            double x, z;
+            if (Math.Abs(Math.Cos(y)) > 1e-6)
+            {
+                x = Math.Atan2(r[7], r[8]);
+                z = Math.Atan2(r[3], r[0]);
+            }
+            else
+            {
+                x = Math.Atan2(-r[5], r[4]);
+                z = 0;
+            }
+            const double degrees = 180 / Math.PI;
+            euler[0] = x * degrees;
+            euler[1] = y * degrees;
+            euler[2] = z * degrees;
+            // Back again: a shear is what this pair cannot give.
+            var back = Compose(scaling, x, y, z);
+            double size = 1;
+            foreach (double v in m) size = Math.Max(size, Math.Abs(v));
+            for (int i = 0; i < 9; i++) if (Math.Abs(back[i] - m[i]) > 1e-7 * size) return false;
+            return true;
+        }
+
+        static double[] Compose(double[] scaling, double x, double y, double z)
+        {
+            double cx = Math.Cos(x), sx = Math.Sin(x), cy = Math.Cos(y), sy = Math.Sin(y), cz = Math.Cos(z), sz = Math.Sin(z);
+            var r = new[]
+            {
+                cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
+                sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
+                -sy, cy * sx, cy * cx,
+            };
+            var m = new double[9];
+            for (int row = 0; row < 3; row++)
+                for (int c = 0; c < 3; c++) m[row * 3 + c] = r[row * 3 + c] * scaling[c];
+            return m;
+        }
+
         // Unity imports the FBX's only top-level node as the model root, unless the importer keeps the hierarchy.
-        static FbxNode ImportRoot(FbxScene scene, bool preserveHierarchy)
+        internal static FbxNode ImportRoot(FbxScene scene, bool preserveHierarchy)
         {
             var root = scene.GetRootNode();
             return !preserveHierarchy && root.GetChildCount() == 1 ? root.GetChild(0) : root;
         }
 
-        static FbxNode FbxNodeAt(FbxNode root, string path)
+        internal static FbxNode FbxNodeAt(FbxNode root, string path)
         {
             var node = root;
             foreach (string part in path.Split('/'))

@@ -105,6 +105,105 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(PivotMove.Difference(split, expected, false), "a layout split otherwise (generated lightmap UVs) is compared as points");
             StringAssert.Contains("from where the move puts it", PivotMove.Difference(new[] { expected[0], expected[1] }, expected, false), "a point missing from the import");
         }
+
+        // A model: Root / Part (a mesh, turned and scaled) / { Part_COL (a mesh, untouched), Handle (a mesh, turned), Part_Collider (scaled) }.
+        static GameObject PartModel(out Transform part, out Transform collision, out Transform handle, out Transform scaled)
+        {
+            var root = new GameObject("Root");
+            part = Node("Part", root.transform, new Vector3(2, 0, 1), Quaternion.Euler(0, 30, 0), new Vector3(2, 1, 1));
+            collision = Node("Part_COL", part, new Vector3(0, .5f, 0), Quaternion.identity, Vector3.one);
+            handle = Node("Handle", part, new Vector3(.4f, .2f, 0), Quaternion.Euler(90, 0, 0), Vector3.one);
+            scaled = Node("Part_Collider", part, Vector3.zero, Quaternion.identity, Vector3.one * 1.5f);
+            return root;
+        }
+
+        static Transform Node(string name, Transform parent, Vector3 position, Quaternion rotation, Vector3 scale)
+        {
+            var t = new GameObject(name).transform;
+            t.SetParent(parent, false);
+            t.localPosition = position;
+            t.localRotation = rotation;
+            t.localScale = scale;
+            var mesh = new Mesh { name = name + "Mesh", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
+            t.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+            return t;
+        }
+
+        static void DestroyModel(GameObject root)
+        {
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true)) Object.DestroyImmediate(filter.sharedMesh);
+            Object.DestroyImmediate(root);
+        }
+
+        static PivotTarget TargetOf(GameObject root)
+        {
+            var target = new PivotTarget { model = root };
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                target.meshes.Add((filter.name, filter.sharedMesh, root.transform.worldToLocalMatrix * filter.transform.localToWorldMatrix));
+                target.meshNodes.Add(filter.transform);
+            }
+            return target;
+        }
+
+        [Test]
+        public void Carried_IsTheCollisionChildrenThatStandWithThePart()
+        {
+            var root = PartModel(out var part, out var collision, out _, out _);
+            try
+            {
+                CollectionAssert.AreEqual(new[] { collision }, PivotMove.Carried(part), "a turned node or one not named as collision stays; a scaled _Collider too");
+            }
+            finally { DestroyModel(root); }
+        }
+
+        [Test]
+        public void PlanPart_MovesTheNodeAndKeepsEverythingElseWhereItWas()
+        {
+            var root = PartModel(out var part, out var collision, out var handle, out var scaled);
+            using var plan = new FbxStructurePlan();
+            try
+            {
+                var pivot = new Vector3(.5f, -.25f, .1f);
+                var points = new System.Collections.Generic.Dictionary<Transform, Vector3>();
+                foreach (var node in new[] { part, collision, handle, scaled })
+                    points[node] = node.TransformPoint(new Vector3(.3f, .7f, -.2f));
+                Assert.IsNull(PivotMove.PlanPart(TargetOf(root), part, pivot, plan));
+
+                Assert.AreEqual(1, plan.nodeMoves.Count);
+                var move = plan.nodeMoves[0];
+                Assert.AreEqual("Part[0]", move.path);
+                Assert.AreEqual("PartMesh", move.referenceMesh, "the part's own mesh relates the spaces");
+                CollectionAssert.AreEqual(new[] { "Part[0]/Part_COL[0]" }, move.carried);
+                CollectionAssert.AreEquivalent(new[] { "Part[0]/Handle[0]", "Part[0]/Part_Collider[0]" }, move.kept.ConvertAll(k => k.path));
+                CollectionAssert.AreEquivalent(new[] { "PartMesh", "Part_COLMesh" }, plan.pointShifts.ConvertAll(s => s.name), "the part's points and its carried child's move; the others' do not");
+                foreach (var shift in plan.pointShifts)
+                    Assert.That(Vector3.Distance(-pivot, shift.offset), Is.LessThan(1e-6f));
+
+                // Put the model where the plan says it imports: every point of every mesh stays where it was.
+                part.localPosition = move.expected;
+                foreach (var (path, expected) in move.kept) CollisionHierarchyAnalyzer.Find(root.transform, path).localPosition = expected;
+                foreach (var node in new[] { part, collision })
+                    Assert.That(Vector3.Distance(points[node], node.TransformPoint(new Vector3(.3f, .7f, -.2f) - pivot)), Is.LessThan(1e-4f), node.name + " (points shifted)");
+                foreach (var node in new[] { handle, scaled })
+                    Assert.That(Vector3.Distance(points[node], node.TransformPoint(new Vector3(.3f, .7f, -.2f))), Is.LessThan(1e-4f), node.name + " (kept in place)");
+                Assert.IsNull(PivotMove.NodePlacement(root, plan.nodeMoves), "the moved model passes the trial import's check");
+                handle.localPosition += Vector3.up * .01f;
+                StringAssert.Contains("'Handle' imports", PivotMove.NodePlacement(root, plan.nodeMoves));
+            }
+            finally { DestroyModel(root); }
+        }
+
+        [Test]
+        public void Solve3_InvertsAMapAndRefusesOneWithoutInverse()
+        {
+            var m = new double[] { 2, 0, 0, 0, 0, -3, 0, 1, 0 };
+            var x = FbxStructureWrite.Solve3(m, new double[] { 4, 6, 5 });
+            Assert.AreEqual(2, x[0], 1e-12);
+            Assert.AreEqual(5, x[1], 1e-12);
+            Assert.AreEqual(-2, x[2], 1e-12);
+            Assert.IsNull(FbxStructureWrite.Solve3(new double[] { 1, 2, 3, 2, 4, 6, 0, 0, 1 }, new double[] { 1, 1, 1 }));
+        }
 #endif
     }
 }
