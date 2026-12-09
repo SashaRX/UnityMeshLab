@@ -28,13 +28,17 @@ namespace SashaRX.UnityMeshLab
                 internal string guid;
                 internal bool binary;
                 // The GUIDs the file names. A binary file's are not in its text: they are what Unity's asset database
-                // says it depends on (directly or through other assets), read on the main thread a few files a step (ReadBinaryNames); until
-                // then namesRead is false and the file is asked about by itself.
+                // says it depends on directly, read on the main thread a few files a step (ReadBinaryNames); until
+                // then namesRead is false and the file is asked about by itself. Direct ones only, so the entry holds
+                // while the file does: a chain through other indexed files follows their own names as they stand now.
                 internal string[] names = Array.Empty<string>();
                 internal bool namesRead;
+                // A binary file that depends on a scene, prefab or asset the index does not list (one in a package):
+                // the chain through it is not in the index, so the file is still asked about by itself, each time.
+                internal bool reachesOutside;
             }
 
-            const int FormatVersion = 2;
+            const int FormatVersion = 3;
             const string CachePath = "Library/MeshLab/ReferenceIndex.bin";
             static readonly object gate = new object();
             static ReferenceIndex shared;
@@ -94,14 +98,23 @@ namespace SashaRX.UnityMeshLab
                 => entries.Where(e => e.Value.binary && !e.Value.namesRead).Select(e => (e.Key, e.Value.stamp)).ToList();
 
             /// <summary>
-            /// What the asset database says the binary file depends on, directly or not, by GUID; kept only while the file stands
-            /// as it was listed (an update since, which read it again, keeps its own entry).
+            /// The binary files whose use of an asset the index cannot answer: names not read yet, or a dependency on a file
+            /// it does not list. A check asks the asset database about these by themselves.
             /// </summary>
-            internal bool SetBinaryNames(string file, (long, long) stamp, string[] guids)
+            internal IEnumerable<string> BinaryToAsk()
+                => entries.Where(e => e.Value.binary && (!e.Value.namesRead || e.Value.reachesOutside)).Select(e => e.Key);
+
+            /// <summary>
+            /// What the asset database says the binary file depends on directly, by GUID, and whether one of those is a
+            /// file the index does not list; kept only while the file stands as it was listed (an update since, which read
+            /// it again, keeps its own entry).
+            /// </summary>
+            internal bool SetBinaryNames(string file, (long, long) stamp, string[] guids, bool reachesOutside)
             {
                 if (!entries.TryGetValue(file, out var entry) || !entry.binary || entry.namesRead || entry.stamp != stamp) return false;
                 entry.names = guids;
                 entry.namesRead = true;
+                entry.reachesOutside = reachesOutside;
                 fileOf = null;
                 namedBy = null;
                 dirty = true;
@@ -271,6 +284,7 @@ namespace SashaRX.UnityMeshLab
                         entry.guid = g < 0 ? null : table[g];
                         entry.binary = reader.ReadBoolean();
                         entry.namesRead = reader.ReadBoolean();
+                        entry.reachesOutside = reader.ReadBoolean();
                         entry.names = new string[reader.ReadInt32()];
                         for (int n = 0; n < entry.names.Length; n++) entry.names[n] = table[reader.ReadInt32()];
                         index.entries[file] = entry;
@@ -312,6 +326,7 @@ namespace SashaRX.UnityMeshLab
                         writer.Write(row.guid);
                         writer.Write(row.entry.binary);
                         writer.Write(row.entry.namesRead);
+                        writer.Write(row.entry.reachesOutside);
                         writer.Write(row.names.Length);
                         foreach (int n in row.names) writer.Write(n);
                     }

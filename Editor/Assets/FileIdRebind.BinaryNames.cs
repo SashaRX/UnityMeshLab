@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab
     internal static partial class FileIdRebind
     {
         /// <summary>
-        /// Reads into the reference index what each binary file it has not read yet depends on, directly or not, as the asset
+        /// Reads into the reference index what each binary file it has not read yet depends on directly, as the asset
         /// database says, a file per call and <paramref name="stepSeconds"/> per step, then takes <paramref name="files"/>'
         /// users again. Main thread. A file read once stays read in Library/ until it changes, so a project pays this once.
         /// </summary>
@@ -29,17 +29,20 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < unread.Count; i++)
             {
                 var (file, stamp) = unread[i];
-                // One asset's dependencies, from the asset database (nothing loaded): a step per few files. Every
-                // asset it reaches, not only those it names: a chain through an asset the index does not list (a prefab
-                // in a package) still leads to the model. A chain through indexed files follows their own names as well.
-                string[] guids = AssetDatabase.GetDependencies(file, true)
+                // One asset's direct dependencies, from the asset database (nothing loaded): a step per few files. A
+                // chain through indexed files follows their names as they stand at each check; one through a scene,
+                // prefab or asset the index does not list (in a package) is marked, and the file asked about each time.
+                var direct = AssetDatabase.GetDependencies(file, false)
                     .Where(d => !string.Equals(d, file, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                bool outside = direct.Any(d => !d.StartsWith("Assets/", StringComparison.Ordinal) && IsTextAssetPath(d));
+                string[] guids = direct
                     .Select(AssetDatabase.AssetPathToGUID)
                     .Where(g => !string.IsNullOrEmpty(g))
                     .Distinct(StringComparer.Ordinal)
                     .Select(string.Intern)
                     .ToArray();
-                if (ReferenceIndex.With(index => index.SetBinaryNames(file, stamp, guids))) added = true;
+                if (ReferenceIndex.With(index => index.SetBinaryNames(file, stamp, guids, outside))) added = true;
                 if (clock.Elapsed.TotalSeconds > stepSeconds)
                 {
                     yield return (i + 1f) / unread.Count;
@@ -53,5 +56,7 @@ namespace SashaRX.UnityMeshLab
             }
             yield return 1f;
         }
+
+        static bool IsTextAssetPath(string path) => TextExtensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase));
     }
 }

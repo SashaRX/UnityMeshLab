@@ -44,7 +44,7 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The files saved as binary that use the model, directly or through a chain of assets, as far as the index knows them.</summary>
             internal IReadOnlyCollection<string> BinaryUsers => binaryUsers;
 
-            /// <summary>The files saved as binary whose dependencies the index has not read yet (<see cref="ReadBinaryNames"/>).</summary>
+            /// <summary>The files saved as binary whose use of the model the index cannot answer: dependencies not read yet (<see cref="ReadBinaryNames"/>), or one on a file it does not list.</summary>
             internal IReadOnlyCollection<string> BinaryUnread => binaryUnread;
 
             /// <summary>Takes the users from the index again (after <see cref="ReadBinaryNames"/> added to it). Main thread or worker.</summary>
@@ -115,7 +115,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     users = index.Users(guid);
                     binary = new HashSet<string>(index.BinaryFiles, StringComparer.Ordinal);
-                    binaryUnread = new HashSet<string>(index.BinaryUnread().Select(b => b.file), StringComparer.Ordinal);
+                    binaryUnread = new HashSet<string>(index.BinaryToAsk(), StringComparer.Ordinal);
                     binaryUsers = new HashSet<string>(StringComparer.Ordinal);
                     guidOf = new Dictionary<string, string>(StringComparer.Ordinal);
                     var found = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
