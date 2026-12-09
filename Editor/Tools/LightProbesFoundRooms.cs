@@ -137,7 +137,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Warning, $"The scene names no room ({ProjectRules.zonePrefix}*): every room here is new.");
                 return;
             }
-            var held = new HashSet<string>(foundRoomZones.Where(match => match.zone != null).Select(match => match.zone));
+            var held = new HashSet<string>(foundRoomZones.Where(match => match.keys != null).SelectMany(match => match.keys));
             int inZones = foundRoomZones.Count(match => match.zone != null), over = foundRoomZones.Count(match => match.zone != null && match.zones > 1 && match.share < .9f);
             int fresh = rooms.Count - inZones;
             UiStatus.Line(UiState.Ok, $"In your zones: {inZones} rooms in {held.Count} of {namedRooms.Count - (zoneGroups?.Count ?? 0)} zones ({ProjectRules.zonePrefix}*)"
@@ -266,6 +266,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static GUIStyle foundRoomLabel;
+        static GUIStyle FoundRoomLabel => foundRoomLabel ??= new GUIStyle(EditorStyles.helpBox) { fontSize = 11, richText = false };
 
         // Each room as the outline of its floor, thick, in a colour of its own (none red or blue, which the A* graph's gizmo
         // and the problem marks use), and its name and area over its largest piece's floor: not the box around it, which may
@@ -275,7 +276,6 @@ namespace SashaRX.UnityMeshLab
             var rooms = FoundRooms;
             if (rooms == null || !showFoundRooms || Event.current.type != EventType.Repaint)
                 return;
-            foundRoomLabel ??= new GUIStyle(EditorStyles.helpBox) { fontSize = 11, richText = false };
             var lift = new Vector3(0f, ProbeRoomFinder.OutlineLift, 0f);
             for (int i = 0; i < rooms.Count; i++)
             {
@@ -295,7 +295,7 @@ namespace SashaRX.UnityMeshLab
                     Handles.DrawLine(room.Outline[p], room.Outline[p + 1], 3f);
                 var labelled = room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box;
                 var at = new Vector3(labelled.center.x, labelled.min.y + new ProbeRoomFinderSettings().WallMargin + 1f, labelled.center.z);
-                Handles.Label(at, $"{FoundRoomTitle(i)} · {room.Area:0} m²", foundRoomLabel);
+                Handles.Label(at, $"{FoundRoomTitle(i)} · {room.Area:0} m²", FoundRoomLabel);
             }
         }
     }

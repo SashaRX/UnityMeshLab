@@ -65,6 +65,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARoomOverTwoZonesKeepsBothZonesKeys()
+        {
+            var cells = Rect(0, 0, 12, 12).ToList();   // one room 6 × 6 m, half in each zone
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            var zones = new Dictionary<string, Bounds>
+            {
+                ["Area_A"] = new Bounds(new Vector3(1.25f, 1.5f, 2.75f), new Vector3(3f, 4f, 6f)),
+                ["Area_B"] = new Bounds(new Vector3(4.25f, 1.5f, 2.75f), new Vector3(3f, 4f, 6f)),
+            };
+            var matches = ProbeRoomFinder.MatchZones(rooms, cells, Column, Vector3.zero, zones);
+
+            Assert.AreEqual(2, matches[0].zones);
+            CollectionAssert.AreEqual(new[] { "Area_A", "Area_B" }, matches[0].keys,
+                "Both zones hold a room found: neither may be listed as a zone with no room.");
+        }
+
+        [Test]
         public void TwoRoomsJoinedByADoorwayAreTwoRooms()
         {
             var cells = new List<ProbeRoomCell>();

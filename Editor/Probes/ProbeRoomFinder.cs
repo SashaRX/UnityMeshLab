@@ -62,6 +62,9 @@ namespace SashaRX.UnityMeshLab
         public string zone;
         public float share;
         public int zones;
+        // Every zone that holds any of the room's places, by key in ordinal order (zone among them): a zone a room reaches
+        // into holds a room found, even where another zone holds more of it.
+        public string[] keys;
     }
 
     // How rooms are told apart.
@@ -369,29 +372,39 @@ namespace SashaRX.UnityMeshLab
                 foreach (int i in rooms[r].Cells)
                 {
                     var cell = cells[i];
-                    var point = new Vector3(origin.x + cell.x * columnSize, cell.floor + 1f, origin.z + cell.z * columnSize);
-                    string best = null;
-                    float volume = float.MaxValue;
-                    foreach (var zone in boxes)
-                    {
-                        if (!zone.Value.Contains(point))
-                            continue;
-                        var size = zone.Value.size;
-                        if (size.x * size.y * size.z < volume)
-                        {
-                            volume = size.x * size.y * size.z;
-                            best = zone.Key;
-                        }
-                    }
+                    string best = SmallestZoneAt(boxes, new Vector3(origin.x + cell.x * columnSize, cell.floor + 1f, origin.z + cell.z * columnSize));
                     if (best != null)
                         counts[best] = counts.TryGetValue(best, out int n) ? n + 1 : 1;
                 }
                 if (counts.Count == 0)
                     continue;
                 var top = counts.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key, StringComparer.Ordinal).First();
-                matches[r] = new ProbeRoomZoneMatch { zone = top.Key, share = top.Value / (float)Mathf.Max(1, rooms[r].Cells.Count), zones = counts.Count };
+                matches[r] = new ProbeRoomZoneMatch
+                {
+                    zone = top.Key, share = top.Value / (float)Mathf.Max(1, rooms[r].Cells.Count), zones = counts.Count,
+                    keys = counts.Keys.OrderBy(key => key, StringComparer.Ordinal).ToArray(),
+                };
             }
             return matches;
+        }
+
+        // The smallest zone box around a point, or null.
+        static string SmallestZoneAt(List<KeyValuePair<string, Bounds>> boxes, Vector3 point)
+        {
+            string best = null;
+            float volume = float.MaxValue;
+            foreach (var zone in boxes)
+            {
+                if (!zone.Value.Contains(point))
+                    continue;
+                var size = zone.Value.size;
+                if (size.x * size.y * size.z < volume)
+                {
+                    volume = size.x * size.y * size.z;
+                    best = zone.Key;
+                }
+            }
+            return best;
         }
 
         // How far over its floor a room's outline is drawn.
