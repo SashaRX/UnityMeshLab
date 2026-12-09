@@ -557,7 +557,7 @@ namespace SashaRX.UnityMeshLab
             // The canvas and the list each stand in an area of their own, at the widths worked out above: a
             // GUILayout group grows to its widest row (the status bar's fixed buttons), which pushed the list
             // past the window's edge and cut it off. The slots are taken in the layout, their places read on
-            // the events that lay them out and used on the next Layout too, so both passes draw the same.
+            // Repaint and used by the events after it, so both passes draw the same.
             EditorGUILayout.BeginHorizontal(GUILayout.Width(canvasColumn), GUILayout.ExpandHeight(true));
             Rect canvasSlot = GUILayoutUtility.GetRect(canvasW, canvasW, 0f, float.MaxValue,
                 GUILayout.Width(canvasW), GUILayout.ExpandHeight(true));
@@ -565,7 +565,8 @@ namespace SashaRX.UnityMeshLab
             if (showGroupPanel)
                 GUILayoutUtility.GetRect(groupPanelW, groupPanelW, 0f, float.MaxValue, GUILayout.Width(groupPanelW), GUILayout.ExpandHeight(true));
             EditorGUILayout.EndHorizontal();
-            if (Event.current.type != EventType.Layout)
+            // Read on Repaint only: an event already used (a divider took the click) lays nothing out.
+            if (Event.current.type == EventType.Repaint)
             {
                 columnTop = canvasSlot.y;
                 columnHeight = canvasSlot.height;
