@@ -960,7 +960,8 @@ namespace SashaRX.UnityMeshLab
                     case LODGroup _: return false;
                     case MeshFilter filter: return Named(filter.sharedMesh);
                     case SkinnedMeshRenderer skinned: return Named(skinned.sharedMesh) || skinned.sharedMaterials.Any(Named);
-                    case Renderer renderer: return renderer.sharedMaterials.Any(Named);
+                    // Any other renderer (a particle system's meshes) falls to its serialized references below.
+                    case MeshRenderer renderer: return renderer.sharedMaterials.Any(Named) || Named(renderer.additionalVertexStreams);
                     case MeshCollider collider: return Named(collider.sharedMesh) || Named(collider.sharedMaterial);
                     case Collider collider: return Named(collider.sharedMaterial);
                 }
