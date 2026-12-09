@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
+# meshlab-rays on Linux links Embree's archives as a group: $<LINK_GROUP> needs CMake 3.24 there.
 project(xatlas-unity-bridge LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -195,9 +196,14 @@ if(MESHLAB_RAYS)
     set(EMBREE_TASKING_SYSTEM INTERNAL CACHE STRING "" FORCE)
     FetchContent_MakeAvailable(embree)
     add_library(meshlab-rays SHARED src/meshlab_rays.cpp)
-    # Embree's static archives call one another both ways (the ISA kernels call back into libembree4's BVH code): the core
-    # archive is named again after the kernels, or a linker that reads each archive once leaves those calls unresolved.
-    target_link_libraries(meshlab-rays PRIVATE embree embree_sse42 embree_avx embree_avx2 embree)
+    # Embree's static archives call one another both ways (the ISA kernels call back into libembree4's BVH code, the
+    # BVH factories into the kernels): on GNU ld they go into one group the linker reads until nothing new resolves.
+    set(MESHLAB_EMBREE_ARCHIVES embree embree_sse42 embree_avx embree_avx2 simd lexers sys math tasking)
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(meshlab-rays PRIVATE "$<LINK_GROUP:RESCAN,${MESHLAB_EMBREE_ARCHIVES}>" ${CMAKE_DL_LIBS})
+    else()
+        target_link_libraries(meshlab-rays PRIVATE embree)
+    endif()
     set_target_properties(meshlab-rays PROPERTIES OUTPUT_NAME "meshlab-rays" CXX_VISIBILITY_PRESET hidden)
     if(WIN32)
         set_target_properties(meshlab-rays PROPERTIES PREFIX "")
