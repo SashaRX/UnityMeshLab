@@ -286,6 +286,33 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnotherLevelsMesh_IsReadInItsOwnRenderersFrame()
+        {
+            Model(1);
+            // LOD1 of the block: a mesh twice the size on a node at half the scale, moved so that it stands where LOD0 does.
+            CollisionTestShapes.GridBox(new Vector3(4, 2, 2), 2, out var positions, out var indices);
+            var mesh = new Mesh { name = "Block0_LOD1" };
+            mesh.SetVertices(positions);
+            mesh.SetTriangles(indices, 0);
+            owned.Add(mesh);
+            var node = new GameObject("Block0_LOD1");
+            owned.Add(node);
+            node.transform.SetParent(Ctx.LodGroup.transform, false);
+            node.transform.localScale = Vector3.one * .5f;
+            node.AddComponent<MeshFilter>().sharedMesh = mesh;
+            Ctx.MeshEntries.Add(new MeshEntry { renderer = node.AddComponent<MeshRenderer>(), originalMesh = mesh, include = true, lodIndex = 1 });
+            Parts(CollisionPlan.Method.Lod).lod = 1;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            Assert.AreEqual(CollisionReport.Built.Lod, Report[0].built, Report[0].error);
+            // In the frame of the LOD0 node, where the collider is kept: the block's own 2 × 1 × 1.
+            var size = Generated[0].bounds.size;
+            Assert.AreEqual(2f, size.x, .01f);
+            Assert.AreEqual(1f, size.y, .01f);
+            Assert.AreEqual(1f, size.z, .01f);
+        }
+
+        [Test]
         public void AMeshOnAModelThatMoves_IsNotBuilt_AndSaysWhy()
         {
             Model(2);

@@ -614,8 +614,11 @@ namespace SashaRX.UnityMeshLab
                     {
                         var own = NodeOf(root, piece);
                         var node = own ?? frame;
-                        var mesh = settings.method == CollisionPlan.Method.Lod ? LodMesh(piece, settings.lod) : piece.mesh;
-                        var toPart = frame.worldToLocalMatrix * node.localToWorldMatrix;
+                        var mesh = piece.mesh;
+                        var from = node;
+                        // Another level's mesh lies in its own renderer's frame, which need not be the source level's.
+                        if (settings.method == CollisionPlan.Method.Lod) mesh = LodMesh(piece, settings.lod, ref from);
+                        var toPart = frame.worldToLocalMatrix * from.localToWorldMatrix;
                         var bounds = InModel(piece.mesh.bounds, root.worldToLocalMatrix * node.localToWorldMatrix);
                         if (source.members.Count > 0) size.Encapsulate(bounds);
                         else size = bounds;
@@ -671,11 +674,15 @@ namespace SashaRX.UnityMeshLab
             return ordinal < 0 || step.EndsWith("[0]", StringComparison.Ordinal) ? name : name + step.Substring(ordinal);
         }
 
-        // The mesh of the part a source belongs to on another LOD level, or null.
-        Mesh LodMesh(Source source, int level)
+        // The mesh of the part a source belongs to on another LOD level, with the node it lies on, or null.
+        Mesh LodMesh(Source source, int level, ref Transform node)
         {
             foreach (var entry in LodEntries(source))
-                if (entry.lodIndex == level) return entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
+            {
+                if (entry.lodIndex != level) continue;
+                node = entry.renderer.transform;
+                return entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
+            }
             return null;
         }
 
