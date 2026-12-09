@@ -1,0 +1,65 @@
+// rays_test.cpp — meshlab-rays against hand-worked answers: a unit square of two triangles in the XZ plane at y = 0.
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+
+struct V3 { float x, y, z; };
+struct Ray { V3 origin, direction; float maxDistance; };
+struct Hit { int triangle; float distance, u, v; };
+struct Near { int triangle; float distSq; V3 point; };
+
+extern "C" {
+int meshLabRaysVersion();
+void* meshLabRaysCreate(const V3*, int, const int*, int);
+void meshLabRaysDestroy(void*);
+int meshLabRaysOccluded1(const void*, const Ray*);
+int meshLabRaysIntersect1(const void*, const Ray*, Hit*);
+int meshLabRaysNearest1(const void*, const V3*, float, Near*);
+int meshLabRaysOccluded(const void*, const Ray*, int, uint8_t*);
+}
+
+static int failures = 0;
+static void Check(bool ok, const char* what) { if (!ok) { std::printf("FAIL: %s\n", what); failures++; } }
+
+int main()
+{
+    Check(meshLabRaysVersion() == 1, "version");
+    const V3 v[] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 } };
+    const int t[] = { 0, 2, 1, 0, 3, 2 };
+    Check(meshLabRaysCreate(v, 4, t, 0) == nullptr, "no triangles: no scene");
+    void* s = meshLabRaysCreate(v, 4, t, 2);
+    Check(s != nullptr, "scene");
+    if (!s) return 1;
+
+    Ray down { { .25f, 1, .75f }, { 0, -1, 0 }, 2 };
+    Check(meshLabRaysOccluded1(s, &down) == 1, "down ray blocked");
+    Ray up { { .25f, -1, .75f }, { 0, 1, 0 }, 2 };
+    Check(meshLabRaysOccluded1(s, &up) == 1, "back face blocks too");
+    Ray shortRay { { .25f, 1, .75f }, { 0, -1, 0 }, .5f };
+    Check(meshLabRaysOccluded1(s, &shortRay) == 0, "segment ending above the square is clear");
+    Ray beside { { 2, 1, 2 }, { 0, -1, 0 }, 2 };
+    Check(meshLabRaysOccluded1(s, &beside) == 0, "ray beside the square is clear");
+    Ray none { { .25f, 1, .75f }, { 0, -1, 0 }, 0 };
+    Check(meshLabRaysOccluded1(s, &none) == 0, "zero length is clear");
+
+    Hit h {};
+    Check(meshLabRaysIntersect1(s, &down, &h) == 1 && h.triangle == 1 && std::fabs(h.distance - 1) < 1e-6f, "closest hit on triangle 1 at 1");
+    Check(meshLabRaysIntersect1(s, &beside, &h) == 1 && h.triangle == -1, "miss answers -1");
+
+    Near n {};
+    V3 p { .75f, .5f, .25f };
+    Check(meshLabRaysNearest1(s, &p, 0, &n) == 1 && n.triangle == 0 && std::fabs(n.distSq - .25f) < 1e-6f
+        && std::fabs(n.point.y) < 1e-6f, "nearest point below on triangle 0");
+    Check(meshLabRaysNearest1(s, &p, .4f, &n) == 1 && n.triangle == -1, "nothing within the reach");
+    V3 corner { 2, 0, 2 };
+    Check(meshLabRaysNearest1(s, &corner, 0, &n) == 1 && std::fabs(n.distSq - 2) < 1e-5f, "nearest corner");
+
+    Ray rays[3] = { down, beside, up };
+    uint8_t blocked[3] = { 9, 9, 9 };
+    Check(meshLabRaysOccluded(s, rays, 3, blocked) == 1 && blocked[0] == 1 && blocked[1] == 0 && blocked[2] == 1, "batch");
+    Check(meshLabRaysOccluded(nullptr, rays, 3, blocked) == 0, "null scene refused");
+
+    meshLabRaysDestroy(s);
+    std::printf(failures ? "%d failed\n" : "rays: all passed\n", failures);
+    return failures ? 1 : 0;
+}

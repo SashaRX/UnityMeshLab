@@ -1,0 +1,219 @@
+// meshlab_rays.cpp — triangle ray queries through Intel Embree 4 (Apache-2.0), the native backend of TriangleRays
+// (Editor/Core/TriangleRays.cs). A scene is one static triangle mesh, built once and then queried from any number of
+// threads at once: occlusion (is anything on the segment), the closest hit, the nearest point. Triangles are hit from
+// either side, as TriangleBvh hits them. One Embree device serves the whole process (made on first use, never released:
+// Unity reloads its scripts but keeps the plugin loaded, and a device per reload would leave its threads behind).
+// A plain C ABI of blittable structs; every entry checks its pointers and counts and answers 0 on a bad call.
+
+#if defined(_WIN32)
+#define MESHLAB_RAYS_API extern "C" __declspec(dllexport)
+#else
+#define MESHLAB_RAYS_API extern "C" __attribute__((visibility("default")))
+#endif
+#include <embree4/rtcore.h>
+#include <cfloat>
+#include <cmath>
+#include <cstdint>
+#include <mutex>
+#include <new>
+
+namespace {
+
+struct V3 { float x, y, z; };
+struct Ray { V3 origin, direction; float maxDistance; };      // 28 bytes
+struct Hit { int triangle; float distance, u, v; };           // 16 bytes: u, v weigh the triangle's 2nd and 3rd corners
+struct Near { int triangle; float distSq; V3 point; };        // 20 bytes
+static_assert(sizeof(Ray) == 28 && sizeof(Hit) == 16 && sizeof(Near) == 20, "managed ABI");
+
+std::mutex deviceLock;
+RTCDevice device = nullptr;
+
+RTCDevice Device()
+{
+    std::lock_guard<std::mutex> lock(deviceLock);
+    if (!device) device = rtcNewDevice(nullptr);
+    return device;
+}
+
+struct Scene
+{
+    RTCScene scene = nullptr;
+    const V3* vertices = nullptr;   // Embree's own copies, alive with the scene
+    const int* indices = nullptr;
+    ~Scene() { if (scene) rtcReleaseScene(scene); }
+};
+
+void SetRay(RTCRay& r, const Ray& q)
+{
+    r.org_x = q.origin.x; r.org_y = q.origin.y; r.org_z = q.origin.z; r.tnear = 0;
+    r.dir_x = q.direction.x; r.dir_y = q.direction.y; r.dir_z = q.direction.z; r.time = 0;
+    r.tfar = q.maxDistance; r.mask = 0xFFFFFFFFu; r.id = 0; r.flags = 0;
+}
+
+bool Occluded(const Scene& s, const Ray& q)
+{
+    if (!(q.maxDistance > 0)) return false;
+    RTCRay r; SetRay(r, q);
+    rtcOccluded1(s.scene, &r);
+    return r.tfar < 0;
+}
+
+Hit Intersect(const Scene& s, const Ray& q)
+{
+    if (!(q.maxDistance > 0)) return { -1, 0, 0, 0 };
+    RTCRayHit rh; SetRay(rh.ray, q);
+    rh.hit.geomID = RTC_INVALID_GEOMETRY_ID; rh.hit.primID = RTC_INVALID_GEOMETRY_ID; rh.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
+    rtcIntersect1(s.scene, &rh);
+    if (rh.hit.geomID == RTC_INVALID_GEOMETRY_ID) return { -1, 0, 0, 0 };
+    return { (int)rh.hit.primID, rh.ray.tfar, rh.hit.u, rh.hit.v };
+}
+
+V3 Sub(V3 a, V3 b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
+float Dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V3 Mad(V3 a, float s, V3 b) { return { a.x + s * b.x, a.y + s * b.y, a.z + s * b.z }; }
+
+// The closest point of a triangle (Ericson, Real-Time Collision Detection 5.1.5), as TriangleBvh.ClosestPointOnTriangle.
+V3 Closest(V3 p, V3 a, V3 b, V3 c)
+{
+    V3 ab = Sub(b, a), ac = Sub(c, a), ap = Sub(p, a);
+    float d1 = Dot(ab, ap), d2 = Dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return a;
+    V3 bp = Sub(p, b); float d3 = Dot(ab, bp), d4 = Dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return b;
+    float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return Mad(a, d1 / (d1 - d3), ab);
+    V3 cp = Sub(p, c); float d5 = Dot(ab, cp), d6 = Dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return c;
+    float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return Mad(a, d2 / (d2 - d6), ac);
+    float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return Mad(b, (d4 - d3) / ((d4 - d3) + (d5 - d6)), Sub(c, b));
+    float sum = va + vb + vc;
+    if (!(sum > 0)) // a triangle without area: its nearest corner
+    {
+        float da = Dot(Sub(p, a), Sub(p, a)), db = Dot(Sub(p, b), Sub(p, b)), dc = Dot(Sub(p, c), Sub(p, c));
+        return da <= db && da <= dc ? a : db <= dc ? b : c;
+    }
+    float denom = 1 / sum;
+    return Mad(Mad(a, vb * denom, ab), vc * denom, ac);
+}
+
+struct NearContext { const Scene* scene; Near best; };
+
+bool NearPrimitive(RTCPointQueryFunctionArguments* args)
+{
+    auto& c = *static_cast<NearContext*>(args->userPtr);
+    const int* t = c.scene->indices + (size_t)args->primID * 3;
+    V3 p { args->query->x, args->query->y, args->query->z };
+    V3 q = Closest(p, c.scene->vertices[t[0]], c.scene->vertices[t[1]], c.scene->vertices[t[2]]);
+    V3 d = Sub(q, p);
+    float distSq = Dot(d, d);
+    // The lower triangle wins a tie, so the answer does not hang on the order the tree visits them in.
+    if (distSq < c.best.distSq || (distSq == c.best.distSq && (int)args->primID < c.best.triangle))
+    {
+        c.best = { (int)args->primID, distSq, q };
+        args->query->radius = std::sqrt(distSq);
+        return true;
+    }
+    return false;
+}
+
+Near Nearest(const Scene& s, V3 p, float maxDistance)
+{
+    bool bounded = maxDistance > 0 && maxDistance < 1e18f;
+    RTCPointQuery q { p.x, p.y, p.z, 0, bounded ? maxDistance : INFINITY };
+    NearContext c { &s, { -1, bounded ? maxDistance * maxDistance : FLT_MAX, { 0, 0, 0 } } };
+    RTCPointQueryContext context;
+    rtcInitPointQueryContext(&context);
+    rtcPointQuery(s.scene, &q, &context, NearPrimitive, &c);
+    return c.best;
+}
+
+} // namespace
+
+// The ABI's version: the managed side refuses a library that answers another.
+MESHLAB_RAYS_API int meshLabRaysVersion() { return 1; }
+
+// A scene of the triangles, or null (no device, bad input, Embree's error). The arrays are copied: the caller's may go.
+// An index out of range is taken as 0 (a triangle on the first vertex), as the managed side refuses such input first.
+MESHLAB_RAYS_API void* meshLabRaysCreate(const V3* vertices, int vertexCount, const int* indices, int triangleCount)
+{
+    if (!vertices || !indices || vertexCount <= 0 || triangleCount <= 0) return nullptr;
+    RTCDevice d = Device();
+    if (!d) return nullptr;
+    auto* s = new (std::nothrow) Scene();
+    if (!s) return nullptr;
+    s->scene = rtcNewScene(d);
+    if (!s->scene) { delete s; return nullptr; }
+    rtcSetSceneBuildQuality(s->scene, RTC_BUILD_QUALITY_MEDIUM);
+    rtcSetSceneFlags(s->scene, RTC_SCENE_FLAG_ROBUST);
+    RTCGeometry g = rtcNewGeometry(d, RTC_GEOMETRY_TYPE_TRIANGLE);
+    if (!g) { delete s; return nullptr; }
+    // One more vertex than used: Embree reads 16 bytes at the last one.
+    auto* vb = static_cast<V3*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, sizeof(V3), (size_t)vertexCount + 1));
+    auto* ib = static_cast<int*>(rtcSetNewGeometryBuffer(g, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, 3 * sizeof(int), (size_t)triangleCount));
+    if (!vb || !ib) { rtcReleaseGeometry(g); delete s; return nullptr; }
+    for (int i = 0; i < vertexCount; i++) vb[i] = vertices[i];
+    vb[vertexCount] = { 0, 0, 0 };
+    for (size_t i = 0; i < (size_t)triangleCount * 3; i++)
+    {
+        int k = indices[i];
+        ib[i] = k < 0 || k >= vertexCount ? 0 : k;
+    }
+    s->vertices = vb;
+    s->indices = ib;
+    rtcCommitGeometry(g);
+    rtcAttachGeometry(s->scene, g);
+    rtcReleaseGeometry(g);
+    rtcCommitScene(s->scene);
+    if (rtcGetDeviceError(d) != RTC_ERROR_NONE) { delete s; return nullptr; }
+    return s;
+}
+
+MESHLAB_RAYS_API void meshLabRaysDestroy(void* scene) { delete static_cast<Scene*>(scene); }
+
+// One ray, any thread: 1 when something lies on the ray before maxDistance.
+MESHLAB_RAYS_API int meshLabRaysOccluded1(const void* scene, const Ray* ray)
+{
+    return scene && ray && Occluded(*static_cast<const Scene*>(scene), *ray) ? 1 : 0;
+}
+
+MESHLAB_RAYS_API int meshLabRaysIntersect1(const void* scene, const Ray* ray, Hit* hit)
+{
+    if (!scene || !ray || !hit) return 0;
+    *hit = Intersect(*static_cast<const Scene*>(scene), *ray);
+    return 1;
+}
+
+// maxDistance <= 0 or past 1e18: no limit.
+MESHLAB_RAYS_API int meshLabRaysNearest1(const void* scene, const V3* point, float maxDistance, Near* nearest)
+{
+    if (!scene || !point || !nearest) return 0;
+    *nearest = Nearest(*static_cast<const Scene*>(scene), *point, maxDistance);
+    return 1;
+}
+
+// Batches: count rays (points) in, count answers out; one call for a block of a worker's queries.
+MESHLAB_RAYS_API int meshLabRaysOccluded(const void* scene, const Ray* rays, int count, uint8_t* blocked)
+{
+    if (!scene || !rays || !blocked || count < 0) return 0;
+    const auto& s = *static_cast<const Scene*>(scene);
+    for (int i = 0; i < count; i++) blocked[i] = Occluded(s, rays[i]) ? 1 : 0;
+    return 1;
+}
+
+MESHLAB_RAYS_API int meshLabRaysIntersect(const void* scene, const Ray* rays, int count, Hit* hits)
+{
+    if (!scene || !rays || !hits || count < 0) return 0;
+    const auto& s = *static_cast<const Scene*>(scene);
+    for (int i = 0; i < count; i++) hits[i] = Intersect(s, rays[i]);
+    return 1;
+}
+
+MESHLAB_RAYS_API int meshLabRaysNearest(const void* scene, const V3* points, const float* maxDistance, int count, Near* nearest)
+{
+    if (!scene || !points || !nearest || count < 0) return 0;
+    const auto& s = *static_cast<const Scene*>(scene);
+    for (int i = 0; i < count; i++) nearest[i] = Nearest(s, points[i], maxDistance ? maxDistance[i] : 0);
+    return 1;
+}

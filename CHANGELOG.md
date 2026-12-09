@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+- Rays through Intel Embree: the new `meshlab-rays` plugin (Embree 4.3.3, Apache-2.0, built from source into one library with no runtime of its own, Windows and Linux) answers occlusion, closest hit and nearest point over a triangle mesh 7–16× faster than the C# tree on rays and builds its tree 7× faster (`Documentation~/EMBREE_RAYS.md`, `Tools~/RayBench`). `TriangleRays` takes it when it loads and falls back to `TriangleBvh` otherwise (macOS for now); the log says once which runs. Visibility's wall tests (rooms behind doors, parkour) run on it first.
+
 ### Fixed
 - LOD Generator: Reduction per LOD and its Set button fit a field's width together (`UiFields.Slider` with a row action), so the settings column no longer scrolls sideways and Fine-tuning's Defaults is no longer cut. The preview's Source / LOD buttons stand in one row after a Show label instead of one under the other.
 

@@ -22,16 +22,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # rays: the meshlab-rays library (Embree), built on Windows and Linux; macOS takes the managed path for now.
           - os: windows-latest
             artifact: xatlas-unity.dll
+            rays: meshlab-rays.dll
             plugin_dir: Plugins/x86_64
             cmake_args: -A x64
           - os: ubuntu-latest
             artifact: libxatlas-unity.so
+            rays: libmeshlab-rays.so
             plugin_dir: Plugins/x86_64
             cmake_args: ''
           - os: macos-latest
             artifact: libxatlas-unity.dylib
+            rays: ''
             plugin_dir: Plugins/macOS
             cmake_args: '-DCMAKE_OSX_ARCHITECTURES=x86_64\;arm64'
 
@@ -60,6 +64,14 @@ jobs:
         with:
           name: native-${{ matrix.os }}
           path: ${{ matrix.plugin_dir }}/${{ matrix.artifact }}
+          if-no-files-found: error
+
+      - name: Upload meshlab-rays
+        if: matrix.rays != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rays-${{ matrix.os }}
+          path: ${{ matrix.plugin_dir }}/${{ matrix.rays }}
           if-no-files-found: error
 
   # Publishes the freshly built binaries back into Plugins/ so a native
@@ -92,6 +104,10 @@ jobs:
 
           # Linux
           cp artifacts/native-ubuntu-latest/libxatlas-unity.so Plugins/x86_64/
+
+          # meshlab-rays (Embree), Windows and Linux
+          cp artifacts/rays-windows-latest/meshlab-rays.dll Plugins/x86_64/
+          cp artifacts/rays-ubuntu-latest/libmeshlab-rays.so Plugins/x86_64/
 
           # macOS (universal binary: x86_64 + arm64)
           mkdir -p Plugins/macOS
