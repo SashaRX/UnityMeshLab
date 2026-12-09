@@ -120,7 +120,7 @@ namespace SashaRX.UnityMeshLab
                 preset ? new PresetStep(importerPreset, presetLodScreenPercentages) : (IPrepareStep)new SkippedStep(new PresetStep(null), off),
                 materials ? new MaterialStep() : (IPrepareStep)new SkippedStep(new MaterialStep(), off),
                 lods ? new LodStep(lodCount) : (IPrepareStep)new SkippedStep(new LodStep(), off),
-                uv2 ? new Uv2Step() : (IPrepareStep)new SkippedStep(new Uv2Step(), off),
+                uv2 ? new Uv2Step(importedAfter: collision ? CollisionStep.Makes : null) : (IPrepareStep)new SkippedStep(new Uv2Step(), off),
                 collision ? new CollisionStep(collisionKind) : (IPrepareStep)new SkippedStep(new CollisionStep(), off),
                 colliders ? Colliders() : (IPrepareStep)new SkippedStep(new ColliderStep(), off),
                 prefab ? new PrefabStep(prefabStatic, prefabLodComponents ? MeshLabProjectSettings.Instance.lodGroupComponents : null) : (IPrepareStep)new SkippedStep(new PrefabStep(), off),

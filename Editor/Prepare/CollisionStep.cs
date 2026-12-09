@@ -165,6 +165,9 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Warning, Subject(model), Check, CollisionReport.Line(made.budget));
         }
 
+        /// <summary>Whether the step would make collision for the model, writing and importing its FBX: it has none yet.</summary>
+        internal static bool Makes(string modelPath) => !ModelCollision.Has(modelPath, out _);
+
         static string Subject(string model) => $"'{model}'";
 
         static string Body(CollisionPlan.Target target) => target == CollisionPlan.Target.Dynamic ? "a body that moves" : "a body that stands still";

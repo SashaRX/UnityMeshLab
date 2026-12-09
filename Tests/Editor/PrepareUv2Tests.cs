@@ -128,6 +128,33 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SidecarsOff_AndAnImportAfter_MakeNothing_ButEitherAloneMakes()
+        {
+            var making = new Making { answer = () => new ModelUv2 { applied = true, repacked = 1 } };
+            var undone = new Uv2Step(making.Make, _ => false, () => false, _ => true);
+            var plan = new PrepareReport(Model);
+            undone.Plan(Context(), plan);
+            Assert.AreEqual(PrepareLevel.Warning, plan.Level, plan.ToString());
+            StringAssert.Contains("the Collision step after this one imports the model again", plan.Lines.Single().message);
+            Assert.AreEqual(PrepareLevel.Warning, Applied(undone).Level);
+            CollectionAssert.IsEmpty(making.asked, "a UV2 the next import would undo is not made");
+
+            Assert.AreEqual(PrepareLevel.Changed, Applied(new Uv2Step(making.Make, _ => false, () => true, _ => true)).Lines.First().level,
+                "kept by the sidecar: the import after keeps it");
+            Assert.AreEqual(PrepareLevel.Changed, Applied(new Uv2Step(making.Make, _ => false, () => false, _ => false)).Lines.First().level,
+                "no import after: made, with the one-import warning");
+        }
+
+        [Test]
+        public void ARecipe_WithCollision_TellsTheUv2StepOfItsImport()
+        {
+            var recipe = new PrepareRecipe { uv2 = true, collision = true };
+            Assert.IsTrue(recipe.Steps().OfType<Uv2Step>().Single().ImportedAfterSet);
+            recipe.collision = false;
+            Assert.IsFalse(recipe.Steps().OfType<Uv2Step>().Single().ImportedAfterSet);
+        }
+
+        [Test]
         public void InTheStepsOfAJob_TheMakingGivesTheEditorItsFrames_AndStoppedItSaysSo()
         {
             var making = new Making();

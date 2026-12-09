@@ -31,18 +31,27 @@ namespace SashaRX.UnityMeshLab
         readonly Maker make;
         readonly Func<string, bool> has;
         readonly Func<bool> kept;
+        readonly Func<string, bool> importedAfter;
 
         /// <param name="make">The making; UV2 Transfer's when null. One given (a test's) also runs in one call in the editor.</param>
         /// <param name="has">Whether a model has a lightmap UV UV2 Transfer made; read from its sidecar when null.</param>
         /// <param name="kept">Whether sidecars keep the new UV2 for every import; the project's setting when null.</param>
-        internal Uv2Step(Maker make = null, Func<string, bool> has = null, Func<bool> kept = null)
+        /// <param name="importedAfter">
+        /// Whether a step after this one imports the model again (the Collision step, for a model it makes collision for);
+        /// with sidecars off that import would undo the new UV2, so it is not made. Null: no step after it does.
+        /// </param>
+        internal Uv2Step(Maker make = null, Func<string, bool> has = null, Func<bool> kept = null, Func<string, bool> importedAfter = null)
         {
+            this.importedAfter = importedAfter;
             this.make = make;
             this.has = has ?? ModelUv2.Has;
             this.kept = kept ?? (() => ModelUv2.Kept);
         }
 
         public string Name => StepName;
+
+        /// <summary>Whether a step after this one was named as importing the model again (a test's look at a recipe).</summary>
+        internal bool ImportedAfterSet => importedAfter != null;
 
         public string Purpose => "A model whose lightmap UV UV2 Transfer has not made gets it made by the Full Pipeline (LOD0 repacked, "
             + "the other levels transferred) and applied. A model that has one is left as it is.";
@@ -81,6 +90,13 @@ namespace SashaRX.UnityMeshLab
             if (has(model))
             {
                 report.Add(PrepareLevel.Unchanged, Subject(model), Check, "the model has a lightmap UV made by UV2 Transfer (its sidecar): it is left as it is");
+                return false;
+            }
+            if (!kept() && importedAfter != null && importedAfter(model))
+            {
+                report.Add(PrepareLevel.Warning, Subject(model), Check,
+                    "not made: sidecars are off (Sidecar UV2 Mode), so the new UV2 would last one import only, and the Collision step "
+                    + "after this one imports the model again. Turn Sidecar UV2 Mode on, or make the collision first (a run with UV2 off), then the UV2");
                 return false;
             }
             if (planned)
