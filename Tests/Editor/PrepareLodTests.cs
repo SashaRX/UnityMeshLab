@@ -1,13 +1,16 @@
 // PrepareLodTests.cs — the LOD prepare step: a model that has levels is left as it is, one with none gets them made
 // by LOD Gen; what the step reports of a making that wrote, refused or stopped; in the steps of a job it gives the
 // editor its frames; one call in the editor itself makes nothing; and, on an exported FBX, the making itself: the
-// levels written into the file and found again. Also the LOD group a model's levels are made in.
+// levels written into the file and found again. Also the LOD group a model's levels are made in, and a scene target
+// found again after the renames reopened its scene.
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -99,6 +102,60 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var o in owned) if (o) Object.DestroyImmediate(o);
             owned.Clear();
             AssetDatabase.DeleteAsset(folder);
+        }
+
+        [Test]
+        public void ASceneTargetIsFoundAgainAfterItsSceneIsReopened()
+        {
+            try
+            {
+                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                new GameObject("First");
+                var holder = new GameObject("Holder");
+                var target = new GameObject("SM_Crate");
+                target.transform.SetParent(holder.transform);
+                string scenePath = folder + "/Scene.unity";
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, scenePath));
+                var prepared = PrepareTarget.ForSceneObject(target);
+                var context = new PrepareContext(prepared, prepared.SceneObject, true);
+                prepared.Remember();
+
+                EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+                Assert.IsTrue(target == null, "the reopen destroyed the old object");
+
+                var found = prepared.SceneObject;
+                Assert.IsNotNull(found, "found again in the reopened scene");
+                Assert.AreEqual("SM_Crate", found.name);
+                Assert.AreEqual("Holder", found.transform.parent.name);
+                Assert.AreSame(found, context.Root, "the run's hierarchy is the object found again");
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+        }
+
+        [Test]
+        public void ASceneTargetIsNotTakenForAnotherObjectInItsPlace()
+        {
+            try
+            {
+                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                var target = new GameObject("SM_Crate");
+                string scenePath = folder + "/Scene.unity";
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, scenePath));
+                var prepared = PrepareTarget.ForSceneObject(target);
+                prepared.Remember();
+                target.name = "Other";
+                Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
+
+                EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+                Assert.IsNull(prepared.SceneObject, "an object of another name in the place is not the target");
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
         }
 
         // A making that writes nothing and answers as told, noting what it was asked.

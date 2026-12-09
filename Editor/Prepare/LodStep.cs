@@ -102,6 +102,8 @@ namespace SashaRX.UnityMeshLab
             if (!Needed(model, report, false)) yield break;
             // What the steps before changed in the importer is imported first: the levels are made of the model as it is then.
             context.ImportPending();
+            // Renaming the source nodes rebinds and reopens a scene that uses them: the scene object is found again after.
+            context.Target.Remember();
             var maker = make ?? ModelLods.Make;
             ModelLods made = null;
             bool over = false;
