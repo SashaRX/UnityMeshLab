@@ -31,6 +31,7 @@ namespace SashaRX.UnityMeshLab
         double partFrom;
         // The step in flight: when its time was last given to a part (clock ms; -1: no step).
         double mark = -1;
+        double stepFrom = -1;
         // The run of steps in flight: when it began, when its last step ended, and the frame its steps ran in.
         double runFrom = -1, runTo = -1;
         long runFrame = -1;
@@ -78,7 +79,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A main-thread step begins (clock ms).</summary>
         internal void StepFrom(double from)
         {
-            lock (gate) mark = from;
+            lock (gate) mark = stepFrom = from;
         }
 
         /// <summary>
@@ -90,7 +91,8 @@ namespace SashaRX.UnityMeshLab
             double from;
             lock (gate)
             {
-                from = mark;
+                // The hold runs from the step's start, not from the last part boundary within it.
+                from = stepFrom;
                 Give(current, to - mark);
                 if (current != null) current.steps++;
                 mark = -1;
