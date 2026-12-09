@@ -40,12 +40,15 @@ namespace SashaRX.UnityMeshLab
         internal readonly List<FbxOverwriteRow> rows;
         /// <summary>The save can write some of the files: the ticks and Save Selected are offered. Off for a save that is written whole.</summary>
         internal bool Partial = true;
+        /// <summary>The save writes each file anew (a rebuild): its structure, names and placements may change, not only what is named.</summary>
+        internal bool Rewrites;
 
         internal FbxOverwriteChoice(IEnumerable<FbxOverwriteRow> rows)
             => this.rows = (rows ?? Enumerable.Empty<FbxOverwriteRow>()).Where(r => r != null && !string.IsNullOrEmpty(r.path))
                 .GroupBy(r => r.path, StringComparer.OrdinalIgnoreCase).Select(Merge).ToList();
 
-        // A file listed twice (two groups of one save) is one row: its meshes add up.
+        // A file listed twice (two groups of one save) is one row: its meshes add up. Its placements are one list per
+        // look at the scenes, so a list met twice counts once, while two objects of one name stay two.
         static FbxOverwriteRow Merge(IEnumerable<FbxOverwriteRow> same)
         {
             var list = same.ToList();
@@ -55,7 +58,7 @@ namespace SashaRX.UnityMeshLab
             {
                 path = first.path,
                 meshes = list.Any(r => r.meshes < 0) ? -1 : list.Sum(r => r.meshes),
-                instances = list.SelectMany(r => r.instances).Distinct().ToList(),
+                instances = list.Select(r => r.instances).Where(i => i != null).Distinct().SelectMany(i => i).ToList(),
                 save = list.Any(r => r.save),
             };
         }
@@ -102,7 +105,8 @@ namespace SashaRX.UnityMeshLab
         /// Asks once which of <paramref name="files"/> (path, meshes the save changes) to overwrite. The files picked,
         /// empty when the user cancelled. <paramref name="what"/> names what the save writes ("UV2 and vertex colours").
         /// </summary>
-        internal static HashSet<string> Ask(string title, string what, IEnumerable<(string path, int meshes)> files, bool partial = true)
+        internal static HashSet<string> Ask(string title, string what, IEnumerable<(string path, int meshes)> files, bool partial = true,
+            bool rewrites = false)
         {
             var listed = (files ?? Enumerable.Empty<(string, int)>()).Where(f => !string.IsNullOrEmpty(f.path)).ToList();
             var placed = InstancesInOpenScenes(listed.Select(f => f.path));
@@ -111,7 +115,7 @@ namespace SashaRX.UnityMeshLab
                 path = f.path,
                 meshes = f.meshes,
                 instances = placed.TryGetValue(f.path, out var names) ? names : new List<string>(),
-            })) { Partial = partial };
+            })) { Partial = partial, Rewrites = rewrites };
             var empty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (choice.rows.Count == 0) return empty;
             HashSet<string> answer;
@@ -126,13 +130,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The objects of the open scenes that are placements of each model (an instance root of the FBX, nested in a
-        /// prefab instance or not), by the FBX's path. One walk over the scenes for every file of the save.
+        /// prefab instance or not, or an object outside an instance of the model whose MeshFilter shows one of its
+        /// meshes), by the FBX's path. One walk over the scenes for every file of the save.
         /// </summary>
         internal static Dictionary<string, List<string>> InstancesInOpenScenes(IEnumerable<string> paths)
         {
             var found = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             var wanted = new HashSet<string>(paths.Where(p => !string.IsNullOrEmpty(p)), StringComparer.OrdinalIgnoreCase);
             if (wanted.Count == 0) return found;
+            var meshFiles = new Dictionary<Mesh, string>();
             for (int s = 0; s < EditorSceneManager.sceneCount; s++)
             {
                 var scene = EditorSceneManager.GetSceneAt(s);
@@ -140,7 +146,10 @@ namespace SashaRX.UnityMeshLab
                 foreach (var root in scene.GetRootGameObjects())
                 {
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    {
                         Note(t.gameObject, scene.name, wanted, found);
+                        NoteMeshUser(t.gameObject, scene.name, wanted, found, meshFiles);
+                    }
                 }
             }
             return found;
@@ -154,6 +163,19 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(path) || !wanted.Contains(path)) return;
             if (!found.TryGetValue(path, out var names)) found[path] = names = new List<string>();
             names.Add($"{go.name} ({scene})");
+        }
+
+        // An object that shows a mesh of a wanted model without being (inside) an instance of that model.
+        static void NoteMeshUser(GameObject go, string scene, HashSet<string> wanted, Dictionary<string, List<string>> found,
+            Dictionary<Mesh, string> meshFiles)
+        {
+            var mesh = go.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+            if (mesh == null) return;
+            if (!meshFiles.TryGetValue(mesh, out string path)) meshFiles[mesh] = path = AssetDatabase.GetAssetPath(mesh);
+            if (string.IsNullOrEmpty(path) || !wanted.Contains(path)) return;
+            if (string.Equals(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go), path, StringComparison.OrdinalIgnoreCase)) return;
+            if (!found.TryGetValue(path, out var names)) found[path] = names = new List<string>();
+            names.Add($"{go.name} ({scene}, its mesh)");
         }
     }
 
@@ -193,7 +215,9 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(UiTheme.SectionGap);
             UiStatus.Line(choice.rows.Any(r => r.SeveralInstances) ? UiState.Warning : UiState.NotRun, choice.Summary);
             if (!string.IsNullOrEmpty(what))
-                UiStatus.Note("Written: " + what + ". The rest of each file stays as it is; a file is replaced whole or not at all.");
+                UiStatus.Note("Written: " + what + (choice.Rewrites
+                    ? ". Each file is written anew: its nodes, names and placements can change; a file is replaced whole or not at all."
+                    : ". The rest of each file stays as it is; a file is replaced whole or not at all."));
             EditorGUILayout.Space(UiTheme.RowGap);
 
             if (choice.Partial) DrawPickAll();

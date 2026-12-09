@@ -16,10 +16,12 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AFileListedTwiceIsOneRowWithItsMeshesAddedUp()
         {
+            // Both groups of one file are given the one list the look at the scenes found for it.
+            var placed = new List<string> { "A (Level)", "A (1) (Level)" };
             var choice = new FbxOverwriteChoice(new[]
             {
-                Row("Assets/A.fbx", 2, "A (Level)"),
-                Row("assets/a.FBX", 3, "A (Level)", "A (1) (Level)"),
+                new FbxOverwriteRow { path = "Assets/A.fbx", meshes = 2, instances = placed },
+                new FbxOverwriteRow { path = "assets/a.FBX", meshes = 3, instances = placed },
                 Row("Assets/B.fbx", 1),
             });
             Assert.AreEqual(2, choice.rows.Count);
@@ -27,6 +29,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(5, a.meshes);
             Assert.AreEqual(2, a.instances.Count);
             Assert.IsTrue(a.SeveralInstances);
+        }
+
+        [Test]
+        public void TwoObjectsOfOneNameStayTwoPlacements()
+        {
+            var placed = new List<string> { "Chair (Level)", "Chair (Level)" };
+            var choice = new FbxOverwriteChoice(new[]
+            {
+                new FbxOverwriteRow { path = "Assets/Chair.fbx", meshes = 1, instances = placed },
+                new FbxOverwriteRow { path = "Assets/Chair.fbx", meshes = 1, instances = placed },
+            });
+            Assert.AreEqual(2, choice.rows.Single().instances.Count);
+            Assert.IsTrue(choice.rows.Single().SeveralInstances);
         }
 
         [Test]

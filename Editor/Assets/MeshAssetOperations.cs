@@ -399,6 +399,7 @@ namespace SashaRX.UnityMeshLab
                     return written;
                 }
             }
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 RestoreAllPreviews();
@@ -412,7 +413,7 @@ namespace SashaRX.UnityMeshLab
                         output = choosePath(group.Key, intent, overwriteSource);
                         if (output == null) continue;
                     }
-                    else if (!TryChooseNarrowExportPath(group.Key, intent, overwriteSource, out output)) continue;
+                    else if (!TryChooseNarrowExportPath(group.Key, intent, overwriteSource, out output, taken)) continue;
                     var copies = group.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
                     bool sourceSave = string.IsNullOrEmpty(output) || string.Equals(output, group.Key, StringComparison.OrdinalIgnoreCase);
                     var bindings = sourceSave ? FbxExport.CaptureSceneMeshReferences(group.Key,
@@ -513,7 +514,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            if (!FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "vertex colours only (UV2 and the mesh topology stay as they are)",
+            if (!FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(VertexColorIntent(-1)) + " only (the mesh topology stays as it is)",
                     new[] { (sourceFbxPath, ctx.MeshEntries.Count(e => e != null && e.include)) }).Contains(sourceFbxPath))
                 return;
 
@@ -601,6 +602,16 @@ namespace SashaRX.UnityMeshLab
             return aoChannel.HasValue ? VertexChannels.UvChannel(aoChannel.Value) : -1;
         }
 
+        // Vertex colours, and the UV channel the last AO bake wrote into when it wrote one.
+        static FbxExportIntent VertexColorIntent(int uvChannelOverride)
+        {
+            var intent = FbxExportIntent.VertexColors;
+            int aoUvIdx = ResolveLegacyAoUvChannel(uvChannelOverride);
+            if (aoUvIdx >= 0 && aoUvIdx <= 7)
+                intent |= (FbxExportIntent)(1 << aoUvIdx);
+            return intent;
+        }
+
         // Legacy shim. The implementation has been folded into
         // ExportFbxIsolatedCore — this method only computes the
         // FbxExportIntent for vcolor + optional AO-UV and delegates.
@@ -614,11 +625,7 @@ namespace SashaRX.UnityMeshLab
             string outputFbxPathOverride = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            var intent = FbxExportIntent.VertexColors;
-            int aoUvIdx = ResolveLegacyAoUvChannel(uvChannelOverride);
-            if (aoUvIdx >= 0 && aoUvIdx <= 7)
-                intent |= (FbxExportIntent)(1 << aoUvIdx);
-            return ExportFbxIsolatedCore(sourceFbxPath, entries, intent, outputFbxPathOverride);
+            return ExportFbxIsolatedCore(sourceFbxPath, entries, VertexColorIntent(uvChannelOverride), outputFbxPathOverride);
 #else
             UvtLog.Error("[FBX Export] FBX Exporter package not installed.");
             return false;
@@ -642,10 +649,12 @@ namespace SashaRX.UnityMeshLab
             var chosen = new List<(string source, string output, List<(MeshEntry entry, Mesh resultMesh)> group)>();
             try
             {
-                // Every path is chosen before the first write: the save itself never waits on a dialog.
+                // Every path is chosen before the first write: the save never waits on a path or overwrite dialog
+                // (only a file the structure write refuses asks Rebuild FBX? in its own step). Two files never get one path.
+                var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var kv in fbxGroups)
                 {
-                    if (TryChooseNarrowExportPath(kv.Key, intent, overwriteSource, out string outputFbxPath))
+                    if (TryChooseNarrowExportPath(kv.Key, intent, overwriteSource, out string outputFbxPath, taken))
                         chosen.Add((kv.Key, outputFbxPath, kv.Value));
                     else MarkUnsaved(kv.Value);
                 }
@@ -723,11 +732,30 @@ namespace SashaRX.UnityMeshLab
             ApplySidecarSync(sidecar);
         }
 
-        bool TryChooseNarrowExportPath(string sourceFbxPath, FbxExportIntent intent, bool overwriteSource, out string outputFbxPath)
+        // taken: the files already chosen in this save (full paths); a path in it is refused, so two sources never
+        // write one file and the second never replaces the first. The chosen path joins it.
+        bool TryChooseNarrowExportPath(string sourceFbxPath, FbxExportIntent intent, bool overwriteSource, out string outputFbxPath,
+            ISet<string> taken = null)
+        {
+            bool chosen = ChooseNarrowExportPath(sourceFbxPath, intent, overwriteSource, out outputFbxPath, taken);
+            if (chosen && taken != null) taken.Add(FullOutputPath(sourceFbxPath, outputFbxPath));
+            return chosen;
+        }
+
+        static string FullOutputPath(string sourceFbxPath, string outputFbxPath)
+            => System.IO.Path.GetFullPath(string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath);
+
+        bool ChooseNarrowExportPath(string sourceFbxPath, FbxExportIntent intent, bool overwriteSource, out string outputFbxPath,
+            ISet<string> taken)
         {
             if (ToolExportPathChooser != null)
             {
                 outputFbxPath = ToolExportPathChooser(sourceFbxPath, intent, overwriteSource);
+                if (outputFbxPath != null && taken != null && taken.Contains(FullOutputPath(sourceFbxPath, outputFbxPath)))
+                {
+                    UvtLog.Warn($"[FBX Export] '{outputFbxPath}' is already the output of another file of this save; '{sourceFbxPath}' is not saved.");
+                    outputFbxPath = null;
+                }
                 return outputFbxPath != null;
             }
             outputFbxPath = null;
@@ -748,6 +776,12 @@ namespace SashaRX.UnityMeshLab
                 else if ((intent & FbxExportIntent.VertexColors) != 0) suffix = "_vcolor";
                 string picked = EditorUtility.SaveFilePanel(
                     "Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
+                while (!string.IsNullOrEmpty(picked) && taken != null && taken.Contains(System.IO.Path.GetFullPath(picked)))
+                {
+                    EditorUtility.DisplayDialog("Export FBX (isolated)",
+                        $"{System.IO.Path.GetFileName(picked)} is already where another file of this save goes. Pick another name for {System.IO.Path.GetFileName(sourceFbxPath)}.", "OK");
+                    picked = EditorUtility.SaveFilePanel("Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
+                }
                 if (string.IsNullOrEmpty(picked)) return false;
                 string dataPath = Application.dataPath;
                 if (picked.StartsWith(dataPath, StringComparison.OrdinalIgnoreCase))
@@ -1300,10 +1334,13 @@ namespace SashaRX.UnityMeshLab
             var chosen = new List<(string source, string output, List<(MeshEntry entry, Mesh resultMesh)> group)>();
             try
             {
-                // Every path is chosen before the first write: the save itself never waits on a dialog.
+                // Every path is chosen before the first write: the save never waits on a path or overwrite dialog
+                // (only a file the structure write refuses asks Rebuild FBX? in its own step, which holds the job
+                // while it is open). Two files never get one path.
+                var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var kv in fbxGroups)
                 {
-                    if (TryChooseNarrowExportPath(kv.Key, FbxExportIntent.All, overwriteSource, out string outputFbxPath))
+                    if (TryChooseNarrowExportPath(kv.Key, FbxExportIntent.All, overwriteSource, out string outputFbxPath, taken))
                         chosen.Add((kv.Key, outputFbxPath, kv.Value));
                     else MarkUnsaved(kv.Value);
                 }
@@ -1320,9 +1357,9 @@ namespace SashaRX.UnityMeshLab
                     approvedOverwrites = null;
                     for (int i = reached; i < chosen.Count; i++) MarkUnsaved(chosen[i].group);
                     EndSourceSaves();
-                    // Files skipped or not reached keep their results: the whole-context cleanup of a fully
-                    // successful rebuild (generated LODs cleared, the view switched) runs only when every file was saved.
-                    bool everyFile = reached == chosen.Count && chosen.Count == fbxGroups.Count;
+                    // Files skipped, failed or not reached keep their results: the whole-context cleanup of a fully
+                    // successful rebuild (generated LODs cleared, the view switched) runs only when every file was written.
+                    bool everyFile = okCount == chosen.Count && chosen.Count == fbxGroups.Count;
                     if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded && everyFile);
                     UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
                 }, scope);
@@ -1858,7 +1895,7 @@ namespace SashaRX.UnityMeshLab
                 // Asked already with the save's other files; else this file alone. The original is kept as a .fbx.bak
                 // under Library/MeshLab until the next save of this file.
                 approved ??= FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "the whole model, rebuilt through the FBX Exporter (a .fbx.bak of the original is kept under Library/MeshLab)",
-                    new[] { (sourceFbxPath, -1) });
+                    new[] { (sourceFbxPath, -1) }, rewrites: true);
                 if (!approved.Contains(sourceFbxPath)) return false;
                 exportPath = sourceFbxPath;
                 string fullMeta = fullSourcePath + ".meta";
