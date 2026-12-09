@@ -833,7 +833,7 @@ namespace SashaRX.UnityMeshLab
                 // The foliage result is written and released as a whole: every file or none (no Save Selected).
                 var saved = pipeline.OverwriteFbx(sources => FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title,
                     "foliage normals and tangents of the selected submeshes in every captured LOD", sources.Select(path => (path, -1)),
-                    partial: false).Count > 0);
+                    partial: false, changes: FbxSaveChanges.Channels(FbxExportIntent.Normals | FbxExportIntent.Tangents) + " of foliage").Count > 0);
                 if (saved.Length > 0) UvtLog.Info("[Foliage] Overwritten FBX: " + string.Join(", ", saved));
             }
             catch (Exception e) { UvtLog.Error("[Foliage] " + e.Message); }

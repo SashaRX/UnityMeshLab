@@ -940,6 +940,15 @@ namespace SashaRX.UnityMeshLab
         /// nothing once the baseline is read, false is final. No import is made.
         /// </summary>
         internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, ICollection<string> skip = null)
+            => MayWriteChannels(sourceFbxPath, entries, intent, out _, skip);
+
+        /// <summary>
+        /// <see cref="MayWriteChannels(string, IEnumerable{MeshEntry}, FbxExportIntent, ICollection{string})"/>, with the
+        /// channels the write would take (before the lightmap UV baseline, which may still find one unchanged); None when
+        /// the meshes could not be read here.
+        /// </summary>
+        internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent,
+            out FbxExportIntent channels, ICollection<string> skip = null)
         {
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             bool fileNormals = importer != null && importer.importNormals == ModelImporterNormals.Import;
@@ -950,7 +959,23 @@ namespace SashaRX.UnityMeshLab
                 fileTangents = fileNormals && importer.importTangents == ModelImporterTangents.Import,
             };
             var donors = DonorsBeforeBaseline(entries, capture, skip, out _);
+            channels = donors == null ? FbxExportIntent.None : Channels(donors);
             return donors == null || donors.Count > 0;
+        }
+
+        // The channels the donors carry: a value to write or one to take out.
+        static FbxExportIntent Channels(List<Donor> donors)
+        {
+            var channels = FbxExportIntent.None;
+            foreach (var donor in donors)
+            {
+                for (int ch = 0; ch < 8; ch++)
+                    if (donor.uvs[ch] != null || donor.removedUvs[ch]) channels |= (FbxExportIntent)(1 << ch);
+                if (donor.colors != null || donor.colors32 != null || donor.removedColors) channels |= FbxExportIntent.VertexColors;
+                if (donor.normals != null || donor.removedNormals) channels |= FbxExportIntent.Normals;
+                if (donor.tangents != null || donor.removedTangents) channels |= FbxExportIntent.Tangents;
+            }
+            return channels;
         }
 
         internal static bool HasEdits(MeshEntry entry, FbxExportIntent intent) => CaptureDonor(entry, new Capture { intent = intent }) != null;
