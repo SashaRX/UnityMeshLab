@@ -178,6 +178,49 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<string> References(string guid, IEnumerable<long> ids) => Using(guid, ids, ReferencedIds);
 
+        static readonly Regex ScaleOverride = new Regex(
+            @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\b",
+            RegexOptions.Compiled, Timeout);
+
+        /// <summary>The IDs of <paramref name="guid"/>'s objects whose local scale <paramref name="text"/> overrides.</summary>
+        internal static IEnumerable<long> ScaleOverrideIds(string text, string guid)
+        {
+            foreach (Match m in ScaleOverride.Matches(text))
+                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
+        }
+
+        /// <summary>
+        /// The text assets under Assets/ that override the local scale of one of <paramref name="ids"/> (objects
+        /// of the asset <paramref name="guid"/>) on an instance of it, directly or through a prefab built on one.
+        /// </summary>
+        internal static List<string> ScaleOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, ScaleOverrideIds);
+
+        static readonly Regex Added = new Regex(
+            @"targetCorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32})",
+            RegexOptions.Compiled, Timeout);
+
+        /// <summary>
+        /// The IDs of <paramref name="guid"/>'s objects that <paramref name="text"/> adds to: a child object or a
+        /// component added on an instance (its m_AddedGameObjects / m_AddedComponents entry names the target).
+        /// </summary>
+        internal static IEnumerable<long> AddedToIds(string text, string guid)
+        {
+            foreach (Match m in Added.Matches(text))
+                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
+        }
+
+        /// <summary>
+        /// The text assets under Assets/ that add to one of <paramref name="ids"/> (objects of the asset
+        /// <paramref name="guid"/>) on an instance of it, directly or through a prefab built on one.
+        /// </summary>
+        internal static List<string> AddedTo(string guid, IEnumerable<long> ids) => Using(guid, ids, AddedToIds);
+
+        /// <summary>The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/> themselves, not through another asset.</summary>
+        internal static List<string> DirectUsers(string path)
+            => TextAssets().Where(f => (f.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                    && AssetDatabase.GetDependencies(f, false).Contains(path, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+
         static List<string> Using(string guid, IEnumerable<long> ids, Func<string, string, IEnumerable<long>> idsIn)
         {
             var found = new SortedSet<string>(StringComparer.Ordinal);

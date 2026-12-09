@@ -201,8 +201,9 @@ namespace SashaRX.UnityMeshLab
             var walking = preview.Current(runSettings);
             var reading = new VisibilityScene.Reading(runSettings, walking);
             var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects);
-            // A NavMesh is read or built whole: the one call of the read that cannot be split.
-            if (walking == null) read.AtOnce("Reading where the player walks", reading.Walking);
+            // In short main-thread steps, its plain-data work on a worker and a NavMesh built by Unity's asynchronous build.
+            if (walking == null)
+                read.InSlices("Reading where the player walks", reading.WalkingSteps, VisibilityScene.WalkingRead.SliceSeconds, () => reading.WalkingDoing);
             // The layout reads its token but gives no sign of life yet: no stall limit until it does.
             read.OnWorker("Laying out the places", worker => reading.Places(worker.Token), stallSeconds: 0)
                 .Then((outcome, error) => Calculate(reading, outcome, error));
@@ -312,7 +313,7 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            bool watched = Running || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed;
+            bool watched = Running || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
             if (!watched || !VisibilityScene.Outdated(ref stream, ownToggles)) return;
             preview.SceneChanged();
             if (!Running && (results == null || stale)) { Repaint(); return; }
