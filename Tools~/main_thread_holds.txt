@@ -73,7 +73,7 @@ Editor/Assets/FbxNodeRename.cs | fbx-load | 1 | On a worker (EditFile in the Edi
 Editor/Assets/FbxNodeRename.cs | import | 3 | Commit: the model's reimport and the rebound files' imports, in one call that must not stop half way.
 Editor/Assets/FbxNodeRename.cs | project-scan | 3 | DEBT (reStruct thread): HoldsModel / OpenWorkRefusal walk a dirty scene's dependencies and each prefab's in one step (Apply Names froze on Level_Plan).
 Editor/Assets/FbxNodeRename.cs | save-assets | 7 | SaveAssets before a write, so the rebind's reimport keeps unsaved asset edits; OpenScene to rebind a scene that is not open.
-Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | DEBT: Prepare's concave-polygon check and a save's quad count load the FBX on the main thread.
+Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | Prepare's concave-polygon read runs on a worker in the tab (ModelFileReads.Prefetch), inline only in batch mode; DEBT: a save's quad count (LargePolygons) loads the file on the main thread.
 Editor/Assets/FbxStructureWrite.cs | fbx-load | 1 | DEBT: the deformed-mesh names, read once per file version (cached by write time) on the main thread.
 Editor/Assets/FileIdRebind.cs | project-scan | 2 | DEBT (reStruct thread): GetDependencies of every text asset under Assets/ for a rebind.
 Editor/Assets/MeshAssetOperations.cs | import | 7 | Imports of written FBX files and of sidecar replays, one per file a step in a save job; Unity's import cannot be split.

@@ -236,6 +236,9 @@ namespace SashaRX.UnityMeshLab
             {
                 var (target, chain) = targets[i];
                 var run = chain.Without(offThisRun, OffThisRun);
+                // The model's FBX read on a worker first: the file checks of the step below find it read.
+                using (var read = ModelFileReads.Prefetch(target.ModelPath, (float)i / targets.Count))
+                    while (read.MoveNext()) yield return read.Current;
                 var result = apply ? PrepareRunner.Apply(target, run) : PrepareRunner.Preview(target, run);
                 result.Log();
                 runs.Add(result);
@@ -428,6 +431,8 @@ namespace SashaRX.UnityMeshLab
                 if (target.Kind == PrepareTargetKind.SceneObject && target.SceneObject == null) previews.Add(again[i]);
                 else
                 {
+                    using (var read = ModelFileReads.Prefetch(target.ModelPath, (float)i / again.Count))
+                        while (read.MoveNext()) yield return read.Current;
                     var preview = PrepareRunner.Preview(target, PrepareRunner.Chain(target).Without(offThisRun, OffThisRun));
                     preview.Log();
                     previews.Add(preview);
