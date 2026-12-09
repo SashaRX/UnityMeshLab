@@ -7,6 +7,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -556,8 +557,6 @@ namespace SashaRX.UnityMeshLab
 
             return dst;
         }
-        internal static bool Finite(float f) => !float.IsNaN(f) && !float.IsInfinity(f);
-        internal static bool Finite(Vector3 v) => Finite(v.x) && Finite(v.y) && Finite(v.z);
         internal static void Destroy(Mesh mesh)
         {
             if (mesh)

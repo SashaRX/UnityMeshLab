@@ -37,8 +37,8 @@ namespace SashaRX.UnityMeshLab.Tests
                     autoFitProxy = autoFit, proxyRadius = autoFit ? invalid : 2, proxyRadiusScale = autoFit ? 1 : invalid };
                 Assert.DoesNotThrow(settings.Validate);
                 var shape = FoliageShapeProxyBuilder.Build(points, new[] { 0,1,2 }, FoliageProxyBuilder.BoundsOf(points), settings, CancellationToken.None);
-                Assert.Greater(shape.radius, 0); Assert.IsTrue(FoliageTargetSnapshot.Finite(shape.radius));
-                foreach (var p in shape.mesh.positions) Assert.IsTrue(FoliageTargetSnapshot.Finite(p));
+                Assert.Greater(shape.radius, 0); Assert.IsTrue(FiniteValues.Finite(shape.radius));
+                foreach (var p in shape.mesh.positions) Assert.IsTrue(FiniteValues.Finite(p));
             }
         }
 
