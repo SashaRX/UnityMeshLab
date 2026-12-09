@@ -126,6 +126,7 @@ namespace SashaRX.UnityMeshLab
                 + "Scene view. Kept for this scene under Library/; the scene is not changed.");
             if (string.IsNullOrEmpty(set.scenePath))
                 UiStatus.Line(UiState.Warning, "The scene is not saved: its areas are kept only until it is closed.");
+            UiSection.Draw("Find rooms automatically", DrawAutomaticAreas, "Rooms read from the geometry alone, with no zone prefix and no areas");
             UiSection.Draw("New area", DrawNewArea, "An area of the objects selected in the Hierarchy; none selected: an empty area");
             if (set.areas.Count == 0)
                 return;

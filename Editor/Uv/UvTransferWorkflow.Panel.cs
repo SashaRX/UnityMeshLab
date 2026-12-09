@@ -187,7 +187,7 @@ namespace SashaRX.UnityMeshLab
                 bool takes = ctx.StandaloneTakesUv2;
                 if (takes)
                     UiStatus.Line(UiState.Ok, model + ": " + MeshCount(count) + " as LOD0, a new UV2",
-                        "Run Full Pipeline builds one new UV2 atlas for these meshes (one per mesh with Per-mesh repack): " +
+                        "Run Full Pipeline builds one new UV2 atlas for these meshes (one per mesh with Atlas per mesh): " +
                         "Analyze, Weld, Symmetry Split and Repack as for a LODGroup's source LOD. There are no LODs to transfer to; " +
                         "Apply UV2 writes the result.");
                 else
@@ -615,6 +615,13 @@ namespace SashaRX.UnityMeshLab
 
         // ──────────────── Repack: every setting, in one place ────────────────
 
+        const string AtlasPerMeshLabel = "Atlas per mesh";
+        const string AtlasPerMeshTooltip =
+            "Off: every mesh of the model shares one UV2 atlas over [0,1], for one lightmap of the whole model.\n"
+            + "On: each mesh (its LODs together, by name without _LOD{N}) gets a UV2 atlas of its own over the whole [0,1] square, "
+            + "for a lightmap per mesh. The atlases then lie on top of each other, so the canvas lists the meshes at its right "
+            + "(the divider beside it is dragged) to see one atlas at a time.";
+
         void DrawRepackStage()
         {
             // Per-mesh repack reads these group by group: they hold still while a run is in flight.
@@ -629,8 +636,7 @@ namespace SashaRX.UnityMeshLab
         void DrawRepackSettings()
         {
             DrawRepackResolutionControls();
-            ctx.RepackPerMesh = UiFields.Check("Per-mesh repack",
-                "Pack each mesh group into its own [0,1] atlas instead of sharing one.", ctx.RepackPerMesh);
+            ctx.RepackPerMesh = UiFields.Check(AtlasPerMeshLabel, AtlasPerMeshTooltip, ctx.RepackPerMesh);
             if (UiSection.Fold(Fold + "Repack.Quality", "Pack quality", false, QualitySummary())) DrawRepackQualityControls();
             if (UiSection.Fold(Fold + "Repack.Islands", "Islands & density", false)) DrawRepackDensityControls();
             if (UiSection.Fold(Fold + "Repack.Compression", "Compression", false,

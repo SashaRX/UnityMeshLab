@@ -362,6 +362,33 @@ namespace SashaRX.UnityMeshLab
             Updates(Tick, true);
         }
 
+        // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them; a room of any
+        // shape by several boxes of its name.
+        void StartBoxRoomsRun(List<(string room, Bounds box)> boxes, ProbeSceneRules rules = null)
+        {
+            if (!IsActive || run != null || boxes.Count == 0)
+                return;
+            string blocked = ProbeRun.Blocked();
+            if (blocked != null)
+            {
+                SetStatus(blocked, true);
+                return;
+            }
+            RefreshBeforeRun();
+            var scene = SceneManager.GetActiveScene();
+            var names = boxes.Select(shape => shape.room).Distinct().ToList();
+            SetResult(null);
+            SetStatus("", false);
+            runScene = scene;
+            sceneChanged = false;
+            runSettings = state.RunSettings();
+            // Each room in its shape: Take Result replaces the probes in it, not in the box around it.
+            runRoomBoxes = boxes.ToList();
+            runIsOutdoor = false;
+            run = new ProbeRun(scene, rules ?? Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes);
+            Updates(Tick, true);
+        }
+
         // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
         void StartOutdoorRun() => StartOutdoorRun(-1);
 
@@ -403,6 +430,31 @@ namespace SashaRX.UnityMeshLab
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
             runIsOutdoor = true;
             run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize, rooms, street >= 0, openings);
+            Updates(Tick, true);
+        }
+
+        // The whole scene's open space read with no rooms named (ProbeSceneRules.WithoutRooms): no zone prefix, area, street or
+        // selection limits it, so the rooms found in it are every room the geometry holds.
+        void StartClassifyRun()
+        {
+            if (!IsActive || run != null)
+                return;
+            string blocked = ProbeRun.Blocked();
+            if (blocked != null)
+            {
+                SetStatus(blocked, true);
+                return;
+            }
+            RefreshBeforeRun();
+            var scene = SceneManager.GetActiveScene();
+            SetResult(null);
+            SetStatus("", false);
+            runScene = scene;
+            sceneChanged = false;
+            runSettings = null;
+            runRoomBoxes = null;
+            runIsOutdoor = true;
+            run = ProbeRun.Outdoor(scene, ProjectRules.WithoutRooms(), state.OutdoorSettings(), Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
 
@@ -473,6 +525,7 @@ namespace SashaRX.UnityMeshLab
                 state.showDraft = false;
                 editDraft = false;
             }
+            FoundRoomsAfterRun();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
@@ -500,6 +553,7 @@ namespace SashaRX.UnityMeshLab
             // The lines are a run's: they do not hold a replaced run's space and geometry.
             debugStats = null;
             debugStatsOf = null;
+            ForgetFoundRooms();
         }
 
         Dictionary<string, Bounds> Zones()
@@ -605,6 +659,7 @@ namespace SashaRX.UnityMeshLab
                 DrawGroupsScene();
                 return;
             }
+            DrawFoundRoomsScene();
             DrawBakedScene(sv);
             DrawPredictionScene();
             if (ShowsDraft)
@@ -1054,6 +1109,18 @@ namespace SashaRX.UnityMeshLab
             return calculated.CompletedRoomBoxes(requested);
         }
 
+        // The draft's room resolver with a result's rooms given by a box (the found rooms): the scene's keys do not know them, so
+        // their names stand for themselves, and a recalculation replaces their probes like a scene room's.
+        Func<string, Vector3, string> ResolveWithBoxRooms(ProbeRunResult calculated)
+        {
+            var known = zones;
+            var boxRooms = calculated.RoomBoxes?.Select(room => room.room).Where(name => known == null || !known.ContainsKey(name)).ToHashSet();
+            if (boxRooms == null || boxRooms.Count == 0 || resolveRoom == null)
+                return resolveRoom;
+            var scene = resolveRoom;
+            return (stored, point) => stored != null && boxRooms.Contains(stored) ? stored : scene(stored, point);
+        }
+
         internal void TakeResultIntoDraft()
         {
             if (!CanTakeResult)
@@ -1061,7 +1128,8 @@ namespace SashaRX.UnityMeshLab
             Undo.RecordObject(draft, "Take the result into the draft");
             if (result.Outdoor == null)
                 Zones();
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null, resolveRoom);
+            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null,
+                ResolveWithBoxRooms(result));
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);

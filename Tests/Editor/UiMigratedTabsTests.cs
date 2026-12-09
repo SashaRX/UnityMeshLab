@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab.Tests
         static readonly string[] Migrated =
         {
             "Editor/Tools/VisibilityTool.cs",
+            "Editor/Tools/VisibilityTurnedOff.cs",
+            "Editor/Tools/VisibilityExport.cs",
             "Editor/Tools/CollisionMeshTool.cs",
             // Light Probes, every file of the tab.
             "Editor/Tools/LightProbesTool.cs",
@@ -32,6 +34,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesOverlay.cs",
             "Editor/Tools/PrepareTool.cs",
             "Editor/Tools/VertexColorBakingTool.cs",
+            "Editor/Tools/VertexColorBakingTool.Layers.cs",
             "Editor/Tools/TextureAoBakePanel.cs",
             "Editor/Tools/LodGenerationTool.cs",
             "Editor/Tools/PivotTool.cs",
@@ -42,6 +45,16 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/TextureChannelPackerPanel.cs",
             // UV2 Transfer: the sidebar of the shared UV workflow (its canvas and Scene view drawing stay in UvTransferWorkflow.cs).
             "Editor/Uv/UvTransferWorkflow.Panel.cs",
+            // Cleanup, every file of the tab.
+            "Editor/Tools/CleanupTool.cs",
+            "Editor/Tools/CleanupTool.Levels.cs",
+            "Editor/Tools/CleanupTool.MaterialReplace.cs",
+            "Editor/Tools/CleanupTool.MeshChecks.cs",
+            "Editor/Tools/CleanupTool.MeshDefects.cs",
+            "Editor/Tools/CleanupTool.WithoutLodGroup.cs",
+            // Prefab Builder.
+            "Editor/Tools/PrefabBuilderTool.cs",
+            "Editor/Tools/PrefabBuilderTool.Levels.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =

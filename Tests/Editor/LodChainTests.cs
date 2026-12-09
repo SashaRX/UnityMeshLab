@@ -154,8 +154,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var clock = Stopwatch.StartNew();
             var levels = Chain(LodTestShapes.Barrier(), 2);
             clock.Stop();
-            // Six runs a level, three more for a far level tried again without its shape edges.
-            foreach (var level in levels) Assert.That(level.runs, Is.LessThanOrEqualTo(level.lod >= 2 ? 9 : 6), $"LOD{level.lod}");
+            // Six runs a level, three more for a level tried again without its shape edges, and for a
+            // level above its ceiling one run per kind of hold let go, per pair and for all (3 kinds: 7).
+            foreach (var level in levels)
+                Assert.That(level.runs, Is.LessThanOrEqualTo(9 + (level.triangles > level.ceiling ? 7 : 0)), $"LOD{level.lod}");
             Assert.That(clock.ElapsedMilliseconds, Is.LessThan(200), "1.5k triangles, two levels");
         }
 

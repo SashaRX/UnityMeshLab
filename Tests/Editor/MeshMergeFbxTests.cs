@@ -280,7 +280,9 @@ namespace SashaRX.UnityMeshLab.Tests
             using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
             Assert.IsEmpty(FbxStructureEdit.FindNodes(saved.Scene, "Bolt"), "the merge was saved");
             var crate = FbxStructureEdit.FindNodes(saved.Scene, "Crate").Single().GetMesh();
-            Assert.AreEqual(4, crate.GetPolygonCount(), "the file's quads would put Bolt's texture back as it was: Unity's triangles are written");
+            // Crate's own quad is kept; Bolt's turned faces come from Unity's mesh as two triangles
+            // (the file's quad would put Bolt's texture back as it was).
+            Assert.AreEqual(3, crate.GetPolygonCount(), "Crate's quad kept, Bolt's faces written from Unity's triangles");
         }
 
         [Test]

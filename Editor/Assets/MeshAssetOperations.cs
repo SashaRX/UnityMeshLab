@@ -768,6 +768,10 @@ namespace SashaRX.UnityMeshLab
         // entries hold working copies keeps them: they are the only record of that work, so
         // the batch then ends without freeing, adopting or reloading anything.
         bool sourceSavesOpen, sceneReloadPending, lodAdoptionPending, workLeftUnsaved, boundsPending;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // The group whose saved levels wait for LOD0's name in their FBX (LodSourceRename).
+        LODGroup lod0RenameGroup;
+#endif
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         // What a save's splits and merges take out of the file, and the meshes that take their faces.
@@ -858,6 +862,9 @@ namespace SashaRX.UnityMeshLab
             if (sourceSavesOpen) { sceneReloadPending = true; return; }
             if (ctx?.LodGroup != null) ReleaseWorkingMeshes();
             if (lodAdoptionPending) LodGroupUtility.AdoptImportedLods(ctx);
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (lodAdoptionPending) lod0RenameGroup = ctx?.LodGroup;
+#endif
             lodAdoptionPending = false;
             foreach (string file in splitAdoptionsPending) MeshSplitMerge.AdoptWrittenSplits(ctx, file);
             splitAdoptionsPending.Clear();
@@ -868,6 +875,15 @@ namespace SashaRX.UnityMeshLab
                 ctx.LodGroup.RecalculateBounds();
             }
             boundsPending = false;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            // A save that wrote generated levels also writes LOD0's scene name (X_LOD0, given by LOD Gen)
+            // into its node and mesh; refused, it stays pending for this group's next save.
+            if (ctx?.LodGroup != null && lod0RenameGroup == ctx.LodGroup)
+            {
+                ctx.LodGroup = LodSourceRename.Apply(ctx.LodGroup);
+                lod0RenameGroup = ctx.LodGroup != null && LodSourceRename.Find(ctx.LodGroup).Count > 0 ? ctx.LodGroup : null;
+            }
+#endif
             if (ctx?.LodGroup != null) ctx.Refresh(ctx.LodGroup);
             else if (ctx != null && ctx.StandaloneMesh)
             {

@@ -1,0 +1,1223 @@
+// FbxNodeRename.cs — renames objects and dummies (nodes) of a model's FBX, and keeps what uses
+// the model in step: the meshes keep their IDs through the importer's name table, the scenes and
+// prefabs that override or extend the model's objects are rebound to the objects' new IDs (Unity
+// numbers a model's objects by their place in its hierarchy, so a rename moves a node and all
+// below it), and the sidecar's names and paths follow. The one rename every tool uses (Prefab
+// Builder among them): never rename a node in a tool's own FBX write. A node is moved under another
+// parent (Reparent) the same way: it keeps its place in the scene, and what uses the model is rebound.
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Fbx;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static partial class FbxNodeRename
+    {
+        const int MeshClass = 43;
+        const string MeshKind = "Mesh";
+        const string First = "first", Second = "second";
+
+        /// <summary>A node to rename: its path below the model root, as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes it, and its new name.</summary>
+        internal readonly struct Change
+        {
+            internal readonly string path;
+            internal readonly string name;
+            internal Change(string path, string name) { this.path = path; this.name = name; }
+        }
+
+        /// <summary>What a rename did: the refusal when it did not happen, else the files rebound to the moved objects and what could not follow.</summary>
+        internal sealed class Outcome
+        {
+            internal string refusal;
+            internal int renamed;
+            internal readonly List<string> rebound = new List<string>();
+            internal readonly List<string> warnings = new List<string>();
+            internal bool Done => refusal == null;
+        }
+
+        // A node of the model as the rename changes it.
+        sealed class Node
+        {
+            internal Transform transform;
+            internal string oldPath, newPath, oldName, newName;
+        }
+
+        // The model, its nodes old and new, and the meshes that take a node's new name.
+        sealed class Plan
+        {
+            internal string modelPath;
+            internal GameObject model;
+            internal readonly List<Node> nodes = new List<Node>();
+            internal readonly List<Node> changed = new List<Node>();
+            /// <summary>The meshes the import named otherwise, old name to new (told by the first import).</summary>
+            internal readonly Dictionary<string, string> meshNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            internal readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
+            /// <summary>A node moved under another parent (Reparent), and that parent; null for a rename.</summary>
+            internal Transform moved, newParent;
+            /// <summary>The parent a new empty node goes under (AddEmpty), and its name; null otherwise.</summary>
+            internal Transform addedUnder;
+            internal string addedName;
+            /// <summary>The node taken out of the file with everything below it (RemoveNode); null otherwise.</summary>
+            internal Transform removed;
+            /// <summary>The node whose mesh is split into its elements (SplitElements); null otherwise.</summary>
+            internal Transform split;
+            /// <summary>The element nodes the split made, as the write names them.</summary>
+            internal readonly List<string> splitParts = new List<string>();
+            /// <summary>The node whose mesh takes the others' polygons (MergeNodes), and the nodes that leave with theirs; null otherwise.</summary>
+            internal Transform mergeInto;
+            internal readonly List<Transform> mergedAway = new List<Transform>();
+            /// <summary>What the write did, in words read before the reimport destroys the nodes that left.</summary>
+            internal string removedWords;
+            /// <summary>The node turned onto its mesh's least box (AlignToBox), and whether it turns to the model's axes; null otherwise.</summary>
+            internal Transform aligned;
+            internal bool alignToWorld;
+            /// <summary>The node whose scaling is baked into its mesh (BakeScale); null otherwise.</summary>
+            internal Transform scaled;
+        }
+
+        /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
+        internal static string NameProblem(string name) => PivotHierarchyDraft.NameProblem(name);
+
+        /// <summary>Why <paramref name="changes"/> cannot be made to the model at <paramref name="modelPath"/>; null when they can.</summary>
+        internal static string Refusal(string modelPath, IReadOnlyList<Change> changes)
+        {
+            MakePlan(modelPath, changes, out string refusal);
+            return refusal ?? OpenWorkRefusal(modelPath);
+        }
+
+        /// <summary>
+        /// Renames the nodes of the model at <paramref name="modelPath"/> that <paramref name="changes"/>
+        /// name, in its FBX, and rebinds the project's uses of the model to the renamed objects.
+        /// </summary>
+        internal static Outcome Apply(string modelPath, IReadOnlyList<Change> changes)
+        {
+            var outcome = new Outcome();
+            var plan = MakePlan(modelPath, changes, out outcome.refusal);
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done || plan.changed.Count == 0) return outcome;
+            return Run(plan, outcome);
+        }
+
+        /// <summary>
+        /// Moves the node of the model at <paramref name="modelPath"/> at <paramref name="path"/> under the
+        /// node at <paramref name="newParentPath"/> ("." for the model's root), in its FBX, keeping its place
+        /// in the scene, and rebinds the project's uses of the model to the moved objects. Refused where an
+        /// instance overrides the place of the node or of a node between its old and new parent, which the
+        /// move would put elsewhere.
+        /// </summary>
+        internal static Outcome Reparent(string modelPath, string path, string newParentPath)
+        {
+            var outcome = new Outcome();
+            var plan = MakeMovePlan(modelPath, path, newParentPath, out outcome.refusal);
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            outcome.refusal ??= OverrideRefusal(plan);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
+        /// <summary>
+        /// Adds an empty node named <paramref name="name"/> under the node at <paramref name="parentPath"/>
+        /// ("." for the model's root), last among its children, in the FBX of the model at
+        /// <paramref name="modelPath"/>. It stands at its parent's place (no translation, rotation or scaling).
+        /// The model's other nodes keep their paths (it comes last, so even a sibling of its name keeps its
+        /// ordinal), so what uses the model keeps its objects.
+        /// </summary>
+        internal static Outcome AddEmpty(string modelPath, string parentPath, string name)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null) ?? NameProblem(name);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                var parent = CollisionHierarchyAnalyzer.Find(root, string.IsNullOrEmpty(parentPath) ? "." : parentPath);
+                outcome.refusal = parent == null ? $"'{CollisionHierarchyAnalyzer.NodeName(parentPath)}' is not a node of the model"
+                    : null;
+                plan.addedUnder = parent;
+                plan.addedName = name;
+                if (outcome.Done)
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t == root) continue;
+                        string path = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = path, newPath = path });
+                        plan.paths[path] = path;
+                    }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
+        /// <summary>
+        /// Splits the mesh of the node at <paramref name="path"/> into its elements (the pieces whose
+        /// polygons share no point): each becomes a mesh of its own on a new child of the node, named
+        /// <c>{name}_Part{N}</c> (a LOD suffix kept last), at the node's place with the node's materials,
+        /// its polygons, corners and every layer copied as the file has them. The node stays, without
+        /// its mesh, as the parts' container, so the model's other nodes keep their paths; what used the
+        /// node's mesh, renderer or filter is named in the warnings. Refused for a mesh of one element,
+        /// one shown by several nodes, a skinned one, one the sidecar keeps data for, or one with concave
+        /// polygons of more than four corners (the copy would cut them otherwise than Unity's import).
+        /// </summary>
+        internal static Outcome SplitElements(string modelPath, string path)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                var node = string.IsNullOrEmpty(path) ? null : CollisionHierarchyAnalyzer.Find(root, path);
+                var mesh = node != null && node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                var data = SidecarStore.Load(modelPath);
+                outcome.refusal = node == null ? $"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the model"
+                    : node.GetComponent<SkinnedMeshRenderer>() != null ? $"'{node.name}' is skinned: its elements share its bones"
+                    : mesh == null ? $"'{node.name}' shows no mesh"
+                    : data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name))
+                        ? $"the sidecar keeps UV2 or collision of '{mesh.name}', which the split would leave behind"
+                    : null;
+                plan.split = node;
+                if (outcome.Done)
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t == root) continue;
+                        string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
+                        plan.paths[p] = p;
+                    }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
+        /// <summary>
+        /// Takes the node at <paramref name="path"/> and everything below it out of the FBX of the model at
+        /// <paramref name="modelPath"/>; the scenes and prefabs that use the model are rebound to the nodes
+        /// whose paths change (a later sibling of the same name). Refused where a scene or prefab overrides,
+        /// adds to or refers to a removed object (that would be lost), where the sidecar keeps data for a
+        /// removed mesh, and for the model's root.
+        /// </summary>
+        internal static Outcome RemoveNode(string modelPath, string path)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                var node = string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
+                outcome.refusal = node == null ? "pick a node below the model's root: the root stands for the file" : null;
+                plan.removed = node;
+                if (node != null) plan.removedWords = $"'{node.name}' and every node below it removed";
+                if (outcome.Done)
+                {
+                    var below = node.GetComponentsInChildren<Transform>(true);
+                    outcome.refusal = RemovalRefusal(plan, below, $"'{node.name}' or a node below it");
+                    if (outcome.Done)
+                        foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                        {
+                            if (t == root || t.IsChildOf(node)) continue;
+                            string oldPath = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                            string newPath = PathWithout(root, t, node);
+                            plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = oldPath, newPath = newPath });
+                            plan.paths[oldPath] = newPath;
+                        }
+                }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
+        /// <summary>
+        /// Puts the meshes of the nodes at <paramref name="otherPaths"/> into the mesh of the node at
+        /// <paramref name="keptPath"/>, in the FBX of the model at <paramref name="modelPath"/>: their polygons
+        /// with all their values, placed in the kept node's space where the file shows them, each on its own
+        /// material (the kept node takes the materials it lacks). The kept node and its mesh keep their names
+        /// and IDs; the other nodes leave the file. Refused for the root, a node with children among the others
+        /// (move them out first), a skinned or shared mesh, LOD levels mixed, and where a scene or prefab
+        /// refers to what leaves or the sidecar keeps data for any of the meshes.
+        /// </summary>
+        internal static Outcome MergeNodes(string modelPath, string keptPath, IReadOnlyList<string> otherPaths)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                Transform At(string path) => string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
+                plan.mergeInto = At(keptPath);
+                foreach (string path in otherPaths ?? Array.Empty<string>())
+                {
+                    var t = At(path);
+                    if (t == null) { outcome.refusal = $"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node below the model's root"; break; }
+                    if (t != plan.mergeInto && !plan.mergedAway.Contains(t)) plan.mergedAway.Add(t);
+                }
+                outcome.refusal ??= plan.mergeInto == null ? "pick a node below the model's root to keep: the root stands for the file"
+                    : plan.mergedAway.Count == 0 ? "pick at least one more node whose mesh goes into it"
+                    : MergeRefusal(plan);
+                if (outcome.Done)
+                {
+                    plan.removedWords = $"{string.Join(", ", plan.mergedAway.Select(t => $"'{t.name}'"))} merged into '{plan.mergeInto.name}'";
+                    var gone = new HashSet<Transform>(plan.mergedAway);
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (t == root || gone.Contains(t)) continue;
+                        string oldPath = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                        string newPath = PathWithout(root, t, gone);
+                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = oldPath, newPath = newPath });
+                        plan.paths[oldPath] = newPath;
+                    }
+                }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            return Run(plan, outcome);
+        }
+
+        // Why the merge cannot be made: what the nodes show, and what would be lost with the nodes that leave.
+        static string MergeRefusal(Plan plan)
+        {
+            var all = new List<Transform> { plan.mergeInto };
+            all.AddRange(plan.mergedAway);
+            var meshes = new List<Mesh>();
+            foreach (var t in all)
+            {
+                if (t.GetComponent<SkinnedMeshRenderer>() != null) return $"'{t.name}' is skinned: its mesh follows its bones";
+                var mesh = t.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                if (mesh == null) return $"'{t.name}' shows no mesh";
+                if (meshes.Contains(mesh)) return $"'{t.name}' shows the mesh of another picked node";
+                meshes.Add(mesh);
+            }
+            int lod = MeshNaming.LodIndex(plan.mergeInto.name);
+            var other = plan.mergedAway.FirstOrDefault(t => MeshNaming.LodIndex(t.name) != lod);
+            if (other != null) return $"'{other.name}' and '{plan.mergeInto.name}' are of different LOD levels";
+            var parent = plan.mergedAway.FirstOrDefault(t => t.childCount > 0);
+            if (parent != null) return $"'{parent.name}' has children, which would leave with it: move them out first";
+            var data = SidecarStore.Load(plan.modelPath);
+            var named = meshes.Select(m => m.name).ToList();
+            if (data != null && (data.entries.Any(e => named.Contains(e.meshName)) || data.collisionEntries.Any(e => named.Contains(e.sourceMeshName))))
+                return "the sidecar keeps UV2 or collision of a picked mesh, which the merge would leave behind";
+            // An instance that places one branch otherwise than the file would put the merged polygons elsewhere there.
+            var placed = new HashSet<Transform>();
+            foreach (var t in plan.mergedAway)
+            {
+                var common = t.parent;
+                while (common != null && !plan.mergeInto.IsChildOf(common)) common = common.parent;
+                for (var at = t.parent; at != null && at != common; at = at.parent) placed.Add(at);
+                for (var at = plan.mergeInto; at != null && at != common; at = at.parent) placed.Add(at);
+            }
+            AssetDatabase.SaveAssets();
+            var placedIds = new List<long>();
+            foreach (var t in placed)
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id)) placedIds.Add(id);
+            var overridden = FileIdRebind.PlacementOverrides(AssetDatabase.AssetPathToGUID(plan.modelPath), placedIds);
+            if (overridden.Count > 0)
+                return $"{overridden.Count} scene/prefab file(s) override the place of '{string.Join("', '", placed.Select(t => t.name))}' " +
+                    $"({string.Join(", ", overridden.Take(3))}): the merged polygons would stand elsewhere there. Revert those overrides first";
+            // An instance that sets the kept node's mesh or materials itself would not show the merged mesh as the file has it.
+            var drawn = new List<long>();
+            foreach (var component in new Component[] { plan.mergeInto.GetComponent<MeshFilter>(), plan.mergeInto.GetComponent<MeshRenderer>() })
+                if (component != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(component, out _, out long id)) drawn.Add(id);
+            var redrawn = FileIdRebind.References(AssetDatabase.AssetPathToGUID(plan.modelPath), drawn);
+            if (redrawn.Count > 0)
+                return $"{redrawn.Count} scene/prefab file(s) override or refer to the mesh or renderer of '{plan.mergeInto.name}' " +
+                    $"({string.Join(", ", redrawn.Take(3))}): they would not show the merged mesh. Revert those first";
+            return RemovalRefusal(plan, plan.mergedAway.ToArray(),
+                plan.mergedAway.Count == 1 ? $"'{plan.mergedAway[0].name}'" : $"the {plan.mergedAway.Count} nodes merged away");
+        }
+
+        // What would be lost with the removed objects: what scenes and prefabs did to them, and the sidecar's data for their meshes.
+        static string RemovalRefusal(Plan plan, Transform[] removed, string what)
+        {
+            // A mesh another node still shows stays in the file (RemoveSubtree keeps it): it is no loss.
+            var gone = new HashSet<Transform>(removed);
+            var kept = new HashSet<Mesh>(plan.model.GetComponentsInChildren<MeshFilter>(true)
+                .Where(f => !gone.Contains(f.transform) && f.sharedMesh != null).Select(f => f.sharedMesh)
+                .Concat(plan.model.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .Where(r => !gone.Contains(r.transform) && r.sharedMesh != null).Select(r => r.sharedMesh)));
+            var meshes = new HashSet<string>(removed.Select(t => t.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh != null && !kept.Contains(f.sharedMesh) ? f.sharedMesh.name : null)
+                .Where(n => n != null), StringComparer.Ordinal);
+            var data = SidecarStore.Load(plan.modelPath);
+            if (data != null && (data.entries.Any(e => meshes.Contains(e.meshName)) || data.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName))))
+                return $"the sidecar keeps UV2 or collision of a mesh of {what}; it would be left behind";
+            // The files are read as saved: unsaved references would be written by Run's save after this check.
+            AssetDatabase.SaveAssets();
+            var ids = new List<long>();
+            foreach (var t in removed)
+                foreach (var (_, obj) in Objects(t))
+                    if (!(obj is Mesh shared && kept.Contains(shared)) && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids.Add(id);
+            var files = FileIdRebind.References(AssetDatabase.AssetPathToGUID(plan.modelPath), ids);
+            return files.Count == 0 ? null
+                : $"{files.Count} scene/prefab file(s) override, add to or refer to {what} " +
+                  $"({string.Join(", ", files.Take(3))}); that would be lost. Revert or remove those first";
+        }
+
+        // A node's path once the removed node and all below it have left: a later sibling of the removed node's name moves up an ordinal.
+        static string PathWithout(Transform root, Transform node, Transform removed)
+            => PathWithout(root, node, new HashSet<Transform> { removed });
+
+        // A node's path once the removed nodes have left.
+        static string PathWithout(Transform root, Transform node, ISet<Transform> removed)
+        {
+            var parts = new List<string>();
+            for (; node != null && node != root; node = node.parent)
+            {
+                int ordinal = 0;
+                foreach (Transform sibling in node.parent)
+                {
+                    if (sibling == node) break;
+                    if (!removed.Contains(sibling) && sibling.name == node.name) ordinal++;
+                }
+                parts.Add(CollisionHierarchyAnalyzer.PathPart(node.name, ordinal));
+            }
+            parts.Reverse();
+            return string.Join("/", parts);
+        }
+
+        static Outcome Run(Plan plan, Outcome outcome)
+        {
+            string modelPath = plan.modelPath;
+            // The rebind rewrites the saved files and reimports them: an asset's unsaved edits go
+            // to its file first, or the reimport would drop them (scenes and Prefab Mode are refused above).
+            AssetDatabase.SaveAssets();
+            var oldIds = ObjectIds(plan);
+            var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath);
+            var oldMeshes = NodeMeshes(plan.model, t => newPaths.TryGetValue(t, out string p) ? p : null);
+            try { WriteFile(plan); }
+            catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
+            {
+                outcome.refusal = ex.Message;
+                return outcome;
+            }
+            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null || plan.mergeInto != null || plan.aligned != null || plan.scaled != null ? 1 : 0) + plan.splitParts.Count;
+            // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
+            RenameInSidecar(plan, null);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
+            importer.SaveAndReimport();
+            // Unity names a mesh after a node that shows it: which meshes took a new name is told by the import.
+            // They get their IDs back through the name table, and the sidecar's entries follow, in one more import.
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            var meshes = RenamedMeshes(oldMeshes, NodeMeshes(model, t => CollisionHierarchyAnalyzer.RelativePath(model.transform, t)));
+            if (meshes.Count > 0)
+            {
+                plan.meshNames.Clear();
+                foreach (var m in meshes.Values) plan.meshNames[m.oldName] = m.newName;
+                RenameInSidecar(plan, plan.meshNames);
+                KeepMeshIds(importer, meshes);
+                importer.SaveAndReimport();
+            }
+
+            var moved = MovedIds(modelPath, oldIds, outcome.warnings);
+            outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
+            foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            ReloadScenes(outcome.rebound);
+            string what = plan.moved != null ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
+                : plan.addedUnder != null ? $"empty node '{plan.addedName}' added under '{plan.addedUnder.name}'"
+                : plan.removedWords != null ? plan.removedWords
+                : plan.split != null ? $"'{plan.split.name}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
+                : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
+            UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
+            foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
+            return outcome;
+        }
+
+        // ── Plan ──
+
+        static Plan MakePlan(string modelPath, IReadOnlyList<Change> changes, out string refusal)
+        {
+            var plan = new Plan { modelPath = modelPath };
+            refusal = ModelRefusal(modelPath, changes);
+            if (refusal != null) return plan;
+            plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            var names = new Dictionary<Transform, string>();
+            foreach (var change in changes)
+            {
+                refusal = ChangeRefusal(plan.model.transform, change, names);
+                if (refusal != null) return plan;
+            }
+            foreach (var t in plan.model.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == plan.model.transform) continue;
+                var node = new Node
+                {
+                    transform = t, oldName = t.name, newName = names.TryGetValue(t, out string n) ? n : t.name,
+                    oldPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, t),
+                    newPath = NewPath(plan.model.transform, t, names),
+                };
+                plan.nodes.Add(node);
+                plan.paths[node.oldPath] = node.newPath;
+                if (node.newName == node.oldName) continue;
+                plan.changed.Add(node);
+            }
+            refusal = SiblingRefusal(names);
+            return plan;
+        }
+
+        static Plan MakeMovePlan(string modelPath, string path, string newParentPath, out string refusal)
+        {
+            var plan = new Plan { modelPath = modelPath };
+            refusal = ModelRefusal(modelPath, null);
+            if (refusal != null) return plan;
+            plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            var root = plan.model.transform;
+            var node = string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
+            var parent = newParentPath == "." ? root : CollisionHierarchyAnalyzer.Find(root, newParentPath);
+            refusal = node == null ? "pick a part of the model: its root stands for the file and has no parent in it"
+                : parent == null ? $"'{CollisionHierarchyAnalyzer.NodeName(newParentPath)}' is not a node of the model"
+                : parent == node.parent ? $"'{node.name}' is under '{parent.name}' already"
+                : parent.IsChildOf(node) ? $"'{node.name}' cannot go under '{parent.name}', which is below it"
+                : null;
+            if (refusal != null) return plan;
+            plan.moved = node;
+            plan.newParent = parent;
+            var names = new Dictionary<Transform, string>();
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == root) continue;
+                var entry = new Node
+                {
+                    transform = t, oldName = t.name, newName = t.name,
+                    oldPath = CollisionHierarchyAnalyzer.RelativePath(root, t),
+                    newPath = NewPath(root, t, names, node, parent),
+                };
+                plan.nodes.Add(entry);
+                plan.paths[entry.oldPath] = entry.newPath;
+            }
+            return plan;
+        }
+
+        // The model's instances keep a node where the model puts it, unless one overrides its place: the
+        // moved node's own, or one of the nodes it hung under or will hang under (below the parent both
+        // share), whose override it no longer, or newly, follows.
+        static string OverrideRefusal(Plan plan)
+        {
+            if (plan.moved == null) return null;
+            var common = plan.moved.parent;
+            while (!plan.newParent.IsChildOf(common)) common = common.parent;
+            var placed = new List<Transform> { plan.moved };
+            for (var t = plan.moved.parent; t != common; t = t.parent) placed.Add(t);
+            for (var t = plan.newParent; t != common; t = t.parent) placed.Add(t);
+            var ids = new List<long>();
+            foreach (var t in placed)
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id)) ids.Add(id);
+            var files = FileIdRebind.PlacementOverrides(AssetDatabase.AssetPathToGUID(plan.modelPath), ids);
+            if (files.Count == 0) return null;
+            return $"{files.Count} scene/prefab file(s) override the place of '{string.Join("', '", placed.Select(t => t.name))}' " +
+                $"({string.Join(", ", files.Take(3))}): the move would put '{plan.moved.name}' elsewhere there. Revert those overrides first";
+        }
+
+        static string ModelRefusal(string modelPath, IReadOnlyList<Change> changes)
+        {
+            if (changes != null && changes.Count == 0) return "no node to rename";
+            if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
+                return $"'{modelPath}' is not an FBX";
+            if (!(AssetImporter.GetAtPath(modelPath) is ModelImporter) || AssetDatabase.LoadAssetAtPath<GameObject>(modelPath) == null)
+                return $"'{modelPath}' is not an imported model";
+            if (!modelPath.StartsWith("Assets/", StringComparison.Ordinal)) return $"'{modelPath}' is not in the project's Assets folder";
+            if (!FileIdRebind.ProjectIsText)
+                return "the project does not save its assets as text (Project Settings > Editor > Asset Serialization: Force Text), " +
+                    "so the scenes and prefabs that use the model could not follow the rename";
+            var binary = FileIdRebind.BinaryDependents(modelPath);
+            if (binary.Count > 0)
+                return $"{binary.Count} scene/prefab file(s) that use the model are saved as binary ({string.Join(", ", binary.Take(3))}); " +
+                    "they could not follow the rename. Reserialize them as text first";
+            return null;
+        }
+
+        static string ChangeRefusal(Transform root, Change change, Dictionary<Transform, string> names)
+        {
+            if (string.IsNullOrEmpty(change.path) || change.path == ".")
+                return "the model's root takes the file's name; rename the file instead";
+            var node = CollisionHierarchyAnalyzer.Find(root, change.path);
+            if (node == null) return $"'{CollisionHierarchyAnalyzer.NodeName(change.path)}' is not a node of the model";
+            if (names.ContainsKey(node)) return $"'{node.name}' is renamed twice";
+            string problem = NameProblem(change.name);
+            if (problem != null) return problem;
+            names[node] = change.name;
+            return null;
+        }
+
+        // Two children of one parent named alike could not be told apart by their path.
+        static string SiblingRefusal(Dictionary<Transform, string> names)
+        {
+            foreach (var parent in names.Keys.Select(t => t.parent).Distinct())
+            {
+                var clash = parent.Cast<Transform>()
+                    .GroupBy(c => names.TryGetValue(c, out string n) ? n : c.name, StringComparer.Ordinal)
+                    .FirstOrDefault(g => g.Count() > 1 && g.Any(names.ContainsKey));
+                if (clash != null) return $"'{parent.name}' would have two children named '{clash.Key}'";
+            }
+            return null;
+        }
+
+        static string NewPath(Transform root, Transform node, Dictionary<Transform, string> names, Transform moved = null, Transform newParent = null)
+        {
+            string Name(Transform t) => names.TryGetValue(t, out string n) ? n : t.name;
+            var parts = new List<string>();
+            while (node != null && node != root)
+            {
+                var parent = node == moved ? newParent : node.parent;
+                string name = Name(node);
+                int ordinal = 0;
+                foreach (var sibling in FinalChildren(parent, moved, newParent))
+                {
+                    if (sibling == node) break;
+                    if (Name(sibling) == name) ordinal++;
+                }
+                parts.Add(CollisionHierarchyAnalyzer.PathPart(name, ordinal));
+                node = parent;
+            }
+            parts.Reverse();
+            return string.Join("/", parts);
+        }
+
+        // A parent's children after the move: the moved node leaves its old parent and comes last under its new one (FBX AddChild).
+        static IEnumerable<Transform> FinalChildren(Transform parent, Transform moved, Transform newParent)
+        {
+            foreach (Transform child in parent)
+                if (child != moved) yield return child;
+            if (moved != null && parent == newParent) yield return moved;
+        }
+
+        // A scene or prefab that holds the model and is open with unsaved changes would lose its
+        // overrides of the renamed objects: its file is rebound, but what is open is not.
+        static string OpenWorkRefusal(string modelPath)
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path)) || !HoldsModel(scene, modelPath)) continue;
+                return string.IsNullOrEmpty(scene.path)
+                    ? "an unsaved scene holds the model; save it first"
+                    : $"the scene '{scene.name}' holds the model and has unsaved changes; save it first";
+            }
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && AssetDatabase.GetDependencies(stage.assetPath, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase))
+                return $"the prefab '{System.IO.Path.GetFileNameWithoutExtension(stage.assetPath)}' that uses the model is open; close it first";
+            return null;
+        }
+
+        // Whether the scene uses the model: an object of it referenced from the scene, or an
+        // instance of it or of a prefab built on it.
+        static bool HoldsModel(Scene scene, string modelPath)
+        {
+            var prefabs = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            bool Uses(string asset)
+            {
+                if (string.IsNullOrEmpty(asset)) return false;
+                if (string.Equals(asset, modelPath, StringComparison.OrdinalIgnoreCase)) return true;
+                if (!prefabs.TryGetValue(asset, out bool uses))
+                    prefabs[asset] = uses = AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
+                return uses;
+            }
+            var roots = scene.GetRootGameObjects();
+            if (roots.SelectMany(r => r.GetComponentsInChildren<Transform>(true)).Select(t => t.gameObject)
+                .Where(PrefabUtility.IsAnyPrefabInstanceRoot)
+                .Any(g => Uses(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(g)))))
+                return true;
+            return EditorUtility.CollectDependencies(roots).Where(o => o != null && EditorUtility.IsPersistent(o))
+                .Any(o => Uses(AssetDatabase.GetAssetPath(o)));
+        }
+
+        // ── IDs ──
+
+        // Each object of the model by its node's new path and its kind, with its ID now.
+        static Dictionary<(string path, string kind), long> ObjectIds(Plan plan)
+        {
+            var ids = new Dictionary<(string, string), long>();
+            foreach (var node in plan.nodes)
+                foreach (var (kind, obj) in Objects(node.transform))
+                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids[(node.newPath, kind)] = id;
+            return ids;
+        }
+
+        // A node's GameObject and components, each by its type and its place among the components of that type.
+        static IEnumerable<(string kind, UnityEngine.Object obj)> Objects(Transform node)
+        {
+            yield return ("GameObject", node.gameObject);
+            var mesh = node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh
+                : node.TryGetComponent<SkinnedMeshRenderer>(out var skinned) ? skinned.sharedMesh : null;
+            if (mesh != null && EditorUtility.IsPersistent(mesh)) yield return (MeshKind, mesh);
+            var seen = new Dictionary<Type, int>();
+            foreach (var component in node.GetComponents<Component>())
+            {
+                if (component == null) continue;
+                var type = component.GetType();
+                seen.TryGetValue(type, out int index);
+                seen[type] = index + 1;
+                yield return ($"{type.FullName}#{index}", component);
+            }
+        }
+
+        // The name of each mesh the nodes show, by its ID.
+        // Each mesh a node shows, by the node's path: its ID and name.
+        static Dictionary<string, (long id, string name)> NodeMeshes(GameObject model, Func<Transform, string> pathOf)
+        {
+            var meshes = new Dictionary<string, (long, string)>(StringComparer.Ordinal);
+            foreach (var t in model.GetComponentsInChildren<Transform>(true).Where(t => t != model.transform))
+            {
+                var mesh = Objects(t).Where(o => o.kind == MeshKind).Select(o => o.obj).FirstOrDefault();
+                string path = pathOf(t);
+                if (path != null && mesh != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long id)) meshes[path] = (id, mesh.name);
+            }
+            return meshes;
+        }
+
+        // The model's objects whose IDs the import changed, old ID to new.
+        static Dictionary<long, long> MovedIds(string modelPath, Dictionary<(string path, string kind), long> oldIds, List<string> warnings)
+        {
+            var moved = new Dictionary<long, long>();
+            var now = CurrentIds(AssetDatabase.LoadAssetAtPath<GameObject>(modelPath));
+            foreach (var pair in oldIds)
+            {
+                if (!now.TryGetValue(pair.Key, out long id))
+                    warnings.Add($"'{CollisionHierarchyAnalyzer.NodeName(pair.Key.path)}' ({pair.Key.kind.Split('#')[0]}) is not in the import any more; what used it is left as it was");
+                else if (id != pair.Value) moved[pair.Value] = id;
+            }
+            return moved;
+        }
+
+        // The meshes the import named otherwise, by their old ID: their old and new names.
+        static Dictionary<long, (string oldName, string newName)> RenamedMeshes(Dictionary<string, (long id, string name)> before,
+            Dictionary<string, (long id, string name)> after)
+        {
+            var renamed = new Dictionary<long, (string, string)>();
+            foreach (var pair in before)
+                if (after.TryGetValue(pair.Key, out var now) && now.name != pair.Value.name && !renamed.ContainsKey(pair.Value.id))
+                    renamed[pair.Value.id] = (pair.Value.name, now.name);
+            return renamed;
+        }
+
+        // Each object of the model by its node's path and its kind, with its ID.
+        static Dictionary<(string path, string kind), long> CurrentIds(GameObject model)
+        {
+            var ids = new Dictionary<(string, string), long>();
+            foreach (var t in model.GetComponentsInChildren<Transform>(true).Where(t => t != model.transform))
+            {
+                string path = CollisionHierarchyAnalyzer.RelativePath(model.transform, t);
+                foreach (var (kind, obj) in Objects(t))
+                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids[(path, kind)] = id;
+            }
+            return ids;
+        }
+
+        // The importer gives a mesh the ID its name table holds for the mesh's name: the renamed
+        // meshes keep theirs, and everything that uses one (also in binary assets) keeps it.
+        static void KeepMeshIds(ModelImporter importer, Dictionary<long, (string oldName, string newName)> meshes)
+        {
+            var table = new SerializedObject(importer).FindProperty("m_InternalIDToNameTable");
+            if (table == null) return;
+            foreach (var pair in meshes)
+            {
+                for (int i = table.arraySize - 1; i >= 0; i--)
+                {
+                    var entry = table.GetArrayElementAtIndex(i);
+                    var key = entry.FindPropertyRelative(First);
+                    if (key.FindPropertyRelative(First).intValue == MeshClass &&
+                        (key.FindPropertyRelative(Second).longValue == pair.Key || entry.FindPropertyRelative(Second).stringValue == pair.Value.newName))
+                        table.DeleteArrayElementAtIndex(i);
+                }
+                table.arraySize++;
+                var added = table.GetArrayElementAtIndex(table.arraySize - 1);
+                added.FindPropertyRelative(First).FindPropertyRelative(First).intValue = MeshClass;
+                added.FindPropertyRelative(First).FindPropertyRelative(Second).longValue = pair.Key;
+                added.FindPropertyRelative(Second).stringValue = pair.Value.newName;
+            }
+            table.serializedObject.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        // ── The file ──
+
+        static void WriteFile(Plan plan)
+        {
+            var importer = (ModelImporter)AssetImporter.GetAtPath(plan.modelPath);
+            using var document = FbxSourceDocument.Load(AssetFilePath.Physical(plan.modelPath));
+            var root = ImportRoot(document.Scene, importer.preserveHierarchy);
+            // Every node is found before any is renamed: a path names the nodes above it by their old names.
+            var found = plan.changed.Select(n => (node: n, fbx: FbxNodeAt(root, n.oldPath)
+                ?? throw new FbxStructureRefusalException($"'{n.oldName}' was not found in the FBX at the place the import shows it"))).ToList();
+            foreach (var (node, fbx) in found)
+            {
+                var mesh = fbx.GetMesh();
+                // The mesh takes the new name only where it is this node's own and named after it.
+                if (mesh != null && mesh.GetName() == node.oldName && mesh.GetNodeCount() == 1)
+                    mesh.SetName(node.newName);
+                fbx.SetName(node.newName);
+            }
+            if (plan.moved != null) MoveNode(document, root, plan, importer.preserveHierarchy);
+            if (plan.addedUnder != null)
+            {
+                string parentPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.addedUnder);
+                var parent = parentPath == "." ? root : FbxNodeAt(root, parentPath)
+                    ?? throw new FbxStructureRefusalException($"'{plan.addedUnder.name}' was not found in the FBX at the place the import shows it");
+                // Unity takes the file's only top-level node as the model's root: a second one would change it.
+                if (parent == document.Scene.GetRootNode() && !importer.preserveHierarchy && parent.GetChildCount() == 1)
+                    throw new FbxStructureRefusalException("a node beside the file's only top node would change which node Unity imports as the model's root");
+                parent.AddChild(FbxNode.Create(document.Scene, plan.addedName));
+            }
+            if (plan.split != null) SplitNode(document, root, plan);
+            if (plan.mergeInto != null) MergeNodes(document, root, plan, importer.preserveHierarchy);
+            if (plan.aligned != null) AlignNode(root, plan);
+            if (plan.scaled != null) ScaleNode(root, plan);
+            if (plan.removed != null)
+            {
+                string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.removed);
+                var node = FbxNodeAt(root, path)
+                    ?? throw new FbxStructureRefusalException($"'{plan.removed.name}' was not found in the FBX at the place the import shows it");
+                // Unity takes the file's only top-level node as the model's root: going from two to one would change it.
+                var parent = node.GetParent();
+                if (parent == document.Scene.GetRootNode() && !importer.preserveHierarchy && parent.GetChildCount() == 2)
+                    throw new FbxStructureRefusalException("the removal would leave one top node in the file, which Unity would import as the model's root");
+                FbxStructureEdit.RemoveSubtree(node);
+            }
+            document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
+        }
+
+        // The kept node's mesh replaced by one holding its polygons and the others', placed in its space;
+        // the others leave the file. The new mesh takes the old one's name, so Unity keeps its ID.
+        static void MergeNodes(FbxSourceDocument document, FbxNode root, Plan plan, bool preserveHierarchy)
+        {
+            FbxNode Find(Transform t) => FbxNodeAt(root, CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, t))
+                ?? throw new FbxStructureRefusalException($"'{t.name}' was not found in the FBX at the place the import shows it");
+            var kept = Find(plan.mergeInto);
+            var others = plan.mergedAway.Select(Find).ToList();
+            foreach (var node in others.Prepend(kept))
+            {
+                string name = node.GetName();
+                var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
+                if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes");
+                if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed");
+                if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
+                    throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
+                if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
+                    throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the merge could not cut as Unity's import does; triangulate them first");
+            }
+            // The copy places the others where the file shows them now: a motion between them and the kept node would be lost.
+            var keptChain = Chain(kept);
+            foreach (var node in others)
+            {
+                var animated = Chain(node).Where(n => !keptChain.Contains(n)).Concat(keptChain.Where(n => !Chain(node).Contains(n)))
+                    .FirstOrDefault(FbxStructureEdit.HasTransformAnimation);
+                if (animated != null)
+                    throw new FbxStructureRefusalException($"'{animated.GetName()}' is animated: '{node.GetName()}' moves against '{kept.GetName()}', which one mesh cannot keep");
+            }
+            // Unity takes the file's only top-level node as the model's root: going down to one would change it.
+            var top = document.Scene.GetRootNode();
+            int leavingTop = others.Count(n => n.GetParent() == top);
+            if (!preserveHierarchy && leavingTop > 0 && top.GetChildCount() - leavingTop == 1)
+                throw new FbxStructureRefusalException("the merge would leave one top node in the file, which Unity would import as the model's root");
+
+            // A node without materials shows Unity's default one: next to a node with materials, its polygons would take one of those.
+            var all = others.Prepend(kept).ToList();
+            var bare = all.FirstOrDefault(n => n.GetMaterialCount() == 0);
+            var dressed = all.FirstOrDefault(n => n.GetMaterialCount() > 0);
+            if (bare != null && dressed != null)
+                throw new FbxStructureRefusalException($"'{bare.GetName()}' has no material while '{dressed.GetName()}' has: its polygons would take another's material. Give it one first");
+            // The kept node's materials, then each other one the others use, once.
+            var materials = Enumerable.Range(0, kept.GetMaterialCount()).Select(kept.GetMaterial).ToList();
+            int SlotOf(FbxSurfaceMaterial material)
+            {
+                if (material == null) return 0;
+                int at = materials.FindIndex(m => m != null && material != null && m.Equals(material));
+                if (at >= 0) return at;
+                materials.Add(material);
+                kept.AddMaterial(material);
+                return materials.Count - 1;
+            }
+            var keptMesh = kept.GetMesh();
+            var pieces = new List<FbxPolygonCopy.Piece>
+            {
+                new FbxPolygonCopy.Piece { mesh = keptMesh, uvNames = document.UvSetNames(keptMesh.GetName()) },
+            };
+            FbxPolygonCopy.Affine toKept;
+            try { toKept = FbxPolygonCopy.Affine.Placement(kept).Inverse(); }
+            catch (System.IO.InvalidDataException error) { throw new FbxStructureRefusalException($"'{kept.GetName()}': {error.Message}"); }
+            foreach (var node in others)
+            {
+                var mesh = node.GetMesh();
+                var map = Enumerable.Range(0, node.GetMaterialCount()).Select(i => SlotOf(node.GetMaterial(i))).ToList();
+                pieces.Add(new FbxPolygonCopy.Piece
+                {
+                    mesh = mesh, uvNames = document.UvSetNames(mesh.GetName()), materialMap = map,
+                    place = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Placement(node), toKept),
+                });
+            }
+            if (materials.Count > 0) kept.SetShadingMode(FbxNode.EShadingMode.eTextureShading);
+            FbxMesh made;
+            try { made = FbxPolygonCopy.Build(document.Scene, keptMesh.GetName(), pieces, FbxPolygonCopy.KeepMaterials); }
+            catch (System.IO.InvalidDataException error) { throw new FbxStructureRefusalException($"'{kept.GetName()}': {error.Message}"); }
+            FbxStructureEdit.ReplaceMesh(keptMesh, made);
+            foreach (var node in others) FbxStructureEdit.RemoveSubtree(node);
+            // The copy carries the file's normals but no smoothing: it takes smoothing that follows them.
+            document.RefreshMeshes();
+            document.SmoothFromNormals(new List<FbxMesh> { made });
+        }
+
+        // A node and every node above it, up to the scene's root.
+        static List<FbxNode> Chain(FbxNode node)
+        {
+            var chain = new List<FbxNode>();
+            for (var at = node; at != null; at = at.GetParent()) chain.Add(at);
+            return chain;
+        }
+
+        // The split node's mesh as one mesh per element on new children; the node keeps no mesh.
+        static void SplitNode(FbxSourceDocument document, FbxNode root, Plan plan)
+        {
+            string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.split);
+            string name = plan.split.name;
+            var node = FbxNodeAt(root, path)
+                ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
+            var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
+            if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; split one that only it shows");
+            if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its elements share its deformers");
+            if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
+                throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
+            if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
+                throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the split could not cut as Unity's import does; triangulate them first");
+            int polygonCount = mesh.GetPolygonCount();
+            var sizes = new int[polygonCount];
+            var corners = new List<int>();
+            for (int p = 0; p < polygonCount; p++)
+            {
+                sizes[p] = mesh.GetPolygonSize(p);
+                for (int k = 0; k < sizes[p]; k++) corners.Add(mesh.GetPolygonVertex(p, k));
+            }
+            var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
+            if (count < 2) throw new FbxStructureRefusalException($"'{name}' is one element: there is nothing to split");
+            string baseName = MeshNaming.SplitLodSuffix(name, out string lodSuffix);
+            var taken = new HashSet<string>(Enumerable.Range(0, node.GetChildCount()).Select(i => node.GetChild(i).GetName()), StringComparer.Ordinal);
+            var materials = Enumerable.Range(0, node.GetMaterialCount()).ToList();
+            var made = new List<FbxMesh>();
+            for (int g = 0; g < count; g++)
+            {
+                string partName = $"{baseName}_Part{g + 1}{lodSuffix}";
+                int n = 1;
+                while (taken.Contains(partName))
+                {
+                    n++;
+                    partName = $"{baseName}_Part{g + 1}_{n}{lodSuffix}";
+                }
+                taken.Add(partName);
+                var polygons = Enumerable.Range(0, polygonCount).Where(p => groups[p] == g).ToList();
+                FbxMesh part;
+                try
+                {
+                    part = FbxPolygonCopy.Build(document.Scene, partName,
+                        new List<FbxPolygonCopy.Piece> { new FbxPolygonCopy.Piece { mesh = mesh, polygons = polygons, uvNames = document.UvSetNames(mesh.GetName()) } },
+                        FbxPolygonCopy.KeepMaterials);
+                }
+                catch (System.IO.InvalidDataException error)
+                {
+                    throw new FbxStructureRefusalException($"'{name}': {error.Message}");
+                }
+                var child = FbxStructureEdit.AddChild(node, partName, node);
+                if (materials.Count > 0) FbxStructureEdit.AddMaterials(child, node, materials);
+                child.SetNodeAttribute(part);
+                made.Add(part);
+                plan.splitParts.Add(partName);
+            }
+            // The node stays as the parts' container; its mesh leaves the file.
+            mesh.Destroy();
+            // The copies carry the file's normals but no smoothing: they take smoothing that follows them.
+            document.RefreshMeshes();
+            document.SmoothFromNormals(made);
+        }
+
+        // The moved node under its new parent, its translation, rotation and scaling set so that it stands
+        // where it stood: refused where its transform is more than those three (pivots, offsets, pre- or
+        // post-rotation, another rotation order or inherit type) or the new parent would need a shear.
+        static void MoveNode(FbxSourceDocument document, FbxNode root, Plan plan, bool preserveHierarchy)
+        {
+            string oldPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.moved);
+            string parentPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.newParent);
+            string name = plan.moved.name;
+            var node = FbxNodeAt(root, oldPath)
+                ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
+            var parent = parentPath == "." ? root : FbxNodeAt(root, parentPath)
+                ?? throw new FbxStructureRefusalException($"'{plan.newParent.name}' was not found in the FBX at the place the import shows it");
+            string why = PlacementRefusal(node);
+            if (why != null) throw new FbxStructureRefusalException($"'{name}' {why}; it cannot be moved under another node keeping its place");
+            for (var at = node; at != null; at = at.GetParent())
+                if (FbxStructureEdit.HasTransformAnimation(at))
+                    throw new FbxStructureRefusalException($"'{name}': '{at.GetName()}' is animated; an animated node keeps its place only under its own parent");
+            for (var at = parent; at != null; at = at.GetParent())
+                if (FbxStructureEdit.HasTransformAnimation(at))
+                    throw new FbxStructureRefusalException($"'{plan.newParent.name}': '{at.GetName()}' is animated; '{name}' would move with it");
+            // Unity takes the file's only top-level node as the model's root: the move must not change how many there are.
+            var sceneRoot = document.Scene.GetRootNode();
+            int before = sceneRoot.GetChildCount();
+            int after = before - (node.GetParent() == sceneRoot ? 1 : 0) + (parent == sceneRoot ? 1 : 0);
+            if (!preserveHierarchy && (before == 1) != (after == 1))
+                throw new FbxStructureRefusalException("the move would change which node Unity imports as the model's root");
+            var parentGlobal = FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform());
+            // The file's default inherit type (RrSs) takes the parent's scale after the node's own rotation: the
+            // same as a product of matrices only where that scale is alike along every axis and mirrors nothing
+            // (a mirror is a scale of -1 along one axis, which does not commute with the node's turn).
+            if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrSs
+                && (!Conformal(parentGlobal.linear) || Determinant(parentGlobal.linear) <= 0))
+                throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled differently along its axes or mirrored, which '{name}' would inherit otherwise than it shows");
+            var local = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Of(node.EvaluateGlobalTransform()),
+                Inverse(parentGlobal)
+                ?? throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled to zero in the FBX"));
+            if (!Decompose(local.linear, out var scaling, out var euler))
+                throw new FbxStructureRefusalException($"'{name}' would need a shear under '{plan.newParent.name}' (a turn inside a scale that differs along its axes)");
+            var t = new FbxVector4(local.translation[0], local.translation[1], local.translation[2], 1);
+            var r = new FbxVector4(euler[0], euler[1], euler[2], 0);
+            var s = new FbxVector4(scaling[0], scaling[1], scaling[2], 0);
+            // The SDK's own matrix for those values must be the one wanted: the rotation order and its signs are the SDK's.
+            if (!Same(FbxPolygonCopy.Affine.Of(new FbxAMatrix(t, r, s)), local))
+                throw new FbxStructureRefusalException($"'{name}': its place under '{plan.newParent.name}' could not be written as a translation, rotation and scaling");
+            // A child that does not inherit its parent's scale (Rrs) undoes the parent's own local scaling: a
+            // new scaling of the moved node would resize it. Children of the other inherit types take the
+            // parent's global transform, which the move keeps.
+            var oldScaling = node.LclScaling.Get();
+            bool rescaled = Math.Abs(oldScaling.X - s.X) > 1e-9 * Math.Max(1, Math.Abs(s.X))
+                || Math.Abs(oldScaling.Y - s.Y) > 1e-9 * Math.Max(1, Math.Abs(s.Y))
+                || Math.Abs(oldScaling.Z - s.Z) > 1e-9 * Math.Max(1, Math.Abs(s.Z));
+            if (rescaled)
+                for (int i = 0; i < node.GetChildCount(); i++)
+                    if (node.GetChild(i).InheritType.Get() == FbxTransform.EInheritType.eInheritRrs)
+                        throw new FbxStructureRefusalException($"'{name}' would take a new scaling under '{plan.newParent.name}', and its child '{node.GetChild(i).GetName()}', which does not inherit its parent's scale, would change size");
+            node.GetParent()?.RemoveChild(node);
+            parent.AddChild(node);
+            node.LclTranslation.Set(new FbxDouble3(t.X, t.Y, t.Z));
+            node.LclRotation.Set(new FbxDouble3(r.X, r.Y, r.Z));
+            node.LclScaling.Set(new FbxDouble3(s.X, s.Y, s.Z));
+        }
+
+        // Why the node's local transform is more than a translation, an XYZ rotation and a scaling; null when it is not.
+        static string PlacementRefusal(FbxNode node)
+        {
+            const FbxNode.EPivotSet pivot = FbxNode.EPivotSet.eSourcePivot;
+            static bool Zero(FbxVector4 v) => Math.Abs(v.X) < 1e-12 && Math.Abs(v.Y) < 1e-12 && Math.Abs(v.Z) < 1e-12;
+            node.GetRotationOrder(pivot, out int order);
+            if (order != 0) return "has a rotation order other than XYZ";
+            if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrs) return "does not inherit its parent's scale";
+            if (!Zero(node.GetRotationOffset(pivot)) || !Zero(node.GetRotationPivot(pivot)) || !Zero(node.GetScalingOffset(pivot))
+                || !Zero(node.GetScalingPivot(pivot)) || !Zero(node.GetPreRotation(pivot)) || !Zero(node.GetPostRotation(pivot)))
+                return "has pivots, offsets or a pre- or post-rotation";
+            return FbxStructureEdit.HasTransformCurves(node) ? "has transform curves" : null;
+        }
+
+        // Whether a linear map (row by row) is a turn, maybe mirrored, times one scale: columns at right angles and of one length.
+        static bool Conformal(double[] m)
+        {
+            double Dot(int a, int b) => m[a] * m[b] + m[3 + a] * m[3 + b] + m[6 + a] * m[6 + b];
+            double size = Math.Max(Dot(0, 0), Math.Max(Dot(1, 1), Dot(2, 2)));
+            if (size <= 0) return false;
+            double tolerance = 1e-6 * size;
+            return Math.Abs(Dot(0, 0) - Dot(1, 1)) <= tolerance && Math.Abs(Dot(0, 0) - Dot(2, 2)) <= tolerance
+                && Math.Abs(Dot(0, 1)) <= tolerance && Math.Abs(Dot(0, 2)) <= tolerance && Math.Abs(Dot(1, 2)) <= tolerance;
+        }
+
+        static double Determinant(double[] m) =>
+            m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+
+        static FbxPolygonCopy.Affine Inverse(FbxPolygonCopy.Affine a)
+        {
+            var m = a.linear;
+            double det = Determinant(m);
+            if (Math.Abs(det) < 1e-18) return null;
+            var inv = new FbxPolygonCopy.Affine();
+            var l = inv.linear;
+            l[0] = (m[4] * m[8] - m[5] * m[7]) / det; l[1] = (m[2] * m[7] - m[1] * m[8]) / det; l[2] = (m[1] * m[5] - m[2] * m[4]) / det;
+            l[3] = (m[5] * m[6] - m[3] * m[8]) / det; l[4] = (m[0] * m[8] - m[2] * m[6]) / det; l[5] = (m[2] * m[3] - m[0] * m[5]) / det;
+            l[6] = (m[3] * m[7] - m[4] * m[6]) / det; l[7] = (m[1] * m[6] - m[0] * m[7]) / det; l[8] = (m[0] * m[4] - m[1] * m[3]) / det;
+            for (int r = 0; r < 3; r++)
+                inv.translation[r] = -(l[r * 3] * a.translation[0] + l[r * 3 + 1] * a.translation[1] + l[r * 3 + 2] * a.translation[2]);
+            return inv;
+        }
+
+        static bool Same(FbxPolygonCopy.Affine a, FbxPolygonCopy.Affine b)
+        {
+            double scale = 1;
+            for (int i = 0; i < 9; i++) scale = Math.Max(scale, Math.Abs(a.linear[i]));
+            for (int i = 0; i < 3; i++) scale = Math.Max(scale, Math.Abs(a.translation[i]));
+            for (int i = 0; i < 9; i++) if (Math.Abs(a.linear[i] - b.linear[i]) > 1e-6 * scale) return false;
+            for (int i = 0; i < 3; i++) if (Math.Abs(a.translation[i] - b.translation[i]) > 1e-6 * scale) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// A linear map (row by row) as a rotation after a scaling along the axes: the scaling, and the rotation
+        /// as XYZ Euler angles in degrees (X first, then Y, then Z: R = Rz·Ry·Rx). False where the map has a
+        /// shear (no such pair gives it back) or no inverse. A mirror goes into the X scaling.
+        /// </summary>
+        internal static bool Decompose(double[] m, out double[] scaling, out double[] euler)
+        {
+            scaling = new double[3];
+            euler = new double[3];
+            for (int c = 0; c < 3; c++) scaling[c] = Math.Sqrt(m[c] * m[c] + m[3 + c] * m[3 + c] + m[6 + c] * m[6 + c]);
+            if (scaling.Any(v => v < 1e-12)) return false;
+            double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+            if (det < 0) scaling[0] = -scaling[0];
+            var r = new double[9];
+            for (int row = 0; row < 3; row++)
+                for (int c = 0; c < 3; c++) r[row * 3 + c] = m[row * 3 + c] / scaling[c];
+            double y = Math.Asin(Math.Max(-1, Math.Min(1, -r[6])));
+            double x, z;
+            if (Math.Abs(Math.Cos(y)) > 1e-6)
+            {
+                x = Math.Atan2(r[7], r[8]);
+                z = Math.Atan2(r[3], r[0]);
+            }
+            else
+            {
+                x = Math.Atan2(-r[5], r[4]);
+                z = 0;
+            }
+            const double degrees = 180 / Math.PI;
+            euler[0] = x * degrees;
+            euler[1] = y * degrees;
+            euler[2] = z * degrees;
+            // Back again: a shear is what this pair cannot give.
+            var back = Compose(scaling, x, y, z);
+            double size = 1;
+            foreach (double v in m) size = Math.Max(size, Math.Abs(v));
+            for (int i = 0; i < 9; i++) if (Math.Abs(back[i] - m[i]) > 1e-7 * size) return false;
+            return true;
+        }
+
+        static double[] Compose(double[] scaling, double x, double y, double z)
+        {
+            double cx = Math.Cos(x), sx = Math.Sin(x), cy = Math.Cos(y), sy = Math.Sin(y), cz = Math.Cos(z), sz = Math.Sin(z);
+            var r = new[]
+            {
+                cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
+                sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
+                -sy, cy * sx, cy * cx,
+            };
+            var m = new double[9];
+            for (int row = 0; row < 3; row++)
+                for (int c = 0; c < 3; c++) m[row * 3 + c] = r[row * 3 + c] * scaling[c];
+            return m;
+        }
+
+        // Unity imports the FBX's only top-level node as the model root, unless the importer keeps the hierarchy.
+        internal static FbxNode ImportRoot(FbxScene scene, bool preserveHierarchy)
+        {
+            var root = scene.GetRootNode();
+            return !preserveHierarchy && root.GetChildCount() == 1 ? root.GetChild(0) : root;
+        }
+
+        internal static FbxNode FbxNodeAt(FbxNode root, string path)
+        {
+            var node = root;
+            foreach (string part in path.Split('/'))
+            {
+                FbxNode next = null;
+                var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+                for (int i = 0; i < node.GetChildCount() && next == null; i++)
+                {
+                    var child = node.GetChild(i);
+                    seen.TryGetValue(child.GetName(), out int ordinal);
+                    seen[child.GetName()] = ordinal + 1;
+                    if (CollisionHierarchyAnalyzer.PathPart(child.GetName(), ordinal) == part) next = child;
+                }
+                if (next == null) return null;
+                node = next;
+            }
+            return node;
+        }
+
+        // ── Sidecar ──
+
+        // The sidecar names meshes by name and nodes by path: both follow, before the import reads them.
+        // With meshNames, the mesh names follow (after the import told them); without, the node paths.
+        static bool RenameInSidecar(Plan plan, Dictionary<string, string> meshNames)
+        {
+            var data = SidecarStore.Load(plan.modelPath);
+            if (data == null) return false;
+            bool changed = meshNames != null ? RenameMeshes(data, meshNames) : RenamePaths(data, plan);
+            if (changed) SidecarStore.Save(data);
+            return changed;
+        }
+
+        static bool RenameMeshes(Uv2DataAsset data, Dictionary<string, string> meshNames)
+        {
+            bool changed = false;
+            foreach (var entry in data.entries)
+                changed |= Rename(ref entry.meshName, meshNames);
+            foreach (var entry in data.collisionEntries)
+            {
+                string source = entry.sourceMeshName;
+                if (!Rename(ref entry.sourceMeshName, meshNames)) continue;
+                if (MeshNaming.GroupKey(source) == entry.meshGroupKey) entry.meshGroupKey = MeshNaming.GroupKey(entry.sourceMeshName);
+                changed = true;
+            }
+            return changed;
+        }
+
+        static bool RenamePaths(Uv2DataAsset data, Plan plan)
+        {
+            bool changed = false;
+            foreach (var entry in data.collisionEntries)
+            {
+                changed |= Rename(ref entry.sourceHierarchyPath, plan.paths);
+                changed |= RenameDocumentPath(ref entry.sourceDocumentHierarchyPath, plan.paths);
+            }
+            for (int i = 0; i < (data.collisionAtRoot?.Count ?? 0); i++)
+            {
+                string path = data.collisionAtRoot[i];
+                if (Rename(ref path, plan.paths)) { data.collisionAtRoot[i] = path; changed = true; }
+            }
+            return changed;
+        }
+
+        static bool Rename(ref string value, Dictionary<string, string> map)
+        {
+            if (value == null || !map.TryGetValue(value, out string renamed) || renamed == value) return false;
+            value = renamed;
+            return true;
+        }
+
+        // A document path may begin with the top-level node the import leaves out.
+        internal static bool RenameDocumentPath(ref string path, Dictionary<string, string> paths)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            // A path the import knows is its own: renamed or not, it never takes the fallback below.
+            if (paths.ContainsKey(path)) return Rename(ref path, paths);
+            int slash = path.IndexOf('/');
+            if (slash < 0) return false;
+            string rest = path.Substring(slash + 1);
+            if (!Rename(ref rest, paths)) return false;
+            path = path.Substring(0, slash + 1) + rest;
+            return true;
+        }
+
+        // ── Open scenes ──
+
+        // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes).
+        static void ReloadScenes(List<string> rebound)
+        {
+            var files = new HashSet<string>(rebound, StringComparer.OrdinalIgnoreCase);
+            for (int i = SceneManager.sceneCount - 1; i >= 0; i--)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded || !files.Contains(scene.path)) continue;
+                string path = scene.path;
+                bool active = SceneManager.GetActiveScene() == scene;
+                if (SceneManager.sceneCount == 1) { EditorSceneManager.OpenScene(path, OpenSceneMode.Single); continue; }
+                EditorSceneManager.CloseScene(scene, true);
+                var opened = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                if (active) SceneManager.SetActiveScene(opened);
+            }
+        }
+    }
+}
+#endif

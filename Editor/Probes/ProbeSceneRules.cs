@@ -60,6 +60,17 @@ namespace SashaRX.UnityMeshLab
             return copy;
         }
 
+        // These rules with no rooms named: no zone prefix and no areas, so every room is left to be found in the geometry
+        // (ProbeRoomFinder) and calculated by its box.
+        public ProbeSceneRules WithoutRooms()
+        {
+            var copy = (ProbeSceneRules)MemberwiseClone();
+            copy.zonePrefix = "";
+            copy._areas = null;
+            copy._zoneKeys = null;
+            return copy;
+        }
+
         // These rules with the keys of a scene's rooms: a room is filed by its key, which tells two rooms of one name apart.
         public ProbeSceneRules ForScene(Scene scene)
         {

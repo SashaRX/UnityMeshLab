@@ -71,6 +71,9 @@ namespace SashaRX.UnityMeshLab
 
         internal static void RestoreAll()
         {
+            // A tab's mesh swaps were laid over the viewport previews: they come off first, so each
+            // preview gives back what it found.
+            PreviewMeshSwaps.RestoreAll(true);
             if (CheckerTexturePreview.IsActive)
                 CheckerTexturePreview.Restore();
             if (ShellColorModelPreview.IsActive)

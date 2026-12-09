@@ -5,8 +5,8 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    // The frame a part's box is fitted in: its axes when a box along them lies as close to
-    // the part as the principal one, which detail on one side of the part turns away from it.
+    // The frame a part's box is fitted in: its node's axes, or the normals of its largest flat
+    // faces; never the principal frame, which detail on one side of the part turns away from it.
     public class CollisionShapeFitterFrameTests
     {
         static void AddBox(List<Vector3> points, List<int> indices, Vector3 min, Vector3 max)
@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void APartTurnedAgainstItsAxesKeepsItsPrincipalFrame()
+        public void APartTurnedAgainstItsAxesIsBoxedAlongItsFaces()
         {
             var points = new List<Vector3>();
             var indices = new List<int>();
@@ -84,6 +84,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(4f, size[0], 1e-3f);
             Assert.AreEqual(.2f, size[2], 1e-3f);
             Assert.IsFalse(CollisionHullShape.TryAxisBox(box.positions, out _, out _), "it collides as a convex mesh");
+        }
+
+        [Test]
+        public void ATurnedCrateIsBoxedAlongItsSidesNotTowardsItsBatten()
+        {
+            var crate = TurnedAboutY(Crate(), 30 * Mathf.Deg2Rad);
+
+            Assert.IsTrue(CollisionShapeFitter.TryFitBounds(crate, out var bounds, out _, out float error, out bool alongAxes));
+
+            Assert.IsFalse(alongAxes);
+            Assert.AreEqual(.02f, error, .005f, "only the batten's height, as on the crate along its axes");
+            Assert.AreEqual(1f, bounds.Size.x, 1e-4f);
+            Assert.AreEqual(1.02f, bounds.Size.y, 1e-4f);
+            Assert.AreEqual(1f, bounds.Size.z, 1e-4f);
         }
 
         [Test]

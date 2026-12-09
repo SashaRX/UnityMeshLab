@@ -68,6 +68,39 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RoomReachedOnlyThroughUnwalkableSectorIsNotAdded()
+        {
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10));
+            var built = new List<ProbeTriangle>();
+            built.AddRange(Quad(10, 4, 12, 6));             // the passage the level's author made unwalkable
+            built.AddRange(Quad(12, 0, 20, 10));            // the room past it
+            var unwalkable = new List<ProbeTriangle>(Quad(10, 4, 12, 6));
+            Assert.IsTrue(VisibilityScene.Joined(built, street, VisibilityScene.RoomReach).Exists(t => t.Center.x > 14f),
+                "Without the unwalkable part the room is reached.");
+            var added = VisibilityScene.Joined(built, street, VisibilityScene.RoomReach, null, unwalkable);
+            Assert.IsEmpty(added, "No walk goes into the unwalkable passage, nor past it into the room.");
+        }
+
+        [Test]
+        public void UnwalkableSectorNextToLevelIsNotAdded()
+        {
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10));
+            var built = new List<ProbeTriangle>(Quad(10, 0, 14, 10)); // a yard beside the street, all of it unwalkable
+            var added = VisibilityScene.Joined(built, street, VisibilityScene.RoomReach, null, new List<ProbeTriangle>(Quad(10, 0, 14, 10)));
+            Assert.IsEmpty(added);
+        }
+
+        [Test]
+        public void NarrowUnwalkableStripDropsTheTriangleOverIt()
+        {
+            var built = new List<ProbeTriangle>(Quad(0, 0, 8, 8));
+            var strip = new List<ProbeTriangle>(Quad(3.6f, 0, 3.9f, 8)); // 0.3 m wide, between samples a metre apart
+            Assert.IsEmpty(VisibilityScene.OffUnwalkable(built, strip));
+            Assert.AreEqual(2, VisibilityScene.OffUnwalkable(built, new List<ProbeTriangle>(Quad(20, 20, 22, 22))).Count,
+                "A far unwalkable part keeps every triangle.");
+        }
+
+        [Test]
         public void NothingJoinedWithoutLevelWalking()
         {
             Assert.IsEmpty(VisibilityScene.Joined(new List<ProbeTriangle>(Quad(0, 0, 4, 4)), new List<ProbeTriangle>(), 1f));

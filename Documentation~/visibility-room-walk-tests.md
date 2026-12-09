@@ -1,6 +1,6 @@
 # Visibility: Walk into rooms regression tests
 
-The physical regression fixture complements the five data-only cases in
+The physical regression fixture complements the eight data-only cases in
 `Tests/Editor/VisibilityRoomWalkTests.cs`. Its purpose is to exercise the actual
 Unity collider, NavMesh and visibility paths introduced by
 [PR #530](https://github.com/SashaRX/UnityMeshLab/pull/530), including
@@ -79,9 +79,10 @@ its results before the editor exits.
 | `VisibilityNavMeshTests` | 9 |
 | `ProbeNavMeshCaptureTests` | 13 |
 | `VisibilityAnalysisTests` | 11 |
-| `VisibilityRoomWalkTests` | 5 |
+| `VisibilityRoomWalkTests` | 8 |
 | `VisibilityRoomWalkPhysicsTests` | 12 |
-| **Total** | **50** |
+| `VisibilityParkourTests` | 12 |
+| **Total** | **62** |
 
 The GUID-named result directory contains:
 

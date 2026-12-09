@@ -39,18 +39,13 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.Degenerate or MeshCheck.Duplicates or MeshCheck.NonFinite
                 or MeshCheck.Normals or MeshCheck.Winding => UiState.Error,
             MeshCheck.Edges or MeshCheck.UvArea or MeshCheck.BoneWeights => Level(Defects(check).Any(d => d.count > 0)),
+            // A polygon without area or a repeated one is the Degenerate / Duplicates rows' error; a doubled corner or an unused point is untidy.
+            MeshCheck.FbxFile => Level(meshReport.fbxFindings.Any(f => f.plan.flatPolygons + f.plan.repeatedPolygons > 0)),
             _ => UiState.Warning,
         };
 
         /// <summary>"2 errors, 1 observation", "OK" when there is neither.</summary>
-        static string Counted(int errors, int observations)
-        {
-            if (errors == 0 && observations == 0) return "OK";
-            string e = errors == 1 ? "1 error" : errors + " errors";
-            string o = observations == 1 ? "1 observation" : observations + " observations";
-            if (errors == 0) return o;
-            return observations == 0 ? e : e + ", " + o;
-        }
+        static string Counted(int errors, int observations) => UiCheckRow.Counted(errors, observations);
 
         (int errors, int observations) HierarchyCounts()
         {
@@ -88,7 +83,8 @@ namespace SashaRX.UnityMeshLab
             return (errors, (importIssues?.Count ?? 0) - errors);
         }
 
-        static string Header(string name, bool scanned, (int errors, int observations) counts)
-            => scanned ? $"{name} ({Counted(counts.errors, counts.observations)})" : name;
+        /// <summary>A group's closed header: what its checks found, by level, or "not checked" before any ran.</summary>
+        static string Summary(bool scanned, (int errors, int observations) counts)
+            => scanned ? Counted(counts.errors, counts.observations) : UiCheckRow.NotCheckedWords;
     }
 }

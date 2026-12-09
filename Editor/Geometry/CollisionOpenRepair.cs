@@ -1,0 +1,376 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>
+    /// The repair a collision mesh takes before it is simplified or decomposed, piece by piece
+    /// (pieces: the parts joined by shared corners once welded by position):
+    /// <list type="number">
+    /// <item>closed: kept as it is;</item>
+    /// <item>open and as good as without thickness (a plane, a fence card, a tent): a sheet, kept as it is, since a cap would only double it;</item>
+    /// <item>open with flat holes (a barrier without its underside): a flat cap on each hole (<see cref="RemeshPlanarCap"/>);</item>
+    /// <item>holes no flat cap closes, edges shared by three faces: when asked, a voxel remesh into a closed solid
+    /// (<see cref="RemeshNative"/>) on cells small enough for the openings kept and the error allowed, refused when that needs more than <see cref="MaxResolution"/>;</item>
+    /// <item>else left open.</item>
+    /// </list>
+    /// Openings a model has on purpose (a doorway in a closed wall) are no holes in its mesh and are not touched.
+    /// Arrays in, arrays out: safe on a worker.
+    /// </summary>
+    internal static class CollisionOpenRepair
+    {
+        internal enum Outcome { Closed, Capped, Remeshed, Open }
+
+        /// <summary>Cells across the piece's diagonal at most, and at least, for the remesh.</summary>
+        internal const int MinResolution = 32, MaxResolution = 256;
+
+        // A hole's outline counts as flat within this fraction of the piece's diagonal.
+        const float CapFlatness = .002f;
+
+        /// <summary>A piece whose mean thickness (twice its closed volume over its area) is under this fraction of its diagonal is a sheet.</summary>
+        internal const float SheetThickness = .005f;
+
+        /// <summary>How many pieces took each branch.</summary>
+        internal struct Counts
+        {
+            internal int closed, capped, remeshed, sheets, open;
+            /// <summary>How far a remesh may have moved a piece's surface, at most (model units): half a cell and its own simplification.</summary>
+            internal float moved;
+            /// <summary>Why the first piece left open stays open.</summary>
+            internal string openReason;
+
+            internal int Changed => capped + remeshed;
+
+            internal void Add(Counts other)
+            {
+                closed += other.closed; capped += other.capped; remeshed += other.remeshed;
+                sheets += other.sheets; open += other.open;
+                moved = Math.Max(moved, other.moved);
+                openReason ??= other.openReason;
+            }
+        }
+
+        internal struct Repaired
+        {
+            /// <summary>Closed: every piece was; Capped / Remeshed: every piece is now (Remeshed when one was remeshed); Open: a piece is not.</summary>
+            internal Outcome outcome;
+            /// <summary>Welded, without degenerate or repeated faces; the pieces one after another.</summary>
+            internal Vector3[] positions;
+            internal int[] indices;
+            internal int capsAdded;
+            internal Counts pieces;
+            /// <summary>Why a piece stays open, when one does.</summary>
+            internal string reason;
+        }
+
+        /// <param name="maxClosedGap">Openings this wide stay open through a remesh (model units, 0: none).</param>
+        /// <param name="maxError">How far a remesh may move the surface, voxels and simplification together (model units, 0: no limit).</param>
+        internal static Repaired Repair(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError = 0)
+        {
+            CollisionCoacd.Weld(positions, indices, out var welded, out var faces);
+            var result = new Repaired { outcome = Outcome.Open, positions = welded, indices = faces };
+            if (faces.Length == 0) { result.reason = "no faces with area"; return result; }
+            if (CollisionCoacd.Closed(faces))
+            {
+                result.outcome = Outcome.Closed;
+                result.pieces.closed = Pieces(welded.Length, faces).Count;
+                return result;
+            }
+            var originals = new List<Repaired>();
+            var repaired = new List<Repaired>();
+            foreach (var piece in Pieces(welded.Length, faces))
+            {
+                var local = Local(welded, faces, piece, out var piecePoints);
+                originals.Add(new Repaired { positions = piecePoints, indices = local });
+                repaired.Add(Piece(piecePoints, local, mode, maxClosedGap, maxError));
+            }
+            // A piece's caps were checked against that piece alone: one that cuts another piece goes back to open.
+            for (int p = 0; p < repaired.Count; p++)
+                if (repaired[p].pieces.capped > 0 && CapsCutOthers(repaired, originals[p], p))
+                    repaired[p] = LeftOpen(originals[p], "a flat cap would cut another piece");
+            var points = new List<Vector3>(welded.Length);
+            var tris = new List<int>(faces.Length);
+            foreach (var one in repaired)
+            {
+                int offset = points.Count;
+                points.AddRange(one.positions);
+                foreach (int i in one.indices) tris.Add(i + offset);
+                result.capsAdded += one.capsAdded;
+                result.pieces.Add(one.pieces);
+            }
+            result.positions = points.ToArray();
+            result.indices = tris.ToArray();
+            var counts = result.pieces;
+            result.reason = counts.open + counts.sheets > 0
+                ? counts.openReason ?? $"{counts.sheets} sheet(s) without thickness"
+                : null;
+            result.outcome = counts.open + counts.sheets > 0 ? Outcome.Open
+                : counts.remeshed > 0 ? Outcome.Remeshed
+                : counts.capped > 0 ? Outcome.Capped : Outcome.Closed;
+            return result;
+        }
+
+        /// <summary>One piece through the chain; its counts say which branch it took.</summary>
+        static Repaired Piece(Vector3[] welded, int[] faces, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError)
+        {
+            var result = new Repaired { outcome = Outcome.Open, positions = welded, indices = faces };
+            if (CollisionCoacd.Closed(faces)) { result.outcome = Outcome.Closed; result.pieces.closed = 1; return result; }
+            float diagonal = CollisionSimplifier.Diagonal(welded);
+            if (OpenThickness(welded, faces) < SheetThickness * diagonal) return Sheet(result);
+            if (mode == CollisionMeshBuilder.OpenMeshes.Leave) return LeftOpen(result, "open edges left as they are");
+            var capped = result;
+            if (TryCaps(welded, faces, ref capped))
+            {
+                capped.pieces.capped = 1;
+                return capped;
+            }
+            if (mode != CollisionMeshBuilder.OpenMeshes.Remesh) return LeftOpen(result, capped.reason);
+            var remeshed = result;
+            if (TryRemesh(welded, faces, maxClosedGap, maxError, ref remeshed, out float cell, out float moved))
+            {
+                // A sheet voxelised is a shell a cell or two thick: the sheet itself is the better collider.
+                if (Thickness(remeshed.positions, remeshed.indices) < Mathf.Max(SheetThickness * diagonal, 2 * cell)) return Sheet(result);
+                remeshed.pieces.remeshed = 1;
+                remeshed.pieces.moved = moved;
+                return remeshed;
+            }
+            return LeftOpen(result, remeshed.reason ?? capped.reason);
+        }
+
+        /// <summary>
+        /// Whether a face the caps of piece <paramref name="p"/> added (one whose corners are not a face of the piece as it
+        /// was) meets a face of another piece: pieces share no corner once welded, so any contact is a cut.
+        /// </summary>
+        static bool CapsCutOthers(List<Repaired> pieces, Repaired original, int p)
+        {
+            var before = new HashSet<(Vector3, Vector3, Vector3)>();
+            for (int t = 0; t + 2 < original.indices.Length; t += 3)
+                before.Add(Sorted(original.positions[original.indices[t]], original.positions[original.indices[t + 1]], original.positions[original.indices[t + 2]]));
+            var capped = pieces[p];
+            for (int t = 0; t + 2 < capped.indices.Length; t += 3)
+            {
+                Vector3 a = capped.positions[capped.indices[t]], b = capped.positions[capped.indices[t + 1]], c = capped.positions[capped.indices[t + 2]];
+                if (before.Contains(Sorted(a, b, c))) continue;
+                var cap = new[] { RemeshCapIntersection.Point(a), RemeshCapIntersection.Point(b), RemeshCapIntersection.Point(c) };
+                Vector3 low = Vector3.Min(a, Vector3.Min(b, c)), high = Vector3.Max(a, Vector3.Max(b, c));
+                for (int q = 0; q < pieces.Count; q++)
+                    if (q != p && Cuts(cap, low, high, pieces[q])) return true;
+            }
+            return false;
+        }
+
+        static bool Cuts(RemeshCapIntersection.Q[][] cap, Vector3 low, Vector3 high, Repaired other)
+        {
+            for (int t = 0; t + 2 < other.indices.Length; t += 3)
+            {
+                Vector3 a = other.positions[other.indices[t]], b = other.positions[other.indices[t + 1]], c = other.positions[other.indices[t + 2]];
+                Vector3 min = Vector3.Min(a, Vector3.Min(b, c)), max = Vector3.Max(a, Vector3.Max(b, c));
+                if (min.x > high.x || low.x > max.x || min.y > high.y || low.y > max.y || min.z > high.z || low.z > max.z) continue;
+                var face = new[] { RemeshCapIntersection.Point(a), RemeshCapIntersection.Point(b), RemeshCapIntersection.Point(c) };
+                try { if (RemeshCapIntersection.Improper(cap, face)) return true; }
+                catch (ArgumentException) { /* a face without area touches nothing */ }
+            }
+            return false;
+        }
+
+        static (Vector3, Vector3, Vector3) Sorted(Vector3 a, Vector3 b, Vector3 c)
+        {
+            if (Before(b, a)) (a, b) = (b, a);
+            if (Before(c, b)) (b, c) = (c, b);
+            if (Before(b, a)) (a, b) = (b, a);
+            return (a, b, c);
+        }
+
+        static bool Before(Vector3 a, Vector3 b) => a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z;
+
+        static Repaired LeftOpen(Repaired piece, string reason)
+        {
+            piece.outcome = Outcome.Open;
+            piece.reason = reason;
+            piece.pieces.open = 1;
+            piece.pieces.openReason = reason;
+            return piece;
+        }
+
+        static Repaired Sheet(Repaired piece)
+        {
+            piece.outcome = Outcome.Open;
+            piece.reason = "a sheet without thickness";
+            piece.pieces.sheets = 1;
+            return piece;
+        }
+
+        /// <summary>Mean thickness of a closed mesh: twice its volume over its area (a slab's thickness, whatever its size).</summary>
+        internal static float Thickness(Vector3[] positions, int[] indices)
+        {
+            double volume = 0, area = 0;
+            for (int t = 0; t + 2 < indices.Length; t += 3)
+            {
+                Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]];
+                volume += Vector3.Dot(a, Vector3.Cross(b, c)) / 6.0;
+                area += Vector3.Cross(b - a, c - a).magnitude * .5;
+            }
+            return area > 0 ? (float)(2 * Math.Abs(volume) / area) : 0;
+        }
+
+        /// <summary>
+        /// Mean thickness of an open piece: its open edges closed by a cone to their mean point
+        /// (any closing surface would do for the volume), twice that volume over the piece's own area.
+        /// A plane, a fence card or a sheet bent in one direction encloses about nothing.
+        /// </summary>
+        internal static float OpenThickness(Vector3[] positions, int[] indices)
+        {
+            var open = new Dictionary<(int, int), int>();
+            for (int t = 0; t + 2 < indices.Length; t += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = indices[t + k], b = indices[t + (k + 1) % 3];
+                    if (open.TryGetValue((b, a), out int back))
+                    {
+                        if (back == 1) open.Remove((b, a)); else open[(b, a)] = back - 1;
+                    }
+                    else open[(a, b)] = open.TryGetValue((a, b), out int n) ? n + 1 : 1;
+                }
+            var apex = Vector3.zero;
+            int corners = 0;
+            foreach (var edge in open)
+            {
+                apex += positions[edge.Key.Item1] * edge.Value;
+                corners += edge.Value;
+            }
+            if (corners > 0) apex /= corners;
+            double volume = 0, area = 0;
+            for (int t = 0; t + 2 < indices.Length; t += 3)
+            {
+                Vector3 a = positions[indices[t]] - apex, b = positions[indices[t + 1]] - apex, c = positions[indices[t + 2]] - apex;
+                volume += Vector3.Dot(a, Vector3.Cross(b, c)) / 6.0;
+                area += Vector3.Cross(b - a, c - a).magnitude * .5;
+            }
+            // The cone's faces all meet the apex: their volume about it is nothing.
+            return area > 0 ? (float)(2 * Math.Abs(volume) / area) : 0;
+        }
+
+        /// <summary>The faces of each piece: faces joined through shared corners.</summary>
+        internal static List<List<int>> Pieces(int vertexCount, int[] faces)
+        {
+            var sets = new DisjointSet(vertexCount);
+            for (int t = 0; t + 2 < faces.Length; t += 3)
+            {
+                sets.Union(faces[t], faces[t + 1]);
+                sets.Union(faces[t], faces[t + 2]);
+            }
+            var byRoot = new Dictionary<int, List<int>>();
+            var pieces = new List<List<int>>();
+            for (int t = 0; t + 2 < faces.Length; t += 3)
+            {
+                int root = sets.Find(faces[t]);
+                if (!byRoot.TryGetValue(root, out var list)) { byRoot[root] = list = new List<int>(); pieces.Add(list); }
+                list.Add(t);
+            }
+            return pieces;
+        }
+
+        static int[] Local(Vector3[] welded, int[] faces, List<int> piece, out Vector3[] points)
+        {
+            var remap = new Dictionary<int, int>();
+            var kept = new List<Vector3>();
+            var local = new int[piece.Count * 3];
+            for (int f = 0; f < piece.Count; f++)
+                for (int k = 0; k < 3; k++)
+                {
+                    int v = faces[piece[f] + k];
+                    if (!remap.TryGetValue(v, out int slot)) { slot = kept.Count; remap.Add(v, slot); kept.Add(welded[v]); }
+                    local[f * 3 + k] = slot;
+                }
+            points = kept.ToArray();
+            return local;
+        }
+
+        static bool TryCaps(Vector3[] welded, int[] faces, ref Repaired result)
+        {
+            try
+            {
+                float tolerance = CollisionSimplifier.Diagonal(welded) * CapFlatness;
+                var support = RemeshPlanarCap.Prepare(welded, faces, "all", CancellationToken.None,
+                    mode: RemeshClosureMode.Caps, planeTolerance: tolerance, continueOnRefusal: true);
+                CollisionCoacd.Weld(support.positions, support.indices, out var capped, out var cappedFaces);
+                if (!CollisionCoacd.Closed(cappedFaces))
+                {
+                    result.reason = support.loopFailures.Count > 0
+                        ? $"{support.loopFailures.Count} of {support.loops} holes could not take a flat cap"
+                        : "edges shared by more than two faces";
+                    return false;
+                }
+                result = new Repaired { outcome = Outcome.Capped, positions = capped, indices = cappedFaces, capsAdded = support.loops };
+                return true;
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException)
+            {
+                result.reason = e.Message;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Cells across the diagonal: a third of the largest gap kept open per cell, so a kept
+        /// opening is three cells wide, and a cell no larger than twice the error allowed (a
+        /// voxel surface stands up to half a cell off); with neither the remesher's own default.
+        /// </summary>
+        internal static int Resolution(float diagonal, float maxClosedGap, float maxError = 0) =>
+            Mathf.Clamp(Needed(diagonal, maxClosedGap, maxError), MinResolution, MaxResolution);
+
+        /// <summary>
+        /// Cells across the diagonal the kept openings and the error need, unclamped; over
+        /// <see cref="MaxResolution"/> the remesh would close those openings or stray too far, so it is refused.
+        /// </summary>
+        internal static int Needed(float diagonal, float maxClosedGap, float maxError = 0)
+        {
+            if (!(diagonal > 0)) return 128;
+            double cells = 0;
+            if (maxClosedGap > 0) cells = Math.Ceiling(diagonal / (maxClosedGap / 3.0));
+            if (maxError > 0) cells = Math.Max(cells, Math.Ceiling(diagonal / (2.0 * maxError)));
+            if (cells <= 0) return 128;
+            return cells > int.MaxValue ? int.MaxValue : (int)cells;
+        }
+
+        // The remesh's error budget: half to the voxels (half a cell off), half to its simplification.
+        static bool TryRemesh(Vector3[] welded, int[] faces, float maxClosedGap, float maxError, ref Repaired result, out float cell, out float moved)
+        {
+            cell = 0;
+            moved = 0;
+            try
+            {
+                float diagonal = CollisionSimplifier.Diagonal(welded);
+                int needed = Needed(diagonal, maxClosedGap, maxError * .5f);
+                if (needed > MaxResolution)
+                {
+                    result.reason = $"remesh refused: keeping openings of {Units(maxClosedGap)} within an error of {Units(maxError)} needs {needed} cells across, over {MaxResolution}";
+                    return false;
+                }
+                RemeshNative.CheckAvailable(() => { });
+                int resolution = Resolution(diagonal, maxClosedGap, maxError * .5f);
+                cell = diagonal / resolution;
+                var settings = new RemeshSettings { voxelResolution = resolution };
+                // Relative to the mesh's extent, which the diagonal never undercuts.
+                if (maxError > 0 && diagonal > 0) settings.maximumError = Mathf.Min(settings.maximumError, maxError * .5f / diagonal);
+                var voxels = RemeshNative.Voxelize(welded, faces, settings, CancellationToken.None);
+                var simple = RemeshNative.Simplify(voxels, settings, CancellationToken.None, out _);
+                moved = cell * .5f + settings.maximumError * diagonal;
+                CollisionCoacd.Weld(simple.positions, simple.indices, out var remeshed, out var remeshedFaces);
+                if (!CollisionCoacd.Closed(remeshedFaces)) { result.reason = "the remesh is not closed"; return false; }
+                result = new Repaired { outcome = Outcome.Remeshed, positions = remeshed, indices = remeshedFaces };
+                return true;
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException)
+            {
+                result.reason = "remesh: " + e.Message;
+                return false;
+            }
+        }
+
+        static string Units(float value) => value > 0 ? value.ToString("0.###", CultureInfo.InvariantCulture) : "any size";
+    }
+}

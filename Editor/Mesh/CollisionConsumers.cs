@@ -182,14 +182,85 @@ namespace SashaRX.UnityMeshLab
         /// the base is saved.
         /// </summary>
         internal static IEnumerable<string> DependentPrefabs(string fbxPath)
-            => AssetDatabase.FindAssets("t:Prefab", new[] { "Assets" })
+        {
+            var found = new List<string>();
+            var walk = DependentPrefabs(fbxPath, found);
+            while (walk.MoveNext()) { /* each step does its work */ }
+            return found;
+        }
+
+        /// <summary>
+        /// <see cref="DependentPrefabs(string)"/> in steps, a prefab a step, for a <c>UiJob</c>'s slices:
+        /// yields the share of the project's prefabs looked at; <paramref name="found"/> holds the list,
+        /// in order, once it is over. Each asset's direct dependencies are read once and remembered
+        /// (a recursive read per prefab took minutes in a large project); who reaches the model is then
+        /// walked back from it, so a cycle among the assets leaves nobody out.
+        /// </summary>
+        internal static IEnumerator<float> DependentPrefabs(string fbxPath, List<string> found)
+        {
+            found.Clear();
+            var paths = AssetDatabase.FindAssets("t:Prefab", new[] { "Assets" })
                 .Select(AssetDatabase.GUIDToAssetPath)
                 .Distinct(StringComparer.Ordinal)
-                .Select(path => (path, dependencies: AssetDatabase.GetDependencies(path, true)))
-                .Where(p => p.dependencies.Contains(fbxPath, StringComparer.OrdinalIgnoreCase))
-                .OrderBy(p => p.dependencies.Length)
-                .Select(p => p.path)
                 .ToList();
+            // The graph of direct dependencies under every prefab, each asset read once.
+            var graph = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            var pending = new Stack<string>();
+            for (int i = 0; i < paths.Count; i++)
+            {
+                pending.Push(paths[i]);
+                while (pending.Count > 0)
+                {
+                    string at = pending.Pop();
+                    if (graph.ContainsKey(at) || string.Equals(at, fbxPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    var direct = at.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ? Array.Empty<string>()
+                        : AssetDatabase.GetDependencies(at, false).Where(d => !string.Equals(d, at, StringComparison.OrdinalIgnoreCase)).ToArray();
+                    graph[at] = direct;
+                    foreach (string d in direct) pending.Push(d);
+                }
+                yield return .9f * (i + 1) / paths.Count;
+            }
+            // Who reaches the model, walked back from it (a cycle among the assets changes nothing).
+            var users = UsersOf(fbxPath, graph);
+            var prefabUsers = paths.Where(users.Contains).ToList();
+            // A base before what is built on it: ordered by how many other using prefabs each reaches.
+            var below = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (string prefab in prefabUsers)
+                below[prefab] = Reached(prefab, graph).Count(d => d != prefab && d.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) && users.Contains(d));
+            found.AddRange(prefabUsers.OrderBy(p => below[p]).ThenBy(p => p, StringComparer.Ordinal));
+            yield return 1f;
+        }
+
+        static HashSet<string> UsersOf(string fbxPath, Dictionary<string, string[]> graph)
+        {
+            var back = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in graph)
+                foreach (string d in entry.Value)
+                {
+                    if (!back.TryGetValue(d, out var list)) back[d] = list = new List<string>();
+                    list.Add(entry.Key);
+                }
+            var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var queue = new Queue<string>();
+            queue.Enqueue(fbxPath);
+            while (queue.Count > 0)
+                if (back.TryGetValue(queue.Dequeue(), out var list))
+                    foreach (string user in list)
+                        if (users.Add(user)) queue.Enqueue(user);
+            return users;
+        }
+
+        static HashSet<string> Reached(string from, Dictionary<string, string[]> graph)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { from };
+            var pending = new Stack<string>();
+            pending.Push(from);
+            while (pending.Count > 0)
+                if (graph.TryGetValue(pending.Pop(), out var direct))
+                    foreach (string d in direct)
+                        if (seen.Add(d)) pending.Push(d);
+            return seen;
+        }
 
         // Loads the prefab's contents, runs work on them and saves them when it reports a change.
         // True when they were changed and saved.

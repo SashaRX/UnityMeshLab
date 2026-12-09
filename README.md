@@ -15,7 +15,7 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 | **Remesh & Bake** | Experimental: voxel remesh → simplify → new UV0 → bake materials or the lit scene onto a fresh low-poly model, saved as FBX / mesh + material + prefab + maps |
 | **Foliage Normals** | Build a smooth voxel envelope with uniform proxy triangles, or use a sphere/open hemisphere, then transfer normals to selected leaf cards; preview, Undo apply and separate mesh assets |
 | **Collision** | Collision meshes from any LOD: one simplified non-convex mesh, or a convex decomposition (CoACD, V-HACD for parts that are not closed) |
-| **Pivot** | Move a model's pivot inside its FBX: drag it in the Scene view, type it, or snap it to the bounds (corners, edge middles, face centres, centre) or to a vertex; the instances in scenes and prefabs stay where they were |
+| **reStruct** | Edit a model's FBX in place: move the pivot of the model or of a part (drag it in the Scene view, type it, or snap it to the bounds or to a vertex), drag nodes under others, rename them and add empty nodes, written in one go; the instances in scenes and prefabs stay where they were |
 | **Prefab Builder** | Hierarchy, LOD levels, split / merge by material and collision of a prefab in one place, with edge and problem previews in the 3D view |
 | **Cleanup** | Scan and fix mesh, material, collider and scene hygiene after UV, LOD, collision and FBX operations |
 | **Prepare** | Prepare FBX models, prefabs and scene objects for the game through their recipe: validate, importer preset, materials, colliders with surfaces, prefab variant; Preview, then Apply |
@@ -67,7 +67,7 @@ The **Setup** tab presents the pipeline as a numbered list of toggleable stages,
 
 ### Without a LODGroup
 
-A model without LODs (an interior part, a prop) needs no LODGroup. Select a mesh, or a GameObject whose children hold the meshes and press **New UV2 without LODGroup**: every active mesh under it outside a LODGroup, collision meshes left out, counts as LOD0. Stages 1–4 run as for a LODGroup's source LOD and build one new UV2 atlas for them (one atlas per mesh with **Per-mesh repack**); Transfer is left out, and **Apply UV2** follows in Setup. Selecting one of its meshes keeps the model, as selecting a LOD keeps its LODGroup. When LOD objects are found next to the mesh, Setup offers **Add LOD Group** to transfer to them instead.
+A model without LODs (an interior part, a prop) needs no LODGroup. Select a mesh, or a GameObject whose children hold the meshes and press **New UV2 without LODGroup**: every active mesh under it outside a LODGroup, collision meshes left out, counts as LOD0. Stages 1–4 run as for a LODGroup's source LOD and build one new UV2 atlas for them (one atlas per mesh with **Atlas per mesh**); Transfer is left out, and **Apply UV2** follows in Setup. Selecting one of its meshes keeps the model, as selecting a LOD keeps its LODGroup. When LOD objects are found next to the mesh, Setup offers **Add LOD Group** to transfer to them instead.
 
 ### Saving
 
@@ -125,7 +125,7 @@ Two modes for generating physics collision meshes from any LOD:
 
 ## Prefab Builder
 
-One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{n}` names, move a root mesh into a LOD0 child), **LOD Levels**, **Split / Merge** by material (every vertex attribute carried, static flags and renderer settings kept), **Collision** (collider from the collision child) and a **Build Pipeline** that runs them in order. Its *Edges* and *Problems* previews colour edge classes and unused vertices in the Scene view and in the 3D canvas.
+One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{n}` names, move a root mesh into a LOD0 child), **LOD Levels**, **Split / Merge** by material (every vertex attribute carried, static flags and renderer settings kept), **Collision** (collider from the collision child) and a **Build Pipeline** that runs them in order. Its checks (Validate's References, Materials, UV2 and Topology, and Split / Merge's Multi-material and Same material) are rows as in Cleanup: what the last check found, one button, the findings as lines under the row. Its *Edges* and *Problems* previews colour edge classes and unused vertices in the Scene view and in the 3D canvas, with a legend in the sidebar.
 
 ## Prepare
 
@@ -144,6 +144,8 @@ For a game's surface component on the colliders, see [surface binding: configura
 ## Cleanup
 
 Scan and fix the hygiene issues the other operations leave behind: **Mesh** (empty channels, attribute set, duplicate material slots, Read/Write handling without importer flips), **Colliders** (stray attributes on collider meshes), **Split / Merge** (same-material merge, per-material split), import settings. Every fix records Undo.
+
+Each check is a row in a fold by subject (Hierarchy, Materials, Mesh Data, Import Settings): its state, what it found, **Show** to see the problems on the model, and one button that is **Check** until the row found something it can fix, then **Fix**. **Check All** / **Fix All** run a whole fold; a closed fold counts its errors and observations.
 
 ## Vertex Color Baking
 

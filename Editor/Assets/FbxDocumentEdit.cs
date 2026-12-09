@@ -238,6 +238,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// Makes each plan's geometry cleanup (<see cref="FbxGeometryCleanup"/>) in the mesh of its
+        /// ordinal in <see cref="Meshes"/>, on the file's own records. The scene is replaced: mesh
+        /// wrappers taken before the call no longer belong to it.
+        /// </summary>
+        internal void Clean(IReadOnlyDictionary<int, FbxCleanupPlan> plans)
+        {
+            if (plans.Count > 0) EditTopology(plans, FbxPolygonSplitFile.ApplyCleanup);
+        }
+
+        /// <summary>
         /// Gives each of <paramref name="meshes"/> that has normals but no smoothing an edge
         /// smoothing layer following those normals (see <see cref="FbxPolygonSplitFile.ApplyNormalSmoothing"/>).
         /// The scene is replaced: mesh wrappers taken before the call no longer belong to it.

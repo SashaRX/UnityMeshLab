@@ -30,15 +30,56 @@ namespace SashaRX.UnityMeshLab
         public string fbxPath;
         /// <summary>Each mesh of the model, with its node's placement in the root's space.</summary>
         public readonly List<(string node, Mesh mesh, Matrix4x4 rootFromNode)> meshes = new List<(string, Mesh, Matrix4x4)>();
-        /// <summary>The meshes' points in the root's space, each once: what vertex snapping picks from.</summary>
+        /// <summary>
+        /// The meshes as the instance shows them, in its root's space (a node the instance places
+        /// otherwise than the model, an override or a LOD rebuild, where it stands there): what the
+        /// tab draws and picks on. The pivot the tab places is in this space.
+        /// </summary>
+        public readonly List<(Mesh mesh, Matrix4x4 rootFromNode, Material[] materials)> shown = new List<(Mesh, Matrix4x4, Material[])>();
+        /// <summary>The model's node behind each of <see cref="shown"/>.</summary>
+        public readonly List<Transform> shownSource = new List<Transform>();
+        /// <summary>The model's node of each of <see cref="meshes"/>.</summary>
+        public readonly List<Transform> meshNodes = new List<Transform>();
+        /// <summary>The model's hierarchy, a parent before its children (the Hierarchy window's order): the root first.</summary>
+        public readonly List<PivotNode> nodes = new List<PivotNode>();
+        /// <summary>Each mesh's vertices, read once.</summary>
+        public readonly Dictionary<Mesh, Vector3[]> vertices = new Dictionary<Mesh, Vector3[]>();
+        /// <summary>The model's mesh node that relates the instance to the model (its first).</summary>
+        public Transform reference;
+        /// <summary>From the instance root's space (the pivot as placed) to the model root's (the pivot written).</summary>
+        public Matrix4x4 modelFromShown = Matrix4x4.identity;
+        /// <summary>The meshes' points as shown, each once: what vertex snapping picks from.</summary>
         public Vector3[] points = Array.Empty<Vector3>();
-        /// <summary>The meshes' bounds in the root's space.</summary>
+        /// <summary>The meshes' bounds as shown.</summary>
         public Bounds bounds;
         /// <summary>Why the pivot cannot be written into the FBX now; null when it can.</summary>
         public string blockedBy;
         /// <summary>What the user should know before writing: nodes that do not move with the meshes.</summary>
         public readonly List<string> notes = new List<string>();
         public int triangles;
+    }
+
+    /// <summary>A node of the model's hierarchy as the Pivot tab shows it.</summary>
+    internal sealed class PivotNode
+    {
+        /// <summary>The node in the model asset.</summary>
+        public Transform model;
+        /// <summary>The instance's object for it; null when the instance has none.</summary>
+        public Transform shownAt;
+        public string name;
+        /// <summary>Its path below the model's root; empty for the root.</summary>
+        public string path;
+        /// <summary>The index of its parent in <see cref="PivotTarget.nodes"/>; -1 for the root.</summary>
+        public int parent = -1;
+        public int depth;
+        public bool hasMesh;
+        public int children;
+        /// <summary>From the node's space to the instance root's, as the instance places it.</summary>
+        public Matrix4x4 shown = Matrix4x4.identity;
+        /// <summary>Its meshes and those below it, in its own space (read once, when the node is picked; see <see cref="PivotMove.Shape"/>).</summary>
+        public bool shaped;
+        public Bounds bounds;
+        public Vector3[] points = Array.Empty<Vector3>();
     }
 
     internal static class PivotMove
@@ -111,25 +152,140 @@ namespace SashaRX.UnityMeshLab
                 }
                 var rootFromNode = root.worldToLocalMatrix * node.localToWorldMatrix;
                 target.meshes.Add((node.name, mesh, rootFromNode));
-                var readable = MeshAccess.Readable(mesh, out bool copy);
-                try
+                target.meshNodes.Add(node);
+                if (target.reference == null) target.reference = node;
+            }
+            ReadShown(target);
+            ReadNodes(target);
+            var vertices = target.vertices;
+            foreach (var (mesh, rootFromNode, _) in target.shown)
+            {
+                if (!vertices.TryGetValue(mesh, out var points))
                 {
-                    target.triangles += TriangleCount(readable);
-                    foreach (var v in readable.vertices)
+                    var readable = MeshAccess.Readable(mesh, out bool copy);
+                    try
                     {
-                        var p = rootFromNode.MultiplyPoint3x4(v);
-                        if (!unique.Add(p)) continue;
-                        if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
-                        else bounds.Encapsulate(p);
+                        points = readable.vertices;
+                        target.triangles += TriangleCount(readable);
                     }
+                    finally { if (copy) Object.DestroyImmediate(readable); }
+                    vertices.Add(mesh, points);
                 }
-                finally { if (copy) Object.DestroyImmediate(readable); }
+                foreach (var v in points)
+                {
+                    var p = rootFromNode.MultiplyPoint3x4(v);
+                    if (!unique.Add(p)) continue;
+                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
+                    else bounds.Encapsulate(p);
+                }
             }
             target.points = unique.ToArray();
             target.bounds = bounds;
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
             target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
             return target;
+        }
+
+        // The model's meshes as the instance places them, and how its root's space relates to the
+        // model's through the reference node. A mesh the instance does not show as the model's (the
+        // write refuses that) stands where the model puts it.
+        static void ReadShown(PivotTarget target)
+        {
+            var instance = target.instance;
+            var modelRoot = target.model.transform;
+            var found = new HashSet<Mesh>();
+            foreach (var filter in instance.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.sharedMesh == null || !(PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter) is MeshFilter source)
+                    || source.sharedMesh != filter.sharedMesh || !source.transform.IsChildOf(modelRoot)) continue;
+                var placed = instance.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+                target.shown.Add((filter.sharedMesh, placed, filter.TryGetComponent(out Renderer renderer) ? renderer.sharedMaterials : null));
+                target.shownSource.Add(source.transform);
+                found.Add(filter.sharedMesh);
+                if (source.transform != target.reference) continue;
+                var inModel = modelRoot.worldToLocalMatrix * source.transform.localToWorldMatrix;
+                if (Mathf.Abs(placed.determinant) > 1e-12f) target.modelFromShown = inModel * placed.inverse;
+            }
+            for (int i = 0; i < target.meshes.Count; i++)
+            {
+                var (_, mesh, rootFromNode) = target.meshes[i];
+                if (!found.Add(mesh)) continue;
+                target.shown.Add((mesh, rootFromNode, null));
+                target.shownSource.Add(target.meshNodes[i]);
+            }
+        }
+
+        // The model's hierarchy, each node where the instance places it (a node the instance lacks where the
+        // model puts it), a parent before its children.
+        static void ReadNodes(PivotTarget target)
+        {
+            var modelRoot = target.model.transform;
+            var placed = new Dictionary<Transform, Transform>();
+            foreach (var t in target.instance.GetComponentsInChildren<Transform>(true))
+                if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(t) is Transform source && source.IsChildOf(modelRoot) && !placed.ContainsKey(source))
+                    placed.Add(source, t);
+            var shownFromModel = Mathf.Abs(target.modelFromShown.determinant) > 1e-12f ? target.modelFromShown.inverse : Matrix4x4.identity;
+            var stack = new Stack<(Transform t, int parent, int depth)>();
+            stack.Push((modelRoot, -1, 0));
+            while (stack.Count > 0)
+            {
+                var (t, parent, depth) = stack.Pop();
+                int index = target.nodes.Count;
+                placed.TryGetValue(t, out var at);
+                var node = new PivotNode
+                {
+                    model = t, shownAt = at, name = t.name, parent = parent, depth = depth,
+                    path = parent < 0 ? "" : NodePath(target.nodes[parent].path, t.name),
+                    hasMesh = MeshOf(t, out _) != null, children = t.childCount,
+                };
+                if (parent >= 0)
+                    node.shown = at != null
+                        ? target.instance.worldToLocalMatrix * at.localToWorldMatrix
+                        : shownFromModel * (modelRoot.worldToLocalMatrix * t.localToWorldMatrix);
+                target.nodes.Add(node);
+                for (int c = t.childCount - 1; c >= 0; c--) stack.Push((t.GetChild(c), index, depth + 1));
+            }
+        }
+
+        static string NodePath(string parent, string name) => parent.Length == 0 ? name : parent + "/" + name;
+
+        /// <summary>
+        /// The points and bounds of a node's meshes and of those below it, in the node's space: what the
+        /// tab snaps to while that node is picked. Read once per node, on the event that picks it. The
+        /// root's are the model's.
+        /// </summary>
+        internal static void Shape(PivotTarget target, int index)
+        {
+            var node = target.nodes[index];
+            if (node.shaped) return;
+            node.shaped = true;
+            if (index == 0)
+            {
+                node.bounds = target.bounds;
+                node.points = target.points;
+                return;
+            }
+            if (Mathf.Abs(node.shown.determinant) < 1e-12f) return;
+            var nodeFromRoot = node.shown.inverse;
+            var unique = new HashSet<Vector3>();
+            bool any = false;
+            var bounds = new Bounds();
+            for (int k = 0; k < target.shown.Count; k++)
+            {
+                var source = target.shownSource[k];
+                var (mesh, placed, _) = target.shown[k];
+                if (source == null || !source.IsChildOf(node.model) || !target.vertices.TryGetValue(mesh, out var points)) continue;
+                var toNode = nodeFromRoot * placed;
+                foreach (var v in points)
+                {
+                    var p = toNode.MultiplyPoint3x4(v);
+                    if (!unique.Add(p)) continue;
+                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
+                    else bounds.Encapsulate(p);
+                }
+            }
+            node.points = unique.ToArray();
+            node.bounds = bounds;
         }
 
         static Mesh MeshOf(Transform node, out bool skinned)
@@ -222,6 +378,76 @@ namespace SashaRX.UnityMeshLab
             return points;
         }
 
+        /// <summary>The 27 points of an oriented box, as <see cref="BoundsPoints"/> gives them for an axis-aligned one.</summary>
+        internal static Vector3[] BoxPoints(MeshGeometry.OrientedBounds box)
+        {
+            var points = new Vector3[27];
+            var middle = (box.min + box.max) * .5f;
+            for (int z = 0; z < 3; z++)
+                for (int y = 0; y < 3; y++)
+                    for (int x = 0; x < 3; x++)
+                    {
+                        var local = new Vector3(x == 0 ? box.min.x : x == 1 ? middle.x : box.max.x,
+                            y == 0 ? box.min.y : y == 1 ? middle.y : box.max.y, z == 0 ? box.min.z : z == 1 ? middle.z : box.max.z);
+                        points[x + 3 * y + 9 * z] = box.Point(local);
+                    }
+            return points;
+        }
+
+        /// <summary>The 12 edges of an oriented box as point pairs.</summary>
+        internal static void BoxEdges(MeshGeometry.OrientedBounds box, List<Vector3> pairs)
+        {
+            pairs.Clear();
+            Vector3 min = box.min, max = box.max;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                for (int a = 0; a < 2; a++)
+                    for (int b = 0; b < 2; b++)
+                    {
+                        var from = min;
+                        from[u] = a == 0 ? min[u] : max[u];
+                        from[v] = b == 0 ? min[v] : max[v];
+                        var to = from;
+                        to[axis] = max[axis];
+                        pairs.Add(box.Point(from));
+                        pairs.Add(box.Point(to));
+                    }
+            }
+        }
+
+        /// <summary>
+        /// The triangles of the meshes at node <paramref name="index"/> and below it, in its space, read on the
+        /// main thread for a calculation on a worker; empty when the node shows none.
+        /// </summary>
+        internal static (Vector3[] positions, int[] indices) Faces(PivotTarget target, int index)
+        {
+            var node = target.nodes[index];
+            var positions = new List<Vector3>();
+            var indices = new List<int>();
+            if (Mathf.Abs(node.shown.determinant) < 1e-12f) return (positions.ToArray(), indices.ToArray());
+            var nodeFromRoot = node.shown.inverse;
+            for (int k = 0; k < target.shown.Count; k++)
+            {
+                var source = target.shownSource[k];
+                var (mesh, placed, _) = target.shown[k];
+                if (mesh == null || source == null || !source.IsChildOf(node.model)) continue;
+                var readable = MeshAccess.Readable(mesh, out bool copy);
+                try
+                {
+                    var toNode = nodeFromRoot * placed;
+                    int start = positions.Count;
+                    foreach (var v in readable.vertices) positions.Add(toNode.MultiplyPoint3x4(v));
+                    foreach (int i in readable.triangles) indices.Add(start + i);
+                }
+                finally
+                {
+                    if (copy) UnityEngine.Object.DestroyImmediate(readable);
+                }
+            }
+            return (positions.ToArray(), indices.ToArray());
+        }
+
         /// <summary>The box's minimum (0), centre (1) or maximum (2) along an axis.</summary>
         internal static float Along(Bounds bounds, int axis, int at) => at switch
         {
@@ -282,98 +508,28 @@ namespace SashaRX.UnityMeshLab
         // ── The write ──
 
         /// <summary>
-        /// Moves the pivot of <paramref name="target"/>'s model to <paramref name="pivot"/> (root
-        /// space) in its FBX, and keeps the objects that show it in place. Returns what happened in a
-        /// line, with <paramref name="state"/> its state. <paramref name="committed"/> says whether the
-        /// file was replaced (then the pivot is moved, even when what followed failed); nothing is changed
-        /// while it is false.
+        /// Moves the pivot of <paramref name="target"/>'s model to <paramref name="pivot"/> (the
+        /// instance root's space, as the tab shows it) in its FBX, and keeps the objects that show it in
+        /// place, all at once. Returns what happened in a line, with <paramref name="state"/> its state.
+        /// <paramref name="committed"/> says whether the file was replaced (then the pivot is moved, even
+        /// when what followed failed); nothing is changed while it is false. A tab runs it in steps
+        /// through <see cref="PivotWriting"/>.
         /// </summary>
         internal static string Write(PivotTarget target, Vector3 pivot, out UiState state, out bool committed)
         {
-            state = UiState.Error;
-            committed = false;
-            if (target.blockedBy != null) return target.blockedBy;
-            if (IsNoMove(pivot, target.bounds))
-            {
-                state = UiState.NotRun;
-                return "The pivot is where it was: nothing to write";
-            }
-            string file = System.IO.Path.GetFileName(target.fbxPath);
-            using var plan = new FbxStructurePlan();
-            string refused = StageBlock() ?? UnsavedBlock(target) ?? PlanShifts(target, pivot, plan);
-            if (refused != null) return refused;
-            var consumers = PivotConsumers.Scan(target.model, target.fbxPath, pivot);
-            if (consumers.Refusals.Count > 0)
-            {
-                string why = $"'{file}' was not written: {string.Join("; ", consumers.Refusals)}";
-                UvtLog.Error("[Pivot] " + why + ".");
-                return why;
-            }
-            var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
-            FbxWriteOutcome outcome;
-            bool relinkFailed = false;
-            try
-            {
-                outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan);
-                committed = outcome == FbxWriteOutcome.Written || outcome == FbxWriteOutcome.WrittenUnconfigured;
-            }
-            catch (FbxStructureRefusalException ex)
-            {
-                UvtLog.Error($"[Pivot] '{target.fbxPath}' was not written: {ex.Message}");
-                return $"'{file}' was not written: {ex.Message}";
-            }
-            catch (FbxExport.PostCommitException ex)
-            {
-                // The file is replaced; what followed failed. Its meshes are moved from its next import on,
-                // so the objects that show them follow now.
-                UvtLog.Error($"[Pivot] {ex.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
-                UvtLog.Verbose(ex.ToString());
-                outcome = FbxWriteOutcome.WrittenUnconfigured;
-                committed = true;
-            }
-            finally
-            {
-                // A relink that fails after the file was replaced must not stop the instances being kept in place.
-                try { bindings?.Relink(target.fbxPath); }
-                catch (Exception ex) when (committed)
-                {
-                    UvtLog.Error($"[Pivot] '{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
-                    UvtLog.Verbose(ex.ToString());
-                    relinkFailed = true;
-                }
-            }
-            if (outcome == FbxWriteOutcome.NotWritten) return $"'{file}' was not written (see the Console)";
-            if (outcome == FbxWriteOutcome.Unchanged)
-            {
-                state = UiState.NotRun;
-                return $"'{file}' did not change";
-            }
-            int scene, prefabs, added;
-            List<string> unsaved;
-            try { (scene, prefabs, added, unsaved) = consumers.Apply(); }
-            catch (Exception ex)
-            {
-                string why = $"'{file}' holds the moved pivot, but keeping its instances in place failed: {ex.Message}. Do not move it again: place what moved by hand (scene changes can be undone)";
-                UvtLog.Error("[Pivot] " + why + ".");
-                UvtLog.Verbose(ex.ToString());
-                return why;
-            }
-            string line = $"'{file}': pivot moved by {Format(pivot)} in {plan.pointShifts.Count} mesh(es)"
-                + (scene > 0 ? $"; {scene} scene object(s) moved to stay in place" : "")
-                + (prefabs > 0 ? $"; {prefabs} prefab asset(s) saved with their instances in place" : "")
-                + (added > 0 ? $"; {added} added object(s) or collider(s) kept where they were" : "")
-                + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "")
-                + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
-                + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
-                + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "");
-            if (unsaved.Count > 0) UvtLog.Warn("[Pivot] " + line + ".");
-            else UvtLog.Info("[Pivot] " + line + ".");
-            state = outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 ? UiState.Warning : UiState.Ok;
-            return line;
+            using var writing = new PivotWriting(target, pivot);
+            writing.Check();
+            var scanning = writing.Scanning();
+            while (scanning.MoveNext()) { /* each step does its work */ }
+            writing.WriteFile();
+            writing.FinishApplying();
+            state = writing.State;
+            committed = writing.Committed;
+            return writing.Line;
         }
 
         // A point shift per mesh: the mesh's own offset, and the points its import must have after it.
-        static string PlanShifts(PivotTarget target, Vector3 pivot, FbxStructurePlan plan)
+        internal static string PlanShifts(PivotTarget target, Vector3 pivot, FbxStructurePlan plan)
         {
             foreach (var group in target.meshes.GroupBy(m => m.mesh))
             {
@@ -394,12 +550,93 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The children of <paramref name="part"/> that move with it when its pivot moves: collision nodes
+        /// (a _COL name) with nothing below them, standing against it with no turn or scale. Their points
+        /// take the part's shift, so a MeshCollider on the part showing their mesh stays on it.
+        /// </summary>
+        internal static List<Transform> Carried(Transform part)
+        {
+            var carried = new List<Transform>();
+            for (int i = 0; i < part.childCount; i++)
+            {
+                var child = part.GetChild(i);
+                if (child.childCount > 0 || !MeshNaming.IsCollision(child.name)) continue;
+                if (!StandsUnturned(child)) continue;
+                carried.Add(child);
+            }
+            return carried;
+        }
+
+        /// <summary>
+        /// The FBX write of a part's pivot moved to <paramref name="pivot"/> (the node's own space): the
+        /// node's move, its children kept in place, and the shift of its own points and those of the
+        /// children it carries. A refusal, or null.
+        /// </summary>
+        internal static string PlanPart(PivotTarget target, Transform part, Vector3 pivot, FbxStructurePlan plan)
+        {
+            if (target.meshes.Count == 0) return "The model has no mesh through which its FBX can be placed";
+            var modelRoot = target.model.transform;
+            var move = new FbxStructurePlan.NodeMove
+            {
+                path = CollisionHierarchyAnalyzer.RelativePath(modelRoot, part),
+                pivot = pivot,
+                rootFromNode = modelRoot.worldToLocalMatrix * part.localToWorldMatrix,
+                expected = MovedPosition(part.localPosition, part.localRotation, part.localScale, pivot),
+            };
+            // Unity's space is related to the file's through a mesh: the part's own, else the model's first.
+            int own = target.meshNodes.IndexOf(part);
+            var reference = target.meshes[own >= 0 ? own : 0];
+            move.referenceMesh = reference.mesh.name;
+            move.rootFromReference = reference.rootFromNode;
+            var carried = Carried(part);
+            foreach (var node in carried.Prepend(part))
+            {
+                if (node != part) move.carried.Add(CollisionHierarchyAnalyzer.RelativePath(modelRoot, node));
+                if (!node.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null) continue;
+                if (plan.pointShifts.Any(s => s.name == filter.sharedMesh.name))
+                    return $"Two meshes of the model are named '{filter.sharedMesh.name}': the FBX cannot tell which is which";
+                Reshift(plan, filter.sharedMesh, -pivot);
+            }
+            for (int i = 0; i < part.childCount; i++)
+            {
+                var child = part.GetChild(i);
+                if (!carried.Contains(child)) move.kept.Add((CollisionHierarchyAnalyzer.RelativePath(modelRoot, child), child.localPosition - pivot));
+            }
+            plan.nodeMoves.Add(move);
+            return null;
+        }
+
+        /// <summary>
+        /// The shift of <paramref name="mesh"/>'s points set to <paramref name="offset"/> (its own space),
+        /// with the points its import must have after it; added when the plan has none for it.
+        /// </summary>
+        internal static void Reshift(FbxStructurePlan plan, Mesh mesh, Vector3 offset)
+        {
+            var shift = plan.pointShifts.FirstOrDefault(s => s.name == mesh.name);
+            if (shift == null)
+            {
+                shift = new FbxStructurePlan.PointShift { name = mesh.name };
+                plan.pointShifts.Add(shift);
+            }
+            var readable = MeshAccess.Readable(mesh, out bool copy);
+            try
+            {
+                var expected = readable.vertices;
+                for (int i = 0; i < expected.Length; i++) expected[i] += offset;
+                shift.offset = offset;
+                shift.expected = expected;
+            }
+            finally { if (copy) Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>
         /// Imports the edited <paramref name="document"/> once with the source's settings and checks
         /// that each shifted mesh came back with every vertex where its shift put it. Throws a refusal
         /// naming the first that did not, and the file is left as it was.
         /// </summary>
-        internal static void Verify(FbxSourceDocument document, string sourceFbxPath, List<FbxStructurePlan.PointShift> shifts)
+        internal static void Verify(FbxSourceDocument document, string sourceFbxPath, FbxStructurePlan plan)
         {
+            var shifts = plan.pointShifts;
             // A compressed import quantizes the points the expectation was made from; the copy is not.
             bool compressed = AssetImporter.GetAtPath(sourceFbxPath) is ModelImporter importer
                 && importer.meshCompression != ModelImporterMeshCompression.Off;
@@ -412,10 +649,37 @@ namespace SashaRX.UnityMeshLab
                     string why = mesh == null ? "is not in the edited file" : Difference(mesh.vertices, shift.expected, compressed);
                     if (why != null) return $"'{shift.name}' {why}";
                 }
-                return null;
+                return plan.nodeMoves.Count == 0 ? null : NodePlacement(AssetDatabase.LoadAssetAtPath<GameObject>(path), plan.nodeMoves);
             });
             if (problem != null)
                 throw new FbxStructureRefusalException($"{problem}; the pivot was not moved and the file is unchanged");
+        }
+
+        /// <summary>
+        /// Null when each moved node of <paramref name="imported"/> and each child it keeps in place import
+        /// where the move puts them; else which does not.
+        /// </summary>
+        internal static string NodePlacement(GameObject imported, List<FbxStructurePlan.NodeMove> moves)
+        {
+            if (imported == null) return "the edited file imports no model";
+            foreach (var move in moves)
+            {
+                string why = Placed(imported.transform, move.path, move.expected);
+                if (why != null) return why;
+                foreach (var (path, expected) in move.kept)
+                    if ((why = Placed(imported.transform, path, expected)) != null) return why;
+            }
+            return null;
+        }
+
+        static string Placed(Transform root, string path, Vector3 expected)
+        {
+            string name = CollisionHierarchyAnalyzer.NodeName(path);
+            var node = CollisionHierarchyAnalyzer.Find(root, path);
+            if (node == null) return $"'{name}' is not in the edited file";
+            float tolerance = 1e-5f * Mathf.Max(1f, expected.magnitude);
+            float off = Vector3.Distance(node.localPosition, expected);
+            return off <= tolerance ? null : $"'{name}' imports {off:G3} from where the move puts it";
         }
 
         /// <summary>
@@ -475,21 +739,296 @@ namespace SashaRX.UnityMeshLab
         }
 #endif
 
+        /// <summary>
+        /// Whether <paramref name="node"/> stands against its parent with no turn and no scale, compared by
+        /// the rotation's components (Quaternion.Angle reads small turns as none).
+        /// </summary>
+        internal static bool StandsUnturned(Transform node)
+        {
+            var q = node.localRotation;
+            return Mathf.Abs(q.x) + Mathf.Abs(q.y) + Mathf.Abs(q.z) <= 1e-6f && (node.localScale - Vector3.one).sqrMagnitude <= 1e-10f;
+        }
+
         internal static string Format(Vector3 v) => $"({v.x:0.####}, {v.y:0.####}, {v.z:0.####})";
     }
 
     /// <summary>The Pivot tab's Scene view colours that are no state.</summary>
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+    /// <summary>
+    /// A pivot write in the steps a tab's <c>UiJob</c> runs, so the editor never waits on all of it:
+    /// <see cref="Check"/> (the blocks and each mesh's shift), <see cref="Scanning"/> (the instances in
+    /// the scenes and the prefabs, a few a frame), <see cref="WriteFile"/> (the FBX write and its import,
+    /// the one call that cannot be split), <see cref="Applying"/> (the instances kept in place, a prefab
+    /// asset a step). Each step does nothing once one before it ended the write (<see cref="Over"/>).
+    /// Once the file is written its instances must follow: a job cancelled then calls
+    /// <see cref="FinishApplying"/>, which does the rest at once.
+    /// </summary>
+    internal sealed class PivotWriting : IDisposable
+    {
+        readonly PivotTarget target;
+        readonly Vector3 pivot;
+        // The part whose pivot moves (pivot then in its own space); null for the model's.
+        readonly Transform part;
+        readonly string file;
+        readonly FbxStructurePlan plan = new FbxStructurePlan();
+        Vector3 inModel;
+        PivotConsumers consumers;
+        IEnumerator<float> applying;
+        FbxWriteOutcome outcome;
+        bool relinkFailed;
+        bool watching, changedMeanwhile;
+
+        /// <summary>What happened, once the write is over; null while it goes on.</summary>
+        internal string Line { get; private set; }
+        internal UiState State { get; private set; } = UiState.Error;
+        /// <summary>Whether the file was replaced: the pivot is moved, even when what followed failed.</summary>
+        internal bool Committed { get; private set; }
+        const string LogPrefix = "[Pivot] ";
+
+        internal bool Over => Line != null;
+        internal string File => file;
+
+        internal PivotWriting(PivotTarget target, Vector3 pivot, Transform part = null)
+        {
+            this.target = target;
+            this.pivot = pivot;
+            this.part = part != null && part != target.model.transform ? part : null;
+            file = System.IO.Path.GetFileName(target.fbxPath);
+        }
+
+        public void Dispose()
+        {
+            Watch(false);
+            plan.Dispose();
+        }
+
+        // The editor runs between the steps: an object changed while the instances were read (one moved,
+        // duplicated, deleted) makes the values read stale, so the file is not written on them.
+        void Watch(bool on)
+        {
+            if (watching)
+            {
+                ObjectChangeEvents.changesPublished -= Changed;
+                EditorApplication.projectChanged -= ProjectChanged;
+            }
+            watching = on;
+            if (!on) return;
+            ObjectChangeEvents.changesPublished += Changed;
+            EditorApplication.projectChanged += ProjectChanged;
+        }
+
+        // An asset made, moved, duplicated, deleted or imported meanwhile (a prefab that may hold the model).
+        void ProjectChanged() => changedMeanwhile = true;
+
+        static bool IsAssetChange(ObjectChangeKind kind)
+            => kind == ObjectChangeKind.CreateAssetObject || kind == ObjectChangeKind.ChangeAssetObjectProperties
+            || kind == ObjectChangeKind.DestroyAssetObject || kind == ObjectChangeKind.UpdatePrefabInstances;
+
+        // A change of an asset, or of an object in an open scene: the prefab contents the scan loads stand in
+        // preview scenes, and do not count.
+        void Changed(ref ObjectChangeEventStream stream)
+        {
+            for (int i = 0; i < stream.length && !changedMeanwhile; i++)
+            {
+                if (IsAssetChange(stream.GetEventType(i)))
+                {
+                    changedMeanwhile = true;
+                    break;
+                }
+                UnityEngine.SceneManagement.Scene scene;
+                switch (stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.ChangeScene: { stream.GetChangeSceneEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.CreateGameObjectHierarchy: { stream.GetCreateGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectStructureHierarchy: { stream.GetChangeGameObjectStructureHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectStructure: { stream.GetChangeGameObjectStructureEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.ChangeGameObjectParent: { stream.GetChangeGameObjectParentEvent(i, out var e); scene = e.newScene; break; }
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties: { stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e); scene = e.scene; break; }
+                    case ObjectChangeKind.DestroyGameObjectHierarchy: { stream.GetDestroyGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
+                    default: continue;
+                }
+                if (scene.IsValid() && !EditorSceneManager.IsPreviewScene(scene)) changedMeanwhile = true;
+            }
+        }
+
+        string NotWritten(string why) => $"'{file}' was not written: {why}";
+
+        void End(string line, UiState state = UiState.Error)
+        {
+            Line = line;
+            State = state;
+        }
+
+        /// <summary>The blocks, and each mesh's shift with the points its import must have after it.</summary>
+        internal void Check()
+        {
+            if (Over) return;
+            if (target.blockedBy != null)
+            {
+                End(target.blockedBy);
+                return;
+            }
+            // A part's pivot is in its own space: measured against its own size.
+            var size = part != null ? target.nodes.FirstOrDefault(n => n.model == part && n.shaped)?.bounds ?? target.bounds : target.bounds;
+            if (PivotMove.IsNoMove(pivot, size))
+                End("The pivot is where it was: nothing to write", UiState.NotRun);
+            else if (part != null)
+            {
+                string refused = PivotMove.StageBlock() ?? PivotMove.UnsavedBlock(target) ?? PivotMove.PlanPart(target, part, pivot, plan);
+                if (refused != null) End(refused);
+            }
+            else
+            {
+                // The pivot is placed on the instance; the file takes it where it falls in the model's space.
+                inModel = target.modelFromShown.MultiplyPoint3x4(pivot);
+                string refused = PivotMove.StageBlock() ?? PivotMove.UnsavedBlock(target) ?? PivotMove.PlanShifts(target, inModel, plan);
+                if (refused != null) End(refused);
+            }
+        }
+
+        /// <summary>The instances in the open scenes and the prefab assets, read in steps; yields the share done.</summary>
+        internal IEnumerator<float> Scanning()
+        {
+            if (Over) yield break;
+            changedMeanwhile = false;
+            Watch(true);
+            consumers = part != null
+                ? PivotConsumers.BeginPart(target.model, target.fbxPath, part, pivot, PivotMove.Carried(part))
+                : PivotConsumers.Begin(target.model, target.fbxPath, inModel, target.reference);
+            var steps = consumers.Scanning();
+            while (steps.MoveNext()) yield return steps.Current;
+            if (!consumers.Refused)
+            {
+                // A collision mesh shown by MeshColliders on another node moves with them, not with its node (with
+                // the part, for a part's pivot).
+                foreach (var pair in consumers.MeshOffsets) PivotMove.Reshift(plan, pair.Key, pair.Value);
+                yield break;
+            }
+            string why = NotWritten(string.Join("; ", consumers.RefusalLines()));
+            UvtLog.Error(LogPrefix + why + ".");
+            End(why);
+        }
+
+        /// <summary>The FBX written and imported: the one call that holds the editor.</summary>
+        internal void WriteFile()
+        {
+            Watch(false);
+            if (Over) return;
+            if (changedMeanwhile)
+            {
+                End(NotWritten("objects changed while its instances were read. Apply again"), UiState.Warning);
+                return;
+            }
+            var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
+            try
+            {
+                outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan);
+                Committed = outcome == FbxWriteOutcome.Written || outcome == FbxWriteOutcome.WrittenUnconfigured;
+            }
+            catch (FbxStructureRefusalException ex)
+            {
+                UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was not written: {ex.Message}");
+                End(NotWritten(ex.Message));
+            }
+            catch (FbxExport.PostCommitException ex)
+            {
+                // The file is replaced; what followed failed. Its meshes are moved from its next import on,
+                // so the objects that show them follow now.
+                UvtLog.Error($"{LogPrefix}{ex.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
+                UvtLog.Verbose(ex.ToString());
+                outcome = FbxWriteOutcome.WrittenUnconfigured;
+                Committed = true;
+            }
+            finally
+            {
+                // A relink that fails after the file was replaced must not stop the instances being kept in place.
+                try { bindings?.Relink(target.fbxPath); }
+                catch (Exception ex) when (Committed)
+                {
+                    UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
+                    UvtLog.Verbose(ex.ToString());
+                    relinkFailed = true;
+                }
+            }
+            if (Over) return;
+            if (outcome == FbxWriteOutcome.NotWritten) End($"'{file}' was not written (see the Console)");
+            else if (outcome == FbxWriteOutcome.Unchanged) End($"'{file}' did not change", UiState.NotRun);
+        }
+
+        /// <summary>The instances kept in place, a prefab asset a step, then the scenes; yields the share done.</summary>
+        internal IEnumerator<float> Applying()
+        {
+            if (Over || !Committed) yield break;
+            applying ??= consumers.Applying();
+            while (true)
+            {
+                bool more;
+                try { more = applying.MoveNext(); }
+                catch (Exception ex)
+                {
+                    Failed(ex);
+                    yield break;
+                }
+                if (!more) break;
+                yield return applying.Current;
+            }
+            Finish();
+        }
+
+        /// <summary>
+        /// What is left of <see cref="Applying"/>, at once: after a write whose job was cancelled (the
+        /// file is replaced, its instances must still follow) or for <see cref="PivotMove.Write"/>.
+        /// </summary>
+        internal void FinishApplying()
+        {
+            var rest = Applying();
+            while (rest.MoveNext()) { /* each step does its work */ }
+        }
+
+        void Failed(Exception ex)
+        {
+            string why = $"'{file}' holds the moved pivot, but keeping its instances in place failed: {ex.Message}. Do not move it again: place what moved by hand (scene changes can be undone)";
+            UvtLog.Error(LogPrefix + why + ".");
+            UvtLog.Verbose(ex.ToString());
+            End(why);
+        }
+
+        void Finish()
+        {
+            var (scene, prefabs, added, unsaved) = consumers.Applied;
+            string line = (part != null
+                    ? $"'{file}': pivot of '{part.name}' moved by {PivotMove.Format(pivot)}, {plan.nodeMoves.Sum(m => m.kept.Count)} child node(s) kept in place"
+                    : $"'{file}': pivot moved by {PivotMove.Format(pivot)} in {plan.pointShifts.Count} mesh(es)")
+                + (scene > 0 ? $"; {scene} scene object(s) moved to stay in place" : "")
+                + (prefabs > 0 ? $"; {prefabs} prefab asset(s) saved with their instances in place" : "")
+                + (added > 0 ? $"; {added} added object(s) or collider(s) kept where they were" : "")
+                + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "")
+                + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
+                + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
+                + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "")
+                + (consumers.notes.Count > 0 ? "; " + string.Join("; ", consumers.notes) : "");
+            if (unsaved.Count > 0) UvtLog.Warn(LogPrefix + line + ".");
+            else UvtLog.Info(LogPrefix + line + ".");
+            End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 || consumers.notes.Count > 0 ? UiState.Warning : UiState.Ok);
+        }
+    }
+#endif
+
     internal static class PivotPalette
     {
         /// <summary>The model's bounds in the root's space.</summary>
         internal static readonly Color Bounds = new Color(1f, .8f, .3f, .55f);
         /// <summary>A point of the bounds the pivot can snap to.</summary>
         internal static readonly Color BoundsPoint = new Color(1f, .8f, .3f, .9f);
-        /// <summary>The vertex under the cursor in vertex snapping.</summary>
-        internal static readonly Color Vertex = new Color(.3f, 1f, .9f, 1f);
+        /// <summary>The vertices vertex snapping picks from.</summary>
+        internal static readonly Color Vertex = new Color(.3f, 1f, .9f, .8f);
         /// <summary>Where the pivot is now.</summary>
-        internal static readonly Color Current = new Color(.75f, .75f, .75f, .9f);
+        internal static readonly Color Current = new Color(.95f, .95f, .95f, 1f);
+        /// <summary>A node of the model's hierarchy: its pivot, and the line to its parent's.</summary>
+        internal static readonly Color Node = new Color(.75f, .55f, 1f, .9f);
         /// <summary>Where it moves to, and the line from the current one.</summary>
         internal static readonly Color Pending = new Color(.35f, .75f, 1f, 1f);
+        /// <summary>The point a click takes, under the cursor, and the new pivot while it is dragged.</summary>
+        internal static readonly Color Hover = new Color(1f, .35f, .25f, 1f);
     }
 }
