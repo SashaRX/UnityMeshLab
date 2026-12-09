@@ -27,7 +27,8 @@ namespace SashaRX.UnityMeshLab
                 if (root == null) continue;
                 float share = r / (float)roots.Count;
                 if (visit(root)) yield break;
-                if (!includeInactive && !root.activeInHierarchy) continue;
+                if (due != null && due()) yield return share;
+                if (root == null || (!includeInactive && !root.activeInHierarchy)) continue;
                 stack.Clear();
                 stack.Push((root.transform, 0));
                 while (stack.Count > 0)
