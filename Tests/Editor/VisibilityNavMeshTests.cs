@@ -399,6 +399,52 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(temporary == null, "Ownership includes destruction if capture fails before or after registration.");
             AssertUnchanged(before, ids, baked);
         }
+
+        [Test]
+        public void ASecondBuildOfTheSameSceneTakesTheKeptDataAndGivesTheSameFloor()
+        {
+            ProbeNavMeshBuild.ForgetKept();
+            var scene = AddScene("KeptFloor");
+            Floor(scene, Origin);
+            var region = new Bounds(Origin, new Vector3(16f, 20f, 16f));
+            Physics.SyncTransforms();
+
+            var first = ProbeNavMeshCapture.Build(scene, region, Rules().ForScene(scene), Agent());
+            Assert.AreEqual(1, ProbeNavMeshBuild.Kept, "A build that ended well keeps its data.");
+            var second = ProbeNavMeshCapture.Build(scene, region, Rules().ForScene(scene), Agent());
+
+            Assert.IsNotEmpty(first);
+            CollectionAssert.AreEquivalent(first.Select(t => TriangleKey(t.a, t.b, t.c, t.source)).ToArray(),
+                second.Select(t => TriangleKey(t.a, t.b, t.c, t.source)).ToArray());
+            Assert.AreEqual(1, ProbeNavMeshBuild.Kept, "The kept data is taken and kept again, not added to.");
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
+            ProbeNavMeshBuild.ForgetKept();
+        }
+
+        [Test]
+        public void AnUpdateOfTheKeptDataAfterAChangeGivesWhatAFreshBuildGives()
+        {
+            ProbeNavMeshBuild.ForgetKept();
+            var scene = AddScene("KeptFloorChanged");
+            Floor(scene, Origin);
+            var region = new Bounds(Origin, new Vector3(16f, 20f, 16f));
+            Physics.SyncTransforms();
+            ProbeNavMeshCapture.Build(scene, region, Rules().ForScene(scene), Agent());
+
+            // A block set down on the floor: its tiles change, the rest stay.
+            var block = InScene(scene, "Block", Origin + new Vector3(2f, 1f, 2f));
+            block.AddComponent<BoxCollider>().size = new Vector3(2f, 2f, 2f);
+            Physics.SyncTransforms();
+            var updated = ProbeNavMeshCapture.Build(scene, region, Rules().ForScene(scene), Agent());
+            ProbeNavMeshBuild.ForgetKept();
+            var fresh = ProbeNavMeshCapture.Build(scene, region, Rules().ForScene(scene), Agent());
+
+            Assert.IsFalse(updated.Any(t => NearFloor(t.Center, Origin + new Vector3(2f, 0f, 2f), .5f)), "The floor under the block is gone.");
+            Assert.AreEqual(Area(fresh), Area(updated), .01f, "The kept data updated walks where a fresh build does.");
+            ProbeNavMeshBuild.ForgetKept();
+        }
+
+        static float Area(List<ProbeTriangle> triangles) => triangles.Sum(t => t.Area);
     }
 }
 #endif
