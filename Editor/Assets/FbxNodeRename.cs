@@ -539,6 +539,17 @@ namespace SashaRX.UnityMeshLab
             internal void Commit()
             {
                 if (!outcome.Done || document == null) return;
+                // The editor was the user's while the worker edited: a scene holding the model may have unsaved changes
+                // now, or a prefab using it be open, which the reimport and the scene reload would drop. Asked again here.
+                string late = OpenWorkRefusal(plan.modelPath);
+                if (late != null)
+                {
+                    outcome.refusal = late + "; the FBX is left as it was";
+                    Dispose();
+                    return;
+                }
+                // And assets edited meanwhile go to their files before the rebind rewrites them.
+                AssetDatabase.SaveAssets();
                 try { document.SaveAtomic(plan.physicalPath); }
                 catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
                 {

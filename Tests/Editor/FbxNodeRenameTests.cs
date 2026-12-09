@@ -300,6 +300,34 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AStagedWriteRefusesWhenASceneHoldingTheModelGotUnsavedChangesWhileTheWorkerEdited()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            string scenePath = folder + "/Holder.unity";
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(model));
+            EditorSceneManager.SaveScene(scene, scenePath);
+            byte[] before = File.ReadAllBytes(Path.GetFullPath(model));
+            FbxNodeRename.Outcome outcome = null;
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took);
+            Assert.IsTrue(job.Start(pump: false));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            // The read and the plan in slices, until the worker stage begins; then the user edits the scene.
+            while (job.IsRunning && UvProgress.IsActive && !(UvProgress.Current.phase ?? "").Contains("editing") && clock.ElapsedMilliseconds < 60000)
+            {
+                job.Advance();
+                System.Threading.Thread.Yield();
+            }
+            new GameObject("Edited meanwhile");
+            EditorSceneManager.MarkSceneDirty(scene);
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
+            Assert.IsNotNull(outcome);
+            Assert.IsFalse(outcome.Done, "Refused at the commit");
+            StringAssert.Contains("unsaved changes", outcome.refusal);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)), "The file is as it was");
+        }
+
+        [Test]
         public void AStagedWriteThatIsRefusedTellsTheRefusalAndWritesNothing()
         {
             Assume.That(UiJob.BusyReason, Is.Null);
