@@ -568,17 +568,16 @@ its first level. A model with several LOD groups, or with a left-out mesh that i
 node, is refused with the reason and nothing is written: a collider of a part of the model only would
 stand as "the model has collision" from then on.
 
-- Apply from the Prepare tab: the meshes are read a mesh a step, the parts are built and the FBX is read
-  on workers, and only the write with its import is one step.
+- Apply from the Prepare tab, Tools ▸ Mesh Lab ▸ Prepare ▸ Apply and a recipe's Run on Import: a job
+  (`PrepareJob`), a model after another. The meshes are read a mesh a step, the parts are built and the FBX
+  is read on workers, and only the write with its import is one step. From the menu and on import the
+  progress and Cancel stand in the editor's Background Tasks and in the Mesh Lab window's strip, and each
+  model's result goes to the log.
 - A batch run (`PrepareBatch`): the same in the call.
-- One call in the editor itself (the Prepare menu items, a recipe's Run on Import): nothing is made, the
-  step says where to run it. The making takes seconds and would hold the editor.
+- One call in the editor itself (`PrepareRunner.Apply` from code): nothing is made, the step says where to
+  run it. The making takes seconds and would hold the editor.
 
 Without the sidecar (Sidecar UV2 Mode off) the plan the step used is not kept with the model.
-
-## What follows
-
-- The Prepare menu items and Run on Import as a job, so the Collision step can run there too.
 
 ## Measuring again
 

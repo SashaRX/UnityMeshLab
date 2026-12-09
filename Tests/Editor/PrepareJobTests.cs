@@ -1,0 +1,256 @@
+// PrepareJobTests.cs — a prepare run over several targets as a job (PrepareJob), as the Prepare tab, the
+// Prepare menu items and Run on Import run it: a target after another, a step with its change in steps
+// giving the editor its frames, an error in one target's turn leaving the others to go on, a cancel
+// reporting the target in flight as far as it came, and the run in one line for the log.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public class PrepareJobTests
+    {
+        readonly List<Object> owned = new List<Object>();
+
+        [TearDown]
+        public void Cleanup()
+        {
+            if (UiJob.Current != null)
+            {
+                UiJob.Current.Cancel();
+                CollisionGenerateJobTests.Pump(UiJob.Current);
+            }
+            foreach (var o in owned) if (o) Object.DestroyImmediate(o);
+            owned.Clear();
+        }
+
+        PrepareTarget Target(string name)
+        {
+            var root = new GameObject(name);
+            owned.Add(root);
+            return PrepareTarget.ForSceneObject(root);
+        }
+
+        // What the steps did, by target name, in the order they did it.
+        sealed class Record { internal readonly List<string> made = new List<string>(); }
+
+        // A step that changes the model's file in three steps, each leaving the rest of its frame to the editor
+        // as a wait for a worker does; it fails on the target named.
+        sealed class InSteps : ISlicedImporterStep
+        {
+            readonly Record record;
+            readonly string failsOn;
+            internal InSteps(Record record, string failsOn = null) { this.record = record; this.failsOn = failsOn; }
+            public string Name => FixStep.StepName;
+            public string Purpose => "";
+            public string SkipReason(PrepareContext context) => null;
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+            public void Apply(PrepareContext context, PrepareReport report)
+            {
+                using var steps = ApplySteps(context, report);
+                while (steps.MoveNext()) { }
+            }
+            public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report)
+            {
+                bool over = false;
+                try
+                {
+                    UiJob.RestOfFrame();
+                    yield return .3f;
+                    if (context.Target.Name == failsOn) throw new InvalidOperationException("the file is locked");
+                    UiJob.RestOfFrame();
+                    yield return .6f;
+                    record.made.Add("fix " + context.Target.Name);
+                    report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+                    over = true;
+                }
+                finally
+                {
+                    if (!over) report.Add(PrepareLevel.Warning, "'Seat'", "Fix", "stopped before its end");
+                }
+            }
+        }
+
+        sealed class Mark : IPrepareStep
+        {
+            readonly Record record;
+            internal Mark(Record record) { this.record = record; }
+            public string Name => ColliderStep.StepName;
+            public string Purpose => "";
+            public string SkipReason(PrepareContext context) => null;
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", "Collider", "added");
+            public void Apply(PrepareContext context, PrepareReport report)
+            {
+                record.made.Add("collider " + context.Target.Name);
+                report.Add(PrepareLevel.Changed, "'Seat'", "Collider", "added");
+            }
+        }
+
+        List<(PrepareTarget target, PrepareChain chain)> Targets(Record record, string failsOn, params string[] names)
+            => names.Select(name => (Target(name), new PrepareChain(null, "given", new IPrepareStep[] { new InSteps(record, failsOn), new Mark(record) }))).ToList();
+
+        [Test]
+        public void EveryTargetGoesThroughItsChainInItsTurn_TheStepsInStepsGivingTheEditorItsFrames()
+        {
+            var record = new Record();
+            var results = new List<PrepareResult>();
+            int frames = 0;
+            float last = 0f;
+
+            using (var run = PrepareJob.Targets(Targets(record, null, "Bench", "Table"), true, results.Add))
+                while (run.MoveNext())
+                {
+                    Assert.GreaterOrEqual(run.Current, last, "the progress only goes on");
+                    Assert.LessOrEqual(run.Current, 1f);
+                    last = run.Current;
+                    frames++;
+                }
+
+            Assert.AreEqual(1f, last, 1e-6f);
+            Assert.GreaterOrEqual(frames, 6, "two steps of each target's fix and a frame between the targets");
+            CollectionAssert.AreEqual(new[] { "fix Bench", "collider Bench", "fix Table", "collider Table" }, record.made, "a target after another");
+            CollectionAssert.AreEqual(new[] { "Bench", "Table" }, results.Select(r => r.Target.Name));
+            Assert.IsTrue(results.All(r => r.Applied), string.Join("\n", results));
+            Assert.AreEqual("given", results[0].Recipe);
+        }
+
+        [Test]
+        public void APreview_PlansEveryTargetAndChangesNothing()
+        {
+            var record = new Record();
+            var results = new List<PrepareResult>();
+
+            using (var run = PrepareJob.Targets(Targets(record, null, "Bench", "Table"), false, results.Add))
+                while (run.MoveNext()) { }
+
+            CollectionAssert.IsEmpty(record.made);
+            Assert.AreEqual(2, results.Count);
+            Assert.IsTrue(results.All(r => !r.Applied && r.Changes), string.Join("\n", results));
+        }
+
+        [Test]
+        public void AnErrorInOneTargetsTurn_IsHandedOver_AndTheTargetsAfterItGoOn()
+        {
+            var record = new Record();
+            var results = new List<PrepareResult>();
+            var failed = new List<string>();
+
+            using (var run = PrepareJob.Targets(Targets(record, "Bench", "Bench", "Table"), true, results.Add,
+                       (target, error) => failed.Add($"{target.Name}: {error.Message}")))
+                while (run.MoveNext()) { }
+
+            CollectionAssert.AreEqual(new[] { "Bench: the file is locked" }, failed);
+            CollectionAssert.AreEqual(new[] { "fix Table", "collider Table" }, record.made, "the target after it was prepared");
+            Assert.AreEqual(2, results.Count, "the target that failed still says how far it came");
+            Assert.IsFalse(results[0].Applied, results[0].ToString());
+            StringAssert.Contains("stopped before its end", results[0].Refused);
+            Assert.IsTrue(results[1].Applied, results[1].ToString());
+
+            // With nobody to hand it to, the error is the run's own: it ends there.
+            var alone = new Record();
+            Assert.Throws<InvalidOperationException>(() =>
+            {
+                using var run = PrepareJob.Targets(Targets(alone, "Bench", "Bench", "Table"), true, _ => { });
+                while (run.MoveNext()) { }
+            });
+            CollectionAssert.IsEmpty(alone.made, "the target after it was not reached");
+        }
+
+        [Test]
+        public void ASceneObjectRemovedBeforeItsTurn_IsLeftOut_AndTheOthersArePrepared()
+        {
+            var record = new Record();
+            var targets = Targets(record, null, "Bench", "Table");
+            var results = new List<PrepareResult>();
+            Object.DestroyImmediate(targets[0].target.SceneObject);
+            LogAssert.Expect(LogType.Warning, new Regex("was removed before its turn"));
+
+            using (var run = PrepareJob.Targets(targets, true, results.Add))
+                while (run.MoveNext()) { }
+
+            CollectionAssert.AreEqual(new[] { "Table" }, results.Select(r => r.Target.Name));
+            CollectionAssert.AreEqual(new[] { "fix Table", "collider Table" }, record.made);
+        }
+
+        [Test]
+        public void AsAJobOfItsOwn_TheEndHearsHowItEndedAndEveryResult_AnErrorLoggedWithTheOthersGoingOn()
+        {
+            var record = new Record();
+            UiJobOutcome? ended = null;
+            IReadOnlyList<PrepareResult> heard = null;
+            LogAssert.Expect(LogType.Error, new Regex("Bench: preparing it failed; the targets after it go on"));
+
+            CollisionGenerateJobTests.RunToEnd(PrepareJob.Make(PrepareJob.ApplyTitle, Targets(record, "Bench", "Bench", "Table", "Shelf"), true,
+                (outcome, results) => { ended = outcome; heard = results; }));
+
+            Assert.AreEqual(UiJobOutcome.Done, ended, "one target's error does not end the job");
+            CollectionAssert.AreEqual(new[] { "Bench", "Table", "Shelf" }, heard.Select(r => r.Target.Name));
+            CollectionAssert.AreEqual(new[] { false, true, true }, heard.Select(r => r.Applied));
+            CollectionAssert.AreEqual(new[] { "fix Table", "collider Table", "fix Shelf", "collider Shelf" }, record.made);
+        }
+
+        [Test]
+        public void CancelledOnTheWay_TheTargetInFlightSaysHowFarItCame_AndTheRestAreNotReached()
+        {
+            var record = new Record();
+            UiJobOutcome? ended = null;
+            IReadOnlyList<PrepareResult> heard = null;
+            var job = PrepareJob.Make(PrepareJob.ApplyTitle, Targets(record, null, "Bench", "Table"), true,
+                (outcome, results) => { ended = outcome; heard = results; });
+
+            Assert.IsTrue(job.Start(pump: false));
+            job.Advance();   // the first target's fix is under way
+            Assert.IsNull(ended);
+            CollectionAssert.IsEmpty(record.made);
+            job.Cancel();
+            CollisionGenerateJobTests.Pump(job);
+
+            Assert.AreEqual(UiJobOutcome.Cancelled, ended);
+            Assert.AreEqual(1, heard.Count, "the target in flight; the one after it was not reached");
+            Assert.AreEqual("Bench", heard[0].Target.Name);
+            Assert.IsFalse(heard[0].Applied, heard[0].ToString());
+            StringAssert.Contains("stopped before its end", heard[0].Refused);
+            CollectionAssert.IsEmpty(record.made, "nothing was changed");
+        }
+
+        [Test]
+        public void WhileAnotherJobHoldsTheEditor_NothingStarts_AndTheLogSaysWhy()
+        {
+            var record = new Record();
+            var first = PrepareJob.Make(PrepareJob.ApplyTitle, Targets(record, null, "Bench"), true);
+            Assert.IsTrue(first.Start(pump: false));
+            bool heard = false;
+            LogAssert.Expect(LogType.Warning, new Regex("Prepare: Preview was not started: Wait for \"Prepare: Apply\""));
+
+            Assert.IsFalse(PrepareJob.Start(PrepareJob.PreviewTitle, Targets(record, null, "Table"), false, (outcome, results) => heard = true));
+            Assert.IsFalse(PrepareJob.Start(PrepareJob.PreviewTitle, Targets(record, null), false), "nothing to prepare starts nothing, and says nothing");
+
+            CollisionGenerateJobTests.Pump(first);
+            Assert.IsFalse(heard, "a run that did not start has no end");
+            CollectionAssert.AreEqual(new[] { "fix Bench", "collider Bench" }, record.made);
+        }
+
+        [Test]
+        public void TheRunInALine_SaysHowItEndedAndWhatCameOfTheTargetsItReached()
+        {
+            var record = new Record();
+            var results = new List<PrepareResult>();
+            using (var run = PrepareJob.Targets(Targets(record, null, "Bench", "Table"), true, results.Add))
+                while (run.MoveNext()) { }
+
+            Assert.AreEqual("[Prepare] Apply from the menu: 2 targets, 2 with changes, 0 not applied",
+                PrepareRunner.RunLine("Apply from the menu", 2, UiJobOutcome.Done, results, false));
+            Assert.AreEqual("[Prepare] Apply from the menu, cancelled: 2 of 5 targets, 2 with changes, 0 not applied; the rest were not reached",
+                PrepareRunner.RunLine("Apply from the menu", 5, UiJobOutcome.Cancelled, results, false));
+            Assert.AreEqual("[Prepare] Run on Import: 2 of 3 targets, 2 with changes, 0 not applied; the rest gave no result (see the lines above)",
+                PrepareRunner.RunLine("Run on Import", 3, UiJobOutcome.Done, results, false));
+            Assert.AreEqual("[Prepare] Preview from the menu, stopped by an error: 0 of 1 target, 0 with changes, 0 blocked; the rest were not reached",
+                PrepareRunner.RunLine("Preview from the menu", 1, UiJobOutcome.Failed, new List<PrepareResult>(), true));
+        }
+    }
+}

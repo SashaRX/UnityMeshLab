@@ -10,10 +10,11 @@
 //
 // The making is the Collision tab's own (ModelCollision.Make: the same parts, the same cache, the
 // same save as Overwrite FBX), on an instance of the model in a preview scene. It takes seconds, so it runs
-// in steps (ISlicedImporterStep): from the Prepare tab the parts are built and the FBX is read on workers,
-// the editor drawing meanwhile, and only the write with its import is one step. In batch mode the same runs
-// in the call. One call in the editor itself (the menu, Run on Import) would hold it for those seconds: there
-// the step makes nothing and says where to run it.
+// in steps (ISlicedImporterStep): in a job's run (the Prepare tab, the Prepare menu items, a recipe's Run on
+// Import: PrepareJob) the parts are built and the FBX is read on workers, the editor drawing meanwhile, and only
+// the write with its import is one step. In batch mode the same runs in the call. One call in the editor itself
+// (PrepareRunner.Apply from code) would hold it for those seconds: there the step makes nothing and says where
+// to run it.
 //
 // It changes the model's file, whichever target the run prepares (a model, or a prefab or a scene object
 // made from one: every object made from the model follows; the file's change has no Undo).
@@ -79,7 +80,7 @@ namespace SashaRX.UnityMeshLab
                 if (Choose(model, report, false, out _) != null)
                     report.Add(PrepareLevel.Warning, Subject(model), Check,
                         "not made here: making a collider takes seconds, and this run is one call that would hold the editor for them. "
-                        + "Apply from the Prepare tab, which makes it in the background, or in a batch run");
+                        + "Apply from the Prepare tab or Tools ▸ Mesh Lab ▸ Prepare ▸ Apply, which make it in the background, or in a batch run");
                 return;
             }
             using var steps = Run(context, report, false);

@@ -222,39 +222,18 @@ namespace SashaRX.UnityMeshLab
         {
             ReadSelection();
             if (selection.Count == 0) return;
-            var targets = selection.ToList();
+            // Each target with its chain as this run takes it: the steps turned off for the run left out.
+            var targets = selection.Select(picked => (picked.target, picked.chain.Without(offThisRun, OffThisRun))).ToList();
             var runs = new List<PrepareResult>();
-            Run(new UiJob(apply ? "Prepare: Apply" : "Prepare: Preview")
-                .InSlices(apply ? "Applying the chain" : "Planning the chain", () => RunTargets(targets, apply, runs))
-                .Then((outcome, error) => ShowRun(runs, apply ? "Apply" : "Preview", outcome)));
-        }
-
-        // One target after another: a preview a step; an Apply in the runner's steps (PrepareRunner.ApplySteps). The
-        // editor has a frame between two steps, and a cancel stops at the next one.
-        IEnumerator<float> RunTargets(List<(PrepareTarget target, PrepareChain chain)> targets, bool apply, List<PrepareResult> runs)
-        {
-            for (int i = 0; i < targets.Count; i++)
-            {
-                var (target, chain) = targets[i];
-                var run = chain.Without(offThisRun, OffThisRun);
-                // The model's FBX read on a worker first: the file checks of the step below find it read.
-                using (var read = ModelFileReads.Prefetch(target.ModelPath, run, (float)i / targets.Count))
-                    while (read.MoveNext()) yield return read.Current;
-                if (apply)
+            // One target after another (PrepareJob.Targets): the editor has a frame between two steps, and a cancel
+            // stops at the next one; stopped on the way, the target in flight gives the run as far as it came.
+            Run(new UiJob(apply ? PrepareJob.ApplyTitle : PrepareJob.PreviewTitle)
+                .InSlices(apply ? "Applying the chain" : "Planning the chain", () => PrepareJob.Targets(targets, apply, result =>
                 {
-                    // In steps: a step that reads or writes the model's file does it with the editor drawing meanwhile.
-                    // Stopped on the way, the target's result is the run as far as it came.
-                    using var steps = PrepareRunner.ApplySteps(target, run, result => { result.Log(); runs.Add(result); });
-                    while (steps.MoveNext()) yield return (i + Mathf.Clamp01(steps.Current)) / targets.Count;
-                }
-                else
-                {
-                    var result = PrepareRunner.Preview(target, run);
                     result.Log();
                     runs.Add(result);
-                }
-                yield return (i + 1f) / targets.Count;
-            }
+                }))
+                .Then((outcome, error) => ShowRun(runs, apply ? "Apply" : "Preview", outcome)));
         }
 
         // What the run did, also when it was cancelled or failed on the way: the targets it reached.

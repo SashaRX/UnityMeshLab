@@ -14,14 +14,17 @@
 // plan's errors do not block Apply, it checks again on the reimported model, and an error then
 // stops the steps after it (the importer's changes stay, as a fix towards the requirements).
 //
-// A run is one call (Apply: batch mode, the menu, a test) or the steps of a job's sliced stage
-// (ApplySteps: the Prepare tab). In steps, an importer step that has its change in steps
-// (ISlicedImporterStep: Fix) makes it so, the editor drawing meanwhile; the plans before the
-// importer steps and the hierarchy's steps after them are a step each. Stopped on the way
-// (Cancel), the run is reported as far as it came: what a step changed in the model stays.
+// A run is one call (Apply: batch mode, a test) or the steps of a job's sliced stage (ApplySteps:
+// the Prepare tab, the menu, Run on Import, through PrepareJob). In steps, an importer step that
+// has its change in steps (ISlicedImporterStep: Fix, Collision) makes it so, the editor drawing
+// meanwhile; the plans before the importer steps and the hierarchy's steps after them are a step
+// each. Stopped on the way (Cancel), the run is reported as far as it came: what a step changed
+// in the model stays.
 //
 // Tools ▸ Mesh Lab ▸ Prepare ▸ Preview / Apply run each selected target's chain (its recipe's,
-// PrepareRecipe) and log each result; the Prepare tab (PrepareTool) runs it with its result shown.
+// PrepareRecipe) as a job, the progress and Cancel in the editor's Background Tasks and in the
+// Mesh Lab window's strip, each result in the log; the Prepare tab (PrepareTool) runs the same
+// with its result shown.
 
 using System;
 using System.Collections.Generic;
@@ -464,15 +467,45 @@ namespace SashaRX.UnityMeshLab
         static bool HasSelection() => PrepareTarget.FromSelection().Count > 0;
 
         [MenuItem(MenuRoot + "Preview", false, 21)]
-        static void PreviewSelection()
-        {
-            foreach (var target in PrepareTarget.FromSelection()) Preview(target, Chain(target)).Log();
-        }
+        static void PreviewSelection() => StartSelection(false);
 
         [MenuItem(MenuRoot + "Apply", false, 22)]
-        static void ApplySelection()
+        static void ApplySelection() => StartSelection(true);
+
+        // The selection as it is now, each target through its recipe's chain, as a job: the menu's call returns at
+        // once, and a step that takes time (a file read, the Collision step's making) holds the editor no more than
+        // it does from the tab. Each result is logged as its target's turn ends, the run in a line at its end.
+        static void StartSelection(bool apply)
         {
-            foreach (var target in PrepareTarget.FromSelection()) Apply(target, Chain(target)).Log();
+            var targets = PrepareTarget.FromSelection().Select(target => (target, Chain(target))).ToList();
+            string what = apply ? "Apply" : "Preview";
+            PrepareJob.Start(apply ? PrepareJob.ApplyTitle : PrepareJob.PreviewTitle, targets, apply,
+                (outcome, results) => LogRun($"{what} from the menu", targets.Count, outcome, results, !apply));
+        }
+
+        /// <summary>
+        /// A job's run in a line, for a run with no tab to show it: how it ended, how many of its targets it reached
+        /// and what came of them. Nothing for one target prepared to its end: its result is the line.
+        /// </summary>
+        internal static void LogRun(string what, int asked, UiJobOutcome outcome, IReadOnlyList<PrepareResult> results, bool preview)
+        {
+            if (outcome == UiJobOutcome.Done && asked <= 1) return;
+            string line = RunLine(what, asked, outcome, results, preview);
+            if (outcome == UiJobOutcome.Done) UvtLog.Info(line);
+            else UvtLog.Warn(line);
+        }
+
+        /// <summary>"[Prepare] Apply from the menu, cancelled: 2 of 5 targets, 1 with changes, 0 not applied; the rest were not reached".</summary>
+        internal static string RunLine(string what, int asked, UiJobOutcome outcome, IReadOnlyList<PrepareResult> results, bool preview)
+        {
+            string ended = outcome == UiJobOutcome.Done ? "" : outcome == UiJobOutcome.Cancelled ? ", cancelled" : ", stopped by an error";
+            int stopped = results.Count(r => r.Refused != null || (preview && r.BlocksApply));
+            string reached = results.Count >= asked ? MeshValidation.Plural(asked, "target", "targets")
+                : $"{results.Count} of {MeshValidation.Plural(asked, "target", "targets")}";
+            string rest = results.Count >= asked ? ""
+                : outcome == UiJobOutcome.Done ? "; the rest gave no result (see the lines above)" : "; the rest were not reached";
+            return $"[{Tag}] {what}{ended}: {reached}, {results.Count(r => r.Changes)} with changes, "
+                + $"{stopped} {(preview ? "blocked" : "not applied")}{rest}";
         }
     }
 }

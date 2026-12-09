@@ -46,8 +46,8 @@ namespace SashaRX.UnityMeshLab
     /// <summary>
     /// An importer step whose change can be made in the steps of a job's sliced stage: what would hold the editor
     /// in <see cref="IPrepareStep.Apply"/> (a file read, a build) runs on a worker meanwhile, and only what Unity
-    /// cannot split (the import of the written file) is one step. A run that is not a job's (batch mode, the menu,
-    /// a test) calls <see cref="IPrepareStep.Apply"/>. Stopped before its end, the step's report says what stands.
+    /// cannot split (the import of the written file) is one step. A run that is not a job's (batch mode, a test)
+    /// calls <see cref="IPrepareStep.Apply"/>. Stopped before its end, the step's report says what stands.
     /// </summary>
     internal interface ISlicedImporterStep : IImporterStep
     {

@@ -6,9 +6,13 @@
 // project). The import may run in an import worker (Parallel Import), so a new model is noted
 // as a file under Library/, and the notes are the queue: the main editor takes them once its
 // imports are over (PrepareOnImportWatcher, an all-assets callback, which adds no import
-// dependency) or after a domain reload, and removes each only once its model has been taken
-// through its recipe's chain as Prepare ▸ Apply would, the result logged. In play mode or while
-// a player builds, the notes wait. A reimport never runs it.
+// dependency) or after a domain reload, and takes the waiting models through their recipes'
+// chains as Prepare ▸ Apply would: as one job (PrepareJob), a model after another, the editor
+// live meanwhile and Cancel in its place, each result logged. A model's note goes when that job
+// is over, whichever way: a run cancelled or stopped by an error is not started again by itself,
+// and the log names the models it did not reach. In play mode, while a player builds or while
+// another operation holds the editor, the notes wait. In batch mode, where nothing draws, the
+// models are prepared in the call. A reimport never runs it.
 
 using System;
 using System.Collections.Generic;
@@ -76,11 +80,17 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.delayCall += RunPending;
         }
 
+        // The run in flight took the notes it found; one imported meanwhile waits for its end.
+        static bool running;
+
+        internal const string JobTitle = "Prepare: Run on Import";
+
         static void RunPending()
         {
             scheduled = false;
-            // In play mode or while a player builds, the models wait for the editor to be idle again.
-            if (EditorApplication.isPlayingOrWillChangePlaymode || BuildPipeline.isBuildingPlayer)
+            if (running) return;
+            // In play mode, while a player builds or another operation holds the editor, the models wait for it to be idle again.
+            if (EditorApplication.isPlayingOrWillChangePlaymode || BuildPipeline.isBuildingPlayer || UiJob.BusyReason != null)
             {
                 scheduled = true;
                 EditorApplication.delayCall += RunPending;
@@ -88,30 +98,107 @@ namespace SashaRX.UnityMeshLab
             }
             if (!Directory.Exists(Notes)) return;
             var recipes = MeshLabProjectSettings.Instance.recipes;
-            bool runs = recipes != null && recipes.Any(r => r != null && r.runOnImport);
+            var notes = new List<string>();
+            var paths = new List<string>();
             foreach (string note in Directory.GetFiles(Notes, "*.txt"))
             {
                 string path = Read(note);
-                // A note is removed once its model is done with, prepared or not; a failure is
-                // logged with the model's path and leaves the others to be prepared.
+                // A note that names nothing is done with; the others go when their run is over.
+                if (path == null) Remove(note);
+                else
+                {
+                    notes.Add(note);
+                    paths.Add(path);
+                }
+            }
+            var targets = Waiting(paths, recipes);
+            // No model takes a recipe that runs on import: their notes are done with.
+            if (targets.Count == 0)
+            {
+                foreach (string note in notes) Remove(note);
+                return;
+            }
+            // In batch mode nothing draws and the editor may quit before a job's frames come: in the call, as a batch run.
+            if (Application.isBatchMode)
+            {
+                InTheCall(targets);
+                foreach (string note in notes) Remove(note);
+                return;
+            }
+            var job = Job(targets, (outcome, results) =>
+            {
+                running = false;
+                foreach (string note in notes) Remove(note);
+                // Models imported while the run was at work.
+                Schedule();
+            });
+            // Not started: the notes stay, for the next imports or the next reload to look at.
+            running = job.Start();
+            if (!running)
+                UvtLog.Warn($"[{PrepareRunner.Tag}] {JobTitle} was not started: {UiJob.BusyReason ?? "another operation holds the editor"}");
+        }
+
+        // Each model of the paths whose recipe runs on import, with its chain, named in the log when there is any.
+        static List<(PrepareTarget target, PrepareChain chain)> Waiting(IReadOnlyList<string> paths, IReadOnlyList<PrepareRecipe> recipes)
+        {
+            var targets = new List<(PrepareTarget target, PrepareChain chain)>();
+            foreach (string path in paths.Distinct(StringComparer.Ordinal))
+            {
+                // A model that cannot be read as a target is logged with its path and leaves the others to be prepared.
                 try
                 {
-                    if (runs && path != null) Prepare(path, recipes);
+                    var chain = Chain(path, recipes, out var target);
+                    if (chain != null) targets.Add((target, chain));
                 }
                 catch (Exception error)
                 {
                     UvtLog.Error($"[{PrepareRunner.Tag}] '{path}': preparing it on import failed: {error}");
                 }
-                finally { Remove(note); }
+            }
+            if (targets.Count > 0)
+                UvtLog.Info($"[{PrepareRunner.Tag}] imported for the first time, {(targets.Count == 1 ? "its recipe runs" : "their recipes run")} on import: "
+                    + string.Join(", ", targets.Select(t => $"'{t.target.AssetPath}'")));
+            return targets;
+        }
+
+        // Batch mode: each model through its chain where it is called; a failure is logged and leaves the others to be prepared.
+        static void InTheCall(List<(PrepareTarget target, PrepareChain chain)> targets)
+        {
+            foreach (var (target, chain) in targets)
+            {
+                try { PrepareRunner.Apply(target, chain).Log(); }
+                catch (Exception error)
+                {
+                    UvtLog.Error($"[{PrepareRunner.Tag}] '{target.AssetPath}': preparing it on import failed: {error}");
+                }
             }
         }
 
-        static void Prepare(string path, IReadOnlyList<PrepareRecipe> recipes)
+        static UiJob Job(List<(PrepareTarget target, PrepareChain chain)> targets, Action<UiJobOutcome, IReadOnlyList<PrepareResult>> over)
+            => PrepareJob.Make(JobTitle, targets, true, (outcome, results) =>
+            {
+                PrepareRunner.LogRun("Run on Import", targets.Count, outcome, results, false);
+                if (outcome != UiJobOutcome.Done)
+                {
+                    var reached = new HashSet<string>(results.Select(r => r.Target.AssetPath), StringComparer.Ordinal);
+                    var left = targets.Select(t => t.target.AssetPath).Where(p => !reached.Contains(p)).ToList();
+                    if (left.Count > 0)
+                        UvtLog.Warn($"[{PrepareRunner.Tag}] Run on Import did not reach {string.Join(", ", left.Select(p => $"'{p}'"))}: "
+                            + "it does not start again by itself; prepare them from the Prepare tab");
+                }
+                over?.Invoke(outcome, results);
+            });
+
+        /// <summary>
+        /// The job that takes each model of <paramref name="paths"/> whose recipe runs on import through its chain, not
+        /// started; null when none does. Each result is logged as its model's turn ends; <paramref name="over"/> hears
+        /// how the job ended and the results of the models it reached, after the log has named those it did not.
+        /// </summary>
+        internal static UiJob JobFor(IReadOnlyList<string> paths, IReadOnlyList<PrepareRecipe> recipes,
+            Action<UiJobOutcome, IReadOnlyList<PrepareResult>> over = null)
         {
-            var result = Run(path, recipes);
-            if (result == null) return;
-            UvtLog.Info($"[{PrepareRunner.Tag}] '{path}' was imported for the first time: its recipe runs on import");
-            result.Log();
+            var targets = Waiting(paths, recipes);
+            return targets.Count == 0 ? null : Job(targets, over);
         }
 
         static string Read(string note)
@@ -134,15 +221,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Applies the chain of the model at <paramref name="path"/> when its recipe runs on
-        /// import; null when it is no model (any more), or takes no recipe that does.
+        /// The chain Run on Import applies to the model at <paramref name="path"/>, with its
+        /// <paramref name="target"/>; null when it is no model (any more), or takes no recipe that runs on import.
         /// </summary>
-        internal static PrepareResult Run(string path, IReadOnlyList<PrepareRecipe> recipes)
+        internal static PrepareChain Chain(string path, IReadOnlyList<PrepareRecipe> recipes, out PrepareTarget target)
         {
-            var target = PrepareTarget.ForAsset(path);
+            target = PrepareTarget.ForAsset(path);
             if (target == null || target.Kind != PrepareTargetKind.ModelAsset) return null;
             var chain = PrepareRecipes.Chain(target, recipes ?? Array.Empty<PrepareRecipe>());
-            return chain.Recipe != null && chain.Recipe.runOnImport ? PrepareRunner.Apply(target, chain) : null;
+            return chain.Recipe != null && chain.Recipe.runOnImport ? chain : null;
         }
     }
 
