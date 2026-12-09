@@ -341,8 +341,12 @@ namespace SashaRX.UnityMeshLab
         /// var wait = UiJob.Wait("Reading the FBX", token => ReadFile(input, token), r => read = r, 0.5f);
         /// while (wait.MoveNext()) yield return wait.Current;
         /// </code>
+        /// <paramref name="abandon"/>, when given, gets a result that is never taken (the job stopped after the work ended, or a
+        /// work left behind ended after all): what it holds (a loaded document, a scratch folder) is let go there. It runs on
+        /// the main thread, or on the worker for a work left behind.
         /// </summary>
-        internal static IEnumerator<float> Wait<T>(string phase, Func<CancellationToken, T> work, Action<T> take, float progress)
+        internal static IEnumerator<float> Wait<T>(string phase, Func<CancellationToken, T> work, Action<T> take, float progress,
+            Action<T> abandon = null)
         {
             string title = Current?.Title ?? "Mesh Lab";
             var cancellation = new CancellationTokenSource();
@@ -365,6 +369,9 @@ namespace SashaRX.UnityMeshLab
                 if (!over)
                 {
                     cancellation.Cancel();
+                    if (abandon != null)
+                        running.ContinueWith(ended => abandon(ended.Result), CancellationToken.None,
+                            TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                     if (running.IsCompleted) cancellation.Dispose();
                     else LeaveBehind(title, phase, running, cancellation);
                 }

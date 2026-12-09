@@ -658,6 +658,33 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AResultNeverTakenIsHandedToAbandon()
+        {
+            var release = new ManualResetEventSlim();
+            int abandoned = 0, taken = 0;
+            IEnumerator<float> Steps()
+            {
+                using (var wait = UiJob.Wait("Waiting", token =>
+                {
+                    // Ends with a result whatever the cancel: like an edit that finished just after its last look.
+                    release.Wait(TimeoutMs);
+                    return 7;
+                }, _ => taken++, 0.5f, abandon: result => Interlocked.Add(ref abandoned, result)))
+                    while (wait.MoveNext()) yield return wait.Current;
+            }
+            job = new UiJob("Wait abandoned").InSlices("Sliced", Steps);
+            Assert.IsTrue(job.Start(pump: false));
+            job.Advance();
+            job.Cancel();
+            Pump(job);
+            release.Set();
+            var clock = Stopwatch.StartNew();
+            while (Volatile.Read(ref abandoned) == 0 && clock.ElapsedMilliseconds < TimeoutMs) Thread.SpinWait(1000);
+            Assert.AreEqual(7, Volatile.Read(ref abandoned), "The result went to abandon");
+            Assert.AreEqual(0, taken, "Nothing was taken");
+        }
+
+        [Test]
         public void TheSliceBudgetLeavesTheEditorMostOfAFrame()
         {
             Assert.LessOrEqual(UiJob.SliceSeconds, 0.008, "A frame's slices hold the editor at most 8 ms");

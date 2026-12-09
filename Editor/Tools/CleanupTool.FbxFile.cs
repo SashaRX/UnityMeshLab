@@ -91,7 +91,9 @@ namespace SashaRX.UnityMeshLab
                     {
                         try { return (FbxGeometryCleanup.EditFile(input, token), (Exception)null); }
                         catch (Exception ex) when (!(ex is OperationCanceledException)) { return (null, ex); }
-                    }, done => (edited, failed) = done, 0f))
+                    }, done => (edited, failed) = done, 0f,
+                        // The job stopped after the edit ended: the loaded document and its scratch copy are let go.
+                        abandon: done => done.Item1?.Dispose()))
                         while (wait.MoveNext()) yield return wait.Current;
                 }
                 if (input == null && failed == null) continue;
