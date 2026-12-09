@@ -14,6 +14,20 @@ is listed with its reason in Tools~/main_thread_holds.txt:
   sleep        Thread.Sleep(...).
   modal-bar    EditorUtility.DisplayProgressBar / DisplayCancelableProgressBar.
   refresh      AssetDatabase.Refresh(): reimports whatever changed in the project.
+  import       AssetDatabase.ImportAsset, SaveAndReimport, PrefabUtility.LoadPrefabContents /
+               SaveAsPrefabAsset, ModelExporter.Export: a synchronous import or export of an
+               asset; Unity has no asynchronous form, and it runs third-party postprocessors too.
+               Each place says whose file it imports and why it cannot be avoided; one is never
+               inside a loop of a step, and a temporary copy is not imported where a read of the
+               file would do.
+  fbx-load     FbxSourceDocument.Load(...): the FBX SDK reads a whole file. Allowed on a worker
+               (no Unity object in it), and listed so; on the main thread it is a hold.
+  project-scan AssetDatabase.FindAssets / GetDependencies / GetAllAssetPaths,
+               EditorUtility.CollectDependencies, Resources.FindObjectsOfTypeAll: work that grows
+               with the project or the open scenes. A large project turns one call into minutes:
+               each place says what bounds it (a name filter, one asset, a step per asset).
+  save-assets  AssetDatabase.SaveAssets, EditorSceneManager.OpenScene: writes every dirty asset,
+               or loads a whole scene, in one call.
 
 The list holds a count per file and kind. A file with more of a kind than listed fails
 (a new hold: make the work a worker stage or slices instead, or, for a Unity call that
@@ -35,6 +49,10 @@ KINDS = {
     'sleep': re.compile(r'\bThread\s*\.\s*Sleep\s*\('),
     'modal-bar': re.compile(r'\bEditorUtility\s*\.\s*Display(?:Cancelable)?ProgressBar\s*\('),
     'refresh': re.compile(r'\bAssetDatabase\s*\.\s*Refresh\s*\('),
+    'import': re.compile(r'\bAssetDatabase\s*\.\s*ImportAsset\s*\(|\.\s*SaveAndReimport\b|\bPrefabUtility\s*\.\s*(?:LoadPrefabContents|SaveAsPrefabAsset\w*)\s*\(|\bModelExporter\s*\.\s*Export\w*\s*\('),
+    'fbx-load': re.compile(r'\bFbxSourceDocument\s*\.\s*Load\s*\('),
+    'project-scan': re.compile(r'\bAssetDatabase\s*\.\s*(?:FindAssets|GetDependencies|GetAllAssetPaths)\s*\(|\bEditorUtility\s*\.\s*CollectDependencies\s*\(|\bResources\s*\.\s*FindObjectsOfTypeAll\b'),
+    'save-assets': re.compile(r'\bAssetDatabase\s*\.\s*SaveAssets\s*\(|\bEditorSceneManager\s*\.\s*OpenScene\s*\('),
 }
 
 # Where the constructs themselves are defined: not a use.
@@ -232,6 +250,12 @@ def self_test():
                                                   'EditorUtility.DisplayCancelableProgressBar("a", "b", 0);\n')
         kinds = sorted(e.split(' ')[2] for e in check(root))
         assert kinds == ['block-wait', 'modal-bar', 'refresh', 'sleep'], kinds
+        (root / 'Editor' / 'Other.cs').write_text('AssetDatabase.ImportAsset(p); importer.SaveAndReimport(); Run(imp.SaveAndReimport);\n'
+                                                  'using var d = FbxSourceDocument.Load(p); AssetDatabase.FindAssets("t:Prefab");\n'
+                                                  'AssetDatabase.GetDependencies(p, true); AssetDatabase.SaveAssets(); PrefabUtility.LoadPrefabContents(p);\n')
+        errors = check(root)
+        counts = {e.split(' ')[2]: int(e.split(' ')[1]) for e in errors}
+        assert counts == {'import': 4, 'fbx-load': 1, 'project-scan': 2, 'save-assets': 1}, errors
     print('check_main_thread self-test passed')
 
 
