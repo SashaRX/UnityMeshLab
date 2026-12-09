@@ -99,10 +99,23 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                value = EditorGUILayout.Toggle(value, GUILayout.Width(UiTheme.CheckWidth));
+                value = Box(value);
                 GUILayout.FlexibleSpace();
             }
             return value;
+        }
+
+        /// <summary>
+        /// The box of a setting, drawn at no indent: a label-less toggle moves its box right by the
+        /// indent inside its <see cref="UiTheme.CheckWidth"/>, so under an indented section (a stage's
+        /// settings in UV2 Transfer) the box fell outside its own rect and could not be clicked.
+        /// </summary>
+        static bool Box(bool value)
+        {
+            int indent = EditorGUI.indentLevel;
+            EditorGUI.indentLevel = 0;
+            try { return EditorGUILayout.Toggle(value, GUILayout.Width(UiTheme.CheckWidth)); }
+            finally { EditorGUI.indentLevel = indent; }
         }
 
         /// <summary>A colour, alpha shown (a vertex colour's A is data).</summary>
@@ -235,7 +248,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                bool set = EditorGUILayout.Toggle(!string.IsNullOrEmpty(tag), GUILayout.Width(UiTheme.CheckWidth));
+                bool set = Box(!string.IsNullOrEmpty(tag));
                 tag = set ? EditorGUILayout.TagField(string.IsNullOrEmpty(tag) ? UntaggedTag : tag, GUILayout.Width(OptionalFieldWidth)) : "";
                 GUILayout.FlexibleSpace();
             }
@@ -248,7 +261,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                bool set = EditorGUILayout.Toggle(layer >= 0, GUILayout.Width(UiTheme.CheckWidth));
+                bool set = Box(layer >= 0);
                 layer = set ? EditorGUILayout.LayerField(Mathf.Max(0, layer), GUILayout.Width(OptionalFieldWidth)) : -1;
                 GUILayout.FlexibleSpace();
             }

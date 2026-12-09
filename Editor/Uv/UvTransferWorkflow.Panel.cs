@@ -78,6 +78,7 @@ namespace SashaRX.UnityMeshLab
                     ctx.SourceLodIndex = UiFields.IntSlider("Source LOD",
                         "The LOD whose UV0 is repacked into the new UV2 and transferred to the others.",
                         ctx.SourceLodIndex, 0, ctx.LodCount - 1);
+                DrawMeshPartsSection();
                 DrawSetupLods();
             }
             else if (ctx.StandaloneMesh) DrawWithoutLodGroupSetup();
@@ -197,8 +198,12 @@ namespace SashaRX.UnityMeshLab
                 DrawWithoutLodGroupOffers(selected, root, takes);
 
                 if (!UiSection.Fold(StandaloneMeshesFold, "Meshes", count <= 8, count.ToString())) return;
-                foreach (var e in ctx.MeshEntries)
-                    if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
+                var parts = MeshParts(ctx.MeshEntries.Where(e => e.renderer != null && e.originalMesh != null));
+                if (parts.Count > 1) { DrawMeshPartRows(parts); return; }
+                // A run switches meshes off for its length (a run over one mesh): the switches wait for it.
+                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                    foreach (var e in ctx.MeshEntries)
+                        if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
             });
         }
 
@@ -296,7 +301,9 @@ namespace SashaRX.UnityMeshLab
                 int included = ee.Count(e => e.include);
                 string summary = included == ee.Count ? MeshCount(ee.Count) : included + " of " + MeshCount(ee.Count);
                 if (!UiSection.Fold(Fold + "Lod" + li, "LOD " + li + (src ? " (source)" : " (target)"), false, summary)) continue;
-                foreach (var e in ee) DrawSetupMeshRow(e);
+                if (ee.Count > 1) DrawLodIncludeRow(li, ee);
+                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                    foreach (var e in ee) DrawSetupMeshRow(e);
             }
         }
 
