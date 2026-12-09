@@ -83,6 +83,46 @@ namespace SashaRX.UnityMeshLab
         /// <summary>True when every bit of <paramref name="intent"/> is a channel this path writes.</summary>
         internal static bool Handles(FbxExportIntent intent) => intent != FbxExportIntent.None && (intent & ~Supported) == 0;
 
+        // A document a worker piece may still be writing into when the job stops: released by whichever ends last.
+        sealed class SharedDocument : IDisposable
+        {
+            readonly FbxSourceDocument document;
+            readonly object gate = new object();
+            bool working, released;
+
+            internal SharedDocument(FbxSourceDocument document) => this.document = document;
+
+            /// <summary>False when the document was already let go: the work must not touch it.</summary>
+            internal bool TryStartWork()
+            {
+                lock (gate)
+                {
+                    if (released) return false;
+                    working = true;
+                    return true;
+                }
+            }
+
+            internal void WorkEnded()
+            {
+                lock (gate)
+                {
+                    working = false;
+                    if (released) document?.Dispose();
+                }
+            }
+
+            public void Dispose()
+            {
+                lock (gate)
+                {
+                    if (released) return;
+                    released = true;
+                    if (!working) document?.Dispose();
+                }
+            }
+        }
+
         // The working mesh's data, read before anything is imported.
         sealed class Donor
         {
@@ -343,7 +383,9 @@ namespace SashaRX.UnityMeshLab
                 while (load.MoveNext()) yield return load.Current;
             }
             else loaded = FbxSourceDocument.Load(fullSource);
-            using var document = loaded;
+            // Released by this iterator, or by a worker piece still writing into it when the job stopped.
+            using var held = new SharedDocument(loaded);
+            var document = loaded;
             FbxSavePhases.Mark("load FBX");
             if (sliced) yield return 0.35f;
             Dictionary<string, Tagged> tagged = null;
@@ -365,46 +407,64 @@ namespace SashaRX.UnityMeshLab
             var written = new HashSet<int>();
             var channelsWritten = new HashSet<string>();
             var regenerate = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var donor in donors)
+            // The channels into the document: FBX SDK and arrays alone, on a worker in a job's steps.
+            void WriteDonors()
             {
-                if (!tagged.TryGetValue(donor.name, out var tag))
+                foreach (var donor in donors)
                 {
-                    if (unloaded.Contains(donor.name))
+                    if (!tagged.TryGetValue(donor.name, out var tag))
                     {
-                        regenerate[donor.name] = "its corner tags did not survive the import's mesh compression";
+                        if (unloaded.Contains(donor.name))
+                        {
+                            regenerate[donor.name] = "its corner tags did not survive the import's mesh compression";
+                            continue;
+                        }
+                        if (shadingSelection != null)
+                            throw new InvalidOperationException($"'{donor.name}': no exact FBX corner mapping was found; foliage export was refused.");
+                        if (importedNames.Contains(donor.name))
+                            throw new InvalidOperationException(
+                                $"'{donor.name}': the corner tags could not be decoded safely after import. " +
+                                $"Mesh Compression may need to be reduced for '{sourceFbxPath}'; nothing was written.");
+                        UvtLog.Warn($"[FBX Export] '{donor.name}' is not a mesh of '{sourceFbxPath}'; skipped.");
                         continue;
                     }
-                    if (shadingSelection != null)
-                        throw new InvalidOperationException($"'{donor.name}': no exact FBX corner mapping was found; foliage export was refused.");
-                    if (importedNames.Contains(donor.name))
-                        throw new InvalidOperationException(
-                            $"'{donor.name}': the corner tags could not be decoded safely after import. " +
-                            $"Mesh Compression may need to be reduced for '{sourceFbxPath}'; nothing was written.");
-                    UvtLog.Warn($"[FBX Export] '{donor.name}' is not a mesh of '{sourceFbxPath}'; skipped.");
-                    continue;
+                    if (tag.ambiguous)
+                        throw new FbxStructureRefusalException($"'{donor.name}': several meshes of '{Path.GetFileName(sourceFbxPath)}' import under that name; which one it is cannot be told");
+                    var mesh = document.Meshes[tag.ordinal];
+                    RequireSelectedInstances(mesh, donor.name, shadingSelection);
+                    if (unloaded.Contains(donor.name) && !PairUnloadedUv1)
+                    {
+                        regenerate[donor.name] = "pairing is off";
+                        continue;
+                    }
+                    int corners;
+                    try { corners = WriteMesh(mesh, donor, tag, swapUv, document.HasSmoothing(mesh.GetName()) == false, channelsWritten); }
+                    catch (CornerPairingException ex) when (unloaded.Contains(donor.name))
+                    {
+                        regenerate[donor.name] = ex.reason;
+                        continue;
+                    }
+                    if (corners == 0) continue;
+                    if (!written.Add(tag.ordinal))
+                        throw new InvalidOperationException($"FBX mesh '{mesh.GetName()}' is instanced by several Unity meshes; it cannot take edits from more than one.");
+                    meshesWritten++;
+                    cornersWritten += corners;
                 }
-                if (tag.ambiguous)
-                    throw new FbxStructureRefusalException($"'{donor.name}': several meshes of '{Path.GetFileName(sourceFbxPath)}' import under that name; which one it is cannot be told");
-                var mesh = document.Meshes[tag.ordinal];
-                RequireSelectedInstances(mesh, donor.name, shadingSelection);
-                if (unloaded.Contains(donor.name) && !PairUnloadedUv1)
-                {
-                    regenerate[donor.name] = "pairing is off";
-                    continue;
-                }
-                int corners;
-                try { corners = WriteMesh(mesh, donor, tag, swapUv, document.HasSmoothing(mesh.GetName()) == false, channelsWritten); }
-                catch (CornerPairingException ex) when (unloaded.Contains(donor.name))
-                {
-                    regenerate[donor.name] = ex.reason;
-                    continue;
-                }
-                if (corners == 0) continue;
-                if (!written.Add(tag.ordinal))
-                    throw new InvalidOperationException($"FBX mesh '{mesh.GetName()}' is instanced by several Unity meshes; it cannot take edits from more than one.");
-                meshesWritten++;
-                cornersWritten += corners;
             }
+            if (sliced)
+            {
+                string file = Path.GetFileName(sourceFbxPath);
+                using (var writing = UiJob.Wait("Writing the channels of " + file, _ =>
+                    {
+                        if (!held.TryStartWork()) return false;
+                        try { WriteDonors(); }
+                        finally { held.WorkEnded(); }
+                        return true;
+                    }, _ => { }, 0.55f))
+                    while (writing.MoveNext()) yield return writing.Current;
+                yield return 0.6f;
+            }
+            else WriteDonors();
             if (regenerate.Count > 0)
             {
                 cornersWritten += WriteRegeneratedUv1(document, sourceFbxPath, swapUv, regenerate, channelsWritten, out int regeneratedSplits);
