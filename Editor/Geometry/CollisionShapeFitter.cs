@@ -135,7 +135,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool TryFitBounds(RemeshNative.IndexedMesh source, out MeshGeometry.OrientedBounds bounds,
             out RemeshNative.IndexedMesh box, out float boxError, out bool alongAxes)
         {
-            var unique = new List<Vector3>(new HashSet<Vector3>(source.positions));
+            var unique = new List<Vector3>(new HashSet<Vector3>(source.positions, ExactVector3Comparer.Instance));
             box = default;
             boxError = 0;
             alongAxes = false;

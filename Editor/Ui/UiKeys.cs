@@ -1,8 +1,8 @@
 // UiKeys.cs — the keyboard of every list and tree in a tab, as Unity's Hierarchy and Project
 // windows answer it: Up / Down move the pick a row, Page Up / Page Down a page, Home / End to the
 // first and the last row; in a tree Left closes the picked row (or goes to its parent) and Right
-// opens it (or goes to its first child), Alt with either the whole branch; Enter, F2, Delete and
-// F (frame) are the tab's to answer.
+// opens it (or goes to its first child), Alt with either the whole branch; Enter, F2, Delete,
+// Space (tick the focused row of a list with ticks) and F (frame) are the tab's to answer.
 //
 //   var key = UiKeys.Read("Pivot.Tree");                  // after the rows were drawn
 //   int next = UiKeys.Step(key, picked, rows.Count, UiKeys.Page(viewHeight));
@@ -44,6 +44,8 @@ namespace SashaRX.UnityMeshLab
         Delete,
         /// <summary>F: frame the picked row's object in the Scene view.</summary>
         Frame,
+        /// <summary>Space: tick or untick the focused row, in a list whose rows carry ticks.</summary>
+        Toggle,
     }
 
     /// <summary>One shown row of a tree, as the keys see it: its depth, whether it holds rows and whether those are shown.</summary>
@@ -125,11 +127,18 @@ namespace SashaRX.UnityMeshLab
         {
             var e = Event.current;
             if (e == null) return UiKey.None;
-            if (list == owner && e.type == EventType.Layout) ownerPass = pass;
-            if (e.type != EventType.KeyDown || !Free) return UiKey.None;
+            if (list == owner && e.type == EventType.Layout)
+            {
+                ownerPass = pass;
+                // The last press was on this list: a tick or a button of its row that took the keyboard gives it back, or
+                // it would answer Space and the arrows itself before the list reads them.
+                if (GUIUtility.keyboardControl != 0 && !EditorGUIUtility.editingTextField) GUIUtility.keyboardControl = 0;
+            }
+            if (e.type != EventType.KeyDown || EditorGUIUtility.editingTextField) return UiKey.None;
             var key = Of(e.keyCode, e.control || e.command, e.shift);
             if (key == UiKey.Frame && viewUnderPointer) return UiKey.None;
             if (owner == list) return key;
+            if (GUIUtility.keyboardControl != 0) return UiKey.None;
             // A list that was not clicked hears only the moves, and only while no list shown was clicked: F, Delete, F2,
             // Enter and Left / Right stay with the canvas, the 3D view and the rest of the window.
             bool nobody = owner == null || ownerPass != pass;
@@ -156,6 +165,7 @@ namespace SashaRX.UnityMeshLab
                 case KeyCode.Delete:
                 case KeyCode.Backspace: return UiKey.Delete;
                 case KeyCode.F: return shift ? UiKey.None : UiKey.Frame;
+                case KeyCode.Space: return UiKey.Toggle;
                 default: return UiKey.None;
             }
         }

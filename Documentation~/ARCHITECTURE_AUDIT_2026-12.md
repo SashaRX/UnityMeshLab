@@ -130,6 +130,9 @@ Non-public methods referenced nowhere (not by attributes, tests or `cref`):
   `Remesh/`, `Foliage/`, `Textures/` and `Baking/` keeps every GUID (the `.meta`
   moves with its file) and changes nothing at run time, but touches many lines other
   threads edit: one folder per PR, when nothing open touches it.
+  Done for Remesh (`Editor/Remesh/`), Foliage (`Editor/Foliage/`), texture packing
+  (`Editor/Textures/`) and baking (`Editor/Baking/`); the transfer core stays at the root
+  until no open work touches it.
 - **Very large files:** `GroupedShellTransfer.cs` 6,266 lines, `HierarchicalRepack.cs`
   3,749, `UvTransferWorkflow.cs` 3,050, `XatlasRepack.cs` 2,844, `FbxStructureWrite.cs`
   2,819, `VertexColorBakingTool.cs` 2,535, `UvToolHub.cs` 2,522, `CleanupTool.cs`

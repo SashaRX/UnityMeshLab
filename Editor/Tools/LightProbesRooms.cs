@@ -151,7 +151,56 @@ namespace SashaRX.UnityMeshLab
                 UiEmptyState.Draw("No room matches", "Clear the search and the Show only chips to see every room.");
                 return;
             }
+            zoneRowsFocused = EditorWindow.focusedWindow is UvToolHub;
             UiList.Rows(ref zoneScroll, ref zoneViewHeight, rows, row => DrawZoneRow(row.node, row.depth, filtered));
+            RoomKeys(rows, filtered);
+        }
+
+        const string RoomKeysName = "LightProbes.Rooms";
+        // The row the keys move and Space ticks (a room's or a group's path); null: none yet.
+        string focusedZoneRow;
+        bool zoneRowsFocused;
+
+        // The list's keys as in the Hierarchy: Up / Down the row above or below, Left / Right close or open a group, Space ticks
+        // the row (a group: every room under it), Enter and F select the room's probes and frame them, as a click on its name.
+        void RoomKeys(List<(ProbeZoneNode node, int depth)> rows, bool filtered)
+        {
+            var key = UiKeys.Read(RoomKeysName);
+            if (key == UiKey.None) return;
+            int at = rows.FindIndex(row => row.node.path == focusedZoneRow);
+            if (key == UiKey.Toggle || key == UiKey.Enter || key == UiKey.Frame)
+            {
+                if (at < 0) return;
+                var node = rows[at].node;
+                if (key == UiKey.Toggle) ToggleTick(node, node.children.Count > 0);
+                else if (node.zone != null && roomsByPath.TryGetValue(node.path, out var room)) SelectRoom(node.path, room, false);
+                else return;
+                UiKeys.Use(RoomKeysName);
+                Repaint();
+                return;
+            }
+            if (!UiKeys.Moves(key) && key != UiKey.Left && key != UiKey.Right) return;
+            var tree = new List<UiTreeRow>(rows.Count);
+            foreach (var (node, depth) in rows)
+            {
+                // A search unfolds everything it keeps: its groups neither open nor close meanwhile.
+                bool holds = node.children.Count > 0 && !filtered;
+                tree.Add(new UiTreeRow(depth, holds, !state.foldedZoneGroups.Contains(node.path)));
+            }
+            var move = UiKeys.Tree(key, at, tree, UiKeys.Page(zoneViewHeight));
+            if (move.fold >= 0)
+            {
+                string path = rows[move.fold].node.path;
+                if (move.open) state.foldedZoneGroups.Remove(path);
+                else state.foldedZoneGroups.Add(path);
+            }
+            else if (move.pick >= 0)
+            {
+                focusedZoneRow = rows[move.pick].node.path;
+                UiKeys.Reveal(ref zoneScroll, zoneViewHeight, move.pick);
+            }
+            UiKeys.Use(RoomKeysName);
+            Repaint();
         }
 
         // How many rooms are ticked, and the two buttons that tick the rooms shown or none.
@@ -198,6 +247,8 @@ namespace SashaRX.UnityMeshLab
         void DrawZoneRow(ProbeZoneNode node, int depth, bool filtered)
         {
             var row = GUILayoutUtility.GetRect(0f, UiTheme.RowHeight, GUILayout.ExpandWidth(true));
+            if (UiList.Pressed(RoomKeysName, row)) focusedZoneRow = node.path;
+            if (node.path == focusedZoneRow) UiList.Focus(row, zoneRowsFocused);
             float indent = RoomEdge + depth * RoomIndent;
             if (node.children.Count > 0)
                 DrawGroupFold(new Rect(row.x + indent, row.y, RoomIndent, row.height), node, filtered);

@@ -114,21 +114,21 @@ namespace SashaRX.UnityMeshLab
                 return a;
             }
 
-            internal double Determinant
-                => linear[0] * (linear[4] * linear[8] - linear[5] * linear[7])
-                 - linear[1] * (linear[3] * linear[8] - linear[5] * linear[6])
-                 + linear[2] * (linear[3] * linear[7] - linear[4] * linear[6]);
+            internal double Determinant => RowMajor3x3.Determinant(linear);
 
             internal Affine Inverse()
             {
                 double det = Determinant;
                 if (Math.Abs(det) < 1e-300) throw new InvalidDataException("A node's transform has no inverse (a scale of zero).");
-                var l = linear;
+                return InvertedBy(det);
+            }
+
+            /// <summary>The inverse map, given the nonzero <see cref="Determinant"/>; the caller decides how small is too small.</summary>
+            internal Affine InvertedBy(double det)
+            {
                 var a = new Affine();
                 var m = a.linear;
-                m[0] = (l[4] * l[8] - l[5] * l[7]) / det; m[1] = (l[2] * l[7] - l[1] * l[8]) / det; m[2] = (l[1] * l[5] - l[2] * l[4]) / det;
-                m[3] = (l[5] * l[6] - l[3] * l[8]) / det; m[4] = (l[0] * l[8] - l[2] * l[6]) / det; m[5] = (l[2] * l[3] - l[0] * l[5]) / det;
-                m[6] = (l[3] * l[7] - l[4] * l[6]) / det; m[7] = (l[1] * l[6] - l[0] * l[7]) / det; m[8] = (l[0] * l[4] - l[1] * l[3]) / det;
+                RowMajor3x3.Invert(linear, det, m);
                 for (int r = 0; r < 3; r++)
                     a.translation[r] = -(m[r * 3] * translation[0] + m[r * 3 + 1] * translation[1] + m[r * 3 + 2] * translation[2]);
                 return a;

@@ -302,6 +302,7 @@ The window never freezes the editor.
 | Up / Down, Page Up / Page Down, Home / End | in a list, a tree or a tab's steps: the row above or below, a page, the first or the last |
 | Left / Right | in a tree: closes the picked row or goes to its parent / opens it or goes to its first child (Alt: the whole branch) |
 | F2 | renames the picked row where it has a name to change |
+| Space | in a list with ticks: ticks or unticks the focused row |
 
 Lists and trees take their keys through `UiKeys` (`Editor/Ui/UiKeys.cs`), as the
 Hierarchy does: the list last clicked hears every key; while none shown was clicked,
@@ -310,7 +311,10 @@ Delete and Left / Right stay with the canvas and the 3D view. A press of the mou
 elsewhere in the window lets go of the list, and no key reaches a list while a text
 field has the keyboard. A list reads its keys after its rows were drawn: a flat list
 through `UiList.Keys` (its picked row on `UiList.Row(picked, focused)`'s band), a
-tree through `UiKeys.Tree` over its shown rows, the steps by `UiSteps` itself. Never
+tree through `UiKeys.Tree` over its shown rows, the steps by `UiSteps` itself. A list
+with ticks has a focused row on the band (`UiList.Focus`, a press on a row makes it the
+focused one through `UiList.Pressed`): the arrows move it and Space ticks it, a short
+list drawn in the column through `UiList.TickKeys`. Never
 read `KeyCode.UpArrow` / `DownArrow` / `F2` / `Delete` for a list in a tab.
 
 A key works where the tab's primary action is visible, and is named in that action's

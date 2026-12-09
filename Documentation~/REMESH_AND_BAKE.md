@@ -433,22 +433,22 @@ Texture snapshots and Unity mesh/asset APIs stay on the main thread.
 
 - `Editor/Tools/RemeshBakeTool.cs` — the tab: source selection, per-stage
   settings and buttons, the right-sidebar previews, the save button.
-- `Editor/RemeshPipeline.cs` — the stage machine. The work unit is a node
+- `Editor/Remesh/RemeshPipeline.cs` — the stage machine. The work unit is a node
   (capture → voxel → simplified → unwrapped → baked); the weld is one node in
   root space, keep-hierarchy one node per renderer, and every stage runs the same
   loop. Owns every mesh and preview texture it creates; `ClearFrom(stage)` drops
   a stage and everything after it; `Key`/`IsStale` drive the "(settings
   changed)" markers.
-- `Editor/RemeshSource.cs` — `CollectRenderers` (the one filter for both lanes),
+- `Editor/Remesh/RemeshSource.cs` — `CollectRenderers` (the one filter for both lanes),
   `Capture` (geometry, materials, textures and lightmap references in a given
   space; `ReadLightmaps`/`ReleaseLightmaps` around a Beauty bake).
-- `Editor/RemeshNative.cs` — the P/Invoke bridge and the post-unwrap normal /
+- `Editor/Remesh/RemeshNative.cs` — the P/Invoke bridge and the post-unwrap normal /
   tangent regeneration.
-- `Editor/RemeshBaker.cs` — the CPU projection; `Editor/RemeshBeauty.cs` — the
+- `Editor/Remesh/RemeshBaker.cs` — the CPU projection; `Editor/Remesh/RemeshBeauty.cs` — the
   scene lighting snapshot for Beauty bakes.
-- `Editor/RemeshExporter.cs` — the save: maps, materials, meshes, prefab or FBX,
+- `Editor/Remesh/RemeshExporter.cs` — the save: maps, materials, meshes, prefab or FBX,
   one path for the weld and for hierarchy nodes.
-- `Editor/RemeshPreview.cs` — the 3D / UV / Maps previews.
+- `Editor/Remesh/RemeshPreview.cs` — the 3D / UV / Maps previews.
 - `Editor/Core/Geometry/MeshGeometry.cs` — the shared geometry routines every
   projecting or baking tool uses (face normals, bit-exact position welding,
   Fibonacci sample directions, 2D barycentrics, point–box distance);

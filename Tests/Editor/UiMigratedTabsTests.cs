@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/RemeshBakeTool.cs",
             // Texture Packer: the tab and the panel it shows.
             "Editor/Tools/TextureChannelPackerTool.cs",
-            "Editor/TextureChannelPackerPanel.cs",
+            "Editor/Textures/TextureChannelPackerPanel.cs",
             // UV2 Transfer: the sidebar of the shared UV workflow (its canvas and Scene view drawing stay in UvTransferWorkflow.cs).
             "Editor/Uv/UvTransferWorkflow.Panel.cs",
             // UV2 Transfer: the Setup list of a model's meshes (switches, All / None, one mesh again).

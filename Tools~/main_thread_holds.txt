@@ -15,9 +15,9 @@ Editor/Framework/PreviewWork.cs | block-wait | 1 | Read after IsCompleted: the p
 Editor/Framework/UvCanvasView.cs | block-wait | 1 | Read after IsCompleted: the preview task has ended.
 Editor/Probes/ProbeOutdoorOptimizer.cs | block-wait | 4 | Each read after a sliced loop of `while (!task.IsCompleted) yield`.
 Editor/Probes/ProbeRun.cs | block-wait | 4 | Each read after a sliced loop of `while (!work.IsCompleted) yield`.
-Editor/TextureChannelPackerPanel.cs | block-wait | 2 | Read in TickSave after IsCompleted of the save and import tasks.
-Editor/TexturePackingLoad.cs | block-wait | 4 | Each read after IsCompleted.
-Editor/TexturePackingImports.cs | block-wait | 2 | FinishTransaction reads a completed verification; Drain runs on domain reload/quit, already blocking.
+Editor/Textures/TextureChannelPackerPanel.cs | block-wait | 2 | Read in TickSave after IsCompleted of the save and import tasks.
+Editor/Textures/TexturePackingLoad.cs | block-wait | 4 | Each read after IsCompleted.
+Editor/Textures/TexturePackingImports.cs | block-wait | 2 | FinishTransaction reads a completed verification; Drain runs on domain reload/quit, already blocking.
 Editor/Visibility/VisibilityScene.Walking.cs | block-wait | 1 | Read after the sliced pump loop saw the task complete.
 Editor/Tools/VisibilityTool.cs | block-wait | 1 | Waits on a WORKER for the main thread's render of its eyes (RenderOnMainThread); the main thread is free meanwhile.
 Editor/Core/Assets/WholeFile.cs | sleep | 1 | A few ms between retries of a file swap the OS refused (antivirus, indexer); at most SwapRetries times.
@@ -26,7 +26,7 @@ Editor/Core/Assets/WholeFile.cs | sleep | 1 | A few ms between retries of a file
 Editor/Assets/FbxExport.cs | refresh | 1 | After an FBX write: Unity imports the written file; AssetDatabase has no asynchronous import.
 Editor/Assets/FbxNodeRename.cs | at-once | 1 | Stages: save of the edited document, SaveAndReimport of the model and ImportAsset of the rebound files in one call, which must not stop half way; Unity's import cannot be split. The FBX SDK edit before it runs on a worker.
 Editor/Assets/MeshAssetOperations.cs | refresh | 1 | One refresh after a batch of FBX writes, so the files import once together.
-Editor/RemeshExporter.cs | refresh | 1 | Only when the export folder was just created and is unknown to the AssetDatabase.
+Editor/Remesh/RemeshExporter.cs | refresh | 1 | Only when the export folder was just created and is unknown to the AssetDatabase.
 Editor/Framework/UvToolHub.cs | import | 1 | Backup from main: the one backup file written, imported.
 
 # --- Debug UI only (Diagnostics tab, Show Debug UI) ---------------------------------------
@@ -45,7 +45,7 @@ Editor/Tools/PivotTool.cs | at-once | 3 | DEBT: reStruct faces read, pivot check
 Editor/LodPipelineOps.cs | at-once | 2 | "Writing levels" / "Writing meshes": objects, renderers and the LODGroup in one Undo step that must not stop half way; the meshes are built a mesh a slice before it (Building meshes).
 Editor/LodPipelineOps.cs | sync-run | 1 | Generate() for tests and callers that run no job; the tab runs Job().
 Editor/Tools/LightProbesPrediction.cs | at-once | 1 | LightProbes.CalculateInterpolatedLightAndOcclusionProbes: one editor call over all baked probes, cannot be split.
-Editor/VertexAOBaker.Cpu.cs | sync-run | 1 | DEBT: the CPU fallback of Vertex AO bakes in the caller's frame.
+Editor/Baking/VertexAOBaker.Cpu.cs | sync-run | 1 | DEBT: the CPU fallback of Vertex AO bakes in the caller's frame.
 Editor/Uv/ReverseUvWorkflow.cs | sync-run | 2 | DEBT: Reverse UV owns progress in the caller's frame; its heavy parts await Task.Run.
 Editor/Uv/UvTransferWorkflow.cs | sync-run | 3 | DEBT: Auto-tune, Repack, Transfer own progress in the caller's frame; heavy parts await workers, the rest runs between awaits.
 Editor/Uv/UvTransferWorkflow.cs | block-wait | 1 | DEBT: ExecFullPipeline, the sync path of the pipeline (benchmarks, tests).
@@ -100,10 +100,10 @@ Editor/Prepare/PrepareBatch.cs | project-scan | 1 | Batch mode (-executeMethod):
 Editor/Prepare/PrepareRunner.cs | import | 2 | A prefab asset opened and saved once (Prepare Apply on a prefab).
 Editor/Prepare/PrepareStep.cs | import | 1 | PrepareContext.ImportPending: the model's one import after the importer steps of a pass (Preset and Materials together; was one import each).
 Editor/Prepare/SurfaceBinding.cs | project-scan | 1 | FindAssets of a surface asset by type and name.
-Editor/RemeshExporter.cs | import | 3 | The remesh export's prefabs saved and its written files imported.
-Editor/RemeshExporter.cs | save-assets | 1 | After the remesh export's assets are written.
-Editor/TextureChannelPackerPanel.cs | import | 1 | The packed texture's import after its write on a worker.
-Editor/TexturePackingImports.cs | import | 2 | Texture imports and importer settings of a packing, one per texture.
+Editor/Remesh/RemeshExporter.cs | import | 3 | The remesh export's prefabs saved and its written files imported.
+Editor/Remesh/RemeshExporter.cs | save-assets | 1 | After the remesh export's assets are written.
+Editor/Textures/TextureChannelPackerPanel.cs | import | 1 | The packed texture's import after its write on a worker.
+Editor/Textures/TexturePackingImports.cs | import | 2 | Texture imports and importer settings of a packing, one per texture.
 Editor/Tools/CollisionMeshTool.cs | fbx-load | 1 | On a worker (the save's Reading the FBX stage); inline only where the save itself runs in the call (batch mode, a tool that chooses the paths, tests) and in PrepareSidecars.
 Editor/Tools/TextureAoBakePanel.cs | import | 1 | The baked texture's import after its write on a worker.
 Editor/Uv/UvTransferInputPreparation.cs | import | 1 | DEBT: once per model, the first UV stage reimports its compressed or optimized inputs with compression off, every input in one AssetEditingScope (one batched import), from 11 synchronous callers; never again once the importer is set.

@@ -309,7 +309,7 @@ These come from `CLAUDE.md` and apply to every phase:
   (`ExportVertexColorsToFbxCore`, `ExportVertexColorsToFbxAs`)
 - Working-mesh / LOD context: `Editor/Framework/UvToolContext.cs`,
   `Editor/Framework/MeshEntry.cs`, `Editor/Framework/UvToolHub.cs`
-- AO baker (will be wrapped in Phase F): `Editor/VertexAOBaker.cs`
+- AO baker (will be wrapped in Phase F): `Editor/Baking/VertexAOBaker.cs`
 - Collision detection helper: `MeshHygieneUtility.IsCollisionNodeName`
 - Existing design docs in `Documentation~/`: `EXPERIMENTS.md`,
   `FBX_EXPORT_MODERNIZATION.md`.
