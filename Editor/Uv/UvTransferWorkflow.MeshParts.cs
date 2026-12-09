@@ -320,22 +320,23 @@ namespace SashaRX.UnityMeshLab
         // Why the last run over some meshes did not start, shown under the run button until the next run.
         string partialRunRefused;
 
-        /// <summary>The meshes a run takes: the picked one, else the ticked ones when some are not; null: every mesh.</summary>
-        List<string> RunOnlyKeys
-        {
-            get
-            {
-                if (Event.current == null) ReadSelectedOnly();
-                return selectedOnly ?? TickedOnly;
-            }
-        }
-
+        /// <summary>Run Full Pipeline: every mesh, or with some meshes unticked the ticked ones only.</summary>
         Task ExecRunPipelineAsync()
         {
             partialRunRefused = null;
-            var keys = RunOnlyKeys;
+            var keys = TickedOnly;
             if (keys == null) return ExecFullPipelineAsync();
-            return ExecMeshPartsAsync(keys, keys.Count == 1 ? "'" + keys[0] + "' alone" : keys.Count + " ticked meshes");
+            return ExecMeshPartsAsync(keys, keys.Count + " ticked meshes");
+        }
+
+        /// <summary>Run Selected Only: the mesh picked in the list (else those selected in the Hierarchy), isolated.</summary>
+        Task ExecRunSelectedAsync()
+        {
+            partialRunRefused = null;
+            ReadSelectedOnly();
+            var keys = selectedOnly;
+            if (keys == null || keys.Count == 0) return Task.CompletedTask;
+            return ExecMeshPartsAsync(keys, keys.Count == 1 ? "'" + keys[0] + "' alone" : keys.Count + " selected meshes");
         }
 
         // The full pipeline over the meshes partKeys (their LODs, the copies of one FBX mesh among them),
