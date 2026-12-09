@@ -418,6 +418,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                    // A source level reduced before: the ratios are shares of the full mesh behind it, as the run reads them.
+                    if (li == ctx.SourceLodIndex && e.repackedMesh == null) m = LodSourceReductions.FullOf(e.originalMesh) ?? m;
                     if (m == null) continue;
                     hasExistingMesh = true;
                     tris += GetTriangleCount(m);

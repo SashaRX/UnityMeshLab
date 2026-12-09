@@ -121,6 +121,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AReductionEditedSinceIsTheSourceAsItStands()
+        {
+            var context = CreateBarrier(out var full, out var filter);
+            Assert.That(Generate(context, Options(reduceSource: true)).ok, Is.True);
+            var reduced = filter.sharedMesh;
+            owned.Add(reduced);
+            int reducedTris = LodMeshData.TriangleCount(reduced);
+            Assert.That(LodSourceReductions.FullOf(reduced), Is.SameAs(full));
+
+            // Another tool's edit in place (Cleanup): the reduction is now the source as it stands.
+            var moved = reduced.vertices;
+            for (int i = 0; i < moved.Length; i++) moved[i] *= 1.1f;
+            reduced.vertices = moved;
+            reduced.RecalculateBounds();
+            Assert.That(LodSourceReductions.FullOf(reduced), Is.Null);
+
+            var kept = Generate(context, Options(reduceSource: false));
+            Assert.That(kept.ok, Is.True, kept.error);
+            Assert.That(filter.sharedMesh, Is.SameAs(reduced), "the edited mesh stays: no older full mesh put back over it");
+            Assert.That(kept.perLod.Find(info => info.lodLevel == 1).core.sourceTriangles, Is.EqualTo(reducedTris));
+        }
+
+        [Test]
         public void AReductionWithKeptLevelsBetweenIsRefused()
         {
             var context = CreateBarrier(out _, out var filter);
