@@ -1006,7 +1006,12 @@ namespace SashaRX.UnityMeshLab
                     hash.Append(ch);
                     hash.Append(uvs.ToArray());
                 }
-                if (working.HasVertexAttribute(VertexAttribute.Color)) hash.Append(working.colors32);
+                // Colours at full precision: a float colour stream is written and compared as floats.
+                if (working.HasVertexAttribute(VertexAttribute.Color))
+                {
+                    hash.Append((int)working.GetVertexAttributeFormat(VertexAttribute.Color));
+                    hash.Append(working.colors);
+                }
                 if (working.HasVertexAttribute(VertexAttribute.Normal)) hash.Append(working.normals);
                 if (working.HasVertexAttribute(VertexAttribute.Tangent)) hash.Append(working.tangents);
             }
