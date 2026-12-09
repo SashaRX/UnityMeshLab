@@ -45,6 +45,20 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The walls of the captured colliders, placed and built into a tree; plain data, on a worker.</summary>
         internal static VisibilityWalls Build(Capture capture, CancellationToken cancel = default)
         {
+            // A convex collider is its mesh's hull (an open or dented mesh would let a test through where PhysX stops).
+            // One hull per mesh: a mesh read once gives the same buffers to every collider using it (keyed by the array).
+            var hulls = new Dictionary<Vector3[], (Vector3[] vertices, int[] indices)>();
+            foreach (var (meshVertices, meshIndices, matrix) in capture.convex)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!hulls.TryGetValue(meshVertices, out var hull))
+                {
+                    hull = ConvexHull.Build(meshVertices, out var hv, out var ht) ? (hv, ht) : (meshVertices, meshIndices);
+                    hulls.Add(meshVertices, hull);
+                }
+                capture.meshes.Add((hull.vertices, hull.indices, matrix));
+            }
+            capture.convex.Clear();
             int vertexCount = capture.primitives.Count * 3, indexCount = capture.primitives.Count * 3;
             foreach (var part in capture.meshes)
             {
@@ -85,6 +99,8 @@ namespace SashaRX.UnityMeshLab
             readonly Dictionary<Mesh, (Vector3[] vertices, int[] indices)> read = new Dictionary<Mesh, (Vector3[] vertices, int[] indices)>();
             internal readonly List<ProbeTriangle> primitives = new List<ProbeTriangle>();
             internal readonly List<(Vector3[] vertices, int[] indices, Matrix4x4 matrix)> meshes = new List<(Vector3[] vertices, int[] indices, Matrix4x4 matrix)>();
+            // The meshes of convex colliders: PhysX walls them in by their hull, made on the worker (Build), once per mesh.
+            internal readonly List<(Vector3[] vertices, int[] indices, Matrix4x4 matrix)> convex = new List<(Vector3[] vertices, int[] indices, Matrix4x4 matrix)>();
 
             /// <summary>blocks: whether a collider is a wall (main thread).</summary>
             internal Capture(Func<Collider, bool> blocks) => this.blocks = blocks;
@@ -132,7 +148,8 @@ namespace SashaRX.UnityMeshLab
                             mesh = ProbeMeshReader.ReadFlat(meshCollider.sharedMesh);
                             read.Add(meshCollider.sharedMesh, mesh);
                         }
-                        meshes.Add((mesh.vertices, mesh.indices, matrix));
+                        if (meshCollider.convex) convex.Add((mesh.vertices, mesh.indices, matrix));
+                        else meshes.Add((mesh.vertices, mesh.indices, matrix));
                         break;
                     case BoxCollider box:
                         ProbeColliderCapture.AddBox(primitives, box.center, box.size, matrix);
