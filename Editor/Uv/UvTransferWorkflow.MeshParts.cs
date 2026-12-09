@@ -155,16 +155,65 @@ namespace SashaRX.UnityMeshLab
                 }
                 EditorGUILayout.Space(UiTheme.RowGap);
 
+                bool windowFocused = EditorWindow.focusedWindow is UvToolHub;
                 meshPartsScroll = EditorGUILayout.BeginScrollView(meshPartsScroll, GUILayout.ExpandWidth(true));
-                using (new EditorGUILayout.HorizontalScope())
+                using (var scope = new EditorGUILayout.HorizontalScope())
                 {
+                    if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = 0;
+                    if (meshPartFocus == 0) UiList.Focus(scope.rect, windowFocused);
                     GUILayout.Space(UiTheme.CheckWidth + UiTheme.RowIconButtonWidth + 2f * UiTheme.RowGap);
                     if (UiActions.Pick(string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey), "All meshes", "See every mesh together."))
                         ShowMeshAtlas(null);
+                    RevealMeshPart(0);
                 }
-                foreach (var part in parts) DrawMeshPartRow(part.key, part.entries);
+                for (int i = 0; i < parts.Count; i++) DrawMeshPartRow(parts[i].key, parts[i].entries, i + 1, windowFocused);
                 EditorGUILayout.EndScrollView();
+                MeshPartKeysRead(parts);
             }
+        }
+
+        const string MeshPartKeys = "UvTransfer.Meshes";
+        // The row the keys focus: 0 is All meshes, 1.. the meshes in the list's order; -1: none yet. A row to scroll into view.
+        int meshPartFocus = -1, meshPartReveal = -1;
+
+        // Up / Down move the focused row and show that mesh alone (All: every mesh), as a click on its name; Space ticks the mesh.
+        void MeshPartKeysRead(List<(string key, List<MeshEntry> entries)> parts)
+        {
+            if (meshPartFocus < 0)
+            {
+                int picked = parts.FindIndex(p => p.key == ctx.IsolatedMeshGroupKey);
+                meshPartFocus = picked + 1;
+            }
+            int before = meshPartFocus;
+            var key = UiList.TickKeys(MeshPartKeys, parts.Count + 1, ref meshPartFocus);
+            if (UiKeys.Moves(key))
+            {
+                if (meshPartFocus == before) return;
+                meshPartReveal = meshPartFocus;
+                if (meshPartFocus == 0) ShowMeshAtlas(null);
+                else
+                {
+                    var part = parts[meshPartFocus - 1];
+                    // An unticked mesh is not shown: it is focused (Space ticks it) but not seen alone.
+                    if (part.entries.Any(e => e.include)) ShowMeshAtlas(part.key);
+                }
+                RequestRepaint?.Invoke();
+                return;
+            }
+            if (key != UiKey.Toggle || meshPartFocus == 0 || _pipelineInFlight) return;
+            var focused = parts[meshPartFocus - 1].entries;
+            bool on = focused.Any(e => e.include) && focused.All(e => e.include);
+            SetIncluded(focused, !on);
+            UiKeys.Use(MeshPartKeys);
+        }
+
+        // The row a key focused is scrolled into view on the next repaint. Call inside the row's scope, after its controls.
+        void RevealMeshPart(int row)
+        {
+            if (row != meshPartReveal || Event.current.type != EventType.Repaint) return;
+            GUI.ScrollTo(GUILayoutUtility.GetLastRect());
+            meshPartReveal = -1;
+            RequestRepaint?.Invoke();
         }
 
         void ShowMeshAtlas(string key)
@@ -177,10 +226,12 @@ namespace SashaRX.UnityMeshLab
 
         // A row: the tick, ↻ (one mesh again), then the mesh's colour and name, which a click picks.
         // ↻ stands before the name so a narrow column clips the name, never the button.
-        void DrawMeshPartRow(string key, List<MeshEntry> part)
+        void DrawMeshPartRow(string key, List<MeshEntry> part, int row, bool windowFocused)
         {
-            using (new EditorGUILayout.HorizontalScope())
+            using (var scope = new EditorGUILayout.HorizontalScope())
             {
+                if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = row;
+                if (meshPartFocus == row) UiList.Focus(scope.rect, windowFocused);
                 bool wasOn = part.Any(e => e.include);
                 bool mixed = wasOn && part.Any(e => !e.include);
                 // A run switches meshes off for its length (a run over one mesh): the switches wait for it.
@@ -215,8 +266,10 @@ namespace SashaRX.UnityMeshLab
                 // An unticked mesh is not shown, so it cannot be picked to be seen alone.
                 bool picked = ctx.IsolatedMeshGroupKey == key;
                 using (new EditorGUI.DisabledScope(!nowOn))
-                    if (UiActions.Pick(picked, key, key + " (" + PartLods(part) + "): click to see it alone, again for all meshes."))
+                    if (UiActions.Pick(picked, key, key + " (" + PartLods(part) + "): click to see it alone, again for all meshes. "
+                            + "Up / Down: the mesh above or below; Space ticks it."))
                         ShowMeshAtlas(picked ? null : key);
+                RevealMeshPart(row);
             }
         }
 
