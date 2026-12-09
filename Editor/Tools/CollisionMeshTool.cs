@@ -470,6 +470,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResult() => UiSection.Draw("Result", () =>
         {
+            DrawMethodKey();
             foreach (var node in lastReport) DrawReportNode(node);
             if (CollisionReport.Says(modelBudget))
                 UiStatus.Line(modelBudget.Over ? UiState.Warning : UiState.Ok, CollisionReport.Line(modelBudget));
@@ -665,10 +666,11 @@ namespace SashaRX.UnityMeshLab
                 var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
                 bool wrap = WrapAvailable;
                 CollisionBudget.Result budget = null;
+                var shown = new List<Shown>();
                 job.InSlices("Reading meshes", () => ReadParts(sources))
                    // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
                    .OnWorker("Building the parts", worker => budget = BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0)
-                   .InSlices("Making meshes", () => MakeParts(sources, made, infos))
+                   .InSlices("Making meshes", () => MakeParts(sources, made, infos, shown))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker), stallSeconds: 0);
                 job.Then((outcome, error) =>
                 {
@@ -676,6 +678,7 @@ namespace SashaRX.UnityMeshLab
                     if (outcome != UiJobOutcome.Done) return;
                     RememberParts(sources, planned, modelSize);
                     modelBudget = budget;
+                    shownPieces.AddRange(shown);
                 });
                 return job;
             }
@@ -1516,10 +1519,14 @@ namespace SashaRX.UnityMeshLab
         public void OnDraw3D(MeshViewport3D view)
         {
             if (ctx?.LodGroup == null) return;
-            int i = 0;
-            foreach (var result in lastResults)
-                for (int h = 0; h < result.hullCount; ++h, ++i)
-                    view.DrawWire(generatedMeshes[i], PreviewMatrix(result), UvCanvasView.pal[i % UvCanvasView.pal.Length]);
+            // A result of parts is drawn piece by piece, each in its method's colour; the other modes' hull by hull.
+            if (!DrawPiecesIn3D(view))
+            {
+                int i = 0;
+                foreach (var result in lastResults)
+                    for (int h = 0; h < result.hullCount; ++h, ++i)
+                        view.DrawWire(generatedMeshes[i], PreviewMatrix(result), UvCanvasView.pal[i % UvCanvasView.pal.Length]);
+            }
             DrawPickedElementIn3D(view);
         }
 
@@ -1528,6 +1535,7 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.LodGroup == null || Event.current.type != EventType.Repaint) return;
             DrawPickedElementInScene();
             if (generatedMeshes.Count == 0) return;
+            if (DrawPiecesInScene()) return;
             EnsurePreviewMeshes();
             int i = 0;
             foreach (var result in lastResults)

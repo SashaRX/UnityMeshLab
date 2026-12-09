@@ -444,6 +444,8 @@ namespace SashaRX.UnityMeshLab
             handMadeReport.Clear();
             madePlan = null;
             modelBudget = null;
+            foreach (var piece in shownPieces) DestroyCachedMesh(piece.wire);
+            shownPieces.Clear();
             madeOutOfDate = false;
         }
 
@@ -1352,9 +1354,84 @@ namespace SashaRX.UnityMeshLab
             internal bool convex;
         }
 
+        /// <summary>A collider as the views draw it by its method: one piece's edges as pairs of points, in the frame of the mesh it is kept on.</summary>
+        sealed class Shown
+        {
+            internal Transform source;
+            internal CollisionPlan.Method method;
+            internal Vector3[] lines;
+            // The same edges as a mesh of lines, made when the 3D view first draws the piece: the view keeps its ribbons by this mesh.
+            internal Mesh wire;
+        }
+
+        // What the last generation made, piece by piece; empty in the modes that make no parts.
+        readonly List<Shown> shownPieces = new List<Shown>();
+        /// <summary>The method of each piece the views draw, in the order they were made.</summary>
+        internal List<CollisionPlan.Method> ShownMethods => shownPieces.ConvertAll(piece => piece.method);
+
+        static Shown ShownOf(Piece piece)
+        {
+            var edges = MeshViewport3D.EdgeIndices(new[] { piece.indices }, new[] { MeshTopology.Triangles }, System.Threading.CancellationToken.None);
+            var lines = new Vector3[edges.Count];
+            for (int i = 0; i < lines.Length; i++) lines[i] = piece.positions[edges[i]];
+            var renderer = piece.part.entry?.renderer;
+            return new Shown { source = renderer != null ? renderer.transform : null, method = piece.part.decision.method, lines = lines };
+        }
+
+        // The pieces in the Scene view, each in its method's colour. False when the result is not one of parts.
+        bool DrawPiecesInScene()
+        {
+            if (shownPieces.Count == 0) return false;
+            foreach (var piece in shownPieces)
+                using (new Handles.DrawingScope(CollisionPalette.Of(piece.method),
+                           piece.source != null ? piece.source.localToWorldMatrix : ctx.LodGroup.transform.localToWorldMatrix))
+                    Handles.DrawLines(piece.lines);
+            return true;
+        }
+
+        bool DrawPiecesIn3D(MeshViewport3D view)
+        {
+            if (shownPieces.Count == 0) return false;
+            for (int i = 0; i < shownPieces.Count; i++)
+                view.DrawLineMesh(ShownWire(i), ctx.PreviewMatrix(shownPieces[i].source), CollisionPalette.Of(shownPieces[i].method));
+            return true;
+        }
+
+        /// <summary>A piece's edges as the mesh of lines the 3D view draws: made once, the same until the result is given up.</summary>
+        internal Mesh ShownWire(int index)
+        {
+            var piece = shownPieces[index];
+            if (!piece.wire) piece.wire = WireOf(piece.lines);
+            return piece.wire;
+        }
+
+        // Pairs of points as a mesh of lines: the 3D view builds a piece's ribbons once for it, not on every repaint.
+        static Mesh WireOf(Vector3[] lines)
+        {
+            var indices = new int[lines.Length];
+            for (int i = 0; i < indices.Length; i++) indices[i] = i;
+            var wire = new Mesh { name = "CollisionPiece_Wire", hideFlags = HideFlags.HideAndDontSave, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            wire.vertices = lines;
+            wire.SetIndices(indices, MeshTopology.Lines, 0);
+            return wire;
+        }
+
+        // The key to the views' colours: the methods the result has a collider of.
+        void DrawMethodKey()
+        {
+            if (shownPieces.Count == 0) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                foreach (var method in CollisionPalette.Made)
+                    if (shownPieces.Exists(piece => piece.method == method))
+                        UiStatus.Swatch(CollisionPalette.Of(method), CollisionReport.Method(method), CollisionPalette.Says(method), true);
+                GUILayout.FlexibleSpace();
+            }
+        }
+
         // Main thread: each part's collider, its lines in the log and the report; then the colliders of each source
         // mesh as the meshes the sidecar and the FBX keep.
-        static IEnumerator<float> MakeParts(List<Source> parts, List<Mesh> made, List<GeneratedCollisionInfo> infos)
+        static IEnumerator<float> MakeParts(List<Source> parts, List<Mesh> made, List<GeneratedCollisionInfo> infos, List<Shown> shown)
         {
             var pieces = new List<Piece>();
             for (int i = 0; i < parts.Count; i++)
@@ -1379,6 +1456,12 @@ namespace SashaRX.UnityMeshLab
                 yield return (i + 1f) / (parts.Count + 1);
             }
             KeepTogether(pieces, made, infos);
+            // Each piece's edges, for the views that colour a collider by its method.
+            foreach (var piece in pieces)
+            {
+                shown.Add(ShownOf(piece));
+                yield return 1f;
+            }
             yield return 1f;
         }
 
