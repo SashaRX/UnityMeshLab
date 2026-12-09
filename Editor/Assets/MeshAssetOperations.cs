@@ -422,11 +422,16 @@ namespace SashaRX.UnityMeshLab
             Action<IReadOnlyList<string>> done = null)
             => ExportToolEntriesCore(sources, FbxExportIntent.Collision, overwriteSource, null, prepared, done, asJob: true, release);
 
+        /// <summary>
+        /// The collision save in the caller's call: the files written are returned. <paramref name="insideJob"/>: the
+        /// caller is a step of the job that owns the progress strip (the Prepare chain's Collision step), so the
+        /// strip being taken is no other operation's work in the way.
+        /// </summary>
         internal IReadOnlyList<string> ExportCollisionEntries(IEnumerable<MeshEntry> sources,
-            IReadOnlyDictionary<string, Uv2DataAsset> prepared, bool overwriteSource)
+            IReadOnlyDictionary<string, Uv2DataAsset> prepared, bool overwriteSource, bool insideJob = false)
         {
             IReadOnlyList<string> written = Array.Empty<string>();
-            ExportToolEntriesCore(sources, FbxExportIntent.Collision, overwriteSource, null, prepared, w => written = w, asJob: false);
+            ExportToolEntriesCore(sources, FbxExportIntent.Collision, overwriteSource, null, prepared, w => written = w, asJob: false, insideJob: insideJob);
             return written;
         }
 
@@ -513,7 +518,7 @@ namespace SashaRX.UnityMeshLab
         // The files are written through RunSaves once their paths are chosen. True when a job took the save over.
         bool ExportToolEntriesCore(IEnumerable<MeshEntry> results, FbxExportIntent intent, bool overwriteSource,
             Func<string, FbxExportIntent, bool, string> choosePath, IReadOnlyDictionary<string, Uv2DataAsset> collisions,
-            Action<IReadOnlyList<string>> done, bool asJob, Action release = null)
+            Action<IReadOnlyList<string>> done, bool asJob, Action release = null, bool insideJob = false)
         {
             var scope = new ToolSaveScope(PreservePreviewDuringWrite(), release);
             bool handedOff = false;
@@ -522,7 +527,8 @@ namespace SashaRX.UnityMeshLab
                 var written = new List<string>();
                 choosePath ??= ToolExportPathChooser;
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-                if (UvProgress.IsActive || Saving || intent == FbxExportIntent.None) { done?.Invoke(written); return false; }
+                // Another operation's progress is in the way of a save; the job this save is a step of is not.
+                if ((UvProgress.IsActive && !insideJob) || Saving || intent == FbxExportIntent.None) { done?.Invoke(written); return false; }
                 var entries = results?.Where(e => e != null && e.include).ToList() ?? new List<MeshEntry>();
                 var groups = FbxExport.GroupByFbx(entries, WorkingMesh, null);
                 var chosen = ChooseToolSaveFiles(groups, intent, overwriteSource, choosePath, collisions);

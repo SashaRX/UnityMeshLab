@@ -99,6 +99,13 @@ namespace SashaRX.UnityMeshLab
             public List<Choice> rows = new List<Choice>();
         }
 
+        /// <summary>
+        /// Whether a plan says anything of its own: a row, a triangle limit, a body that moves. One that does not
+        /// is what a model with no plan has (as a sidecar with no plan saved reads).
+        /// </summary>
+        internal static bool SetsAnything(Model plan) =>
+            plan != null && ((plan.rows != null && plan.rows.Count > 0) || plan.maxTriangles > 0 || plan.target != Target.Static);
+
         /// <summary>Which settings a row sets itself.</summary>
         [Flags]
         internal enum Sets { None = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64, MaxTriangles = 128, Elements = 256, MaxShapes = 512 }
