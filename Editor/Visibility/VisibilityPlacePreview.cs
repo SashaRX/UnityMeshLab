@@ -51,6 +51,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public bool Step(VisibilitySettings settings)
         {
+            // Project Settings changed what stops the player: what was read under the old rules is read again.
+            if (VisibilityWalkingCache.RulesChanged() && (Walking != null || reading != null || loading != null)) Refresh();
             bool collected = Collect();
             bool taken = TakeRead();
             bool changed = collected || taken;

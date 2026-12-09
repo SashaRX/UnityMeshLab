@@ -200,6 +200,8 @@ namespace SashaRX.UnityMeshLab
             // The editor is live while the scenes are read: a change from here on makes the run's result stale.
             runStale = false;
             ownToggles.Clear();
+            // Places read under player rules since changed in Project Settings are read again.
+            if (VisibilityWalkingCache.RulesChanged(now: true)) preview.Refresh();
             var walking = preview.Current(runSettings) ?? VisibilityWalkingCache.Find(VisibilityWalking.Key(runSettings));
             var reading = new VisibilityScene.Reading(runSettings, walking);
             var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects);

@@ -119,8 +119,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The walking kept for these settings' key, in memory (main thread); null: none.</summary>
-        internal static VisibilityWalking Find(string key) =>
-            key != null && Memory.TryGetValue(key, out var walking) ? walking : null;
+        internal static VisibilityWalking Find(string key)
+        {
+            RulesChanged();
+            return key != null && Memory.TryGetValue(key, out var walking) ? walking : null;
+        }
 
         /// <summary>
         /// The walking kept on disk for the open scenes as they stand and these settings' key, read on a worker; null when
@@ -197,9 +200,34 @@ namespace SashaRX.UnityMeshLab
             parts.Add("assets," + AssetChanges.ToString(CultureInfo.InvariantCulture));
             // What stops the player is read through the layer collision matrix and the project's scene rules (player layer,
             // glass, containers): a change of either in Project Settings changes where the player walks with no scene saved.
-            parts.Add("physics," + LayerCollisions());
-            parts.Add("rules," + Hash(JsonUtility.ToJson(ProbeSceneRules.Project)));
+            parts.Add(RulesStamp());
             return string.Join(";", parts);
+        }
+
+        // What stops the player, as it stands (main thread): the layer collision matrix and the project's scene rules.
+        internal static string RulesStamp() =>
+            "physics," + LayerCollisions() + ";rules," + Hash(JsonUtility.ToJson(ProbeSceneRules.Project));
+
+        // The rules what memory holds was read under; null: not looked at yet.
+        static string rulesStamp;
+        static double rulesLookedAt = double.NegativeInfinity;
+
+        /// <summary>
+        /// Whether what stops the player changed in Project Settings since the last look (main thread): what is kept in memory
+        /// is dropped then (the files on disk are kept under the rules in their stamp). Looked at most once a second unless
+        /// now; the first look only notes the rules.
+        /// </summary>
+        internal static bool RulesChanged(bool now = false)
+        {
+            double time = EditorApplication.timeSinceStartup;
+            if (!now && rulesStamp != null && time - rulesLookedAt < 1) return false;
+            rulesLookedAt = time;
+            string current = RulesStamp();
+            if (rulesStamp == null) { rulesStamp = current; return false; }
+            if (current == rulesStamp) return false;
+            rulesStamp = current;
+            Drop(forgetFiles: false);
+            return true;
         }
 
         // The layer collision matrix as hex, a bit per pair of layers (the lower half, as it is symmetric).
