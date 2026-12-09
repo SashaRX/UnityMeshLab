@@ -293,10 +293,13 @@ namespace SashaRX.UnityMeshLab
                 {
                     var r = lod.renderers[i];
                     if (r == null || !generated.Contains(r.gameObject)) continue;
-                    if (!imported.TryGetValue(r.name, out var written) || ambiguous.Contains(r.name))
+                    // The save names the level's node after its mesh: a level of the object holding the
+                    // group is named after that object instead (LodPipelineOps.LevelObjectName).
+                    string key = CounterpartName(r, imported);
+                    if (!imported.TryGetValue(key, out var written) || ambiguous.Contains(key))
                     {
-                        UvtLog.Warn(ambiguous.Contains(r.name)
-                            ? $"[LOD] Several imported renderers under '{ctx.LodGroup.name}' are named '{r.name}'; its generated LOD object stays."
+                        UvtLog.Warn(ambiguous.Contains(key)
+                            ? $"[LOD] Several imported renderers under '{ctx.LodGroup.name}' are named '{key}'; its generated LOD object stays."
                             : $"[LOD] '{r.name}' has no imported counterpart under '{ctx.LodGroup.name}'; its generated LOD object stays.");
                         continue;
                     }
@@ -322,6 +325,15 @@ namespace SashaRX.UnityMeshLab
             ctx.GeneratedLodObjects.RemoveAll(replaced.Contains);
             Undo.CollapseUndoOperations(undoGroup);
             return adopted;
+        }
+
+        // The name of a generated level's imported renderer: its own name, else its mesh's (the node's name).
+        static string CounterpartName(Renderer generated, Dictionary<string, Renderer> imported)
+        {
+            if (imported.ContainsKey(generated.name)) return generated.name;
+            var filter = generated.GetComponent<MeshFilter>();
+            string meshName = filter != null && filter.sharedMesh != null ? filter.sharedMesh.name : null;
+            return !string.IsNullOrEmpty(meshName) && imported.ContainsKey(meshName) ? meshName : generated.name;
         }
 
         // A level object switched off by RemoveLevelObject (a prefab's, kept in the instance) shows again

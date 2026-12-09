@@ -504,7 +504,7 @@ namespace SashaRX.UnityMeshLab
 
                         if (entry.renderer != null)
                         {
-                            var go = new GameObject(meshName);
+                            var go = new GameObject(LevelObjectName(entry.renderer.gameObject, ctx.LodGroup.gameObject, meshName, lodLevel));
                             Undo.RegisterCreatedObjectUndo(go, "Generate LOD");
 
                             Transform srcParent = entry.renderer.transform.parent;
@@ -608,6 +608,12 @@ namespace SashaRX.UnityMeshLab
             foreach (var (entry, srcMesh) in sourceMeshes)
             {
                 if (entry.renderer == null) continue;
+                if (!SourceTakesLod0Suffix(entry.renderer.gameObject, ctx.LodGroup.gameObject))
+                {
+                    if (!MeshNaming.HasLodSuffix(entry.renderer.name))
+                        UvtLog.Info($"[LodPipelineOps] '{entry.renderer.name}' holds the LODGroup and keeps its name; its levels are named after it.");
+                    continue;
+                }
                 if (!MeshNaming.HasLodSuffix(entry.renderer.name))
                 {
                     Undo.RecordObject(entry.renderer.gameObject, "Rename LOD0");
@@ -688,6 +694,30 @@ namespace SashaRX.UnityMeshLab
             }
             cull = result.Count > 0 ? result[result.Count - 1].screenRelativeTransitionHeight : 0;
             return result;
+        }
+
+        /// <summary>
+        /// Whether a LOD0 source object is renamed <c>{name}_LOD0</c> after a run. The object that holds
+        /// the LODGroup is not: it is the model (often an FBX's only node, imported as the root and named
+        /// after the file, or a prefab's root), and a level's suffix on it would name the whole group as
+        /// one of its levels. Its levels take its name instead (<see cref="LevelObjectName"/>).
+        /// </summary>
+        internal static bool SourceTakesLod0Suffix(GameObject source, GameObject groupObject)
+            => source != null && source != groupObject;
+
+        /// <summary>
+        /// The name of a generated level's object. Normally the level's mesh name
+        /// (<paramref name="meshName"/>, the mesh's base + <c>_LOD{N}</c>), which an FBX save writes as the
+        /// level's node and the adoption after it finds the imported renderer by. A level of the object that
+        /// holds the LODGroup takes that object's name key instead: the object keeps its name, which may
+        /// differ from its mesh's (an FBX's only node takes the file's name), and its levels must share its
+        /// key to be one group (UV2 Transfer pairs levels by it, Regenerate finds LOD0 by it).
+        /// </summary>
+        internal static string LevelObjectName(GameObject source, GameObject groupObject, string meshName, int lodLevel)
+        {
+            if (SourceTakesLod0Suffix(source, groupObject)) return meshName;
+            string key = MeshNaming.GroupKey(source.name);
+            return string.IsNullOrEmpty(key) ? meshName : key + "_LOD" + lodLevel;
         }
 
         /// <summary>
