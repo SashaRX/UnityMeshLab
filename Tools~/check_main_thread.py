@@ -9,7 +9,7 @@ is listed with its reason in Tools~/main_thread_holds.txt:
   at-once      UiJob.AtOnce(...): one call on the main thread, the editor waits for it.
   sync-run     UvProgress.Begin(...) outside UiJob: an operation that owns the progress
                strip and runs to its end in the caller's frame.
-  block-wait   .GetAwaiter().GetResult(), Task.WaitAll(...), .Wait(): the caller waits
+  block-wait   .GetAwaiter().GetResult(), Task.WaitAll(...), .Wait(), Process.WaitForExit: the caller waits
                for a task (allowed on a task known to be complete, and listed so).
   sleep        Thread.Sleep(...).
   modal-bar    EditorUtility.DisplayProgressBar / DisplayCancelableProgressBar.
@@ -45,7 +45,7 @@ import tempfile
 KINDS = {
     'at-once': re.compile(r'\.\s*AtOnce\s*\('),
     'sync-run': re.compile(r'\bUvProgress\s*\.\s*Begin\s*\('),
-    'block-wait': re.compile(r'\.\s*GetAwaiter\s*\(\s*\)\s*\.\s*GetResult\s*\(|\bTask\s*\.\s*WaitAll\s*\(|\.\s*Wait\s*\(\s*\)'),
+    'block-wait': re.compile(r'\.\s*GetAwaiter\s*\(\s*\)\s*\.\s*GetResult\s*\(|\bTask\s*\.\s*WaitAll\s*\(|\.\s*Wait\s*\(\s*\)|\.\s*WaitForExit\s*\('),
     'sleep': re.compile(r'\bThread\s*\.\s*Sleep\s*\('),
     'modal-bar': re.compile(r'\bEditorUtility\s*\.\s*Display(?:Cancelable)?ProgressBar\s*\('),
     'refresh': re.compile(r'\bAssetDatabase\s*\.\s*Refresh\s*\('),
