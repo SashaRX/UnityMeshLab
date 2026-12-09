@@ -638,25 +638,56 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static FbxWriteOutcome WriteRepairs(string fbxPath, IReadOnlyList<MeshEntry> uv1Entries, IReadOnlyList<Mesh> reshaped)
         {
+            var outcome = FbxWriteOutcome.NotWritten;
+            using (var steps = WriteRepairsSteps(fbxPath, uv1Entries, reshaped, o => outcome = o, sliced: false))
+                while (steps.MoveNext()) { }
+            return outcome;
+        }
+
+        /// <summary>
+        /// <see cref="WriteRepairs"/> in the steps of a job's sliced stage when <paramref name="sliced"/>
+        /// (<see cref="FbxChannelWrite.WriteSteps"/>): <paramref name="done"/> hears the outcome, and is not called when the
+        /// steps are stopped first, the file then as it was.
+        /// </summary>
+        internal static IEnumerator<float> WriteRepairsSteps(string fbxPath, IReadOnlyList<MeshEntry> uv1Entries, IReadOnlyList<Mesh> reshaped,
+            Action<FbxWriteOutcome> done, bool sliced)
+        {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (string.IsNullOrEmpty(fbxPath)) return FbxWriteOutcome.NotWritten;
+            if (string.IsNullOrEmpty(fbxPath)) { done(FbxWriteOutcome.NotWritten); yield break; }
             uv1Entries = uv1Entries ?? Array.Empty<MeshEntry>();
             using var plan = new FbxStructurePlan();
             foreach (var mesh in reshaped ?? Array.Empty<Mesh>()) plan.reshaped.Add((mesh.name, mesh));
-            if (uv1Entries.Count == 0 && plan.IsEmpty) return FbxWriteOutcome.Unchanged;
+            if (uv1Entries.Count == 0 && plan.IsEmpty) { done(FbxWriteOutcome.Unchanged); yield break; }
             var intent = uv1Entries.Count > 0 ? FbxExportIntent.UV1 : FbxExportIntent.None;
             var bindings = CaptureSceneMeshReferences(fbxPath, uv1Entries);
-            // A PostCommitException passes through: the file is written.
-            try { return FbxChannelWrite.WriteOutcome(fbxPath, uv1Entries, intent, null, null, plan); }
-            catch (Exception ex) when (!(ex is PostCommitException))
+            var run = new FbxChannelWrite.WriteRun();
+            Exception failure = null;
+            try
             {
-                UvtLog.Error($"[FBX Export] '{fbxPath}' was not written: {ex.Message}");
-                UvtLog.Verbose(ex.ToString());
-                return FbxWriteOutcome.NotWritten;
+                using var steps = FbxChannelWrite.WriteSteps(fbxPath, uv1Entries, intent, null, null, plan, null, false, null, run, sliced);
+                while (true)
+                {
+                    bool more;
+                    try { more = steps.MoveNext(); }
+                    catch (Exception ex) { failure = ex; break; }
+                    if (!more) break;
+                    yield return steps.Current;
+                }
             }
             finally { bindings?.Relink(fbxPath); }
+            // A PostCommitException passes through: the file is written.
+            if (failure is PostCommitException) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            if (failure != null)
+            {
+                UvtLog.Error($"[FBX Export] '{fbxPath}' was not written: {failure.Message}");
+                UvtLog.Verbose(failure.ToString());
+                done(FbxWriteOutcome.NotWritten);
+                yield break;
+            }
+            if (run.over) done(run.outcome);
 #else
-            return FbxWriteOutcome.NotWritten;
+            done(FbxWriteOutcome.NotWritten);
+            yield break;
 #endif
         }
 

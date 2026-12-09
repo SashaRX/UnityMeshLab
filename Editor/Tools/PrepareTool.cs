@@ -384,7 +384,7 @@ namespace SashaRX.UnityMeshLab
 
         // The Fix step's clamp for this one target, asked for by hand: whatever the recipe's limit
         // and whether or not the recipe has the step on. The preview follows, on the fixed model. The
-        // tab's job: the FBX write in one call, then the results' targets previewed again, one a step.
+        // tab's job: the FBX write in steps (the file loaded on a worker), then the results' targets previewed again, one a step.
         void ClampLightmap(PrepareTarget target)
         {
             var step = new FixStep(float.MaxValue, ModelFixes.LightmapUv);
@@ -397,13 +397,18 @@ namespace SashaRX.UnityMeshLab
             }
             var again = results.ToList();
             var previews = new List<PrepareResult>();
-            Run(new UiJob("Prepare: Fix")
-                .AtOnce("Clamping lightmap UVs into [0,1]", () =>
+            IEnumerator<float> Clamp()
+            {
+                var report = new PrepareReport(target.Display);
+                try
                 {
-                    var report = new PrepareReport(target.Display);
-                    step.Apply(context, report);
-                    report.Log(FixStep.StepName);
-                })
+                    using var steps = step.ApplySteps(context, report);
+                    while (steps.MoveNext()) yield return steps.Current;
+                }
+                finally { report.Log(FixStep.StepName); }
+            }
+            Run(new UiJob("Prepare: Fix")
+                .InSlices("Clamping lightmap UVs into [0,1]", Clamp)
                 .InSlices("Previewing again", () => PreviewAgain(again, previews))
                 .Then((outcome, error) =>
                 {
