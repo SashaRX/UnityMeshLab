@@ -80,6 +80,8 @@ namespace SashaRX.UnityMeshLab
             internal bool alignToWorld;
             /// <summary>The node whose scaling is baked into its mesh (BakeScale); null otherwise.</summary>
             internal Transform scaled;
+            /// <summary>The factor the whole model grows by in its file (BakeModelScale); 0 otherwise.</summary>
+            internal double modelScale;
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
@@ -403,7 +405,7 @@ namespace SashaRX.UnityMeshLab
                 outcome.refusal = ex.Message;
                 return outcome;
             }
-            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null || plan.mergeInto != null || plan.aligned != null || plan.scaled != null ? 1 : 0) + plan.splitParts.Count;
+            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null || plan.mergeInto != null || plan.aligned != null || plan.scaled != null || plan.modelScale > 0 ? 1 : 0) + plan.splitParts.Count;
             // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
             RenameInSidecar(plan, null);
             var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
@@ -773,6 +775,7 @@ namespace SashaRX.UnityMeshLab
             if (plan.mergeInto != null) MergeNodes(document, root, plan, importer.preserveHierarchy);
             if (plan.aligned != null) AlignNode(root, plan);
             if (plan.scaled != null) ScaleNode(root, plan);
+            if (plan.modelScale > 0) ScaleModel(root, plan);
             if (plan.removed != null)
             {
                 string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.removed);

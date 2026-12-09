@@ -812,14 +812,18 @@ namespace SashaRX.UnityMeshLab
             "Bakes the picked node's scaling into its mesh, in the FBX: the node's scale becomes 1 and its mesh's points, normals and " +
             "tangents take the size instead, so the part looks as it did; its children keep their places. Refused for the root, a node " +
             "at scale 1 or mirrored, a skinned, shared or animated mesh, a parent scaled differently along its axes, and where a scene or " +
-            "prefab sets, adds to or places what the bake would change.";
+            "prefab sets, adds to or places what the bake would change.\n\n" +
+            "On the root: bakes the scale the prefab (or the scene) gives the model into the FBX. The model's points and its nodes' " +
+            "positions grow by it, the prefab holds the model at scale 1 again, and what the prefab added to it (child objects, " +
+            "box/sphere/capsule colliders, a LODGroup) is resized to stand as before. Refused for a scale that differs along its axes or " +
+            "is set at more than one level, a model used by another prefab or scene, skinned meshes and sidecar data.";
 
         string BakeScaleBlockedBy(PivotHierarchyDraft.Item item)
         {
-            if (item.source <= 0) return "Pick a node below the root: the root's scale is the prefab's";
-            var node = target.nodes[item.source].model;
+            if (item.source < 0) return "Pick a node of the model";
+            var node = item.source == 0 ? target.instance : target.nodes[item.source].model;
             if (node == null) return "Pick a node of the model";
-            var scale = node.localScale;
+            var scale = item.source == 0 ? Vector3.Scale(node.localScale, Inverse(target.nodes[0].model.localScale)) : node.localScale;
             if (Mathf.Approximately(scale.x, 1) && Mathf.Approximately(scale.y, 1) && Mathf.Approximately(scale.z, 1))
                 return $"'{node.name}' is at scale 1 already: nothing to bake";
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
@@ -833,18 +837,21 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
+        static Vector3 Inverse(Vector3 scale) => new Vector3(1 / scale.x, 1 / scale.y, 1 / scale.z);
+
         void StartBakeScale(int source)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (target == null || draft == null || source <= 0 || source >= target.nodes.Count) return;
+            if (target == null || draft == null || source < 0 || source >= target.nodes.Count) return;
             var item = draft.Items.FirstOrDefault(i => i.source == source);
             if (item == null || BakeScaleBlockedBy(item) != null) return;
             string modelPath = target.fbxPath, name = target.nodes[source].name;
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
+            var instance = target.instance;
             FbxNodeRename.Outcome outcome = null;
             Run(new UiJob("reStruct")
                 .AtOnce($"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = FbxNodeRename.BakeScale(modelPath, path))
+                    () => outcome = source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path))
                 .Then((_, error) =>
                 {
                     if (error != null)
@@ -858,7 +865,8 @@ namespace SashaRX.UnityMeshLab
                     else
                     {
                         resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = $"The scale of '{name}' baked into its mesh; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                        resultLine = (source == 0 ? $"The scale of '{name}' baked into the FBX; its prefab holds it at scale 1"
+                            : $"The scale of '{name}' baked into its mesh") + $"; {outcome.rebound.Count} scene/prefab file(s) rebound"
                             + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
                         Context?.RefreshShown();
                     }
