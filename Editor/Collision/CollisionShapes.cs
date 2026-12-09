@@ -148,12 +148,25 @@ namespace SashaRX.UnityMeshLab
             piece.Flat || piece.Diagonal <= tolerance * 2 ||
             air.Measure(piece.hullPoints, piece.hullTriangles, tolerance, tolerance, false, true) <= tolerance;
 
+        // Every index on the pool's threads. A cancel ends it as one OperationCanceledException, whichever
+        // body saw it first: the loop wraps what its bodies throw.
+        static void Each(int count, CancellationToken cancel, Action<int> body)
+        {
+            try
+            {
+                System.Threading.Tasks.Parallel.For(0, count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, body);
+            }
+            catch (AggregateException) when (cancel.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancel);
+            }
+        }
+
         // Elements are cut apart from each other, each on a thread of the pool; the pieces come back in the elements' order.
         static List<CollisionPiece> Split(List<CollisionPiece> elements, CollisionAir air, float tolerance, CancellationToken cancel)
         {
             var parts = new List<CollisionPiece>[elements.Count];
-            System.Threading.Tasks.Parallel.For(0, elements.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel },
-                e => parts[e] = Split(elements[e], air, tolerance, MaxPieces, cancel));
+            Each(elements.Count, cancel, e => parts[e] = Split(elements[e], air, tolerance, MaxPieces, cancel));
             var done = new List<CollisionPiece>();
             foreach (var list in parts) done.AddRange(list);
             return done;
@@ -312,8 +325,7 @@ namespace SashaRX.UnityMeshLab
                 for (int j = i + 1; j < all.Count; j++)
                     if (MayJoin(all[i], all[j])) near.Add((i, j));
             var first = new Pair[near.Count];
-            System.Threading.Tasks.Parallel.For(0, near.Count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel },
-                n => first[n] = Joined(near[n].Item1, near[n].Item2));
+            Each(near.Count, cancel, n => first[n] = Joined(near[n].Item1, near[n].Item2));
             foreach (var pair in first) if (pair != null) pairs.Add(pair);
             while (pairs.Count > 0 && (stopAt == 0 || left > stopAt))
             {

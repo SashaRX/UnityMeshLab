@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
+using SashaRX.UnityMeshLab;
 using UnityEngine;
 
 namespace Bench {
@@ -35,12 +35,11 @@ public static class Obj {
       offset += g.positions.Length; }
     File.WriteAllText(path, sb.ToString());
   }
-  static readonly Regex Lod = new Regex(@"[_\-\s]LOD(\d)", RegexOptions.IgnoreCase);
-  static readonly Regex Col = new Regex(@"(_COL|_Collider|_Collision)", RegexOptions.IgnoreCase);
-  public static bool IsCollision(string n) => Col.IsMatch(n);
+  // The names are read by the package's own rules.
+  public static bool IsCollision(string n) => MeshNaming.IsCollision(n);
   public static List<Group> Sources(List<Group> all) {
-    var lod0 = all.Where(g => !IsCollision(g.name) && Lod.Match(g.name) is { Success: true } m && m.Groups[1].Value == "0").ToList();
+    var lod0 = all.Where(g => !IsCollision(g.name) && MeshNaming.LodIndex(g.name) == 0).ToList();
     if (lod0.Count > 0) return lod0;
-    return all.Where(g => !IsCollision(g.name) && !Lod.IsMatch(g.name)).ToList();
+    return all.Where(g => !IsCollision(g.name) && !MeshNaming.HasLodSuffix(g.name)).ToList();
   }
 }}
