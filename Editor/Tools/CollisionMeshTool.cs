@@ -131,6 +131,7 @@ namespace SashaRX.UnityMeshLab
             ForgetElements();
             EditorApplication.hierarchyChanged += MarkExistingStale;
             Updates(EstimateStep, true);
+            Updates(PreviewStep, true);
         }
 
         // The editor's update is static: the tab joins and leaves it here, never twice.
@@ -146,7 +147,10 @@ namespace SashaRX.UnityMeshLab
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
             Updates(EstimateStep, false);
+            Updates(PreviewStep, false);
             estimate.Stop();
+            StopPreview();
+            DropPreviewWires();
             DestroyPreviewMeshes();
         }
 
@@ -154,7 +158,12 @@ namespace SashaRX.UnityMeshLab
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
             Updates(EstimateStep, false);
+            Updates(PreviewStep, false);
             estimate.Stop();
+            StopPreview();
+            DropPreview();
+            // The parts kept for the window's models go with it.
+            ForgetBuiltParts();
             DestroyGeneratedMeshes();
         }
 
@@ -165,6 +174,10 @@ namespace SashaRX.UnityMeshLab
             estimateSourceKey = null;
             refreshCount++;
             CancelJob();
+            StopPreview();
+            DropPreview();
+            previewStoppedKey = null;
+            previewNow = null;
             DestroyGeneratedMeshes();
             existingStale = true;
             partRowsStale = true;
@@ -211,6 +224,7 @@ namespace SashaRX.UnityMeshLab
         {
             existingStale = true;
             partRowsStale = true;
+            previewHierarchy++;
             Repaint();
         }
 
@@ -265,6 +279,7 @@ namespace SashaRX.UnityMeshLab
             else DrawConvexSettings();
 
             UiSection.Gap();
+            if (mode == CollisionMode.Parts) DrawPreviewLine();
             if (UiActions.Primary("Generate", GenerateTooltip, JobBlockedBy))
                 Later(StartGenerate);
 
@@ -320,7 +335,7 @@ namespace SashaRX.UnityMeshLab
             new CollisionSimplifier.Settings { targetTriangles = simplifyTriangles, maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle, openMeshes = openMeshes };
 
         string GenerateTooltip => mode == CollisionMode.Parts
-            ? "Make each part's collider as its row says. Runs in the background; Cancel in the strip below."
+            ? "Make each part's collider as its row says, and keep it for the save. A part already built of the same geometry and settings (by the live preview, or by a Generate before) is taken as it is. Runs in the background; Cancel in the strip below."
             : mode == CollisionMode.Simplified
             ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
             : "Make convex hulls per source mesh of the source LOD. Each mesh is decomposed in turn; Cancel stops between two meshes.";
@@ -470,7 +485,8 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResult() => UiSection.Draw("Result", () =>
         {
-            DrawMethodKey();
+            // The key of the views' colours stands with what they show: here for the result, over Generate for the preview.
+            if (!PreviewShown) DrawMethodKey();
             foreach (var node in lastReport) DrawReportNode(node);
             if (CollisionReport.Says(modelBudget))
                 UiStatus.Line(modelBudget.Over ? UiState.Warning : UiState.Ok, CollisionReport.Line(modelBudget));
@@ -628,6 +644,8 @@ namespace SashaRX.UnityMeshLab
             // Convex and Proxy: the hulls as one mesh or the proxy, for the fit.
             internal Vector3[] madePositions;
             internal int[] madeIndices;
+            // What the part was built of, as the key its result is kept by; null for a part that is not built.
+            internal string key;
         }
 
         void StartGenerate()
@@ -659,9 +677,14 @@ namespace SashaRX.UnityMeshLab
             var job = new UiJob("Generate collision");
             if (startedMode == CollisionMode.Parts)
             {
+                // A preview under way is given up: the build below takes its turn. What a preview built is not taken
+                // on trust: the meshes are read again, and a part is found as built only by what is read now.
+                StopPreview();
                 sources = PartSources(out float modelSize);
                 var target = plan.target;
                 string planned = JsonUtility.ToJson(plan);
+                // What the result is made of, as the preview's key: a preview of anything else is shown in its place.
+                string madeOf = PreviewKey();
                 // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
                 var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
                 bool wrap = WrapAvailable;
@@ -677,6 +700,9 @@ namespace SashaRX.UnityMeshLab
                     Finish(outcome, error, keptAs, made, infos, sources);
                     if (outcome != UiJobOutcome.Done) return;
                     RememberParts(sources, planned, modelSize);
+                    madeKey = madeOf;
+                    // The result is of what stood when the job began; the next look corrects it if that changed meanwhile.
+                    previewNow = madeOf;
                     modelBudget = budget;
                     shownPieces.AddRange(shown);
                 });
@@ -1496,9 +1522,13 @@ namespace SashaRX.UnityMeshLab
 
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
-            if (ctx?.LodGroup == null || generatedMeshes.Count == 0) return false;
+            if (ctx?.LodGroup == null) return false;
+            // Under the preview's lines stands the source LOD, before the first Generate too: the result's surfaces
+            // are of the plan before, and the window's own choice of level and group is not what the parts are made of.
+            bool preview = PreviewShown;
+            if (generatedMeshes.Count == 0 && !preview) return false;
             EnsurePreviewMeshes();
-            if (previewSource)
+            if (previewSource || preview)
             {
                 foreach (var entry in ctx.MeshEntries)
                     if (entry.include && entry.lodIndex == ctx.SourceLodIndex)
@@ -1534,8 +1564,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (ctx?.LodGroup == null || Event.current.type != EventType.Repaint) return;
             DrawPickedElementInScene();
-            if (generatedMeshes.Count == 0) return;
             if (DrawPiecesInScene()) return;
+            if (generatedMeshes.Count == 0) return;
             EnsurePreviewMeshes();
             int i = 0;
             foreach (var result in lastResults)
