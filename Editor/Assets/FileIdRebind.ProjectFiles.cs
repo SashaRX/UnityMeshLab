@@ -138,7 +138,10 @@ namespace SashaRX.UnityMeshLab
                 foreach (string line in File.ReadLines(file + ".meta"))
                     if (line.StartsWith("guid: ", StringComparison.Ordinal) && line.Length >= 38) return line.Substring(6, 32);
             }
-            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
+                // No .meta: the file has no GUID yet.
+            }
             return null;
         }
 

@@ -129,8 +129,8 @@ namespace SashaRX.UnityMeshLab
             {
                 progress?.Invoke(0f, "listing Assets/");
                 var stamps = Listing(token);
+                // Taken out with the files read, at the end: an update cancelled or failed half way leaves the index as it was.
                 var gone = entries.Keys.Where(f => !stamps.ContainsKey(f) || !IsTextAsset(f)).ToList();
-                foreach (string file in gone) entries.Remove(file);
                 var changed = new List<string>();
                 foreach (var pair in stamps)
                 {
@@ -166,6 +166,7 @@ namespace SashaRX.UnityMeshLab
                         progress?.Invoke(0.05f + 0.95f * now / changed.Count, $"{now} of {changed.Count} new or changed files read");
                     return entry;
                 }
+                foreach (string file in gone) entries.Remove(file);
                 for (int i = 0; i < changed.Count; i++)
                     if (read[i] == null) entries.Remove(changed[i]);
                     else entries[changed[i]] = read[i];
