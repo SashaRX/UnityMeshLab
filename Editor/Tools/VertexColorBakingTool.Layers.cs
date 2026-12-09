@@ -201,6 +201,10 @@ namespace SashaRX.UnityMeshLab
 
             if (UiSection.Fold("vertex_layers.final_blur", "Blur the Result", false, BlurSummary(layerStack.finalBlur)))
                 DrawBlur(layerStack.finalBlur, "the whole result");
+            if (!hierarchyMode)
+                layerStack.matchLods = UiFields.Check("Match LODs",
+                    "Every lower LOD takes LOD0's colours at its nearest point of LOD0's surface (facing its way), after the blur, so the colours do not jump when the LODs switch. Off: each LOD is worked out on its own.",
+                    layerStack.matchLods);
             if (EditorGUI.EndChangeCheck()) RequestLayers();
         }
 
