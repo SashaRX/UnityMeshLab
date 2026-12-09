@@ -1,0 +1,77 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public class CleanupMaterialsTests
+    {
+        readonly List<Object> created = new List<Object>();
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (var o in created) if (o != null) Object.DestroyImmediate(o);
+            created.Clear();
+        }
+
+        Material NewMaterial(string name)
+        {
+            var m = new Material(Shader.Find("Hidden/Internal-Colored")) { name = name };
+            created.Add(m);
+            return m;
+        }
+
+        MeshEntry Entry(string name, int lod, string key, int submeshes, Material[] materials)
+        {
+            var mesh = new Mesh { name = name };
+            created.Add(mesh);
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.one };
+            mesh.subMeshCount = submeshes;
+            for (int s = 0; s < submeshes; s++) mesh.SetTriangles(new[] { 0, 1, 2 + (s % 2) }, s);
+            var go = new GameObject(name);
+            created.Add(go);
+            var filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            var renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterials = materials;
+            return new MeshEntry { renderer = renderer, meshFilter = filter, originalMesh = mesh, lodIndex = lod, meshGroupKey = key };
+        }
+
+        [Test]
+        public void ScanFindsEmptyExtraDuplicateAndLodMismatch()
+        {
+            var a = NewMaterial("A");
+            var b = NewMaterial("B");
+            var lod0 = Entry("Box_LOD0", 0, "Box", 2, new[] { a, b });
+            var lod1 = Entry("Box_LOD1", 1, "Box", 2, new[] { null, a, a });
+            var issues = new List<CleanupMaterials.Issue>();
+
+            CleanupMaterials.Scan(new[] { lod0, lod1 }, issues);
+
+            var kinds = issues.Where(i => i.renderer == lod1.renderer).Select(i => i.kind).ToList();
+            CollectionAssert.Contains(kinds, CleanupMaterials.Issue.Kind.NullSlot);
+            CollectionAssert.Contains(kinds, CleanupMaterials.Issue.Kind.MismatchedMaterial);
+            CollectionAssert.Contains(kinds, CleanupMaterials.Issue.Kind.ExtraSlot);
+            Assert.IsFalse(issues.Any(i => i.renderer == lod0.renderer), "LOD0 with its own materials is clean");
+            var empty = issues.First(i => i.kind == CleanupMaterials.Issue.Kind.NullSlot);
+            Assert.AreSame(a, empty.suggested, "an empty slot takes LOD0's material of that slot");
+        }
+
+        [Test]
+        public void FixFillsEmptySlotsAndTrimsExtraSlots()
+        {
+            var a = NewMaterial("A");
+            var b = NewMaterial("B");
+            var lod0 = Entry("Box_LOD0", 0, "Box", 2, new[] { a, b });
+            var lod1 = Entry("Box_LOD1", 1, "Box", 2, new[] { null, b, a });
+            var issues = new List<CleanupMaterials.Issue>();
+            CleanupMaterials.Scan(new[] { lod0, lod1 }, issues);
+
+            CleanupMaterials.Fix(issues);
+
+            CollectionAssert.AreEqual(new[] { a, b }, lod1.renderer.sharedMaterials);
+        }
+    }
+}
