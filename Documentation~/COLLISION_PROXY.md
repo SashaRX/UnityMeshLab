@@ -161,7 +161,46 @@ The presets, measured on the same 23 models (mean per model):
 | hand-made (15 models) | | | 356 | 0.89 | 2.01 | 1.04 | 2.98 |
 
 Surface is Simplified at its defaults. A moving object has no preset yet: it takes Convex
-Decomp until the Convex and Primitive generators below are in.
+Decomp until the single convex shape below is in the tab.
+
+## One convex shape
+
+What moves takes a convex collider or a primitive (the survey above), and the first answer of
+every engine is one shape around the whole object: Unreal's box, sphere, capsule and K-DOP
+buttons and its single hull, Unity's Convex switch. `CollisionConvex.Build` makes that shape
+of a model or of a part of one, and nothing else: no cut, no decomposition.
+
+- **Hull**: the convex hull on as few corners as keep the others within half the tolerance, 16
+  at most; a box in its place where a box stands no farther than the tolerance from the model.
+- **Box, Capsule, Sphere** by name: the box along the node's axes, the capsule of least volume
+  along one of them (around the smallest circle that holds the points seen along the axis), the
+  smallest sphere around the points. A frame turned against the node's (the model's flat faces,
+  the hull's) is taken only where the shape along it is under half the volume: a plank turned
+  in its node gets its own box, a pallet truck no tilted one.
+- **Primitive**: the one of the three that stands closest to the model on average over its
+  surface (`CollisionAir.Mean`; the largest distance, at one corner of each, tells them apart
+  badly). The box stays unless a round shape stands within three quarters of its air: a ball is
+  a sphere, a pipe or a rod a capsule, a chair and a pram a box.
+
+Every shape holds every point of the model, and the result says how far it stands from it at
+most. On the 23 models, a shape per mesh of the model (mean per model):
+
+| collider | triangles | miss p95 | miss max | air p95 | air max |
+|---|---:|---:|---:|---:|---:|
+| **hull** (16 corners) | 42 | 5.34 | 8.03 | 8.64 | 11.16 |
+| **primitive** | 25 | 6.82 | 9.20 | 12.94 | 15.64 |
+| Convex Decomposition, 8 hulls (V-HACD / CoACD) | 258 | 5.00 | 7.09 | 5.17 | 7.46 |
+
+One shape stands far from a model that is not convex, as it must: a chair's hull closes the
+space under the seat. That is the price of one cheap collider, and the answer to it is a shape
+per part of the model (the tree of parts below), not a cut through the parts. On these models
+every primitive came out a box: none of them is a ball or a rod.
+
+A sphere and a capsule are also given as a mesh (12 sides, 62 and 74 points) that stands
+around the shape, its faces on it and its corners a few hundredths of the radius out, so that
+the mesh holds every point of the model as the shape does and travels as `_COL_Hull{N}` like
+any hull; which primitive is closest is measured on the shapes themselves; reading such a mesh back as a SphereCollider or a
+CapsuleCollider in Prepare comes with the tab.
 
 ## What follows
 
@@ -169,8 +208,9 @@ Decomp until the Convex and Primitive generators below are in.
   Convex, Primitive, a LOD, the hand-made `_COL` kept, none, joined with its neighbours),
   settings inherited and overridden per row, a triangle limit for the whole model, presets and
   a live preview.
-- Convex and Primitive generators: one hull of a few corners, or the box, capsule or sphere
-  that is no worse.
+- The single convex shape in the tab, per model and then per row of the tree, and Prepare's
+  Colliders step making a SphereCollider and a CapsuleCollider of its meshes as it makes a
+  BoxCollider of a box.
 - Wrap: a voxel shell and its simplification, for rubble, organic and broken geometry.
 
 ## Measuring again
