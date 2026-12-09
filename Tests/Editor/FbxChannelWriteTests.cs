@@ -1514,6 +1514,50 @@ namespace SashaRX.UnityMeshLab.Tests
                 "A colour-only edit must not bake the generated lightmap channel into the FBX.");
         }
 
+        // The steps a job runs give the same file as the write in one call.
+        [Test]
+        public void ChannelWrite_StepsWriteAsTheOneCallDoes()
+        {
+            using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+            working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+            var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+
+            var run = new FbxChannelWrite.WriteRun();
+            int steps = 0;
+            using (var write = FbxChannelWrite.WriteSteps(asset.Path, new[] { entry }, FbxExportIntent.VertexColors, asset.Path, null,
+                null, null, false, null, run, sliced: true))
+                while (write.MoveNext()) steps++;
+
+            Assert.IsTrue(run.over);
+            Assert.AreEqual(FbxWriteOutcome.Written, run.outcome);
+            Assert.Greater(steps, 1, "The write gives the editor its frames between its steps.");
+            var reimported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            Assert.That(reimported.colors, Is.All.EqualTo(Color.red), "The written colours come back with the import.");
+        }
+
+        // A job stopped between two steps (Cancel) leaves the file as it was.
+        [Test]
+        public void ChannelWrite_StepsStoppedBeforeTheSaveLeaveTheFile()
+        {
+            using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+            working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+            var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+            byte[] before = File.ReadAllBytes(asset.Path);
+
+            var run = new FbxChannelWrite.WriteRun();
+            using (var write = FbxChannelWrite.WriteSteps(asset.Path, new[] { entry }, FbxExportIntent.VertexColors, asset.Path, null,
+                null, null, false, null, run, sliced: true))
+                Assert.IsTrue(write.MoveNext(), "The write has steps before its save.");
+
+            Assert.IsFalse(run.over);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path), "A write stopped before its save leaves the file as it was.");
+            Assert.IsFalse(Uv2AssetPostprocessor.fbxOverwritePaths.Contains(asset.Path));
+        }
+
         [Test]
         public void ChannelWrite_UnchangedAuthoredUv1SeparatesCoincidentFaces()
         {
