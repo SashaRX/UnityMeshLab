@@ -134,7 +134,11 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Changed, Subject(model), Check,
                     $"{MeshValidation.Plural(levels, "LOD level", "LOD levels")} made by LOD Gen and written into the FBX", lines);
             else
-                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no levels were written: {made.refusal ?? "see the Console"}; the model is as it was", lines);
+                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no levels were written: {made.refusal ?? "see the Console"}; "
+                    + (made.renamed.Count == 0 ? "the model is as it was" : $"only its source nodes were renamed ({string.Join(", ", made.renamed)})"), lines);
+            if (made.written && made.renamed.Count > 0)
+                report.Add(PrepareLevel.Changed, Subject(model), Check,
+                    $"the source {(made.renamed.Count == 1 ? "node" : "nodes")} took the LOD0 name the levels are grouped by: {string.Join(", ", made.renamed)}");
             if (made.written && made.ungrouped)
                 report.Add(PrepareLevel.Warning, Subject(model), Check,
                     "the FBX holds the levels, but LOD0's node has not taken its _LOD0 name yet (see the Console: an open scene that uses the model "

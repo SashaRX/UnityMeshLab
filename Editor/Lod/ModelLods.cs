@@ -33,6 +33,8 @@ namespace SashaRX.UnityMeshLab
         /// (the rename waits, the reason in the Console), so the levels all show until it does.
         /// </summary>
         internal bool ungrouped;
+        /// <summary>The source nodes given the _LOD0 name in the file before the levels were made, also when no level was written then.</summary>
+        internal readonly List<string> renamed = new List<string>();
         /// <summary>Each level made of each source mesh, with what it came to; also when nothing was written.</summary>
         internal readonly List<LodPipelineOps.LodInfo> levels = new List<LodPipelineOps.LodInfo>();
 
@@ -93,6 +95,38 @@ namespace SashaRX.UnityMeshLab
             yield break;
 #else
             string file = System.IO.Path.GetFileName(modelPath);
+            // The levels are written beside their source node, which the write groups with them only under one base name
+            // with _LOD<N> suffixes: a source node with none takes _LOD0 in the file first (FbxNodeRename keeps the meshes'
+            // IDs and rebinds what uses the model), so the new levels are its siblings and the import groups them.
+            var renames = SourceRenames(asset, out result.refusal);
+            if (renames == null)
+            {
+                over(result);
+                yield break;
+            }
+            if (renames.Count > 0)
+            {
+                FbxNodeRename.Outcome renamed = null;
+                using (var renaming = FbxNodeRename.Steps(modelPath, "Naming LOD0 in " + file, () => FbxNodeRename.Apply(modelPath, renames),
+                    outcome => renamed = outcome, sliced))
+                    while (renaming.MoveNext())
+                        if (sliced) yield return .1f * renaming.Current;
+                if (renamed == null || !renamed.Done)
+                {
+                    result.refusal = $"its source {(renames.Count == 1 ? "node" : "nodes")} could not take the _LOD0 name the levels are grouped by: "
+                        + (renamed?.refusal ?? "see the Console");
+                    over(result);
+                    yield break;
+                }
+                result.renamed.AddRange(renames.Select(change => change.name));
+                asset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                if (asset == null)
+                {
+                    result.refusal = "the model has no hierarchy after its source nodes were renamed";
+                    over(result);
+                    yield break;
+                }
+            }
             var scene = EditorSceneManager.NewPreviewScene();
             UvToolContext context = null;
             LodPipelineOps.Run run = null;
@@ -122,12 +156,12 @@ namespace SashaRX.UnityMeshLab
                 run.Quiet = true;
                 using (var reading = run.Read())
                     while (reading.MoveNext())
-                        if (sliced) yield return .1f * reading.Current;
+                        if (sliced) yield return .1f + .05f * reading.Current;
                 using (var reducing = OnWorkerIf(sliced, "Making the LOD levels of " + file, token =>
                 {
                     run.Reduce(token, (fraction, words) => { });
                     return true;
-                }, .1f))
+                }, .15f))
                     while (reducing.MoveNext()) yield return reducing.Current;
                 using (var building = run.Build())
                     while (building.MoveNext())
@@ -178,6 +212,39 @@ namespace SashaRX.UnityMeshLab
             }
 #endif
         }
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        /// <summary>
+        /// The renames the model's source nodes need before levels can be written beside them: each mesh node the levels are
+        /// made of whose name has no LOD suffix takes "_LOD0", as LOD Gen names it in the scene. Null with
+        /// <paramref name="refusal"/> when a mesh is on the model's root (the root stands for the file: no node to rename, no
+        /// sibling to write), or when a source is named as another level than LOD0.
+        /// </summary>
+        internal static List<FbxNodeRename.Change> SourceRenames(GameObject asset, out string refusal)
+        {
+            refusal = null;
+            var renames = new List<FbxNodeRename.Change>();
+            var root = asset.transform;
+            foreach (var filter in asset.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.sharedMesh == null || MeshNaming.IsCollision(filter.name) || filter.GetComponent<MeshRenderer>() == null) continue;
+                if (filter.transform == root)
+                {
+                    refusal = $"its mesh is on the model's root ('{asset.name}'), which stands for the file: levels are written beside a node under it. Make the mesh a node of its own first (reStruct)";
+                    return null;
+                }
+                int level = MeshNaming.LodIndex(filter.name);
+                if (level == 0) continue;
+                if (level > 0)
+                {
+                    refusal = $"'{filter.name}' is named as LOD{level} while the model has no LOD group";
+                    return null;
+                }
+                renames.Add(new FbxNodeRename.Change(CollisionHierarchyAnalyzer.RelativePath(root, filter.transform), MeshNaming.LodName(filter.name, 0)));
+            }
+            return renames;
+        }
+#endif
 
         // Work off the main thread where the steps are a job's (the job waits for it, the editor drawing meanwhile), in
         // the call that drains them else.
