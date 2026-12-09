@@ -44,8 +44,8 @@ namespace SashaRX.UnityMeshLab
             var names = entries.Where(e => e.fbxMesh != null && AssetDatabase.GetAssetPath(e.fbxMesh) == path).Select(e => e.fbxMesh.name);
             var input = FbxGeometryCleanup.ReadScan(path, names);
             FbxCleanupScan scan = null;
-            var wait = UiJob.Wait("Reading " + path, _ => FbxGeometryCleanup.ScanFile(input), read => scan = read, progress);
-            while (wait.MoveNext()) yield return wait.Current;
+            using (var wait = UiJob.Wait("Reading " + path, _ => FbxGeometryCleanup.ScanFile(input), read => scan = read, progress))
+                while (wait.MoveNext()) yield return wait.Current;
             foreach (var pair in scan.found)
                 meshReport.fbxFindings.Add(new FbxFileFinding { path = path, mesh = pair.Key, plan = pair.Value });
             if (scan.Incomplete) meshReport.fbxUnread.Add(scan.Unread());
@@ -86,12 +86,13 @@ namespace SashaRX.UnityMeshLab
                 catch (Exception ex) { failed = ex; }
                 if (input != null && failed == null)
                 {
-                    var wait = UiJob.Wait<(FbxGeometryCleanup.Edited, Exception)>("Cleaning " + file.Key, token =>
+                    // Disposed when the job stops meanwhile: the worker's token is cancelled then.
+                    using (var wait = UiJob.Wait<(FbxGeometryCleanup.Edited, Exception)>("Cleaning " + file.Key, token =>
                     {
                         try { return (FbxGeometryCleanup.EditFile(input, token), (Exception)null); }
                         catch (Exception ex) when (!(ex is OperationCanceledException)) { return (null, ex); }
-                    }, done => (edited, failed) = done, 0f);
-                    while (wait.MoveNext()) yield return wait.Current;
+                    }, done => (edited, failed) = done, 0f))
+                        while (wait.MoveNext()) yield return wait.Current;
                 }
                 if (input == null && failed == null) continue;
                 try

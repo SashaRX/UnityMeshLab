@@ -341,16 +341,18 @@ namespace SashaRX.UnityMeshLab
             bool stale = StateOf(check) != CheckState.Checked;
             if (!fix || stale)
             {
-                var read = CheckRowSteps(check);
-                while (read.MoveNext()) yield return fix ? read.Current * .5f : read.Current;
+                using (var read = CheckRowSteps(check))
+                    while (read.MoveNext()) yield return fix ? read.Current * .5f : read.Current;
             }
             if (fix && CanFix(check))
             {
-                var fixing = FixRow(check);
-                while (fixing.MoveNext()) yield return .5f * (fix && !stale ? 0f : 1f);
+                // Out of date before the first mesh changes: a fix stopped half way leaves no row saying "checked".
+                MarkStale(Touches(check).Append(check), null);
+                using (var fixing = FixRow(check))
+                    while (fixing.MoveNext()) yield return .5f * (fix && !stale ? 0f : 1f);
                 MarkStale(Touches(check), check);
-                var read = CheckRowSteps(check);
-                while (read.MoveNext()) yield return .5f + read.Current * .5f;
+                using (var read = CheckRowSteps(check))
+                    while (read.MoveNext()) yield return .5f + read.Current * .5f;
                 if (meshReport.lods.Count > 0) CollectMeshStats();
             }
 
@@ -377,10 +379,10 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.FbxFile: report.fbxFindings.Clear(); report.fbxUnread.Clear(); report.fbxKept.Clear(); break;
                 default: Defects(check).Clear(); break;
             }
-            var read = ReadMeshSteps(check);
             // The report is checked before each mesh is read: another scan or context took over.
-            while (meshReport == report && read.MoveNext())
-                yield return read.Current;
+            using (var read = ReadMeshSteps(check))
+                while (meshReport == report && read.MoveNext())
+                    yield return read.Current;
             if (meshReport != report) yield break;
             report.states[(int)check] = CheckState.Checked;
         }
@@ -430,8 +432,8 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (string file in files)
             {
-                var read = ReadFbxFile(file, entries, done / (float)total);
-                while (read.MoveNext()) yield return read.Current;
+                using (var read = ReadFbxFile(file, entries, done / (float)total))
+                    while (read.MoveNext()) yield return read.Current;
                 yield return ++done / (float)total;
             }
         }

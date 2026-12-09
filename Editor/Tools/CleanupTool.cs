@@ -472,9 +472,9 @@ namespace SashaRX.UnityMeshLab
         {
             var report = meshReport = new MeshReport();
             CollectMeshStats();
-            var read = ReadMeshSteps(null);
-            while (meshReport == report && read.MoveNext())
-                yield return read.Current;
+            using (var read = ReadMeshSteps(null))
+                while (meshReport == report && read.MoveNext())
+                    yield return read.Current;
             if (meshReport != report) yield break;
             for (int i = 0; i < MeshCheckCount; i++)
                 meshReport.states[i] = CheckState.Checked;

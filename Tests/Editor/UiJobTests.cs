@@ -616,9 +616,9 @@ namespace SashaRX.UnityMeshLab.Tests
             int workThread = 0, takeThread = 0, result = 0;
             IEnumerator<float> Steps()
             {
-                var wait = UiJob.Wait("Adding", token => { workThread = Thread.CurrentThread.ManagedThreadId; Busy(0.03); return 42; },
-                    r => { result = r; takeThread = Thread.CurrentThread.ManagedThreadId; }, 0.5f);
-                while (wait.MoveNext()) yield return wait.Current;
+                using (var wait = UiJob.Wait("Adding", token => { workThread = Thread.CurrentThread.ManagedThreadId; Busy(0.03); return 42; },
+                    r => { result = r; takeThread = Thread.CurrentThread.ManagedThreadId; }, 0.5f))
+                    while (wait.MoveNext()) yield return wait.Current;
                 yield return 1f;
             }
             job = new UiJob("Wait").InSlices("Sliced", Steps);
@@ -636,15 +636,16 @@ namespace SashaRX.UnityMeshLab.Tests
             bool sawCancel = false;
             IEnumerator<float> Steps()
             {
-                var wait = UiJob.Wait("Waiting", token =>
+                // Forwarded inside a using: the job disposes its stage, the stage disposes the wait.
+                using (var wait = UiJob.Wait("Waiting", token =>
                 {
                     started.Set();
                     var clock = Stopwatch.StartNew();
                     while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < TimeoutMs) Thread.SpinWait(1000);
                     sawCancel = token.IsCancellationRequested;
                     return 0;
-                }, _ => { }, 0.5f);
-                while (wait.MoveNext()) yield return wait.Current;
+                }, _ => { }, 0.5f))
+                    while (wait.MoveNext()) yield return wait.Current;
             }
             job = new UiJob("Wait cancelled").InSlices("Sliced", Steps);
             Assert.IsTrue(job.Start(pump: false));
