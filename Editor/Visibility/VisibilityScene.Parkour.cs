@@ -55,14 +55,14 @@ namespace SashaRX.UnityMeshLab
         // already stands on (a point of it by the level's floor) is the level's own: Joined adds it, or Walk into rooms is off and it stays out. The level's unwalkable
         // part (an A* graph's nodes that are not Walkable) is never climbed onto: a built triangle near it is dropped first.
         internal static List<ProbeTriangle> Climbed(List<ProbeTriangle> built, List<ProbeTriangle> level, Parkour reach,
-            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null)
+            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default)
         {
             var result = new List<ProbeTriangle>();
             if (built == null || level == null || built.Count == 0 || level.Count == 0 || reach.climb <= 0f && reach.gap <= 0f && reach.drop <= 0f
                 || reach.gap <= 0f && reach.step <= 0f)
                 return result;
             if (unwalkable != null && unwalkable.Count > 0)
-                built = OffUnwalkable(built, unwalkable);
+                built = OffUnwalkable(built, unwalkable, cancel);
             if (built.Count == 0) return result;
 
             var pieces = Pieces(built);
@@ -77,6 +77,7 @@ namespace SashaRX.UnityMeshLab
             for (int piece = 0; piece < count; piece++)
                 foreach (int i in members[piece])
                 {
+                    cancel.ThrowIfCancellationRequested();
                     if (!Touches(built[i], onLevel)) continue;
                     reached[piece] = true;
                     break;
@@ -124,6 +125,7 @@ namespace SashaRX.UnityMeshLab
                 var next = new List<ProbeTriangle>();
                 for (int piece = 0; piece < count; piece++)
                 {
+                    cancel.ThrowIfCancellationRequested();
                     if (reached[piece] || !Reached(members[piece], built, cells, Departs)) continue;
                     reached[piece] = true;
                     foreach (int i in members[piece]) next.Add(built[i]);

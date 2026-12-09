@@ -219,10 +219,13 @@ namespace SashaRX.UnityMeshLab
             items[parent].children.Any(c => c != except && items[c].name == name);
 
         /// <summary>The live nodes in tree order (pre-order from the root), with their depth.</summary>
-        internal IEnumerable<(Item item, int depth)> Walk()
+        internal IEnumerable<(Item item, int depth)> Walk() => Walk(0);
+
+        /// <summary>A node and the live nodes below it in tree order, the depth counted from it.</summary>
+        internal IEnumerable<(Item item, int depth)> Walk(int from)
         {
             var stack = new Stack<(int id, int depth)>();
-            stack.Push((0, 0));
+            stack.Push((from, 0));
             while (stack.Count > 0)
             {
                 var (id, depth) = stack.Pop();

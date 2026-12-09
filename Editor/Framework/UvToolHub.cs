@@ -218,6 +218,10 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.projectChanged -= ForgetEditTarget;
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
+            // A save between two files stops here and finishes its bookkeeping (the files written are imported and
+            // relinked, the rest marked unsaved) while the working meshes it reads still exist (RestoreWorkingMeshes
+            // stops it too, for a selection change and Undo).
+            ctx?.Assets?.StopSave();
             DeactivateTool();
             if (ctx != null) {
                 ctx.BeforeRefresh -= PrepareModelSelection;
@@ -270,6 +274,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         void RestoreWorkingMeshes()
         {
+            // A save between two files reads the working meshes this destroys: it stops and finishes first.
+            ctx?.Assets?.StopSave();
             if (ctx?.MeshEntries == null) return;
             foreach (var e in ctx.MeshEntries)
             {
@@ -314,6 +320,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         bool ToolBusy()
         {
+            // A save in flight writes the model's files one by one: the model stays until it is over.
+            if (ctx?.Assets != null && ctx.Assets.Saving) return true;
             if (tools == null) return false;
             foreach (var tool in tools)
                 if (tool is IUvToolBusy busy && busy.Busy) return true;
@@ -435,6 +443,7 @@ namespace SashaRX.UnityMeshLab
         void OnUndoRedo()
         {
             if (ctx == null) return;
+            ctx.Assets?.StopSave();
 
             // Preview modes can temporarily replace MeshFilter.sharedMesh. Restore
             // those swaps and the imported meshes before rebuilding MeshEntries,
@@ -527,8 +536,11 @@ namespace SashaRX.UnityMeshLab
             DrawInspectionToolbar();
             canvas.InspectionShading = viewport.Mode;
 
-            // Atlas per mesh: the meshes' list stands at the right of the canvas, behind a divider the user drags.
-            bool showGroupPanel = ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1;
+            // The meshes' list stands at the right of the canvas, behind a divider the user drags: the tool's own
+            // (UV2 Transfer: tick, Atlas per mesh, one mesh again) or, with Atlas per mesh, the hub's atlas picker.
+            var meshPanel = ActiveTool as IUvToolMeshPanel;
+            bool toolMeshPanel = meshPanel != null && meshPanel.HasMeshPanel;
+            bool showGroupPanel = toolMeshPanel || (ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1);
             float groupPanelW = showGroupPanel ? MeshGroupPanelWidth(canvasRect.width, MeshGroupPanelWanted) : 0f;
             if (showGroupPanel)
                 EditorGUILayout.BeginHorizontal();
@@ -560,7 +572,8 @@ namespace SashaRX.UnityMeshLab
             if (showGroupPanel)
             {
                 DrawMeshGroupDivider(canvasRect.width, groupPanelW);
-                DrawMeshGroupPanel(groupPanelW);
+                if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
+                else DrawMeshGroupPanel(groupPanelW);
                 EditorGUILayout.EndHorizontal();
             }
 

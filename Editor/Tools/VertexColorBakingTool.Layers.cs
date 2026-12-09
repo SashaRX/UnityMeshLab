@@ -201,6 +201,10 @@ namespace SashaRX.UnityMeshLab
 
             if (UiSection.Fold("vertex_layers.final_blur", "Blur the Result", false, BlurSummary(layerStack.finalBlur)))
                 DrawBlur(layerStack.finalBlur, "the whole result");
+            if (!hierarchyMode)
+                layerStack.matchLods = UiFields.Check("Match LODs",
+                    "Every lower LOD takes LOD0's colours at its nearest point of LOD0's surface (facing its way), after the blur, so the colours do not jump when the LODs switch. Off: each LOD is worked out on its own.",
+                    layerStack.matchLods);
             if (EditorGUI.EndChangeCheck()) RequestLayers();
         }
 
@@ -239,6 +243,9 @@ namespace SashaRX.UnityMeshLab
                 case VertexColorSourceKind.Palette:
                     DrawPalette(layer);
                     break;
+                case VertexColorSourceKind.Lighting:
+                    DrawLighting(layer);
+                    break;
             }
             layer.submeshes = DrawSubmeshes(layer.submeshes);
 
@@ -248,6 +255,35 @@ namespace SashaRX.UnityMeshLab
             if (UiSection.Fold("vertex_layers.mask_blur", "Blur the Mask", false, BlurSummary(layer.maskBlur)))
                 DrawBlur(layer.maskBlur ??= new VertexColorBlur(), "the layer's mask");
             if (EditorGUI.EndChangeCheck()) RequestLayers();
+        }
+
+        // A Lighting fill: the parts it adds up, the exposure, and what the scene's capture holds.
+        void DrawLighting(VertexColorLayer layer)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiFields.Label("Light", "What the fill adds up at each vertex.");
+                bool direct = (layer.lightParts & VertexLightParts.Direct) != 0;
+                bool ambient = (layer.lightParts & VertexLightParts.Ambient) != 0;
+                bool probes = (layer.lightParts & VertexLightParts.Probes) != 0;
+                bool lightmap = (layer.lightParts & VertexLightParts.Lightmap) != 0;
+                UiActions.Chip(ref direct, "Direct", "The scene's realtime and mixed lights (directional, point, spot), shadowed by the model's own LOD and the scene around it. Baked-only lights are in the lightmap.");
+                UiActions.Chip(ref ambient, "Ambient", "The scene's ambient: flat, trilight or the skybox's, from Lighting settings.");
+                UiActions.Chip(ref probes, "Probes", "The light probes at each object (baked probes; use instead of Ambient where the scene has them).");
+                UiActions.Chip(ref lightmap, "Lightmap", "The baked lightmap at the vertex's lightmap UV (UV2), for lightmapped objects; a Subtractive mixed light is then not counted twice.");
+                GUILayout.FlexibleSpace();
+                layer.lightParts = (direct ? VertexLightParts.Direct : 0) | (ambient ? VertexLightParts.Ambient : 0) |
+                                   (probes ? VertexLightParts.Probes : 0) | (lightmap ? VertexLightParts.Lightmap : 0);
+            }
+            layer.lightExposure = Mathf.Max(0f, UiFields.Float("Exposure", "The light times this; 1 keeps the scene's values (linear, may pass 1).", layer.lightExposure));
+            if (!string.IsNullOrEmpty(layerLightingSummary)) UiStatus.Note(layerLightingSummary);
+            if (UiActions.Button("Read Lights Again", "Read the scene's lights, ambient, lightmaps and probes again, after a change in the scene or a new bake.",
+                    UiRole.Check, layerModel == null ? "Wait for the meshes to be read." : null))
+            {
+                layerModel.lighting = null;
+                layerLightingSummary = null;
+                RequestLayers();
+            }
         }
 
         void DrawRamp(VertexColorRamp ramp, string label, string tooltip)
@@ -551,6 +587,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             var stack = layerStack.Clone();
+            if (stack.NeedsLighting && layerModel.lighting == null) CaptureLayerLighting();
             var model = layerModel;
             var cancel = new CancellationTokenSource();
             var token = cancel.Token;
@@ -558,6 +595,26 @@ namespace SashaRX.UnityMeshLab
             layerTaskTargets = layerTargets;
             layerTask = Task.Run(() => VertexColorStackEval.Evaluate(stack, model, () => token.IsCancellationRequested), token);
         }
+
+        // The scene's light for the model as read (main thread): lights, ambient, shadow casters around the
+        // model, each renderer's lightmap and light probe. Read again by Read Lights Again or a new model.
+        void CaptureLayerLighting()
+        {
+            try
+            {
+                var renderers = layerTargets.Select(e => e.renderer).ToList();
+                var lighting = VertexSceneLighting.Capture(LayerModelRoot(), renderers, layerModel);
+                layerModel.lighting = lighting;
+                layerLightingSummary = lighting?.Summary ?? "No root to light: the Lighting fill is black.";
+            }
+            catch (Exception ex)
+            {
+                layerLightingSummary = "The scene's light could not be read: " + ex.Message;
+                UvtLog.Error("[Vertex Colors] " + layerLightingSummary);
+            }
+        }
+
+        string layerLightingSummary;
 
         void ForgetLayers()
         {

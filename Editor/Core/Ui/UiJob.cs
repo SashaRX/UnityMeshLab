@@ -190,6 +190,8 @@ namespace SashaRX.UnityMeshLab
             internal Action<UiJobWorker> work;
             internal Action once;
             internal double stall;
+            internal double slice = SliceSeconds;
+            internal Func<string> detail;
         }
 
         // A worker stage its job ended without: still running, with its token cancelled.
@@ -283,6 +285,35 @@ namespace SashaRX.UnityMeshLab
             stages.Add(new Stage { phase = phase, slices = slices });
             return this;
         }
+
+        /// <summary>
+        /// As InSlices, its steps given <paramref name="sliceSeconds"/> of a frame (not <see cref="SliceSeconds"/>), and
+        /// <paramref name="detail"/> (may be null) read after each frame's steps for the strip's line under the phase.
+        /// </summary>
+        internal UiJob InSlices(string phase, Func<IEnumerator<float>> slices, double sliceSeconds, Func<string> detail = null)
+        {
+            stages.Add(new Stage { phase = phase, slices = slices, slice = sliceSeconds > 0 ? sliceSeconds : SliceSeconds, detail = detail });
+            return this;
+        }
+
+        /// <summary>
+        /// Called by a sliced step that has nothing to do until a later frame (it waits for a worker or for a Unity
+        /// asynchronous operation): the stage's other steps wait for the next frame instead of filling this one's slice.
+        /// Nothing happens outside a job's sliced step.
+        /// </summary>
+        internal static void RestOfFrame()
+        {
+            var job = At();
+            if (job != null) job.resting = true;
+        }
+
+        bool resting;
+
+        /// <summary>
+        /// How many frames' slices of sliced stages have run (counted at the start of each): steps that share a count ran in
+        /// one stretch, the editor held all along.
+        /// </summary>
+        internal static long SliceFrames { get; private set; }
 
         /// <summary>
         /// A stage on a worker thread. No Unity objects in it. <paramref name="stallSeconds"/>: how long it may give no
@@ -391,19 +422,23 @@ namespace SashaRX.UnityMeshLab
         void AdvanceSlices()
         {
             var frame = Stopwatch.StartNew();
+            SliceFrames++;
+            var stage = stages[index];
             bool more;
+            resting = false;
             do
             {
                 Hold();
                 try { more = steps.MoveNext(); }
                 finally { Release(); }
             }
-            while (more && !cancelRequested && stall == null && frame.Elapsed.TotalSeconds < SliceSeconds);
+            while (more && !cancelRequested && stall == null && !resting && frame.Elapsed.TotalSeconds < stage.slice);
+            resting = false;
             // A step may cancel its own job: nothing runs after it, also when it was the stage's last. A step that
             // caught the watchdog's stop and went on is stopped all the same.
             if (stall != null) Finish(UiJobOutcome.Failed, stall);
             else if (cancelRequested) Finish(UiJobOutcome.Cancelled, null);
-            else if (more) UvProgress.Report(steps.Current);
+            else if (more) UvProgress.Report(steps.Current, stage.detail?.Invoke());
             else
             {
                 var ended = steps;

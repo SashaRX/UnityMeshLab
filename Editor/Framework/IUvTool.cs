@@ -120,6 +120,19 @@ namespace SashaRX.UnityMeshLab
         void WhenIdle(System.Action action);
     }
 
+    /// <summary>
+    /// A tool that lists the model's meshes in a column at the right of the canvas, behind the
+    /// divider the user drags (the hub's place for the Atlas per mesh list). In place of the hub's own list.
+    /// </summary>
+    internal interface IUvToolMeshPanel
+    {
+        /// <summary>Whether the column stands now. Read on every event; worked out on Layout.</summary>
+        bool HasMeshPanel { get; }
+
+        /// <summary>The column, <paramref name="width"/> wide, in the hub's layout.</summary>
+        void DrawMeshPanel(float width);
+    }
+
     internal interface IUvToolWindowPreferences
     {
         void SaveWindowPreferences();

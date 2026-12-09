@@ -1,0 +1,342 @@
+#if MESHLAB_AI_MODULE
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The walking read in steps (VisibilityScene.WalkingRead, the Visibility tab's "Reading where the player walks"): the
+    // same walking as the read in one call, short main-thread steps, Cancel and a scene opened mid-read leave nothing
+    // behind and give no walking, a read after a cancelled one gives the walking again. Native NavMesh builds in additive
+    // fixture scenes, as VisibilityNavMeshTests.
+    public sealed class VisibilityWalkingReadTests
+    {
+        const int FixtureLayer = 31;
+        static readonly Vector3 Origin = new Vector3(-1400f, 60f, 900f);
+        readonly List<Scene> scenes = new List<Scene>();
+        readonly List<Object> owned = new List<Object>();
+        readonly List<NavMeshDataInstance> instances = new List<NavMeshDataInstance>();
+        Scene originalActive;
+        ProbeSceneRules originalRules;
+        bool originalLayerIgnore;
+        string folder;
+        UiJob job;
+
+        [SetUp]
+        public void SetUp()
+        {
+            originalActive = SceneManager.GetActiveScene();
+            originalRules = MeshLabProjectSettings.Instance.probeScene;
+            MeshLabProjectSettings.Instance.probeScene = new ProbeSceneRules { playerLayer = FixtureLayer, referenceRoot = "" };
+            originalLayerIgnore = Physics.GetIgnoreLayerCollision(FixtureLayer, FixtureLayer);
+            Physics.IgnoreLayerCollision(FixtureLayer, FixtureLayer, false);
+            string name = "__MeshLabVisibilityWalkingRead_" + Guid.NewGuid().ToString("N");
+            folder = "Assets/" + name;
+            AssetDatabase.CreateFolder("Assets", name);
+            Assert.Greater(NavMesh.GetSettingsCount(), 0, "The isolated test project needs a NavMesh agent setting.");
+            Assert.IsNull(UiJob.BusyReason, "No other job may hold the strip.");
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (job != null && job.IsRunning) job.Cancel();
+            for (int i = 0; i < 200 && job != null && job.IsRunning; i++) job.Advance();
+            job = null;
+            foreach (var instance in instances)
+                if (instance.valid) instance.Remove();
+            instances.Clear();
+            if (originalActive.IsValid() && originalActive.isLoaded)
+                SceneManager.SetActiveScene(originalActive);
+            foreach (var scene in scenes)
+                if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+            scenes.Clear();
+            foreach (var item in owned)
+                if (item != null) Object.DestroyImmediate(item);
+            owned.Clear();
+            MeshLabProjectSettings.Instance.probeScene = originalRules;
+            Physics.IgnoreLayerCollision(FixtureLayer, FixtureLayer, originalLayerIgnore);
+            if (!string.IsNullOrEmpty(folder)) AssetDatabase.DeleteAsset(folder);
+        }
+
+        static VisibilitySettings Settings() => new VisibilitySettings
+        {
+            viewpointSpacing = 1f, maxViewpoints = 40000, maxDistance = 20f,
+            eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = 0f,
+            samplesPerObject = 16, backFaces = true, layers = 1 << FixtureLayer,
+            parkour = true, walkIntoRooms = true, playerRadius = .2f,
+        };
+
+        Scene AddScene(string name)
+        {
+            string path = folder + "/" + name + ".unity";
+            var create = typeof(EditorSceneManager).GetMethod("CreateSceneAsset", BindingFlags.Static | BindingFlags.NonPublic,
+                null, new[] { typeof(string), typeof(bool) }, null);
+            Assert.IsNotNull(create, "The scene fixture requires Unity 6000.2.6f2's CreateSceneAsset(string, bool) API.");
+            Assert.IsTrue((bool)create.Invoke(null, new object[] { path, false }));
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            scenes.Add(scene);
+            return scene;
+        }
+
+        static GameObject InScene(Scene scene, string name, Vector3 position)
+        {
+            var previous = SceneManager.GetActiveScene();
+            SceneManager.SetActiveScene(scene);
+            try
+            {
+                var go = new GameObject(name) { layer = FixtureLayer };
+                go.transform.position = position;
+                return go;
+            }
+            finally { SceneManager.SetActiveScene(previous); }
+        }
+
+        static void Box(Scene scene, string name, Vector3 centre, Vector3 size) =>
+            InScene(scene, name, centre).AddComponent<BoxCollider>().size = size;
+
+        GameObject Quad(Scene scene, string name, Vector3 centre, float half)
+        {
+            var go = InScene(scene, name, centre);
+            var mesh = new Mesh { name = name + " mesh" };
+            owned.Add(mesh);
+            mesh.vertices = new[] { new Vector3(-half, -half, 0), new Vector3(-half, half, 0), new Vector3(half, half, 0), new Vector3(half, -half, 0) };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            mesh.RecalculateBounds();
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterials = Array.Empty<Material>();
+            return go;
+        }
+
+        void Bake(Vector3 centre, float side)
+        {
+            var agent = ProbeNavMeshCapture.AgentFor(new ProbeOutdoorSettings { PoseHeight = 1f });
+            var settings = NavMesh.GetSettingsByIndex(0);
+            settings.agentRadius = agent.Radius;
+            settings.agentHeight = agent.Height;
+            settings.agentClimb = agent.Climb;
+            settings.agentSlope = agent.Slope;
+            var source = new NavMeshBuildSource
+            {
+                shape = NavMeshBuildSourceShape.Box, size = new Vector3(side, .5f, side),
+                transform = Matrix4x4.TRS(centre - Vector3.up * .25f, Quaternion.identity, Vector3.one), area = 0,
+            };
+            var data = NavMeshBuilder.BuildNavMeshData(settings, new List<NavMeshBuildSource> { source },
+                new Bounds(centre, new Vector3(side + 4f, 20f, side + 4f)), Vector3.zero, Quaternion.identity);
+            Assert.IsNotNull(data);
+            owned.Add(data);
+            instances.Add(NavMesh.AddNavMeshData(data));
+        }
+
+        // A level of two scenes: one with its own bake and colliders past its edge (a room behind a door, built and joined),
+        // one with colliders only (built), with a box to climb (parkour).
+        void Level()
+        {
+            var baked = AddScene("Baked");
+            var built = AddScene("Built");
+            Quad(baked, "Target on the bake", Origin + Vector3.up * 1.4f, .4f);
+            Bake(Origin, 12f);
+            Box(baked, "Bake floor", Origin - Vector3.up * .25f, new Vector3(12f, .5f, 12f));
+            Box(baked, "Room past the edge", Origin + new Vector3(10f, -.25f, 0f), new Vector3(8f, .5f, 6f));
+            var other = Origin + Vector3.right * 80f;
+            Quad(built, "Target on the colliders", other + Vector3.up * 1.4f, .4f);
+            Box(built, "Collider floor", other - Vector3.up * .25f, new Vector3(14f, .5f, 14f));
+            Box(built, "Box to climb", other + new Vector3(3f, .6f, 3f), new Vector3(2f, 1.2f, 2f));
+            Physics.SyncTransforms();
+        }
+
+        static List<(Vector3, Vector3, Vector3)> Triangles(Vector3[] vertices, int[] indices)
+        {
+            var result = new List<(Vector3, Vector3, Vector3)>();
+            for (int i = 0; i + 2 < indices.Length; i += 3)
+            {
+                var corners = new[] { vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]] }
+                    .OrderBy(p => p.x).ThenBy(p => p.y).ThenBy(p => p.z).ToArray();
+                result.Add((corners[0], corners[1], corners[2]));
+            }
+            return result;
+        }
+
+        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(data => data.GetInstanceID()).OrderBy(id => id).ToArray();
+
+        static int NavMeshTriangles() => NavMesh.CalculateTriangulation().indices.Length / 3;
+
+        // A read in steps as the tab runs it: a job advanced by the editor update.
+        VisibilityScene.WalkingRead StartRead(VisibilitySettings settings)
+        {
+            var read = new VisibilityScene.WalkingRead(settings, inSteps: true);
+            job = new UiJob("Walking read test").InSlices("Reading where the player walks", read.Run, VisibilityScene.WalkingRead.SliceSeconds, () => read.Doing);
+            Assert.IsTrue(job.Start());
+            return read;
+        }
+
+        IEnumerator UntilOver(int frames = 3000)
+        {
+            for (int i = 0; i < frames && job.IsRunning; i++) yield return null;
+            Assert.IsFalse(job.IsRunning, "The read must end.");
+        }
+
+        [UnityTest]
+        public IEnumerator TheReadInStepsGivesTheWalkingOfTheReadWhole()
+        {
+            Level();
+            var settings = Settings();
+            var whole = VisibilityScene.ReadWalking(settings, out string error);
+            Assert.IsNotNull(whole, error);
+            var ids = DataIds();
+            int navMesh = NavMeshTriangles();
+
+            var read = StartRead(settings);
+            yield return UntilOver();
+            Assert.IsNotNull(read.Walking, read.Error);
+            CollectionAssert.AreEquivalent(Triangles(whole.vertices, whole.indices), Triangles(read.Walking.vertices, read.Walking.indices),
+                "Unity's asynchronous build and the steps give the walking the one-call read gives.");
+            CollectionAssert.AreEqual(whole.notes, read.Walking.notes);
+            CollectionAssert.AreEqual(ids, DataIds(), "No NavMeshData is left behind.");
+            Assert.AreEqual(navMesh, NavMeshTriangles(), "The NavMesh is as it was.");
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
+            Assert.Greater(read.Timings.Parts.Count, 5, "Each part of the read is timed.");
+            Assert.Less(read.Timings.LongestRun, 250.0, "No stretch of steps holds the editor long: " + read.Timings.Report("read"));
+        }
+
+        [UnityTest]
+        public IEnumerator CancelDuringTheBuildLeavesNoDataAndNoWalking()
+        {
+            Level();
+            var ids = DataIds();
+            int navMesh = NavMeshTriangles();
+            var read = StartRead(Settings());
+            for (int i = 0; i < 3000 && job.IsRunning && (read.Doing == null || !read.Doing.Contains("building")); i++) yield return null;
+            Assert.IsTrue(job.IsRunning, "The read must still be building when it is cancelled.");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            job.Cancel();
+            yield return UntilOver(100);
+            Assert.Less(clock.Elapsed.TotalSeconds, 2.0, "Cancel is answered within a few frames.");
+            Assert.IsNull(read.Walking);
+            CollectionAssert.AreEqual(ids, DataIds(), "The data being built is destroyed.");
+            Assert.AreEqual(navMesh, NavMeshTriangles());
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
+        }
+
+        [UnityTest]
+        public IEnumerator AReadAfterACancelledOneGivesTheWalking()
+        {
+            Level();
+            var settings = Settings();
+            var whole = VisibilityScene.ReadWalking(settings, out string error);
+            Assert.IsNotNull(whole, error);
+            StartRead(settings);
+            yield return null;
+            yield return null;
+            job.Cancel();
+            yield return UntilOver(100);
+            var again = StartRead(settings);
+            yield return UntilOver();
+            Assert.IsNotNull(again.Walking, again.Error);
+            CollectionAssert.AreEquivalent(Triangles(whole.vertices, whole.indices), Triangles(again.Walking.vertices, again.Walking.indices));
+        }
+
+        [UnityTest]
+        public IEnumerator ASceneOpenedDuringTheReadGivesNoWalking()
+        {
+            Level();
+            var read = StartRead(Settings());
+            yield return null;
+            Assert.IsTrue(job.IsRunning);
+            AddScene("Opened during the read");
+            yield return UntilOver();
+            Assert.IsNull(read.Walking, "The walking of the scenes as they were is not given.");
+            StringAssert.Contains("opened or closed", read.Error);
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
+        }
+
+        [Test]
+        public void WallTestsAskedByAWorkerAreMadeOnTheMainThread()
+        {
+            int main = Thread.CurrentThread.ManagedThreadId;
+            using (var cancel = new CancellationTokenSource())
+            {
+                var calls = new VisibilityScene.MainCalls(cancel.Token, inline: false);
+                var threads = new List<int>();
+                var worker = Task.Run(() =>
+                {
+                    int yes = 0;
+                    for (int i = 0; i < 200; i++)
+                        if (calls.Call(() => { threads.Add(Thread.CurrentThread.ManagedThreadId); return i % 2 == 0; })) yes++;
+                    return yes;
+                });
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (!worker.IsCompleted && clock.Elapsed.TotalSeconds < 10) calls.Pump(1.0, worker);
+                Assert.IsTrue(worker.IsCompleted);
+                Assert.AreEqual(100, worker.Result);
+                Assert.AreEqual(200, threads.Count);
+                Assert.IsTrue(threads.All(id => id == main), "Every call is made on the thread that pumps.");
+            }
+        }
+
+        [Test]
+        public void AWorkerWaitingForAWallTestStopsOnCancel()
+        {
+            var cancel = new CancellationTokenSource();
+            var calls = new VisibilityScene.MainCalls(cancel.Token, inline: false);
+            var worker = Task.Run(() => calls.Call(() => true));
+            Thread.Sleep(20);
+            cancel.Cancel();
+            Assert.Throws<AggregateException>(() => worker.Wait(2000));
+            Assert.IsTrue(worker.IsCanceled || worker.IsFaulted);
+            cancel.Dispose();
+        }
+
+        [Test]
+        public void AStepThatRestsEndsItsFrame()
+        {
+            int steps = 0;
+            IEnumerator<float> Steps()
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    steps++;
+                    UiJob.RestOfFrame();
+                    yield return i / 5f;
+                }
+            }
+            job = new UiJob("Rest test").InSlices("Resting", Steps, 10.0);
+            Assert.IsTrue(job.Start(pump: false));
+            job.Advance();
+            Assert.AreEqual(1, steps, "A step that rests leaves the rest of its frame.");
+            job.Advance();
+            Assert.AreEqual(2, steps);
+            for (int i = 0; i < 10 && job.IsRunning; i++) job.Advance();
+            Assert.IsFalse(job.IsRunning);
+        }
+
+        [Test]
+        public void TheReadWholeTimesItsParts()
+        {
+            Level();
+            var read = new VisibilityScene.WalkingRead(Settings(), inSteps: false);
+            read.Drain();
+            Assert.IsNotNull(read.Walking, read.Error);
+            var names = read.Timings.Parts.Select(part => part.name).ToList();
+            Assert.IsTrue(names.Any(n => n.StartsWith("Objects")), string.Join(", ", names));
+            Assert.IsTrue(names.Any(n => n.Contains("NavMesh from its colliders")), string.Join(", ", names));
+            Assert.IsTrue(names.Any(n => n.StartsWith("Rooms behind doors")), string.Join(", ", names));
+            Assert.IsTrue(names.Any(n => n.StartsWith("Parkour")), string.Join(", ", names));
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
+        }
+    }
+}
+#endif
