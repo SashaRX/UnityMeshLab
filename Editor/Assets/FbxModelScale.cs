@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
             {
                 // The FBX is written already: the bake is reported as failed, with what is left to do by hand.
-                outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:0.####}, {holder.scale.y:0.####}, {holder.scale.z:0.####}) by hand, and resize what it added";
+                outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:G9}, {holder.scale.y:G9}, {holder.scale.z:G9}) by hand, and resize what it added";
                 UvtLog.Error($"[FBX Rename] '{modelPath}': {outcome.refusal}");
                 return outcome;
             }
