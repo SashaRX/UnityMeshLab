@@ -282,22 +282,13 @@ namespace SashaRX.UnityMeshLab
 
         // ── 3×3 helpers (row-major) ──
 
-        static double Det(double[] a)
-            => a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
+        static double Det(double[] a) => RowMajor3x3.Determinant(a);
 
         static bool Invert(double[] a, double[] result)
         {
             double det = Det(a);
             if (det == 0 || double.IsNaN(det) || double.IsInfinity(det)) return false;
-            result[0] = (a[4] * a[8] - a[5] * a[7]) / det;
-            result[1] = (a[2] * a[7] - a[1] * a[8]) / det;
-            result[2] = (a[1] * a[5] - a[2] * a[4]) / det;
-            result[3] = (a[5] * a[6] - a[3] * a[8]) / det;
-            result[4] = (a[0] * a[8] - a[2] * a[6]) / det;
-            result[5] = (a[2] * a[3] - a[0] * a[5]) / det;
-            result[6] = (a[3] * a[7] - a[4] * a[6]) / det;
-            result[7] = (a[1] * a[6] - a[0] * a[7]) / det;
-            result[8] = (a[0] * a[4] - a[1] * a[3]) / det;
+            RowMajor3x3.Invert(a, det, result);
             return true;
         }
 
