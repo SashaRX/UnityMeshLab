@@ -44,6 +44,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The file reached the disk: the line says "written". Without it the line says the save wrote nothing.</summary>
         internal static void Written() { if (current != null) current.written = true; }
 
+        // The timed save is over: no more marks go to it. False when it was not the one timed.
+        static bool End(FbxSavePhases phases)
+        {
+            if (current != phases) return false;
+            current = null;
+            return true;
+        }
+
         void Add(string phase)
         {
             double seconds = since.Elapsed.TotalSeconds;
@@ -64,8 +72,7 @@ namespace SashaRX.UnityMeshLab
 
         public void Dispose()
         {
-            if (current != this) return;
-            current = null;
+            if (!End(this)) return;
             Add("rest");
             UvtLog.Info(Line(file, phases, total.Elapsed.TotalSeconds, written));
         }
