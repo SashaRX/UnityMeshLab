@@ -86,7 +86,7 @@ namespace SashaRX.UnityMeshLab
                 var renderer = renderers[i];
                 if (renderer == null) continue;
                 layers[i] = renderer.gameObject.layer;
-                meshLods[i] = lodOf.TryGetValue(renderer, out int lod) ? lod : -1;
+                meshLods[i] = lodOf.TryGetValue(renderer, out var lods) ? lods[0] : -1;
                 int index = renderer.lightmapIndex;
                 if (index >= 0 && index < LightmapSettings.lightmaps.Length && LightmapSettings.lightmaps[index].lightmapColor != null)
                 {
@@ -115,16 +115,21 @@ namespace SashaRX.UnityMeshLab
                 meshLods, casters, summary);
         }
 
-        // Each renderer under the root with the LOD its LODGroup lists it under (the first, when it is listed twice).
-        static Dictionary<Renderer, int> LodsUnder(Transform root)
+        // Each renderer under the root with every LOD its LODGroup lists it under, lowest first (a renderer
+        // shared by LOD0 and LOD1 shows with both).
+        static Dictionary<Renderer, List<int>> LodsUnder(Transform root)
         {
-            var lodOf = new Dictionary<Renderer, int>();
+            var lodOf = new Dictionary<Renderer, List<int>>();
             foreach (var group in root.GetComponentsInChildren<LODGroup>(true))
             {
                 var lods = group.GetLODs();
                 for (int k = 0; k < lods.Length; k++)
                     foreach (var r in lods[k].renderers)
-                        if (r != null && !lodOf.ContainsKey(r)) lodOf[r] = k;
+                    {
+                        if (r == null) continue;
+                        if (!lodOf.TryGetValue(r, out var list)) lodOf[r] = list = new List<int>();
+                        if (!list.Contains(k)) list.Add(k);
+                    }
             }
             return lodOf;
         }
@@ -132,13 +137,17 @@ namespace SashaRX.UnityMeshLab
         // The model's own shadow casters (main thread): the renderers under the root that the scene's capture
         // leaves out (rootCasts off), grouped by the LOD they are shown with, in the model's frame.
         static Dictionary<int, RemeshSource> CaptureOwnCasters(Transform root, Matrix4x4 worldToModel,
-            Dictionary<Renderer, int> lodOf, int[] meshLods)
+            Dictionary<Renderer, List<int>> lodOf, int[] meshLods)
         {
             var own = new List<Renderer>();
             foreach (var r in RemeshSource.CollectSceneShadowCasters(includeHigherLods: true))
                 if (r.transform.IsChildOf(root)) own.Add(r);
             var keys = new HashSet<int>(meshLods);
-            foreach (var r in own) keys.Add(lodOf.TryGetValue(r, out int k) ? k : -1);
+            foreach (var r in own)
+            {
+                if (lodOf.TryGetValue(r, out var lods)) keys.UnionWith(lods);
+                else keys.Add(-1);
+            }
             var result = new Dictionary<int, RemeshSource>();
             foreach (int key in keys)
             {
@@ -146,8 +155,8 @@ namespace SashaRX.UnityMeshLab
                 int with = key < 0 ? 0 : -1;
                 var chosen = own.FindAll(r =>
                 {
-                    int k = lodOf.TryGetValue(r, out int at) ? at : -1;
-                    return k == key || k == with;
+                    if (!lodOf.TryGetValue(r, out var lods)) return true; // in no LODGroup: shown with every LOD
+                    return lods.Contains(key) || lods.Contains(with);
                 });
                 if (chosen.Count == 0) continue;
                 try { result[key] = RemeshSource.Capture(worldToModel, chosen, required: false, geometryOnly: true); }
