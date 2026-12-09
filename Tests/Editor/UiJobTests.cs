@@ -575,5 +575,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Pump(next);
             Assert.IsTrue(nextRan);
         }
+
+        [Test]
+        public void AMainThreadStepOverTheBudgetIsNamedWhenItsStageEnds()
+        {
+            UiJob.ClearOverBudget();
+            double held = UiJob.StepBudgetSeconds + 0.03;
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("\"Slow write\" held the editor \\d+ ms in one main-thread step"));
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("\"Slow slice\" held the editor \\d+ ms in one main-thread step \\(2 steps over"));
+
+            job = new UiJob("Budget")
+                .InSlices("Quick slice", () => Steps(3, _ => { }))
+                .InSlices("Slow slice", () => Steps(2, _ => Thread.Sleep((int)(held * 1000))))
+                .AtOnce("Slow write", () => Thread.Sleep((int)(held * 1000)))
+                .AtOnce("Quick write", () => { });
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+
+            var named = new List<string>();
+            foreach (var pair in UiJob.OverBudget)
+            {
+                named.Add(pair.Key);
+                Assert.GreaterOrEqual(pair.Value, UiJob.StepBudgetSeconds, pair.Key);
+            }
+            CollectionAssert.AreEqual(new[] { "Budget / Slow slice", "Budget / Slow write" }, named, "Only the stages that held the editor too long");
+        }
+
+        [Test]
+        public void TheSliceBudgetLeavesTheEditorMostOfAFrame()
+        {
+            Assert.LessOrEqual(UiJob.SliceSeconds, 0.008, "A frame's slices hold the editor at most 8 ms");
+            Assert.LessOrEqual(UiJob.StepBudgetSeconds, 0.05);
+        }
     }
 }
