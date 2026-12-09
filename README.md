@@ -20,7 +20,7 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 | **Cleanup** | Scan and fix mesh, material, collider and scene hygiene after UV, LOD, collision and FBX operations |
 | **Prepare** | Prepare FBX models, prefabs and scene objects for the game through their recipe: validate, importer preset, materials, colliders with surfaces, prefab variant; Preview, then Apply |
 | **Light Probes** | Light probe placement for interiors: calculate the rooms, edit the draft in the Scene view, write it to a LightProbeGroup; dark probes after a bake, a text report of a calculation |
-| **Vertex Color Baking** | Vertex AO (GPU hemisphere depth sampling) and Solid Color batch export with FBX + prefab variants |
+| **Baking** | Vertices: AO (GPU hemisphere depth sampling) and Colours (a layer stack; a solid colour is one solid layer) with FBX + Prefab Variant export; Textures: AO into the target's UVs |
 | **Texture Packer** | Albedo, MRCA and Normal textures assembled from whole RGB images or selected source channels, with shared dimensions and TGA RLE export |
 | **Diagnostics** | Parameter sweep, multi-model benchmark, log filters, hierarchical probe, FBX metrics (debug UI only) |
 
@@ -125,7 +125,7 @@ Two modes for generating physics collision meshes from any LOD:
 
 ## Prefab Builder
 
-One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{n}` names, move a root mesh into a LOD0 child), **LOD Levels**, **Split / Merge** by material (every vertex attribute carried, static flags and renderer settings kept), **Collision** (collider from the collision child) and a **Build Pipeline** that runs them in order. Its *Edges* and *Problems* previews colour edge classes and unused vertices in the Scene view and in the 3D canvas.
+One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{n}` names, move a root mesh into a LOD0 child), **LOD Levels**, **Split / Merge** by material (every vertex attribute carried, static flags and renderer settings kept), **Collision** (collider from the collision child) and a **Build Pipeline** that runs them in order. Its checks (Validate's References, Materials, UV2 and Topology, and Split / Merge's Multi-material and Same material) are rows as in Cleanup: what the last check found, one button, the findings as lines under the row. Its *Edges* and *Problems* previews colour edge classes and unused vertices in the Scene view and in the 3D canvas, with a legend in the sidebar.
 
 ## Prepare
 
@@ -147,11 +147,11 @@ Scan and fix the hygiene issues the other operations leave behind: **Mesh** (emp
 
 Each check is a row in a fold by subject (Hierarchy, Materials, Mesh Data, Import Settings): its state, what it found, **Show** to see the problems on the model, and one button that is **Check** until the row found something it can fix, then **Fix**. **Check All** / **Fix All** run a whole fold; a closed fold counts its errors and observations.
 
-## Vertex Color Baking
+## Baking
 
-A single tab with two bake modes selected by the toolbar at the top:
+One tab, split by where the bake goes: **Vertices** or **Textures**.
 
-### AO mode
+### Vertices ▸ AO
 
 GPU-accelerated per-vertex ambient occlusion via hemisphere depth sampling:
 
@@ -161,15 +161,18 @@ GPU-accelerated per-vertex ambient occlusion via hemisphere depth sampling:
 * CPU fallback for platforms without compute shader support
 * Results written to a vertex colour component or a UV component, with blur and levels
 
-### Solid Color mode
+### Vertices ▸ Colours
 
-Batch export of colour variants from one source FBX / prefab:
+Vertex colours from a stack of layers (`Editor/VertexPaint`): solid colours, gradients, noise, palettes per piece, masks and blends, shown live on the model. A solid colour is a stack of one solid layer, the stack it starts with.
 
-* Edit a list of `(Color, suffix)` rows; `+ Add variant` to append, `−` to remove
-* `Bake (preview)` paints `variants[0]` onto the working meshes for in-editor inspection without writing files
-* `Bake & Export All` runs the full pipeline per variant: paint the colours, export `{base}_{suffix}.fbx`, instantiate the source prefab, swap the mesh references to the new sub-meshes by name, and save `{base}_{suffix}.prefab` (a full clone, not a Prefab Variant); the source meshes are restored afterwards
+* **Apply to Mesh** writes the stack with Undo; Overwrite FBX saves it
+* **Variants**: **Add Stack as Variant** keeps a copy of the stack, **Add Colour Variant** adds one solid colour (picked in the list); **Export Variants** writes `{base}_{suffix}.fbx` per variant and, for a prefab's instance, a Prefab Variant of that prefab, then offers to put it on the selected instances
 * Collision meshes (`_COL`, `_COL_Hull{N}`, `_Collider`, `_Collision`) are skipped by the shared naming rules
 * Existing files are overwritten — use git to roll back unwanted variants
+
+### Textures ▸ AO
+
+Ambient occlusion from a source model into a texture in the target's UVs.
 
 ## Diagnostics and debug surfaces
 
@@ -257,12 +260,12 @@ Leave out `--depth 1 --branch upm` to work on Mesh Lab itself.
 1. Open **Tools → Mesh Lab → Open Mesh Lab**
 2. Select a `LODGroup` in the scene, or a GameObject with LOD children (LOD Gen and Prefab Builder can create the group)
 3. Use the tabs for your workflow:
-   - **UV2 Transfer**: Setup tab — toggle the stages (Analyze / Weld / SymSplit / Repack / Transfer) → **▶ Run Full Pipeline** → Apply UV2 / Save to Sidecar / Export FBX; Repack tab — standalone repack iteration; Transfer tab — per-LOD quality report
+   - **UV2 Transfer**: Setup page — the stages (Analyze / Weld / SymSplit / Repack / Transfer) as rows with their state, each with its switch and settings (every Repack setting under Repack, with Repack only) → **Run Full Pipeline**; Transfer page — per-LOD results, the quality report and **Apply UV2 to FBX** (a model without a LODGroup applies its UV2 on the Setup page, after Repack)
    - **LOD Gen**: configure ratios → Generate LODs (or create the LODGroup from the renderers)
    - **Remesh & Bake**: select the source root → run the stages in order (each re-runnable) → Save
    - **Collision**: choose the mode → Generate → Apply to Scene / Save to Sidecar
    - **Prefab Builder** / **Cleanup**: Scan → review → Fix
-   - **Vertex Color Baking**: AO mode — configure samples → Bake → Apply; Solid Color mode — add `(Color, suffix)` variants → Bake & Export All
+   - **Baking**: Vertices ▸ AO — configure samples → Bake → Apply; Vertices ▸ Colours — edit the stack (one solid colour to start) → Apply to Mesh, or add variants → Export Variants
 
 ## Requirements
 
@@ -311,7 +314,7 @@ Requirements: CMake 3.20+, C++17 compiler. xatlas and V-HACD are vendored in `Na
 * [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/TRANSFER_BENCHMARK.md)
 * [Light Probes](Documentation~/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
 * [FBX pipeline checklist](Documentation~/FBX_PIPELINE_CHECKLIST.md)
-* [Vertex Color Baking architecture](Documentation~/VERTEX_COLOR_BAKING_ARCHITECTURE.md)
+* [Baking (vertex colours) architecture](Documentation~/VERTEX_COLOR_BAKING_ARCHITECTURE.md)
 * [CHANGELOG](CHANGELOG.md)
 
 ## License

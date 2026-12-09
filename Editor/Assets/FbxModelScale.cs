@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
             {
                 // The FBX is written already: the bake is reported as failed, with what is left to do by hand.
-                outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to {holder.scale.x:0.####} by hand, and resize what it added";
+                outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:0.####}, {holder.scale.y:0.####}, {holder.scale.z:0.####}) by hand, and resize what it added";
                 UvtLog.Error($"[FBX Rename] '{modelPath}': {outcome.refusal}");
                 return outcome;
             }
@@ -98,7 +98,7 @@ namespace SashaRX.UnityMeshLab
             if (Math.Abs(factor - 1) < 1e-6f) return "the model is shown at its own scale: nothing to bake";
             holder = new Holder { file = FileOf(held), scene = chain.Count == 2, factor = factor, scale = own };
             if (holder.scene) holder.sceneObject = GlobalObjectId.GetGlobalObjectIdSlow(held);
-            else holder.path = PathBelowRoot(held);
+            else holder.path = CollisionHierarchyAnalyzer.RelativePath(held.root, held);
             string file = holder.file;
 
             var data = SidecarStore.Load(plan.modelPath);
@@ -121,7 +121,7 @@ namespace SashaRX.UnityMeshLab
             var added = FileIdRebind.AddedTo(guid, Ids(everything)).Where(f => f != file).ToList();
             if (added.Count > 0)
                 return $"{added.Count} scene/prefab file(s) add to the model outside '{holder.file}' ({string.Join(", ", added.Take(3))}): what they add would not be resized. Remove those first";
-            return ForeignMeshRefusal(instance, plan.modelPath) ?? HolderRefusal(holder, plan.model) ?? DownstreamRefusal(holder);
+            return ForeignMeshRefusal(instance, plan.modelPath) ?? HolderRefusal(holder, plan.model) ?? DownstreamRefusal(holder, plan.model);
         }
 
         // The picked instance shows what every level sets: a node of the model that shows or collides with a mesh
@@ -158,13 +158,6 @@ namespace SashaRX.UnityMeshLab
             return string.IsNullOrEmpty(path) ? t.gameObject.scene.path : path;
         }
 
-        // The object's path below its prefab's root ("" for the root itself).
-        static string PathBelowRoot(Transform t)
-        {
-            var names = new List<string>();
-            for (var at = t; at.parent != null; at = at.parent) names.Insert(0, at.name);
-            return string.Join("/", names);
-        }
 
         // The held instance must be the model's only use in its file (another would grow with the file, nothing
         // set back), and what the holder added to it must be resizable: a MeshCollider with a mesh of its own would not grow.
@@ -183,9 +176,8 @@ namespace SashaRX.UnityMeshLab
                         return false;
                     }
                     var filter = t.GetComponent<MeshFilter>();
-                    var meshCollider = t.GetComponent<MeshCollider>();
                     if ((filter != null && AssetDatabase.GetAssetPath(filter.sharedMesh) == modelPath)
-                        || (meshCollider != null && AssetDatabase.GetAssetPath(meshCollider.sharedMesh) == modelPath))
+                        || t.GetComponents<MeshCollider>().Any(c => AssetDatabase.GetAssetPath(c.sharedMesh) == modelPath))
                     {
                         why = $"'{t.name}' in '{holder.file}' shows a mesh of the model outside its instance; it would grow there";
                         return false;
@@ -195,9 +187,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!InAddedObject(root, t)) continue;
                     var filter = t.GetComponent<MeshFilter>();
-                    var meshCollider = t.GetComponent<MeshCollider>();
                     if ((filter != null && AssetDatabase.GetAssetPath(filter.sharedMesh) == modelPath)
-                        || (meshCollider != null && AssetDatabase.GetAssetPath(meshCollider.sharedMesh) == modelPath))
+                        || t.GetComponents<MeshCollider>().Any(c => AssetDatabase.GetAssetPath(c.sharedMesh) == modelPath))
                     {
                         why = $"'{t.name}', added in '{holder.file}', shows a mesh of the model: it would grow twice (with the file and with its resized object)";
                         return false;
@@ -217,7 +208,7 @@ namespace SashaRX.UnityMeshLab
 
         // A holder prefab's own additions (the objects and components the bake resizes) must not be set again or
         // referred to downstream (a scene or prefab built on the holder): those values would not be resized with them.
-        static string DownstreamRefusal(Holder holder)
+        static string DownstreamRefusal(Holder holder, GameObject model)
         {
             if (holder.scene) return null;
             var objects = new List<string>();
@@ -227,32 +218,36 @@ namespace SashaRX.UnityMeshLab
                 CollectAdded(root, root, objects, components);
                 return false;
             });
-            if (objects.Count == 0 && components.Count == 0) return null;
             var asset = AssetDatabase.LoadAssetAtPath<GameObject>(holder.file);
-            var held = string.IsNullOrEmpty(holder.path) ? asset.transform : asset.transform.Find(holder.path);
+            var held = CollisionHierarchyAnalyzer.Find(asset.transform, holder.path);
             if (held == null) return null;
-            var watched = new List<UnityEngine.Object>();
+            // The model's own MeshFilters and MeshColliders too: a file built on the holder that gives one another
+            // file's mesh would shrink it with the holder's scale while the model's meshes grow.
+            var watched = held.GetComponentsInChildren<Component>(true)
+                .Where(c => (c is MeshFilter || c is MeshCollider)
+                    && AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromOriginalSource(c)) == AssetDatabase.GetAssetPath(model))
+                .Cast<UnityEngine.Object>().ToList();
             foreach (string path in objects)
             {
-                var t = string.IsNullOrEmpty(path) ? held : held.Find(path);
+                var t = CollisionHierarchyAnalyzer.Find(held, path);
                 if (t == null) continue;
                 foreach (var c in t.GetComponentsInChildren<Component>(true)) { watched.Add(c); watched.Add(c.gameObject); }
             }
             foreach (var (path, type, index) in components)
             {
-                var t = string.IsNullOrEmpty(path) ? held : held.Find(path);
+                var t = CollisionHierarchyAnalyzer.Find(held, path);
                 var of = t != null ? t.GetComponents(type) : Array.Empty<Component>();
                 if (index < of.Length) watched.Add(of[index]);
             }
             var users = FileIdRebind.References(AssetDatabase.AssetPathToGUID(holder.file), Ids(watched));
             return users.Count > 0
-                ? $"{users.Count} scene/prefab file(s) set or refer to what '{holder.file}' added to the model ({string.Join(", ", users.Take(3))}): those values would not be resized. Revert them first"
+                ? $"{users.Count} scene/prefab file(s) set or refer to what '{holder.file}' added to the model, or to the model's meshes there, ({string.Join(", ", users.Take(3))}): those values would not be resized. Revert them first"
                 : null;
         }
 
         static void CollectAdded(Transform root, Transform node, List<string> objects, List<(string, Type, int)> components)
         {
-            string path = node == root ? "" : PathBelow(root, node);
+            string path = CollisionHierarchyAnalyzer.RelativePath(root, node);
             var counts = new Dictionary<Type, int>();
             foreach (var component in node.GetComponents<Component>())
             {
@@ -264,17 +259,11 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (Transform child in node)
             {
-                if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject)) objects.Add(PathBelow(root, child));
+                if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject)) objects.Add(CollisionHierarchyAnalyzer.RelativePath(root, child));
                 else CollectAdded(root, child, objects, components);
             }
         }
 
-        static string PathBelow(Transform root, Transform node)
-        {
-            var names = new List<string>();
-            for (var at = node; at != root && at != null; at = at.parent) names.Insert(0, at.name);
-            return string.Join("/", names);
-        }
 
         // Whether t is an object the holder added to the model, or below one (what Rescale resizes as a whole).
         static bool InAddedObject(Transform root, Transform t)
@@ -304,7 +293,7 @@ namespace SashaRX.UnityMeshLab
             var contents = PrefabUtility.LoadPrefabContents(holder.file);
             try
             {
-                var root = string.IsNullOrEmpty(holder.path) ? contents.transform : contents.transform.Find(holder.path);
+                var root = CollisionHierarchyAnalyzer.Find(contents.transform, holder.path);
                 if (root == null) throw new InvalidOperationException($"'{holder.path}' was not found in '{holder.file}'");
                 if (edit(root, new[] { contents }))
                 {
@@ -343,6 +332,8 @@ namespace SashaRX.UnityMeshLab
                     if (undo) Undo.RecordObject(child, "Bake Scale");
                     child.localPosition *= k;
                     child.localScale *= k;
+                    // An added prefab instance keeps its values as overrides: recorded, or the reload would bring the old ones back.
+                    if (PrefabUtility.IsPartOfPrefabInstance(child)) PrefabUtility.RecordPrefabInstancePropertyModifications(child);
                     continue;
                 }
                 RescaleBelow(child, k, warnings, undo);

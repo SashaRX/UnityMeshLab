@@ -29,6 +29,12 @@ AO bake and any later tool share one set of pure functions instead of stages wit
 | `VertexNoise.cs` | Perlin's improved 3D noise with a fixed permutation, and fBm. |
 | `VertexColorStackEval.cs` | A layer: source (Solid, Ramp of a field, Palette by element / submesh / mesh, Existing) → source blur → mask (terms joined, submesh bits) → mask blur → composite. The stack: base colour or existing colours, layers bottom to top, final blur. |
 
+2026-12-09: the tab is **Baking**, split into Vertices (AO, Colours) and Textures (AO). Solid
+Color is no longer a kind of its own: a solid colour is the Colours stack of one solid layer
+(`VertexColorStack.Solid`), and its variants are Colours' variants (a colour variant is a stack of
+one solid layer, its colour edited in the variant list). One path paints, previews, applies and
+exports every vertex colour.
+
 Plan: PR 1 the library and its tests; PR 2 the tab's layer stack UI on the shared layer with a
 live preview, each export variant a stack (a Solid Color variant is a stack of one solid
 layer); PR 3 presets saved as assets, curvature and baked AO as fields. Sections 1–8 below are

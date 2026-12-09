@@ -589,7 +589,7 @@ texture outputs through their texture controls.
 |---|---|---|
 | UV Transfer, LOD Gen, Cleanup | Current included context entries | Shared document save, including UVs, geometry, LODs and collision |
 | Prefab Builder | Same context, freshly validated | Same complete document save |
-| Vertex Color Baking | Computed AO/channel copies or painted solid-color meshes | Shared selected-channel save; Apply is optional |
+| Baking | Computed AO/channel copies or meshes the Colours stack was applied to | Shared selected-channel save; Apply is optional for AO |
 | Collision | Generated collision grouped by source FBX, plus context entries | Sidecar capture followed by shared document save |
 | Foliage | Captured normals/tangents and selected submesh masks | Shared channel writer with shading-selection adapter |
 | Remesh & Bake | Captured baked output, maps, materials and prefab | Shared atomic model writer |
