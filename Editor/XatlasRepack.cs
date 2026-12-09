@@ -1585,10 +1585,13 @@ namespace SashaRX.UnityMeshLab
                 float l2 = ShellQuality.ComputeL2Stretch(shell, tris, positions, uvFlat);
                 Dictionary<int, Vector2> Coordinates(float[] values) => shell.vertexIndices.ToDictionary(v => v,
                     v => new Vector2(values[v * 2], values[v * 2 + 1]));
-                var before = TransferCandidateQuality.Measure(shell, tris, positions, Coordinates(uvFlat), false);
+                // The shell's coordinates as they stand: read by every check below and, after ARAP, as the
+                // layout to beat (uvFlat itself changes only once a result is taken). Built once per shell.
+                var current = Coordinates(uvFlat);
+                var before = TransferCandidateQuality.Measure(shell, tris, positions, current, false);
                 if ((float.IsNaN(l2) || l2 < opts.stretchThreshold) && !before.NeedsRecovery
                     && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)
-                    && !FoldsOverItself(shell, tris, positions, Coordinates(uvFlat))) continue;
+                    && !FoldsOverItself(shell, tris, positions, current)) continue;
                 stretchedFound++;
                 var shellTriIndices = shell.faceIndices?.ToArray() ?? new int[0];
                 if (shellTriIndices.Length == 0) { skipped++; continue; }
@@ -1599,7 +1602,7 @@ namespace SashaRX.UnityMeshLab
                         positions, tris, shellTriIndices, shell.vertexIndices,
                         candidate, opts.arapIterations, out _, token))
                 {
-                    before = TransferCandidateQuality.Measure(shell, tris, positions, Coordinates(uvFlat));
+                    before = TransferCandidateQuality.Measure(shell, tris, positions, current);
                     var after = TransferCandidateQuality.Measure(shell, tris, positions, Coordinates(candidate));
                     // These are unpacked chart coordinates. Bounds are chosen by
                     // the packer; only metric and local contacts constrain ARAP.
