@@ -2046,7 +2046,8 @@ namespace SashaRX.UnityMeshLab
             string name = System.IO.Path.GetFileNameWithoutExtension(fullPath);
             string ext = System.IO.Path.GetExtension(fullPath);
             string backupPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(fullPath), name + "_main" + ext);
-            string backupAssetPath = (System.IO.Path.GetDirectoryName(assetPath) + "/" + name + "_main" + ext).Replace('\\', '/');
+            int slash = relativePath.LastIndexOf('/');
+            string backupAssetPath = relativePath.Substring(0, slash + 1) + name + "_main" + ext;
             string error = null;
             var job = new UiJob("Backup from main")
                 .OnWorker("Reading '" + relativePath + "' from main", worker =>
@@ -2084,7 +2085,7 @@ namespace SashaRX.UnityMeshLab
                     return $"[Backup] '{relativePath}' does not exist on branch 'main'. {existsErr.Trim()}";
                 token.ThrowIfCancellationRequested();
                 using (var proc = StartGitBinary(repoRoot, "cat-file", "--filters", "main:" + relativePath))
-                using (token.Register(() => { try { if (!proc.HasExited) proc.Kill(); } catch (Exception) { } }))
+                using (token.Register(() => StopGit(proc)))
                 {
                     var stderrBuf = new System.Text.StringBuilder();
                     proc.ErrorDataReceived += (s, e) => { if (e.Data != null) stderrBuf.AppendLine(e.Data); };
@@ -2107,7 +2108,22 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex) { return $"[Backup] Failed: {ex.Message}"; }
             finally
             {
-                try { if (System.IO.File.Exists(tempBackupPath)) System.IO.File.Delete(tempBackupPath); } catch (Exception) { }
+                try { if (System.IO.File.Exists(tempBackupPath)) System.IO.File.Delete(tempBackupPath); }
+                catch (Exception cleanup) when (cleanup is System.IO.IOException || cleanup is UnauthorizedAccessException)
+                {
+                    // A temporary file still held by the dying git: left beside the backup, harmless, and replaced next time.
+                    UvtLog.Verbose($"[Backup] '{tempBackupPath}' was not removed: {cleanup.Message}");
+                }
+            }
+        }
+
+        // A cancel: git is stopped. One that has ended meanwhile (or cannot be stopped any more) is left as it is.
+        static void StopGit(System.Diagnostics.Process proc)
+        {
+            try { if (!proc.HasExited) proc.Kill(); }
+            catch (Exception ended) when (ended is InvalidOperationException || ended is System.ComponentModel.Win32Exception)
+            {
+                UvtLog.Verbose($"[Backup] git had ended already: {ended.Message}");
             }
         }
 
