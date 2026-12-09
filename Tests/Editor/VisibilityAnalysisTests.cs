@@ -145,7 +145,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var vertices = new List<Vector3>();
             var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
-            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var bvh = TriangleRays.Build(vertices.ToArray(), panel);
             var eyes = new[] { new Vector3(0, 1.7f, 0), new Vector3(0, 1.7f, -50) };
             var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
             var settings = new VisibilitySettings { maxDistance = 20f };
@@ -159,7 +159,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var vertices = new List<Vector3>();
             var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
-            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var bvh = TriangleRays.Build(vertices.ToArray(), panel);
             var eyes = new[] { new Vector3(0, 1.7f, 0) };
             var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
             var sight = new VisibilityAnalysis.Sightings(1);
@@ -174,7 +174,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var vertices = new List<Vector3>();
             var panel = Quad(vertices, new Vector3(0, 1.7f, 5), Vector3.back, .5f);
-            var bvh = new TriangleBvh(vertices.ToArray(), panel);
+            var bvh = TriangleRays.Build(vertices.ToArray(), panel);
             var eyes = new[] { new Vector3(0, 1.7f, 0) };
             var samples = (new[] { new Vector3(0, 1.7f, 5) }, new[] { Vector3.back });
             using (var cancel = new CancellationTokenSource())
@@ -406,7 +406,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var vertices = new List<Vector3>();
             var ceiling = Quad(vertices, new Vector3(0, 1.2f, 0), Vector3.down, 5f);
-            var bvh = new TriangleBvh(vertices.ToArray(), ceiling);
+            var bvh = TriangleRays.Build(vertices.ToArray(), ceiling);
 
             var eyes = VisibilityAnalysis.Eyes(new[] { Vector3.zero }, new VisibilitySettings { eyeHeight = 1.7f, crouchEyeHeight = 0f, jumpHeight = 0f }, bvh);
 
@@ -420,7 +420,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var vertices = new List<Vector3>();
             var far = Quad(vertices, new Vector3(0, 50f, 0), Vector3.down, 1f);
-            var bvh = new TriangleBvh(vertices.ToArray(), far);
+            var bvh = TriangleRays.Build(vertices.ToArray(), far);
 
             var eyes = VisibilityAnalysis.Eyes(new[] { Vector3.zero }, new VisibilitySettings { eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = .5f }, bvh);
 
