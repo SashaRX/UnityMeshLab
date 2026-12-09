@@ -683,6 +683,7 @@ namespace SashaRX.UnityMeshLab
             if (!HasModel) return false;
             TakeModelChanges();
             if (!HasModel) return false;
+            if (useAsync) await PrepareTransferInputsAsync();
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
             var capture = TransferCaseCapture.Begin(ctx, this, runLabel);
@@ -746,9 +747,68 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        /// <summary>
+        /// <see cref="PrepareTransferInputs"/> as a job, for a click's run: the working chain reset in its first step,
+        /// each model's import settings set and the model reimported in a step of its own (<see cref="ModelReimport"/>),
+        /// the entries bound to the new import when every model is in. The click returns at once and the run goes on
+        /// after the task; a Cancel ends the task cancelled, the models not reached as they were. Where no job can start
+        /// (another holds the editor), the same in the caller's call. True when inputs were reimported.
+        /// </summary>
+        internal Task<bool> PrepareTransferInputsAsync()
+        {
+            var paths = UvTransferInputPreparation.FindPaths(ctx.MeshEntries);
+            if (paths.Count == 0) return Task.FromResult(false);
+            // Inside another job (the Prepare chain's run) its own step holds the call: prepared here.
+            if (UiJob.BusyReason != null || Application.isBatchMode) return Task.FromResult(PrepareTransferInputs());
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            UvTransferInputPreparation.Batch batch = null;
+            IDisposable previewChange = null;
+            bool started = ModelReimport.Start("Prepare UV input", paths,
+                () =>
+                {
+                    previewChange = PreservePreviewDuringMeshChange();
+                    ResetWorkingMeshesToFbx(everything: true);
+                    uv0Reports.Clear();
+                    uv0Analyzed = false;
+                    lastSymmetrySplitLods.Clear();
+                    batch = new UvTransferInputPreparation.Batch(ctx.MeshEntries, paths);
+                },
+                outcome =>
+                {
+                    try
+                    {
+                        if (outcome == UiJobOutcome.Done && batch != null)
+                        {
+                            batch.Finish();
+                            done.TrySetResult(true);
+                        }
+                        else
+                        {
+                            UvtLog.Warn($"[UV Input] Preparing the import {outcome.ToString().ToLowerInvariant()}: the run did not start. Models not reached keep their import.");
+                            done.TrySetCanceled();
+                        }
+                    }
+                    catch (Exception ex) { done.TrySetException(ex); }
+                    finally
+                    {
+                        batch?.Dispose();
+                        ctx.ClearAllCaches();
+                        previewChange?.Dispose();
+                        RequestRepaint?.Invoke();
+                    }
+                },
+                path => batch.PrepareImporter(path));
+            if (!started) return Task.FromResult(PrepareTransferInputs());
+            return done.Task;
+        }
+
         void RequirePreparedTransferInputs()
         {
-            if (PrepareTransferInputs())
+            if (PrepareTransferInputs()) ThrowInputsPrepared();
+        }
+
+        static void ThrowInputsPrepared()
+        {
                 throw new InvalidOperationException("UV inputs were reimported without mesh compression, optimization or importer welding. "
                     + "Previous working meshes and atlases were invalidated. Run Full Pipeline (or repeat Weld/Symmetry and Repack) before Transfer.");
         }
@@ -1365,6 +1425,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (entries.Count == 0) return;
             ClearReverseSummary();
+            if (useAsync) await PrepareTransferInputsAsync();
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
             using var _bench = BenchmarkRecorder.NewRun(ctx, "Repack",
@@ -1593,6 +1654,7 @@ namespace SashaRX.UnityMeshLab
 
         async Task ExecRepackPerMeshImpl(List<MeshEntry> entries, bool useAsync)
         {
+            if (useAsync) await PrepareTransferInputsAsync();
             PrepareTransferInputs();
             var groups = new Dictionary<string, List<MeshEntry>>();
             foreach (var e in entries)
@@ -1732,6 +1794,7 @@ namespace SashaRX.UnityMeshLab
         async Task ExecTransferAllImpl(bool useAsync)
         {
             using var previewChange = PreservePreviewDuringMeshChange();
+            if (useAsync && await PrepareTransferInputsAsync()) ThrowInputsPrepared();
             RequirePreparedTransferInputs();
             RequireForwardSourceAtlas(ctx.ForLod(ctx.SourceLodIndex));
             PrepareOwnUv2Sources(ctx.ForLod(ctx.SourceLodIndex));
@@ -1843,6 +1906,7 @@ namespace SashaRX.UnityMeshLab
         async Task ExecTransferLodImpl(int tLod, bool useAsync)
         {
             using var previewChange = PreservePreviewDuringMeshChange();
+            if (useAsync && await PrepareTransferInputsAsync()) ThrowInputsPrepared();
             RequirePreparedTransferInputs();
             var targets = ctx.ForLod(tLod);
             if (targets.Count == 0) return;

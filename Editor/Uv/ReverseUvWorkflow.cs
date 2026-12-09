@@ -78,7 +78,7 @@ namespace SashaRX.UnityMeshLab
             if(reverseUseForwardCharts && reversePrepareSeed && UvTransferInputPreparation.FindPaths(ctx.MeshEntries).Count>0)
             {
                 bool discards=ctx.MeshEntries.Any(HasWorkingResult);
-                try {PrepareTransferInputs();}
+                try { if (useAsync) await PrepareTransferInputsAsync(); else PrepareTransferInputs(); }
                 finally {if(discards) UvtLog.Warn("[ReverseUV] Preparing inputs without mesh compression, optimization or importer welding reset the previous working chain.");}
             }
             using var previewChange = PreservePreviewDuringMeshChange();
