@@ -202,13 +202,22 @@ namespace SashaRX.UnityMeshLab
             window.what = what;
             float listHeight = Mathf.Clamp(choice.rows.Count, 3, 12) * UiTheme.RowHeight;
             window.minSize = new Vector2(UiTheme.ResultMinWidth + UiTheme.SettingsWidth * .5f, listHeight + UiTheme.StackedListHeight * .5f);
-            UiDialogs.ShowModal(window);
+            // The list hears the keys while the window is up (it takes every key: nothing else of the editor does meanwhile).
+            UiKeys.Claim(ListKeys);
+            try { UiDialogs.ShowModal(window); }
+            finally { UiKeys.Release(); }
             return window.result;
         }
+
+        const string ListKeys = "FbxOverwrite.Files";
+        // The row the keys move: Space ticks it, Enter pings its file.
+        int focus;
 
         void OnGUI()
         {
             if (choice == null) { Close(); return; }
+            // The whole window is the arrow: a resize cursor of the window under it does not reach through.
+            EditorGUIUtility.AddCursorRect(new Rect(0f, 0f, position.width, position.height), MouseCursor.Arrow);
             var e = Event.current;
             if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape) { Finish(null); e.Use(); return; }
 
@@ -224,6 +233,7 @@ namespace SashaRX.UnityMeshLab
             else UiStatus.Note("These files are saved together: all of them or none.");
             UiList.Header((null, CheckColumn), ("FBX", 0f), ("Meshes", MeshesColumn), ("In scenes", PlacedColumn), (null, PingColumn));
             UiList.Rows(ref scroll, ref viewHeight, choice.rows, DrawRow);
+            RowKeys();
 
             EditorGUILayout.Space(UiTheme.SectionGap);
             using (new EditorGUILayout.HorizontalScope())
@@ -266,21 +276,40 @@ namespace SashaRX.UnityMeshLab
             return names.Count > 20 ? text + $"\n… and {names.Count - 20} more" : text;
         }
 
+        // Up / Down move the focused file, Space ticks it, Enter shows it in the Project window.
+        void RowKeys()
+        {
+            var key = UiList.Keys(ListKeys, ref scroll, viewHeight, choice.rows.Count, () => focus, out int at);
+            if (UiKeys.Moves(key)) { focus = at; Repaint(); return; }
+            if (at < 0 || at >= choice.rows.Count) return;
+            var row = choice.rows[at];
+            if (key == UiKey.Toggle && choice.Partial) row.save = !row.save;
+            else if (key == UiKey.Enter) Ping(row);
+            else return;
+            UiKeys.Use(ListKeys);
+            Repaint();
+        }
+
+        static void Ping(FbxOverwriteRow row)
+        {
+            var asset = AssetDatabase.LoadMainAssetAtPath(row.path);
+            if (asset != null) EditorGUIUtility.PingObject(asset);
+        }
+
         void DrawRow(FbxOverwriteRow row)
         {
-            using (UiList.Row())
+            int index = choice.rows.IndexOf(row);
+            using (var scope = UiList.Row(index == focus, focusedWindow == this))
             {
+                if (UiList.Pressed(ListKeys, scope.rect)) focus = index;
                 using (new EditorGUI.DisabledScope(!choice.Partial))
                     row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
                 GUILayout.Label(new GUIContent(row.FileName, row.path), GUILayout.ExpandWidth(true));
                 GUILayout.Label(row.meshes < 0 ? "—" : row.meshes.ToString(), GUILayout.Width(MeshesColumn));
                 UiStatus.Text(row.SeveralInstances ? UiState.Warning : UiState.NotRun, Placements(row.instances.Count), PlacedColumn,
                     PlacementNames(row.instances));
-                if (UiActions.Row("Ping", "Show the file in the Project window.", PingColumn))
-                {
-                    var asset = AssetDatabase.LoadMainAssetAtPath(row.path);
-                    if (asset != null) EditorGUIUtility.PingObject(asset);
-                }
+                if (UiActions.Row("Ping", "Show the file in the Project window (Enter on the focused row).", PingColumn))
+                    Ping(row);
             }
         }
 
