@@ -535,8 +535,10 @@ How it runs (`Editor/Tools/CollisionMeshTool.Preview.cs`):
   is fitted once for the same parts under the same limit.
 - While the result is of the plan before (or of the model before: a mesh edited, a node
   moved), the rows and the views show the preview and the tab says what the result is of; back
-  on what the result was made of, they show the result. Under the preview's lines the 3D view
-  shows the source LOD, before the first Generate too.
+  on what the result was made of, they show the result: a result made of the plan, the meshes
+  and the nodes as they stand is what is shown, whatever preview is still held (one of a plan
+  before, the one for this plan cancelled). Under the preview's lines the 3D view shows the
+  source LOD, before the first Generate too.
 
 What the preview does not do: it does not measure the fit (the miss and the air of each part
 are measured by Generate), and it keeps nothing for the save. It stops when the tab is left and

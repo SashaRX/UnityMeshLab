@@ -69,9 +69,17 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The preview was made for the plan and the meshes as they are now.</summary>
         internal bool PreviewCurrent => preview != null && ctx?.LodGroup != null && preview.key == PreviewKey();
 
-        // The views and the rows show the preview, not the result: there is one, and it was made of something else
-        // than the result was: another plan, another mesh, a node moved (the same key the preview is made again by).
-        bool PreviewShown => livePreview && preview != null && mode == CollisionMode.Parts && preview.key != madeKey;
+        // The key as of the last look (PreviewStep, ten times a second): what drawing compares the result with, so
+        // that a pass of drawing makes no key. Null before the first look at a model.
+        string previewNow;
+
+        // The result was made of the plan, the meshes and the nodes as they stand: it is what is shown, whatever
+        // preview is still held (one of a plan before, the one for this plan cancelled).
+        bool ResultCurrent => madeKey != null && madeKey == previewNow;
+
+        // The views and the rows show the preview, not the result: there is one, and the result is of something else
+        // than what stands now: another plan, another mesh, a node moved (the same key the preview is made again by).
+        bool PreviewShown => livePreview && preview != null && mode == CollisionMode.Parts && !ResultCurrent;
 
         // The pieces the views draw: the preview's while the result is of another plan or there is none, else the result's.
         List<Shown> PiecesShown => PreviewShown ? preview.shown : shownPieces;
@@ -184,6 +192,12 @@ namespace SashaRX.UnityMeshLab
             // The rows are read first (the plan is the shown model's from then on), and a job has the editor's attention.
             if (partRowsStale || JobBlockedBy != null) return;
             string key = PreviewKey();
+            if (key != previewNow)
+            {
+                previewNow = key;
+                Repaint();
+                SceneView.RepaintAll();
+            }
             if (key == previewStoppedKey) return;
             previewStoppedKey = null;
             if (key == preview?.key || key == previewRunningKey)

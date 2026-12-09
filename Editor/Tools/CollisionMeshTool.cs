@@ -177,6 +177,7 @@ namespace SashaRX.UnityMeshLab
             StopPreview();
             DropPreview();
             previewStoppedKey = null;
+            previewNow = null;
             DestroyGeneratedMeshes();
             existingStale = true;
             partRowsStale = true;
@@ -700,6 +701,8 @@ namespace SashaRX.UnityMeshLab
                     if (outcome != UiJobOutcome.Done) return;
                     RememberParts(sources, planned, modelSize);
                     madeKey = madeOf;
+                    // The result is of what stood when the job began; the next look corrects it if that changed meanwhile.
+                    previewNow = madeOf;
                     modelBudget = budget;
                     shownPieces.AddRange(shown);
                 });
