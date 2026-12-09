@@ -675,7 +675,11 @@ namespace SashaRX.UnityMeshLab
                     using (project.Use())
                         Commit();
                 })
-                .Then((_, __) => running?.Dispose());
+                .Then((_, __) =>
+                {
+                    running?.Dispose();
+                    project.Dispose();
+                });
 
             void Commit()
             {
@@ -708,7 +712,7 @@ namespace SashaRX.UnityMeshLab
         // What one staged change read of the project ahead of its plan, on a worker and in slices: the files that may use
         // the model, and which open scenes with unsaved changes hold it. The plan's checks and the rebind take these
         // through Use() instead of reading the whole project and the scenes in one call.
-        sealed class Project
+        sealed class Project : IDisposable
         {
             internal readonly string modelPath;
             internal string guid;
@@ -717,6 +721,22 @@ namespace SashaRX.UnityMeshLab
             internal readonly Dictionary<int, bool> scenes = new Dictionary<int, bool>();
 
             internal Project(string modelPath) { this.modelPath = modelPath; }
+
+            bool watching;
+
+            // An object changed in a scene after its check (a mesh of the model put on a MeshFilter meanwhile): the checks
+            // ahead no longer hold, and every scene's references are read again where the plan asks.
+            void Changed(ref ObjectChangeEventStream stream)
+            {
+                if (stream.length > 0) scenes.Clear();
+            }
+
+            public void Dispose()
+            {
+                if (!watching) return;
+                watching = false;
+                ObjectChangeEvents.changesPublished -= Changed;
+            }
 
             internal IDisposable Use() => new Scope(this);
 
@@ -740,6 +760,11 @@ namespace SashaRX.UnityMeshLab
             // Each open scene with unsaved changes: its instances (one step), then what its roots refer to, a root a step.
             internal IEnumerator<float> CheckScenes()
             {
+                if (!watching)
+                {
+                    watching = true;
+                    ObjectChangeEvents.changesPublished += Changed;
+                }
                 int count = SceneManager.sceneCount;
                 for (int i = 0; i < count && i < SceneManager.sceneCount; i++)
                 {
