@@ -59,10 +59,13 @@ namespace SashaRX.UnityMeshLab.Tests
 
         List<Mesh> Generated => (List<Mesh>)typeof(CollisionMeshTool).GetField("generatedMeshes", Private).GetValue(tool);
 
-        void SetMode(bool convex)
+        void SetMode(bool convex) => SetMode(convex ? 1 : 0);
+
+        // 0 Simplified, 1 Convex Decomposition, 2 Shapes.
+        void SetMode(int mode)
         {
             var field = typeof(CollisionMeshTool).GetField("mode", Private);
-            field.SetValue(tool, Enum.ToObject(field.FieldType, convex ? 1 : 0));
+            field.SetValue(tool, Enum.ToObject(field.FieldType, mode));
             typeof(CollisionMeshTool).GetField("convexResolution", Private).SetValue(tool, 10000);
         }
 
@@ -90,6 +93,8 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             tool = new CollisionMeshTool();
             tool.OnActivate(ctx, null);
+            // The tests that name no mode are about the job, on the quickest mode.
+            SetMode(false);
         }
 
         static int MeshCount => Resources.FindObjectsOfTypeAll<Mesh>().Length;
@@ -106,6 +111,46 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(36, mesh.triangles.Length);
                 Assert.AreEqual(8, mesh.vertexCount);
             }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ShapesOfABoxAreTheBox(bool asHulls)
+        {
+            Model(2);
+            SetMode(2);
+            typeof(CollisionMeshTool).GetField("shapesAsHulls", Private).SetValue(tool, asHulls);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Generated.Count);
+            foreach (var mesh in Generated)
+            {
+                Assert.AreEqual(36, mesh.triangles.Length);
+                Assert.AreEqual(8, mesh.vertexCount);
+                StringAssert.EndsWith(asHulls ? "_hull0" : "_collision", mesh.name);
+            }
+            Assert.AreEqual(2, Report.Count);
+            foreach (var node in Report)
+            {
+                Assert.AreEqual(CollisionReport.Built.Shapes, node.built, node.error);
+                Assert.AreEqual(1, node.shapes);
+                Assert.AreEqual(1, node.boxes);
+                Assert.AreEqual(asHulls, node.shapesAsHulls);
+                Assert.AreEqual(6 * 6 * 6 * 2, node.sourceTriangles);
+                Assert.AreEqual(12, node.resultTriangles);
+                Assert.IsTrue(node.fit.Measured);
+                Assert.Less(node.fit.MaxOfDiagonal, .01f);
+                Assert.IsFalse(CollisionReport.HasWarning(node));
+            }
+            // Kept as the sidecar reads it: one mesh per source, or hulls.
+            var kept = typeof(CollisionMeshTool).GetField("generatedMode", Private).GetValue(tool);
+            Assert.AreEqual(asHulls ? 1 : 0, (int)kept);
+        }
+
+        [Test]
+        public void TheTabStartsWithShapes()
+        {
+            var field = typeof(CollisionMeshTool).GetField("mode", Private);
+            Assert.AreEqual(2, (int)field.GetValue(new CollisionMeshTool()));
         }
 
         List<CollisionReport.Node> Report => (List<CollisionReport.Node>)typeof(CollisionMeshTool).GetField("lastReport", Private).GetValue(tool);

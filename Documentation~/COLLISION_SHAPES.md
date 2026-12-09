@@ -144,13 +144,32 @@ Max Shapes is per mesh of the model, so a model of several meshes has more.
 - Nothing here was run inside Unity: the numbers are from the package's code built and run
   outside the editor.
 
+## In the tab
+
+**Shapes** is the Collision tab's first mode and its default. Its settings are the three
+numbers above (Tolerance, Max Shapes, Ignore Parts Under; Corners per Hull under Fine-tuning)
+and how the result is kept:
+
+- **One Mesh**: all the shapes in one `_COL` mesh, a non-convex MeshCollider, as the hand-made
+  colliders are. For an object that does not move.
+- **Convex Hulls**: a `_COL_Hull{N}` mesh per shape, each a convex collider. For an object
+  that moves. Prepare's Colliders step makes a box along its node's axes a BoxCollider.
+
+The presets are the rows of the table above (Static, Static Rough, Dynamic, Dynamic Light)
+and **Surface**, the Simplified mode at its defaults. The result says, per source mesh, how
+many shapes and boxes were made, the fit measured both ways, whether every shape is within
+the tolerance or how far the shapes joined for Max Shapes stand from the model (a warning),
+and how many small parts were left out. The work is a job on a worker: progress and Cancel
+in the strip at the bottom of the window.
+
+**Convex Decomp** (CoACD / V-HACD) stays as the third mode, with its settings as they were,
+for a model Shapes does not suit.
+
 ## What follows
 
-1. The tab: **Shapes** as the first mode, as one mesh (a static object) or a convex hull per
-   shape (a moving one), with the report and the presets.
-2. **Simplified** keeps its triangle budget on a model of many elements.
-3. **Wrap**: a remeshed and simplified shell for rubble and organic models.
-4. The layers built around V-HACD and CoACD (part groups, element preparation, shape
+1. **Simplified** keeps its triangle budget on a model of many elements.
+2. **Wrap**: a remeshed and simplified shell for rubble and organic models.
+3. The layers built around V-HACD and CoACD (part groups, element preparation, shape
    fitting, the opening guard) leave the package once Shapes has been used on real work.
 
 ## Measuring again

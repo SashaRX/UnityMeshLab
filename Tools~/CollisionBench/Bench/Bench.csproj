@@ -20,6 +20,7 @@
     <Compile Include="../../../Tests/Editor/ConvexHullTests.cs" LinkBase="Tests" />
     <Compile Include="../../../Tests/Editor/CollisionShapesTests.cs" LinkBase="Tests" />
     <Compile Include="../../../Tests/Editor/CollisionTestShapes.cs" LinkBase="Tests" />
+    <Compile Include="../../../Tests/Editor/CollisionReportTests.cs" LinkBase="Tests" />
     <PackageReference Include="NUnit" Version="3.13.3" />
     <PackageReference Include="NUnitLite" Version="3.13.3" />
   </ItemGroup>
