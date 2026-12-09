@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var batch = System.Activator.CreateInstance(batchType, true);
             var tool = new VertexColorBakingTool();
             var flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            var reach = type.GetNestedType("OccluderReach", BindingFlags.NonPublic).GetMethod("Around", BindingFlags.Static | BindingFlags.NonPublic)
+            var reach = typeof(VertexAOOccluderReach).GetMethod("Around", BindingFlags.Static | BindingFlags.NonPublic)
                 .Invoke(null, new object[] { new Bounds(root.transform.position, Vector3.one * 100), 100f });
             int count = (int)type.GetMethod("CollectLiveCollisionOccluders", flags).Invoke(tool, new object[] { batch, root, reach });
             Assert.AreEqual(mixed ? 2 : 1, count);
