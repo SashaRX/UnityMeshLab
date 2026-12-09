@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -82,7 +83,8 @@ namespace SashaRX.UnityMeshLab
                 if (cancelled != null && cancelled()) return null;
                 var samples = new Sample[mesh.VertexCount];
                 bool hasNormals = mesh.normals != null && mesh.normals.Length == mesh.VertexCount;
-                for (int v = 0; v < samples.Length; v++)
+                // Each vertex's query stands alone and writes its own sample: on the cores, the same samples.
+                Parallel.For(0, samples.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, v =>
                 {
                     var p = mesh.positions[v];
                     TriangleBvh.HitResult hit = default;
@@ -90,7 +92,7 @@ namespace SashaRX.UnityMeshLab
                     if (hasNormals && mesh.normals[v].sqrMagnitude > 1e-12f)
                         hit = tree.FindNearestNormalFiltered(p, mesh.normals[v].normalized, normalsArray, NormalDotMin);
                     if (hit.triangleIndex < 0) hit = tree.FindNearest(p);
-                    if (hit.triangleIndex < 0) { samples[v] = new Sample { mesh0 = -1 }; continue; }
+                    if (hit.triangleIndex < 0) { samples[v] = new Sample { mesh0 = -1 }; return; }
                     int c0 = hit.triangleIndex * 3;
                     samples[v] = new Sample
                     {
@@ -99,7 +101,7 @@ namespace SashaRX.UnityMeshLab
                         mesh2 = cornerMesh[c0 + 2], vertex2 = cornerVertex[c0 + 2],
                         weights = hit.barycentric,
                     };
-                }
+                });
                 map[m] = samples;
             }
             return map;
