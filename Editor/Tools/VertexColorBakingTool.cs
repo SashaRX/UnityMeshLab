@@ -1149,6 +1149,8 @@ namespace SashaRX.UnityMeshLab
         public void ExportFbx(bool overwriteSource)
         {
             var owned = new List<Mesh>();
+            void Release() { foreach (var mesh in owned.Where(m => m != null)) UnityEngine.Object.DestroyImmediate(mesh); }
+            bool handedOff = false;
             try
             {
                 var entries = SaveEntries(owned);
@@ -1159,9 +1161,11 @@ namespace SashaRX.UnityMeshLab
                 }
                 int uv = bakeKind == BakeKind.AO ? VertexChannels.UvChannel(TargetChannel) : -1;
                 var intent = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
-                ctx.Assets.ExportToolEntries(entries, intent, overwriteSource);
+                // The save takes the copies over: they are destroyed when its last file is written.
+                handedOff = true;
+                ctx.Assets.SaveToolEntries(entries, intent, overwriteSource, Release);
             }
-            finally { foreach (var mesh in owned) UnityEngine.Object.DestroyImmediate(mesh); }
+            finally { if (!handedOff) Release(); }
         }
 
         // ── Bake ──
