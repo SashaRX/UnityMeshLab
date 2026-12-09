@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab
 
         void ValidateShape()
         {
-            if (!FoliageTargetSnapshot.Finite(proxyCenter) || !FoliageTargetSnapshot.Finite(proxyRotation))
+            if (!FiniteValues.Finite(proxyCenter) || !FiniteValues.Finite(proxyRotation))
                 throw new ArgumentException("Proxy center and rotation must be finite.");
             if (autoFitProxy)
             {

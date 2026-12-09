@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -20,7 +21,6 @@ namespace SashaRX.UnityMeshLab
             Finite(s.projectionThicknessRatio) && s.projectionThicknessRatio >= .01f && s.projectionThicknessRatio <= 1 &&
             CollisionOpeningGuard.Valid(s.maxClosedGap);
 
-        static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         /// <summary>The fit on a mesh, its hulls as meshes (main thread).</summary>
         internal static bool TryBuild(Mesh mesh, CollisionMeshBuilder.ConvexDecompSettings settings, int group,

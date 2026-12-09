@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -106,7 +107,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Separates nonfinite input from finite values that may represent a collapsed face.</summary>
-        static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
         /// <summary>Builds the shared intrinsic frame in double precision to avoid Float32 shear on thin triangles.</summary>
         internal static (double length,double x,double y) WorldFrame(Vector3 a,Vector3 b,Vector3 c,Matrix4x4 matrix)

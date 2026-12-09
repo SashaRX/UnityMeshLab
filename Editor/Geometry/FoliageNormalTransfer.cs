@@ -164,8 +164,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         static bool ValidHit(RemeshNative.IndexedMesh proxy, TriangleBvh.HitResult hit, float reach) =>
-            hit.triangleIndex < proxy.TriangleCount && FoliageTargetSnapshot.Finite(hit.distSq) && hit.distSq >= 0 && hit.distSq <= reach * reach &&
-            FoliageTargetSnapshot.Finite(hit.point) && FoliageTargetSnapshot.Finite(hit.barycentric) &&
+            hit.triangleIndex < proxy.TriangleCount && FiniteValues.Finite(hit.distSq) && hit.distSq >= 0 && hit.distSq <= reach * reach &&
+            FiniteValues.Finite(hit.point) && FiniteValues.Finite(hit.barycentric) &&
             Math.Abs(hit.barycentric.x + hit.barycentric.y + hit.barycentric.z - 1) < .001f &&
             hit.barycentric.x >= -.001f && hit.barycentric.y >= -.001f && hit.barycentric.z >= -.001f;
 
@@ -211,7 +211,7 @@ namespace SashaRX.UnityMeshLab
         {
             for (int i = 0; i < normals.Length; i++)
             {
-                if (!FoliageTargetSnapshot.Finite(normals[i]) || Math.Abs(normals[i].magnitude - 1) > .01f)
+                if (!FiniteValues.Finite(normals[i]) || Math.Abs(normals[i].magnitude - 1) > .01f)
                 {
                     throw new InvalidOperationException("Output normal is not finite/unit length.");
                 }

@@ -15,8 +15,8 @@ namespace SashaRX.UnityMeshLab
 
         internal static FoliagePrimitive[] FromSamples(Vector3[] samples, float radius, float variation, int seed, CancellationToken token)
         {
-            if (!FoliageTargetSnapshot.Finite(radius) || radius <= 0 ||
-                !FoliageTargetSnapshot.Finite(variation) || variation < 0 || variation > .95f)
+            if (!FiniteValues.Finite(radius) || radius <= 0 ||
+                !FiniteValues.Finite(variation) || variation < 0 || variation > .95f)
                 throw new ArgumentException("Sphere radius must be positive and radius variation must be 0–0.95.");
             token.ThrowIfCancellationRequested();
             var primitives = new FoliagePrimitive[samples.Length];
@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < primitives.Length; i++) {
                 if ((i & 255) == 0) token.ThrowIfCancellationRequested();
                 var sphere = primitives[i];
-                if (!FoliageTargetSnapshot.Finite(sphere.center) || !FoliageTargetSnapshot.Finite(sphere.radius) || sphere.radius <= 0) throw new ArgumentException("Invalid sphere.");
+                if (!FiniteValues.Finite(sphere.center) || !FiniteValues.Finite(sphere.radius) || sphere.radius <= 0) throw new ArgumentException("Invalid sphere.");
                 int first = i * template.positions.Length;
                 for (int v = 0; v < template.positions.Length; v++) mesh.positions[first + v] = sphere.center + template.positions[v] * sphere.radius;
                 for (int k = 0; k < template.indices.Length; k++) mesh.indices[i * template.indices.Length + k] = first + template.indices[k];

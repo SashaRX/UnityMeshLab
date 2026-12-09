@@ -9,6 +9,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -34,10 +35,6 @@ namespace SashaRX.UnityMeshLab
 
         // ── Values ──
 
-        internal static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
-        internal static bool Finite(Vector2 v) => Finite(v.x) && Finite(v.y);
-        internal static bool Finite(Vector3 v) => Finite(v.x) && Finite(v.y) && Finite(v.z);
-        internal static bool Finite(Vector4 v) => Finite(v.x) && Finite(v.y) && Finite(v.z) && Finite(v.w);
 
         /// <summary>
         /// Marks in <paramref name="bad"/> the vertices whose value in one stream is NaN or
