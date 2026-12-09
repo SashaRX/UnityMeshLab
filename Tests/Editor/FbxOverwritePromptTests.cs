@@ -90,6 +90,15 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AYesNoAnswerChoosesEveryFileOrNone()
+        {
+            var offered = new[] { "Assets/A.fbx", "Assets/B.fbx" };
+            CollectionAssert.AreEqual(offered, FoliageFbxExport.AllOrNone(_ => true)(offered));
+            Assert.IsEmpty(FoliageFbxExport.AllOrNone(_ => false)(offered));
+            Assert.IsEmpty(FoliageFbxExport.AllOrNone(null)(offered));
+        }
+
+        [Test]
         public void AModelNotPlacedInTheOpenScenesHasNoInstances()
         {
             var found = FbxOverwritePrompt.InstancesInOpenScenes(new[] { "Assets/__NoSuchModel__.fbx" });

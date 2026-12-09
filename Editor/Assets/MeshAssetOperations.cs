@@ -250,6 +250,19 @@ namespace SashaRX.UnityMeshLab
         internal bool Saving => saveJob != null;
         UiJob saveJob;
 
+        /// <summary>
+        /// Stops a save in flight before the next file and runs its end now: the files not reached keep their edits
+        /// unsaved. For the window's close, which destroys the working meshes the save reads.
+        /// </summary>
+        internal void StopSave()
+        {
+            var job = saveJob;
+            if (job == null || !job.IsRunning) return;
+            job.Cancel();
+            // The cancel is seen before any further step: this Advance ends the job and calls its Then.
+            job.Advance();
+        }
+
         /// <summary>Tests: run every save in the caller's call, as a job would run it, without waiting for frames.</summary>
         internal static bool InlineSaves;
 

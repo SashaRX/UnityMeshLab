@@ -218,6 +218,9 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.projectChanged -= ForgetEditTarget;
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
+            // A save between two files stops here and finishes its bookkeeping (the files written are imported and
+            // relinked, the rest marked unsaved) while the working meshes it reads still exist.
+            ctx?.Assets?.StopSave();
             DeactivateTool();
             if (ctx != null) {
                 ctx.BeforeRefresh -= PrepareModelSelection;

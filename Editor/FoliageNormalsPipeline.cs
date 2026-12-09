@@ -615,13 +615,17 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal string[] OverwriteFbx(Func<IReadOnlyList<string>, bool> confirm, Action<string, ImportAssetOptions> importAsset = null)
+            => OverwriteFbx(FoliageFbxExport.AllOrNone(confirm), importAsset);
+
+        /// <summary><paramref name="choose"/> answers the files to overwrite of those offered; none cancels.</summary>
+        internal string[] OverwriteFbx(Func<IReadOnlyList<string>, ICollection<string>> choose, Action<string, ImportAssetOptions> importAsset = null)
         {
             if (!CanApply) throw new InvalidOperationException("Build and transfer a current result first.");
             bool sourceCommitted = false;
             var importer = importAsset ?? AssetDatabase.ImportAsset;
             try
             {
-                return FoliageFbxExport.Overwrite(targets, confirm, (path, options) =>
+                return FoliageFbxExport.Overwrite(targets, choose, (path, options) =>
                 {
                     sourceCommitted = true; // The channel writer calls import only after committing the file.
                     importer(path, options);

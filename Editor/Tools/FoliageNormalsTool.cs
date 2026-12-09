@@ -830,14 +830,8 @@ namespace SashaRX.UnityMeshLab
             assetWriteInProgress = true;
             try
             {
-                var saved = pipeline.OverwriteFbx(sources =>
-                {
-                    var listed = sources.ToList();
-                    var picked = FbxOverwritePrompt.Ask("Overwrite FBX", "foliage normals and tangents of the selected submeshes in every captured LOD",
-                        listed.Select(path => (path, -1)));
-                    // The foliage save writes its files together: it goes on only when every one of them is picked.
-                    return listed.Count > 0 && listed.All(picked.Contains);
-                });
+                var saved = pipeline.OverwriteFbx((IReadOnlyList<string> sources) => (ICollection<string>)FbxOverwritePrompt.Ask("Overwrite FBX",
+                    "foliage normals and tangents of the selected submeshes in every captured LOD", sources.Select(path => (path, -1))));
                 if (saved.Length > 0) UvtLog.Info("[Foliage] Overwritten FBX: " + string.Join(", ", saved));
             }
             catch (Exception e) { UvtLog.Error("[Foliage] " + e.Message); }
