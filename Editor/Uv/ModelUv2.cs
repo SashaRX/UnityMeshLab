@@ -23,10 +23,11 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Whether the model at <paramref name="modelPath"/> has a lightmap UV that UV2 Transfer made: its sidecar holds
-        /// UV2 entries. A UV2 the file brought with it is not counted: the step makes one that is packed for the lightmap.
+        /// UV2 entries and sidecars are on, so every import replays them. With sidecars off an old sidecar is not replayed
+        /// and counts for nothing. A UV2 the file brought with it is not counted: the step makes one packed for the lightmap.
         /// </summary>
         internal static bool Has(string modelPath)
-            => !string.IsNullOrEmpty(modelPath) && SidecarStore.TryFindFirst(new[] { modelPath }, out _, out _, withUv2: true);
+            => Kept && !string.IsNullOrEmpty(modelPath) && SidecarStore.TryFindFirst(new[] { modelPath }, out _, out _, withUv2: true);
 
         /// <summary>Whether sidecars are on: the new UV2 is kept for every later import. Off, it lives until the model is imported again.</summary>
         internal static bool Kept => PostprocessorDefineManager.IsEnabled();
