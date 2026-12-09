@@ -38,15 +38,15 @@ namespace SashaRX.UnityMeshLab
         {
             token.ThrowIfCancellationRequested();
             var groups = RejectedCutGroups(input, token);
-            var parent = Enumerable.Range(0, input.indices.Length / 3).ToArray();
-            var blocked = new bool[parent.Length];
+            var parent = new DisjointSet(input.indices.Length / 3);
+            var blocked = new bool[parent.Count];
             var owners = RejectedCutEdgeOwners(input, token);
             JoinRejectedCutEdges(input, owners, parent, blocked, token);
             var refused = new HashSet<int>();
             foreach (var item in groups)
                 if (item.Value.count < 2 || !item.Value.unchanged || blocked[item.Key])
-                    refused.Add(RejectedCutRoot(parent, item.Key));
-            var restore = new HashSet<int>(groups.Keys.Where(f => !refused.Contains(RejectedCutRoot(parent, f))));
+                    refused.Add(parent.Find(item.Key));
+            var restore = new HashSet<int>(groups.Keys.Where(f => !refused.Contains(parent.Find(f))));
             if (restore.Count == 0) return null;
             var result = RejectedCutOutput(input, restore, token);
             bool metricFits=RejectedCutMetricsFit(input,result,restore,frame,token);
@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static void JoinRejectedCutEdges(RejectedForwardInput input, Dictionary<(Vector3,Vector3),List<int>> owners,
-            int[] parent, bool[] blocked, CancellationToken token)
+            DisjointSet parent, bool[] blocked, CancellationToken token)
         {
             var first = new Dictionary<(Vector3,Vector3),int>();
             for (int f = 0; f < input.output.sourceFaces.Length; ++f)
@@ -108,7 +108,7 @@ namespace SashaRX.UnityMeshLab
                     if (edge < 0) continue;
                     var key = RejectedCutEdgeKey(input, face, edge);
                     if (owners[key].Count > 2) blocked[face] = true;
-                    if (first.TryGetValue(key, out int other)) parent[RejectedCutRoot(parent, face)] = RejectedCutRoot(parent, other);
+                    if (first.TryGetValue(key, out int other)) parent.Union(face, other);
                     else first.Add(key, face);
                 }
             }
@@ -130,15 +130,6 @@ namespace SashaRX.UnityMeshLab
             if (compare == 0) compare = a.y.CompareTo(b.y);
             if (compare == 0) compare = a.z.CompareTo(b.z);
             return compare <= 0 ? (a,b) : (b,a);
-        }
-
-        static int RejectedCutRoot(int[] parent, int face)
-        {
-            while (parent[face] != face)
-            {
-                parent[face] = parent[parent[face]]; face = parent[face];
-            }
-            return face;
         }
 
         static RejectedForwardOutput RejectedCutOutput(RejectedForwardInput input, HashSet<int> restore, CancellationToken token)
