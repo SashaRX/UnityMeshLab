@@ -245,6 +245,125 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Pin", root.GetChild(1).GetChild(0).GetName());
         }
 
+        // A job run to its end, a frame per call (the editor update is not pumped in a test).
+        static void PumpJob(UiJob job)
+        {
+            Assert.IsTrue(job.Start(pump: false), "The job starts");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000)
+            {
+                job.Advance();
+                if (job.IsRunning) System.Threading.Thread.Yield();
+            }
+            Assert.IsFalse(job.IsRunning, "The job ended");
+        }
+
+        [Test]
+        public void TheStagedWriteEditsTheFileOnAWorkerAndGivesTheSameFile()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            FbxNodeRename.Outcome outcome = null;
+            UiJobOutcome? ended = null;
+            int main = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took)
+                .Then((o, _) => ended = o);
+            Assert.IsNull(outcome, "Nothing runs before the job does");
+            PumpJob(job);
+            Assert.AreEqual(UiJobOutcome.Done, ended);
+            Assert.IsNotNull(outcome);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.AreEqual(main, System.Threading.Thread.CurrentThread.ManagedThreadId);
+            using var document = FbxSourceDocument.Load(Path.GetFullPath(model));
+            var root = document.Scene.GetRootNode();
+            var names = Enumerable.Range(0, root.GetChildCount()).Select(i => root.GetChild(i).GetName()).ToList();
+            CollectionAssert.AreEqual(new[] { "Box", "Mount", "Other" }, names);
+            Assert.AreEqual("Box", root.GetChild(0).GetMesh().GetName());
+        }
+
+        [Test]
+        public void AStagedWriteCancelledBeforeItsWriteLeavesTheFileAsItWas()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            byte[] before = File.ReadAllBytes(Path.GetFullPath(model));
+            FbxNodeRename.Outcome outcome = null;
+            UiJobOutcome? ended = null;
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took)
+                .Then((o, _) => ended = o);
+            Assert.IsTrue(job.Start(pump: false));
+            job.Advance(); // the model read and the plan made, in slices
+            job.Cancel();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
+            Assert.AreEqual(UiJobOutcome.Cancelled, ended);
+            Assert.IsNull(outcome, "A cancelled change is not told as made");
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)), "The file is as it was");
+        }
+
+        [Test]
+        public void AStagedWriteRefusesWhenASceneHoldingTheModelGotUnsavedChangesWhileTheWorkerEdited()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            string scenePath = folder + "/Holder.unity";
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(model));
+            EditorSceneManager.SaveScene(scene, scenePath);
+            byte[] before = File.ReadAllBytes(Path.GetFullPath(model));
+            FbxNodeRename.Outcome outcome = null;
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took);
+            Assert.IsTrue(job.Start(pump: false));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            // The read and the plan in slices, until the worker stage begins; then the user edits the scene.
+            while (job.IsRunning && UvProgress.IsActive && !(UvProgress.Current.phase ?? "").Contains("editing") && clock.ElapsedMilliseconds < 60000)
+            {
+                job.Advance();
+                System.Threading.Thread.Yield();
+            }
+            new GameObject("Edited meanwhile");
+            EditorSceneManager.MarkSceneDirty(scene);
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
+            Assert.IsNotNull(outcome);
+            Assert.IsFalse(outcome.Done, "Refused at the commit");
+            StringAssert.Contains("unsaved changes", outcome.refusal);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)), "The file is as it was");
+        }
+
+        [Test]
+        public void AStagedWriteRefusesWhenTheFbxWasSavedFromElsewhereWhileTheWorkerEdited()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            string file = Path.GetFullPath(model);
+            FbxNodeRename.Outcome outcome = null;
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took);
+            Assert.IsTrue(job.Start(pump: false));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning && UvProgress.IsActive && !(UvProgress.Current.phase ?? "").Contains("editing") && clock.ElapsedMilliseconds < 60000)
+            {
+                job.Advance();
+                System.Threading.Thread.Yield();
+            }
+            // Another program saves the file meanwhile: the same bytes, a newer time.
+            File.SetLastWriteTimeUtc(file, File.GetLastWriteTimeUtc(file).AddSeconds(5));
+            byte[] before = File.ReadAllBytes(file);
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
+            Assert.IsNotNull(outcome);
+            Assert.IsFalse(outcome.Done, "Refused at the commit");
+            StringAssert.Contains("another program", outcome.refusal);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(file), "The file is as it was");
+        }
+
+        [Test]
+        public void AStagedWriteThatIsRefusedTellsTheRefusalAndWritesNothing()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            FbxNodeRename.Outcome outcome = null;
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming",
+                () => FbxNodeRename.Apply(model, new[] { new FbxNodeRename.Change("Nope[0]", "X") }), took => outcome = took);
+            PumpJob(job);
+            Assert.IsNotNull(outcome);
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains("not a node", outcome.refusal);
+        }
+
         [Test]
         public void ReferencesInsideAnInstanceMoveWithTheInstancesIds()
         {
