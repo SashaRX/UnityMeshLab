@@ -60,6 +60,10 @@ namespace SashaRX.UnityMeshLab
             return new TriangleRays(new TriangleBvh(vertices, triangles, cancel), null, vertices, triangles);
         }
 
+        /// <summary>A TriangleBvh built elsewhere, answered through this type (always managed).</summary>
+        internal static TriangleRays Of(TriangleBvh bvh)
+            => new TriangleRays(bvh ?? throw new ArgumentNullException(nameof(bvh)), null, bvh.Vertices, bvh.Triangles);
+
         /// <summary>Off: every new tree is a TriangleBvh (tests, benchmarks, a comparison by hand).</summary>
         internal static bool UseNative { get; set; } = true;
 

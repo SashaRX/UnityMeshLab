@@ -55,7 +55,7 @@ namespace SashaRX.UnityMeshLab
             Vector3[] allVerts;
             int[] allTris;
             Bounds bounds;
-            TriangleBvh bvh;
+            TriangleRays bvh;
             Vector3[] directions;
 
             CpuBake(VertexAOSettings settings) { this.settings = settings; }
@@ -131,7 +131,8 @@ namespace SashaRX.UnityMeshLab
             internal bool Bake(Func<bool> stop, Action<int, int> report = null)
             {
                 if (Empty) return true;
-                bvh = new TriangleBvh(allVerts, allTris);
+                // Embree (meshlab-rays) when the plugin loads, else TriangleBvh.
+                bvh = TriangleRays.Build(allVerts, allTris);
                 directions = MeshGeometry.SphereDirections(settings.sampleCount);
                 // Face normals for backface culling
                 Vector3[] faceNormals = settings.backfaceCulling ? MeshGeometry.FaceNormals(allVerts, allTris) : null;
@@ -260,6 +261,7 @@ namespace SashaRX.UnityMeshLab
             {
                 allVerts = null;
                 allTris = null;
+                bvh?.Dispose();
                 bvh = null;
                 directions = null;
                 foreach (var target in targets)

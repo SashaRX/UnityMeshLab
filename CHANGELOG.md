@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 - Rays through Intel Embree: the new `meshlab-rays` plugin (Embree 4.3.3, Apache-2.0, built from source into one library with no runtime of its own, Windows and Linux) answers occlusion, closest hit and nearest point over a triangle mesh 7–16× faster than the C# tree on rays and builds its tree 7× faster (`Documentation~/EMBREE_RAYS.md`, `Tools~/RayBench`). `TriangleRays` takes it when it loads and falls back to `TriangleBvh` otherwise (macOS for now); the log says once which runs. Visibility's wall tests (rooms behind doors, parkour) run on it first.
+- Vertex AO: the face-area correction that follows every bake (the GPU's too) and the CPU bake cast their rays in Embree where the `meshlab-rays` plugin loads; the correction asks only whether something is in the way (an occlusion query, which stops at the first hit).
 
 ### Changed
 - Collision tab ▸ Parts (Generate, Live Preview, Prepare's Collision step): the parts that are not in the cache are built on the cores, a core left to the editor, instead of one after another; a wrap (the native voxel shell) is still built alone. Each part is built as before, so every collider is the same, and the cache counts the same parts built and reused. Outside Unity, twelve proxy parts on 4 cores: 3.9 s → 1.5 s. Not run in Unity yet.
