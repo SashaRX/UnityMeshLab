@@ -173,14 +173,22 @@ namespace SashaRX.UnityMeshLab
                 bool wasOn = part.Any(e => e.include);
                 bool mixed = wasOn && part.Any(e => !e.include);
                 // A run switches meshes off for its length (a run over one mesh): the switches wait for it.
-                bool nowOn;
+                // Only a click changes the ticks: a box showing a mixed value returns false when merely drawn, and a
+                // run in flight unticks copies of one FBX mesh for its length (mixed), which unticked the whole mesh
+                // mid-run (the run then found no target and no source).
+                bool nowOn = wasOn;
                 using (new EditorGUI.DisabledScope(_pipelineInFlight))
                 {
+                    EditorGUI.BeginChangeCheck();
                     EditorGUI.showMixedValue = mixed;
-                    nowOn = EditorGUILayout.Toggle(wasOn, GUILayout.Width(UiTheme.CheckWidth));
+                    bool clicked = EditorGUILayout.Toggle(wasOn && !mixed, GUILayout.Width(UiTheme.CheckWidth));
                     EditorGUI.showMixedValue = false;
+                    if (EditorGUI.EndChangeCheck() && !_pipelineInFlight)
+                    {
+                        nowOn = mixed || clicked;
+                        SetIncluded(part, nowOn);
+                    }
                 }
-                if (nowOn != wasOn) SetIncluded(part, nowOn);
 
                 string blockedBy = RegenerateBlockedBy(key, part);
                 if (UiActions.Row("↻", "Pack '" + key + "' again alone: the whole pipeline (Analyze, Weld, Symmetry Split, Repack of its atlas, "
