@@ -142,12 +142,33 @@ Per model, at the defaults:
 - The surfaces need the native plugin (meshoptimizer); the boxes and hulls do not.
 - Nothing here was run inside Unity: the numbers are the bench's.
 
+## In the Collision tab
+
+**Proxy** is the tab's first mode and its default, in the place of Shapes: a collision mesh
+(`_COL`, a non-convex MeshCollider) per source mesh of the source LOD, built on a job's worker.
+The settings are Tolerance and Ignore Parts Under, with Max Triangles (0, no limit) and Corners
+per Hull under Fine-tuning. The report says per source mesh the parts made (boxes, hulls,
+surfaces), the fit beside the tolerance, the small and hidden parts left out, and as a warning a
+tolerance raised for Max Triangles or a limit still not met.
+
+The presets, measured on the same 23 models (mean per model):
+
+| preset | tolerance | parts left out under | triangles | miss p95 | miss max | air p95 | air max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Static Fine | 1% | 2% | 538 | 0.40 | 0.96 | 0.43 | 1.18 |
+| Static (default) | 2% | 4% | 330 | 0.71 | 1.69 | 0.84 | 1.78 |
+| Static Rough | 4% | 6% | 189 | 1.31 | 2.98 | 1.66 | 3.12 |
+| hand-made (15 models) | | | 356 | 0.89 | 2.01 | 1.04 | 2.98 |
+
+Surface is Simplified at its defaults. A moving object has no preset yet: it takes Convex
+Decomp until the Convex and Primitive generators below are in.
+
 ## What follows
 
 - The Collision tab as a tree of the model's parts, a method per row (Auto, Proxy, Wrap,
   Convex, Primitive, a LOD, the hand-made `_COL` kept, none, joined with its neighbours),
   settings inherited and overridden per row, a triangle limit for the whole model, presets and
-  a live preview; the collision shapes mode leaves the tab.
+  a live preview.
 - Convex and Primitive generators: one hull of a few corners, or the box, capsule or sphere
   that is no worse.
 - Wrap: a voxel shell and its simplification, for rubble, organic and broken geometry.

@@ -7,34 +7,30 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CollisionPresets
     {
-        /// <summary>How a collider is made: boxes and convex shapes per element, one simplified surface, a convex decomposition.</summary>
-        internal enum Method { Shapes, Simplified, Convex }
+        /// <summary>How a collider is made: a proxy of the model's own parts, one simplified surface, a convex decomposition.</summary>
+        internal enum Method { Proxy, Simplified, Convex }
 
         internal sealed class Preset
         {
             internal string name, tooltip;
             internal Method method;
-            internal CollisionShapes.Settings shapes;
-            /// <summary>Shapes: a convex hull each (a moving object) or all in one mesh (a static one).</summary>
-            internal bool shapesAsHulls;
+            internal CollisionProxy.Settings proxy;
             internal CollisionSimplifier.Settings simplified;
         }
 
         internal static readonly Preset[] All =
         {
-            Shapes("Static", "Static object: props, furniture, barriers, machines. One mesh collider made of boxes and convex shapes, a shape per part of the model, each within 1.5% of the model's size of it (3 cm on 2 m); at most 32 shapes, parts under 4% of the size left out.",
-                CollisionShapes.Settings.Default, false),
-            Shapes("Static Rough", "Static object far from the player, or a small one: one mesh collider of at most 12 boxes and convex shapes, each within 3% of the model's size of it, parts under 6% of the size left out.",
-                new CollisionShapes.Settings { tolerance = .03f, maxShapes = 12, minDetail = .06f, maxVertices = 12 }, false),
-            Shapes("Dynamic", "Moving object: at most 8 convex colliders, boxes where a box follows the part, each within 2% of the model's size of it where 8 are enough; parts under 5% of the size left out.",
-                new CollisionShapes.Settings { tolerance = .02f, maxShapes = 8, minDetail = .05f, maxVertices = 16 }, true),
-            Shapes("Dynamic Light", "Moving object, cheap: at most 4 convex colliders, boxes where a box follows the part; parts under 8% of the size left out.",
-                new CollisionShapes.Settings { tolerance = .03f, maxShapes = 4, minDetail = .08f, maxVertices = 12 }, true),
+            Proxy("Static", "Static object: props, furniture, barriers, machines. One mesh collider of the model's own parts, none of them cut: a box or a convex shape where one follows a part, the part's simplified surface where none does, each within 2% of the model's size of it (4 cm on 2 m); parts under 4% of the size left out.",
+                CollisionProxy.Settings.Default),
+            Proxy("Static Fine", "Static object the player touches closely: the same collider within 1% of the model's size (2 cm on 2 m), parts under 2% of the size left out. About one and a half times the triangles of Static.",
+                new CollisionProxy.Settings { tolerance = .01f, maxTriangles = 0, minDetail = .02f, maxVertices = 16 }),
+            Proxy("Static Rough", "Static object far from the player, or a small one: the same collider within 4% of the model's size, parts under 6% of the size left out. A little over half the triangles of Static.",
+                new CollisionProxy.Settings { tolerance = .04f, maxTriangles = 0, minDetail = .06f, maxVertices = 12 }),
             new Preset
             {
                 name = "Surface", method = Method.Simplified,
                 tooltip = "Walls, floors, stairs, ground, a building's shell: one mesh collider that follows the model's surface, about 256 triangles, never more than 1% of the size off (2 cm on 2 m), edges turning by 20° kept.",
-                shapes = CollisionShapes.Settings.Default,
+                proxy = CollisionProxy.Settings.Default,
                 simplified = DefaultSimplified,
             },
         };
@@ -47,9 +43,9 @@ namespace SashaRX.UnityMeshLab
             targetTriangles = CollisionSimplifier.DefaultTriangles, maxError = CollisionSimplifier.BudgetMaxError, featureAngle = CollisionSimplifier.DefaultFeatureAngle,
         };
 
-        static Preset Shapes(string name, string tooltip, CollisionShapes.Settings shapes, bool asHulls) => new Preset
+        static Preset Proxy(string name, string tooltip, CollisionProxy.Settings proxy) => new Preset
         {
-            name = name, tooltip = tooltip, method = Method.Shapes, shapes = shapes, shapesAsHulls = asHulls,
+            name = name, tooltip = tooltip, method = Method.Proxy, proxy = proxy,
             simplified = DefaultSimplified,
         };
 
@@ -57,21 +53,21 @@ namespace SashaRX.UnityMeshLab
         /// The preset these settings are, or -1: one of the method chosen, with that method's settings.
         /// No preset is a convex decomposition: that method's settings are its own.
         /// </summary>
-        internal static int Matching(Method method, CollisionShapes.Settings shapes, bool shapesAsHulls, CollisionSimplifier.Settings simplified)
+        internal static int Matching(Method method, CollisionProxy.Settings proxy, CollisionSimplifier.Settings simplified)
         {
             for (int i = 0; i < All.Length; i++)
             {
                 var preset = All[i];
                 if (preset.method != method) continue;
-                bool same = method == Method.Shapes ? preset.shapesAsHulls == shapesAsHulls && SameShapes(preset.shapes, shapes)
+                bool same = method == Method.Proxy ? SameProxy(preset.proxy, proxy)
                     : method == Method.Simplified && SameSimplified(preset.simplified, simplified);
                 if (same) return i;
             }
             return -1;
         }
 
-        static bool SameShapes(CollisionShapes.Settings a, CollisionShapes.Settings b) =>
-            Mathf.Approximately(a.tolerance, b.tolerance) && a.maxShapes == b.maxShapes &&
+        static bool SameProxy(CollisionProxy.Settings a, CollisionProxy.Settings b) =>
+            Mathf.Approximately(a.tolerance, b.tolerance) && a.maxTriangles == b.maxTriangles &&
             Mathf.Approximately(a.minDetail, b.minDetail) && a.maxVertices == b.maxVertices;
 
         static bool SameSimplified(CollisionSimplifier.Settings a, CollisionSimplifier.Settings b) =>
