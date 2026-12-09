@@ -7,8 +7,8 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CollisionPresets
     {
-        /// <summary>How a collider is made: a proxy of the model's own parts, one simplified surface, a convex decomposition.</summary>
-        internal enum Method { Proxy, Simplified, Convex }
+        /// <summary>How a collider is made: a proxy of the model's own parts, one simplified surface, a convex decomposition, one convex shape.</summary>
+        internal enum Method { Proxy, Simplified, Convex, Shape }
 
         internal sealed class Preset
         {
@@ -16,6 +16,7 @@ namespace SashaRX.UnityMeshLab
             internal Method method;
             internal CollisionProxy.Settings proxy;
             internal CollisionSimplifier.Settings simplified;
+            internal CollisionConvex.Settings shape;
         }
 
         internal static readonly Preset[] All =
@@ -26,12 +27,17 @@ namespace SashaRX.UnityMeshLab
                 new CollisionProxy.Settings { tolerance = .01f, maxTriangles = 0, minDetail = .02f, maxVertices = 16 }),
             Proxy("Static Rough", "Static object far from the player, or a small one: the same collider within 4% of the model's size, parts under 6% of the size left out. A little over half the triangles of Static.",
                 new CollisionProxy.Settings { tolerance = .04f, maxTriangles = 0, minDetail = .06f, maxVertices = 12 }),
+            Shape("Dynamic", "Object that moves: a crate, a chair, a barrel, debris. One convex collider per mesh, nothing cut: the mesh's hull on at most 16 corners, a box where a box stands within 2% of its size. It closes what is hollow or bent in the mesh, as one shape must.",
+                CollisionConvex.Settings.Default),
+            Shape("Dynamic Primitive", "Object that moves, at the least cost: the closest of a box, a capsule and a sphere around each mesh (a box unless a round shape is clearly closer). Rougher than Dynamic.",
+                new CollisionConvex.Settings { want = CollisionConvex.Want.Primitive, tolerance = .02f, maxVertices = 16 }),
             new Preset
             {
                 name = "Surface", method = Method.Simplified,
                 tooltip = "Walls, floors, stairs, ground, a building's shell: one mesh collider that follows the model's surface, about 256 triangles, never more than 1% of the size off (2 cm on 2 m), edges turning by 20° kept.",
                 proxy = CollisionProxy.Settings.Default,
                 simplified = DefaultSimplified,
+                shape = CollisionConvex.Settings.Default,
             },
         };
 
@@ -46,20 +52,28 @@ namespace SashaRX.UnityMeshLab
         static Preset Proxy(string name, string tooltip, CollisionProxy.Settings proxy) => new Preset
         {
             name = name, tooltip = tooltip, method = Method.Proxy, proxy = proxy,
-            simplified = DefaultSimplified,
+            simplified = DefaultSimplified, shape = CollisionConvex.Settings.Default,
+        };
+
+        static Preset Shape(string name, string tooltip, CollisionConvex.Settings shape) => new Preset
+        {
+            name = name, tooltip = tooltip, method = Method.Shape, proxy = CollisionProxy.Settings.Default,
+            simplified = DefaultSimplified, shape = shape,
         };
 
         /// <summary>
         /// The preset these settings are, or -1: one of the method chosen, with that method's settings.
         /// No preset is a convex decomposition: that method's settings are its own.
         /// </summary>
-        internal static int Matching(Method method, CollisionProxy.Settings proxy, CollisionSimplifier.Settings simplified)
+        internal static int Matching(Method method, CollisionProxy.Settings proxy, CollisionSimplifier.Settings simplified,
+            CollisionConvex.Settings shape)
         {
             for (int i = 0; i < All.Length; i++)
             {
                 var preset = All[i];
                 if (preset.method != method) continue;
                 bool same = method == Method.Proxy ? SameProxy(preset.proxy, proxy)
+                    : method == Method.Shape ? SameShape(preset.shape, shape)
                     : method == Method.Simplified && SameSimplified(preset.simplified, simplified);
                 if (same) return i;
             }
@@ -69,6 +83,9 @@ namespace SashaRX.UnityMeshLab
         static bool SameProxy(CollisionProxy.Settings a, CollisionProxy.Settings b) =>
             Mathf.Approximately(a.tolerance, b.tolerance) && a.maxTriangles == b.maxTriangles &&
             Mathf.Approximately(a.minDetail, b.minDetail) && a.maxVertices == b.maxVertices;
+
+        static bool SameShape(CollisionConvex.Settings a, CollisionConvex.Settings b) =>
+            a.want == b.want && Mathf.Approximately(a.tolerance, b.tolerance) && a.maxVertices == b.maxVertices;
 
         static bool SameSimplified(CollisionSimplifier.Settings a, CollisionSimplifier.Settings b) =>
             Mathf.Approximately(a.maxError, b.maxError) && Mathf.Approximately(a.featureAngle, b.featureAngle) &&
