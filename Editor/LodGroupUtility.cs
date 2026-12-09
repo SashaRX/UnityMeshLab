@@ -352,7 +352,7 @@ namespace SashaRX.UnityMeshLab
         static void KeepMaterials(Renderer generated, Renderer imported)
         {
             // Not a visible preview's material: the imported renderer has no backup to restore it from.
-            var materials = UvToolHub.OriginalPreviewMaterials(generated, forAssetWrite: true);
+            var materials = PreviewMaterials.Original(generated, forAssetWrite: true);
             if (materials.SequenceEqual(imported.sharedMaterials)) return;
             Undo.RecordObject(imported, "Adopt Written LODs");
             imported.sharedMaterials = materials;

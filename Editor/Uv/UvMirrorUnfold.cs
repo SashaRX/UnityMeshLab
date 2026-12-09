@@ -582,7 +582,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static int CloseCuts(Vector3[] positions, Vector2[] uv, float tolerance)
         {
-            var places = new Dictionary<Vector3, List<int>>();
+            var places = new Dictionary<Vector3, List<int>>(ExactVector3Comparer.Instance);
             int moved = 0;
             for (int v = 0; v < uv.Length && v < positions.Length; ++v)
             {

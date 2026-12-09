@@ -239,7 +239,7 @@ namespace SashaRX.UnityMeshLab
             tetrahedralize(rest.Select(i => positions[i]).ToArray(), out var indices, out var output);
             if (indices == null || output == null)
                 return found;
-            var byPosition = new Dictionary<Vector3, int>();
+            var byPosition = new Dictionary<Vector3, int>(ExactVector3Comparer.Instance);
             foreach (int i in rest)
                 byPosition.TryAdd(positions[i], i);
             // The tetrahedra on each probe of the rest, in probe indices.
@@ -417,7 +417,7 @@ namespace SashaRX.UnityMeshLab
             tetrahedralize(local, out var indices, out var output);
             if (indices == null || output == null)
                 return false;
-            var byPosition = new Dictionary<Vector3, int>();
+            var byPosition = new Dictionary<Vector3, int>(ExactVector3Comparer.Instance);
             for (int k = 0; k < local.Length; k++)
                 byPosition.TryAdd(local[k], neighbours[k]);
             const float Tolerance = -1e-4f;

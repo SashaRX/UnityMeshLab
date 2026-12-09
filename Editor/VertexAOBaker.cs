@@ -389,23 +389,5 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static Mesh CreateGroundQuad(Bounds bounds, float offset)
-        {
-            float y = bounds.min.y - offset;
-            float extend = Mathf.Max(bounds.size.x, bounds.size.z) * 2.5f;
-            float cx = bounds.center.x, cz = bounds.center.z;
-
-            var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-            mesh.SetVertices(new[]
-            {
-                new Vector3(cx - extend, y, cz - extend),
-                new Vector3(cx + extend, y, cz - extend),
-                new Vector3(cx + extend, y, cz + extend),
-                new Vector3(cx - extend, y, cz + extend),
-            });
-            mesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
-            mesh.RecalculateBounds();
-            return mesh;
-        }
     }
 }

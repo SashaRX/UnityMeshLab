@@ -38,7 +38,7 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="showAgain"/> (a save, play mode) an owner shows its preview again afterwards; without
         /// it (another preview takes the model, a rebuild) it leaves the model to the caller.</summary>
         /// <summary>The preview materials the owners put on <paramref name="renderer"/> and the slots they
-        /// replaced, for UvToolHub.OriginalPreviewMaterials to unwind.</summary>
+        /// replaced, for PreviewMaterials.Original to unwind.</summary>
         internal static void CollectMaterialLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
         {
             foreach (var collect in materialLayers.Values.ToList())

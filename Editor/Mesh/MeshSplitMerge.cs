@@ -646,7 +646,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     ReplaceInLodGroup(ctx.LodGroup, part, new List<Renderer> { imported }, undoLabel);
                     // The imported node takes what the part had: its materials and renderer settings.
-                    var materials = UvToolHub.OriginalPreviewMaterials(part, forAssetWrite: true);
+                    var materials = PreviewMaterials.Original(part, forAssetWrite: true);
                     Undo.RecordObject(imported, undoLabel);
                     RendererSettings.Copy(part, imported, includeMaterials: false);
                     if (!materials.SequenceEqual(imported.sharedMaterials)) imported.sharedMaterials = materials;

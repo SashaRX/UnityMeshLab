@@ -704,12 +704,5 @@ namespace SashaRX.UnityMeshLab
             return sum.sqrMagnitude > 1e-8f ? sum.normalized : Vector3.up;
         }
 
-        static string PartitionSizes(List<List<int>> components)
-        {
-            var parts = new string[components.Count];
-            for (int i = 0; i < components.Count; i++)
-                parts[i] = components[i].Count.ToString();
-            return string.Join(" + ", parts);
-        }
     }
 }

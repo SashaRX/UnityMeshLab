@@ -200,7 +200,7 @@ namespace SashaRX.UnityMeshLab
             if (positions.Length < 4)
                 return neighbours;
             tetrahedralize(positions, out var indices, out var output);
-            var byPosition = new Dictionary<Vector3, int>();
+            var byPosition = new Dictionary<Vector3, int>(ExactVector3Comparer.Instance);
             for (int i = 0; i < positions.Length; i++)
                 byPosition.TryAdd(positions[i], i);
             int Original(int k) => byPosition.TryGetValue(output[k], out int i) ? i : -1;
