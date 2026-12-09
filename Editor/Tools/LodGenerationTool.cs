@@ -455,13 +455,9 @@ namespace SashaRX.UnityMeshLab
             generateLodCount = UiFields.IntSlider("Count", "How many levels to make after the last one kept.", generateLodCount, 1, 4);
             DrawPreviewChoice(generateLodCount);
             DrawSourceReduction();
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                generateReductionStep = UiFields.Slider("Reduction per LOD", "How many times fewer triangles each level may keep than the one before.",
-                    generateReductionStep, 2, 8);
-                if (UiActions.Button("Set", $"Set every ratio to {generateReductionStep:F1}× fewer triangles than the level before."))
-                    generateLodRatios = SteppedRatios(lastRatio, generateReductionStep, 4);
-            }
+            generateReductionStep = UiFields.Slider("Reduction per LOD", "How many times fewer triangles each level may keep than the one before.",
+                generateReductionStep, 2, 8, "Set", $"Set every ratio to {generateReductionStep:F1}× fewer triangles than the level before.", out bool setRatios);
+            if (setRatios) generateLodRatios = SteppedRatios(lastRatio, generateReductionStep, 4);
             if (lastRatio < 1f)
                 for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
                     if (generateLodRatios[i] >= lastRatio && lastRatio > 0.01f)
