@@ -28,7 +28,7 @@ namespace SashaRX.UnityMeshLab
                 internal string guid;
                 internal bool binary;
                 // The GUIDs the file names. A binary file's are not in its text: they are what Unity's asset database
-                // says it depends on directly, read on the main thread a few files a step (ReadBinaryNames); until
+                // says it depends on (directly or through other assets), read on the main thread a few files a step (ReadBinaryNames); until
                 // then namesRead is false and the file is asked about by itself.
                 internal string[] names = Array.Empty<string>();
                 internal bool namesRead;
@@ -94,7 +94,7 @@ namespace SashaRX.UnityMeshLab
                 => entries.Where(e => e.Value.binary && !e.Value.namesRead).Select(e => (e.Key, e.Value.stamp)).ToList();
 
             /// <summary>
-            /// What the asset database says the binary file depends on directly, by GUID; kept only while the file stands
+            /// What the asset database says the binary file depends on, directly or not, by GUID; kept only while the file stands
             /// as it was listed (an update since, which read it again, keeps its own entry).
             /// </summary>
             internal bool SetBinaryNames(string file, (long, long) stamp, string[] guids)

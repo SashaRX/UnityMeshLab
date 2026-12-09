@@ -74,7 +74,7 @@ Editor/Assets/FbxNodeRename.cs | project-scan | 2 | DEBT (reStruct thread): Uses
 Editor/Assets/FbxNodeRename.cs | save-assets | 3 | SaveAssets before a write, so the rebind's reimport keeps unsaved asset edits; OpenScene to rebind a scene that is not open.
 Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | Prepare's concave-polygon read runs on a worker in a job's run (the tab, the menu, Run on Import: ModelFileReads.Prefetch), inline only in batch mode; DEBT: a save's quad count (LargePolygons) loads the file on the main thread.
 Editor/Assets/FbxStructureWrite.cs | fbx-load | 1 | DEBT: the deformed-mesh names, read once per file version (cached by write time) on the main thread.
-Editor/Assets/FileIdRebind.BinaryNames.cs | project-scan | 1 | One binary asset's direct dependencies per call, a step per few files (ReadBinaryNames), once per file version (kept in the reference index in Library/); the asset database has no worker-side query.
+Editor/Assets/FileIdRebind.BinaryNames.cs | project-scan | 1 | One binary asset's dependencies per call, a step per few files (ReadBinaryNames), once per file version (kept in the reference index in Library/); the asset database has no worker-side query.
 Editor/Assets/FileIdRebind.cs | project-scan | 2 | DEBT (reStruct thread): GetDependencies of every text asset under Assets/ for a rebind outside a staged change; BinaryDependents asks only binary files the index has not read.
 Editor/Assets/MeshAssetOperations.cs | import | 7 | Imports of written FBX files and of sidecar replays, one per file a step in a save job; Unity's import cannot be split.
 Editor/Assets/SidecarStore.cs | save-assets | 2 | After writing or clearing sidecar assets.
