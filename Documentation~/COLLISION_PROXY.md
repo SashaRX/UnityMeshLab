@@ -512,7 +512,7 @@ trust: a part is found as built only by the geometry read now.
 How it runs (`Editor/Tools/CollisionMeshTool.Preview.cs`):
 
 - The editor's update drives it, as it drives the Simplified estimate; a pass of drawing only
-  draws. Ten times a second the plan, the model's meshes on every level (each with its counts, its
+  draws. Ten times a second the plan, the model's meshes on every level (each with its placement against the model, its counts, its
   bounds and how often the editor marked it changed) and its hierarchy are compared, as one
   key, with the key of the preview shown and of the run under way. A mesh edited in place with
   none of these changed is not seen by the preview; Generate reads it all the same.

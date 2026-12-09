@@ -94,18 +94,35 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// What a preview is made of, as a key: the model, its meshes on every level (each with what tells its contents
         /// from before without reading them: its counts, its bounds, how often the editor marked it changed)
-        /// and its hierarchy as read, whether a shell can be made, and the plan. Two equal keys make the same
+        /// and where it stands against the model, the hierarchy as read, whether a shell can be made, and the plan. Two equal keys make the same
         /// parts, as far as a mesh edited in place shows in its stamp; Generate reads the meshes themselves.
         /// </summary>
         string PreviewKey()
         {
             var key = new System.Text.StringBuilder(EstimateSourceKey());
             key.Append('/').Append(previewHierarchy).Append(WrapAvailable ? "|w" : "|-");
-            // Every level's meshes, not the source level's alone: a part made as a LOD is another level's mesh.
+            // Every level's meshes, not the source level's alone: a part made as a LOD is another level's mesh. And
+            // where each stands against the model: meshes joined into a part are put together by their placement,
+            // and a node moved is no change of the hierarchy.
+            var toModel = ctx.LodGroup.transform.worldToLocalMatrix;
             if (ctx.MeshEntries != null)
                 foreach (var entry in ctx.MeshEntries)
+                {
                     key.Append('|').Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh));
+                    if (entry.renderer != null) key.Append('@').Append(PlacementHash(toModel * entry.renderer.transform.localToWorldMatrix));
+                }
             return key.Append('|').Append(JsonUtility.ToJson(plan)).ToString();
+        }
+
+        // A placement as a number: every coefficient's bits, so a node moved by the least step is another.
+        static ulong PlacementHash(Matrix4x4 placement)
+        {
+            ulong hash = 14695981039346656037UL;
+            unchecked
+            {
+                for (int i = 0; i < 16; i++) hash = (hash ^ (uint)placement[i].GetHashCode()) * 1099511628211UL;
+            }
+            return hash;
         }
 
         /// <summary>
