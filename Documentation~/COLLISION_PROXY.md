@@ -1,0 +1,185 @@
+# Collision proxy
+
+How a collider is made from a model without cutting the model: what engines and packages do,
+what `CollisionProxy.Build` does, and what it measures on real models. The numbers come from
+`Tools~/CollisionBench` and can be measured again at any time.
+
+## How colliders are made elsewhere
+
+The collision shapes generator before this one (`COLLISION_SHAPES.md`) cut every part of a
+model into slabs until a box or a hull followed each piece. That is the same family as V-HACD
+and CoACD, an automatic decomposition, and it was turned down for that reason. What engines
+and packages do instead:
+
+- **Two colliders, not one.** Unreal keeps a *simple* collision (boxes, spheres, capsules,
+  convex hulls) and a *complex* one (the triangle mesh) per model
+  ([Simple versus Complex Collision](https://dev.epicgames.com/documentation/en-us/unreal-engine/simple-versus-complex-collision-in-unreal-engine)).
+  Unity has the same split: a non-convex MeshCollider only for what does not move (never on a
+  non-kinematic Rigidbody), a convex one limited to 255 triangles, primitives and compounds of
+  as few primitives as possible for what moves
+  ([Mesh collider](https://docs.unity.com/en-us/engine/6000.6/manual/physics-section/physics-overview/collision-section/collider-shapes/mesh-colliders/class-mesh-collider),
+  [collider types](https://docs.unity.com/en-us/engine/6000.6/manual/physics-section/physics-overview/physics-optimization/cpu/collider-types)).
+  PhysX limits a convex mesh to 255 vertices and faces
+  ([Geometry](https://nvidia-omniverse.github.io/PhysX/physx/5.6.0/docs/Geometry.html)).
+- **What does not move gets one simplified mesh.** Unreal's *LOD for Collision* takes any LOD
+  as the collision mesh, and a Nanite mesh's fallback, simplified by a share of the triangles
+  or by a relative error, is what complex collision uses
+  ([Nanite](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-technical-details)).
+  Unity's Asset Transformer (Pixyz) *Proxy Mesh* builds a closed mesh without insides by
+  marching cubes over dilated voxels, "for mesh colliders and shadow meshes"
+  ([Proxy Mesh](https://docs.unity.com/en-us/asset-transformer-sdk/2026.4/manual/functions/proxyfrommeshes.md));
+  Simplygon's remeshing makes a new two-manifold mesh with its holes filled
+  ([Remeshing](https://documentation.simplygon.com/SimplygonSDK_10.1.400.0/concepts/remeshing.html)).
+- **What moves gets a primitive, a k-DOP or a few hulls.** Unreal's Static Mesh Editor offers
+  box, sphere, capsule, 10/18/26-DOP and Auto Convex
+  ([Setting Up Collisions](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-collisions-with-static-meshes-in-unreal-engine));
+  its Mesh to Collision tool adds oriented boxes, swept hulls and the primitive of least volume
+  ([ECollisionGeometryType](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Plugins/MeshModelingToolsExp/ECollisionGeometryType)).
+- **Automatic decomposition is not trusted by its own authors.** Epic's FBX pipeline page:
+  "Breaking up a non-convex mesh into convex primitives is a complex operation, and can give
+  unpredictable results", with the advice to build `UCX_` hulls by hand
+  ([FBX Static Mesh Pipeline](https://dev.epicgames.com/documentation/en-us/unreal-engine/fbx-static-mesh-pipeline-in-unreal-engine)).
+  Houdini's export has the same three kinds: the mesh itself or a LOD, primitives, convex
+  ([Houdini Engine, collisions](https://www.sidefx.com/docs/houdini/unreal/meshes/collisions.html)).
+
+No public description of a studio's own pipeline was found; this rests on the engines' and
+the packages' documentation.
+
+## What a proxy is
+
+A hand-made collider of a prop is one mesh, a simple closed shape per part of the model:
+a box for a plank, a prism for a wheel, a tube of three sides for a handrail, a coarse shell
+for a body, nothing for a bolt. `CollisionProxy.Build` makes that, by these rules:
+
+- **Nothing is cut.** A separate element of the model (a piece of its surface joined through
+  shared corners) stays whole from start to end.
+- **An element a convex shape follows becomes that shape**: a box along the model's axes, a
+  box along the element's own faces, else a hull of at most 16 corners. "Follows" is the one
+  measure of `CollisionAir`: no point of the shape farther from the model than the tolerance.
+- **Neighbours one shape follows are joined** (two planks side by side, a stack of boxes), the
+  pair with the least air first.
+- **An element inside another's shape is left out**, and so is one smaller than *Ignore Parts
+  Under*, unless every part is that small.
+- **An element no convex shape follows stays a surface** (an L-shaped block, a bent leg, a
+  shell) and is simplified by meshoptimizer on positions alone, with no regard for the render
+  mesh's hard edges or UV seams: as few triangles as the tolerance allows.
+- **A tube stays a tube.** An element thinner than the tolerance would fold flat within it, a
+  ribbon where a handrail was. It is simplified to the tolerance with the edges along it kept
+  as edges (a corner moves only along its edge, so the tube loses turns along its length), and
+  then only within half its thickness, which leaves its section a few sides.
+- **No part goes missing.** The simplifier's own error does not count a part it collapsed to
+  nothing, so each surface is measured against its result; where some of it is farther than
+  twice the tolerance, it is simplified again at half the error, and kept as it is in the end.
+- **The tolerance decides, the triangles are reported.** *Max Triangles* is optional: over it
+  the tolerance is raised by half, twice at most, and the result says how far it went and
+  whether the limit was met.
+
+Defaults: tolerance 2% of the model's size, no triangle limit, parts under 4% ignored, 16
+corners per hull.
+
+## Measured
+
+23 models of a game, 15 of them with a collider made by hand. Distances as a percentage of the
+model's size, mean over the models; *miss* is from the model to the collider (what it does not
+cover), *air* from the collider to the model (where it stands in the air).
+
+| collider | models | triangles | miss p95 | miss max | air p95 | air max |
+|---|---:|---:|---:|---:|---:|---:|
+| made by hand | 15 | 356 | 0.89 | 2.01 | 1.04 | 2.98 |
+| **proxy**, tolerance 2% (default) | 23 | 330 | 0.71 | 1.69 | 0.84 | 1.78 |
+| **proxy**, tolerance 1.5% | 23 | 430 | 0.50 | 1.32 | 0.57 | 1.37 |
+| collision shapes (cuts) | 23 | 389 | 0.69 | 2.00 | 1.02 | 1.75 |
+| Simplified (render edges kept) | 23 | 1170 | 0.13 | 0.42 | 0.17 | 0.88 |
+| Convex Decomposition (V-HACD / CoACD) | 23 | 258 | 5.00 | 7.09 | 5.17 | 7.46 |
+
+The proxy has the triangles of the hand-made colliders and stands closer to the model than
+they do, on both measures. All 23 models take 22 s (the collision shapes 89 s, the convex
+decomposition 438 s).
+
+Per model, at the defaults:
+
+| model | source tris | elements | hand tris | hand miss p95 / air p95 | proxy tris | boxes / hulls / surfaces | left out | miss p95 | air p95 | air max | s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BabyCarriage | 4422 | 76 | 322 | 3.35 / 3.92 | 741 | 6 / 11 / 9 | 36 | 1.16 | 1.17 | 3.77 | 0.9 |
+| Bench_Metal_A | 3888 | 56 | – | – | 872 | 12 / 0 / 28 | 16 | 0.59 | 0.53 | 1.86 | 0.4 |
+| Carousel | 5930 | 102 | 142 | 1.35 / 0.42 | 706 | 7 / 2 / 9 | 72 | 0.70 | 0.71 | 1.48 | 1.1 |
+| CourtyardBench_A | 120 | 7 | 60 | 0.63 / 0.82 | 60 | 5 / 0 / 0 | 0 | 0.61 | 0.85 | 1.44 | 0.2 |
+| Dumpster | 2437 | 68 | 462 | 1.63 / 1.83 | 558 | 24 / 11 / 3 | 8 | 1.15 | 1.24 | 1.97 | 0.3 |
+| Fence | 236 | 18 | – | – | 216 | 10 / 0 / 3 | 4 | 0.00 | 0.00 | 0.85 | 0.0 |
+| Fence_Green | 240 | 18 | – | – | 216 | 10 / 0 / 3 | 4 | 0.00 | 0.00 | 0.26 | 0.0 |
+| Generic_Chair_Office_A_01 | 684 | 10 | 104 | 1.62 / 1.82 | 231 | 6 / 1 / 3 | 0 | 1.58 | 1.38 | 2.50 | 0.0 |
+| GunShelf_01_Short | 868 | 40 | 400 | 1.02 / 1.20 | 634 | 10 / 0 / 9 | 2 | 1.12 | 1.20 | 1.89 | 1.2 |
+| Ladder_Handrails | 206 | 6 | – | – | 72 | 6 / 0 / 0 | 0 | 0.17 | 0.24 | 0.49 | 0.5 |
+| Lamp_A | 939 | 14 | 98 | 0.30 / 0.24 | 196 | 4 / 2 / 2 | 1 | 0.48 | 0.84 | 2.10 | 0.3 |
+| LongPCTable | 1544 | 33 | 420 | 0.04 / 0.59 | 334 | 12 / 2 / 3 | 12 | 0.61 | 0.96 | 1.72 | 0.4 |
+| OfficeBookcase | 216 | 20 | 154 | 0.59 / 1.01 | 209 | 11 / 2 / 3 | 0 | 0.62 | 0.56 | 1.70 | 0.2 |
+| Park_Bench_A | 9110 | 25 | 248 | 1.00 / 1.82 | 638 | 4 / 2 / 8 | 1 | 1.53 | 1.54 | 2.05 | 1.1 |
+| Park_Gates | 13789 | 99 | 752 | 0.21 / 0.37 | 543 | 22 / 3 / 7 | 30 | 1.34 | 0.99 | 2.32 | 8.3 |
+| ParkingBarrierSystem | 1166 | 13 | 84 | 0.81 / 0.92 | 92 | 3 / 2 / 0 | 7 | 0.27 | 1.05 | 4.19 | 0.3 |
+| RoofFence.001 | 2130 | 38 | – | – | 156 | 13 / 0 / 0 | 2 | 0.12 | 0.58 | 0.65 | 4.3 |
+| Roof_Pipe_A | 152 | 6 | – | – | 110 | 4 / 0 / 2 | 0 | 0.44 | 0.42 | 1.11 | 0.0 |
+| SM_Staircase_Middle | 486 | 10 | 335 | 0.21 / 0.21 | 212 | 5 / 0 / 5 | 0 | 1.08 | 1.08 | 1.08 | 0.1 |
+| SportFence_Fence_A_Short | 666 | 24 | – | – | 120 | 10 / 0 / 0 | 0 | 0.28 | 1.61 | 1.95 | 1.3 |
+| Staircase_Railings_Middle | 276 | 15 | 160 | 0.32 / 0.27 | 146 | 8 / 0 / 2 | 4 | 0.24 | 0.32 | 0.77 | 0.2 |
+| Storage_Pallete_Truck | 4237 | 38 | 1594 | 0.19 / 0.20 | 352 | 8 / 1 / 2 | 14 | 0.97 | 1.11 | 2.05 | 0.5 |
+| brick_wall_vertical | 1176 | 1 | – | – | 175 | 0 / 0 / 1 | 0 | 1.25 | 1.01 | 2.82 | 0.0 |
+
+*Left out* counts the elements inside another's shape and the ones under the size limit.
+
+## Where it is weak
+
+- **Models of tubes cost triangles.** A carousel of bent handrails is 706 triangles where the
+  artist's is 142: the artist drew each rail as three long sides, the simplifier keeps four or
+  five sides and more turns. A tube made as a swept section would close the gap.
+- **A triangle limit is met only by a coarser tolerance**, for every part alike. Sharing a
+  limit between the parts (the cheapest coarsening first: a surface to its hull, a hull to its
+  box, a small part to nothing) is not done yet.
+- **One element is the unit.** A model modelled as one welded shell is one surface: nothing in
+  it becomes a box, and nothing of it is left out. A model of rubble (the brick wall) comes
+  out as a coarse shell, which is right for it but owes nothing to the rules above.
+- **Open, intersecting or doubled geometry** is taken as it is, holes a flat cap closes aside.
+  A voxel shell (the Wrap planned below) is the answer for such a model.
+- The surfaces need the native plugin (meshoptimizer); the boxes and hulls do not.
+- Nothing here was run inside Unity: the numbers are the bench's.
+
+## In the Collision tab
+
+**Proxy** is the tab's first mode and its default, in the place of Shapes: a collision mesh
+(`_COL`, a non-convex MeshCollider) per source mesh of the source LOD, built on a job's worker.
+The settings are Tolerance and Ignore Parts Under, with Max Triangles (0, no limit) and Corners
+per Hull under Fine-tuning. The report says per source mesh the parts made (boxes, hulls,
+surfaces), the fit beside the tolerance, the small and hidden parts left out, and as a warning a
+tolerance raised for Max Triangles or a limit still not met.
+
+The presets, measured on the same 23 models (mean per model):
+
+| preset | tolerance | parts left out under | triangles | miss p95 | miss max | air p95 | air max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Static Fine | 1% | 2% | 538 | 0.40 | 0.96 | 0.43 | 1.18 |
+| Static (default) | 2% | 4% | 330 | 0.71 | 1.69 | 0.84 | 1.78 |
+| Static Rough | 4% | 6% | 189 | 1.31 | 2.98 | 1.66 | 3.12 |
+| hand-made (15 models) | | | 356 | 0.89 | 2.01 | 1.04 | 2.98 |
+
+Surface is Simplified at its defaults. A moving object has no preset yet: it takes Convex
+Decomp until the Convex and Primitive generators below are in.
+
+## What follows
+
+- The Collision tab as a tree of the model's parts, a method per row (Auto, Proxy, Wrap,
+  Convex, Primitive, a LOD, the hand-made `_COL` kept, none, joined with its neighbours),
+  settings inherited and overridden per row, a triangle limit for the whole model, presets and
+  a live preview.
+- Convex and Primitive generators: one hull of a few corners, or the box, capsule or sphere
+  that is no worse.
+- Wrap: a voxel shell and its simplification, for rubble, organic and broken geometry.
+
+## Measuring again
+
+```
+Tools~/CollisionBench/run.sh test
+Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,shapes,simplified,convex
+python3 Tools~/CollisionBench/render.py <out dir> <model,model> source,hand,proxy <picture.png>
+```
+
+`TOLERANCE`, `MAX_TRIANGLES` and `MIN_DETAIL` in the environment set the proxy's settings for
+a run. See `Tools~/CollisionBench/README.md`.

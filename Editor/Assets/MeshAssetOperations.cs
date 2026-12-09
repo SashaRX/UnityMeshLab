@@ -315,7 +315,11 @@ namespace SashaRX.UnityMeshLab
         /// which file is written and Cancel stops before the next one; <paramref name="finish"/> runs when it is over,
         /// with the number written and the first file not reached. True when a job took <paramref name="scope"/>.
         /// </summary>
-        bool RunSaves(string title, IReadOnlyList<string> names, Func<int, bool> saveOne, Action<int, int> finish, IDisposable scope)
+        /// <paramref name="saveSteps"/>, when given, is file i in steps for the job (done hears whether it was written; not called
+        /// when its steps are stopped first): the editor draws between the steps of one file too, and Cancel between two of them
+        /// leaves that file as it was.
+        bool RunSaves(string title, IReadOnlyList<string> names, Func<int, bool> saveOne, Action<int, int> finish, IDisposable scope,
+            Func<int, Action<bool>, IEnumerator<float>> saveSteps = null)
         {
             int count = names.Count, written = 0, next = 0;
             void SaveRest()
@@ -340,10 +344,32 @@ namespace SashaRX.UnityMeshLab
                 while (next < count)
                 {
                     UvProgress.SetPhase($"Saving {System.IO.Path.GetFileName(names[next])} ({next + 1}/{count})", (float)next / count);
-                    int i = next++;
-                    writingFile = true;
-                    try { if (saveOne(i)) written++; }
-                    finally { writingFile = false; }
+                    if (saveSteps == null)
+                    {
+                        int one = next++;
+                        writingFile = true;
+                        try { if (saveOne(one)) written++; }
+                        finally { writingFile = false; }
+                        yield return (float)next / count;
+                        continue;
+                    }
+                    // The file counts as reached once its steps are over: one stopped half way keeps its edits unsaved.
+                    int i = next;
+                    bool ok = false;
+                    using (var file = saveSteps(i, r => ok = r))
+                    {
+                        while (true)
+                        {
+                            bool more;
+                            writingFile = true;
+                            try { more = file.MoveNext(); }
+                            finally { writingFile = false; }
+                            if (!more) break;
+                            yield return (i + Mathf.Clamp01(file.Current)) / count;
+                        }
+                    }
+                    next = i + 1;
+                    if (ok) written++;
                     yield return (float)next / count;
                 }
             }
@@ -1451,9 +1477,26 @@ namespace SashaRX.UnityMeshLab
             catch { approvedOverwrites = null; EndSourceSaves(); throw; }
             clock.Restart();
 
+            // One file in steps: the meshes read, the FBX loaded on a worker, the edit, the trial imports, then the save
+            // and its import in the last step; Cancel between two steps leaves the file as it was.
+            IEnumerator<float> SaveFile(int i, Action<bool> done, bool sliced)
+            {
+                if (InputsGone(chosen[i].source, chosen[i].group)) { done(false); yield break; }
+                using var steps = SaveDocumentGroup(chosen[i].source, chosen[i].group, chosen[i].output, overwriteSource, rebuilds, done, sliced);
+                while (steps.MoveNext())
+                {
+                    yield return steps.Current;
+                    // Between two steps something else may release the meshes the rest of the write reads.
+                    if (InputsGone(chosen[i].source, chosen[i].group)) yield break;
+                }
+            }
             return RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(),
-                i => !InputsGone(chosen[i].source, chosen[i].group)
-                    && SaveDocumentGroup(chosen[i].source, chosen[i].group, chosen[i].output, overwriteSource, rebuilds),
+                i =>
+                {
+                    bool ok = false;
+                    using (var steps = SaveFile(i, r => ok = r, sliced: false)) while (steps.MoveNext()) { }
+                    return ok;
+                },
                 (okCount, reached) =>
                 {
                     // A rebuild of a refused file overwrites the file the user picked: it asks nothing more.
@@ -1465,22 +1508,28 @@ namespace SashaRX.UnityMeshLab
                     bool everyFile = okCount == chosen.Count && chosen.Count == fbxGroups.Count;
                     if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded && everyFile);
                     UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
-                }, scope);
+                }, scope, (i, done) => SaveFile(i, done, sliced: true));
         }
 
-        // One file of the hub's full save; true when it was written. Each phase's seconds go to the log when the file
-        // is done (the write's own phases come in under it), the line saying whether it was written.
-        bool SaveDocumentGroup(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
-            bool overwriteSource, HierarchyExportBatch rebuilds)
+        // One file of the hub's full save, in steps (FbxChannelWrite.WriteSteps); done hears whether it was written, and
+        // is not called when the steps are stopped before their end (the file untouched, its edits left unsaved). Each
+        // phase's seconds go to the log when the file is done (the write's own phases come in under it), the line saying
+        // whether it was written.
+        IEnumerator<float> SaveDocumentGroup(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
+            bool overwriteSource, HierarchyExportBatch rebuilds, Action<bool> done, bool sliced)
         {
             using var phases = FbxSavePhases.Begin(string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath);
-            bool written = SaveDocumentGroupTimed(sourceFbxPath, group, outputFbxPath, overwriteSource, rebuilds);
+            bool written = false, over = false;
+            using (var steps = SaveDocumentGroupTimed(sourceFbxPath, group, outputFbxPath, overwriteSource, rebuilds,
+                r => { written = r; over = true; }, sliced))
+                while (steps.MoveNext()) yield return steps.Current;
+            if (!over) yield break;
             if (written) FbxSavePhases.Written();
-            return written;
+            done(written);
         }
 
-        bool SaveDocumentGroupTimed(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
-            bool overwriteSource, HierarchyExportBatch rebuilds)
+        IEnumerator<float> SaveDocumentGroupTimed(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
+            bool overwriteSource, HierarchyExportBatch rebuilds, Action<bool> done, bool sliced)
         {
             var kv = new KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>(sourceFbxPath, group);
             // The plan reads renderer materials: previews (checker, AO, shells) must be off.
@@ -1529,49 +1578,79 @@ namespace SashaRX.UnityMeshLab
 
             var report = !isVariant && welds.Count > 0 ? new FbxChannelWrite.WeldWriteReport { importAsset = DocumentImporter } : null;
             bool retriedImport = false;
-            bool written, writtenOnly = false;
+            bool written = false, writtenOnly = false;
+            // The write in its steps. Stopped before its end (Cancel, the inputs released), the file is as it was:
+            // the edits stay unsaved, as after a write that did not happen.
+            var run = new FbxChannelWrite.WriteRun();
+            Exception failure = null;
+            bool settled = false;
             try
             {
-                var outcome = FbxChannelWrite.WriteOutcome(sourceFbxPath, entries, FbxChannelWrite.Supported, outputFbxPath,
-                    isVariant ? null : ctx?.LodGroup, plan, weld: report);
+                using var steps = FbxChannelWrite.WriteSteps(sourceFbxPath, entries, FbxChannelWrite.Supported, outputFbxPath,
+                    isVariant ? null : ctx?.LodGroup, plan, null, false, report, run, sliced);
+                while (true)
+                {
+                    bool more;
+                    try { more = steps.MoveNext(); }
+                    catch (Exception ex) { failure = ex; break; }
+                    if (!more) break;
+                    yield return steps.Current;
+                }
+                settled = true;
+            }
+            finally
+            {
+                if (!settled)
+                {
+                    UnmarkSceneEditsSaved(sourceFbxPath);
+                    standaloneRelinks.Clear();
+                    MarkUnsaved(kv.Value);
+                }
+            }
+            if (failure is FbxStructureRefusalException refusal)
+            {
+                UnmarkSceneEditsSaved(sourceFbxPath);
+                written = ExportAfterRefusal(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusal.Message, rebuilds);
+                if (!written) MarkUnsaved(kv.Value);
+                done(written);
+                yield break;
+            }
+            if (failure is FbxExport.PostCommitException postCommit)
+            {
+                // The file is written, its import and relink did not run: the sidecar takes
+                // the written UVs now, the scene keeps its working copies for the save that
+                // finishes the job.
+                AfterPostCommitFailure(isVariant ? outputFbxPath : sourceFbxPath, postCommit, sidecar);
+            }
+            else if (failure != null)
+            {
+                UnmarkSceneEditsSaved(sourceFbxPath);
+                UvtLog.Error($"[FBX Export] '{sourceFbxPath}' was not written: {failure.Message}");
+                UvtLog.Verbose(failure.ToString());
+                MarkUnsaved(kv.Value);
+                done(false);
+                yield break;
+            }
+            else
+            {
+                var outcome = run.outcome;
                 written = outcome == FbxWriteOutcome.Written;
                 writtenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
                 if (!isVariant && !written && !writtenOnly && retry != null && welds.Values.Any(w => retry.Contains(w.name)))
                 {
                     UnmarkSceneEditsSaved(sourceFbxPath);
+                    bool retryFailed = false;
                     try { DocumentImporter(sourceFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport); }
                     catch (Exception ex)
                     {
                         UvtLog.Error($"[FBX Export] Retrying the import of '{sourceFbxPath}' failed: {ex.Message}. The scene keeps its working meshes.");
                         MarkUnsaved(kv.Value);
                         standaloneRelinks.Clear();
-                        return false;
+                        retryFailed = true;
                     }
+                    if (retryFailed) { done(false); yield break; }
                     retriedImport = true;
                 }
-            }
-            catch (FbxStructureRefusalException refusal)
-            {
-                UnmarkSceneEditsSaved(sourceFbxPath);
-                written = ExportAfterRefusal(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusal.Message, rebuilds);
-                if (!written) MarkUnsaved(kv.Value);
-                return written;
-            }
-            catch (FbxExport.PostCommitException ex)
-            {
-                // The file is written, its import and relink did not run: the sidecar takes
-                // the written UVs now, the scene keeps its working copies for the save that
-                // finishes the job.
-                AfterPostCommitFailure(isVariant ? outputFbxPath : sourceFbxPath, ex, sidecar);
-                written = false;
-            }
-            catch (Exception ex)
-            {
-                UnmarkSceneEditsSaved(sourceFbxPath);
-                UvtLog.Error($"[FBX Export] '{sourceFbxPath}' was not written: {ex.Message}");
-                UvtLog.Verbose(ex.ToString());
-                MarkUnsaved(kv.Value);
-                return false;
             }
             // Written without an import setting it needs: the edits stay unsaved, but the file
             // holds them, and its sidecar follows the file as after a failure past the
@@ -1586,9 +1665,9 @@ namespace SashaRX.UnityMeshLab
                 }
                 ApplySidecarSync(sidecar);
             }
-            if (!written && !retriedImport) { UnmarkSceneEditsSaved(sourceFbxPath); standaloneRelinks.Clear(); MarkUnsaved(kv.Value); return false; }
+            if (!written && !retriedImport) { UnmarkSceneEditsSaved(sourceFbxPath); standaloneRelinks.Clear(); MarkUnsaved(kv.Value); done(false); yield break; }
             if (written) ApplySidecarSync(sidecar);
-            if (isVariant) return written;
+            if (isVariant) { done(written); yield break; }
             var keptEdits = new HashSet<Mesh>();
             foreach (var (entry, target) in welds)
             {
@@ -1602,7 +1681,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (kv.Value.Any(p => !welds.ContainsKey(p.entry) && HoldsWorkingCopy(p.entry))) workLeftUnsaved = true;
                 AfterSourceSave();
-                return written;
+                done(written);
+                yield break;
             }
             foreach (var (entry, resultMesh) in kv.Value)
             {
@@ -1621,7 +1701,7 @@ namespace SashaRX.UnityMeshLab
             if (plan.splits.Count > 0 || plan.merges.Count > 0) boundsPending = true;
             AfterSourceSave(plan.lods.Count > 0, plan.splits.Count > 0 ? sourceFbxPath : null);
             FbxSavePhases.Mark("relink");
-            return written;
+            done(written);
         }
 
         // The import decides: a file whose points were joined before, or never apart, joins none

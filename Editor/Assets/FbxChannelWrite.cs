@@ -137,6 +137,25 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Corners per face of each submesh: 3, or 4 for a Keep Quads submesh.</summary>
             public int[] submeshFaceSizes;
 
+            /// <summary>A copy that shares no array with this one: a cached import is handed out as copies.</summary>
+            public Tagged Clone()
+            {
+                var copy = new Tagged
+                {
+                    ordinal = ordinal,
+                    ambiguous = ambiguous,
+                    cornerPositions = (float[])cornerPositions?.Clone(),
+                    colors32 = (Color32[])colors32?.Clone(),
+                    colors = (Color[])colors?.Clone(),
+                    normals = (Vector3[])normals?.Clone(),
+                    tangents = (Vector4[])tangents?.Clone(),
+                    submeshCorners = submeshCorners == null ? null : Array.ConvertAll(submeshCorners, c => (int[])c?.Clone()),
+                    submeshFaceSizes = (int[])submeshFaceSizes?.Clone(),
+                };
+                for (int ch = 0; ch < uvs.Length; ch++) copy.uvs[ch] = (Vector2[])uvs[ch]?.Clone();
+                return copy;
+            }
+
             /// <summary>The import's faces as triangles (quads split along their first diagonal), as FBX corners.</summary>
             public int[] TriangleCorners()
             {
@@ -183,6 +202,31 @@ namespace SashaRX.UnityMeshLab
         internal static FbxWriteOutcome WriteOutcome(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent,
             string outputFbxPath, LODGroup sceneRoot, FbxStructurePlan structure = null, FbxExport.ShadingSelection shadingSelection = null, bool validationOnly = false,
             WeldWriteReport weld = null)
+        {
+            var run = new WriteRun();
+            using (var steps = WriteSteps(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, structure, shadingSelection, validationOnly, weld, run, sliced: false))
+                while (steps.MoveNext()) { }
+            return run.outcome;
+        }
+
+        /// <summary>What a <see cref="WriteSteps"/> came to, once its steps are over.</summary>
+        internal sealed class WriteRun
+        {
+            internal FbxWriteOutcome outcome = FbxWriteOutcome.NotWritten;
+            /// <summary>Whether the steps ran to their end (false: stopped before the file was touched, or an error).</summary>
+            internal bool over;
+        }
+
+        /// <summary>
+        /// <see cref="WriteOutcome"/> in the steps of a job's sliced stage (<paramref name="sliced"/>): the meshes read, the FBX
+        /// loaded on a worker while the editor draws, the tagged copy imported, the document edited, the trial imports, each a
+        /// step of its own, and the save with the import that follows it the last step, which never stops half way. A job that
+        /// stops before that last step (Cancel) leaves the file as it was. The progress yielded goes from 0 to 1 over the file.
+        /// Not <paramref name="sliced"/>: the FBX is loaded on the caller's thread (a drain such as <see cref="WriteOutcome"/>).
+        /// </summary>
+        internal static IEnumerator<float> WriteSteps(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent,
+            string outputFbxPath, LODGroup sceneRoot, FbxStructurePlan structure, FbxExport.ShadingSelection shadingSelection, bool validationOnly,
+            WeldWriteReport weld, WriteRun run, bool sliced)
         {
             using var tempFolderHold = HoldTempFolder();
             string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;
@@ -236,12 +280,25 @@ namespace SashaRX.UnityMeshLab
                 int unreadable = entries.Count(e => (e.repackedMesh ?? e.transferredMesh ?? e.originalMesh ?? e.fbxMesh) is Mesh m && !m.isReadable);
                 UvtLog.Warn($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': no meshes carry data for {intent}." +
                     (unreadable > 0 ? $" {unreadable} of its {entries.Count()} mesh(es) are imported with Read/Write off and count as unedited." : ""));
-                return FbxWriteOutcome.NotWritten;
+                run.outcome = FbxWriteOutcome.NotWritten;
+                run.over = true;
+                yield break;
             }
 
             FbxSavePhases.Mark("read meshes");
-            using var document = FbxSourceDocument.Load(Path.GetFullPath(sourceFbxPath));
+            // The SDK reads the file on a worker (no Unity object in it) while the editor draws.
+            FbxSourceDocument loaded = null;
+            string fullSource = Path.GetFullPath(sourceFbxPath);
+            if (sliced)
+            {
+                using var load = UiJob.Wait("Loading " + Path.GetFileName(sourceFbxPath), _ => FbxSourceDocument.Load(fullSource),
+                    d => loaded = d, 0.2f, abandon: d => d.Dispose());
+                while (load.MoveNext()) yield return load.Current;
+            }
+            else loaded = FbxSourceDocument.Load(fullSource);
+            using var document = loaded;
             FbxSavePhases.Mark("load FBX");
+            if (sliced) yield return 0.35f;
             var tagged = ImportTagged(sourceFbxPath, swapUv, out var importedNames);
             FbxSavePhases.Mark("tagged copy import");
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, Path.GetFileName(sourceFbxPath));
@@ -252,6 +309,7 @@ namespace SashaRX.UnityMeshLab
             var weldClock = System.Diagnostics.Stopwatch.StartNew();
             int joinedPoints = hasStructure ? JoinWeldedPoints(document, structure.joins, tagged, Path.GetFileName(sourceFbxPath), weld?.joined) : 0;
             weldClock.Stop();
+            if (sliced) yield return 0.5f;
 
             int meshesWritten = 0, cornersWritten = 0;
             var written = new HashSet<int>();
@@ -331,6 +389,7 @@ namespace SashaRX.UnityMeshLab
             // A collision node put at the root's placement is imported once more before the
             // file is replaced: it must land at the root, its mesh where it was.
             FbxSavePhases.Mark("edit");
+            if (sliced) yield return 0.65f;
             if (hasStructure && structure.rootPlacements.Count > 0)
                 FbxCollisionPlacement.Verify(document, sourceFbxPath, structure.rootPlacements);
             // A pivot move is imported once more too: each shifted mesh must come back with every
@@ -338,6 +397,7 @@ namespace SashaRX.UnityMeshLab
             if (hasStructure && (structure.pointShifts.Count > 0 || structure.nodeMoves.Count > 0))
                 PivotMove.Verify(document, sourceFbxPath, structure);
             FbxSavePhases.Mark("trial import");
+            if (sliced) yield return 0.8f;
             var wholeMeshes = options.wholeMeshes;
             if (wholeMeshes.Count > 0)
             {
@@ -362,7 +422,9 @@ namespace SashaRX.UnityMeshLab
             if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null)
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
-                return FbxWriteOutcome.Unchanged;
+                run.outcome = FbxWriteOutcome.Unchanged;
+                run.over = true;
+                yield break;
             }
             if (bakeUv1 && uv1Written) RequireEveryUv1(sourceFbxPath, donors, hasStructure ? structure.WholeMeshNames() : null, importedNames);
 
@@ -370,7 +432,7 @@ namespace SashaRX.UnityMeshLab
             // import brings a UV1 written (or removed) here; otherwise the sidecar still applies.
             bool uv1Changed = uv1Written || channelsWritten.Contains("UV1 (removed)");
             // Preflight exercises the same donor, instance and corner mapping checks in a disposable document.
-            if (validationOnly) return FbxWriteOutcome.Written;
+            if (validationOnly) { run.outcome = FbxWriteOutcome.Written; run.over = true; yield break; }
             // A variant written over one already imported has an importer to set up before the
             // file's one import; a new file has one only once imported, and is imported again.
             bool variantImporter = isVariant && inProject && AssetImporter.GetAtPath(targetFbxPath) is ModelImporter;
@@ -401,7 +463,9 @@ namespace SashaRX.UnityMeshLab
             if (!inProject)
             {
                 Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath);
-                return FbxWriteOutcome.Written;
+                run.outcome = FbxWriteOutcome.Written;
+                run.over = true;
+                yield break;
             }
             // The file is written from here on. Import settings it needs (UV1 kept, material
             // remaps) that cannot be set (read-only metadata) fail the save: the file is still
@@ -467,7 +531,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written, but setting up or running its import failed: {ex.Message}. Reimport it once the cause is fixed.");
                 UvtLog.Verbose(ex.ToString());
             }
-            return configured ? FbxWriteOutcome.Written : FbxWriteOutcome.WrittenUnconfigured;
+            run.outcome = configured ? FbxWriteOutcome.Written : FbxWriteOutcome.WrittenUnconfigured;
+            run.over = true;
         }
 
         // A lit mesh of the model the save did not load (another object of the same file)
@@ -1198,6 +1263,17 @@ namespace SashaRX.UnityMeshLab
         // mesh; the source asset is never reimported.
         static Dictionary<string, Uv1Baseline> ImportUv1Baseline(string sourceFbxPath)
         {
+            // A baseline is never changed once read: the cached one is shared, the dictionary copied.
+            string key = FbxImportCache.Key(sourceFbxPath, "uv1-baseline");
+            if (FbxImportCache.TryGet(key, out Dictionary<string, Uv1Baseline> cached))
+                return new Dictionary<string, Uv1Baseline>(cached, StringComparer.Ordinal);
+            var baselines = ImportUv1BaselineUncached(sourceFbxPath);
+            FbxImportCache.Put(key, new Dictionary<string, Uv1Baseline>(baselines, StringComparer.Ordinal));
+            return baselines;
+        }
+
+        static Dictionary<string, Uv1Baseline> ImportUv1BaselineUncached(string sourceFbxPath)
+        {
             if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
             string tempPath = $"{TempFolder}/uv1_baseline_{Guid.NewGuid():N}.fbx";
             Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
@@ -1268,7 +1344,41 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        sealed class TaggedImport
+        {
+            public Dictionary<string, Tagged> tagged;
+            public HashSet<string> importedNames;
+        }
+
+        static Dictionary<string, Tagged> CloneTagged(Dictionary<string, Tagged> tagged)
+        {
+            var copy = new Dictionary<string, Tagged>(tagged.Count, StringComparer.Ordinal);
+            foreach (var pair in tagged) copy[pair.Key] = pair.Value.Clone();
+            return copy;
+        }
+
+        /// <summary>
+        /// The tagged import of the file as it is now: a copy of the last one read from the same bytes and import
+        /// settings (<see cref="FbxImportCache"/>), else a temporary import. The caller may change what it is given.
+        /// </summary>
         internal static Dictionary<string, Tagged> ImportTagged(string sourceFbxPath, bool swapUv, out HashSet<string> importedNames, bool uncompressed = false)
+        {
+            string key = FbxImportCache.Key(sourceFbxPath, $"tagged|swap={swapUv}|uncompressed={uncompressed}");
+            if (FbxImportCache.TryGet(key, out TaggedImport cached))
+            {
+                importedNames = new HashSet<string>(cached.importedNames, StringComparer.Ordinal);
+                return CloneTagged(cached.tagged);
+            }
+            var tagged = ImportTaggedUncached(sourceFbxPath, swapUv, out importedNames, uncompressed);
+            FbxImportCache.Put(key, new TaggedImport
+            {
+                tagged = CloneTagged(tagged),
+                importedNames = new HashSet<string>(importedNames, StringComparer.Ordinal),
+            });
+            return tagged;
+        }
+
+        static Dictionary<string, Tagged> ImportTaggedUncached(string sourceFbxPath, bool swapUv, out HashSet<string> importedNames, bool uncompressed)
         {
             importedNames = new HashSet<string>(StringComparer.Ordinal);
             if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));

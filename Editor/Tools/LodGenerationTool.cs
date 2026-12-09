@@ -17,7 +17,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("lod_generation", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
-    internal sealed class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences
+    internal sealed partial class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences
     {
         public override string ToolName  => "LOD Gen";
         public override string ToolId    => "lod_generation";
@@ -27,7 +27,15 @@ namespace SashaRX.UnityMeshLab
         int generateLodCount = 2;
         LodPipelineOps.CoreOptions core = LodPipelineOps.CoreOptions.Default;
         float[] generateLodRatios = { 1f/3, 1f/9, 1f/27, 1f/81 };
+        /// <summary>Each level's error in pixels at the height it starts to show.</summary>
+        float[] generateLodPixelErrors = { 1, 1, 1, 1 };
         float generateReductionStep = 3;
+        /// <summary>The source level is reduced too: its renderers take the reduced mesh, the levels are still made from the full one.</summary>
+        bool reduceSource;
+        float sourceRatio = DefaultSourceRatio;
+        /// <summary>The reduced source level's error in pixels, with the object filling the screen's height.</summary>
+        float sourcePixelError = DefaultSourcePixelError;
+        const float DefaultSourceRatio = .75f, DefaultSourcePixelError = .5f, MinSourceRatio = .05f;
 
         // ── Result ──
         string lastGenerationError;
@@ -78,12 +86,16 @@ namespace SashaRX.UnityMeshLab
             SelectionChanges(MarkSelectionStale, false);
             EditorApplication.hierarchyChanged -= MarkAllStale;
             SaveWindowPreferences();
+            // The preview is only for showing the tab: it goes with it, and comes back when the tab shows again.
+            StopPreview();
+            previewStale = true;
         }
 
         protected override void OnClosing()
         {
             SelectionChanges(MarkSelectionStale, false);
             EditorApplication.hierarchyChanged -= MarkAllStale;
+            StopPreview();
         }
 
         // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
@@ -97,6 +109,8 @@ namespace SashaRX.UnityMeshLab
         public override void OnRefresh()
         {
             CancelJob();
+            StopPreview();
+            PreviewGroupChanged();
             lastGenerationError = null;
             lastResults.Clear();
             ValidateGeneratedObjects();
@@ -132,6 +146,13 @@ namespace SashaRX.UnityMeshLab
         {
             public bool saved;
             public float[] generateLodRatios;
+            /// <summary>Each level's pixel error; an older store has none and takes its core pixel error for every level.</summary>
+            public float[] generateLodPixelErrors;
+            /// <summary>Live preview was turned off: an older store has the field false, so it stores the switch inverted.</summary>
+            public bool previewOff;
+            /// <summary>The source level's reduction; an older store has a ratio of zero and takes the defaults.</summary>
+            public bool reduceSource;
+            public float sourceRatio, sourcePixelError;
             public int generateLodCount;
             public float generateReductionStep;
             /// <summary>The core's settings were stored: an older store has none and takes the defaults.</summary>
@@ -159,7 +180,26 @@ namespace SashaRX.UnityMeshLab
             generateLodCount = Mathf.Clamp(saved.generateLodCount, 1, 4);
             generateReductionStep = MeshLabWindowPreferences.Clamp(saved.generateReductionStep, 2, 8, generateReductionStep);
             if (saved.coreSaved) core = RestoredCore(saved);
+            generateLodPixelErrors = RestoredPixelErrors(saved.generateLodPixelErrors, core.pixelError, generateLodPixelErrors.Length);
+            livePreview = !saved.previewOff;
+            reduceSource = saved.reduceSource;
+            if (saved.sourceRatio > 0)
+            {
+                sourceRatio = MeshLabWindowPreferences.Clamp(saved.sourceRatio, MinSourceRatio, 1, DefaultSourceRatio);
+                sourcePixelError = MeshLabWindowPreferences.Clamp(saved.sourcePixelError, MinPixelError, MaxPixelError, DefaultSourcePixelError);
+            }
         }
+
+        /// <summary>The levels' pixel errors as stored, each kept in the slider's range; missing ones take <paramref name="fallback"/>.</summary>
+        internal static float[] RestoredPixelErrors(float[] saved, float fallback, int count)
+        {
+            var errors = new float[count];
+            for (int i = 0; i < count; i++)
+                errors[i] = MeshLabWindowPreferences.Clamp(saved != null && i < saved.Length ? saved[i] : fallback, MinPixelError, MaxPixelError, 1);
+            return errors;
+        }
+
+        const float MinPixelError = .25f, MaxPixelError = 8;
 
         static LodPipelineOps.CoreOptions RestoredCore(SavedSettings saved)
         {
@@ -193,6 +233,9 @@ namespace SashaRX.UnityMeshLab
                 generateLodRatios = generateLodRatios,
                 generateLodCount = generateLodCount,
                 generateReductionStep = generateReductionStep,
+                generateLodPixelErrors = generateLodPixelErrors,
+                previewOff = !livePreview,
+                reduceSource = reduceSource, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError,
                 coreSaved = true,
                 coreShapeAngle = core.shapeAngle, corePixelError = core.pixelError, coreAllowance = core.allowance,
                 coreScreenHeight = core.screenHeight, coreFreeShapeEdgesFrom = core.freeShapeEdgesFrom,
@@ -216,15 +259,18 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             DrawLevels();
             UiSection.Gap();
+            EditorGUI.BeginChangeCheck();
             DrawRatios();
             UiSection.Gap();
             DrawCoreSettings();
+            if (EditorGUI.EndChangeCheck()) MarkPreviewStale();
+            PreviewWhenStale();
             UiSection.Gap();
             int startLod = baselineStartLod;
             string blocked = JobBlockedBy ?? (baselineSourceTris == 0 ? "The source LOD has no mesh to reduce" : null);
             if (UiActions.Primary($"Generate LOD{startLod}–LOD{startLod + generateLodCount - 1}",
-                    "Make the levels from the source LOD. Runs in the background; Cancel in the strip below. " +
-                    "The levels this tab made before are replaced; Undo takes the run back.", blocked))
+                    "Write the levels into the LODGroup: the ones the live preview made for these settings, else made now in the " +
+                    "background (Cancel in the strip below). The levels this tab made before are replaced; Undo takes the run back.", blocked))
                 Later(StartGenerate);
             UiStatus.Message(lastGenerationState, lastGenerationError);
             if (lastResults.Count > 0 || generatedObjects.Count > 0)
@@ -333,9 +379,10 @@ namespace SashaRX.UnityMeshLab
         /// with a mesh that this tab did not make (the levels it made are replaced by the next run, so
         /// they neither move the start nor clamp the ratio sliders). Read on an event, not a repaint.
         /// </summary>
-        void ReadGroup()
+        internal void ReadGroup()
         {
             groupStale = false;
+            PreviewGroupChanged();
             levelRows.Clear();
             GetGenerationBaseline(out baselineSourceTris, out baselineStartLod, out baselineLastRatio);
             var ctx = Context;
@@ -371,6 +418,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                    // A source level reduced before: the ratios are shares of the full mesh behind it, as the run reads them.
+                    if (li == ctx.SourceLodIndex && e.repackedMesh == null) m = LodSourceReductions.FullOf(e.originalMesh) ?? m;
                     if (m == null) continue;
                     hasExistingMesh = true;
                     tris += GetTriangleCount(m);
@@ -404,6 +453,8 @@ namespace SashaRX.UnityMeshLab
         {
             float lastRatio = baselineLastRatio;
             generateLodCount = UiFields.IntSlider("Count", "How many levels to make after the last one kept.", generateLodCount, 1, 4);
+            DrawPreviewChoice(generateLodCount);
+            DrawSourceReduction();
             using (new EditorGUILayout.HorizontalScope())
             {
                 generateReductionStep = UiFields.Slider("Reduction per LOD", "How many times fewer triangles each level may keep than the one before.",
@@ -425,16 +476,42 @@ namespace SashaRX.UnityMeshLab
                     "The most triangles the level keeps, as a share of the source's: a ceiling. The level stops earlier where its pixel error allows no more.",
                     generateLodRatios[i], 0.001f, maxRatio);
                 UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * generateLodRatios[i]):N0} tris ({generateLodRatios[i]:P1} of the source)");
+                generateLodPixelErrors[i] = UiFields.Slider($"LOD{baselineStartLod + i} pixel error",
+                    "How far the level may move the surface, in pixels of the screen below, at the height it starts to show. " +
+                    "One pixel is not seen; more makes the level lighter. A level never takes less than the one before.",
+                    generateLodPixelErrors[i], MinPixelError, MaxPixelError);
+                DrawPreviewLine(i);
             }
-        }, "How many levels, and the most triangles each may keep.");
+        }, "How many levels, and for each the most triangles it may keep and the error it may make.");
+
+        /// <summary>The source level's own reduction: off by default, the source stays as it is.</summary>
+        void DrawSourceReduction()
+        {
+            int sourceLod = Context != null ? Context.SourceLodIndex : 0;
+            if (baselineStartLod != sourceLod + 1)
+            {
+                UiStatus.Line(UiState.NotRun, $"LOD{sourceLod} is not reduced: kept levels stand between it and the generated ones",
+                    $"Reduce LOD{sourceLod} works when the generated levels follow it directly.");
+                return;
+            }
+            reduceSource = UiFields.Check($"Reduce LOD{sourceLod}", $"Make LOD{sourceLod} lighter too: its renderers take the reduced mesh " +
+                "(saved into the FBX like any edit), and the other levels are still made from the full mesh. Off, a reduction made before is undone.",
+                reduceSource);
+            if (!reduceSource) return;
+            sourceRatio = UiFields.Slider($"LOD{sourceLod} ratio", $"The most triangles LOD{sourceLod} keeps, as a share of the full mesh's: a ceiling. " +
+                "It stops earlier where its pixel error allows no more.", sourceRatio, MinSourceRatio, 1);
+            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * sourceRatio):N0} tris ({sourceRatio:P1} of the full mesh)");
+            sourcePixelError = UiFields.Slider($"LOD{sourceLod} pixel error", $"How far LOD{sourceLod} may move the surface, in pixels of the screen below, " +
+                "with the object filling the screen's height: the closest it is ever seen. Below one pixel it is not seen.",
+                sourcePixelError, MinPixelError, MaxPixelError);
+            DrawPreviewLine(-1);
+        }
 
         /// <summary>The core's settings: the error in pixels, what counts as a shape edge, lightmap seams; the rest under Fine-tuning.</summary>
         void DrawCoreSettings()
         {
             UiSection.Draw("Reduction", () =>
             {
-                core.pixelError = UiFields.Slider("Pixel error", "How far a level may move the surface, in pixels of the screen below, " +
-                    "at the height the level starts to show. One pixel is not seen; more makes far levels lighter.", core.pixelError, .25f, 8);
                 core.shapeAngle = UiFields.Slider("Shape angle", "Faces meeting at more than this angle (degrees) make a shape edge, " +
                     "which levels keep while it is larger than the error.", core.shapeAngle, 5, 90);
                 core.uv2Seams = UiFields.Choice("UV2 seams", "Keep: lightmap seams hold like texture seams, the level's UV2 stays the source's. " +
@@ -455,7 +532,7 @@ namespace SashaRX.UnityMeshLab
                     core.freeShapeEdgesFrom = UiFields.IntSlider("Free shape edges from", "From this LOD on, shape edges go where they alone " +
                         "hold a level above its ratio; its error still bounds the shape. 0: never.", core.freeShapeEdgesFrom, 0, 8);
                 }
-            }, "How the levels are reduced: every level from the source, its error from the screen, its ratio a ceiling.");
+            }, "How the levels are reduced: every level from the source, its error from the screen, its ratio a ceiling. Each level's pixel error is set above.");
         }
 
         // ── Result ──
@@ -515,7 +592,8 @@ namespace SashaRX.UnityMeshLab
         void StartGenerate()
         {
             if (Context?.LodGroup == null) return;
-            var job = GenerateJob(baselineStartLod);
+            lastGenerationError = null;
+            var job = JobFromPreview() ?? GenerateJob(baselineStartLod);
             if (job != null) Run(job);
             Repaint();
         }
@@ -539,6 +617,7 @@ namespace SashaRX.UnityMeshLab
         void Finish(UiJobOutcome outcome, LodPipelineOps.Result result, Exception failed)
         {
             groupStale = true;
+            MarkPreviewStale();
             if (outcome == UiJobOutcome.Done && result != null && result.ok)
             {
                 lastResults.Clear();
@@ -575,7 +654,9 @@ namespace SashaRX.UnityMeshLab
 
         LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
         {
-            count = generateLodCount, ratios = generateLodRatios, firstGeneratedLod = startLod, core = core
+            count = generateLodCount, ratios = generateLodRatios, firstGeneratedLod = startLod, core = core,
+            pixelErrors = generateLodPixelErrors,
+            reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };
 
         internal static float[] SteppedRatios(float sourceRatio,float reduction,int count)

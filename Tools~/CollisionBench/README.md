@@ -10,9 +10,11 @@ Tools~/CollisionBench/run.sh fbx   <dir with .fbx> <models dir>     # FBX → OB
 Tools~/CollisionBench/run.sh bench <models dir> <out dir> [methods] [name filter]
 ```
 
-Methods: `shapes` (the collision shapes pipeline, `CollisionShapes.Build`; settings from the
-environment: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`), `simplified` and `convex` (the generator
-before it, through `CollisionMeshBuilder`). Several are given comma separated.
+Methods: `proxy` (the default: the model's parts whole, `CollisionProxy.Build`; settings from the
+environment: `TOLERANCE`, `MAX_TRIANGLES`, `MIN_DETAIL`), `shapes` (the collision shapes
+pipeline, `CollisionShapes.Build`: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`), `simplified`
+(`CollisionSimplifier.Simplify`: `TRIANGLES`, `MAX_ERROR`, `FEATURE_ANGLE`) and `convex` (the
+convex decomposition, through `CollisionMeshBuilder`). Several are given comma separated.
 
 A model is one OBJ; its groups (`g`, or objects `o`) are its meshes. A group named as a
 collision mesh (`_COL`, `_Collider`, `_Collision`, read by `MeshNaming`) is the hand-made
@@ -36,7 +38,7 @@ Both distances are a percentage of the model's diagonal, over 4000 points. `rend
 the results side by side:
 
 ```
-python3 Tools~/CollisionBench/render.py <out dir> <model,model> source,hand,shapes <picture.png>
+python3 Tools~/CollisionBench/render.py <out dir> <model,model> source,hand,proxy <picture.png>
 ```
 
 ## How it runs without Unity
@@ -48,11 +50,11 @@ python3 Tools~/CollisionBench/render.py <out dir> <model,model> source,hand,shap
   (`Quaternion.LookRotation`, the log handler, `EditorPrefs`). `Shim/` holds managed stand-ins,
   `Patch/` writes them into copies of the two assemblies (Mono.Cecil). Add a stand-in when a
   run stops on `SecurityException: ECall methods must be packaged into a system module`.
-- `simplified` and `convex` call the native plugin; `run.sh` builds it for this machine from a
-  copy of `Native~/`, so `Plugins/` is not touched.
+- `proxy`, `simplified`, `convex` and the proxy's tests call the native plugin; `run.sh` builds
+  it for this machine from a copy of `Native~/`, so `Plugins/` is not touched.
 
-Needs the .NET 8 SDK and python3 (`numpy trimesh rtree scipy`, `matplotlib` for pictures);
-cmake and a C++ compiler for the two native methods. Work files go to
+Needs the .NET 8 SDK, python3 (`numpy trimesh rtree scipy`, `matplotlib` for pictures), cmake
+and a C++ compiler for the native plugin. Work files go to
 `$COLLISION_BENCH_WORK` (default: `meshlab-collision-bench` in the temp folder).
 
 Models are not kept in the repository: point the bench at a folder of your own.

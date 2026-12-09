@@ -61,7 +61,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         void SetMode(bool convex) => SetMode(convex ? 1 : 0);
 
-        // 0 Simplified, 1 Convex Decomposition, 2 Shapes.
+        // 0 Simplified, 1 Convex Decomposition, 2 Proxy.
         void SetMode(int mode)
         {
             var field = typeof(CollisionMeshTool).GetField("mode", Private);
@@ -113,41 +113,56 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void ShapesOfABoxAreTheBox(bool asHulls)
+        [Test]
+        public void TheProxyOfABoxIsTheBox()
         {
             Model(2);
             SetMode(2);
-            typeof(CollisionMeshTool).GetField("shapesAsHulls", Private).SetValue(tool, asHulls);
             RunToEnd(tool.GenerateJob());
             Assert.AreEqual(2, Generated.Count);
             foreach (var mesh in Generated)
             {
                 Assert.AreEqual(36, mesh.triangles.Length);
                 Assert.AreEqual(8, mesh.vertexCount);
-                StringAssert.EndsWith(asHulls ? "_hull0" : "_collision", mesh.name);
+                StringAssert.EndsWith("_collision", mesh.name);
             }
             Assert.AreEqual(2, Report.Count);
             foreach (var node in Report)
             {
-                Assert.AreEqual(CollisionReport.Built.Shapes, node.built, node.error);
-                Assert.AreEqual(1, node.shapes);
+                Assert.AreEqual(CollisionReport.Built.Proxy, node.built, node.error);
                 Assert.AreEqual(1, node.boxes);
-                Assert.AreEqual(asHulls, node.shapesAsHulls);
+                Assert.AreEqual(0, node.hulls);
+                Assert.AreEqual(0, node.surfaces);
                 Assert.AreEqual(6 * 6 * 6 * 2, node.sourceTriangles);
                 Assert.AreEqual(12, node.resultTriangles);
                 Assert.IsTrue(node.fit.Measured);
                 Assert.Less(node.fit.MaxOfDiagonal, .01f);
                 Assert.IsFalse(CollisionReport.HasWarning(node));
             }
-            // Kept as the sidecar reads it: one mesh per source, or hulls.
+            // Kept as the sidecar reads it: one mesh per source.
             var kept = typeof(CollisionMeshTool).GetField("generatedMode", Private).GetValue(tool);
-            Assert.AreEqual(asHulls ? 1 : 0, (int)kept);
+            Assert.AreEqual(0, (int)kept);
         }
 
         [Test]
-        public void TheTabStartsWithShapes()
+        public void TheProxyOverItsTriangleLimitIsReportedWithAWarning()
+        {
+            Model(1);
+            SetMode(2);
+            // A box is twelve triangles at any tolerance: a limit under that cannot be met.
+            typeof(CollisionMeshTool).GetField("proxyMaxTriangles", Private).SetValue(tool, 8);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            var node = Report[0];
+            Assert.AreEqual(CollisionReport.Built.Proxy, node.built, node.error);
+            Assert.AreEqual(12, node.resultTriangles);
+            Assert.AreEqual(8, node.triangleLimit);
+            Assert.IsTrue(node.overLimit);
+            Assert.IsTrue(CollisionReport.HasWarning(node));
+        }
+
+        [Test]
+        public void TheTabStartsWithTheProxy()
         {
             var field = typeof(CollisionMeshTool).GetField("mode", Private);
             Assert.AreEqual(2, (int)field.GetValue(new CollisionMeshTool()));
