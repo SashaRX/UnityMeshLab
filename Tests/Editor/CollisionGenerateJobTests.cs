@@ -61,7 +61,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         void SetMode(bool convex) => SetMode(convex ? 1 : 0);
 
-        // 0 Simplified, 1 Convex Decomposition, 2 Proxy.
+        // 0 Simplified, 1 Convex Decomposition, 2 Proxy, 3 One Shape.
         void SetMode(int mode)
         {
             var field = typeof(CollisionMeshTool).GetField("mode", Private);
@@ -159,6 +159,48 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(8, node.triangleLimit);
             Assert.IsTrue(node.overLimit);
             Assert.IsTrue(CollisionReport.HasWarning(node));
+        }
+
+        [Test]
+        public void OneShapeOfABoxIsTheBox_KeptAsAHull()
+        {
+            Model(2);
+            SetMode(3);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Generated.Count);
+            foreach (var mesh in Generated)
+            {
+                Assert.AreEqual(36, mesh.triangles.Length);
+                Assert.AreEqual(8, mesh.vertexCount);
+            }
+            Assert.AreEqual(2, Report.Count);
+            foreach (var node in Report)
+            {
+                Assert.AreEqual(CollisionReport.Built.Shape, node.built, node.error);
+                Assert.AreEqual("box", node.shape);
+                Assert.AreEqual(6 * 6 * 6 * 2, node.sourceTriangles);
+                Assert.AreEqual(12, node.resultTriangles);
+                Assert.Less(node.air, .01f * node.size);
+                Assert.IsFalse(CollisionReport.HasWarning(node));
+            }
+            // Kept as the sidecar reads it: a hull per source.
+            var kept = typeof(CollisionMeshTool).GetField("generatedMode", Private).GetValue(tool);
+            Assert.AreEqual(1, (int)kept);
+        }
+
+        [Test]
+        public void OneShapeAskedForByName_IsThatShape()
+        {
+            Model(1);
+            SetMode(3);
+            var want = typeof(CollisionMeshTool).GetField("shapeWant", Private);
+            want.SetValue(tool, CollisionConvex.Want.Sphere);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            Assert.AreEqual("sphere", Report[0].shape);
+            Assert.AreEqual(2 + (CollisionConvex.CapRings * 2 - 1) * CollisionConvex.Sides, Generated[0].vertexCount);
+            // A sphere around a box stands off its faces.
+            Assert.Greater(Report[0].air, .1f);
         }
 
         [Test]

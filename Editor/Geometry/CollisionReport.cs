@@ -1,6 +1,6 @@
 // CollisionReport.cs — what a generation made of each source node, as the Collision tab words it:
 // what was built, its triangles, how well it fits, a proxy's parts, the ones left out and the tolerance
-// raised for Max Triangles, the part groups joined for Max Hulls, the opening left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
+// raised for Max Triangles, one shape's kind and how far it stands from the model, the part groups joined for Max Hulls, the opening left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
 
 using System.Collections.Generic;
 using System.Text;
@@ -10,7 +10,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CollisionReport
     {
-        internal enum Built { Simplified, Hulls, Failed, Proxy }
+        internal enum Built { Simplified, Hulls, Failed, Proxy, Shape }
 
         internal sealed class Node
         {
@@ -47,6 +47,11 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Proxy: Max Triangles (0: none), and whether the collider is still over it.</summary>
             internal int triangleLimit;
             internal bool overLimit;
+            /// <summary>One shape: what it is (hull, box, capsule, sphere) and the corners of its mesh.</summary>
+            internal string shape;
+            internal int corners;
+            /// <summary>One shape, model units: how far it stands from the model at most, and the model's size (its bounds diagonal).</summary>
+            internal float air, size;
             internal CollisionFit.Fit fit = CollisionFit.None;
 
             internal string Name => string.IsNullOrEmpty(path) ? mesh : path;
@@ -65,7 +70,8 @@ namespace SashaRX.UnityMeshLab
         internal static string Headline(Node node)
         {
             if (node.built == Built.Failed) return $"{node.Name}: not built";
-            string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Proxy ? Proxy(node) : Hulls(node);
+            string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Proxy ? Proxy(node)
+                : node.built == Built.Shape ? Shape(node) : Hulls(node);
             return Invariant($"{node.Name}: {what}, {node.sourceTriangles:N0} → {node.resultTriangles:N0} tris");
         }
 
@@ -93,6 +99,10 @@ namespace SashaRX.UnityMeshLab
                 if (node.hiddenParts > 0)
                     lines.Add($"{Parts(node.hiddenParts)} inside another part's shape left out");
             }
+            if (node.built == Built.Shape)
+                lines.Add(Invariant($"Stands up to {node.air:0.####} units from the model") +
+                          (node.size > 0 ? Invariant($" ({node.air / node.size:0.##%} of its size)") : "") +
+                          ": one convex shape closes what is hollow or bent in it");
             if (node.mergedGroups > 0)
                 lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
             string repaired = Repaired(node);
@@ -143,6 +153,9 @@ namespace SashaRX.UnityMeshLab
             if (node.profiles > 0) shapes.Add(node.profiles == 1 ? "1 profile" : $"{node.profiles} profiles");
             return shapes.Count == 0 ? hulls : $"{hulls} ({string.Join(", ", shapes)})";
         }
+
+        /// <summary>One shape in words: a hull with its corners, or the primitive.</summary>
+        internal static string Shape(Node node) => node.shape == "hull" ? $"hull of {node.corners} corners" : node.shape;
 
         static string Proxy(Node node)
         {

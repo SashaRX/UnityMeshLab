@@ -103,13 +103,18 @@ Select a foliage root in the **Foliage Normals** tab, filter triangle submeshes 
 
 ## Collision Mesh Generation
 
-Three modes for generating physics collision meshes from any LOD:
+Four modes for generating physics collision meshes from any LOD:
 
 ### Proxy (the model's own parts)
 * The default, for an object that does not move. One collision mesh of the model's own parts, none of them cut: a part a convex shape follows becomes a box or a hull of a few corners, neighbours one shape follows are joined, and a part no convex shape follows (an L-shaped block, a bent leg, a shell) stays one surface, simplified on positions alone.
 * One setting decides the result: **Tolerance**, how far the collider may stand from the model (2% of its size by default); the triangles are what the model needs at it and are reported. Parts under **Ignore Parts Under** (bolts, handles) and parts inside another's shape are left out. **Max Triangles** (Fine-tuning, off by default) raises the tolerance where a mesh needs more, and the result says how far.
-* Kept as one mesh per source mesh (`MeshCollider(convex=false)`). For an object that moves use Convex Decomp.
+* Kept as one mesh per source mesh (`MeshCollider(convex=false)`). For an object that moves use One Shape.
 * Measured against hand-made colliders, with the survey of how engines and tools make colliders: [design and numbers](Documentation~/COLLISION_PROXY.md).
+
+### One Shape (a convex shape per mesh)
+* For an object that moves: one convex collider around each source mesh, nothing cut and nothing decomposed. **Shape** chooses it: **Hull** (the mesh's convex hull on at most 16 corners, a box where a box stands within the tolerance), **Primitive** (the closest of a box, a capsule and a sphere; a box unless a round shape is clearly closer), or **Box**, **Capsule**, **Sphere** by name. Every shape holds the whole mesh; a box and a capsule lie along the mesh's own axes unless a turned one is far smaller.
+* Presets: **Dynamic** (the hull) and **Dynamic Primitive**. The result says what the shape is and how far it stands from the model: one shape closes what is hollow or bent in a mesh, so a model of several parts wants a shape per part (Convex Decomp until the tab's tree of parts).
+* Kept as a hull per source mesh (`_COL_Hull0`, `MeshCollider(convex=true)`; a box becomes a BoxCollider in Prepare).
 
 ### Simplified (non-convex)
 * Aggressively simplifies the source mesh via meshoptimizer
