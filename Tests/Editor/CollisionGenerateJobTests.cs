@@ -312,6 +312,109 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1f, size.z, .01f);
         }
 
+        // One mesh of three boxes apart along x (2 × 1 × 1, three units from each other): three elements.
+        void ModelOfElements()
+        {
+            Model(1);
+            var positions = new List<Vector3>();
+            var indices = new List<int>();
+            for (int i = 0; i < 3; i++)
+                CollisionTestShapes.AddBox(positions, indices, new Vector3(i * 3 - 1, -.5f, -.5f), new Vector3(i * 3 + 1, .5f, .5f));
+            var mesh = Ctx.MeshEntries[0].originalMesh;
+            mesh.Clear();
+            mesh.SetVertices(positions);
+            mesh.SetTriangles(indices, 0);
+            mesh.RecalculateBounds();
+        }
+
+        [Test]
+        public void ElementsApart_EachIsAPartOfItsOwn_KeptTogetherAsHullsOfTheirMesh()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Hull).elements = 2;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(3, Generated.Count, "a hull per element");
+            CollectionAssert.AreEqual(new[] { true }, tool.ResultsKeptAsHulls, "one result for the mesh, kept as hulls");
+            Assert.AreEqual(3, tool.ElementsFound(Block(0)));
+            Assert.AreEqual(CollisionReport.Built.Apart, tool.MadeOn(Block(0)).built, "nothing is made of the mesh as one");
+            Assert.AreEqual(3, tool.MadeOn(Block(0)).apart);
+            for (int e = 0; e < 3; e++)
+            {
+                var node = tool.MadeOn(CollisionPlan.Element(Block(0), e));
+                Assert.IsNotNull(node, "element " + e);
+                Assert.AreEqual(CollisionReport.Built.Shape, node.built, node.error);
+                Assert.AreEqual("box", node.shape);
+                Assert.AreEqual(e * 3f, Generated[e].bounds.center.x, .01f, "in the order of the elements");
+                Assert.AreEqual(2f, Generated[e].bounds.size.x, .01f);
+            }
+        }
+
+        [Test]
+        public void AnElementNamedNone_IsLeftOutOfItsMeshsCollider()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Proxy);
+            CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 1)).method = CollisionPlan.Method.None;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            CollectionAssert.AreEqual(new[] { false }, tool.ResultsKeptAsHulls);
+            Assert.AreEqual(CollisionReport.Built.None, tool.MadeOn(CollisionPlan.Element(Block(0), 1)).built);
+            Assert.AreEqual(CollisionReport.Built.Proxy, tool.MadeOn(Block(0)).built, tool.MadeOn(Block(0)).error);
+            Assert.AreEqual(1, tool.MadeOn(Block(0)).apart);
+            Assert.AreEqual(24, Generated[0].triangles.Length / 3, "the two boxes left");
+            foreach (var point in Generated[0].vertices) Assert.IsTrue(point.x < 1.5f || point.x > 4.5f, "nothing of the middle box");
+        }
+
+        [Test]
+        public void AnElementWithItsOwnMethod_IsKeptWithTheRestOfItsMesh_InOneMeshWhenNotAllAreConvex()
+        {
+            ModelOfElements();
+            // The mesh a wrap-free mesh collider, its last element a sphere around it.
+            Parts(CollisionPlan.Method.Lod).lod = 0;
+            var element = CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 2));
+            element.method = CollisionPlan.Method.Primitive;
+            element.primitive = (int)CollisionConvex.Want.Sphere;
+            RunToEnd(tool.GenerateJob());
+            // A part made of a LOD is not taken apart: the elements are the source level's.
+            Assert.AreEqual(1, Generated.Count);
+            Assert.IsNull(tool.MadeOn(CollisionPlan.Element(Block(0), 2)));
+            Assert.AreEqual(36, Generated[0].triangles.Length / 3);
+
+            Parts(CollisionPlan.Method.Proxy);
+            element = CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 2));
+            element.method = CollisionPlan.Method.Primitive;
+            element.primitive = (int)CollisionConvex.Want.Sphere;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count, "a proxy and a sphere of one mesh: one mesh that is not convex");
+            CollectionAssert.AreEqual(new[] { false }, tool.ResultsKeptAsHulls);
+            var sphere = tool.MadeOn(CollisionPlan.Element(Block(0), 2));
+            Assert.AreEqual(CollisionReport.Built.Shape, sphere.built, sphere.error);
+            Assert.AreEqual("sphere", sphere.shape);
+            Assert.IsTrue(sphere.inOneMesh);
+            Assert.Greater(Generated[0].triangles.Length / 3, 24, "the two boxes and the sphere's faces");
+
+            Parts(CollisionPlan.Method.Hull);
+            element = CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 2));
+            element.method = CollisionPlan.Method.Primitive;
+            element.primitive = (int)CollisionConvex.Want.Sphere;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Generated.Count, "a hull of the first two and a sphere: both convex, kept as hulls");
+            CollectionAssert.AreEqual(new[] { true }, tool.ResultsKeptAsHulls);
+            Assert.IsFalse(tool.MadeOn(CollisionPlan.Element(Block(0), 2)).inOneMesh);
+        }
+
+        [Test]
+        public void FindElements_ListsAMeshsElements_WithoutGenerating()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Proxy);
+            Assert.AreEqual(0, tool.ElementsFound(Block(0)));
+            RunToEnd(tool.FindElementsJob(Block(0)));
+            Assert.AreEqual(3, tool.ElementsFound(Block(0)));
+            Assert.AreEqual(0, Generated.Count);
+            Assert.IsNull(tool.FindElementsJob("Nothing[0]"), "a row with no mesh has none to find");
+        }
+
         [Test]
         public void AMeshOnAModelThatMoves_IsNotBuilt_AndSaysWhy()
         {

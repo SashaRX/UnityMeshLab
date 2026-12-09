@@ -295,6 +295,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMeshTakenApart_SaysSo_AndAnElementKeptInOneMeshSaysThat()
+        {
+            var apart = new CollisionReport.Node { path = "Chair", built = CollisionReport.Built.Apart, apart = 7 };
+            Assert.AreEqual("Chair: its 7 elements are parts of their own", CollisionReport.Headline(apart));
+            Assert.IsTrue(CollisionReport.Empty(apart));
+            Assert.IsEmpty(CollisionReport.Remarks(apart));
+
+            var rest = new CollisionReport.Node { path = "Chair", built = CollisionReport.Built.Proxy, apart = 2, sourceTriangles = 500, resultTriangles = 60, tolerance = .02f, raisedTo = .02f };
+            StringAssert.Contains("2 of its elements are parts of their own", string.Join("\n", CollisionReport.Remarks(rest)));
+
+            var element = new CollisionReport.Node
+            {
+                path = "Chair ▸ element 3", built = CollisionReport.Built.Shape, shape = "box", corners = 8, sourceTriangles = 12, resultTriangles = 12,
+                size = 1f, inOneMesh = true,
+            };
+            StringAssert.StartsWith("Chair ▸ element 3: box", CollisionReport.Headline(element));
+            StringAssert.Contains("Kept in one mesh", string.Join("\n", CollisionReport.Remarks(element)));
+        }
+
+        [Test]
         public void APartWithNothingMade_SaysWhichAndWhy_AndCountsNoTriangles()
         {
             var kept = new CollisionReport.Node { path = "Body[0]", built = CollisionReport.Built.Kept, why = "a collision mesh made by hand is in the model", sourceTriangles = 900 };
