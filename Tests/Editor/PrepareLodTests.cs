@@ -226,6 +226,22 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Apply from the Prepare tab", line.message);
         }
 
+        [Test]
+        public void ASourceNodeWithNoLodSuffix_TakesLod0_AMeshOnTheRoot_IsRefused()
+        {
+            var model = new GameObject("SM_Crate"); owned.Add(model);
+            Node("Crate", model.transform);
+            Node("Lid_LOD0", model.transform);
+            Node("Crate_COL", model.transform);
+            var renames = ModelLods.SourceRenames(model, out string refusal);
+            Assert.IsNull(refusal, refusal);
+            Assert.AreEqual("Crate_LOD0", renames.Single().name, "Lid_LOD0 is named already, the collision mesh is no source");
+
+            var flat = GameObject.CreatePrimitive(PrimitiveType.Cube); owned.Add(flat);
+            Assert.IsNull(ModelLods.SourceRenames(flat, out refusal));
+            StringAssert.Contains("on the model's root", refusal);
+        }
+
         // SM_Ball.fbx: one sphere under a root, no levels.
         string ExportBall()
         {
@@ -262,6 +278,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, made.levels.Count, "two levels of the one mesh");
             Assert.IsTrue(ModelLods.Has(fbxPath, out int levels), "the reimported model holds the levels");
             Assert.AreEqual(3, levels);
+            CollectionAssert.AreEqual(new[] { "Ball_LOD0" }, made.renamed, "the source node took the LOD0 name before the levels were written beside it");
             Assert.IsFalse(made.ungrouped, "LOD0's node took its _LOD0 name: the import groups the levels");
             Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponentInChildren<LODGroup>(true));
             Assert.AreEqual(scenes, UnityEngine.SceneManagement.SceneManager.sceneCount, "the preview scene the levels were made in is closed");

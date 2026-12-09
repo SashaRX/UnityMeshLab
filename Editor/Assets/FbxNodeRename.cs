@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Autodesk.Fbx;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -621,16 +622,93 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static UiJob Stages(UiJob job, string modelPath, string what, Func<Outcome> change, Action<Outcome> took)
         {
-            Running running = null;
-            var project = new Project(modelPath);
-            IEnumerator<float> Saving()
+            var staged = new Staged(modelPath, change, took);
+            return job
+                .InSlices(what + ": saving the project", staged.Saving)
+                // Every scene, prefab and asset file that may use the model, read on a worker: the checks and the rebind
+                // read these instead of the whole project on the main thread.
+                .OnWorker(what + ": reading the project's files", worker => staged.ReadFiles(worker.Token, f => worker.Report(f)))
+                .InSlices(what + ": checking the open scenes", staged.CheckScenes)
+                .InSlices(what + ": reading the model", staged.Reading)
+                // One FBX SDK edit gives no sign of life while it runs (a split of a large mesh takes minutes): no stall
+                // limit. Cancel ends the job at once; the edit is left behind, its document disposed and nothing written.
+                .OnWorker(what + ": editing the FBX", worker => staged.Edit(worker.Token), stallSeconds: 0)
+                .AtOnce(what + ": writing the FBX and importing it", staged.Commit)
+                .Then((_, __) => staged.Dispose());
+        }
+
+        /// <summary>
+        /// The same change as <see cref="Stages"/> in the steps of the caller's own job (<paramref name="sliced"/>: the
+        /// project's files read and the FBX edited on workers, the editor drawing meanwhile), or in the call that drains them.
+        /// The last step writes the file and imports it. <paramref name="took"/> gets the outcome once the change is over or
+        /// refused; not when the steps are stopped first, and the file is then as it was.
+        /// </summary>
+        internal static IEnumerator<float> Steps(string modelPath, string what, Func<Outcome> change, Action<Outcome> took, bool sliced)
+        {
+            var staged = new Staged(modelPath, change, took);
+            try
+            {
+                using (var saving = staged.Saving())
+                    while (saving.MoveNext())
+                        if (sliced) yield return .05f;
+                using (var files = OnWorkerIf(sliced, what + ": reading the project's files", token => staged.ReadFiles(token, _ => { }), .1f))
+                    while (files.MoveNext()) yield return files.Current;
+                using (var scenes = staged.CheckScenes())
+                    while (scenes.MoveNext())
+                        if (sliced) yield return .1f + .2f * scenes.Current;
+                using (var reading = staged.Reading())
+                    while (reading.MoveNext())
+                        if (sliced) yield return .3f + .2f * reading.Current;
+                using (var edit = OnWorkerIf(sliced, what + ": editing the FBX", staged.Edit, .5f))
+                    while (edit.MoveNext()) yield return edit.Current;
+                if (sliced) yield return .9f;
+                staged.Commit();
+            }
+            finally { staged.Dispose(); }
+        }
+
+        static IEnumerator<float> OnWorkerIf(bool sliced, string phase, Action<CancellationToken> work, float progress)
+        {
+            if (!sliced)
+            {
+                work(CancellationToken.None);
+                yield break;
+            }
+            using var waiting = UiJob.Wait(phase, token => { work(token); return true; }, _ => { }, progress);
+            while (waiting.MoveNext()) yield return waiting.Current;
+        }
+
+        // One change's state between its stages: the project read ahead, the plan, the edit made on a worker.
+        sealed class Staged : IDisposable
+        {
+            readonly string modelPath;
+            readonly Func<Outcome> change;
+            readonly Action<Outcome> took;
+            readonly Project project;
+            Running running;
+
+            internal Staged(string modelPath, Func<Outcome> change, Action<Outcome> took)
+            {
+                this.modelPath = modelPath;
+                this.change = change;
+                this.took = took;
+                project = new Project(modelPath);
+            }
+
+            internal IEnumerator<float> Saving()
             {
                 // The files are read as saved: an asset's unsaved edits go to its file first.
                 SaveAssets();
                 project.guid = AssetDatabase.AssetPathToGUID(modelPath);
                 yield return 1f;
             }
-            IEnumerator<float> Reading()
+
+            internal void ReadFiles(CancellationToken token, Action<float> report)
+                => project.files = string.IsNullOrEmpty(project.guid) ? null : FileIdRebind.ProjectFiles.Read(project.guid, report, token);
+
+            internal IEnumerator<float> CheckScenes() => project.CheckScenes();
+
+            internal IEnumerator<float> Reading()
             {
                 var at = new Running(null, null);
                 planning = at;
@@ -657,31 +735,17 @@ namespace SashaRX.UnityMeshLab
                         yield return 0.25f + 0.75f * read.Current;
                     }
             }
-            return job
-                .InSlices(what + ": saving the project", Saving)
-                // Every scene, prefab and asset file that may use the model, read on a worker: the checks and the rebind
-                // read these instead of the whole project on the main thread.
-                .OnWorker(what + ": reading the project's files", worker =>
-                    project.files = string.IsNullOrEmpty(project.guid) ? null
-                        : FileIdRebind.ProjectFiles.Read(project.guid, f => worker.Report(f), worker.Token))
-                .InSlices(what + ": checking the open scenes", project.CheckScenes)
-                .InSlices(what + ": reading the model", Reading)
-                // One FBX SDK edit gives no sign of life while it runs (a split of a large mesh takes minutes): no stall
-                // limit. Cancel ends the job at once; the edit is left behind, its document disposed and nothing written.
-                .OnWorker(what + ": editing the FBX", worker => running?.Edit(worker.Token), stallSeconds: 0)
-                .AtOnce(what + ": writing the FBX and importing it", () =>
-                {
-                    if (running == null) return;
-                    using (project.Use())
-                        Commit();
-                })
-                .Then((_, __) =>
-                {
-                    running?.Dispose();
-                    project.Dispose();
-                });
 
-            void Commit()
+            internal void Edit(CancellationToken token) => running?.Edit(token);
+
+            internal void Commit()
+            {
+                if (running == null) return;
+                using (project.Use())
+                    CommitPlanned();
+            }
+
+            void CommitPlanned()
             {
                 // Saved first, and the files changed since they were read read again (one listing of Assets/).
                 SaveAssets();
@@ -705,6 +769,12 @@ namespace SashaRX.UnityMeshLab
                     running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
                 running.Commit();
                 took(running.outcome);
+            }
+
+            public void Dispose()
+            {
+                running?.Dispose();
+                project.Dispose();
             }
         }
 
