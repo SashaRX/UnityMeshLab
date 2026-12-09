@@ -855,10 +855,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path), "Apply / Save Project must not write the FBX.");
                 var entry = asset.SaveEntry(tool, channel);
                 expected.AssertMatches(entry.originalMesh);
-                // The clone equals the clean imported mesh. Only the tool's mark must
-                // let it through, including when neither mesh is readable (#507/#508).
+                // The clone equals the imported mesh, which Apply wrote into. Without the tool's
+                // mark only the mark Apply left on a readable imported mesh lets it through
+                // (VertexChannels.WrittenInPlace, #770); an unreadable one needs the tool's (#507/#508).
                 entry.writtenChannels = FbxExportIntent.None;
-                Assert.IsFalse(FbxChannelWrite.HasEdits(entry, AoIntent(channel)));
+                Assert.AreEqual(readable, FbxChannelWrite.HasEdits(entry, AoIntent(channel)));
                 entry.writtenChannels = AoIntent(channel);
                 asset.AssertCaptured(entry, AoIntent(channel));
 
@@ -1128,6 +1129,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 }
 
                 Assert.LessOrEqual(Export(), 2, "A new file: one import to make its importer, one with the source's settings.");
+                Assert.LessOrEqual(Export(), 1, "The same variant again: the file already holds it and is left as is; its prefab is made over it.");
+                // Another colour under the same name: the file changes.
+                variant = new VariantExportPipeline.Variant { color = Color.green, suffix = "Red" };
                 Assert.AreEqual(1, Export(), "Over a file already imported: its settings are set first, then one import.");
 
                 var saved = AssetDatabase.LoadAssetAtPath<GameObject>(asset.assetFolder + "/Tent_Red.prefab");

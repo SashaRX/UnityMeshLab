@@ -120,7 +120,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = PrepareRunner.Apply(target, chain);
 
             Assert.IsNull(chain.Recipe);
-            Assert.AreEqual(6, result.Steps.Count);
+            Assert.AreEqual(9, result.Steps.Count, "Validate, Fix, Preset, Materials, LOD, UV2, Collision, Colliders, Prefab");
             Assert.IsTrue(result.Steps.All(s => s.Skipped == "no recipe matches 'Rock'"), result.ToString());
             Assert.IsFalse(result.Changes, result.ToString());
             StringAssert.Contains("No recipe: the name 'Rock'", result.ToString());
@@ -139,8 +139,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(chain.Match, run.Match);
             Assert.IsNotInstanceOf<SkippedStep>(run.Steps[0], "Validate runs");
             Assert.AreEqual("off in the recipe 'Bench only'", ((SkippedStep)run.Steps[3]).Reason, "a step the recipe turns off keeps its reason");
-            Assert.AreEqual("off for this run", ((SkippedStep)run.Steps[4]).Reason);
-            Assert.IsInstanceOf<ColliderStep>(((SkippedStep)run.Steps[4]).Step);
+            Assert.AreEqual("off for this run", ((SkippedStep)run.Steps[7]).Reason);
+            Assert.IsInstanceOf<ColliderStep>(((SkippedStep)run.Steps[7]).Step);
             Assert.AreSame(chain, chain.Without(new string[0], "off for this run"), "nothing left out: the same chain");
         }
 
