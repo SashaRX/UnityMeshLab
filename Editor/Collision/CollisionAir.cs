@@ -80,6 +80,45 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The air under the shape's faces on average over their area, sampled every
+        /// <paramref name="spacing"/>: what tells two shapes around the same model apart when the
+        /// largest distance, at one corner of each, does not.
+        /// </summary>
+        internal float Mean(IReadOnlyList<Vector3> vertices, IReadOnlyList<int> triangles, float spacing)
+        {
+            double area = 0;
+            for (int i = 0; i + 2 < triangles.Count; i += 3)
+                area += Vector3.Cross(vertices[triangles[i + 1]] - vertices[triangles[i]], vertices[triangles[i + 2]] - vertices[triangles[i]]).magnitude * .5;
+            float step = Mathf.Max(spacing, (float)Math.Sqrt(area / MaxSamples));
+            if (!(step > 0) || !(area > 0)) return 0;
+            double sum = 0;
+            for (int i = 0; i + 2 < triangles.Count; i += 3)
+            {
+                Vector3 a = vertices[triangles[i]], b = vertices[triangles[i + 1]], c = vertices[triangles[i + 2]];
+                var normal = Vector3.Cross(b - a, c - a);
+                float length = normal.magnitude;
+                if (!(length > 0)) continue;
+                normal /= length;
+                float longest = Mathf.Max((b - a).magnitude, Mathf.Max((c - b).magnitude, (a - c).magnitude));
+                int k = Mathf.Clamp(Mathf.CeilToInt(longest / step), 1, 48);
+                float inv = 1f / k;
+                double face = 0;
+                int points = 0;
+                for (int u = 0; u < k; u++)
+                    for (int v = 0; u + v < k; v++)
+                    {
+                        face += At(a + (b - a) * ((u + 1f / 3) * inv) + (c - a) * ((v + 1f / 3) * inv), normal, reach, true);
+                        points++;
+                        if (u + v >= k - 1) continue;
+                        face += At(a + (b - a) * ((u + 2f / 3) * inv) + (c - a) * ((v + 2f / 3) * inv), normal, reach, true);
+                        points++;
+                    }
+                sum += face / points * (length * .5);
+            }
+            return (float)(sum / area);
+        }
+
+        /// <summary>
         /// The air at one point of a face with this outward normal: its distance to the surface when
         /// within the limit, 0 inside the solid; beyond the limit the distance itself only when
         /// <paramref name="exact"/>, else just more than the limit.
