@@ -25,21 +25,52 @@ namespace SashaRX.UnityMeshLab
 
         // ── channels written into an imported mesh ──
 
-        // The channels this class wrote into a mesh asset (a model's imported mesh) in memory, by mesh. A Save Project
-        // clears the mesh's dirty mark but never this, so a save still reads them as edits however it reaches the
-        // mesh (any tab's entries). Forgotten once the model's file is written and imported again.
-        static readonly Dictionary<Mesh, FbxExportIntent> writtenInPlace = new Dictionary<Mesh, FbxExportIntent>();
+        // The channels this class wrote into a mesh asset (a model's imported mesh) in memory, by mesh, each with the
+        // content it was left holding. A Save Project clears the mesh's dirty mark but never this, so a save still reads
+        // them as edits however it reaches the mesh (any tab's entries); a channel whose content changed since (an Undo
+        // of the write) no longer counts. Forgotten once the model's file is written and imported again.
+        static readonly Dictionary<Mesh, Dictionary<FbxExportIntent, Hash128>> writtenInPlace = new Dictionary<Mesh, Dictionary<FbxExportIntent, Hash128>>();
 
-        static void NoteWritten(Mesh mesh, FbxExportIntent channels)
+        static void NoteWritten(Mesh mesh, FbxExportIntent channel)
         {
             if (mesh == null || !EditorUtility.IsPersistent(mesh)) return;
-            writtenInPlace.TryGetValue(mesh, out var had);
-            writtenInPlace[mesh] = had | channels;
+            if (!writtenInPlace.TryGetValue(mesh, out var channels)) writtenInPlace[mesh] = channels = new Dictionary<FbxExportIntent, Hash128>();
+            channels[channel] = ChannelContent(mesh, channel);
         }
 
-        /// <summary>The channels written into <paramref name="mesh"/>, a mesh asset, in memory since its last import.</summary>
+        // One channel's values: a UV set (one bit of FbxExportIntent's UV0–UV7) or the vertex colours.
+        static Hash128 ChannelContent(Mesh mesh, FbxExportIntent channel)
+        {
+            var hash = new Hash128();
+            hash.Append(mesh.vertexCount);
+            if (channel == FbxExportIntent.VertexColors)
+            {
+                if (mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color)) hash.Append(mesh.colors);
+                return hash;
+            }
+            for (int uv = 0; uv < 8; uv++)
+            {
+                if (channel != (FbxExportIntent)(1 << uv)) continue;
+                if (!mesh.HasVertexAttribute((UnityEngine.Rendering.VertexAttribute)((int)UnityEngine.Rendering.VertexAttribute.TexCoord0 + uv))) return hash;
+                var values = new List<Vector4>();
+                mesh.GetUVs(uv, values);
+                hash.Append(values.ToArray());
+            }
+            return hash;
+        }
+
+        /// <summary>
+        /// The channels written into <paramref name="mesh"/>, a mesh asset, in memory since its last import that still
+        /// hold what was written.
+        /// </summary>
         internal static FbxExportIntent WrittenInPlace(Mesh mesh)
-            => mesh != null && writtenInPlace.TryGetValue(mesh, out var channels) ? channels : FbxExportIntent.None;
+        {
+            if (mesh == null || !writtenInPlace.TryGetValue(mesh, out var channels)) return FbxExportIntent.None;
+            var written = FbxExportIntent.None;
+            foreach (var kv in channels)
+                if (ChannelContent(mesh, kv.Key) == kv.Value) written |= kv.Key;
+            return written;
+        }
 
         /// <summary>After <paramref name="mesh"/>'s file was written and imported: it holds what the file holds.</summary>
         internal static void ForgetWritten(Mesh mesh)
