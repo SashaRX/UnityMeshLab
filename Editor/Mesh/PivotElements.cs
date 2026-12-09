@@ -26,6 +26,9 @@ namespace SashaRX.UnityMeshLab
             public VertexPaintMesh mesh;
             public string meshName;
             public Matrix4x4 rootFromNode;
+            /// <summary>The mesh's vertices in its own space, as read: what a pick hands the FBX write (a round trip through the
+            /// root's space would lose the precision the match needs, far from the root).</summary>
+            public Vector3[] localPositions;
             public TriangleBvh rays;
             /// <summary>The element of each triangle of mesh.AllTriangles.</summary>
             public int[] triangleKey;
@@ -89,6 +92,7 @@ namespace SashaRX.UnityMeshLab
                     lodIndex = lod,
                     meshName = mesh.name,
                     rootFromNode = rootFromNode,
+                    localPositions = LocalPositions(mesh),
                     mesh = VertexPaintMesh.Read(mesh, rootFromNode, Mathf.Max(0, lod), elements.lods.Count),
                 });
                 yield return (float)i / steps;
@@ -181,15 +185,21 @@ namespace SashaRX.UnityMeshLab
             return seen.Count;
         }
 
+        static Vector3[] LocalPositions(Mesh mesh)
+        {
+            var readable = MeshAccess.Readable(mesh, out bool isCopy);
+            try { return readable != null ? readable.vertices : System.Array.Empty<Vector3>(); }
+            finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
+        }
+
         /// <summary>The places of a LOD's vertices whose element has one of the keys, in its mesh's own space.</summary>
         internal Vector3[] PickedPlaces(int lod, ICollection<int> picked)
         {
             if (!Ready || picked.Count == 0) return System.Array.Empty<Vector3>();
             var l = lods[lod];
-            var nodeFromRoot = l.rootFromNode.inverse;
             var places = new List<Vector3>();
-            for (int v = 0; v < l.mesh.VertexCount; v++)
-                if (picked.Contains(l.mesh.ElementKey(v))) places.Add(nodeFromRoot.MultiplyPoint3x4(l.mesh.positions[v]));
+            for (int v = 0; v < l.mesh.VertexCount && v < l.localPositions.Length; v++)
+                if (picked.Contains(l.mesh.ElementKey(v))) places.Add(l.localPositions[v]);
             return places.ToArray();
         }
 
