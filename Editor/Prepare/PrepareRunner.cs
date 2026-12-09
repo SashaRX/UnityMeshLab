@@ -14,6 +14,12 @@
 // plan's errors do not block Apply, it checks again on the reimported model, and an error then
 // stops the steps after it (the importer's changes stay, as a fix towards the requirements).
 //
+// A run is one call (Apply: batch mode, the menu, a test) or the steps of a job's sliced stage
+// (ApplySteps: the Prepare tab). In steps, an importer step that has its change in steps
+// (ISlicedImporterStep: Fix) makes it so, the editor drawing meanwhile; the plans before the
+// importer steps and the hierarchy's steps after them are a step each. Stopped on the way
+// (Cancel), the run is reported as far as it came: what a step changed in the model stays.
+//
 // Tools ▸ Mesh Lab ▸ Prepare ▸ Preview / Apply run each selected target's chain (its recipe's,
 // PrepareRecipe) and log each result; the Prepare tab (PrepareTool) runs it with its result shown.
 
@@ -22,6 +28,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using UnityEditor;
+using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -176,37 +183,62 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Applies the target's chain unless a plan has an Error line.</summary>
         internal static PrepareResult Apply(PrepareTarget target, PrepareChain chain) => Run(target, chain.Steps, true).From(chain);
 
+        /// <summary>
+        /// <see cref="Apply(PrepareTarget, PrepareChain)"/> in the steps of a job's sliced stage, each yielding the run's
+        /// progress from 0 to 1. <paramref name="over"/> hears the result: the run's, or, when the steps are stopped
+        /// on the way (Cancel, an error), the run as far as it came, not applied.
+        /// </summary>
+        internal static IEnumerator<float> ApplySteps(PrepareTarget target, PrepareChain chain, Action<PrepareResult> over)
+            => Running(target, chain.Steps, true, true, result => over(result.From(chain)));
+
         static PrepareResult Run(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply)
+        {
+            PrepareResult result = null;
+            using (var run = Running(target, steps, apply, false, r => result = r))
+                while (run.MoveNext()) { /* one call: nothing draws between the steps */ }
+            return result;
+        }
+
+        static IEnumerator<float> Running(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply, bool sliced, Action<PrepareResult> over)
         {
             switch (target.Kind)
             {
-                case PrepareTargetKind.SceneObject:
-                {
-                    Undo.IncrementCurrentGroup();
-                    int group = Undo.GetCurrentGroup();
-                    Undo.SetCurrentGroupName($"Prepare {target.Name}");
-                    var result = RunSteps(new PrepareContext(target, target.SceneObject, true), steps, apply);
-                    Undo.CollapseUndoOperations(group);
-                    return result;
-                }
-                case PrepareTargetKind.PrefabAsset:
-                    return RunPrefab(target, steps, apply);
-                default:
-                    return RunModel(target, steps, apply);
+                case PrepareTargetKind.SceneObject: return RunObject(target, steps, apply, sliced, over);
+                case PrepareTargetKind.PrefabAsset: return RunPrefab(target, steps, apply, sliced, over);
+                default: return RunModel(target, steps, apply, sliced, over);
             }
         }
 
+        // A scene object: its steps in one Undo step. The steps that change its model record no Undo (a file's
+        // change has none) and a sliced run gives the editor its frames while they work, so the group opens
+        // only around the steps that change the object, which run in one call: nothing the user did meanwhile
+        // falls into it.
+        static IEnumerator<float> RunObject(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply, bool sliced, Action<PrepareResult> over)
+            => RunSteps(new PrepareContext(target, target.SceneObject, true), steps, apply, sliced, over);
+
         // A model: the steps that change its importer apply first (the model is reimported), then
         // its prefab variant is opened on the result for the others, and saved when they changed it.
-        static PrepareResult RunModel(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply)
+        static IEnumerator<float> RunModel(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply, bool sliced, Action<PrepareResult> over)
         {
             List<PrepareStepResult> plans;
             using (var output = OpenOutput(target, steps))
                 plans = Defer(Pass(ModelContext(target, output), steps, false));
             string refused = apply ? Refusal(plans) : null;
-            if (!apply || refused != null || !HasChanges(plans)) return new PrepareResult(target, plans, apply && refused == null, refused);
+            if (!apply || refused != null || !HasChanges(plans))
+            {
+                over(new PrepareResult(target, plans, apply && refused == null, refused));
+                yield break;
+            }
 
-            var done = Pass(ModelContext(target, null), steps.Where(s => s is IImporterStep).ToList(), true);
+            var done = new List<PrepareStepResult>();
+            using (var pass = ImporterPass(ModelContext(target, null), steps, sliced, done, over))
+                while (pass.MoveNext()) yield return pass.Current;
+            over(ModelHierarchy(target, steps, plans, done));
+        }
+
+        // After a model's importer steps: its variant opened on the reimported model for the rest.
+        static PrepareResult ModelHierarchy(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> plans, List<PrepareStepResult> done)
+        {
             using (var output = OpenOutput(target, steps))
             {
                 var context = ModelContext(target, output);
@@ -234,15 +266,21 @@ namespace SashaRX.UnityMeshLab
         // A prefab: planned on its contents; the steps that change the model it is made from (its file, its importer)
         // apply while the contents are closed, since the model is reimported; then the contents are opened again on
         // the result for the checks that waited and the steps that change the hierarchy, and saved when those did.
-        static PrepareResult RunPrefab(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply)
+        static IEnumerator<float> RunPrefab(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply, bool sliced, Action<PrepareResult> over)
         {
             var plans = InContents(target, context => Defer(Pass(context, steps, false)));
             string refused = apply ? Refusal(plans) : null;
-            if (!apply || refused != null || !HasChanges(plans)) return new PrepareResult(target, plans, apply && refused == null, refused);
+            if (!apply || refused != null || !HasChanges(plans))
+            {
+                over(new PrepareResult(target, plans, apply && refused == null, refused));
+                yield break;
+            }
 
-            var done = Pass(new PrepareContext(target, null, false, "the prefab's contents are closed while its model is changed"),
-                steps.Where(s => s is IImporterStep).ToList(), true);
-            return InContents(target, context =>
+            var done = new List<PrepareStepResult>();
+            var closed = new PrepareContext(target, null, false, "the prefab's contents are closed while its model is changed");
+            using (var pass = ImporterPass(closed, steps, sliced, done, over))
+                while (pass.MoveNext()) yield return pass.Current;
+            over(InContents(target, context =>
             {
                 var rest = steps.Where(s => !(s is IImporterStep)).ToList();
                 var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
@@ -261,7 +299,7 @@ namespace SashaRX.UnityMeshLab
                 if (!HasChanges(hierarchy)) return result;
                 PrefabUtility.SaveAsPrefabAsset(context.Root, target.AssetPath, out bool saved);
                 return saved ? result : NotSaved(result, "Unity refused to save the prefab");
-            });
+            }));
         }
 
         static T InContents<T>(PrepareTarget target, Func<PrepareContext, T> body)
@@ -298,15 +336,21 @@ namespace SashaRX.UnityMeshLab
         static PrepareResult NotSaved(PrepareResult result, string why)
             => new PrepareResult(result.Target, result.Steps.ToList(), false, why);
 
-        // A prefab or a scene object: a step that changes its model's file (Fix) applies first, the
+        // A scene object: a step that changes its model's file (Fix) applies first, the
         // checks that waited for the reimport check again, and an error then stops the rest.
-        static PrepareResult RunSteps(PrepareContext context, IReadOnlyList<IPrepareStep> steps, bool apply)
+        static IEnumerator<float> RunSteps(PrepareContext context, IReadOnlyList<IPrepareStep> steps, bool apply, bool sliced, Action<PrepareResult> over)
         {
             var plans = Defer(Pass(context, steps, false));
             string refused = apply ? Refusal(plans) : null;
-            if (!apply || refused != null || !HasChanges(plans)) return new PrepareResult(context.Target, plans, apply && refused == null, refused);
+            if (!apply || refused != null || !HasChanges(plans))
+            {
+                over(new PrepareResult(context.Target, plans, apply && refused == null, refused));
+                yield break;
+            }
 
-            var done = Pass(context, steps.Where(s => s is IImporterStep).ToList(), true);
+            var done = new List<PrepareStepResult>();
+            using (var pass = ImporterPass(context, steps, sliced, done, over))
+                while (pass.MoveNext()) yield return pass.Current;
             var rest = steps.Where(s => !(s is IImporterStep)).ToList();
             var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
             var rechecked = Pass(context, waited, false);
@@ -317,10 +361,72 @@ namespace SashaRX.UnityMeshLab
                 done.AddRange(rest.Except(waited).Select(s => new PrepareStepResult(s, "not applied: " + blocked, new PrepareReport(context.Target.Display))));
                 // A fix that was not written changed nothing: only the refusal is reported then.
                 string changed = HasChanges(done) ? "the model's file was changed, but " : "";
-                return NotSaved(new PrepareResult(context.Target, Ordered(steps, done), true), changed + blocked);
+                over(NotSaved(new PrepareResult(context.Target, Ordered(steps, done), true), changed + blocked));
+                yield break;
             }
-            done.AddRange(Pass(context, rest.Except(waited).ToList(), true));
-            return new PrepareResult(context.Target, Ordered(steps, done), true);
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName($"Prepare {context.Target.Name}");
+            try { done.AddRange(Pass(context, rest.Except(waited).ToList(), true)); }
+            finally { Undo.CollapseUndoOperations(group); }
+            over(new PrepareResult(context.Target, Ordered(steps, done), true));
+        }
+
+        // The steps that change the model itself, applied into done. Stopped before the end (Cancel in a sliced
+        // run, an error), the run is reported as far as it came: the steps reached with what they did, the rest not applied.
+        static IEnumerator<float> ImporterPass(PrepareContext context, IReadOnlyList<IPrepareStep> steps, bool sliced,
+            List<PrepareStepResult> done, Action<PrepareResult> over)
+        {
+            bool passed = false;
+            try
+            {
+                using (var pass = Applying(context, steps.Where(s => s is IImporterStep).ToList(), sliced, done))
+                    while (pass.MoveNext()) yield return pass.Current;
+                passed = true;
+            }
+            finally
+            {
+                if (!passed) over(Stopped(context.Target, steps, done));
+            }
+        }
+
+        const string StoppedEarly = "the run was stopped before its end";
+
+        static PrepareResult Stopped(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> done)
+        {
+            var results = steps.Select(s => done.FirstOrDefault(r => r.Step == s)
+                ?? new PrepareStepResult(s, "not applied: " + StoppedEarly, new PrepareReport(target.Display))).ToList();
+            string changed = HasChanges(done) ? "; what the steps before changed in the model stays" : "";
+            return NotSaved(new PrepareResult(target, results, true), StoppedEarly + changed);
+        }
+
+        // Each step applied, one with its change in steps (ISlicedImporterStep) in them when the run is sliced. A
+        // step that is stopped on the way still gives its report; the importers the steps changed are imported
+        // once at the end, also then: a setting changed and not imported would stand in no file.
+        static IEnumerator<float> Applying(PrepareContext context, IReadOnlyList<IPrepareStep> steps, bool sliced, List<PrepareStepResult> results)
+        {
+            try
+            {
+                for (int i = 0; i < steps.Count; i++)
+                {
+                    var step = steps[i];
+                    var report = new PrepareReport(context.Target.Display);
+                    string skipped = step.SkipReason(context);
+                    try
+                    {
+                        if (skipped != null) continue;
+                        if (sliced && step is ISlicedImporterStep inSteps)
+                        {
+                            using var run = inSteps.ApplySteps(context, report);
+                            while (run.MoveNext()) yield return (i + Mathf.Clamp01(run.Current)) / steps.Count;
+                        }
+                        else step.Apply(context, report);
+                    }
+                    finally { results.Add(new PrepareStepResult(step, skipped, report)); }
+                    if (sliced) yield return (i + 1f) / steps.Count;
+                }
+            }
+            finally { context.ImportPending(); }
         }
 
         // An Error line in any plan blocks Apply.

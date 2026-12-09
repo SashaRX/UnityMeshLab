@@ -1,7 +1,8 @@
 // PrepareFixTests.cs — the Fix prepare step: which lightmap UVs count as outside [0,1], which
 // faces it removes from a collision mesh (the ones Validate and Cleanup call degenerate), why a
 // target is skipped, and the runner's order on a scene object: a step that changes the model's
-// file applies first, the check that waited checks again, and an error then stops the rest.
+// file applies first, the check that waited checks again, and an error then stops the rest; in the
+// steps of a job (ApplySteps) the same, a step with its change in steps giving the editor its frames.
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
@@ -47,6 +48,41 @@ namespace SashaRX.UnityMeshLab.Tests
                 model.applied.Add(Name);
                 if (model.curable) model.broken = false;
                 report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+            }
+        }
+
+        // The same fix with its change in three steps, the model fixed in the last.
+        sealed class SlicedFix : ISlicedImporterStep
+        {
+            readonly Model model;
+            internal bool calledAtOnce;
+            internal SlicedFix(Model model) { this.model = model; }
+            public string Name => FixStep.StepName;
+            public string Purpose => "";
+            public string SkipReason(PrepareContext context) => null;
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+            public void Apply(PrepareContext context, PrepareReport report)
+            {
+                calledAtOnce = true;
+                using var steps = ApplySteps(context, report);
+                while (steps.MoveNext()) { }
+            }
+            public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report)
+            {
+                bool over = false;
+                try
+                {
+                    yield return .3f;
+                    yield return .6f;
+                    model.applied.Add(Name);
+                    model.broken = false;
+                    report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+                    over = true;
+                }
+                finally
+                {
+                    if (!over) report.Add(PrepareLevel.Warning, "'Seat'", "Fix", "stopped before its end");
+                }
             }
         }
 
@@ -246,6 +282,64 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(result.Applied, result.ToString());
             StringAssert.Contains("file was changed", result.Refused);
             CollectionAssert.AreEqual(new[] { FixStep.StepName }, model.applied, "the Colliders step was stopped");
+            StringAssert.StartsWith("not applied", result.Steps[2].Skipped);
+        }
+
+        [Test]
+        public void InSteps_AStepWithItsChangeInStepsMakesItSo_AndTheResultIsTheOneCallsOwn()
+        {
+            var model = new Model();
+            var fix = new SlicedFix(model);
+            var steps = new IPrepareStep[] { new Check(model), fix, new Change(model) };
+            var target = PrepareTarget.ForSceneObject(Root("Bench"));
+            PrepareResult result = null;
+            int frames = 0;
+            float last = 0f;
+
+            using (var run = PrepareRunner.ApplySteps(target, new PrepareChain(null, "given", steps), r => result = r))
+                while (run.MoveNext())
+                {
+                    Assert.GreaterOrEqual(run.Current, last, "the progress only goes on");
+                    Assert.LessOrEqual(run.Current, 1f);
+                    last = run.Current;
+                    frames++;
+                }
+
+            Assert.GreaterOrEqual(frames, 2, "the fix gave the editor its frames");
+            Assert.IsFalse(fix.calledAtOnce, "in steps, not in one call");
+            Assert.IsNotNull(result);
+            Assert.IsTrue(result.Applied, result.ToString());
+            Assert.AreEqual("given", result.Recipe);
+            CollectionAssert.AreEqual(new[] { FixStep.StepName, ColliderStep.StepName }, model.applied);
+            CollectionAssert.AreEqual(steps.Select(s => s.Name), result.Steps.Select(s => s.Step.Name), "in the chain's order");
+
+            // One call makes the same of it, through the step's Apply.
+            var again = new Model();
+            var atOnce = new SlicedFix(again);
+            var called = PrepareRunner.Apply(PrepareTarget.ForSceneObject(Root("Bench")),
+                new PrepareChain(null, "given", new IPrepareStep[] { new Check(again), atOnce, new Change(again) }));
+            Assert.IsTrue(atOnce.calledAtOnce);
+            Assert.AreEqual(result.ToString(), called.ToString());
+        }
+
+        [Test]
+        public void InSteps_StoppedOnTheWay_TheRunIsReportedAsFarAsItCame()
+        {
+            var model = new Model();
+            var steps = new IPrepareStep[] { new Check(model), new SlicedFix(model), new Change(model) };
+            PrepareResult result = null;
+
+            using (var run = PrepareRunner.ApplySteps(PrepareTarget.ForSceneObject(Root("Bench")), new PrepareChain(null, "given", steps), r => result = r))
+            {
+                Assert.IsTrue(run.MoveNext(), "the fix is under way");
+                Assert.IsNull(result, "no result before the end");
+            }
+
+            Assert.IsNotNull(result, "a run stopped on the way still says how far it came");
+            Assert.IsFalse(result.Applied, result.ToString());
+            StringAssert.Contains("stopped before its end", result.Refused);
+            CollectionAssert.IsEmpty(model.applied, "the fix did not reach its change, the step after it never ran");
+            Assert.AreEqual(PrepareLevel.Warning, result.Steps[1].Report.Level, "the step stopped on the way gives its own report: " + result);
             StringAssert.StartsWith("not applied", result.Steps[2].Skipped);
         }
 
