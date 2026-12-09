@@ -614,7 +614,8 @@ namespace SashaRX.UnityMeshLab
             if (s.walkIntoRooms) on.Add("rooms");
             if (s.parkour) on.Add($"parkour {s.climbHeight:0.##}/{s.jumpGap:0.##}/{s.dropHeight:0.##} m");
             var layout = preview.Layout;
-            if (state.showEyes && layout != null && preview.Error == null) on.Add($"{layout.places.Length:N0} places");
+            if (state.showEyes && layout != null && preview.Error == null)
+                on.Add($"{(preview.Shows(s) && !preview.Busy ? "" : "≈ ")}{layout.places.Length:N0} places");
             else if (state.showEyes && preview.Busy) on.Add("reading…");
             return string.Join(", ", on);
         }

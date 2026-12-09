@@ -310,12 +310,22 @@ namespace SashaRX.UnityMeshLab.Tests
                     });
                     return yes;
                 });
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                while (!worker.IsCompleted && clock.Elapsed.TotalSeconds < 10) calls.Pump(1.0, worker);
-                Assert.IsTrue(worker.IsCompleted);
-                Assert.AreEqual(100, worker.Result, "Each worker gets its own call's answer.");
-                Assert.AreEqual(400, calls.Answered);
-                Assert.AreEqual(0, wrongThread, "Every call is made on the thread that pumps.");
+                try
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    while (!worker.IsCompleted && clock.Elapsed.TotalSeconds < 10) calls.Pump(1.0, worker);
+                    Assert.IsTrue(worker.IsCompleted);
+                    Assert.AreEqual(100, worker.Result, "Each worker gets its own call's answer.");
+                    Assert.AreEqual(400, calls.Answered);
+                    Assert.AreEqual(0, wrongThread, "Every call is made on the thread that pumps.");
+                }
+                finally
+                {
+                    // A failed check leaves no worker waiting on a call: they stop at the token before it goes.
+                    cancel.Cancel();
+                    try { worker.Wait(2000); }
+                    catch (AggregateException) { /* cancelled while waiting: expected after a failure */ }
+                }
             }
         }
 
