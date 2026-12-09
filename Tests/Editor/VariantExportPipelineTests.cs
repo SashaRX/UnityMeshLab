@@ -159,7 +159,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public readonly string folder = "Assets/MeshLabVariantTest_" + System.Guid.NewGuid().ToString("N");
             public GameObject inner, outer, sceneOuter, sceneInnerChild;
             public Mesh oldMesh, newMesh;
-            public string newMeshPath;
+            public string oldMeshPath, newMeshPath;
 
             public NestedPrefabs()
             {
@@ -169,7 +169,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 AssetDatabase.CreateFolder(folder, "Old");
                 AssetDatabase.CreateFolder(folder, "New");
                 oldMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
-                AssetDatabase.CreateAsset(oldMesh, folder + "/Old/Body.asset");
+                oldMeshPath = folder + "/Old/Body.asset";
+                AssetDatabase.CreateAsset(oldMesh, oldMeshPath);
                 newMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
                 newMeshPath = folder + "/New/Body.asset";
                 AssetDatabase.CreateAsset(newMesh, newMeshPath);
@@ -200,6 +201,59 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void DestroyedMesh_NamesTheEntryWhoseWorkingMeshAnUndoDestroyed()
+        {
+            var go = new GameObject("Tubes");
+            owned.Add(go);
+            var kept = new Mesh { name = "Kept" };
+            var working = new Mesh { name = "Working" };
+            owned.Add(kept);
+            var entry = new MeshEntry { renderer = go.AddComponent<MeshRenderer>(), include = true, fbxMesh = kept, repackedMesh = working };
+            Assert.IsNull(VariantExportPipeline.DestroyedMesh(new[] { entry }));
+            Object.DestroyImmediate(working);
+            Assert.AreEqual("'Tubes'", VariantExportPipeline.DestroyedMesh(new[] { entry }),
+                "A destroyed mesh is not null to ??: the variant must fail, not paint the wrong seed.");
+            entry.include = false;
+            Assert.IsNull(VariantExportPipeline.DestroyedMesh(new[] { entry }), "An entry left out is not read.");
+        }
+
+        [Test]
+        public void DestroyedMesh_NamesAnEntryWhoseObjectWasDeleted()
+        {
+            var alive = new GameObject("Bench");
+            var deleted = new GameObject("Tubes");
+            owned.Add(alive);
+            var mesh = new Mesh { name = "Body" };
+            owned.Add(mesh);
+            var kept = new MeshEntry { renderer = alive.AddComponent<MeshRenderer>(), include = true, fbxMesh = mesh };
+            var lost = new MeshEntry { renderer = deleted.AddComponent<MeshRenderer>(), include = true, fbxMesh = mesh };
+            Object.DestroyImmediate(deleted);
+            Assert.IsNotNull(VariantExportPipeline.DestroyedMesh(new[] { kept, lost }),
+                "A deleted object fails the variant; the other entry does not make it pass.");
+        }
+
+        [Test]
+        public void MovedEntry_NamesAPartMovedInTheModelsFrameNotTheWholeModel()
+        {
+            var root = new GameObject("Bench");
+            owned.Add(root);
+            var part = new GameObject("Leg");
+            part.transform.SetParent(root.transform, false);
+            var entry = new MeshEntry { renderer = part.AddComponent<MeshRenderer>(), include = true };
+            var entries = new[] { entry };
+            var placements = VariantExportPipeline.Placements(entries, root.transform);
+            root.transform.position = new Vector3(3f, 0f, 0f);
+            root.transform.rotation = Quaternion.Euler(0f, 40f, 0f);
+            Assert.IsNull(VariantExportPipeline.MovedEntry(entries, root.transform, placements),
+                "The whole model moving changes nothing in its own frame.");
+            part.transform.localScale = new Vector3(1f, 2f, 1f);
+            Assert.AreEqual("Leg", VariantExportPipeline.MovedEntry(entries, root.transform, placements),
+                "A part scaled between two variants would paint the later ones differently: the variant fails.");
+            entry.include = false;
+            Assert.IsNull(VariantExportPipeline.MovedEntry(entries, root.transform, placements), "An entry left out is not read.");
+        }
+
+        [Test]
         public void SourcePrefabOf_ANestedPrefabsPartGivesThatPrefabsOwnAsset()
         {
             using (var p = new NestedPrefabs())
@@ -223,7 +277,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var insideOuter = p.outer.transform.Find("BusStop").gameObject;
                 string output = p.folder + "/Street_Gray.prefab";
 
-                Assert.DoesNotThrow(() => VariantExportPipeline.BuildPrefabVariant(insideOuter, p.newMeshPath, output),
+                Assert.DoesNotThrow(() => VariantExportPipeline.BuildPrefabVariant(insideOuter, p.oldMeshPath, p.newMeshPath, output),
                     "A variant needs a prefab instance root; an object inside an asset must not reach it.");
 
                 var saved = AssetDatabase.LoadAssetAtPath<GameObject>(output);
@@ -240,7 +294,7 @@ namespace SashaRX.UnityMeshLab.Tests
             using (var p = new NestedPrefabs())
             {
                 string output = p.folder + "/BusStop_Red.prefab";
-                var saved = VariantExportPipeline.BuildPrefabVariant(p.inner, p.newMeshPath, output);
+                var saved = VariantExportPipeline.BuildPrefabVariant(p.inner, p.oldMeshPath, p.newMeshPath, output);
 
                 Assert.AreEqual(PrefabAssetType.Variant, PrefabUtility.GetPrefabAssetType(saved));
                 Assert.AreSame(p.inner, PrefabUtility.GetCorrespondingObjectFromSource(saved));
@@ -280,7 +334,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             using (var p = new NestedPrefabs())
             {
-                var variant = VariantExportPipeline.BuildPrefabVariant(p.inner, p.newMeshPath, p.folder + "/BusStop_Red.prefab");
+                var variant = VariantExportPipeline.BuildPrefabVariant(p.inner, p.oldMeshPath, p.newMeshPath, p.folder + "/BusStop_Red.prefab");
                 var placed = (GameObject)PrefabUtility.InstantiatePrefab(p.inner);
                 owned.Add(placed);
                 placed.name = "BusStop (Corner)";
@@ -304,7 +358,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             using (var p = new NestedPrefabs())
             {
-                var variant = VariantExportPipeline.BuildPrefabVariant(p.inner, p.newMeshPath, p.folder + "/BusStop_Red.prefab");
+                var variant = VariantExportPipeline.BuildPrefabVariant(p.inner, p.oldMeshPath, p.newMeshPath, p.folder + "/BusStop_Red.prefab");
                 // Offered as a bus stop, then changed to a street before the offer is used.
                 var other = (GameObject)PrefabUtility.InstantiatePrefab(p.outer);
                 owned.Add(other);
@@ -312,6 +366,67 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(0, VariantExportPipeline.UseVariant(new[] { other }, variant));
                 Assert.AreSame(p.outer, PrefabUtility.GetCorrespondingObjectFromSource(other));
                 Assert.AreEqual(0, VariantExportPipeline.UseVariant(new[] { p.sceneOuter }, null));
+            }
+        }
+
+        [Test]
+        public void BuildPrefabVariant_MovesTheSourceFilesCollidersAndLeavesOtherFilesMeshes()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                // The game's prefab: a MeshCollider on the file's mesh beside the renderer, and a part from another file
+                // whose mesh has the same name.
+                AssetDatabase.CreateFolder(p.folder, "Other");
+                var otherMesh = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.forward, Vector3.up }, triangles = new[] { 0, 2, 1 } };
+                AssetDatabase.CreateAsset(otherMesh, p.folder + "/Other/Body.asset");
+                var contents = PrefabUtility.LoadPrefabContents(p.folder + "/BusStop.prefab");
+                contents.transform.Find("Tubes").gameObject.AddComponent<MeshCollider>().sharedMesh = p.oldMesh;
+                var bench = new GameObject("Bench");
+                bench.transform.SetParent(contents.transform, false);
+                bench.AddComponent<MeshFilter>().sharedMesh = otherMesh;
+                bench.AddComponent<MeshRenderer>();
+                bench.AddComponent<MeshCollider>().sharedMesh = otherMesh;
+                PrefabUtility.SaveAsPrefabAsset(contents, p.folder + "/BusStop.prefab");
+                PrefabUtility.UnloadPrefabContents(contents);
+                string output = p.folder + "/BusStop_Gray.prefab";
+
+                VariantExportPipeline.BuildPrefabVariant(AssetDatabase.LoadAssetAtPath<GameObject>(p.folder + "/BusStop.prefab"),
+                    p.oldMeshPath, p.newMeshPath, output);
+
+                var saved = AssetDatabase.LoadAssetAtPath<GameObject>(output);
+                Assert.AreSame(p.newMesh, saved.transform.Find("Tubes").GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(p.newMesh, saved.transform.Find("Tubes").GetComponent<MeshCollider>().sharedMesh,
+                    "A collider on the source file's mesh takes the variant's: the variant does not reference the source file.");
+                Assert.AreSame(otherMesh, saved.transform.Find("Bench").GetComponent<MeshFilter>().sharedMesh,
+                    "A mesh of another file keeps its reference, though its name is the same.");
+                Assert.AreSame(otherMesh, saved.transform.Find("Bench").GetComponent<MeshCollider>().sharedMesh);
+            }
+        }
+
+        [Test]
+        public void ResolveSourcePrefab_InHierarchyModeIsTheRootsPrefabNotTheContexts()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                // The tab's context still shows an earlier selection: another prefab's object.
+                var earlierGo = new GameObject("Earlier");
+                var earlier = PrefabUtility.SaveAsPrefabAsset(earlierGo, p.folder + "/Earlier.prefab");
+                Object.DestroyImmediate(earlierGo);
+                var earlierInstance = (GameObject)PrefabUtility.InstantiatePrefab(earlier);
+                owned.Add(earlierInstance);
+                var context = new UvToolContext();
+                context.MeshEntries.Add(new MeshEntry { renderer = earlierInstance.AddComponent<MeshRenderer>() });
+                var tool = new VertexColorBakingTool();
+                tool.OnActivate(context, null);
+                try
+                {
+                    Assert.AreSame(earlier, tool.ResolveSourcePrefab(), "Without Hierarchy mode: the model the context shows.");
+                    const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                    typeof(VertexColorBakingTool).GetField("hierarchyMode", Private).SetValue(tool, true);
+                    typeof(VertexColorBakingTool).GetField("hierarchyRoot", Private).SetValue(tool, p.sceneOuter.transform.Find("BusStop").gameObject);
+                    Assert.AreSame(p.inner, tool.ResolveSourcePrefab(), "Hierarchy mode: the prefab of the root that is painted.");
+                }
+                finally { tool.OnDeactivate(); }
             }
         }
     }

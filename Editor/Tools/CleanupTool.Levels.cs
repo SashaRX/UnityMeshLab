@@ -7,6 +7,7 @@
 using System.Linq;
 
 using MaterialIssue = SashaRX.UnityMeshLab.CleanupMaterials.Issue;
+using ColliderIssue = SashaRX.UnityMeshLab.CleanupColliders.Issue;
 
 namespace SashaRX.UnityMeshLab
 {
