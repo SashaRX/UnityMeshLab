@@ -408,6 +408,7 @@ namespace SashaRX.UnityMeshLab
                 for (int r = first; r < last; r++) DrawNodeRow(treeRows[r].id, treeRows[r].depth, focused);
                 GUILayout.Space((treeRows.Count - last) * UiTheme.RowHeight);
                 EditorGUILayout.EndScrollView();
+                TreeKeys(height);
                 if (hoverItem != hoverBefore) Repaint();
                 if (Event.current.type == EventType.DragExited) dropTarget = -1;
                 using (new EditorGUILayout.HorizontalScope())
@@ -419,7 +420,78 @@ namespace SashaRX.UnityMeshLab
             }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot. " +
                "The eye at the left hides a node with all below it in the Scene view and the 3D view (Alt + click: the node alone). " +
                "Drag a node onto another to put it under it, rename it (F2), add empty nodes (right click for the row's menu): the edits " +
-               "wait for Apply Names & Hierarchy. A double click frames the node's object.");
+               "wait for Apply Names & Hierarchy. A double click frames the node's object. " +
+               "Keys as in the Hierarchy: Up / Down pick the node above or below, Left / Right close or open it (Alt: the whole branch), " +
+               "Home / End the first and the last, F frames, F2 renames, Delete removes.");
+        }
+
+        const string TreeKeysName = "reStruct.Tree";
+
+        // The tree's keys, read after its rows were drawn: the picked node moves as in the Hierarchy, F frames, F2 renames, Delete removes.
+        void TreeKeys(float viewHeight)
+        {
+            var key = UiKeys.Read(TreeKeysName);
+            if (key == UiKey.None || renaming >= 0 || draft == null) return;
+            int id = selectedItem;
+            switch (key)
+            {
+                case UiKey.Rename when id > 0:
+                {
+                    // The rename field stands on the row: a row scrolled out of view (or under a closed fold) is not
+                    // drawn, so it is brought into view first, or the rename does not start.
+                    int shown = treeRows.FindIndex(r => r.id == id);
+                    if (shown < 0) return;
+                    UiKeys.Reveal(ref treeScroll, viewHeight, shown);
+                    StartRenaming(id);
+                    UiKeys.Use(TreeKeysName);
+                    return;
+                }
+                case UiKey.Delete when id > 0:
+                    Later(() => DeleteItem(id, false));
+                    UiKeys.Use(TreeKeysName);
+                    return;
+                case UiKey.Frame when id >= 0 && id < draft.Items.Count:
+                    Later(() => FrameItem(id));
+                    UiKeys.Use(TreeKeysName);
+                    return;
+                case UiKey.Rename:
+                case UiKey.Delete:
+                case UiKey.Frame:
+                case UiKey.Enter:
+                case UiKey.None:
+                    return;
+            }
+
+            var rows = new List<UiTreeRow>(treeRows.Count);
+            int at = -1;
+            for (int r = 0; r < treeRows.Count; r++)
+            {
+                var item = draft.Items[treeRows[r].id];
+                rows.Add(new UiTreeRow(treeRows[r].depth, item.children.Count > 0, !folded.Contains(item.id)));
+                if (item.id == id) at = r;
+            }
+            var move = UiKeys.Tree(key, at, rows, UiKeys.Page(viewHeight));
+            if (move.fold >= 0)
+            {
+                var (foldId, foldDepth) = treeRows[move.fold];
+                // Alt opens or closes everything below it too, as in the Hierarchy.
+                foreach (var (below, _) in Event.current.alt ? draft.Walk(foldId) : new[] { (draft.Items[foldId], foldDepth) })
+                {
+                    if (move.open) folded.Remove(below.id);
+                    else if (below.children.Count > 0) folded.Add(below.id);
+                }
+            }
+            else if (move.pick >= 0 && move.pick != at)
+            {
+                int picked = treeRows[move.pick].id;
+                mergePicked.Clear();
+                selectedItem = picked;
+                var source = draft.Items[picked].source;
+                if (source >= 0 && source != edited) Later(() => PickNode(source));
+                UiKeys.Reveal(ref treeScroll, viewHeight, move.pick);
+            }
+            UiKeys.Use(TreeKeysName);
+            Repaint();
         }
 
         void DrawNodeRow(int id, int depth, bool focused)
@@ -487,11 +559,13 @@ namespace SashaRX.UnityMeshLab
             {
                 case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition) && EditorGUI.actionKey:
                     // Ctrl / Cmd adds a row to the merge or takes it back; the picked row stays the one kept.
+                    UiKeys.Claim(TreeKeysName);
                     if (id != selectedItem && id > 0 && !mergePicked.Remove(id)) mergePicked.Add(id);
                     e.Use();
                     Repaint();
                     break;
                 case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition):
+                    UiKeys.Claim(TreeKeysName);
                     if (id != selectedItem) mergePicked.Clear();
                     selectedItem = id;
                     dragCandidate = id;
@@ -503,17 +577,10 @@ namespace SashaRX.UnityMeshLab
                     Repaint();
                     break;
                 case EventType.ContextClick when row.Contains(e.mousePosition):
+                    UiKeys.Claim(TreeKeysName);
                     selectedItem = id;
                     if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
                     RowMenu(id).ShowAsContext();
-                    e.Use();
-                    break;
-                case EventType.KeyDown when id == selectedItem && (e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace) && id > 0 && renaming < 0 && !EditorGUIUtility.editingTextField:
-                    Later(() => DeleteItem(id, false));
-                    e.Use();
-                    break;
-                case EventType.KeyDown when id == selectedItem && e.keyCode == KeyCode.F2 && id > 0 && !EditorGUIUtility.editingTextField:
-                    StartRenaming(id);
                     e.Use();
                     break;
                 case EventType.MouseDrag when dragCandidate == id && id > 0 && (e.mousePosition - dragFrom).magnitude > UiTheme.RowGap * 2:

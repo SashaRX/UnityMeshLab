@@ -335,13 +335,13 @@ namespace SashaRX.UnityMeshLab
             TakeModelChanges();
             if (!HasModel) return;
             using var previewChange = PreservePreviewDuringMeshChange();
-            // A reimport drops every mesh's results (their inputs changed): then the whole model is
-            // run, as Run Full Pipeline would, rather than some meshes with the others left empty.
-            if (PrepareTransferInputs())
+            // Preparing the import (compression, optimisation, welding off) reimports the model and drops every
+            // mesh's result: a run promised over some meshes never does that, nor widens to the whole model.
+            if (UvTransferInputPreparation.FindPaths(ctx.MeshEntries).Count > 0)
             {
-                UvtLog.Warn($"[Pipeline] {what}: the model's meshes were reimported without lossy import settings, "
-                    + "which drops every mesh's results; the full pipeline runs for all meshes instead.");
-                await ExecFullPipelineImpl("FullPipeline", useAsync: true);
+                UvtLog.Warn($"[Pipeline] {what}: not run. The model's import must be prepared first (mesh compression, "
+                    + "optimisation and welding off), which reimports it and drops every mesh's UV2 result. "
+                    + "Run every mesh once (select the model's root, tick All), then meshes alone.");
                 return;
             }
             var scope = MeshPartScope(ctx.MeshEntries, partKeys, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));

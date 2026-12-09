@@ -63,6 +63,8 @@ namespace SashaRX.UnityMeshLab
             internal float tolerance, raisedTo, ignoredUnder;
             /// <summary>Proxy: Max Triangles (0: none), and whether the collider is still over it.</summary>
             internal int triangleLimit;
+            /// <summary>The model's triangle limit, when the part's proxy was loosened for it; else 0.</summary>
+            internal int modelLimit;
             internal bool overLimit;
             /// <summary>One shape: what it is (hull, box, capsule, sphere) and the corners of its mesh.</summary>
             internal string shape;
@@ -142,7 +144,10 @@ namespace SashaRX.UnityMeshLab
             if (node.built == Built.Proxy)
             {
                 if (Raised(node))
-                    lines.Add(Invariant($"Tolerance raised to fit Max Triangles of {node.triangleLimit:N0}: a part stands up to {node.raisedTo:0.####} units from the model, {node.raisedTo / node.tolerance:0.#}× the tolerance"));
+                    lines.Add((node.modelLimit > 0
+                                  ? Invariant($"Tolerance raised to fit the model's limit of {node.modelLimit:N0} triangles")
+                                  : Invariant($"Tolerance raised to fit Max Triangles of {node.triangleLimit:N0}")) +
+                              Invariant($": a part stands up to {node.raisedTo:0.####} units from the model, {node.raisedTo / node.tolerance:0.#}× the tolerance"));
                 if (node.overLimit)
                     lines.Add(Invariant($"Still over Max Triangles of {node.triangleLimit:N0}: the model needs more, and a tolerance raised further would no longer follow it"));
                 if (node.leftOutParts > 0)
@@ -281,7 +286,22 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The whole report as text, a node a block, then a line for each collision mesh made by hand.</summary>
-        internal static string Text(IReadOnlyList<Node> nodes, IReadOnlyList<HandMade> handMade = null)
+        /// <summary>Whether the model's triangle limit has something to say: a part was loosened for it, or it is not met.</summary>
+        internal static bool Says(CollisionBudget.Result budget) => budget != null && budget.limit > 0 && (budget.loosened > 0 || budget.Over);
+
+        /// <summary>What the model's triangle limit came to, as one line.</summary>
+        internal static string Line(CollisionBudget.Result budget)
+        {
+            if (budget.Over)
+                return Invariant($"The model's collider is {budget.after:N0} triangles, over its limit of {budget.limit:N0}: ") +
+                       (budget.loosened > 0 ? $"{Parts(budget.loosened)} made as loose as a proxy goes" : "no part made here can give triangles") +
+                       ". A hull, a compound, a wrap and a LOD count as they are: raise the limit, or name a lighter method for a part";
+            if (budget.loosened > 0)
+                return Invariant($"The model's collider is {budget.after:N0} triangles, within its limit of {budget.limit:N0}: {Parts(budget.loosened)} made looser to fit, {budget.before:N0} before");
+            return Invariant($"The model's collider is {budget.after:N0} triangles, within its limit of {budget.limit:N0}");
+        }
+
+        internal static string Text(IReadOnlyList<Node> nodes, IReadOnlyList<HandMade> handMade = null, CollisionBudget.Result budget = null)
         {
             var text = new StringBuilder();
             int failed = 0, triangles = 0;
@@ -298,6 +318,7 @@ namespace SashaRX.UnityMeshLab
                 text.AppendLine(Headline(node));
                 foreach (var line in Remarks(node)) text.Append("  ").AppendLine(line);
             }
+            if (budget != null && budget.limit > 0) text.AppendLine(Line(budget));
             if (handMade != null)
                 foreach (var made in handMade) text.AppendLine(Line(made));
             return text.ToString();

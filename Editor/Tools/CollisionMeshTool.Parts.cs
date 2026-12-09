@@ -29,6 +29,9 @@ namespace SashaRX.UnityMeshLab
         // The plan the last generation was made by, as text: saved with its collision, and what the rows'
         // results are compared against. Null with no result of this mode.
         string madePlan;
+        // What the model's triangle limit came to in the last generation, null with no limit.
+        CollisionBudget.Result modelBudget;
+        internal CollisionBudget.Result ModelBudget => modelBudget;
         bool madeOutOfDate;
         // What the last generation made of each part, by its row, and the meshes it joined into each.
         readonly Dictionary<string, CollisionReport.Node> madeByRow = new Dictionary<string, CollisionReport.Node>(StringComparer.Ordinal);
@@ -440,6 +443,7 @@ namespace SashaRX.UnityMeshLab
             replacedHandMade.Clear();
             handMadeReport.Clear();
             madePlan = null;
+            modelBudget = null;
             madeOutOfDate = false;
         }
 
@@ -462,6 +466,13 @@ namespace SashaRX.UnityMeshLab
                 "Dynamic: the model moves (a Rigidbody), and physics collides only convex shapes on it: a hull or a primitive per part.",
                 (int)plan.target, TargetOptions);
             if (EditorGUI.EndChangeCheck()) Change(() => plan.target = (CollisionPlan.Target)target);
+            EditorGUI.BeginChangeCheck();
+            int limit = UiFields.IntSlider("Model Max Triangles",
+                "Most triangles of the model's collider over all the parts made here, 0 for no limit. Over it the parts made as a proxy are loosened, " +
+                "a small step of tolerance at a time and up to 1.75×, the part that gives the most triangles for the distance it adds first; the result says which and how far. " +
+                "A hull, a compound, a wrap and a LOD count as they are, a collision mesh kept as made by hand is not counted. A limit the model cannot meet is said, never forced.",
+                plan.maxTriangles, 0, 8192);
+            if (EditorGUI.EndChangeCheck()) Change(() => plan.maxTriangles = limit);
 
             shownRows.Clear();
             int hiddenBelow = int.MaxValue;
@@ -483,12 +494,73 @@ namespace SashaRX.UnityMeshLab
             for (int r = first; r < last; r++) DrawPartRow(shownRows[r], focused);
             GUILayout.Space((shownRows.Count - last) * UiTheme.RowHeight);
             EditorGUILayout.EndScrollView();
+            PartsKeys(height);
             if (hoverRow != hoverBefore) Repaint();
             if (madeOutOfDate) UiStatus.Note("The plan changed since the last Generate: the result below is of the plan before.");
         }, "The model's nodes that hold a mesh of the source LOD, the model itself first. After each name: how its collider is made, " +
            "and after Generate what it came to. A name in bold sets something itself; the rest it takes from the row above. " +
            "Pick a row to set its method and settings below. The eye at the left hides a node in the Scene view. " +
-           "A mesh's elements (the pieces of its surface that touch nowhere) stand under its row once they were found: Find Elements on the mesh's row.");
+           "A mesh's elements (the pieces of its surface that touch nowhere) stand under its row once they were found: Find Elements on the mesh's row. " +
+           "Keys as in the Hierarchy: Up / Down pick the row above or below, Left / Right close or open it, Home / End the first and the last, F frames its object.");
+
+        const string PartsKeysName = "Collision.Parts";
+
+        // The tree's keys, read after its rows were drawn: the picked row moves as in the Hierarchy, F frames the row's object.
+        void PartsKeys(float viewHeight)
+        {
+            var key = UiKeys.Read(PartsKeysName);
+            if (key == UiKey.None) return;
+            int at = shownRows.FindIndex(r => r.path == pickedRow);
+            if (key == UiKey.Frame)
+            {
+                var shown = at >= 0 ? shownRows[at].shown : null;
+                if (shown == null) return;
+                Later(() =>
+                {
+                    Selection.activeGameObject = shown;
+                    SceneView.lastActiveSceneView?.FrameSelected();
+                });
+                UiKeys.Use(PartsKeysName);
+                return;
+            }
+            if (!UiKeys.Moves(key) && key != UiKey.Left && key != UiKey.Right) return;
+
+            var rows = new List<UiTreeRow>(shownRows.Count);
+            foreach (var row in shownRows)
+            {
+                // A row folds the nodes under it, or (a mesh with no node below it) its elements.
+                bool holds = row.holds || row.elements > 0;
+                bool open = row.holds ? !foldedRows.Contains(row.path) : openElements.Contains(row.path);
+                rows.Add(new UiTreeRow(row.depth, holds, open));
+            }
+            var move = UiKeys.Tree(key, at, rows, UiKeys.Page(viewHeight));
+            if (move.fold >= 0)
+            {
+                var row = shownRows[move.fold];
+                string path = row.path;
+                bool open = move.open;
+                if (row.holds)
+                {
+                    if (open) foldedRows.Remove(path);
+                    else foldedRows.Add(path);
+                }
+                else Later(() => ShowElements(path, open));
+            }
+            else if (move.pick >= 0 && move.pick != at)
+            {
+                string path = shownRows[move.pick].path;
+                UiKeys.Reveal(ref partsScroll, viewHeight, move.pick);
+                // The picked row's settings are drawn under the tree in this same pass: picked after it.
+                Later(() =>
+                {
+                    pickedRow = path;
+                    Repaint();
+                    SceneView.RepaintAll();
+                });
+            }
+            UiKeys.Use(PartsKeysName);
+            Repaint();
+        }
 
         void DrawPartRow(PartRow row, bool focused)
         {
@@ -527,6 +599,7 @@ namespace SashaRX.UnityMeshLab
 
             if (e.type == EventType.MouseDown && e.button == 0 && parts.band.Contains(e.mousePosition))
             {
+                UiKeys.Claim(PartsKeysName);
                 // The picked row's settings are drawn under the tree in this same pass: picked after it.
                 string path = row.path;
                 Later(() =>
@@ -1057,7 +1130,8 @@ namespace SashaRX.UnityMeshLab
         // parts of their own taken out of them as sources of their own, after their part; then every one is
         // built. A part is one piece of work; its build looks at the cancel between its steps. wrap: whether
         // the Remesh library is on, read on the main thread.
-        static void BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
+        // Returns what the model's triangle limit came to, null with no limit.
+        static CollisionBudget.Result BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
         {
             var all = new List<Source>();
             var numbered = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1077,9 +1151,57 @@ namespace SashaRX.UnityMeshLab
                 if (part.error != null || part.positions == null || !IsBuilt(part)) continue;
                 BuildPart(part, target, worker, done => worker.Report((index + done) / all.Count, part.path));
             }
+            var budget = plan.maxTriangles > 0 ? FitModel(all, plan.maxTriangles, worker) : null;
             parts.Clear();
             parts.AddRange(all);
             worker.Report(1f);
+            return budget;
+        }
+
+        // The model's triangle limit over the parts as they were built: the proxies loosened for it are the parts' now.
+        static CollisionBudget.Result FitModel(List<Source> all, int limit, UiJobWorker worker)
+        {
+            var counted = new List<CollisionBudget.Part>();
+            var of = new List<Source>();
+            foreach (var part in all)
+            {
+                if (part.error != null || part.positions == null || part.apartWhole || !IsBuilt(part)) continue;
+                var one = new CollisionBudget.Part();
+                switch (part.decision.method)
+                {
+                    case CollisionPlan.Method.Proxy:
+                        if (part.proxy == null || !part.proxy.ok) continue;
+                        one.positions = part.positions;
+                        one.indices = part.indices;
+                        one.settings = CollisionPlan.Proxy(part.row);
+                        one.proxy = part.proxy;
+                        break;
+                    case CollisionPlan.Method.Lod:
+                        one.triangles = part.indices.Length / 3;
+                        break;
+                    case CollisionPlan.Method.Wrap:
+                    case CollisionPlan.Method.Compound:
+                        if (part.madeIndices == null) continue;
+                        one.triangles = part.madeIndices.Length / 3;
+                        break;
+                    default:
+                        if (part.shape == null || !part.shape.ok) continue;
+                        one.triangles = part.shape.triangles;
+                        break;
+                }
+                counted.Add(one);
+                of.Add(part);
+            }
+            var budget = CollisionBudget.Fit(limit, counted, worker.Token, done => worker.Report(done, "the model's triangle limit"));
+            for (int i = 0; i < counted.Count; i++)
+            {
+                if (!counted[i].loosened) continue;
+                of[i].proxy = counted[i].proxy;
+                of[i].madePositions = counted[i].proxy.positions;
+                of[i].madeIndices = counted[i].proxy.indices;
+                of[i].node.modelLimit = limit;
+            }
+            return budget;
         }
 
         // A part's geometry in its frame: its meshes, without the elements that are parts of their own.

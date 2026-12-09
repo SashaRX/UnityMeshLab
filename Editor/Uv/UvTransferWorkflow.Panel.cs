@@ -414,13 +414,19 @@ namespace SashaRX.UnityMeshLab
             string runNames = runKeys == null ? "" : string.Join(", ", runKeys.Take(5)) + (runKeys.Count > 5 ? ", …" : "");
             string runTooltip = selectedKeys != null
                 ? "Run every stage switched on for the meshes selected in the Hierarchy only (" + runNames + "), each with its LODs. "
-                    + "The other meshes keep the UV2 they have. Select the model's root to run every ticked mesh. " + atlasWords
+                    + "The other meshes keep the UV2 they have, except copies of a selected mesh (same FBX file, name and content) "
+                    + "and their LODs, which take its result. Select the model's root to run every ticked mesh. " + atlasWords
                 : tickedOnly == null
                 ? "Run every stage switched on, in order: Analyze, Weld, Symmetry Split, Repack, Transfer, for every mesh."
                 : "Run every stage switched on for the meshes ticked in the list at the right only (" + runNames + "), each with its LODs. "
-                    + "The unticked meshes keep the UV2 they have. " + atlasWords;
+                    + "The unticked meshes keep the UV2 they have, except copies of a ticked mesh (same FBX file, name and content), "
+                    + "which take its result. " + atlasWords;
             string runBlocked = RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
                 ? "No mesh is ticked in the list at the right. Tick the meshes to run, or All." : null);
+            if (runBlocked == null && runKeys != null && runKeys.Count > 0
+                && !ctx.MeshEntries.Any(e => e != null && e.include && e.lodIndex == ctx.SourceLodIndex && runKeys.Contains(PartKey(e))))
+                runBlocked = "No LOD" + ctx.SourceLodIndex + " (source) mesh of " + runNames + " is ticked: there is nothing to pack. "
+                    + "Tick its LOD" + ctx.SourceLodIndex + " in the list at the right.";
             if (UiActions.Primary(runLabel, runTooltip, runBlocked))
                 FireAndForget(ExecRunPipelineAsync, runLabel.Trim());
 

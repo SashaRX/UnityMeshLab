@@ -865,19 +865,48 @@ namespace SashaRX.UnityMeshLab
                 SaveWindowPreferences();
                 Repaint();
             }
+            // A list ordered anew this event is rebuilt at the next draw: no band until then.
+            rowPicked = listDirty ? null : SelectedResult();
+            rowFocused = EditorWindow.focusedWindow is UvToolHub;
             UiList.Rows(ref scroll, ref listViewHeight, listed, DrawRow);
+            ListKeys();
+        }
+
+        const string ListKeysName = "Visibility.Result";
+        // The row on the selection's band in this draw: the selected object's.
+        VisibilityResult rowPicked;
+        bool rowFocused;
+
+        // Up / Down pick the object above or below (selecting it, as a click on its name does), F frames the picked one.
+        void ListKeys()
+        {
+            var key = UiList.Keys(ListKeysName, ref scroll, listViewHeight, listed.Count, () => rowPicked != null ? listed.IndexOf(rowPicked) : -1, out int at);
+            if (key == UiKey.Frame && at >= 0)
+            {
+                var framed = listed[at];
+                if (framed.target.gameObject == null) return;
+                UiKeys.Use(ListKeysName);
+                Later(() => Frame(framed));
+                return;
+            }
+            if (!UiKeys.Moves(key) || at < 0) return;
+            var r = listed[at];
+            picked = r;
+            if (r.target.gameObject != null) Selection.activeGameObject = r.target.gameObject;
+            Repaint();
         }
 
         void DrawRow(VisibilityResult r)
         {
             var go = r.target.gameObject;
-            using (UiList.Row())
+            using (UiList.Row(r == rowPicked, rowFocused))
             {
                 UiStatus.Text(VisibilityPalette.Ui(r.state), StateWords(r), StateColumn);
                 bool off = !AnyRendererOn(r.target);
                 var content = new GUIContent(go == null ? "(destroyed)" : (off ? "(off) " : "") + r.target.name, r.target.path);
                 if (GUILayout.Button(content, EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)) && go != null)
                 {
+                    UiKeys.Claim(ListKeysName);
                     picked = r;
                     Selection.activeGameObject = go;
                     EditorGUIUtility.PingObject(go);
