@@ -249,17 +249,21 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        // The renderer of the first included entry with a mesh that was destroyed after the entry was taken:
-        // a destroyed Unity object is not null to ??, so it would be picked as a seed. Null when none.
+        // What the first included entry lost after it was taken, named for the log: its renderer (the scene
+        // object deleted) or one of its meshes (an Undo's RestoreWorkingMeshes). A destroyed Unity object is not
+        // null to ?? or ReferenceEquals, so such an entry would be skipped or painted from a dead seed, and the
+        // variant FBX would keep that mesh's old colours. Null when every included entry is whole.
         internal static string DestroyedMesh(IEnumerable<MeshEntry> entries)
         {
             if (entries == null) return null;
-            static bool Gone(Mesh m) => !ReferenceEquals(m, null) && m == null;
+            static bool Gone(UnityEngine.Object o) => !ReferenceEquals(o, null) && o == null;
             foreach (var e in entries)
             {
-                if (e == null || !e.include || e.renderer == null) continue;
+                if (e == null || !e.include) continue;
+                if (Gone(e.renderer)) return "an object removed from the scene";
+                if (e.renderer == null) continue;
                 if (Gone(e.repackedMesh) || Gone(e.transferredMesh) || Gone(e.originalMesh) || Gone(e.fbxMesh))
-                    return e.renderer.name;
+                    return "'" + e.renderer.name + "'";
             }
             return null;
         }
@@ -278,12 +282,13 @@ namespace SashaRX.UnityMeshLab
                                     out string outFbxPath, out string outPrefabPath, out string err))
                 return Fail(variant.suffix, variant.color, err);
 
-            // A mesh an entry held that is gone (an Undo restored the working meshes while the export ran
-            // as a job) would paint nothing or another mesh: the variant fails, the source untouched.
+            // An entry whose renderer or mesh is gone since the click (an Undo restored the working meshes, the
+            // object was deleted while the export ran as a job) would be left out or painted from a dead mesh:
+            // the variant fails before any file is written.
             string gone = DestroyedMesh(entries);
             if (gone != null)
                 return Fail(variant.suffix, variant.color,
-                    $"A mesh of '{gone}' was replaced while the export ran (an Undo, a reload): export again.");
+                    $"A mesh of {gone} was removed or replaced while the export ran (an Undo, a deletion, a reload): export again.");
 
             var owned = new List<Mesh>();
             try

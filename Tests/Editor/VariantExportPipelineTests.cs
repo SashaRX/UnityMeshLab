@@ -211,10 +211,25 @@ namespace SashaRX.UnityMeshLab.Tests
             var entry = new MeshEntry { renderer = go.AddComponent<MeshRenderer>(), include = true, fbxMesh = kept, repackedMesh = working };
             Assert.IsNull(VariantExportPipeline.DestroyedMesh(new[] { entry }));
             Object.DestroyImmediate(working);
-            Assert.AreEqual("Tubes", VariantExportPipeline.DestroyedMesh(new[] { entry }),
+            Assert.AreEqual("'Tubes'", VariantExportPipeline.DestroyedMesh(new[] { entry }),
                 "A destroyed mesh is not null to ??: the variant must fail, not paint the wrong seed.");
             entry.include = false;
             Assert.IsNull(VariantExportPipeline.DestroyedMesh(new[] { entry }), "An entry left out is not read.");
+        }
+
+        [Test]
+        public void DestroyedMesh_NamesAnEntryWhoseObjectWasDeleted()
+        {
+            var alive = new GameObject("Bench");
+            var deleted = new GameObject("Tubes");
+            owned.Add(alive);
+            var mesh = new Mesh { name = "Body" };
+            owned.Add(mesh);
+            var kept = new MeshEntry { renderer = alive.AddComponent<MeshRenderer>(), include = true, fbxMesh = mesh };
+            var lost = new MeshEntry { renderer = deleted.AddComponent<MeshRenderer>(), include = true, fbxMesh = mesh };
+            Object.DestroyImmediate(deleted);
+            Assert.IsNotNull(VariantExportPipeline.DestroyedMesh(new[] { kept, lost }),
+                "A deleted object fails the variant; the other entry does not make it pass.");
         }
 
         [Test]
