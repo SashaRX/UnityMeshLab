@@ -32,6 +32,57 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheOutlineLiesAtTheFloorOnly()
+        {
+            // A tent's roof rises over the room: no line is drawn up there, where it would hang in the air in pieces.
+            var rooms = Find(Rect(0, 0, 8, 8));
+            Assert.IsTrue(rooms[0].Outline.All(point => Mathf.Abs(point.y - ProbeRoomFinder.OutlineLift) < 1e-4f));
+        }
+
+        [Test]
+        public void FoundRoomsAreNamedByTheZoneTheyLieIn()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 12, 12));   // a room 6 × 6 m: zone Area_Hall
+            cells.AddRange(Rect(12, 5, 14, 7));   // a doorway
+            cells.AddRange(Rect(14, 0, 26, 12));  // a room no zone holds
+            var rooms = Find(cells).OrderBy(room => room.Box.center.x).ToList();
+            var zones = new Dictionary<string, Bounds>
+            {
+                ["Area_Hall"] = new Bounds(new Vector3(2.75f, 1.5f, 2.75f), new Vector3(6f, 4f, 6f)),
+                // A level filed as one zone holds the others' middles: a group, never a room's name.
+                ["Area_Level"] = new Bounds(Vector3.zero, Vector3.one * 200f),
+                ["Area_Far"] = new Bounds(new Vector3(50f, 1.5f, 50f), new Vector3(4f, 4f, 4f)),
+                ["Area_Far2"] = new Bounds(new Vector3(60f, 1.5f, 60f), new Vector3(4f, 4f, 4f)),
+            };
+            var groups = new List<string>();
+            var matches = ProbeRoomFinder.MatchZones(rooms, cells, Column, Vector3.zero, zones, groups);
+
+            Assert.AreEqual("Area_Hall", matches[0].zone);
+            Assert.Greater(matches[0].share, .9f);
+            Assert.IsNull(matches[1].zone, "The room past the doorway lies in no room's zone: a new room.");
+            CollectionAssert.AreEqual(new[] { "Area_Level" }, groups);
+        }
+
+        [Test]
+        public void ARoomOverTwoZonesKeepsBothZonesKeys()
+        {
+            var cells = Rect(0, 0, 12, 12).ToList();   // one room 6 × 6 m, half in each zone
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            var zones = new Dictionary<string, Bounds>
+            {
+                ["Area_A"] = new Bounds(new Vector3(1.25f, 1.5f, 2.75f), new Vector3(3f, 4f, 6f)),
+                ["Area_B"] = new Bounds(new Vector3(4.25f, 1.5f, 2.75f), new Vector3(3f, 4f, 6f)),
+            };
+            var matches = ProbeRoomFinder.MatchZones(rooms, cells, Column, Vector3.zero, zones);
+
+            Assert.AreEqual(2, matches[0].zones);
+            CollectionAssert.AreEqual(new[] { "Area_A", "Area_B" }, matches[0].keys,
+                "Both zones hold a room found: neither may be listed as a zone with no room.");
+        }
+
+        [Test]
         public void TwoRoomsJoinedByADoorwayAreTwoRooms()
         {
             var cells = new List<ProbeRoomCell>();
