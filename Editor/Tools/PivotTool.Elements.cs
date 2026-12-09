@@ -133,7 +133,7 @@ namespace SashaRX.UnityMeshLab
             }
             string what = string.Join(", ", picks.Select(p => $"'{CollisionHierarchyAnalyzer.NodeName(p.path)}'"));
             FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Taking the picked elements out of {what} in {System.IO.Path.GetFileName(modelPath)}",
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Taking the picked elements out of {what} in {System.IO.Path.GetFileName(modelPath)}",
                     () => FbxNodeRename.DetachElements(modelPath, picks), took => outcome = took)
                 .Then((_, error) => Detached(error, outcome, what)));
 #endif
