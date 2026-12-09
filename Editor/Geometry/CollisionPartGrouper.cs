@@ -56,7 +56,7 @@ namespace SashaRX.UnityMeshLab
                     part = parts.Count;
                     rootToPart.Add(root, part);
                     parts.Add(new Part());
-                    pointSets.Add(new HashSet<Vector3>());
+                    pointSets.Add(new HashSet<Vector3>(ExactVector3Comparer.Instance));
                 }
                 for (int k = 0; k < 3; k++)
                 {
