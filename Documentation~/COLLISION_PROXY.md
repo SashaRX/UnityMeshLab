@@ -513,8 +513,10 @@ How it runs (`Editor/Tools/CollisionMeshTool.Preview.cs`):
 
 - The editor's update drives it, as it drives the Simplified estimate; a pass of drawing only
   draws. Ten times a second the plan, the model's meshes on every level (each with its placement against the model, its counts, its
-  bounds and how often the editor marked it changed) and its hierarchy are compared, as one
-  key, with the key of the preview shown and of the run under way. A mesh edited in place with
+  bounds and how often the editor marked it changed) and its nodes (each one's name, the node
+  it stands under, its mesh; walked again only after a hierarchy changed, so an object made
+  elsewhere in the scene is no change of the model) are compared, as one key, with the key of
+  the preview shown, of the run under way and of what the result was made of. A mesh edited in place with
   none of these changed is not seen by the preview; Generate reads it all the same.
 - A run reads the meshes on the main thread for at most 4 ms a step, then builds on a worker
   (the same `BuildParts` Generate's job runs). A plan that changes meanwhile cancels the run;
@@ -531,10 +533,10 @@ How it runs (`Editor/Tools/CollisionMeshTool.Preview.cs`):
   mesh edited in place is another part without the tab being told. A result no run asked for in
   the last four runs is let go. The model's triangle limit, the longest step of a generation,
   is fitted once for the same parts under the same limit.
-- While the result is of the plan before, the rows and the views show the preview and the
-  result says it is of the plan before; back on the plan the result was made by, they show the
-  result. Under the preview's lines the 3D view shows the source LOD, before the first Generate
-  too.
+- While the result is of the plan before (or of the model before: a mesh edited, a node
+  moved), the rows and the views show the preview and the tab says what the result is of; back
+  on what the result was made of, they show the result. Under the preview's lines the 3D view
+  shows the source LOD, before the first Generate too.
 
 What the preview does not do: it does not measure the fit (the miss and the air of each part
 are measured by Generate), and it keeps nothing for the save. It stops when the tab is left and

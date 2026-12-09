@@ -682,6 +682,8 @@ namespace SashaRX.UnityMeshLab
                 sources = PartSources(out float modelSize);
                 var target = plan.target;
                 string planned = JsonUtility.ToJson(plan);
+                // What the result is made of, as the preview's key: a preview of anything else is shown in its place.
+                string madeOf = PreviewKey();
                 // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
                 var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
                 bool wrap = WrapAvailable;
@@ -697,6 +699,7 @@ namespace SashaRX.UnityMeshLab
                     Finish(outcome, error, keptAs, made, infos, sources);
                     if (outcome != UiJobOutcome.Done) return;
                     RememberParts(sources, planned, modelSize);
+                    madeKey = madeOf;
                     modelBudget = budget;
                     shownPieces.AddRange(shown);
                 });

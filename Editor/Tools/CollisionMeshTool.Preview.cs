@@ -56,8 +56,12 @@ namespace SashaRX.UnityMeshLab
         UiJobWorker previewWorker;
         string previewPendingKey, previewRunningKey, previewStoppedKey, previewFailure;
         double previewSettleAt, previewNextLook;
-        // Raised when the model's hierarchy changes: a part's frame may be another.
+        // Raised when a hierarchy changes, the model's or any other: the model's nodes are read again (ModelNodes).
         int previewHierarchy;
+        // The model's nodes as a number, as of previewNodesAt: the key holds what the nodes are, not how often a
+        // hierarchy changed, so an object made elsewhere in the scene is no change of the model.
+        ulong previewNodes;
+        int previewNodesAt = -1, previewNodesOf;
 
         /// <summary>A run of the preview is reading or building.</summary>
         internal bool PreviewBusy => previewRead != null || previewTask != null;
@@ -65,8 +69,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The preview was made for the plan and the meshes as they are now.</summary>
         internal bool PreviewCurrent => preview != null && ctx?.LodGroup != null && preview.key == PreviewKey();
 
-        // The views and the rows show the preview, not the result: there is one, and the result is none of the plan as it stands.
-        bool PreviewShown => livePreview && preview != null && mode == CollisionMode.Parts && (madePlan == null || madeOutOfDate);
+        // The views and the rows show the preview, not the result: there is one, and it was made of something else
+        // than the result was: another plan, another mesh, a node moved (the same key the preview is made again by).
+        bool PreviewShown => livePreview && preview != null && mode == CollisionMode.Parts && preview.key != madeKey;
 
         // The pieces the views draw: the preview's while the result is of another plan or there is none, else the result's.
         List<Shown> PiecesShown => PreviewShown ? preview.shown : shownPieces;
@@ -100,7 +105,7 @@ namespace SashaRX.UnityMeshLab
         string PreviewKey()
         {
             var key = new System.Text.StringBuilder(EstimateSourceKey());
-            key.Append('/').Append(previewHierarchy).Append(WrapAvailable ? "|w" : "|-");
+            key.Append('/').Append(ModelNodes()).Append(WrapAvailable ? "|w" : "|-");
             // Every level's meshes, not the source level's alone: a part made as a LOD is another level's mesh. And
             // where each stands against the model: meshes joined into a part are put together by their placement,
             // and a node moved is no change of the hierarchy.
@@ -112,6 +117,32 @@ namespace SashaRX.UnityMeshLab
                     if (entry.renderer != null) key.Append('@').Append(PlacementHash(toModel * entry.renderer.transform.localToWorldMatrix));
                 }
             return key.Append('|').Append(JsonUtility.ToJson(plan)).ToString();
+        }
+
+        // The model's nodes as a number: each one's name, the node it stands under, whether it is on and the mesh it
+        // holds. The rows are the nodes by their paths and a collision mesh made by hand is a node by its name, so a
+        // node renamed, moved, added or removed is another model to the plan. Walked only after a hierarchy changed.
+        ulong ModelNodes()
+        {
+            int model = ctx.LodGroup.GetInstanceID();
+            if (previewNodesAt == previewHierarchy && previewNodesOf == model) return previewNodes;
+            ulong hash = 14695981039346656037UL;
+            unchecked
+            {
+                foreach (var node in ctx.LodGroup.GetComponentsInChildren<Transform>(true))
+                {
+                    foreach (char letter in node.name) hash = (hash ^ letter) * 1099511628211UL;
+                    hash = (hash ^ (uint)(node.parent != null ? node.parent.GetInstanceID() : 0)) * 1099511628211UL;
+                    var filter = node.GetComponent<MeshFilter>();
+                    var mesh = filter != null ? filter.sharedMesh : null;
+                    hash = (hash ^ (uint)(mesh != null ? mesh.GetInstanceID() : 0)) * 1099511628211UL;
+                    hash = (hash ^ (node.gameObject.activeSelf ? 1UL : 2UL)) * 1099511628211UL;
+                }
+            }
+            previewNodes = hash;
+            previewNodesAt = previewHierarchy;
+            previewNodesOf = model;
+            return hash;
         }
 
         // A placement as a number: every coefficient's bits, so a node moved by the least step is another.

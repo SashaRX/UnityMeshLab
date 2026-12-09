@@ -30,6 +30,8 @@ namespace SashaRX.UnityMeshLab
         // The plan the last generation was made by, as text: saved with its collision, and what the rows'
         // results are compared against. Null with no result of this mode.
         string madePlan;
+        // What the last generation was made of, as the preview's key (PreviewKey): the plan, the meshes, where they stand.
+        string madeKey;
         // What the model's triangle limit came to in the last generation, null with no limit.
         CollisionBudget.Result modelBudget;
         internal CollisionBudget.Result ModelBudget => modelBudget;
@@ -444,6 +446,7 @@ namespace SashaRX.UnityMeshLab
             replacedHandMade.Clear();
             handMadeReport.Clear();
             madePlan = null;
+            madeKey = null;
             modelBudget = null;
             foreach (var piece in shownPieces) DestroyCachedMesh(piece.wire);
             shownPieces.Clear();
@@ -502,6 +505,8 @@ namespace SashaRX.UnityMeshLab
             if (madeOutOfDate) UiStatus.Note(PreviewShown
                 ? "The plan changed since the last Generate: the rows and the views show the preview of the plan as it is, the result below is of the plan before."
                 : "The plan changed since the last Generate: the result below is of the plan before.");
+            else if (PreviewShown && madePlan != null)
+                UiStatus.Note("The model changed since the last Generate: the rows and the views show the preview of the model as it is, the result below is of the model before.");
         }, "The model's nodes that hold a mesh of the source LOD, the model itself first. After each name: how its collider is made, " +
            "and after Generate what it came to. A name in bold sets something itself; the rest it takes from the row above. " +
            "Pick a row to set its method and settings below. The eye at the left hides a node in the Scene view. " +
