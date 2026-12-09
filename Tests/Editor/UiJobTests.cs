@@ -661,11 +661,13 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AResultNeverTakenIsHandedToAbandon()
         {
             var release = new ManualResetEventSlim();
+            var started = new ManualResetEventSlim();
             int abandoned = 0, taken = 0;
             IEnumerator<float> Steps()
             {
                 using (var wait = UiJob.Wait("Waiting", token =>
                 {
+                    started.Set();
                     // Ends with a result whatever the cancel: like an edit that finished just after its last look.
                     release.Wait(TimeoutMs);
                     return 7;
@@ -674,7 +676,8 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             job = new UiJob("Wait abandoned").InSlices("Sliced", Steps);
             Assert.IsTrue(job.Start(pump: false));
-            job.Advance();
+            // The worker running before the cancel: a task cancelled before it starts gives no result to abandon.
+            PumpUntil(job, () => started.IsSet, "The worker started");
             job.Cancel();
             Pump(job);
             release.Set();

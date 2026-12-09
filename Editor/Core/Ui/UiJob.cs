@@ -369,11 +369,14 @@ namespace SashaRX.UnityMeshLab
                 if (!over)
                 {
                     cancellation.Cancel();
-                    if (abandon != null)
-                        running.ContinueWith(ended => abandon(ended.Result), CancellationToken.None,
-                            TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                    if (running.IsCompleted) cancellation.Dispose();
-                    else LeaveBehind(title, phase, running, cancellation);
+                    // The release of a result never taken is part of the work: a work left behind is watched (reloads locked)
+                    // until its release is over too.
+                    var work = abandon == null ? running : running.ContinueWith(ended =>
+                        {
+                            if (ended.Status == TaskStatus.RanToCompletion) abandon(ended.Result);
+                        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    if (work.IsCompleted) cancellation.Dispose();
+                    else LeaveBehind(title, phase, work, cancellation);
                 }
             }
         }
