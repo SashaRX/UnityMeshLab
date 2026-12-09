@@ -28,7 +28,10 @@ jobs:
             rays: meshlab-rays.dll
             plugin_dir: Plugins/x86_64
             cmake_args: -A x64
+          # Linux builds on 24.04 (GCC 13): ubuntu-latest's GCC 15 fails Embree 4.3.3's static link, and an older glibc
+          # lets the libraries load on more of the distributions a Unity editor runs on.
           - os: ubuntu-latest
+            runner: ubuntu-24.04
             artifact: libxatlas-unity.so
             rays: libmeshlab-rays.so
             plugin_dir: Plugins/x86_64
@@ -39,7 +42,7 @@ jobs:
             plugin_dir: Plugins/macOS
             cmake_args: '-DCMAKE_OSX_ARCHITECTURES=x86_64\;arm64'
 
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     name: Build (${{ matrix.os }})
 
     steps:
