@@ -74,7 +74,7 @@ namespace SashaRX.UnityMeshLab
         internal static Result Build(Vector2[] uv,int[] triangles,CancellationToken token=default,Vector3[] positions=null,
             double minimumAltitude=0, HashSet<int> protectedFaces=null)
         {
-            var connected=new DisjointSet(triangles.Length/3);var edges=new Dictionary<long,Edge>();
+            var connected=new DisjointSet(triangles.Length/3);var edges=new Dictionary<long,Edge>(PackedKeyComparer.Instance);
             for(int f=0;f<triangles.Length/3;++f)
             {
                 token.ThrowIfCancellationRequested();

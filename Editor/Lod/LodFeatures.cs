@@ -277,7 +277,7 @@ namespace SashaRX.UnityMeshLab
 
         Dictionary<long, EdgeFaces> CollectEdges(CancellationToken cancel)
         {
-            var edges = new Dictionary<long, EdgeFaces>(workIndices.Length, EdgeKeys.Instance);
+            var edges = new Dictionary<long, EdgeFaces>(workIndices.Length, PackedKeyComparer.Instance);
             int triangles = workIndices.Length / 3;
             for (int t = 0; t < triangles; t++)
             {
@@ -343,26 +343,6 @@ namespace SashaRX.UnityMeshLab
             if (workNormals != null && Vector3.Dot(workNormals[x], workNormals[y]) < .99999f) seams |= Edges.NormalSeam;
             if (s.colors != null && ColorDistance(s.colors[a], s.colors[b]) > settings.colorThreshold) seams |= Edges.ColorSeam;
             return seams;
-        }
-
-        /// <summary>
-        /// An edge's key, the two welded points packed in a long, hashed with all its bits
-        /// mixed: the default hash folds the two halves together, so neighbouring edges pile
-        /// into a few buckets and a 100 k triangle mesh takes seconds.
-        /// </summary>
-        internal sealed class EdgeKeys : IEqualityComparer<long>
-        {
-            internal static readonly EdgeKeys Instance = new EdgeKeys();
-
-            public bool Equals(long x, long y) => x == y;
-
-            public int GetHashCode(long key)
-            {
-                ulong z = (ulong)key + 0x9E3779B97F4A7C15ul;
-                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ul;
-                z = (z ^ (z >> 27)) * 0x94D049BB133111EBul;
-                return (int)(z ^ (z >> 31));
-            }
         }
 
         static float ColorDistance(Color a, Color b) =>

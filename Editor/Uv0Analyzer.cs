@@ -877,9 +877,9 @@ namespace SashaRX.UnityMeshLab
             // ── 2. Build edge adjacency ──
             // EdgeKey = sorted pair of position group IDs
             // Value = list of (vertA, vertB) where vertA is the vertex with lower group
-            var edgeMap = new Dictionary<long, List<(int vA, int vB)>>();
+            var edgeMap = new Dictionary<long, List<(int vA, int vB)>>(PackedKeyComparer.Instance);
             // The triangle each edge entry came from: two edges of one triangle never weld into each other.
-            var edgeTriangle = new Dictionary<long, List<int>>();
+            var edgeTriangle = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
 
             for (int t = 0; t < triCount; t++)
             {

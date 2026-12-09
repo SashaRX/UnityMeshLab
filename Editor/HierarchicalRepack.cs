@@ -855,7 +855,7 @@ namespace SashaRX.UnityMeshLab
             // Adjacency: edge → face list. Edge key packs (min(va,vb), max).
             // Degenerate faces (area==0) contribute no edges — they remain
             // singleton "roots" but get filtered to faceToShellOut = -1 below.
-            var edgeFaces = new Dictionary<long, List<int>>(n * 3);
+            var edgeFaces = new Dictionary<long, List<int>>(n * 3, PackedKeyComparer.Instance);
             void AddEdge(int va, int vb, int face)
             {
                 long key = va < vb
@@ -979,8 +979,8 @@ namespace SashaRX.UnityMeshLab
             // to a shell if any of its incident faces does; two shells are
             // adjacent if they both claim the same canonical edge.
             int n = faces.Length;
-            var edgeShell = new Dictionary<long, int>(n * 3);
-            var adjPairs = new HashSet<long>();
+            var edgeShell = new Dictionary<long, int>(n * 3, PackedKeyComparer.Instance);
+            var adjPairs = new HashSet<long>(PackedKeyComparer.Instance);
             for (int f = 0; f < n; f++)
             {
                 int s = faceToShellOut[f];
@@ -2933,7 +2933,7 @@ namespace SashaRX.UnityMeshLab
                 var ownerFace = new int[res * res];
                 for (int i = 0; i < ownerFace.Length; i++) ownerFace[i] = -1;
                 var overlap = new bool[res * res];
-                var pairSet = new HashSet<long>();
+                var pairSet = new HashSet<long>(PackedKeyComparer.Instance);
 
                 var dens = new float[faceCount];
                 var densArea = new float[faceCount];
