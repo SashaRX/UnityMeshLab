@@ -13,7 +13,7 @@ using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal static class FileIdRebind
+    internal static partial class FileIdRebind
     {
         // An object inside a prefab instance: (instance ID ^ source object ID) without the sign bit.
         const long InstanceMask = 0x7FFFFFFFFFFFFFFF;
@@ -44,9 +44,15 @@ namespace SashaRX.UnityMeshLab
         {
             var written = new List<string>();
             if (string.IsNullOrEmpty(guid) || moved == null || moved.Count == 0) return written;
-            var files = TextAssets();
+            // The project as read before the change, brought up to date: only the files changed since are read again.
+            var read = For(guid);
+            read?.Refresh();
+            if (read != null && !read.Covers(guid)) read = null;
+            var files = read?.Users ?? TextAssets();
             // Only the files that name an asset in question are kept in memory.
             var texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (read != null)
+                foreach (string file in files) texts[file] = read.Text(file);
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pending = new Queue<(string guid, IReadOnlyDictionary<long, long> moved)>();
             pending.Enqueue((guid, moved));
@@ -55,7 +61,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var (source, map) = pending.Dequeue();
                 foreach (string file in files)
-                    RewriteFile(file, source, map, texts, changed, pending);
+                    RewriteFile(file, source, map, texts, changed, pending, read);
             }
             foreach (string file in changed.OrderBy(f => f, StringComparer.Ordinal))
             {
@@ -70,7 +76,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static void RewriteFile(string file, string source, IReadOnlyDictionary<long, long> map, Dictionary<string, string> texts,
-            HashSet<string> changed, Queue<(string guid, IReadOnlyDictionary<long, long> moved)> pending)
+            HashSet<string> changed, Queue<(string guid, IReadOnlyDictionary<long, long> moved)> pending, ProjectFiles read)
         {
             if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
             if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) return;
@@ -78,7 +84,7 @@ namespace SashaRX.UnityMeshLab
             string rewritten = Rewrite(text, source, map, out var inner);
             if (rewritten != text) { texts[file] = rewritten; changed.Add(file); }
             if (inner.Count > 0 && file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
-                pending.Enqueue((AssetDatabase.AssetPathToGUID(file), inner));
+                pending.Enqueue((read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file), inner));
         }
 
         static bool IsText(string text) => text.StartsWith("%YAML", StringComparison.Ordinal);
@@ -90,9 +96,10 @@ namespace SashaRX.UnityMeshLab
         internal static List<string> BinaryDependents(string modelPath)
         {
             var found = new List<string>();
-            foreach (string file in TextAssets())
+            var read = For(AssetDatabase.AssetPathToGUID(modelPath));
+            foreach (string file in read != null ? read.Binary.OrderBy(f => f, StringComparer.Ordinal).ToList() : TextAssets())
             {
-                if (StartsAsText(file)) continue;
+                if (read == null && StartsAsText(file)) continue;
                 if (AssetDatabase.GetDependencies(file, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase)) found.Add(file);
             }
             return found;
@@ -217,14 +224,24 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/> themselves, not through another asset.</summary>
         internal static List<string> DirectUsers(string path)
-            => TextAssets().Where(f => (f.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+        {
+            // Read before: a file uses the asset itself when it names its GUID.
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            var read = For(guid);
+            if (read != null)
+                return read.Users.Where(f => (f.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                        && read.Text(f).IndexOf(guid, StringComparison.Ordinal) >= 0)
+                    .ToList();
+            return TextAssets().Where(f => (f.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
                     && AssetDatabase.GetDependencies(f, false).Contains(path, StringComparer.OrdinalIgnoreCase))
                 .ToList();
+        }
 
         static List<string> Using(string guid, IEnumerable<long> ids, Func<string, string, IEnumerable<long>> idsIn)
         {
             var found = new SortedSet<string>(StringComparer.Ordinal);
-            var files = TextAssets();
+            var read = For(guid);
+            var files = read?.Users ?? TextAssets();
             var pending = new Queue<(string guid, HashSet<long> ids)>();
             pending.Enqueue((guid, new HashSet<long>(ids)));
             while (pending.Count > 0)
@@ -232,12 +249,12 @@ namespace SashaRX.UnityMeshLab
                 var (source, watched) = pending.Dequeue();
                 foreach (string file in files)
                 {
-                    string text = File.ReadAllText(file);
+                    string text = read != null ? read.Text(file) : File.ReadAllText(file);
                     if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
                     if (idsIn(text, source).Any(watched.Contains)) found.Add(file);
                     if (!file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
                     var inner = InstanceIds(text, source, watched.ToDictionary(id => id, id => id));
-                    if (inner.Count > 0) pending.Enqueue((AssetDatabase.AssetPathToGUID(file), new HashSet<long>(inner.Keys)));
+                    if (inner.Count > 0) pending.Enqueue((read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file), new HashSet<long>(inner.Keys)));
                 }
             }
             return found.ToList();
