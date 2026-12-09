@@ -427,6 +427,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMeshWhoseOnlyElementWasNotBuilt_KeepsItsSavedCollision()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Proxy).elements = 2;
+            CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 0)).method = CollisionPlan.Method.Wrap;
+            var off = MeshLabProjectSettings.Instance.disabledLibraryIds;
+            bool wasOff = off.Contains(MeshLabLibraries.Remesh);
+            if (!wasOff) off.Add(MeshLabLibraries.Remesh);
+            try
+            {
+                RunToEnd(tool.GenerateJob());
+                Assert.AreEqual(CollisionReport.Built.Apart, tool.MadeOn(Block(0)).built);
+                Assert.AreEqual(CollisionReport.Built.Failed, tool.MadeOn(CollisionPlan.Element(Block(0), 0)).built);
+                Assert.AreEqual(0, tool.ClearedSources, "a failure is no None: what was saved for the mesh stays");
+            }
+            finally
+            {
+                if (!wasOff) off.Remove(MeshLabLibraries.Remesh);
+            }
+        }
+
+        [Test]
         public void FindElements_ListsAMeshsElements_WithoutGenerating()
         {
             ModelOfElements();
