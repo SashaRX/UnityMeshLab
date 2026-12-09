@@ -93,7 +93,7 @@ namespace SashaRX.UnityMeshLab
         private sealed class SpatialHash
         {
             private readonly float _cell;
-            private readonly Dictionary<Vector3Int, List<(Vector3 position, int index)>> _cells = new Dictionary<Vector3Int, List<(Vector3, int)>>();
+            private readonly Dictionary<Vector3Int, List<(Vector3 position, int index)>> _cells = new Dictionary<Vector3Int, List<(Vector3, int)>>(GridKeyComparer.Cell3);
 
             public SpatialHash(float cell) => _cell = cell;
 

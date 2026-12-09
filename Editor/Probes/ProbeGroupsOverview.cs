@@ -99,7 +99,7 @@ namespace SashaRX.UnityMeshLab
         // The active groups' probes by cell of DuplicateDistance: two probes that close share a cell or touch neighbouring ones.
         private static Dictionary<Vector3Int, List<(int group, int probe)>> Hash(IReadOnlyList<ProbeGroupInfo> groups)
         {
-            var hash = new Dictionary<Vector3Int, List<(int group, int probe)>>();
+            var hash = new Dictionary<Vector3Int, List<(int group, int probe)>>(GridKeyComparer.Cell3);
             for (int g = 0; g < groups.Count; g++)
             {
                 if (!groups[g].active)

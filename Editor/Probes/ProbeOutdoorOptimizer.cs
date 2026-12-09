@@ -387,7 +387,7 @@ namespace SashaRX.UnityMeshLab
 
         private Dictionary<Vector3Int, List<int>> Lookup(int[] indices, Vector3[] positions)
         {
-            var lookup = new Dictionary<Vector3Int, List<int>> { [BigCell] = new List<int>() };
+            var lookup = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3) { [BigCell] = new List<int>() };
             // Each box grown a little: a point the weights' tolerance takes may lie just past it.
             var grow = Vector3.one * .01f;
             for (int t = 0; t + 3 < indices.Length; t += 4)
@@ -1005,7 +1005,7 @@ namespace SashaRX.UnityMeshLab
                 if (candidate.status == ProbeCandidateStatus.Accepted)
                     existing.Add(candidate.position);
             }
-            var kept = new Dictionary<Vector3Int, List<Vector3>>();
+            var kept = new Dictionary<Vector3Int, List<Vector3>>(GridKeyComparer.Cell3);
             float far = Mathf.Max(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing);
             Vector3Int Cell(Vector3 point) => new Vector3Int(Mathf.FloorToInt(point.x / far), Mathf.RoundToInt(point.y), Mathf.FloorToInt(point.z / far));
             bool Crowded(Vector3 point, float spacing)
@@ -1092,7 +1092,7 @@ namespace SashaRX.UnityMeshLab
         internal sealed class PlanIndex
         {
             private readonly float _cell;
-            private readonly Dictionary<Vector2Int, List<Vector2>> _cells = new Dictionary<Vector2Int, List<Vector2>>();
+            private readonly Dictionary<Vector2Int, List<Vector2>> _cells = new Dictionary<Vector2Int, List<Vector2>>(GridKeyComparer.Cell2);
             private Vector2Int _min = new Vector2Int(int.MaxValue, int.MaxValue), _max = new Vector2Int(int.MinValue, int.MinValue);
 
             public PlanIndex(IEnumerable<Vector2> points, float cell, CancellationToken cancel = default)
@@ -1236,8 +1236,8 @@ namespace SashaRX.UnityMeshLab
 
         // The columns the rounds put a pair at (by cell of RoundSpacing) and the crossings of the sun's shadow the passes put
         // a pair by (of SunGapSpacing): a later round or pass keeps its spacing from them.
-        private readonly Dictionary<Vector2Int, List<Vector3>> _roundPairs = new Dictionary<Vector2Int, List<Vector3>>();
-        private readonly Dictionary<Vector2Int, List<Vector3>> _gapCrossings = new Dictionary<Vector2Int, List<Vector3>>();
+        private readonly Dictionary<Vector2Int, List<Vector3>> _roundPairs = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
+        private readonly Dictionary<Vector2Int, List<Vector3>> _gapCrossings = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
 
         private static Vector2Int Cell(Vector3 point, float size) =>
             new Vector2Int(Mathf.FloorToInt(point.x / size), Mathf.FloorToInt(point.z / size));
@@ -1859,7 +1859,7 @@ namespace SashaRX.UnityMeshLab
             // Keep every source occupied too: a neighbouring merge can be undone independently. This includes the fixed
             // room probes and the envelope, which is not among the mergeable units.
             var occupied = new SpatialSet(_rooms.Concat(Positions(candidates)), _settings.DuplicateDistance, _cancel);
-            var cells = new Dictionary<Vector2Int, List<(int unit, Vector3 at)>>();
+            var cells = new Dictionary<Vector2Int, List<(int unit, Vector3 at)>>(GridKeyComparer.Cell2);
             for (int i = 0; i < units.Count; i++)
                 foreach (var probe in units[i])
                 {
@@ -2010,7 +2010,7 @@ namespace SashaRX.UnityMeshLab
         {
             private readonly float _size;
             private readonly CancellationToken _cancel;
-            private readonly Dictionary<Vector3Int, List<Vector3>> _cells = new Dictionary<Vector3Int, List<Vector3>>();
+            private readonly Dictionary<Vector3Int, List<Vector3>> _cells = new Dictionary<Vector3Int, List<Vector3>>(GridKeyComparer.Cell3);
 
             public SpatialSet(IEnumerable<Vector3> points, float size, CancellationToken cancel = default)
             {

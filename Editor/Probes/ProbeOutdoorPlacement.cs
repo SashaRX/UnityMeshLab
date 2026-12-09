@@ -56,9 +56,9 @@ namespace SashaRX.UnityMeshLab
             var columnOf = surface.ColumnOfSpans();
             surface.CornerPoints.Clear();
             var order = Order(surface, columnOf, geometry, settings, cancel, walls);
-            var sites = new Dictionary<Vector2Int, List<Site>>();
+            var sites = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
             // Places where a model took every spot: one rejected probe marks each, no nearer than its kind's spacing.
-            var blocked = new Dictionary<Vector2Int, List<Site>>();
+            var blocked = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
             float bucket = Mathf.Max(settings.MaxSpacing, settings.EdgeSpacing, 1f);
             var candidates = new List<ProbeCandidate>();
             var placed = new List<ProbeCandidate>();
@@ -102,7 +102,7 @@ namespace SashaRX.UnityMeshLab
         {
             var columnOf = surface.ColumnOfSpans();
             var added = new List<ProbeCandidate>();
-            var sites = new Dictionary<Vector2Int, List<Site>>();
+            var sites = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
             float bucket = Mathf.Max(settings.RepairSpacing, 1f);
             var placed = new List<ProbeCandidate>();
             foreach (var point in points.OrderByDescending(point => point.outside).ThenByDescending(point => point.leak).ThenBy(point => point.span))

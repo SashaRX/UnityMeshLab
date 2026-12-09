@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab
                 const float uvEps = 1e-4f;
                 float cellSize = posEps * 10f;  // grid cell larger than epsilon
 
-                var posMap = new Dictionary<Vector3Int, List<int>>();
+                var posMap = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
                 for (int i = 0; i < vertexCount; i++)
                 {
                     // Use RoundToInt for stable bucketing at cell boundaries
