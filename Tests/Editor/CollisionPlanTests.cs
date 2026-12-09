@@ -282,10 +282,104 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Proxy), Is.EqualTo(CollisionPlan.Uses(CollisionPlan.Method.Auto)));
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Wrap) & CollisionPlan.Sets.Resolution, Is.Not.EqualTo(CollisionPlan.Sets.None));
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Proxy) & CollisionPlan.Sets.Resolution, Is.EqualTo(CollisionPlan.Sets.None));
-            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Primitive), Is.EqualTo(CollisionPlan.Sets.Primitive));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Primitive), Is.EqualTo(CollisionPlan.Sets.Primitive | CollisionPlan.Sets.Elements));
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Lod), Is.EqualTo(CollisionPlan.Sets.Lod));
             foreach (var method in new[] { CollisionPlan.Method.Keep, CollisionPlan.Method.None, CollisionPlan.Method.Join })
                 Assert.That(CollisionPlan.Uses(method), Is.EqualTo(CollisionPlan.Sets.None), method.ToString());
+        }
+
+        // ── Elements ──
+
+        [Test]
+        public void AnElementsRow_IsUnderItsMeshsRow()
+        {
+            string third = CollisionPlan.Element(Right, 2);
+            Assert.That(third, Is.EqualTo(Right + "#2"));
+            Assert.That(CollisionPlan.Above(third), Is.EqualTo(Right));
+            Assert.That(CollisionPlan.Lineage(third), Is.EqualTo(new[] { "", Wheels, Right, third }));
+            Assert.That(CollisionPlan.IsElement(third, out string mesh, out int index), Is.True);
+            Assert.That(mesh, Is.EqualTo(Right));
+            Assert.That(index, Is.EqualTo(2));
+            Assert.That(CollisionPlan.IsElement(Right, out _, out _), Is.False);
+            // The model's own mesh has elements too.
+            string ofModel = CollisionPlan.Element("", 0);
+            Assert.That(CollisionPlan.Above(ofModel), Is.EqualTo(""));
+            Assert.That(CollisionPlan.Lineage(ofModel), Is.EqualTo(new[] { "", ofModel }));
+        }
+
+        [Test]
+        public void AnElement_GoesWithItsMesh_UnlessItsRowNamesAMethod()
+        {
+            var plan = Plan(Row(CollisionPlan.Element(Body, 1), CollisionPlan.Method.Hull), Row(CollisionPlan.Element(Body, 3), CollisionPlan.Method.None));
+            Assert.That(CollisionPlan.Apart(plan, Body, 5), Is.EqualTo(new[] { false, true, false, true, false }));
+            Assert.That(CollisionPlan.IsApart(plan, Body, 1), Is.True);
+            Assert.That(CollisionPlan.IsApart(plan, Body, 2), Is.False);
+            Assert.That(CollisionPlan.LooksAtElements(plan, Body), Is.True);
+            Assert.That(CollisionPlan.LooksAtElements(plan, Left), Is.False, "another mesh's elements are not looked at");
+            Assert.That(CollisionPlan.ElementRows(plan, Body), Is.EqualTo(new[] { 1, 3 }));
+            Assert.That(CollisionPlan.ElementRows(plan, Left), Is.Empty);
+            // A row that only sets a tolerance names no method: the element stays with its mesh.
+            var tuned = Plan(new CollisionPlan.Choice { path = CollisionPlan.Element(Body, 0), tolerance = .01f });
+            Assert.That(CollisionPlan.Apart(tuned, Body, 1), Is.EqualTo(new[] { false }));
+            Assert.That(CollisionPlan.LooksAtElements(tuned, Body), Is.False);
+        }
+
+        [Test]
+        public void ElementsApart_IsTakenFromTheRowAbove_AndAnElementCanGoBackToItsMesh()
+        {
+            // The model takes every mesh's elements apart; the wheels group keeps its meshes whole.
+            var plan = Plan(new CollisionPlan.Choice { path = "", method = CollisionPlan.Method.Hull, elements = 2 },
+                new CollisionPlan.Choice { path = Wheels, elements = 1 },
+                Row(CollisionPlan.Element(Body, 0), CollisionPlan.Method.Join));
+            Assert.That(CollisionPlan.Resolve(plan, Body).apart, Is.True);
+            Assert.That(CollisionPlan.Resolve(plan, Body).own & CollisionPlan.Sets.Elements, Is.EqualTo(CollisionPlan.Sets.None));
+            Assert.That(CollisionPlan.Resolve(plan, Left).apart, Is.False);
+            Assert.That(CollisionPlan.Resolve(plan, Wheels).own, Is.EqualTo(CollisionPlan.Sets.Elements));
+            Assert.That(CollisionPlan.Apart(plan, Body, 3), Is.EqualTo(new[] { false, true, true }), "the first was put back with its mesh");
+            Assert.That(CollisionPlan.Apart(plan, Left, 2), Is.EqualTo(new[] { false, false }));
+            Assert.That(CollisionPlan.LooksAtElements(plan, Body), Is.True);
+            Assert.That(CollisionPlan.LooksAtElements(plan, Left), Is.False);
+            // An element taken apart is made by its mesh's method and settings unless its own row says otherwise.
+            Assert.That(CollisionPlan.Resolve(plan, CollisionPlan.Element(Body, 1)).method, Is.EqualTo(CollisionPlan.Method.Hull));
+        }
+
+        [Test]
+        public void AJoinedMeshsElements_GoWithIt_ButOneNamedIsItsOwn()
+        {
+            var plan = Plan(new CollisionPlan.Choice { path = "", elements = 2 }, Row(Left, CollisionPlan.Method.Join),
+                Row(CollisionPlan.Element(Left, 1), CollisionPlan.Method.Primitive));
+            Assert.That(CollisionPlan.Apart(plan, Left, 3), Is.EqualTo(new[] { false, true, false }));
+            Assert.That(CollisionPlan.LooksAtElements(plan, Left), Is.True);
+        }
+
+        [Test]
+        public void ARowThatOnlySetsElements_IsKept_OneThatSetsNothingIsNot()
+        {
+            var plan = Plan(new CollisionPlan.Choice { path = Body, elements = 2 }, new CollisionPlan.Choice { path = Left });
+            CollisionPlan.Tidy(plan);
+            Assert.That(plan.rows.Count, Is.EqualTo(1));
+            Assert.That(plan.rows[0].path, Is.EqualTo(Body));
+            // A plan saved before the setting was there reads its rows with 0: not set.
+            Assert.That(new CollisionPlan.Choice().elements, Is.EqualTo(0));
+            Assert.That(CollisionPlan.Resolve(Plan(), Body).apart, Is.False);
+        }
+
+        [Test]
+        public void AnElement_HasNoLodAndNoHandMadeMeshOfItsOwn()
+        {
+            var element = new CollisionPlan.Facts { element = true, lods = 1, sizeShare = .3f, hullAir = -1 };
+            Assert.That(Named(CollisionPlan.Method.Lod, element).blocked, Does.Contain("mesh's row"));
+            Assert.That(Named(CollisionPlan.Method.Keep, element).blocked, Does.Contain("mesh's row"));
+            Assert.That(Named(CollisionPlan.Method.Hull, element).blocked, Is.Null);
+            // Auto on an element: none for a small one, its hull where one follows it, else by the model's body.
+            element.sizeShare = .01f;
+            Assert.That(Auto(element).method, Is.EqualTo(CollisionPlan.Method.None));
+            element.sizeShare = .3f;
+            element.hullAir = .005f;
+            Assert.That(Auto(element).method, Is.EqualTo(CollisionPlan.Method.Hull));
+            element.hullAir = .2f;
+            Assert.That(Auto(element).method, Is.EqualTo(CollisionPlan.Method.Proxy));
+            Assert.That(Auto(element, CollisionPlan.Target.Dynamic).method, Is.EqualTo(CollisionPlan.Method.Hull));
         }
 
         // ── Parts ──

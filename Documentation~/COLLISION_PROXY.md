@@ -303,14 +303,57 @@ model has convex parts of its own (crates, slabs, posts) and where the artist's 
 - The plan is saved in the model's sidecar with the collision it made and read back when the
   model is shown again; until a save it lives in the window, per model.
 
-Not there yet: a row is a node of the hierarchy, so a model that is one mesh has one part (rows
-for a mesh's own elements follow); a model whose every part is None writes nothing, so a
-collider saved for it earlier stays until one part is made; a row's path is the node's below
-the LODGroup's root, so a plan made on a model nested in another prefab is that nesting's.
+Not there yet: a model whose every part is None writes nothing, so a collider saved for it
+earlier stays until one part is made; a row's path is the node's below the LODGroup's root, so a
+plan made on a model nested in another prefab is that nesting's.
+
+### A mesh's elements
+
+Most props are one mesh: FBX root, `mesh_LOD0`, `mesh_LOD1`. Its parts are then its
+**elements**, the pieces of its surface that touch nowhere (a bench's planks and its two
+sides, a truck's forks and its handle), as a modelling package shows them.
+`CollisionElements.Find` joins the vertices by exact position first, so a UV seam or a hard
+edge splits nothing, and numbers the elements in the order of their first triangle; the plan
+names an element by that number under its mesh's row (`Bench[0]#3`), which holds for as long
+as the mesh's triangles are in the same order.
+
+- An element goes into its mesh's part, unless its own row names a method: then it is a part
+  of its own, made by that method with its own settings (None: it gets no collider and is left
+  out of its mesh's).
+- **Elements** on a row (Together / Each on Its Own, taken from the row above like every
+  setting) takes every element of the meshes below apart: each is made by the row's method.
+  Hull gives a hull per element, the compound collider of a prop that moves; Auto gives a
+  small element none, an element a convex shape follows that shape, another a proxy (or a
+  hull on a body that moves). An element's row can put it back with its mesh.
+- The colliders made of one source mesh, of the mesh itself and of the elements taken out of
+  it, are kept together as that mesh's collision: as hulls when every one is convex, else as
+  one mesh that is not, which a model that stands still collides with as well (the result
+  says so on each convex shape that went into it). A model that moves has convex shapes only.
+- A mesh kept as its hand-made collision mesh, or made of another LOD level, is not taken
+  apart: the hand-made mesh is the whole mesh's, and another level's elements are not these.
+  An element of faces without area is no part.
+- The tree lists a mesh's elements under its row once they were found: **Find Elements** on
+  the mesh's row (a job: the mesh read on the main thread, its elements found on the worker),
+  or a generation that took them apart. The picked element's box is drawn on the model.
+
+Measured on the 23 models, every mesh's elements apart under Auto (`run.sh bench … apart`):
+
+| | triangles | miss p95 | miss max | air p95 | air max |
+|---|---|---|---|---|---|
+| hand-made (15 models) | 356 | 0.88 | 2.08 | 1.04 | 3.00 |
+| Auto, a mesh one part (Static) | 329 | 0.70 | 1.71 | 0.83 | 1.78 |
+| Auto, elements apart (Static) | 627 | 0.45 | 1.31 | 0.50 | 1.44 |
+| one hull per mesh (Dynamic) | 42 | 5.32 | 8.02 | 8.67 | 11.13 |
+| Auto, elements apart (Dynamic: a hull per element) | 409 | 1.44 | 3.03 | 3.39 | 6.26 |
+
+On a model that stands still, taking the elements apart follows the model closer for twice the
+triangles: each element is fitted by itself, where a proxy of the whole mesh joins neighbours
+and leaves out what is small against the whole. On a model that moves it is the difference
+between a box around a bench and the bench: a hull per plank and per side. An element that is
+itself not convex (a table top in one piece with its legs) still gets one hull: nothing is cut.
 
 ## What follows
 
-- Rows for a mesh's own elements, so a model that is one mesh can be planned part by part too.
 - A triangle limit for the whole model split between its parts, presets by kind of object
   (static prop, dynamic prop, architecture, rubble) and a live preview: each row's result made
   in the background and the Scene view coloured by method.
@@ -320,7 +363,7 @@ the LODGroup's root, so a plan made on a model nested in another prefab is that 
 
 ```
 Tools~/CollisionBench/run.sh test
-Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,auto,wrap,hull,primitive
+Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,auto,apart,wrap,hull,primitive
 python3 Tools~/CollisionBench/render.py <out dir> <model,model> source,hand,proxy <picture.png>
 ```
 

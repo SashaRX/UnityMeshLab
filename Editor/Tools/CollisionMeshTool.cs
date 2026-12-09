@@ -128,6 +128,7 @@ namespace SashaRX.UnityMeshLab
             ctx = Context;
             existingStale = true;
             partRowsStale = true;
+            ForgetElements();
             EditorApplication.hierarchyChanged += MarkExistingStale;
             Updates(EstimateStep, true);
         }
@@ -167,6 +168,7 @@ namespace SashaRX.UnityMeshLab
             DestroyGeneratedMeshes();
             existingStale = true;
             partRowsStale = true;
+            ForgetElements();
         }
 
         // The Simplified estimate follows the model and the settings while the tab shows Simplified and nothing runs.
@@ -612,6 +614,11 @@ namespace SashaRX.UnityMeshLab
             internal List<PartMember> members;
             internal CollisionPlan.Facts facts;
             internal CollisionPlan.Decision decision;
+            // One element of a mesh made as a part of its own: the mesh it is of, on which its collider is kept.
+            internal bool element;
+            internal PartMember owner;
+            // A part every element of which went its own way: nothing is made of it as one.
+            internal bool apartWhole;
             // Convex and Proxy: the hulls as one mesh or the proxy, for the fit.
             internal Vector3[] madePositions;
             internal int[] madeIndices;
@@ -646,18 +653,21 @@ namespace SashaRX.UnityMeshLab
             var job = new UiJob("Generate collision");
             if (startedMode == CollisionMode.Parts)
             {
-                sources = PartSources();
+                sources = PartSources(out float modelSize);
                 var target = plan.target;
+                string planned = JsonUtility.ToJson(plan);
+                // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
+                var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
+                bool wrap = WrapAvailable;
                 job.InSlices("Reading meshes", () => ReadParts(sources))
                    // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
-                   .OnWorker("Building the parts", worker => BuildParts(sources, target, worker), stallSeconds: 0)
+                   .OnWorker("Building the parts", worker => BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0)
                    .InSlices("Making meshes", () => MakeParts(sources, made, infos))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker), stallSeconds: 0);
-                string planned = JsonUtility.ToJson(plan);
                 job.Then((outcome, error) =>
                 {
                     Finish(outcome, error, keptAs, made, infos, sources);
-                    if (outcome == UiJobOutcome.Done) RememberParts(sources, planned);
+                    if (outcome == UiJobOutcome.Done) RememberParts(sources, planned, modelSize);
                 });
                 return job;
             }
@@ -1417,11 +1427,14 @@ namespace SashaRX.UnityMeshLab
             foreach (var result in lastResults)
                 for (int h = 0; h < result.hullCount; ++h, ++i)
                     view.DrawWire(generatedMeshes[i], PreviewMatrix(result), UvCanvasView.pal[i % UvCanvasView.pal.Length]);
+            DrawPickedElementIn3D(view);
         }
 
         public override void OnSceneGUI(SceneView sv)
         {
-            if (ctx?.LodGroup == null || generatedMeshes.Count == 0 || Event.current.type != EventType.Repaint) return;
+            if (ctx?.LodGroup == null || Event.current.type != EventType.Repaint) return;
+            DrawPickedElementInScene();
+            if (generatedMeshes.Count == 0) return;
             EnsurePreviewMeshes();
             int i = 0;
             foreach (var result in lastResults)

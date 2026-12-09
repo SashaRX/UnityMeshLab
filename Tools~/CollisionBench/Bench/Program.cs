@@ -70,7 +70,7 @@ namespace Bench
         }
 
         // Every file a run writes for a model: its source, its hand-made collider, a result per method.
-        static readonly string[] Kinds = { "source", "hand", "auto", "proxy", "wrap", "hull", "primitive", "shapes", "simplified", "convex" };
+        static readonly string[] Kinds = { "source", "hand", "auto", "apart", "proxy", "wrap", "hull", "primitive", "shapes", "simplified", "convex" };
 
         // The size of the model whose sources are being run: a part's share of it is what Auto reads.
         static float modelSize;
@@ -91,39 +91,58 @@ namespace Bench
             return max.x < min.x ? 0 : (max - min).magnitude;
         }
 
+        static string Auto(string name, UnityEngine.Vector3[] positions, int[] indices, List<Group> made)
+        {
+            var row = CollisionPlan.Defaults;
+            row.tolerance = Setting("TOLERANCE", row.tolerance);
+            row.minDetail = Setting("MIN_DETAIL", row.minDetail);
+            var target = Environment.GetEnvironmentVariable("TARGET") == "dynamic" ? CollisionPlan.Target.Dynamic : CollisionPlan.Target.Static;
+            var facts = new CollisionPlan.Facts { lods = 1, hullAir = -1, sizeShare = modelSize > 0 ? Size(positions) / modelSize : 1 };
+            CollisionConvex.Result hull = null;
+            if (facts.sizeShare >= row.minDetail)
+            {
+                hull = CollisionConvex.Build(positions, indices, CollisionPlan.Shape(row, CollisionPlan.Method.Hull));
+                if (hull.ok && hull.diagonal > 0) facts.hullAir = hull.air / hull.diagonal;
+            }
+            var decision = CollisionPlan.Decide(row, target, facts);
+            string said = Invariant($"[{decision.method} share={facts.sizeShare:P0} hullAir={facts.hullAir:P1}]");
+            if (decision.method == CollisionPlan.Method.None) return said;
+            if (decision.method == CollisionPlan.Method.Hull)
+            {
+                if (hull == null || !hull.ok) return "ERROR " + (hull?.error ?? "no hull");
+                made.Add(new Group { name = name + "_" + hull.kind.ToString().ToLowerInvariant(), positions = hull.positions, indices = hull.indices });
+                return said;
+            }
+            var proxy = CollisionProxy.Build(positions, indices, CollisionPlan.Proxy(row));
+            if (!proxy.ok) return "ERROR " + proxy.error;
+            made.Add(new Group { name = name + "_proxy", positions = proxy.positions, indices = proxy.indices });
+            return said;
+        }
+
         static string Run(string method, Group source, List<Group> made)
         {
             switch (method)
             {
                 case "auto":
-                {
                     // The plan's Auto on each source mesh as a part of its own, with no hand-made mesh counted:
                     // none for a part under the detail, its hull where a convex shape follows it, else a proxy
                     // (TARGET=dynamic: a hull).
-                    var row = CollisionPlan.Defaults;
-                    row.tolerance = Setting("TOLERANCE", row.tolerance);
-                    row.minDetail = Setting("MIN_DETAIL", row.minDetail);
-                    var target = Environment.GetEnvironmentVariable("TARGET") == "dynamic" ? CollisionPlan.Target.Dynamic : CollisionPlan.Target.Static;
-                    var facts = new CollisionPlan.Facts { lods = 1, hullAir = -1, sizeShare = modelSize > 0 ? Size(source.positions) / modelSize : 1 };
-                    CollisionConvex.Result hull = null;
-                    if (facts.sizeShare >= row.minDetail)
+                    return Auto(source.name, source.positions, source.indices, made);
+                case "apart":
+                {
+                    // Auto with a mesh's elements apart: each element a part of its own (TARGET=dynamic: a hull per element).
+                    var found = CollisionElements.Find(source.positions, source.indices);
+                    int before = made.Count, none = 0, flat = 0, failed = 0;
+                    for (int e = 0; e < found.count; e++)
                     {
-                        hull = CollisionConvex.Build(source.positions, source.indices, CollisionPlan.Shape(row, CollisionPlan.Method.Hull));
-                        if (hull.ok && hull.diagonal > 0) facts.hullAir = hull.air / hull.diagonal;
+                        // Faces without area are no part of their own, as in the tab.
+                        if (!found.HasSurface(e)) { flat++; continue; }
+                        CollisionElements.Take(source.positions, source.indices, found, e, out var points, out var faces);
+                        string said = Auto(source.name + "_e" + e, points, faces, made);
+                        if (said.StartsWith("ERROR", StringComparison.Ordinal)) failed++;
+                        else if (said.StartsWith("[None", StringComparison.Ordinal)) none++;
                     }
-                    var decision = CollisionPlan.Decide(row, target, facts);
-                    string said = Invariant($"[{decision.method} share={facts.sizeShare:P0} hullAir={facts.hullAir:P1}]");
-                    if (decision.method == CollisionPlan.Method.None) return said;
-                    if (decision.method == CollisionPlan.Method.Hull)
-                    {
-                        if (hull == null || !hull.ok) return "ERROR " + (hull?.error ?? "no hull");
-                        made.Add(new Group { name = source.name + "_" + hull.kind.ToString().ToLowerInvariant(), positions = hull.positions, indices = hull.indices });
-                        return said;
-                    }
-                    var proxy = CollisionProxy.Build(source.positions, source.indices, CollisionPlan.Proxy(row));
-                    if (!proxy.ok) return "ERROR " + proxy.error;
-                    made.Add(new Group { name = source.name + "_proxy", positions = proxy.positions, indices = proxy.indices });
-                    return said;
+                    return $"[elements={found.count} made={made.Count - before} none={none} noArea={flat}{(failed > 0 ? " FAILED=" + failed : "")}]";
                 }
                 case "shapes":
                 {
