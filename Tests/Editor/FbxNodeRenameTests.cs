@@ -417,6 +417,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARefreshOfTheUsersTakesAUserSavedAgainWithoutListingTheProject()
+        {
+            string guid = AssetDatabase.AssetPathToGUID(model);
+            string variantPath = OuterVariant();
+            var files = FileIdRebind.ProjectFiles.Read(guid, null, default);
+            CollectionAssert.Contains(files.Users, variantPath);
+            int version = files.Version;
+            files.RefreshUsers();
+            Assert.AreEqual(version, files.Version, "nothing saved: nothing read again");
+            System.IO.File.AppendAllText(variantPath, "\n");
+            files.RefreshUsers();
+            Assert.Greater(files.Version, version, "a user saved again is read again");
+            StringAssert.EndsWith("\n", files.Text(variantPath));
+            AssetDatabase.DeleteAsset(variantPath);
+            files.RefreshUsers();
+            CollectionAssert.DoesNotContain(files.Users, variantPath);
+        }
+
+        [Test]
         public void TheReferenceIndexReadsOnlyWhatChangedAndIsKeptBetweenSessions()
         {
             FileIdRebind.ReferenceIndex.Update(null, default);

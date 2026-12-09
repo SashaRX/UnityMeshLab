@@ -31,6 +31,9 @@ namespace SashaRX.UnityMeshLab
 
             ProjectFiles(string guid) { this.guid = guid; }
 
+            /// <summary>Counts the changes of what this holds (a user's text read again, one come or gone): a result worked out of it is of the version it was worked at.</summary>
+            internal int Version { get; private set; }
+
             /// <summary>The files saved as binary.</summary>
             internal IReadOnlyCollection<string> Binary => binary;
 
@@ -69,6 +72,29 @@ namespace SashaRX.UnityMeshLab
                 Take(CancellationToken.None);
             }
 
+            /// <summary>
+            /// Reads again the users whose size or time changed, without listing the project: what a save between the
+            /// stages of one change wrote. A file that newly names the model is found by the next <see cref="Refresh"/>.
+            /// Main thread or worker.
+            /// </summary>
+            internal void RefreshUsers()
+            {
+                foreach (string file in texts.Keys.ToList())
+                {
+                    var info = new FileInfo(file);
+                    if (!info.Exists)
+                    {
+                        texts.Remove(file);
+                        Version++;
+                        continue;
+                    }
+                    var stamp = (info.Length, info.LastWriteTimeUtc.Ticks);
+                    if (texts[file].stamp == stamp) continue;
+                    texts[file] = (File.ReadAllText(file), stamp);
+                    Version++;
+                }
+            }
+
             // The users and the binary files as the index has them; the texts of the users read where they changed.
             void Take(CancellationToken token)
             {
@@ -88,7 +114,11 @@ namespace SashaRX.UnityMeshLab
                 });
                 userGuids.Clear();
                 userGuids.UnionWith(guidOf.Values);
-                foreach (string file in texts.Keys.Where(f => !users.Contains(f)).ToList()) texts.Remove(file);
+                foreach (string file in texts.Keys.Where(f => !users.Contains(f)).ToList())
+                {
+                    texts.Remove(file);
+                    Version++;
+                }
                 foreach (var pair in stamps)
                 {
                     token.ThrowIfCancellationRequested();
@@ -96,6 +126,7 @@ namespace SashaRX.UnityMeshLab
                     // A user gone since the index read it is left out; one that cannot be read fails the read.
                     try { texts[pair.Key] = (File.ReadAllText(pair.Key), pair.Value); }
                     catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { texts.Remove(pair.Key); }
+                    Version++;
                 }
             }
         }

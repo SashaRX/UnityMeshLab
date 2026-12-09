@@ -620,15 +620,19 @@ namespace SashaRX.UnityMeshLab
         /// rebound in one main-thread call, which cannot be split: Unity's import holds the editor while it runs.
         /// <paramref name="took"/> gets the outcome once the change is over or refused; not after a Cancel before the write.
         /// </summary>
-        internal static UiJob Stages(UiJob job, string modelPath, string what, Func<Outcome> change, Action<Outcome> took)
+        internal static UiJob Stages(UiJob job, string modelPath, string what, Func<Outcome> change, Action<Outcome> took, IAhead ahead = null)
         {
-            var staged = new Staged(modelPath, change, took);
+            var staged = new Staged(modelPath, change, took, ahead);
             return job
                 .InSlices(what + ": saving the project", staged.Saving)
                 // Every scene, prefab and asset file that may use the model, read on a worker: the checks and the rebind
                 // read these instead of the whole project on the main thread.
                 .OnWorker(what + ": reading the project's files", worker => staged.ReadFiles(worker.Token, (f, line) => worker.Report(f, line)))
                 .InSlices(what + ": checking the open scenes", staged.CheckScenes)
+                // What the change reads ahead of its plan (BakeModelScale: the holder's file a few ms a step, then what the
+                // files using the model say of it on a worker): the plan takes it instead of reading it in one step.
+                .InSlices(what + ": checking what holds the model", staged.Gather)
+                .OnWorker(what + ": reading what the scenes and prefabs set on the model", worker => staged.Scan(worker.Token))
                 .InSlices(what + ": reading the model", staged.Reading)
                 // One FBX SDK edit gives no sign of life while it runs (a split of a large mesh takes minutes): no stall
                 // limit. Cancel ends the job at once; the edit is left behind, its document disposed and nothing written.
@@ -645,7 +649,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static IEnumerator<float> Steps(string modelPath, string what, Func<Outcome> change, Action<Outcome> took, bool sliced)
         {
-            var staged = new Staged(modelPath, change, took);
+            var staged = new Staged(modelPath, change, took, null);
             try
             {
                 using (var saving = staged.Saving())
@@ -685,14 +689,39 @@ namespace SashaRX.UnityMeshLab
             readonly Func<Outcome> change;
             readonly Action<Outcome> took;
             readonly Project project;
+            readonly IAhead ahead;
             Running running;
 
-            internal Staged(string modelPath, Func<Outcome> change, Action<Outcome> took)
+            internal Staged(string modelPath, Func<Outcome> change, Action<Outcome> took, IAhead ahead)
             {
                 this.modelPath = modelPath;
                 this.change = change;
                 this.took = took;
+                this.ahead = ahead;
                 project = new Project(modelPath);
+            }
+
+            internal IEnumerator<float> Gather()
+            {
+                if (ahead != null)
+                {
+                    project.ahead = ahead;
+                    using var gather = ahead.Gather();
+                    while (true)
+                    {
+                        bool more;
+                        using (project.Use()) more = gather.MoveNext();
+                        if (!more) break;
+                        yield return gather.Current;
+                    }
+                }
+                yield return 1f;
+            }
+
+            internal void Scan(CancellationToken token)
+            {
+                if (ahead == null || project.files == null) return;
+                using (FileIdRebind.Use(project.files)) ahead.Scan(project.files, token);
             }
 
             internal IEnumerator<float> Saving()
@@ -741,6 +770,7 @@ namespace SashaRX.UnityMeshLab
             internal void Commit()
             {
                 if (running == null) return;
+                project.whole = true;
                 using (project.Use())
                     CommitPlanned();
             }
@@ -793,7 +823,11 @@ namespace SashaRX.UnityMeshLab
 
             bool watching;
             // Counts the object changes seen: a scene's check that saw one while it ran keeps no answer.
-            int changes;
+            internal int changes;
+            // Set for the commit: its saves bring the whole reference index up to date, not only the users read.
+            internal bool whole;
+            // What the change read ahead of its plan (BakeModelScale's holder and the files that use the model), or null.
+            internal object ahead;
 
             // An object changed in a scene after its check (a mesh of the model put on a MeshFilter meanwhile): the checks
             // ahead no longer hold, and every scene's references are read again where the plan asks.
@@ -830,7 +864,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // Each open scene with unsaved changes: its instances (one step), then what its roots refer to, a root a step.
+            // Each open scene with unsaved changes, walked a few ms a step.
             internal IEnumerator<float> CheckScenes()
             {
                 if (!watching)
@@ -849,30 +883,133 @@ namespace SashaRX.UnityMeshLab
                 yield return 1f;
             }
 
+            // A scene's objects walked a few ms a step (a level holds tens of thousands): an instance of the model or of
+            // an asset using it, or a component referring to one.
             IEnumerator<float> CheckScene(Scene scene)
             {
                 int before = changes;
-                bool holds;
-                using (Use()) holds = InstancesHold(scene, modelPath);
-                yield return 0.1f;
-                var roots = holds ? Array.Empty<GameObject>() : scene.GetRootGameObjects();
-                for (int r = 0; r < roots.Length && !holds; r++)
+                var walk = new SceneWalk(scene, modelPath);
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (true)
                 {
-                    using (Use()) holds = roots[r] != null && ReferencesHold(new UnityEngine.Object[] { roots[r] }, modelPath);
-                    yield return 0.1f + 0.9f * (r + 1) / roots.Length;
+                    bool more;
+                    using (Use()) more = walk.Step(clock, WalkStepSeconds);
+                    if (!more) break;
+                    yield return walk.Progress;
+                    clock.Restart();
                 }
-                if (scene.IsValid() && changes == before) scenes[scene.handle] = holds;
+                if (scene.IsValid() && changes == before) scenes[scene.handle] = walk.holds;
+            }
+        }
+
+        const double WalkStepSeconds = 0.008;
+
+        // Whether a scene uses the model, read object by object so a caller can stop between objects: a prefab instance
+        // whose asset is the model or uses it, or a component referring to such an asset (a mesh, a material, a prefab).
+        sealed class SceneWalk
+        {
+            readonly string modelPath;
+            readonly Stack<Transform> pending = new Stack<Transform>();
+            readonly Dictionary<string, bool> known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            readonly List<Component> components = new List<Component>();
+            int seen;
+            internal bool holds;
+
+            internal SceneWalk(Scene scene, string modelPath)
+            {
+                this.modelPath = modelPath;
+                if (!scene.IsValid() || !scene.isLoaded) return;
+                foreach (var root in scene.GetRootGameObjects())
+                    if (root != null) pending.Push(root.transform);
+            }
+
+            internal float Progress => seen == 0 ? 0f : Math.Min(0.99f, seen / (float)(seen + pending.Count + 1));
+
+            // Walks until the scene is known to hold the model, the walk is over (false), or clock passed seconds (true:
+            // more to walk). Without a clock it walks to the end.
+            internal bool Step(System.Diagnostics.Stopwatch clock, double seconds)
+            {
+                while (pending.Count > 0 && !holds)
+                {
+                    var t = pending.Pop();
+                    if (t == null) continue;
+                    for (int c = t.childCount - 1; c >= 0; c--) pending.Push(t.GetChild(c));
+                    var go = t.gameObject;
+                    if (PrefabUtility.IsAnyPrefabInstanceRoot(go)
+                        && Uses(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(go)), modelPath, known))
+                        holds = true;
+                    if (!holds)
+                    {
+                        go.GetComponents(components);
+                        foreach (var component in components)
+                            if (Refers(component)) { holds = true; break; }
+                    }
+                    seen++;
+                    if (clock != null && clock.Elapsed.TotalSeconds > seconds) return pending.Count > 0 && !holds;
+                }
+                return false;
+            }
+
+            bool Refers(Component component)
+            {
+                switch (component)
+                {
+                    case null: return false;
+                    // A node's place in the hierarchy and a LODGroup's renderers: objects of the scene.
+                    case Transform _: return false;
+                    case LODGroup _: return false;
+                    case MeshFilter filter: return Named(filter.sharedMesh);
+                    case SkinnedMeshRenderer skinned: return Named(skinned.sharedMesh) || skinned.sharedMaterials.Any(Named);
+                    case Renderer renderer: return renderer.sharedMaterials.Any(Named);
+                    case MeshCollider collider: return Named(collider.sharedMesh) || Named(collider.sharedMaterial);
+                    case Collider collider: return Named(collider.sharedMaterial);
+                }
+                using (var serialized = new SerializedObject(component))
+                {
+                    var property = serialized.GetIterator();
+                    while (property.Next(true))
+                        if (property.propertyType == SerializedPropertyType.ObjectReference && Named(property.objectReferenceValue)) return true;
+                }
+                return false;
+            }
+
+            // An asset referred to that is the model or uses it (a scene object referred to is walked in its own place).
+            bool Named(UnityEngine.Object obj)
+                => obj != null && EditorUtility.IsPersistent(obj) && Uses(AssetDatabase.GetAssetPath(obj), modelPath, known);
+
+            // The whole scene in one call: a plan outside a staged change, or one whose checks ahead an object change dropped.
+            internal static bool Holds(Scene scene, string modelPath)
+            {
+                var walk = new SceneWalk(scene, modelPath);
+                walk.Step(null, 0);
+                return walk.holds;
             }
         }
 
         [ThreadStatic] static Project current;
 
+        /// <summary>
+        /// What one change reads ahead of its plan in <see cref="Stages"/>, so that the plan finds it read instead of reading
+        /// it in one main-thread step: <see cref="Gather"/> on the main thread a few ms a step, then <see cref="Scan"/> on a
+        /// worker over the project's files (no Unity object). The plan takes what it finds only while nothing changed since.
+        /// </summary>
+        internal interface IAhead
+        {
+            IEnumerator<float> Gather();
+            void Scan(FileIdRebind.ProjectFiles files, CancellationToken token);
+        }
+
         // Every save of this class: the assets' unsaved edits to their files, then the project's files as a staged change
         // read them brought up to date, so its checks and rebind read what was just saved.
+        // Between a change's stages only the users are looked at again (no listing of the project on the main thread);
+        // the commit, which plans the change again before it writes, brings the whole index up to date.
         static void SaveAssets()
         {
             AssetDatabase.SaveAssets();
-            current?.files?.Refresh();
+            var files = current?.files;
+            if (files == null) return;
+            if (current.whole) files.Refresh();
+            else files.RefreshUsers();
         }
 
         // One change of the file in its three parts: Read (main thread, in steps), Edit (any thread, no Unity object)
@@ -1208,15 +1345,15 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        // Whether the scene uses the model. A staged change checked the scene's references ahead, a root a slice: here
-        // its instances are looked at again (one dragged in since), its references only when it was not checked then.
+        // Whether the scene uses the model. A staged change walked its scenes ahead, a few ms a step: their answers hold
+        // until an object changes (an instance dragged in, a mesh put on a MeshFilter), which drops them all.
         static bool Holds(Scene scene, string modelPath)
         {
             var project = current;
             if (project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase)
                 && project.scenes.TryGetValue(scene.handle, out bool held))
-                return held || InstancesHold(scene, modelPath);
-            return InstancesHold(scene, modelPath) || ReferencesHold(scene.GetRootGameObjects(), modelPath);
+                return held;
+            return SceneWalk.Holds(scene, modelPath);
         }
 
         // Whether an asset uses the model: is it, or a file that names it, or names one that does. The project's files
@@ -1235,23 +1372,6 @@ namespace SashaRX.UnityMeshLab
                 : AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
             known[asset] = uses;
             return uses;
-        }
-
-        // An instance of the model, or of a prefab built on it, in the scene.
-        static bool InstancesHold(Scene scene, string modelPath)
-        {
-            var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            return scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<Transform>(true)).Select(t => t.gameObject)
-                .Where(PrefabUtility.IsAnyPrefabInstanceRoot)
-                .Any(g => Uses(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(g)), modelPath, known));
-        }
-
-        // An object of the model, or of an asset using it, referred to from these objects.
-        static bool ReferencesHold(UnityEngine.Object[] roots, string modelPath)
-        {
-            var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            return EditorUtility.CollectDependencies(roots).Where(o => o != null && EditorUtility.IsPersistent(o))
-                .Any(o => Uses(AssetDatabase.GetAssetPath(o), modelPath, known));
         }
 
         // ── IDs ──
