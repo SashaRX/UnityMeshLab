@@ -1320,7 +1320,10 @@ namespace SashaRX.UnityMeshLab
                     approvedOverwrites = null;
                     for (int i = reached; i < chosen.Count; i++) MarkUnsaved(chosen[i].group);
                     EndSourceSaves();
-                    if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded);
+                    // Files skipped or not reached keep their results: the whole-context cleanup of a fully
+                    // successful rebuild (generated LODs cleared, the view switched) runs only when every file was saved.
+                    bool everyFile = reached == chosen.Count && chosen.Count == fbxGroups.Count;
+                    if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded && everyFile);
                     UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
                 }, scope);
         }
