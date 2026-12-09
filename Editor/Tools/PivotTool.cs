@@ -1274,7 +1274,8 @@ namespace SashaRX.UnityMeshLab
                 if (source != null && shownObjects.TryGetValue(source, out var go) && go != null && scene.IsHidden(go)) continue;
                 items.Add(new MeshViewport3D.Item(mesh, rootFromNode, materials));
             }
-            return items.Count > 0;
+            // The view stays the tab's even with every mesh hidden: false would bring back the context's meshes, the hidden ones among them.
+            return true;
         }
 
         public void OnDraw3D(MeshViewport3D view)
