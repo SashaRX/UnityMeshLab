@@ -1,7 +1,7 @@
 // PrepareRecipe.cs — which prepare steps a target takes, and with what settings. A recipe
 // (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes) names the targets it is for by a name
 // pattern and a folder pattern, and turns each step of the chain (Validate → Fix → Preset →
-// Materials → LOD → Collision → Colliders → Prefab) on or off with the step's settings, Validate's being the
+// Materials → LOD → UV2 → Collision → Colliders → Prefab) on or off with the step's settings, Validate's being the
 // requirements an error of which blocks Apply. A target takes the first recipe of the list
 // that matches it: by its own name and folder, or, for a prefab or a scene object made from a
 // model, by the model's. The default list holds one recipe, for SM_ models.
@@ -73,6 +73,12 @@ namespace SashaRX.UnityMeshLab
         public int lodCount = ModelLods.DefaultCount;
 
         /// <summary>
+        /// Whether a model whose lightmap UV UV2 Transfer has not made gets it made by the Full Pipeline and applied (the UV2
+        /// step). Off until it is turned on: it changes what the model imports.
+        /// </summary>
+        public bool uv2;
+
+        /// <summary>
         /// Whether a model with no collision gets it made and written into its FBX (the Collision step). Off until
         /// it is turned on: it changes the model's file.
         /// </summary>
@@ -114,6 +120,7 @@ namespace SashaRX.UnityMeshLab
                 preset ? new PresetStep(importerPreset, presetLodScreenPercentages) : (IPrepareStep)new SkippedStep(new PresetStep(null), off),
                 materials ? new MaterialStep() : (IPrepareStep)new SkippedStep(new MaterialStep(), off),
                 lods ? new LodStep(lodCount) : (IPrepareStep)new SkippedStep(new LodStep(), off),
+                uv2 ? new Uv2Step() : (IPrepareStep)new SkippedStep(new Uv2Step(), off),
                 collision ? new CollisionStep(collisionKind) : (IPrepareStep)new SkippedStep(new CollisionStep(), off),
                 colliders ? Colliders() : (IPrepareStep)new SkippedStep(new ColliderStep(), off),
                 prefab ? new PrefabStep(prefabStatic, prefabLodComponents ? MeshLabProjectSettings.Instance.lodGroupComponents : null) : (IPrepareStep)new SkippedStep(new PrefabStep(), off),

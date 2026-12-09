@@ -197,7 +197,7 @@ namespace SashaRX.UnityMeshLab
         /// that is no collision mesh, as its one level. A model with one level in one group: that group. Anything else
         /// (several groups, a mesh the one group leaves out) is refused with the reason: a model with levels is left as it is.
         /// </summary>
-        internal static LODGroup Group(GameObject root, out string refusal)
+        internal static LODGroup Group(GameObject root, out string refusal, string what = "levels")
         {
             refusal = null;
             var meshes = root.GetComponentsInChildren<MeshFilter>(true)
@@ -206,7 +206,7 @@ namespace SashaRX.UnityMeshLab
                 .Cast<Renderer>().ToList();
             if (meshes.Count == 0)
             {
-                refusal = "the model has no mesh to make levels of";
+                refusal = $"the model has no mesh to make {what} of";
                 return null;
             }
             var groups = root.GetComponentsInChildren<LODGroup>(true);
@@ -218,7 +218,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (groups.Length > 1)
             {
-                refusal = $"the model has {groups.Length} LOD groups; a batch makes the levels of a model with one or none";
+                refusal = $"the model has {groups.Length} LOD groups; a batch makes {what} of a model with one or none";
                 return null;
             }
             var own = groups[0];
@@ -227,7 +227,7 @@ namespace SashaRX.UnityMeshLab
             var leftOut = meshes.FirstOrDefault(renderer => !held.Contains(renderer));
             if (leftOut != null)
             {
-                refusal = $"the model's LOD group ('{own.name}') does not hold '{leftOut.name}'; a batch makes the levels of a model whose meshes its one LOD group holds";
+                refusal = $"the model's LOD group ('{own.name}') does not hold '{leftOut.name}'; a batch makes {what} of a model whose meshes its one LOD group holds";
                 return null;
             }
             return own;
