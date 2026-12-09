@@ -6,6 +6,8 @@
 
 using System.Linq;
 
+using MaterialIssue = SashaRX.UnityMeshLab.CleanupMaterials.Issue;
+
 namespace SashaRX.UnityMeshLab
 {
     public partial class CleanupTool
