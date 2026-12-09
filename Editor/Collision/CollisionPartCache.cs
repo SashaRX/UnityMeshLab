@@ -92,10 +92,12 @@ namespace SashaRX.UnityMeshLab
             var key = new StringBuilder(160);
             key.Append(Geometry(positions, indices)).Append('|');
             Settings(key, row);
-            key.Append('|').Append((int)target).Append('|').Append((int)decided)
-               // What Auto's rule reads of the part when the build asks it again with the hull measured.
-               .Append('|').Append(facts.handMade ? 1 : 0).Append('/').Append(facts.lods).Append('/').Append(facts.element ? 1 : 0)
-               .Append('/').Append(Number(facts.sizeShare));
+            key.Append('|').Append((int)target).Append('|').Append((int)decided);
+            // What Auto's rule reads of the part when the build asks it again with the hull measured. A row that
+            // names its method asks nothing of it: the model growing beside the part makes it no other part.
+            if (row.method == CollisionPlan.Method.Auto)
+                key.Append('|').Append(facts.handMade ? 1 : 0).Append('/').Append(facts.lods).Append('/').Append(facts.element ? 1 : 0)
+                   .Append('/').Append(Number(facts.sizeShare));
             return key.ToString();
         }
 

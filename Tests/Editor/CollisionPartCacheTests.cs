@@ -79,6 +79,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var measured = facts;
             measured.hullAir = .3f;
             Assert.That(CollisionPartKey.Of(positions, indices, row, CollisionPlan.Target.Static, measured, CollisionPlan.Method.Proxy), Is.EqualTo(key));
+
+            // A row that names its method asks nothing of the part: its share of a model that grew is no other part.
+            var named = row;
+            named.method = CollisionPlan.Method.Proxy;
+            Assert.That(CollisionPartKey.Of(positions, indices, named, CollisionPlan.Target.Static, small, CollisionPlan.Method.Proxy),
+                Is.EqualTo(CollisionPartKey.Of(positions, indices, named, CollisionPlan.Target.Static, facts, CollisionPlan.Method.Proxy)));
         }
 
         [Test]

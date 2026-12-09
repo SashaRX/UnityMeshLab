@@ -504,15 +504,18 @@ With **Live Preview** on (over Generate, the default), the tab makes the model's
 moment after the plan stops changing (0.3 s) and draws them on the model, in the Scene view and
 the 3D view, each collider in its method's colour; after each row's name stands what the row
 came to, and a line over Generate says how many colliders and triangles the plan makes and what
-the model's limit came to. Generate is then the step that keeps a result for the save: when the
-preview built the parts for the plan as it stands, Generate takes them and only makes their
-meshes and measures their fit; when not, it reads and builds as before.
+the model's limit came to. Generate is then the step that keeps a result for the save: it reads
+the meshes again and finds the parts the preview built in the same cache, so it builds none of
+them twice, makes their meshes and measures their fit. It takes nothing from the preview on
+trust: a part is found as built only by the geometry read now.
 
 How it runs (`Editor/Tools/CollisionMeshTool.Preview.cs`):
 
 - The editor's update drives it, as it drives the Simplified estimate; a pass of drawing only
-  draws. Ten times a second the plan, the model's source meshes and its hierarchy are compared,
-  as one key, with the key of the preview shown and of the run under way.
+  draws. Ten times a second the plan, the model's source meshes (each with its counts, its
+  bounds and how often the editor marked it changed) and its hierarchy are compared, as one
+  key, with the key of the preview shown and of the run under way. A mesh edited in place with
+  none of these changed is not seen by the preview; Generate reads it all the same.
 - A run reads the meshes on the main thread for at most 4 ms a step, then builds on a worker
   (the same `BuildParts` Generate's job runs). A plan that changes meanwhile cancels the run;
   the strip at the bottom shows its progress and its Cancel, and a preview cancelled there does
@@ -530,7 +533,8 @@ How it runs (`Editor/Tools/CollisionMeshTool.Preview.cs`):
   is fitted once for the same parts under the same limit.
 - While the result is of the plan before, the rows and the views show the preview and the
   result says it is of the plan before; back on the plan the result was made by, they show the
-  result.
+  result. Under the preview's lines the 3D view shows the source LOD, before the first Generate
+  too.
 
 What the preview does not do: it does not measure the fit (the miss and the air of each part
 are measured by Generate), and it keeps nothing for the save. It stops when the tab is left and

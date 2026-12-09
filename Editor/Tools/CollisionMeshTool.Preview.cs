@@ -3,8 +3,8 @@
 // what each row came to after its name. The editor's update drives it, as it drives the Simplified estimate:
 // the meshes read a few milliseconds a step, the parts built on a worker (a part whose geometry and settings
 // stand as they were is taken as built before: CollisionPartCache), a run for an older plan cancelled.
-// Nothing is kept for the save before Generate, which then only makes the meshes of the parts already built
-// when the plan is the one they were built by.
+// Nothing is kept for the save before Generate, which reads the meshes again and finds the parts the preview
+// built in the same cache: a part is taken as built only while its geometry, read now, is what it was built of.
 
 using System;
 using System.Collections.Generic;
@@ -31,13 +31,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The model's parts as a run of the preview made them.</summary>
         sealed class PartsPreview
         {
-            // What it was made of: the model's meshes and the plan, as one key, and the plan as text.
-            internal string key, planned;
+            // What it was made of: the model's meshes and the plan, as one key.
+            internal string key;
             internal CollisionPlan.Model plan;
             internal CollisionPlan.Target target;
             internal float modelSize;
             internal bool wrap;
-            // The parts as built, until Generate takes them for its result.
+            // The parts as built: the worker's, then read once when the run is taken, and let go.
             internal List<Source> parts;
             internal CollisionBudget.Result budget;
             // Worker: each piece's part and edges. Main thread, once the run is over: the pieces as the views draw them.
@@ -92,11 +92,22 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// What a preview is made of, as a key: the model, its source meshes and its hierarchy as read, whether
-        /// a shell can be made, and the plan. Two equal keys make the same parts.
+        /// What a preview is made of, as a key: the model, its source meshes (each with what tells its contents
+        /// from before without reading them: its counts, its bounds, how often the editor marked it changed)
+        /// and its hierarchy as read, whether a shell can be made, and the plan. Two equal keys make the same
+        /// parts, as far as a mesh edited in place shows in its stamp; Generate reads the meshes themselves.
         /// </summary>
-        string PreviewKey() => EstimateSourceKey() + "/" + previewHierarchy.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                               (WrapAvailable ? "|w|" : "|-|") + JsonUtility.ToJson(plan);
+        string PreviewKey()
+        {
+            var key = new System.Text.StringBuilder(EstimateSourceKey());
+            key.Append('/').Append(previewHierarchy).Append(WrapAvailable ? "|w" : "|-");
+            int sourceLod = ctx.SourceLodIndex;
+            if (ctx.MeshEntries != null)
+                foreach (var entry in ctx.MeshEntries)
+                    if (entry.include && entry.lodIndex == sourceLod)
+                        key.Append('|').Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh));
+            return key.Append('|').Append(JsonUtility.ToJson(plan)).ToString();
+        }
 
         /// <summary>
         /// A step of the preview, from the editor's update: takes a finished run, reads a run's meshes for a few
@@ -158,12 +169,11 @@ namespace SashaRX.UnityMeshLab
                 DropPreview();
                 return;
             }
-            string planned = JsonUtility.ToJson(plan);
             previewReading = new PartsPreview
             {
-                key = key, planned = planned, modelSize = modelSize, parts = sources, target = plan.target, wrap = WrapAvailable,
+                key = key, modelSize = modelSize, parts = sources, target = plan.target, wrap = WrapAvailable,
                 // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
-                plan = JsonUtility.FromJson<CollisionPlan.Model>(planned),
+                plan = JsonUtility.FromJson<CollisionPlan.Model>(JsonUtility.ToJson(plan)),
             };
             previewRead = ReadParts(sources);
             previewRunningKey = key;
@@ -252,6 +262,8 @@ namespace SashaRX.UnityMeshLab
                     made.triangles += part.node.resultTriangles;
                 }
             }
+            // What was built is in the cache by what it was built of; the preview keeps what it shows.
+            made.parts = null;
             DropPreview();
             preview = made;
             return true;
@@ -307,31 +319,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>
-        /// For Generate: the parts the preview built, when it built them for the plan and the meshes as they
-        /// are now; else null, and Generate reads and builds them itself. They are the result's from then on.
-        /// </summary>
-        bool TakePreview(out List<Source> parts, out string planned, out float modelSize, out CollisionBudget.Result budget)
-        {
-            parts = null;
-            planned = null;
-            modelSize = 0;
-            budget = null;
-            if (!livePreview || preview?.parts == null || !PreviewCurrent) return false;
-            parts = preview.parts;
-            planned = preview.planned;
-            modelSize = preview.modelSize;
-            budget = preview.budget;
-            preview.parts = null;
-            return true;
-        }
-
         /// <summary>The switch and what the preview holds, over Generate.</summary>
         void DrawPreviewLine()
         {
             bool live = UiFields.Check("Live Preview",
                 "Make the parts in the background a moment after each change of the plan and draw them on the model, each in its method's colour, " +
-                "with what each row came to after its name. Generate then only keeps what was made, for the save. Off: nothing is made before Generate.",
+                "with what each row came to after its name. Generate keeps a result for the save, and takes the parts already built as they are. Off: nothing is made before Generate.",
                 livePreview);
             if (live != livePreview)
                 Later(() =>

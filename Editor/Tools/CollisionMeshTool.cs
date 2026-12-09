@@ -334,7 +334,7 @@ namespace SashaRX.UnityMeshLab
             new CollisionSimplifier.Settings { targetTriangles = simplifyTriangles, maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle, openMeshes = openMeshes };
 
         string GenerateTooltip => mode == CollisionMode.Parts
-            ? "Make each part's collider as its row says, and keep it for the save. With Live Preview on and the parts already made for the plan as it stands, only their meshes are made. Runs in the background; Cancel in the strip below."
+            ? "Make each part's collider as its row says, and keep it for the save. A part already built of the same geometry and settings (by the live preview, or by a Generate before) is taken as it is. Runs in the background; Cancel in the strip below."
             : mode == CollisionMode.Simplified
             ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
             : "Make convex hulls per source mesh of the source LOD. Each mesh is decomposed in turn; Cancel stops between two meshes.";
@@ -676,25 +676,21 @@ namespace SashaRX.UnityMeshLab
             var job = new UiJob("Generate collision");
             if (startedMode == CollisionMode.Parts)
             {
+                // A preview under way is given up: the build below takes its turn. What a preview built is not taken
+                // on trust: the meshes are read again, and a part is found as built only by what is read now.
+                StopPreview();
+                sources = PartSources(out float modelSize);
+                var target = plan.target;
+                string planned = JsonUtility.ToJson(plan);
+                // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
+                var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
+                bool wrap = WrapAvailable;
+                CollisionBudget.Result budget = null;
                 var shown = new List<Shown>();
-                // The parts the preview built for this very plan are taken as they are: only their meshes are made.
-                if (TakePreview(out var built, out string planned, out float modelSize, out var budget))
-                    sources = built;
-                else
-                {
-                    // A preview under way is for an older plan, or not over: it is given up, and the build below takes its turn.
-                    StopPreview();
-                    sources = PartSources(out modelSize);
-                    var target = plan.target;
-                    planned = JsonUtility.ToJson(plan);
-                    // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
-                    var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
-                    bool wrap = WrapAvailable;
-                    job.InSlices("Reading meshes", () => ReadParts(sources))
-                       // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
-                       .OnWorker("Building the parts", worker => budget = BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0);
-                }
-                job.InSlices("Making meshes", () => MakeParts(sources, made, infos, shown))
+                job.InSlices("Reading meshes", () => ReadParts(sources))
+                   // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
+                   .OnWorker("Building the parts", worker => budget = BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0)
+                   .InSlices("Making meshes", () => MakeParts(sources, made, infos, shown))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker), stallSeconds: 0);
                 job.Then((outcome, error) =>
                 {
@@ -1520,10 +1516,13 @@ namespace SashaRX.UnityMeshLab
 
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
-            if (ctx?.LodGroup == null || generatedMeshes.Count == 0) return false;
+            if (ctx?.LodGroup == null) return false;
+            // Under the preview's lines stands the source LOD, before the first Generate too: the result's surfaces
+            // are of the plan before, and the window's own choice of level and group is not what the parts are made of.
+            bool preview = PreviewShown;
+            if (generatedMeshes.Count == 0 && !preview) return false;
             EnsurePreviewMeshes();
-            // Under the preview's lines stands the model: the result's surfaces are of the plan before.
-            if (previewSource || PreviewShown)
+            if (previewSource || preview)
             {
                 foreach (var entry in ctx.MeshEntries)
                     if (entry.include && entry.lodIndex == ctx.SourceLodIndex)

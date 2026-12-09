@@ -688,7 +688,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ThePreviewMakesThePlansParts_AndGenerateOnlyKeepsThem()
+        public void ThePreviewMakesThePlansParts_AndGenerateBuildsNoneOfThemAgain()
         {
             CollisionMeshTool.ForgetBuiltParts();
             Model(2);
@@ -705,10 +705,21 @@ namespace SashaRX.UnityMeshLab.Tests
             built = CollisionMeshTool.PartsBuilt;
             int reused = CollisionMeshTool.PartsReused;
             RunToEnd(tool.GenerateJob());
-            Assert.AreEqual(built, CollisionMeshTool.PartsBuilt, "Generate takes the parts the preview built");
-            Assert.AreEqual(reused, CollisionMeshTool.PartsReused, "and does not ask for them again");
+            Assert.AreEqual(built, CollisionMeshTool.PartsBuilt, "Generate builds nothing the preview built");
+            Assert.AreEqual(reused + 2, CollisionMeshTool.PartsReused, "it reads the meshes again and finds both parts as built");
             Assert.AreEqual(2, Generated.Count);
-            Assert.AreSame(tool.PreviewOn(Block(0)), tool.MadeOn(Block(0)), "the result is what the preview showed");
+            Assert.AreEqual(tool.PreviewOn(Block(0)).resultTriangles, tool.MadeOn(Block(0)).resultTriangles, "the result is what the preview showed");
+
+            // A mesh edited in place, with no word to the tab: Generate reads it and builds its part of what it is now.
+            var edited = Ctx.MeshEntries[0].originalMesh;
+            var moved = edited.vertices;
+            for (int i = 0; i < moved.Length; i++) moved[i] = Vector3.Scale(moved[i], new Vector3(1, 2, 1));
+            edited.vertices = moved;
+            built = CollisionMeshTool.PartsBuilt;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(built + 1, CollisionMeshTool.PartsBuilt, "the edited mesh is another part; the other is taken as built");
+            edited.vertices = System.Array.ConvertAll(moved, point => Vector3.Scale(point, new Vector3(1, .5f, 1)));
+            RunToEnd(tool.GenerateJob());
 
             // A row changes: its part alone is built again, and the views show the preview while the result is of the plan before.
             CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Hull;
