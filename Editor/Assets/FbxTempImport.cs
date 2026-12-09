@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab
         static string Field(string text, string key, string value, bool topLevel = false)
         {
             string indent = topLevel ? "" : @"[ \t]+";
-            var pattern = new Regex($@"^({indent}{Regex.Escape(key)}:)[^\r\n]*", RegexOptions.Multiline);
+            var pattern = new Regex($@"^({indent}{Regex.Escape(key)}:)[^\r\n]*", RegexOptions.Multiline, TimeSpan.FromSeconds(1));
             var matches = pattern.Matches(text);
             if (matches.Count != 1) return null;
             var match = matches[0];

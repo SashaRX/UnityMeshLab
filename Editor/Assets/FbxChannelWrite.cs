@@ -1642,8 +1642,7 @@ namespace SashaRX.UnityMeshLab
         {
             Dictionary<string, Tagged> tagged = null;
             HashSet<string> names = null;
-            using (var steps = ImportTaggedSteps(sourceFbxPath, swapUv, uncompressed, false, (t, n) => { tagged = t; names = n; }))
-                while (steps.MoveNext()) { }
+            Drain(ImportTaggedSteps(sourceFbxPath, swapUv, uncompressed, false, (t, n) => { tagged = t; names = n; }));
             importedNames = names;
             return tagged;
         }
