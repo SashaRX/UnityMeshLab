@@ -61,61 +61,99 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 var preset = CollisionPresets.All[i];
                 Assert.IsTrue(CollisionSimplifier.ValidSettings(preset.simplified), preset.name);
-                Assert.IsTrue(CollisionProxy.ValidSettings(preset.proxy), preset.name);
-                Assert.IsTrue(CollisionConvex.ValidSettings(preset.shape), preset.name);
-                Assert.AreEqual(i, CollisionPresets.Matching(preset.method, preset.proxy, preset.simplified, preset.shape), preset.name);
+                if (!preset.OfPlan)
+                {
+                    Assert.AreEqual(i, CollisionPresets.Matching(preset.simplified), preset.name);
+                    continue;
+                }
+                var plan = new CollisionPlan.Model();
+                Assert.IsTrue(CollisionPresets.Apply(preset, plan), preset.name);
+                Assert.AreEqual(i, CollisionPresets.Matching(plan), preset.name);
+                // What the preset's row comes to is what its method's generator takes.
+                var row = CollisionPlan.Resolve(plan, "");
+                Assert.IsTrue(CollisionProxy.ValidSettings(CollisionPlan.Proxy(row)), preset.name);
+                Assert.IsTrue(CollisionCompound.ValidSettings(CollisionPlan.Compound(row)), preset.name);
+                Assert.IsTrue(CollisionWrap.ValidSettings(CollisionPlan.Wrap(row)), preset.name);
             }
         }
 
         [Test]
-        public void TheDefaultPresetIsTheTabsDefault()
+        public void TheDefaultPresetIsAProxyAtTheGeneratorsDefaults()
         {
             var preset = CollisionPresets.All[CollisionPresets.DefaultIndex];
-            Assert.AreEqual(CollisionPresets.Method.Proxy, preset.method);
+            Assert.AreEqual("Static Prop", preset.name);
+            var plan = new CollisionPlan.Model();
+            CollisionPresets.Apply(preset, plan);
+            Assert.AreEqual(CollisionPlan.Target.Static, plan.target);
+            var row = CollisionPlan.Resolve(plan, "");
+            Assert.AreEqual(CollisionPlan.Method.Proxy, row.method);
             var defaults = CollisionProxy.Settings.Default;
-            Assert.AreEqual(defaults.tolerance, preset.proxy.tolerance);
-            Assert.AreEqual(defaults.maxTriangles, preset.proxy.maxTriangles);
-            Assert.AreEqual(defaults.minDetail, preset.proxy.minDetail);
-            Assert.AreEqual(defaults.maxVertices, preset.proxy.maxVertices);
-            var changed = preset.proxy;
-            changed.tolerance *= 2;
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, preset.simplified, preset.shape));
-            changed = preset.proxy;
-            changed.maxTriangles = 200;
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, preset.simplified, preset.shape), "A triangle limit is no preset.");
+            var made = CollisionPlan.Proxy(row);
+            Assert.AreEqual(defaults.tolerance, made.tolerance);
+            Assert.AreEqual(defaults.maxTriangles, made.maxTriangles);
+            Assert.AreEqual(defaults.minDetail, made.minDetail);
+            Assert.AreEqual(defaults.maxVertices, made.maxVertices);
+            CollisionPlan.Edit(plan, "").maxTriangles = 200;
+            Assert.AreEqual(-1, CollisionPresets.Matching(plan), "A triangle limit is no preset.");
         }
 
         [Test]
         public void TheSurfacePresetIsTheSimplifiedDefault()
         {
-            int surface = System.Array.FindIndex(CollisionPresets.All, p => p.method == CollisionPresets.Method.Simplified);
+            int surface = System.Array.FindIndex(CollisionPresets.All, p => !p.OfPlan);
             Assert.GreaterOrEqual(surface, 0);
             var preset = CollisionPresets.All[surface];
+            Assert.AreEqual("Surface", preset.name);
             Assert.AreEqual(CollisionSimplifier.DefaultTriangles, preset.simplified.targetTriangles);
             Assert.AreEqual(CollisionSimplifier.BudgetMaxError, preset.simplified.maxError);
             Assert.AreEqual(CollisionSimplifier.DefaultFeatureAngle, preset.simplified.featureAngle);
             var changed = preset.simplified;
             changed.targetTriangles = 100;
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, preset.proxy, changed, preset.shape), "Another budget is no preset.");
-            Assert.AreEqual(-1, CollisionPresets.Matching(CollisionPresets.Method.Convex, preset.proxy, preset.simplified, preset.shape),
-                "A convex decomposition has no preset.");
+            Assert.AreEqual(-1, CollisionPresets.Matching(changed), "Another budget is no preset.");
+            Assert.IsFalse(CollisionPresets.Apply(preset, new CollisionPlan.Model()), "Surface is no plan of parts");
         }
 
         [Test]
-        public void TheDynamicPresetsAreOneShape_TheHullFirst()
+        public void ThePresetsAreKindsOfObject_EachWithItsMethodAndBody()
         {
-            var shapes = System.Array.FindAll(CollisionPresets.All, p => p.method == CollisionPresets.Method.Shape);
-            Assert.AreEqual(2, shapes.Length);
-            Assert.AreEqual("Dynamic", shapes[0].name);
-            var defaults = CollisionConvex.Settings.Default;
-            Assert.AreEqual(CollisionConvex.Want.Hull, shapes[0].shape.want);
-            Assert.AreEqual(defaults.tolerance, shapes[0].shape.tolerance);
-            Assert.AreEqual(defaults.maxVertices, shapes[0].shape.maxVertices);
-            Assert.AreEqual(CollisionConvex.Want.Primitive, shapes[1].shape.want);
-            var changed = shapes[0].shape;
-            changed.want = CollisionConvex.Want.Capsule;
-            Assert.AreEqual(-1, CollisionPresets.Matching(CollisionPresets.Method.Shape, shapes[0].proxy, shapes[0].simplified, changed),
-                "A shape asked for by name is no preset.");
+            (string name, CollisionPlan.Method method, CollisionPlan.Target target)[] kinds =
+            {
+                ("Static Prop", CollisionPlan.Method.Proxy, CollisionPlan.Target.Static),
+                ("Architecture", CollisionPlan.Method.Proxy, CollisionPlan.Target.Static),
+                ("Rubble", CollisionPlan.Method.Wrap, CollisionPlan.Target.Static),
+                ("Dynamic Prop", CollisionPlan.Method.Compound, CollisionPlan.Target.Dynamic),
+                ("Dynamic Simple", CollisionPlan.Method.Hull, CollisionPlan.Target.Dynamic),
+            };
+            var plans = System.Array.FindAll(CollisionPresets.All, p => p.OfPlan);
+            Assert.AreEqual(kinds.Length, plans.Length);
+            for (int i = 0; i < kinds.Length; i++)
+            {
+                Assert.AreEqual(kinds[i].name, plans[i].name);
+                Assert.AreEqual(kinds[i].method, plans[i].row.method, kinds[i].name);
+                Assert.AreEqual(kinds[i].target, plans[i].target, kinds[i].name);
+            }
+            // Architecture keeps what a prop leaves out: a finer tolerance and no piece under 1% dropped.
+            Assert.Less(plans[1].row.tolerance, plans[0].row.tolerance);
+            Assert.Less(plans[1].row.minDetail, plans[0].row.minDetail);
+            Assert.AreEqual(CollisionWrap.Settings.Default.resolution, plans[2].row.resolution);
+            Assert.AreEqual(CollisionCompound.Settings.Default.maxShapes, plans[3].row.maxShapes);
+        }
+
+        [Test]
+        public void ASettingThePresetsMethodDoesNotRead_IsNoDifference()
+        {
+            int simple = System.Array.FindIndex(CollisionPresets.All, p => p.name == "Dynamic Simple");
+            var plan = new CollisionPlan.Model();
+            CollisionPresets.Apply(CollisionPresets.All[simple], plan);
+            // A hull reads no Max Shapes and no Wrap Cells.
+            CollisionPlan.Edit(plan, "").maxShapes = 3;
+            CollisionPlan.Edit(plan, "").resolution = 128;
+            Assert.AreEqual(simple, CollisionPresets.Matching(plan));
+            CollisionPlan.Edit(plan, "").maxVertices = 8;
+            Assert.AreEqual(-1, CollisionPresets.Matching(plan), "Corners per Hull is the hull's own");
+            CollisionPresets.Apply(CollisionPresets.All[simple], plan);
+            CollisionPlan.Edit(plan, "").elements = 2;
+            Assert.AreEqual(-1, CollisionPresets.Matching(plan), "a hull per element is another collider");
         }
 
         [Test]
@@ -226,12 +264,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 // A row below the model's keeps what it set.
                 CollisionPlan.Edit(plan, "Wheel[0]").method = CollisionPlan.Method.Primitive;
                 bool applied = CollisionPresets.Apply(preset, plan);
-                Assert.AreEqual(preset.method == CollisionPresets.Method.Proxy || preset.method == CollisionPresets.Method.Shape, applied, preset.name);
+                Assert.AreEqual(preset.OfPlan, applied, preset.name);
                 Assert.AreEqual(applied ? i : -1, CollisionPresets.Matching(plan), preset.name);
                 Assert.AreEqual(CollisionPlan.Method.Primitive, CollisionPlan.Resolve(plan, "Wheel[0]").method, preset.name);
                 if (!applied) continue;
                 var row = CollisionPlan.Resolve(plan, "");
-                Assert.AreEqual(preset.method == CollisionPresets.Method.Proxy ? CollisionPlan.Target.Static : CollisionPlan.Target.Dynamic, plan.target, preset.name);
+                Assert.AreEqual(preset.target, plan.target, preset.name);
                 Assert.IsNull(CollisionPlan.Decide(row, plan.target, new CollisionPlan.Facts { sizeShare = 1, hullAir = -1, lods = 1 }).blocked, preset.name);
             }
         }

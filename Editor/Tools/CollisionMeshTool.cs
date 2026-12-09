@@ -288,7 +288,7 @@ namespace SashaRX.UnityMeshLab
         void DrawPresets()
         {
             int current = mode == CollisionMode.Parts ? CollisionPresets.Matching(plan)
-                : mode == CollisionMode.Simplified ? CollisionPresets.Matching(CollisionPresets.Method.Simplified, default, SimplifiedSettings(), default) : -1;
+                : mode == CollisionMode.Simplified ? CollisionPresets.Matching(SimplifiedSettings()) : -1;
             int pressed;
             using (new EditorGUILayout.HorizontalScope())
                 pressed = UiActions.SegmentPressed(current, PresetOptions);

@@ -1,5 +1,6 @@
-// CollisionPresets.cs — the Collision tab's starting points by kind of object: the method and its settings.
-// Pure data; the tab applies one and marks the one its settings match.
+// CollisionPresets.cs — the Collision tab's starting points by kind of object: whether the model moves, the
+// method of its row in the plan of parts and that method's settings. Pure data; the tab applies one and marks
+// the one its settings match.
 
 using UnityEngine;
 
@@ -7,41 +8,57 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CollisionPresets
     {
-        /// <summary>How a collider is made: a proxy of the model's own parts, one simplified surface, a convex decomposition, one convex shape.</summary>
-        internal enum Method { Proxy, Simplified, Convex, Shape }
-
         internal sealed class Preset
         {
             internal string name, tooltip;
-            internal Method method;
-            internal CollisionProxy.Settings proxy;
+            /// <summary>A preset of the plan of parts: whether the model moves, and what its row sets. Null for one of the Simplified mode.</summary>
+            internal CollisionPlan.Choice row;
+            internal CollisionPlan.Target target;
+            /// <summary>A preset of the Simplified mode (Surface): that mode's settings.</summary>
             internal CollisionSimplifier.Settings simplified;
-            internal CollisionConvex.Settings shape;
+
+            internal bool OfPlan => row != null;
         }
 
         internal static readonly Preset[] All =
         {
-            Proxy("Static", "Static object: props, furniture, barriers, machines. One mesh collider of the model's own parts, none of them cut: a box or a convex shape where one follows a part, the part's simplified surface where none does, each within 2% of the model's size of it (4 cm on 2 m); parts under 4% of the size left out.",
-                CollisionProxy.Settings.Default),
-            Proxy("Static Fine", "Static object the player touches closely: the same collider within 1% of the model's size (2 cm on 2 m), parts under 2% of the size left out. About one and a half times the triangles of Static.",
-                new CollisionProxy.Settings { tolerance = .01f, maxTriangles = 0, minDetail = .02f, maxVertices = 16 }),
-            Proxy("Static Rough", "Static object far from the player, or a small one: the same collider within 4% of the model's size, parts under 6% of the size left out. A little over half the triangles of Static.",
-                new CollisionProxy.Settings { tolerance = .04f, maxTriangles = 0, minDetail = .06f, maxVertices = 12 }),
-            Shape("Dynamic", "Object that moves: a crate, a chair, a barrel, debris. One convex collider per mesh, nothing cut: the mesh's hull on at most 16 corners, a box where a box stands within 2% of its size. It closes what is hollow or bent in the mesh, as one shape must.",
-                CollisionConvex.Settings.Default),
-            Shape("Dynamic Primitive", "Object that moves, at the least cost: the closest of a box, a capsule and a sphere around each mesh (a box unless a round shape is clearly closer). Rougher than Dynamic.",
-                new CollisionConvex.Settings { want = CollisionConvex.Want.Primitive, tolerance = .02f, maxVertices = 16 }),
+            Plan("Static Prop", "A prop that stands still: furniture, a barrier, a machine, a crate bolted down. A proxy: one mesh collider of the model's own parts, none of them cut. A box or a convex shape where one follows a part, the part's simplified surface where none does, each within 2% of the part's size of it (4 cm on 2 m); pieces under 4% of the size left out.",
+                CollisionPlan.Target.Static, new CollisionPlan.Choice
+                {
+                    method = CollisionPlan.Method.Proxy, tolerance = CollisionProxy.Settings.Default.tolerance, minDetail = CollisionProxy.Settings.Default.minDetail,
+                    maxVertices = CollisionProxy.Settings.Default.maxVertices, maxTriangles = 0,
+                }),
+            Plan("Architecture", "What the player walks on and along: a wall, a floor, stairs, a door frame, a railing. A proxy within 1% of the part's size (2 cm on 2 m) that leaves out only pieces under 1%, so a step, a sill and a handrail stay. About 1.6 times the triangles of Static Prop.",
+                CollisionPlan.Target.Static, new CollisionPlan.Choice
+                {
+                    method = CollisionPlan.Method.Proxy, tolerance = .01f, minDetail = .01f, maxVertices = CollisionProxy.Settings.Default.maxVertices, maxTriangles = 0,
+                }),
+            Plan("Rubble", "Geometry with no clean parts: rubble, a ruin, a rock, a heap, parts that pass through each other, faces left open. A wrap: a shell around the model on a grid of 64 cells along its longest side, simplified to within 2% of its size. One closed skin with nothing inside; a gap narrower than a cell is closed. Needs the Remesh library.",
+                CollisionPlan.Target.Static, new CollisionPlan.Choice
+                {
+                    method = CollisionPlan.Method.Wrap, tolerance = CollisionWrap.Settings.Default.tolerance, minDetail = CollisionWrap.Settings.Default.minDetail,
+                    resolution = CollisionWrap.Settings.Default.resolution,
+                }),
+            Plan("Dynamic Prop", "A prop that moves and is more than one lump: a chair, a cart, a pallet truck, a ladder. A compound: at most 8 convex shapes of each part's own elements, none of them cut, a box where a box follows one. Physics collides a body that moves with convex shapes only.",
+                CollisionPlan.Target.Dynamic, new CollisionPlan.Choice
+                {
+                    method = CollisionPlan.Method.Compound, tolerance = CollisionCompound.Settings.Default.tolerance, minDetail = CollisionCompound.Settings.Default.minDetail,
+                    maxVertices = CollisionCompound.Settings.Default.maxVertices, maxShapes = CollisionCompound.Settings.Default.maxShapes,
+                }),
+            Plan("Dynamic Simple", "A prop that moves and is one lump, or many of them at once: a crate, a barrel, a can, debris. One convex shape per part: its hull on at most 16 corners, a box where a box stands within 2% of its size. The cheapest collider that still follows the shape; it closes what is hollow or bent.",
+                CollisionPlan.Target.Dynamic, new CollisionPlan.Choice
+                {
+                    method = CollisionPlan.Method.Hull, tolerance = CollisionConvex.Settings.Default.tolerance, maxVertices = CollisionConvex.Settings.Default.maxVertices,
+                }),
             new Preset
             {
-                name = "Surface", method = Method.Simplified,
-                tooltip = "Walls, floors, stairs, ground, a building's shell: one mesh collider that follows the model's surface, about 256 triangles, never more than 1% of the size off (2 cm on 2 m), edges turning by 20° kept.",
-                proxy = CollisionProxy.Settings.Default,
+                name = "Surface",
+                tooltip = "Ground, a terrain piece, a building's shell as one surface: one mesh collider that follows the model's surface, about 256 triangles, never more than 1% of the size off (2 cm on 2 m), edges turning by 20° kept. The Simplified mode: no parts, no plan.",
                 simplified = DefaultSimplified,
-                shape = CollisionConvex.Settings.Default,
             },
         };
 
-        /// <summary>The tab's default: Static.</summary>
+        /// <summary>The tab's default: Static Prop.</summary>
         internal const int DefaultIndex = 0;
 
         static CollisionSimplifier.Settings DefaultSimplified => new CollisionSimplifier.Settings
@@ -49,82 +66,75 @@ namespace SashaRX.UnityMeshLab
             targetTriangles = CollisionSimplifier.DefaultTriangles, maxError = CollisionSimplifier.BudgetMaxError, featureAngle = CollisionSimplifier.DefaultFeatureAngle,
         };
 
-        static Preset Proxy(string name, string tooltip, CollisionProxy.Settings proxy) => new Preset
-        {
-            name = name, tooltip = tooltip, method = Method.Proxy, proxy = proxy,
-            simplified = DefaultSimplified, shape = CollisionConvex.Settings.Default,
-        };
-
-        static Preset Shape(string name, string tooltip, CollisionConvex.Settings shape) => new Preset
-        {
-            name = name, tooltip = tooltip, method = Method.Shape, proxy = CollisionProxy.Settings.Default,
-            simplified = DefaultSimplified, shape = shape,
-        };
+        static Preset Plan(string name, string tooltip, CollisionPlan.Target target, CollisionPlan.Choice row) =>
+            new Preset { name = name, tooltip = tooltip, target = target, row = row, simplified = DefaultSimplified };
 
         /// <summary>
-        /// The preset these settings are, or -1: one of the method chosen, with that method's settings.
-        /// No preset is a convex decomposition: that method's settings are its own.
-        /// </summary>
-        internal static int Matching(Method method, CollisionProxy.Settings proxy, CollisionSimplifier.Settings simplified,
-            CollisionConvex.Settings shape)
-        {
-            for (int i = 0; i < All.Length; i++)
-            {
-                var preset = All[i];
-                if (preset.method != method) continue;
-                bool same = method == Method.Proxy ? SameProxy(preset.proxy, proxy)
-                    : method == Method.Shape ? SameShape(preset.shape, shape)
-                    : method == Method.Simplified && SameSimplified(preset.simplified, simplified);
-                if (same) return i;
-            }
-            return -1;
-        }
-
-        /// <summary>
-        /// A preset on a plan of parts: the model's row takes the preset's method and settings (a proxy on a model
-        /// that stands still, one shape on a model that moves), the rows below keep what they set. A preset of
-        /// another method (Surface) is not a plan's and changes nothing.
+        /// A preset on a plan of parts: the model's row takes what the preset sets and nothing else, the model
+        /// its body, the rows below keep what they set. A preset of the Simplified mode (Surface) is not a
+        /// plan's and changes nothing.
         /// </summary>
         internal static bool Apply(Preset preset, CollisionPlan.Model plan)
         {
-            if (preset.method != Method.Proxy && preset.method != Method.Shape) return false;
+            if (!preset.OfPlan) return false;
             CollisionPlan.Reset(plan, "");
             var row = CollisionPlan.Edit(plan, "");
-            if (preset.method == Method.Proxy)
-            {
-                plan.target = CollisionPlan.Target.Static;
-                row.method = CollisionPlan.Method.Proxy;
-                row.tolerance = preset.proxy.tolerance;
-                row.minDetail = preset.proxy.minDetail;
-                row.maxVertices = preset.proxy.maxVertices;
-                row.maxTriangles = preset.proxy.maxTriangles;
-                return true;
-            }
-            plan.target = CollisionPlan.Target.Dynamic;
-            row.method = preset.shape.want == CollisionConvex.Want.Hull ? CollisionPlan.Method.Hull : CollisionPlan.Method.Primitive;
-            if (row.method == CollisionPlan.Method.Primitive) row.primitive = (int)preset.shape.want;
-            row.tolerance = preset.shape.tolerance;
-            row.maxVertices = preset.shape.maxVertices;
+            var from = preset.row;
+            row.method = from.method;
+            row.tolerance = from.tolerance;
+            row.minDetail = from.minDetail;
+            row.maxVertices = from.maxVertices;
+            row.maxTriangles = from.maxTriangles;
+            row.resolution = from.resolution;
+            row.primitive = from.primitive;
+            row.lod = from.lod;
+            row.elements = from.elements;
+            row.maxShapes = from.maxShapes;
+            plan.target = preset.target;
             return true;
         }
 
-        /// <summary>The preset a plan's model row is, or -1: by its method and that method's settings, whatever the rows below set.</summary>
+        /// <summary>
+        /// The preset a plan's model row is, or -1: by whether the model moves, the row's method and the settings
+        /// that method reads, whatever the rows below set. A setting the method does not read is no difference.
+        /// </summary>
         internal static int Matching(CollisionPlan.Model plan)
         {
             var row = CollisionPlan.Resolve(plan, "");
-            if (row.method == CollisionPlan.Method.Proxy && plan.target == CollisionPlan.Target.Static)
-                return Matching(Method.Proxy, CollisionPlan.Proxy(row), default, default);
-            if ((row.method == CollisionPlan.Method.Hull || row.method == CollisionPlan.Method.Primitive) && plan.target == CollisionPlan.Target.Dynamic)
-                return Matching(Method.Shape, default, default, CollisionPlan.Shape(row, row.method));
+            for (int i = 0; i < All.Length; i++)
+            {
+                var preset = All[i];
+                if (!preset.OfPlan || preset.target != plan.target) continue;
+                var alone = new CollisionPlan.Model { target = preset.target };
+                Apply(preset, alone);
+                if (Same(row, CollisionPlan.Resolve(alone, ""), plan.target)) return i;
+            }
             return -1;
         }
 
-        static bool SameProxy(CollisionProxy.Settings a, CollisionProxy.Settings b) =>
-            Mathf.Approximately(a.tolerance, b.tolerance) && a.maxTriangles == b.maxTriangles &&
-            Mathf.Approximately(a.minDetail, b.minDetail) && a.maxVertices == b.maxVertices;
+        /// <summary>The preset the Simplified mode's settings are (Surface), or -1.</summary>
+        internal static int Matching(CollisionSimplifier.Settings simplified)
+        {
+            for (int i = 0; i < All.Length; i++)
+                if (!All[i].OfPlan && SameSimplified(All[i].simplified, simplified)) return i;
+            return -1;
+        }
 
-        static bool SameShape(CollisionConvex.Settings a, CollisionConvex.Settings b) =>
-            a.want == b.want && Mathf.Approximately(a.tolerance, b.tolerance) && a.maxVertices == b.maxVertices;
+        static bool Same(CollisionPlan.Resolved a, CollisionPlan.Resolved b, CollisionPlan.Target target)
+        {
+            if (a.method != b.method) return false;
+            var uses = CollisionPlan.Uses(a.method, target);
+            bool Differs(CollisionPlan.Sets setting, bool differs) => (uses & setting) != 0 && differs;
+            return !Differs(CollisionPlan.Sets.Tolerance, !Mathf.Approximately(a.tolerance, b.tolerance))
+                && !Differs(CollisionPlan.Sets.MinDetail, !Mathf.Approximately(a.minDetail, b.minDetail))
+                && !Differs(CollisionPlan.Sets.MaxVertices, a.maxVertices != b.maxVertices)
+                && !Differs(CollisionPlan.Sets.MaxTriangles, a.maxTriangles != b.maxTriangles)
+                && !Differs(CollisionPlan.Sets.Resolution, a.resolution != b.resolution)
+                && !Differs(CollisionPlan.Sets.Primitive, a.primitive != b.primitive)
+                && !Differs(CollisionPlan.Sets.Lod, a.lod != b.lod)
+                && !Differs(CollisionPlan.Sets.MaxShapes, a.maxShapes != b.maxShapes)
+                && !Differs(CollisionPlan.Sets.Elements, a.apart != b.apart);
+        }
 
         static bool SameSimplified(CollisionSimplifier.Settings a, CollisionSimplifier.Settings b) =>
             Mathf.Approximately(a.maxError, b.maxError) && Mathf.Approximately(a.featureAngle, b.featureAngle) &&
