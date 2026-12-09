@@ -133,7 +133,7 @@ namespace SashaRX.UnityMeshLab
         {
             var target = new PivotTarget { instance = instance, model = model, fbxPath = fbxPath };
             var root = model.transform;
-            var unique = new HashSet<Vector3>();
+            var unique = new HashSet<Vector3>(ExactVector3Comparer.Instance);
             bool any = false;
             var bounds = new Bounds();
             foreach (var node in root.GetComponentsInChildren<Transform>(true))
@@ -267,7 +267,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (Mathf.Abs(node.shown.determinant) < 1e-12f) return;
             var nodeFromRoot = node.shown.inverse;
-            var unique = new HashSet<Vector3>();
+            var unique = new HashSet<Vector3>(ExactVector3Comparer.Instance);
             bool any = false;
             var bounds = new Bounds();
             for (int k = 0; k < target.shown.Count; k++)
