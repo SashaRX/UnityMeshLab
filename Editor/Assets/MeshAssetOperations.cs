@@ -283,7 +283,7 @@ namespace SashaRX.UnityMeshLab
 
         // A save runs in the call where nothing can draw a frame (batch mode), where a tool decides the paths (tests,
         // automation that reads the result right after), or where another job holds the editor.
-        bool SavesInline => InlineSaves || ToolExportPathChooser != null || Application.isBatchMode || UiJob.BusyReason != null;
+        internal bool SavesInline => InlineSaves || ToolExportPathChooser != null || Application.isBatchMode || UiJob.BusyReason != null;
 
         // The files the user picked in the one question before this save (FbxOverwritePrompt); null outside such a save,
         // where an overwrite asks for its own file.
