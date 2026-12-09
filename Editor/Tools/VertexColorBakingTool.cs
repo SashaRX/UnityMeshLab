@@ -1,5 +1,6 @@
-// VertexColorBakingTool.cs — the Vertex Color Baking tab, drawn through the shared layer (Editor/Ui).
-// Bake kinds: Vertex AO (GPU or CPU BVH ray tracing), Solid Color (uniform fill), Texture AO.
+// VertexColorBakingTool.cs — the Baking tab, drawn through the shared layer (Editor/Ui).
+// Vertices: AO (GPU or CPU BVH ray tracing) and Colours (a stack of layers; a solid colour is a stack of one
+// solid layer). Textures: AO from a source model into the target's UVs.
 // GPU: the tab's own run, advanced from the editor update; CPU: a UiJob (worker thread).
 // Either goes on behind another tab; progress and Cancel stand in the hub's bottom strip.
 
@@ -21,7 +22,7 @@ namespace SashaRX.UnityMeshLab
         // The tab is the one shown. A bake goes on while it is not; the preview on the model is drawn only while it is.
         bool shown;
 
-        public override string ToolName  => "Vertex Color Baking";
+        public override string ToolName  => "Baking";
         public override string ToolId    => "vertex_color_baking";
         public override int    ToolOrder => 50;
 
@@ -92,17 +93,14 @@ namespace SashaRX.UnityMeshLab
         bool applySelectedSubmeshOnly;
         int selectedSubmeshIndex;
 
-        // ── Bake Kind (AO vs Solid Color) ──
-        internal enum BakeKind { AO = 0, SolidColor = 1, TextureAO = 2, Layers = 3 }
+        // ── What is baked: into the vertices (AO, Colours) or into a texture (AO) ──
+        // A solid colour is no kind of its own: it is the Colours stack of one solid layer.
+        internal enum BakeKind { AO = 0, TextureAO = 2, Layers = 3 }
         BakeKind bakeKind = BakeKind.AO;
-        static readonly string[] bakeKindLabels = { "Vertex AO", "Solid Color", "Texture AO" };
+        // The vertex kind shown last, so Vertices comes back to it after Textures.
+        BakeKind vertexKind = BakeKind.AO;
+        bool OnTextures => bakeKind == BakeKind.TextureAO;
         readonly TextureAoBakePanel textureAo = new TextureAoBakePanel();
-
-        // ── Solid Color variants (batch export) ──
-        List<VariantExportPipeline.Variant> variants = new List<VariantExportPipeline.Variant>
-        {
-            new VariantExportPipeline.Variant { color = Color.red, suffix = "Red" }
-        };
 
         // ── Hierarchy mode (no LODGroup, all descendant MeshRenderers as one batch) ──
         bool hierarchyMode;
@@ -122,8 +120,6 @@ namespace SashaRX.UnityMeshLab
         Dictionary<Mesh, float[]> bakedRawAO;       // raw vertex AO (no face-area fix)
         Dictionary<Mesh, float[]> bakedFaceAreaAO;  // face-area corrected AO
         Dictionary<Mesh, float[]> bakedFinalAO;     // after blend + blur + brightness/contrast
-        readonly Dictionary<Mesh, int> bakedSolidMeshes = new Dictionary<Mesh, int>();
-        Color bakedSolidColor;
 
         // The Prefab Variants the last Bake & Export All saved, offered for the scene instances of their source
         // prefab that were selected then.
@@ -559,7 +555,6 @@ namespace SashaRX.UnityMeshLab
 
         void ClearResults()
         {
-            bakedSolidMeshes.Clear();
             bakedRawAO = null;
             bakedFaceAreaAO = null;
             bakedFinalAO = null;
@@ -686,12 +681,21 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        static readonly GUIContent[] BakeKindOptions =
+        static readonly GUIContent[] TargetOptions =
         {
-            new GUIContent("Vertex AO", "Ambient occlusion or thickness into a vertex channel."),
-            new GUIContent("Solid Color", "One colour into the vertex colours, a variant FBX per colour."),
-            new GUIContent("Texture AO", "Ambient occlusion from a source model into a texture in the target's UVs."),
-            new GUIContent("Layers", "Vertex colours from a stack of layers: gradients, noise, palettes per piece, masks, blends."),
+            new GUIContent("Vertices", "Bake into the meshes' vertices: AO into a vertex channel, colours from a stack of layers."),
+            new GUIContent("Textures", "Bake into a texture in the target's UVs."),
+        };
+
+        static readonly GUIContent[] VertexKindOptions =
+        {
+            new GUIContent("AO", "Ambient occlusion or thickness into a vertex channel."),
+            new GUIContent("Colours", "Vertex colours from a stack of layers: one solid colour, gradients, noise, palettes per piece, masks, blends. Variants are saved as FBX files of their own."),
+        };
+
+        static readonly GUIContent[] TextureKindOptions =
+        {
+            new GUIContent("AO", "Ambient occlusion from a source model into a texture in the target's UVs."),
         };
 
         public override void OnDrawSidebar()
@@ -718,34 +722,47 @@ namespace SashaRX.UnityMeshLab
             }
             else if (bakeKind == BakeKind.Layers)
                 DrawLayers();
-            else if (bakeKind == BakeKind.TextureAO)
+            else
             {
                 var targets = ActiveEntries().Where(e => e.include && e.originalMesh && e.renderer &&
                     (hierarchyMode || e.lodIndex == ctx.PreviewLod)).ToList();
                 textureAo.Draw(targets, ResolveOccluderRoot(targets));
             }
-            else
-            {
-                DrawSolidColorSettings();
-                UiSection.Gap();
-                DrawSolidBakeActionsRow();
-                DrawVariantOffer();
-            }
         }
 
         public bool GetUvContent(List<MeshEntry> entries)
-            => bakeKind == BakeKind.TextureAO && textureAo.GetUvContent(entries);
+            => OnTextures && textureAo.GetUvContent(entries);
         public bool Get3DContent(List<MeshViewport3D.Item> items)
-            => bakeKind == BakeKind.TextureAO && textureAo.Get3DContent(items);
+            => OnTextures && textureAo.Get3DContent(items);
         public void OnDraw3D(MeshViewport3D view) { }
 
+        // Vertices or Textures, then what is baked there. A row of one choice is not drawn.
         void DrawBakeKindSelector()
         {
-            int newKind;
+            BakeKind kind = bakeKind;
             using (new EditorGUILayout.HorizontalScope())
-                newKind = UiActions.Segments((int)bakeKind, BakeKindOptions);
-            if (newKind == (int)bakeKind) return;
-            bakeKind = (BakeKind)newKind;
+            {
+                int target = UiActions.Segments(OnTextures ? 1 : 0, TargetOptions);
+                if (target != (OnTextures ? 1 : 0))
+                    kind = target == 1 ? BakeKind.TextureAO : vertexKind;
+            }
+            if (kind != BakeKind.TextureAO)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    int index = UiActions.Segments(kind == BakeKind.Layers ? 1 : 0, VertexKindOptions);
+                    kind = index == 1 ? BakeKind.Layers : BakeKind.AO;
+                }
+            else if (TextureKindOptions.Length > 1)
+                using (new EditorGUILayout.HorizontalScope())
+                    UiActions.Segments(0, TextureKindOptions);
+            SetBakeKind(kind);
+        }
+
+        void SetBakeKind(BakeKind kind)
+        {
+            if (kind == bakeKind) return;
+            bakeKind = kind;
+            if (kind != BakeKind.TextureAO) vertexKind = kind;
             if (bakeKind != BakeKind.AO && previewActive)
                 RestorePreview();
             if (bakeKind != BakeKind.Layers) RestoreLayerPreview();
@@ -754,78 +771,11 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        void DrawSolidColorSettings() => UiSection.Draw("Solid Color Variants", () =>
-        {
-            int? removeIndex = null;
-            for (int i = 0; i < variants.Count; i++)
-            {
-                var v = variants[i];
-                using (UiList.Row())
-                {
-                    v.color = EditorGUILayout.ColorField(GUIContent.none, v.color, true, true, false, GUILayout.Width(UiTheme.RowWideButtonWidth));
-                    v.suffix = EditorGUILayout.TextField(v.suffix, GUILayout.Width(UiFields.FieldWidth));
-                    if (UiActions.Row("−", "Remove this variant.", UiTheme.RowIconButtonWidth, UiRole.Danger,
-                            variants.Count <= 1 ? "At least one variant stays." : null))
-                        removeIndex = i;
-                    GUILayout.FlexibleSpace();
-                }
-                variants[i] = v; // struct write-back
-            }
-            if (removeIndex.HasValue) variants.RemoveAt(removeIndex.Value);
-
-            if (UiActions.Button("Add Variant", "Another colour, saved as another FBX."))
-                variants.Add(new VariantExportPipeline.Variant { color = Color.white, suffix = $"Variant{variants.Count + 1}" });
-
-            string fbxPath = ctx?.SourceFbxPath;
-            string baseName = !string.IsNullOrEmpty(fbxPath) ? System.IO.Path.GetFileNameWithoutExtension(fbxPath) : "(no FBX)";
-            UiStatus.Note("Writes " + string.Join(", ", variants.Select(v => $"{baseName}_{v.suffix}.fbx")) +
-                ", and for a prefab's instance a Prefab Variant of that prefab showing each FBX. Collision meshes are skipped; a file there is overwritten.");
-        });
-
-        void DrawSolidBakeActionsRow()
-        {
-            if (UiActions.Primary("Bake & Export All", "Paint each variant's colour and write its FBX next to the source.", UiJob.BusyReason))
-                Later(() => ExecuteBakeAndExportVariants(variants));
-            if (UiActions.Button("Preview First Variant", "Paint the first variant's colour on the model, to look at it. Nothing is written.", UiRole.Check))
-                ExecuteBakeFirstVariant();
-        }
-
-        void ExecuteBakeFirstVariant()
-        {
-            bakedSolidMeshes.Clear();
-            if (variants.Count == 0)
-            {
-                UvtLog.Warn("[Vertex Colors] No variants defined.");
-                return;
-            }
-            var entries = ActiveEntries()
-                .Where(e => e.include && e.renderer != null)
-                .ToList();
-            if (entries.Count == 0)
-            {
-                UvtLog.Warn("[Vertex Colors] No meshes selected.");
-                return;
-            }
-            var first = variants[0];
-            int painted = VariantExportPipeline.BakeSolidColorOnEntries(entries, first.color);
-            if (painted == 0)
-            {
-                UvtLog.Warn("[Vertex Colors] Nothing painted (all collision, excluded, or empty).");
-                return;
-            }
-            bakedSolidColor = first.color;
-            foreach (var mesh in VariantExportPipeline.PaintableMeshes(entries))
-                bakedSolidMeshes[mesh] = EditorUtility.GetDirtyCount(mesh);
-            string hex = ColorUtility.ToHtmlStringRGBA(first.color);
-            UvtLog.Info($"[Vertex Colors] Preview: '{first.suffix}' #{hex} on {painted} mesh(es).");
-            Repaint();
-        }
-
         void ExecuteBakeAndExportVariants(List<VariantExportPipeline.Variant> toExport)
         {
             if (toExport.Count == 0)
             {
-                UvtLog.Warn("[Vertex Colors] No toExport defined.");
+                UvtLog.Warn("[Vertex Colors] No variants to export.");
                 return;
             }
             var entries = ActiveEntries()
@@ -1072,7 +1022,7 @@ namespace SashaRX.UnityMeshLab
             => FbxSaveSelection.Draw(hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteFoldout, ref fbxOverwriteScroll, listVisibleRows);
 
         bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null && cpuJob == null &&
-            bakeKind != BakeKind.TextureAO && ActiveEntries().Any(IsSaveEntry);
+            !OnTextures && ActiveEntries().Any(IsSaveEntry);
         public bool CanExportFbx => HasSaveEntries && ActiveEntries().Any(e => IsSaveEntry(e) &&
             SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(e.fbxMesh)) &&
             (!hierarchyMode || !fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) || use));
@@ -1080,12 +1030,6 @@ namespace SashaRX.UnityMeshLab
         bool IsSaveEntry(MeshEntry entry)
         {
             if (entry == null || !entry.include || entry.originalMesh == null || MeshNaming.IsCollision(entry.originalMesh.name)) return false;
-            if (bakeKind == BakeKind.SolidColor)
-            {
-                var mesh = ctx.Assets.GetResultMesh(entry);
-                return variants.Count > 0 && variants[0].color.Equals(bakedSolidColor) && mesh != null &&
-                    bakedSolidMeshes.TryGetValue(mesh, out int revision) && EditorUtility.GetDirtyCount(mesh) == revision;
-            }
             if (bakeKind == BakeKind.Layers) return IsLayerSaveEntry(entry);
             if (bakeKind != BakeKind.AO) return false;
             if (applySelectedRendererOnly && entry.renderer != (Selection.activeGameObject != null
@@ -1110,8 +1054,8 @@ namespace SashaRX.UnityMeshLab
                     int uv = VertexChannels.UvChannel(TargetChannel);
                     copy.writtenChannels = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 }
-                // So is a baked solid colour: a Read/Write-disabled import would otherwise count as unedited.
-                else if (bakeKind == BakeKind.SolidColor || bakeKind == BakeKind.Layers)
+                // So are applied colours: a Read/Write-disabled import would otherwise count as unedited.
+                else if (bakeKind == BakeKind.Layers)
                     copy.writtenChannels = FbxExportIntent.VertexColors;
                 entries.Add(copy);
             }
