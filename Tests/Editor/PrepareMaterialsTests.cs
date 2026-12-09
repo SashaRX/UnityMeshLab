@@ -356,11 +356,22 @@ namespace SashaRX.UnityMeshLab.Tests
             string fbxPath = ExportBench();
             Assert.IsTrue(PrepareOnImport.IsPending(fbxPath), "a model imported for the first time waits for the import to end");
 
-            Assert.IsNull(PrepareOnImport.Run(fbxPath, new[] { BenchRecipe() }), "its recipe does not run on import");
+            Assert.IsNull(PrepareOnImport.Chain(fbxPath, new[] { BenchRecipe() }, out _), "its recipe does not run on import");
+            Assert.IsNull(PrepareOnImport.JobFor(new[] { fbxPath }, new[] { BenchRecipe() }), "so there is no job to run");
+            Assert.IsNull(PrepareOnImport.JobFor(new[] { $"{folder}/Gone.fbx" }, new[] { BenchRecipe(runOnImport: true) }), "a model that is no more is none to prepare");
             Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>($"{folder}/Bench.prefab"));
 
-            var result = PrepareOnImport.Run(fbxPath, new[] { BenchRecipe(runOnImport: true) });
-            Assert.IsTrue(result.Applied, result.ToString());
+            // The models that wait go through their chains as one job, as Prepare ▸ Apply would take them.
+            UiJobOutcome? ended = null;
+            IReadOnlyList<PrepareResult> results = null;
+            var job = PrepareOnImport.JobFor(new[] { fbxPath, fbxPath }, new[] { BenchRecipe(runOnImport: true) },
+                (outcome, reached) => { ended = outcome; results = reached; });
+            Assert.AreEqual(PrepareOnImport.JobTitle, job.Title);
+            CollisionGenerateJobTests.RunToEnd(job);
+
+            Assert.AreEqual(UiJobOutcome.Done, ended);
+            Assert.AreEqual(1, results.Count, "a model noted twice is prepared once");
+            Assert.IsTrue(results[0].Applied, results[0].ToString());
             Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>($"{folder}/Bench.prefab"), "prepared as Apply would");
         }
 
