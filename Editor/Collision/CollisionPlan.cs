@@ -10,7 +10,10 @@ namespace SashaRX.UnityMeshLab
     /// comes to. A row sets only what it wants different: the rest it takes from the row above,
     /// and the model's row from the defaults. Auto decides a part's method from what the part
     /// is; a part set to Join gives its geometry to the nearest row above that is not joined,
-    /// so several parts make one collider. Pure data, kept in the sidecar by node path; the
+    /// so several parts make one collider. Below a mesh's row stand its elements, the pieces of
+    /// its surface that touch nowhere (<see cref="CollisionElements"/>): an element goes with
+    /// its mesh unless its own row names a method, or the mesh's row takes its elements apart,
+    /// when it is a part of its own. Pure data, kept in the sidecar by node path; the
     /// generators themselves are <see cref="CollisionProxy"/>, <see cref="CollisionWrap"/> and
     /// <see cref="CollisionConvex"/>.
     /// </summary>
@@ -69,8 +72,14 @@ namespace SashaRX.UnityMeshLab
             public int primitive = -1;
             /// <summary>Lod: which level.</summary>
             public int lod = -1;
+            /// <summary>
+            /// A mesh's elements: 1 together in the mesh's one part, 2 apart, each a part of its
+            /// own made by the row's method. 0 is not set (a plan saved before the setting was
+            /// there reads as that).
+            /// </summary>
+            public int elements;
 
-            internal bool SetsNothing => method == Method.Inherit && tolerance < 0 && minDetail < 0 && maxVertices < 0 && maxTriangles < 0 && resolution < 0 && primitive < 0 && lod < 0;
+            internal bool SetsNothing => method == Method.Inherit && tolerance < 0 && minDetail < 0 && maxVertices < 0 && maxTriangles < 0 && resolution < 0 && primitive < 0 && lod < 0 && elements <= 0;
         }
 
         /// <summary>The plan as it is stored: the model's target and the rows that set something.</summary>
@@ -83,7 +92,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Which settings a row sets itself.</summary>
         [Flags]
-        internal enum Sets { None = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64, MaxTriangles = 128 }
+        internal enum Sets { None = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64, MaxTriangles = 128, Elements = 256 }
 
         /// <summary>A row's settings with everything it takes from above filled in.</summary>
         internal struct Resolved
@@ -93,6 +102,8 @@ namespace SashaRX.UnityMeshLab
             internal float tolerance, minDetail;
             internal int maxVertices, maxTriangles, resolution, lod;
             internal CollisionConvex.Want primitive;
+            /// <summary>A mesh's elements are parts of their own, each made by the row's method.</summary>
+            internal bool apart;
             /// <summary>What the row itself sets; the rest came from above.</summary>
             internal Sets own;
         }
@@ -146,23 +157,94 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The rows a row takes its settings from, the model first and the row itself last:
-        /// "A/B[0]/C[1]" is under "", "A" and "A/B[0]".
+        /// "A/B[0]/C[1]" is under "", "A" and "A/B[0]", and an element under its mesh's row.
         /// </summary>
         internal static List<string> Lineage(string path)
         {
             var lineage = new List<string> { "" };
             if (string.IsNullOrEmpty(path)) return lineage;
-            for (int at = path.IndexOf('/'); at >= 0; at = path.IndexOf('/', at + 1)) lineage.Add(path.Substring(0, at));
-            lineage.Add(path);
+            int mark = path.IndexOf(ElementMark);
+            string node = mark < 0 ? path : path.Substring(0, mark);
+            for (int at = node.IndexOf('/'); at >= 0; at = node.IndexOf('/', at + 1)) lineage.Add(node.Substring(0, at));
+            if (node.Length > 0) lineage.Add(node);
+            if (mark >= 0) lineage.Add(path);
             return lineage;
         }
 
-        /// <summary>The row above, or null for the model's own.</summary>
+        /// <summary>The row above (an element's is its mesh's), or null for the model's own.</summary>
         internal static string Above(string path)
         {
             if (string.IsNullOrEmpty(path)) return null;
+            int mark = path.IndexOf(ElementMark);
+            if (mark >= 0) return path.Substring(0, mark);
             int at = path.LastIndexOf('/');
             return at < 0 ? "" : path.Substring(0, at);
+        }
+
+        // ── Elements ──
+
+        // A node's name is escaped in its path (CollisionHierarchyAnalyzer.PathPart), so the mark stands in no node's path.
+        const char ElementMark = '#';
+
+        /// <summary>The row of a mesh's element: its number among the mesh's elements (<see cref="CollisionElements"/>) under the mesh's row.</summary>
+        internal static string Element(string meshRow, int index) => (meshRow ?? "") + ElementMark + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>Whether the row is an element's, with its mesh's row and its number.</summary>
+        internal static bool IsElement(string path, out string meshRow, out int index)
+        {
+            meshRow = path;
+            index = -1;
+            int mark = string.IsNullOrEmpty(path) ? -1 : path.IndexOf(ElementMark);
+            if (mark < 0) return false;
+            meshRow = path.Substring(0, mark);
+            return int.TryParse(path.Substring(mark + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out index);
+        }
+
+        /// <summary>The numbers of the mesh's elements the plan has a row for, in order.</summary>
+        internal static List<int> ElementRows(Model plan, string meshRow)
+        {
+            var numbers = new List<int>();
+            foreach (var row in plan.rows)
+                if (IsElement(row.path, out string mesh, out int index) && mesh == (meshRow ?? "")) numbers.Add(index);
+            numbers.Sort();
+            return numbers;
+        }
+
+        /// <summary>
+        /// Which of a mesh's elements are parts of their own: one whose row names a method (Join:
+        /// with its mesh after all), and every other where the mesh's row takes its elements
+        /// apart. The rest go into the mesh's own part.
+        /// </summary>
+        internal static bool[] Apart(Model plan, string meshRow, int count)
+        {
+            var mesh = Resolve(plan, meshRow);
+            bool all = mesh.apart && mesh.method != Method.Join;
+            var apart = new bool[count];
+            for (int e = 0; e < count; e++) apart[e] = IsApart(plan, meshRow, e, all);
+            return apart;
+        }
+
+        /// <summary>Whether one element of a mesh is a part of its own (<see cref="Apart"/>).</summary>
+        internal static bool IsApart(Model plan, string meshRow, int element)
+        {
+            var mesh = Resolve(plan, meshRow);
+            return IsApart(plan, meshRow, element, mesh.apart && mesh.method != Method.Join);
+        }
+
+        static bool IsApart(Model plan, string meshRow, int element, bool all)
+        {
+            var own = Find(plan, Element(meshRow, element));
+            return own != null && own.method != Method.Inherit ? own.method != Method.Join : all;
+        }
+
+        /// <summary>Whether any element of the mesh may be a part of its own: the mesh's elements are to be found before it is built.</summary>
+        internal static bool LooksAtElements(Model plan, string meshRow)
+        {
+            var mesh = Resolve(plan, meshRow);
+            if (mesh.apart && mesh.method != Method.Join) return true;
+            foreach (var row in plan.rows)
+                if (row.method != Method.Inherit && row.method != Method.Join && IsElement(row.path, out string of, out _) && of == (meshRow ?? "")) return true;
+            return false;
         }
 
         /// <summary>The row's settings: the defaults, then what each row from the model down to it sets.</summary>
@@ -183,6 +265,7 @@ namespace SashaRX.UnityMeshLab
                 if (row.resolution >= 0) { resolved.resolution = row.resolution; resolved.own |= Sets.Resolution; }
                 if (row.primitive >= 0) { resolved.primitive = (CollisionConvex.Want)row.primitive; resolved.own |= Sets.Primitive; }
                 if (row.lod >= 0) { resolved.lod = row.lod; resolved.own |= Sets.Lod; }
+                if (row.elements > 0) { resolved.apart = row.elements > 1; resolved.own |= Sets.Elements; }
             }
             return resolved;
         }
@@ -200,6 +283,8 @@ namespace SashaRX.UnityMeshLab
             internal float hullAir;
             /// <summary>How many LOD levels the part has a mesh on.</summary>
             internal int lods;
+            /// <summary>The part is one element of a mesh: it has no LOD and no hand-made mesh of its own.</summary>
+            internal bool element;
         }
 
         /// <summary>The method a part is made by, why (where the rule chose it), or why it cannot be.</summary>
@@ -236,7 +321,10 @@ namespace SashaRX.UnityMeshLab
                     : new Decision { method = Method.Proxy, why = "the model stands still: its own elements" };
             }
             var decision = new Decision { method = row.method };
-            if (target == Target.Dynamic && IsMesh(row.method))
+            if (facts.element && (row.method == Method.Lod || row.method == Method.Keep))
+                decision.blocked = row.method == Method.Lod ? "An element has no LOD of its own: set LOD on its mesh's row"
+                    : "An element has no collision mesh made by hand of its own: set Keep on its mesh's row";
+            else if (target == Target.Dynamic && IsMesh(row.method))
                 decision.blocked = "A mesh collider that is not convex does not collide on a body that moves: choose Hull or Primitive, or set the model to Static";
             else if (row.method == Method.Lod && row.lod >= facts.lods)
                 decision.blocked = facts.lods <= 1 ? "The part has no other LOD level" : $"The part has no LOD{row.lod}: its last is LOD{facts.lods - 1}";
@@ -253,10 +341,10 @@ namespace SashaRX.UnityMeshLab
             switch (method)
             {
                 case Method.Auto:
-                case Method.Proxy: return Sets.Tolerance | Sets.MinDetail | Sets.MaxVertices | Sets.MaxTriangles;
-                case Method.Wrap: return Sets.Resolution | Sets.Tolerance | Sets.MinDetail;
-                case Method.Hull: return Sets.Tolerance | Sets.MaxVertices;
-                case Method.Primitive: return Sets.Primitive;
+                case Method.Proxy: return Sets.Tolerance | Sets.MinDetail | Sets.MaxVertices | Sets.MaxTriangles | Sets.Elements;
+                case Method.Wrap: return Sets.Resolution | Sets.Tolerance | Sets.MinDetail | Sets.Elements;
+                case Method.Hull: return Sets.Tolerance | Sets.MaxVertices | Sets.Elements;
+                case Method.Primitive: return Sets.Primitive | Sets.Elements;
                 case Method.Lod: return Sets.Lod;
                 default: return Sets.None;
             }

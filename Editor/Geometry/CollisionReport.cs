@@ -23,6 +23,8 @@ namespace SashaRX.UnityMeshLab
             Kept,
             /// <summary>Nothing made: the part has no collider.</summary>
             None,
+            /// <summary>Nothing made of the mesh as one: each of its elements is a part of its own.</summary>
+            Apart,
         }
 
         internal sealed class Node
@@ -71,6 +73,10 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Wrap: closed pieces of the shell, and a cell's side in model units. LOD: the level taken.</summary>
             internal int pieces, lod;
             internal float cell;
+            /// <summary>A mesh's elements made as parts of their own, beside what was made of the rest of it.</summary>
+            internal int apart;
+            /// <summary>A convex shape kept in one mesh with the other colliders of its source mesh, which are not all convex.</summary>
+            internal bool inOneMesh;
             internal CollisionFit.Fit fit = CollisionFit.None;
 
             internal string Name => string.IsNullOrEmpty(path) ? mesh : path;
@@ -80,7 +86,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool Failed(Node node) => node.built == Built.Failed;
 
         /// <summary>Nothing was to be made: the hand-made mesh stays, or the part has no collider.</summary>
-        internal static bool Empty(Node node) => node.built == Built.Kept || node.built == Built.None;
+        internal static bool Empty(Node node) => node.built == Built.Kept || node.built == Built.None || node.built == Built.Apart;
         internal static bool HasWarning(Node node) =>
             node.built != Built.Failed && (node.closedOpening > 0 || Raised(node) || node.built == Built.Proxy && node.overLimit);
 
@@ -94,6 +100,7 @@ namespace SashaRX.UnityMeshLab
             if (node.built == Built.Failed) return $"{node.Name}: not built";
             if (node.built == Built.Kept) return $"{node.Name}: the hand-made collision mesh is kept";
             if (node.built == Built.None) return $"{node.Name}: no collider";
+            if (node.built == Built.Apart) return $"{node.Name}: its {node.apart} elements are parts of their own";
             string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Proxy ? Proxy(node)
                 : node.built == Built.Shape ? Shape(node) : node.built == Built.Wrap ? Wrap(node)
                 : node.built == Built.Lod ? $"LOD{node.lod} as it is" : Hulls(node);
@@ -111,7 +118,10 @@ namespace SashaRX.UnityMeshLab
             }
             if (!string.IsNullOrEmpty(node.why)) lines.Add("Auto: " + node.why);
             if (node.members > 1) lines.Add($"{node.members} meshes joined into it");
+            if (node.apart > 0 && node.built != Built.Apart)
+                lines.Add($"{node.apart} of its elements are parts of their own: this is what the rest of it came to");
             if (Empty(node)) return lines;
+            if (node.inOneMesh) lines.Add("Kept in one mesh with the other colliders of its source mesh, which are not all convex");
             if (node.fit.Measured)
                 lines.Add(Invariant($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average") +
                           (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}")
