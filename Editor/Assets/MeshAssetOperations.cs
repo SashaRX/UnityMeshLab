@@ -1370,13 +1370,21 @@ namespace SashaRX.UnityMeshLab
                 }, scope);
         }
 
-        // One file of the hub's full save; true when it was written.
+        // One file of the hub's full save; true when it was written. Each phase's seconds go to the log when the file
+        // is done (the write's own phases come in under it), the line saying whether it was written.
         bool SaveDocumentGroup(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
             bool overwriteSource, HierarchyExportBatch rebuilds)
         {
-            var kv = new KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>(sourceFbxPath, group);
-            // Each phase's seconds go to the log when the file is done (the write's own phases come in under it).
             using var phases = FbxSavePhases.Begin(sourceFbxPath);
+            bool written = SaveDocumentGroupTimed(sourceFbxPath, group, outputFbxPath, overwriteSource, rebuilds);
+            if (written) FbxSavePhases.Written();
+            return written;
+        }
+
+        bool SaveDocumentGroupTimed(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
+            bool overwriteSource, HierarchyExportBatch rebuilds)
+        {
+            var kv = new KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>(sourceFbxPath, group);
             // The plan reads renderer materials: previews (checker, AO, shells) must be off.
             RestoreAllPreviews();
             FbxSavePhases.Mark("previews off");

@@ -8,8 +8,15 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheLineNamesThePhasesSlowestFirstWithoutTheShortOnes()
         {
-            string line = FbxSavePhases.Line("Rock.fbx", new[] { ("load FBX", 0.4), ("import", 2.5), ("edit", 0.001), ("tagged copy import", 1.25) }, 4.2);
-            Assert.AreEqual("[FBX Export] 'Rock.fbx' saved in 4.20 s: import 2.50 s, tagged copy import 1.25 s, load FBX 0.40 s.", line);
+            string line = FbxSavePhases.Line("Rock.fbx", new[] { ("load FBX", 0.4), ("import", 2.5), ("edit", 0.001), ("tagged copy import", 1.25) }, 4.2, written: true);
+            Assert.AreEqual("[FBX Export] 'Rock.fbx' written 4.20 s: import 2.50 s, tagged copy import 1.25 s, load FBX 0.40 s.", line);
+        }
+
+        [Test]
+        public void ASaveThatWroteNothingIsNotCalledWritten()
+        {
+            string line = FbxSavePhases.Line("Rock.fbx", new[] { ("load FBX", 0.4) }, 0.5, written: false);
+            Assert.AreEqual("[FBX Export] 'Rock.fbx' not written, the attempt took 0.50 s: load FBX 0.40 s.", line);
         }
 
         [Test]

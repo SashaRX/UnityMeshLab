@@ -23,6 +23,7 @@ namespace SashaRX.UnityMeshLab
         readonly Stopwatch total = Stopwatch.StartNew();
         readonly Stopwatch since = Stopwatch.StartNew();
         readonly List<(string phase, double seconds)> phases = new List<(string, double)>();
+        bool written;
 
         FbxSavePhases(string file) => this.file = file;
 
@@ -40,6 +41,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The time since the last mark (or the start) belongs to <paramref name="phase"/>.</summary>
         internal static void Mark(string phase) => current?.Add(phase);
 
+        /// <summary>The file reached the disk: the line says "written". Without it the line says the save wrote nothing.</summary>
+        internal static void Written() { if (current != null) current.written = true; }
+
         void Add(string phase)
         {
             double seconds = since.Elapsed.TotalSeconds;
@@ -50,11 +54,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The line the log gets: the phases, slowest first, and the whole.</summary>
-        internal static string Line(string file, IEnumerable<(string phase, double seconds)> phases, double total)
+        internal static string Line(string file, IEnumerable<(string phase, double seconds)> phases, double total, bool written)
         {
             var shown = phases.Where(p => p.seconds >= ShownSeconds).OrderByDescending(p => p.seconds)
                 .Select(p => $"{p.phase} {p.seconds:F2} s");
-            return $"[FBX Export] '{file}' saved in {total:F2} s: {string.Join(", ", shown)}.";
+            string what = written ? "written" : "not written, the attempt took";
+            return $"[FBX Export] '{file}' {what} {total:F2} s: {string.Join(", ", shown)}.";
         }
 
         public void Dispose()
@@ -62,7 +67,7 @@ namespace SashaRX.UnityMeshLab
             if (current != this) return;
             current = null;
             Add("rest");
-            UvtLog.Info(Line(file, phases, total.Elapsed.TotalSeconds));
+            UvtLog.Info(Line(file, phases, total.Elapsed.TotalSeconds, written));
         }
     }
 }
