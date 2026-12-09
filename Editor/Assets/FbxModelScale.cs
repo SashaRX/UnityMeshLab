@@ -78,22 +78,23 @@ namespace SashaRX.UnityMeshLab
             internal Vector3 scale;
         }
 
-        static string ModelScaleRefusal(Plan plan, Transform instance, out Holder holder)
+        // Where the instance holds the model scaled, or why it cannot be baked from there.
+        static string HolderOf(GameObject model, Transform instance, out Holder holder)
         {
             holder = null;
             if (instance == null) return "pick an instance of the model in a scene";
-            if (plan.model.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length > 0) return "the model has skinned meshes, whose bones and bind poses would need the scale too";
+            if (model.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length > 0) return "the model has skinned meshes, whose bones and bind poses would need the scale too";
             // The instance and each prefab level it comes through, down to the model's root.
             var chain = new List<Transform> { instance };
             for (var at = PrefabUtility.GetCorrespondingObjectFromSource(instance); at != null; at = PrefabUtility.GetCorrespondingObjectFromSource(at))
                 chain.Add(at);
-            if (chain[chain.Count - 1] != plan.model.transform) return "the picked object is not an instance of the model's root";
+            if (chain[chain.Count - 1] != model.transform) return "the picked object is not an instance of the model's root";
             var held = chain[chain.Count - 2];
             var scale = held.localScale;
             var different = chain.Take(chain.Count - 1).FirstOrDefault(t => Vector3.Distance(t.localScale, scale) > 1e-5f * Math.Max(1, scale.magnitude));
             if (different != null)
                 return $"the scale is set at more than one level ('{FileOf(held)}' and '{FileOf(different)}'); keep it in one of them first";
-            var own = plan.model.transform.localScale;
+            var own = model.transform.localScale;
             if (Math.Abs(own.x) < 1e-9f || Math.Abs(own.y) < 1e-9f || Math.Abs(own.z) < 1e-9f) return "the model's root is scaled to zero in the FBX";
             float factor = scale.x / own.x;
             if (factor <= 0 || Math.Abs(scale.y / own.y - factor) > 1e-5f * factor || Math.Abs(scale.z / own.z - factor) > 1e-5f * factor)
@@ -102,29 +103,144 @@ namespace SashaRX.UnityMeshLab
             holder = new Holder { file = FileOf(held), scene = chain.Count == 2, factor = factor, scale = own };
             if (holder.scene) holder.sceneObject = GlobalObjectId.GetGlobalObjectIdSlow(held);
             else holder.path = CollisionHierarchyAnalyzer.RelativePath(held.root, held);
-            string file = holder.file;
+            return null;
+        }
 
+        // The IDs the checks of the files using the model look for: the model's root, its nodes, and every object of it but its meshes.
+        sealed class ModelIds
+        {
+            internal string guid;
+            internal List<long> root, nodes, everything;
+
+            internal static ModelIds Of(string modelPath, GameObject model) => new ModelIds
+            {
+                guid = AssetDatabase.AssetPathToGUID(modelPath),
+                root = Ids(new UnityEngine.Object[] { model.transform }),
+                nodes = Ids(model.GetComponentsInChildren<Transform>(true).Where(t => t != model.transform).Cast<UnityEngine.Object>()),
+                everything = Ids(model.GetComponentsInChildren<Transform>(true).SelectMany(t => Objects(t).Select(o => o.obj)).Where(o => !(o is Mesh))),
+            };
+        }
+
+        // What the files that use the model say of it, worked out of the project's text files (no Unity object: a
+        // staged bake reads it on a worker): the files are those the project read covers, else every text asset.
+        sealed class UsersSay
+        {
+            internal List<string> users, rescaled, placed, added, downstream;
+
+            internal static UsersSay Read(string modelPath, Holder holder, ModelIds ids, string holderGuid, List<long> watched)
+            {
+                string file = holder.file;
+                return new UsersSay
+                {
+                    users = FileIdRebind.DirectUsers(modelPath, ids.guid).Where(f => f != file).ToList(),
+                    rescaled = FileIdRebind.ScaleOverrides(ids.guid, ids.root).Where(f => f != file).ToList(),
+                    placed = FileIdRebind.PlacementOverrides(ids.guid, ids.nodes),
+                    added = FileIdRebind.AddedTo(ids.guid, ids.everything).Where(f => f != file).ToList(),
+                    downstream = holder.scene || holderGuid == null ? new List<string>() : FileIdRebind.References(holderGuid, watched),
+                };
+            }
+        }
+
+        /// <summary>
+        /// What a staged <see cref="BakeModelScale"/> of the instance reads ahead of its plan: the holder's file walked a
+        /// few ms a step on the main thread (a level prefab holds tens of thousands of objects), then the scenes and prefabs
+        /// that use the model read on a worker. The plan takes them while nothing changed since; else it reads them itself.
+        /// </summary>
+        internal static IAhead BakeModelScaleAhead(string modelPath, Transform instance) => new ModelScaleAhead(modelPath, instance);
+
+        sealed class ModelScaleAhead : IAhead
+        {
+            readonly string modelPath;
+            readonly Transform instance;
+            Holder holder;
+            ModelIds ids;
+            HolderWalk walk;
+            string holderGuid;
+            int changes = -1;
+            int version = -1;
+            UsersSay say;
+
+            internal ModelScaleAhead(string modelPath, Transform instance)
+            {
+                this.modelPath = modelPath;
+                this.instance = instance;
+            }
+
+            public IEnumerator<float> Gather()
+            {
+                var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                // Refused: the plan says why by itself.
+                if (model == null || instance == null || HolderOf(model, instance, out holder) != null) yield break;
+                int at = current?.changes ?? 0;
+                ids = ModelIds.Of(modelPath, model);
+                holderGuid = holder.scene ? null : AssetDatabase.AssetPathToGUID(holder.file);
+                yield return 0.1f;
+                walk = new HolderWalk(holder, model);
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (walk.Step(clock, WalkStepSeconds))
+                {
+                    yield return 0.1f + 0.9f * walk.Progress;
+                    clock.Restart();
+                }
+                if (current != null && current.changes == at) changes = at;
+            }
+
+            public void Scan(FileIdRebind.ProjectFiles files, System.Threading.CancellationToken token)
+            {
+                if (changes < 0 || files == null || !files.Covers(ids.guid) || (holderGuid != null && !files.Covers(holderGuid))) return;
+                token.ThrowIfCancellationRequested();
+                version = files.Version;
+                say = UsersSay.Read(modelPath, holder, ids, holderGuid, walk.watchedIds);
+            }
+
+            // What was read ahead for this plan, while no object changed and no user was saved since.
+            internal static ModelScaleAhead For(string modelPath, Transform instance, Holder holder)
+            {
+                var project = current;
+                if (!(project?.ahead is ModelScaleAhead ahead) || ahead.modelPath != modelPath || ahead.instance != instance) return null;
+                if (ahead.holder == null || ahead.walk == null || ahead.changes < 0 || ahead.changes != project.changes) return null;
+                if (ahead.holder.file != holder.file || ahead.holder.path != holder.path || ahead.holder.factor != holder.factor) return null;
+                return ahead;
+            }
+
+            internal string HolderWhy => walk.why;
+
+            internal UsersSay Say => say != null && current?.files != null && current.files.Version == version ? say : null;
+        }
+
+        static string ModelScaleRefusal(Plan plan, Transform instance, out Holder holder)
+        {
+            string why = HolderOf(plan.model, instance, out holder);
+            if (why != null) return why;
             var data = SidecarStore.Load(plan.modelPath);
             if (data != null && (data.entries.Count > 0 || data.collisionEntries.Count > 0))
                 return "the sidecar keeps UV2 or collision for the model's meshes, made for their points as they stand now";
-            AssetDatabase.SaveAssets();
-            var users = FileIdRebind.DirectUsers(plan.modelPath).Where(f => f != file).ToList();
-            if (users.Count > 0)
-                return $"{users.Count} other scene/prefab file(s) use the model or its meshes ({string.Join(", ", users.Take(3))}): it would grow there. Bake where it is used once";
-            string guid = AssetDatabase.AssetPathToGUID(plan.modelPath);
-            var rootIds = Ids(new UnityEngine.Object[] { plan.model.transform });
-            var rescaled = FileIdRebind.ScaleOverrides(guid, rootIds).Where(f => f != file).ToList();
-            if (rescaled.Count > 0)
-                return $"{rescaled.Count} scene/prefab file(s) set the model's scale again ({string.Join(", ", rescaled.Take(3))}); keep it in '{holder.file}' alone first";
-            var nodes = plan.model.GetComponentsInChildren<Transform>(true).Where(t => t != plan.model.transform).ToList();
-            var placed = FileIdRebind.PlacementOverrides(guid, Ids(nodes.Cast<UnityEngine.Object>()));
-            if (placed.Count > 0)
-                return $"{placed.Count} scene/prefab file(s) place a node of the model themselves ({string.Join(", ", placed.Take(3))}): those values would not grow with it. Revert them first";
-            var everything = plan.model.GetComponentsInChildren<Transform>(true).SelectMany(t => Objects(t).Select(o => o.obj)).Where(o => !(o is Mesh));
-            var added = FileIdRebind.AddedTo(guid, Ids(everything)).Where(f => f != file).ToList();
-            if (added.Count > 0)
-                return $"{added.Count} scene/prefab file(s) add to the model outside '{holder.file}' ({string.Join(", ", added.Take(3))}): what they add would not be resized. Remove those first";
-            return ForeignMeshRefusal(instance, plan.modelPath) ?? HolderRefusal(holder, plan.model) ?? DownstreamRefusal(holder, plan.model);
+            SaveAssets();
+            var ahead = ModelScaleAhead.For(plan.modelPath, instance, holder);
+            string holderWhy;
+            List<long> watched = null;
+            if (ahead != null) holderWhy = ahead.HolderWhy;
+            else
+            {
+                var walk = new HolderWalk(holder, plan.model);
+                walk.Step(null, 0);
+                holderWhy = walk.why;
+                watched = walk.watchedIds;
+            }
+            var say = ahead?.Say ?? UsersSay.Read(plan.modelPath, holder, ModelIds.Of(plan.modelPath, plan.model),
+                holder.scene ? null : AssetDatabase.AssetPathToGUID(holder.file), watched ?? new HolderWalk(holder, plan.model).WalkAll());
+            if (say.users.Count > 0)
+                return $"{say.users.Count} other scene/prefab file(s) use the model or its meshes ({string.Join(", ", say.users.Take(3))}): it would grow there. Bake where it is used once";
+            if (say.rescaled.Count > 0)
+                return $"{say.rescaled.Count} scene/prefab file(s) set the model's scale again ({string.Join(", ", say.rescaled.Take(3))}); keep it in '{holder.file}' alone first";
+            if (say.placed.Count > 0)
+                return $"{say.placed.Count} scene/prefab file(s) place a node of the model themselves ({string.Join(", ", say.placed.Take(3))}): those values would not grow with it. Revert them first";
+            if (say.added.Count > 0)
+                return $"{say.added.Count} scene/prefab file(s) add to the model outside '{holder.file}' ({string.Join(", ", say.added.Take(3))}): what they add would not be resized. Remove those first";
+            return ForeignMeshRefusal(instance, plan.modelPath) ?? holderWhy
+                ?? (say.downstream.Count > 0
+                    ? $"{say.downstream.Count} scene/prefab file(s) set or refer to what '{holder.file}' added to the model, or to the model's meshes there, ({string.Join(", ", say.downstream.Take(3))}): those values would not be resized. Revert them first"
+                    : null);
         }
 
         // The picked instance shows what every level sets: a node of the model that shows or collides with a mesh
@@ -162,126 +278,124 @@ namespace SashaRX.UnityMeshLab
         }
 
 
-        // The held instance must be the model's only use in its file (another would grow with the file, nothing
-        // set back), and what the holder added to it must be resizable: a MeshCollider with a mesh of its own would not grow.
-        static string HolderRefusal(Holder holder, GameObject model)
+        // The holder's file checked object by object, so a staged bake can stop between objects: the held instance must be
+        // the model's only use in it (another would grow with the file, nothing set back), and what the holder added to it
+        // must be resizable (a MeshCollider or MeshFilter with a mesh of its own would not grow). For a prefab it also
+        // gathers the IDs of what the holder added and of the model's MeshFilters and MeshColliders there, which a scene or
+        // prefab built on the holder must not set or refer to: those values would not be resized with them.
+        // Walks the prefab asset as loaded, not its contents opened (a level prefab took seconds to open).
+        sealed class HolderWalk
         {
-            string why = null;
-            string modelPath = AssetDatabase.GetAssetPath(model);
-            WithHolder(holder, (root, all) =>
+            readonly Holder holder;
+            readonly GameObject model;
+            readonly string modelPath;
+            readonly Transform root;
+            // Each object to look at, with where it stands: outside the held instance, in it, or in an object the holder added to it.
+            readonly Stack<(Transform t, int where)> pending = new Stack<(Transform, int)>();
+            readonly List<Component> components = new List<Component>();
+            int seen;
+            internal string why;
+            internal readonly List<long> watchedIds = new List<long>();
+
+            const int Outside = 0, Inside = 1, InAdded = 2;
+
+            internal HolderWalk(Holder holder, GameObject model)
             {
-                foreach (var t in all.SelectMany(g => g.GetComponentsInChildren<Transform>(true)))
+                this.holder = holder;
+                this.model = model;
+                modelPath = AssetDatabase.GetAssetPath(model);
+                IEnumerable<GameObject> roots;
+                if (holder.scene)
                 {
-                    if (t == root || t.IsChildOf(root)) continue;
-                    if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(t) == model.transform)
-                    {
-                        why = $"'{holder.file}' holds the model a second time ('{t.name}'), which would grow with the file; bake where it is held once";
-                        return false;
-                    }
-                    var filter = t.GetComponent<MeshFilter>();
-                    if ((filter != null && AssetDatabase.GetAssetPath(filter.sharedMesh) == modelPath)
-                        || t.GetComponents<MeshCollider>().Any(c => AssetDatabase.GetAssetPath(c.sharedMesh) == modelPath))
-                    {
-                        why = $"'{t.name}' in '{holder.file}' shows a mesh of the model outside its instance; it would grow there";
-                        return false;
-                    }
+                    root = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(holder.sceneObject) as Transform;
+                    roots = root != null ? root.gameObject.scene.GetRootGameObjects() : Array.Empty<GameObject>();
                 }
-                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                else
                 {
-                    if (!InAddedObject(root, t)) continue;
-                    var filter = t.GetComponent<MeshFilter>();
-                    if ((filter != null && AssetDatabase.GetAssetPath(filter.sharedMesh) == modelPath)
-                        || t.GetComponents<MeshCollider>().Any(c => AssetDatabase.GetAssetPath(c.sharedMesh) == modelPath))
-                    {
-                        why = $"'{t.name}', added in '{holder.file}', shows a mesh of the model: it would grow twice (with the file and with its resized object)";
-                        return false;
-                    }
+                    var asset = AssetDatabase.LoadAssetAtPath<GameObject>(holder.file);
+                    root = asset != null ? CollisionHierarchyAnalyzer.Find(asset.transform, holder.path) : null;
+                    roots = asset != null ? new[] { asset } : Array.Empty<GameObject>();
                 }
-                foreach (var collider in root.GetComponentsInChildren<MeshCollider>(true))
-                    if (PrefabUtility.IsAddedComponentOverride(collider) && collider.sharedMesh != null
+                if (root == null)
+                {
+                    why = $"the scaled instance was not found again in '{holder.file}'";
+                    return;
+                }
+                foreach (var r in roots) pending.Push((r.transform, Outside));
+            }
+
+            internal float Progress => seen == 0 ? 0f : Math.Min(0.99f, seen / (float)(seen + pending.Count + 1));
+
+            // Walks until a refusal is found, the walk is over (false), or clock passed seconds (true: more to walk).
+            // Without a clock it walks to the end.
+            internal bool Step(System.Diagnostics.Stopwatch clock, double seconds)
+            {
+                while (pending.Count > 0 && why == null)
+                {
+                    var (t, where) = pending.Pop();
+                    if (t == null) continue;
+                    if (where == Outside && t == root) where = Inside;
+                    else if (where == Inside && PrefabUtility.IsAddedGameObjectOverride(t.gameObject)) where = InAdded;
+                    for (int c = t.childCount - 1; c >= 0; c--) pending.Push((t.GetChild(c), where));
+                    why = where == Outside ? LookOutside(t) : LookInside(t, where == InAdded);
+                    seen++;
+                    if (clock != null && clock.Elapsed.TotalSeconds > seconds) return pending.Count > 0 && why == null;
+                }
+                return false;
+            }
+
+            internal List<long> WalkAll()
+            {
+                Step(null, 0);
+                return watchedIds;
+            }
+
+            bool ShowsModelMesh(Transform t)
+            {
+                var filter = t.GetComponent<MeshFilter>();
+                return (filter != null && AssetDatabase.GetAssetPath(filter.sharedMesh) == modelPath)
+                    || t.GetComponents<MeshCollider>().Any(c => AssetDatabase.GetAssetPath(c.sharedMesh) == modelPath);
+            }
+
+            string LookOutside(Transform t)
+            {
+                if (PrefabUtility.GetCorrespondingObjectFromOriginalSource(t) == model.transform)
+                    return $"'{holder.file}' holds the model a second time ('{t.name}'), which would grow with the file; bake where it is held once";
+                if (ShowsModelMesh(t))
+                    return $"'{t.name}' in '{holder.file}' shows a mesh of the model outside its instance; it would grow there";
+                return null;
+            }
+
+            string LookInside(Transform t, bool added)
+            {
+                if (added && ShowsModelMesh(t))
+                    return $"'{t.name}', added in '{holder.file}', shows a mesh of the model: it would grow twice (with the file and with its resized object)";
+                t.GetComponents(components);
+                foreach (var component in components)
+                {
+                    if (component == null) continue;
+                    bool addedHere = !(component is Transform) && PrefabUtility.IsAddedComponentOverride(component);
+                    if (component is MeshCollider collider && addedHere && collider.sharedMesh != null
                         && AssetDatabase.GetAssetPath(collider.sharedMesh) != modelPath)
-                    {
-                        why = $"'{collider.name}' has a MeshCollider with the mesh '{collider.sharedMesh.name}', which is not the model's and would not grow";
-                        return false;
-                    }
-                // A MeshFilter the holder added on a node of the model shows its mesh in the node's space, which shrinks.
-                foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
-                    if (PrefabUtility.IsAddedComponentOverride(filter) && !InAddedObject(root, filter.transform) && filter.sharedMesh != null
+                        return $"'{collider.name}' has a MeshCollider with the mesh '{collider.sharedMesh.name}', which is not the model's and would not grow";
+                    // A MeshFilter the holder added on a node of the model shows its mesh in the node's space, which shrinks.
+                    if (component is MeshFilter filter && addedHere && !added && filter.sharedMesh != null
                         && AssetDatabase.GetAssetPath(filter.sharedMesh) != modelPath)
-                    {
-                        why = $"'{filter.name}' has a MeshFilter added in '{holder.file}' with the mesh '{filter.sharedMesh.name}', which is not the model's and would not grow";
-                        return false;
-                    }
-                return false;
-            });
-            return why;
-        }
-
-        // A holder prefab's own additions (the objects and components the bake resizes) must not be set again or
-        // referred to downstream (a scene or prefab built on the holder): those values would not be resized with them.
-        static string DownstreamRefusal(Holder holder, GameObject model)
-        {
-            if (holder.scene) return null;
-            var objects = new List<string>();
-            var components = new List<(string path, Type type, int index)>();
-            WithHolder(holder, (root, _) =>
-            {
-                CollectAdded(root, root, objects, components);
-                return false;
-            });
-            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(holder.file);
-            var held = CollisionHierarchyAnalyzer.Find(asset.transform, holder.path);
-            if (held == null) return null;
-            // The model's own MeshFilters and MeshColliders too: a file built on the holder that gives one another
-            // file's mesh would shrink it with the holder's scale while the model's meshes grow.
-            var watched = held.GetComponentsInChildren<Component>(true)
-                .Where(c => (c is MeshFilter || c is MeshCollider)
-                    && AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromOriginalSource(c)) == AssetDatabase.GetAssetPath(model))
-                .Cast<UnityEngine.Object>().ToList();
-            foreach (string path in objects)
-            {
-                var t = CollisionHierarchyAnalyzer.Find(held, path);
-                if (t == null) continue;
-                foreach (var c in t.GetComponentsInChildren<Component>(true)) { watched.Add(c); watched.Add(c.gameObject); }
+                        return $"'{filter.name}' has a MeshFilter added in '{holder.file}' with the mesh '{filter.sharedMesh.name}', which is not the model's and would not grow";
+                    if (holder.scene) continue;
+                    if (added || addedHere
+                        || ((component is MeshFilter || component is MeshCollider)
+                            && AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromOriginalSource(component)) == modelPath))
+                        Watch(component);
+                }
+                if (added && !holder.scene) Watch(t.gameObject);
+                return null;
             }
-            foreach (var (path, type, index) in components)
-            {
-                var t = CollisionHierarchyAnalyzer.Find(held, path);
-                var of = t != null ? t.GetComponents(type) : Array.Empty<Component>();
-                if (index < of.Length) watched.Add(of[index]);
-            }
-            var users = FileIdRebind.References(AssetDatabase.AssetPathToGUID(holder.file), Ids(watched));
-            return users.Count > 0
-                ? $"{users.Count} scene/prefab file(s) set or refer to what '{holder.file}' added to the model, or to the model's meshes there, ({string.Join(", ", users.Take(3))}): those values would not be resized. Revert them first"
-                : null;
-        }
 
-        static void CollectAdded(Transform root, Transform node, List<string> objects, List<(string, Type, int)> components)
-        {
-            string path = CollisionHierarchyAnalyzer.RelativePath(root, node);
-            var counts = new Dictionary<Type, int>();
-            foreach (var component in node.GetComponents<Component>())
+            void Watch(UnityEngine.Object obj)
             {
-                if (component == null) continue;
-                var type = component.GetType();
-                counts.TryGetValue(type, out int index);
-                counts[type] = index + 1;
-                if (!(component is Transform) && PrefabUtility.IsAddedComponentOverride(component)) components.Add((path, type, index));
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) watchedIds.Add(id);
             }
-            foreach (Transform child in node)
-            {
-                if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject)) objects.Add(CollisionHierarchyAnalyzer.RelativePath(root, child));
-                else CollectAdded(root, child, objects, components);
-            }
-        }
-
-
-        // Whether t is an object the holder added to the model, or below one (what Rescale resizes as a whole).
-        static bool InAddedObject(Transform root, Transform t)
-        {
-            for (var at = t; at != null && at != root; at = at.parent)
-                if (PrefabUtility.IsAddedGameObjectOverride(at.gameObject)) return true;
-            return false;
         }
 
         // Runs edit on the holder's instance root of the model, with the root objects of the holder's file;

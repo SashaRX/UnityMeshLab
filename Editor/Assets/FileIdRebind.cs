@@ -223,10 +223,15 @@ namespace SashaRX.UnityMeshLab
         internal static List<string> AddedTo(string guid, IEnumerable<long> ids) => Using(guid, ids, AddedToIds);
 
         /// <summary>The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/> themselves, not through another asset.</summary>
-        internal static List<string> DirectUsers(string path)
+        internal static List<string> DirectUsers(string path) => DirectUsers(path, AssetDatabase.AssetPathToGUID(path));
+
+        /// <summary>
+        /// <see cref="DirectUsers(string)"/> of the asset with GUID <paramref name="guid"/>. Touches no Unity object where
+        /// the project read in use covers the asset (a worker's check of a staged change).
+        /// </summary>
+        internal static List<string> DirectUsers(string path, string guid)
         {
             // Read before: a file uses the asset itself when it names its GUID.
-            string guid = AssetDatabase.AssetPathToGUID(path);
             var read = For(guid);
             if (read != null)
                 return read.Users.Where(f => (f.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
@@ -254,7 +259,9 @@ namespace SashaRX.UnityMeshLab
                     if (idsIn(text, source).Any(watched.Contains)) found.Add(file);
                     if (!file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
                     var inner = InstanceIds(text, source, watched.ToDictionary(id => id, id => id));
-                    if (inner.Count > 0) pending.Enqueue((read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file), new HashSet<long>(inner.Keys)));
+                    // A file read through the project read has its GUID from there (no Unity call: a worker may ask).
+                    string fileGuid = read != null ? read.GuidOf(file) : AssetDatabase.AssetPathToGUID(file);
+                    if (inner.Count > 0 && !string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, new HashSet<long>(inner.Keys)));
                 }
             }
             return found.ToList();
