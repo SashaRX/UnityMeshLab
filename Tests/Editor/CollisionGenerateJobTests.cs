@@ -647,6 +647,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheViewsDrawEachPieceByTheMethodThatMadeIt()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            RunToEnd(tool.GenerateJob());
+            CollectionAssert.AreEqual(new[] { CollisionPlan.Method.Proxy, CollisionPlan.Method.Proxy }, tool.ShownMethods);
+
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Hull;
+            RunToEnd(tool.GenerateJob());
+            CollectionAssert.AreEquivalent(new[] { CollisionPlan.Method.Proxy, CollisionPlan.Method.Hull }, tool.ShownMethods);
+
+            // The modes that make no parts draw their result as before, with no key.
+            SetMode(false);
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ShownMethods);
+        }
+
+        [Test]
         public void OverTheModelsTriangleLimit_AProxyIsLoosened_AndTheResultSaysSo()
         {
             Model(2);

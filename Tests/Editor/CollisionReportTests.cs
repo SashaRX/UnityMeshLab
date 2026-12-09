@@ -185,6 +185,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void EveryMethodThatMakesAColliderHasAColourOfItsOwn_AndWordsForTheKey()
+        {
+            var seen = new System.Collections.Generic.HashSet<UnityEngine.Color>();
+            foreach (var method in CollisionPalette.Made)
+            {
+                Assert.IsTrue(seen.Add(CollisionPalette.Of(method)), method + " shares its colour with another method");
+                Assert.IsNotEmpty(CollisionPalette.Says(method));
+                Assert.IsNotEmpty(CollisionReport.Method(method));
+            }
+            // Every method of the plan that is built is in the key.
+            foreach (CollisionPlan.Method method in System.Enum.GetValues(typeof(CollisionPlan.Method)))
+            {
+                bool makes = method != CollisionPlan.Method.Inherit && method != CollisionPlan.Method.Auto && method != CollisionPlan.Method.Keep &&
+                             method != CollisionPlan.Method.None && method != CollisionPlan.Method.Join;
+                Assert.AreEqual(makes, System.Array.IndexOf(CollisionPalette.Made, method) >= 0, method.ToString());
+            }
+        }
+
+        [Test]
         public void TheModelsTriangleLimitSaysWhatItCameTo()
         {
             Assert.IsFalse(CollisionReport.Says(null));
