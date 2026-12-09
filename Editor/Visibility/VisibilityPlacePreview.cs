@@ -4,7 +4,8 @@
 // on a worker (VisibilityPlaces) each time a place setting changes. A change in the scenes marks the walking out of date
 // and the tab offers to read it again: a NavMesh build is too slow to follow every edit. The read is a job (UiJob), so it
 // stands in the window's strip and its Cancel works like any other; it runs in short main-thread steps
-// (VisibilityScene.WalkingRead), its plain-data work on a worker.
+// (VisibilityScene.WalkingRead), its plain-data work on a worker. A walking read is kept (VisibilityWalkingCache) and taken
+// again instead of a read while the scenes it was read from stand as they were.
 
 using System;
 using System.Globalization;
@@ -28,7 +29,16 @@ namespace SashaRX.UnityMeshLab
         // Why there is no walking or no layout (null: none of that).
         public string Error { get; private set; }
         // The scenes changed since the walking was read: it is still shown, and read again on Refresh.
-        public bool Outdated { get; private set; }
+        // Also when what is kept was dropped since the walking was taken (an asset its colliders are made of imported, a
+        // scene opened or closed): VisibilityWalkingCache.Generation moved on.
+        public bool Outdated
+        {
+            get => outdated || (Walking != null && walkGeneration != VisibilityWalkingCache.Generation);
+            private set => outdated = value;
+        }
+        bool outdated;
+        // VisibilityWalkingCache.Generation the walking shown was read or taken under.
+        int walkGeneration;
         // The last read found no walking: a change in the scenes may give one.
         public bool Failed => Walking == null && failedWalkKey != null;
         // A layout is being made for settings other than the shown one's, or the walking is being read.
@@ -50,6 +60,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public bool Step(VisibilitySettings settings)
         {
+            // Project Settings changed what stops the player: what was read under the old rules is read again.
+            if (VisibilityWalkingCache.RulesChanged() && (Walking != null || reading != null || loading != null)) Refresh();
             bool collected = Collect();
             bool taken = TakeRead();
             bool changed = collected || taken;
@@ -65,6 +77,9 @@ namespace SashaRX.UnityMeshLab
                     settleAt = Walking == null && Error == null ? now : now + Settle;
                 }
                 if (now < settleAt) return changed;
+                // Kept from an earlier read (this session, or on disk for the scenes as they stand): taken, not read again.
+                if (TakeKept(walkKey, out bool waiting)) return true;
+                if (waiting) return changed;
                 // Read on the next step, with the strip taken by another job; its answer comes with a later one.
                 bool started = Read(settings, walkKey);
                 return started || changed;
@@ -127,6 +142,54 @@ namespace SashaRX.UnityMeshLab
             Error = null;
             failedWalkKey = pendingWalkKey = pendingLayoutKey = null;
             layoutKey = null;
+            loading = null;
+            loadingKey = loadedKey = null;
+        }
+
+        // A load of a kept walking from disk under way, for this key.
+        Task<VisibilityWalking> loading;
+        string loadingKey, loadedKey;
+        // VisibilityWalkingCache.Generation when the load started: a change since gives the scenes as they were.
+        int loadingGeneration;
+
+        // Takes the walking kept for the key: true when it is shown now; waiting while it is being read from disk.
+        bool TakeKept(string walkKey, out bool waiting)
+        {
+            waiting = false;
+            var kept = VisibilityWalkingCache.Find(walkKey);
+            if (kept == null && loading != null && loadingKey == walkKey)
+            {
+                if (!loading.IsCompleted) { waiting = true; return false; }
+                kept = loading.Status == TaskStatus.RanToCompletion ? loading.Result : null;
+                loading = null;
+                loadedKey = walkKey;
+                // Kept for the scenes as they were before a change since the load began: read from the scenes instead.
+                if (!VisibilityWalkingCache.Adopt(kept, loadingGeneration)) kept = null;
+            }
+            else if (kept == null && loadedKey != walkKey)
+            {
+                // Looked for on disk once per key: what is not there is read from the scenes.
+                loadingGeneration = VisibilityWalkingCache.Generation;
+                loading = VisibilityWalkingCache.Load(walkKey);
+                loadingKey = walkKey;
+                if (loading != null) { waiting = true; return false; }
+                loadedKey = walkKey;
+            }
+            if (kept == null) return false;
+            Walking = kept;
+            walkGeneration = VisibilityWalkingCache.Generation;
+            Error = null;
+            failedWalkKey = pendingWalkKey = null;
+            walkStamp++;
+            layoutKey = null;
+            return true;
+        }
+
+        /// <summary>Reads the walking again from the scenes, past what is kept for these settings.</summary>
+        public void ReadAgain(VisibilitySettings settings)
+        {
+            VisibilityWalkingCache.Forget(VisibilityWalking.Key(settings));
+            Refresh();
         }
 
         // Starts the job that reads the walking (the strip shows it a frame before the editor waits for the call); false
@@ -136,6 +199,7 @@ namespace SashaRX.UnityMeshLab
             if (UiJob.BusyReason != null) return false;
             var copy = settings.Clone();
             int stamp = ++readStamp;
+            int generation = VisibilityWalkingCache.Generation;
             VisibilityWalking walking = null;
             string error = null;
             var read = new VisibilityScene.WalkingRead(copy, inSteps: true);
@@ -171,8 +235,12 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 Walking = walking;
+                // Read under the generation it started in: a drop since (an asset imported) shows it as out of date.
+                walkGeneration = generation;
                 Error = error;
                 failedWalkKey = walking == null ? walkKey : null;
+                // Kept only when nothing was dropped while it was read.
+                if (generation == VisibilityWalkingCache.Generation) VisibilityWalkingCache.Put(walking);
                 walkStamp++;
                 layoutKey = null;
                 if (walking == null) Layout = null;
