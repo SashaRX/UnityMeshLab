@@ -22,6 +22,9 @@ namespace SashaRX.UnityMeshLab
             this.requirements = requirements ?? ModelRequirements.Default;
         }
 
+        /// <summary>What the model is held to (the file checks' levels among them).</summary>
+        internal ModelRequirements Requirements => requirements;
+
         public string Name => StepName;
 
         public string Purpose => "The model is checked against the recipe's requirements; an error blocks Apply.";

@@ -1,0 +1,103 @@
+// ModelFileReads.cs — what Prepare reads from a model's FBX itself (its smoothing elements, its
+// concave polygons), read once per version of the file and kept. A tab reads them ahead on a worker
+// (Prefetch, inside a sliced step) so the checks on the main thread find them read; batch mode and
+// tests read them where the check runs.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class ModelFileReads
+    {
+        // A file's version: its length and its write time. A changed file is read again.
+        readonly struct Stamp : IEquatable<Stamp>
+        {
+            readonly long length, ticks;
+            Stamp(long length, long ticks) { this.length = length; this.ticks = ticks; }
+            internal static Stamp Of(string physical)
+            {
+                var info = new FileInfo(physical);
+                return new Stamp(info.Length, info.LastWriteTimeUtc.Ticks);
+            }
+            public bool Equals(Stamp other) => length == other.length && ticks == other.ticks;
+            public override bool Equals(object obj) => obj is Stamp other && Equals(other);
+            public override int GetHashCode() => length.GetHashCode() * 31 + ticks.GetHashCode();
+        }
+
+        const int Kept = 32;
+        static readonly object gate = new object();
+        // Keyed by the physical path and what is read; the oldest let go past Kept.
+        static readonly Dictionary<(string path, string what), (Stamp stamp, object value)> kept =
+            new Dictionary<(string path, string what), (Stamp stamp, object value)>();
+        static readonly Queue<(string path, string what)> order = new Queue<(string path, string what)>();
+
+        const string SmoothingRead = "smoothing";
+        const string ConcaveRead = "concave";
+
+        /// <summary>The FBX's smoothing element per mesh name (FbxUvSetNames.ReadLayers), read once per version of the file.</summary>
+        internal static Dictionary<string, bool> Smoothing(string physical)
+            => Read(physical, SmoothingRead, p => FbxUvSetNames.ReadLayers(p).smoothing);
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        /// <summary>The concave polygons per mesh name (FbxPolygonChecks.ConcavePolygons), read once per version of the file.</summary>
+        internal static Dictionary<string, int> Concave(string physical)
+            => Read(physical, ConcaveRead, FbxPolygonChecks.ConcavePolygons);
+#endif
+
+        // A reader's result for the file as it is now: kept, or read (on whatever thread calls) and kept.
+        // A read that throws keeps nothing; the caller hears the error, as before.
+        internal static T Read<T>(string physical, string what, Func<string, T> read) where T : class
+        {
+            var stamp = Stamp.Of(physical);
+            var key = (physical, what);
+            lock (gate)
+                if (kept.TryGetValue(key, out var hit) && hit.stamp.Equals(stamp)) return (T)hit.value;
+            var value = read(physical);
+            lock (gate)
+            {
+                if (!kept.ContainsKey(key)) order.Enqueue(key);
+                kept[key] = (stamp, value);
+                while (order.Count > Kept) kept.Remove(order.Dequeue());
+            }
+            return value;
+        }
+
+        /// <summary>
+        /// Inside a job's sliced step: the reads Prepare's file checks make of the model at <paramref name="modelPath"/>,
+        /// made on a worker while the editor draws, so the checks on the main thread find them kept. A read that fails is
+        /// left to the check, which reports it. Nothing for a path that is no FBX, nor for a read whose check is off in
+        /// <paramref name="chain"/> (Validate off this run, or its level Off).
+        /// </summary>
+        internal static IEnumerator<float> Prefetch(string modelPath, PrepareChain chain, float progress)
+        {
+            if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) yield break;
+            // Only the reads the run's checks make: none when Validate is off this run, each one its level turns on.
+            ModelRequirements requirements = null;
+            foreach (var step in chain.Steps)
+                if (step is ValidateStep validate) requirements = validate.Requirements;
+            if (requirements == null) yield break;
+            bool smoothing = requirements.smoothingGroups != RequirementLevel.Off;
+            bool concave = requirements.concaveFaces != RequirementLevel.Off;
+            if (!smoothing && !concave) yield break;
+            string physical = AssetFilePath.Physical(modelPath);
+            if (!File.Exists(physical)) yield break;
+            using var wait = UiJob.Wait("Reading " + Path.GetFileName(modelPath), _ =>
+            {
+                try { if (smoothing) Smoothing(physical); } catch (Exception) { }
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+                try { if (concave) Concave(physical); } catch (Exception) { }
+#endif
+                return true;
+            }, _ => { }, progress);
+            while (wait.MoveNext()) yield return wait.Current;
+        }
+
+        /// <summary>Tests: forget what was read.</summary>
+        internal static void Forget()
+        {
+            lock (gate) { kept.Clear(); order.Clear(); }
+        }
+    }
+}
