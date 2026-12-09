@@ -60,10 +60,11 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Writes the LOD0 names of <paramref name="group"/> into their FBX. The rename rewrites the saved
-        /// scenes that use the model, so open scenes with unsaved changes are offered to be saved first.
+        /// scenes that use the model, so open scenes with unsaved changes are offered to be saved first
+        /// (<paramref name="askToSaveScenes"/>; else one of them that holds the model makes the rename wait).
         /// Returns the group, found again when a rebound scene was reloaded.
         /// </summary>
-        internal static LODGroup Apply(LODGroup group)
+        internal static LODGroup Apply(LODGroup group, bool askToSaveScenes = true)
         {
             var pending = Find(group);
             if (pending.Count == 0) return group;
@@ -75,7 +76,8 @@ namespace SashaRX.UnityMeshLab
                 return group;
             }
             var dirty = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).Where(s => s.isLoaded && s.isDirty).ToArray();
-            if (dirty.Length > 0) EditorSceneManager.SaveModifiedScenesIfUserWantsTo(dirty);
+            // Asked nothing (a batch's save), a scene left unsaved that holds the model makes the rename refuse: the name waits.
+            if (dirty.Length > 0 && askToSaveScenes) EditorSceneManager.SaveModifiedScenesIfUserWantsTo(dirty);
             // Read after the prompt: a scene saved there for the first time has its path only now.
             string scenePath = group.gameObject.scene.path;
             string groupPath = HierarchyPath(group.transform);

@@ -15,6 +15,7 @@ using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab
@@ -69,7 +70,45 @@ namespace SashaRX.UnityMeshLab
     {
         PrepareTarget(PrepareTargetKind kind, string assetPath, GameObject sceneObject)
         {
-            Kind = kind; AssetPath = assetPath; SceneObject = sceneObject;
+            Kind = kind; AssetPath = assetPath; heldObject = sceneObject;
+            Remember();
+        }
+
+        GameObject heldObject;
+        string scenePath;
+        int[] place;
+        string placeName;
+
+        /// <summary>
+        /// Notes where the scene object stands (its scene, its place among its siblings up to the scene's root and its
+        /// name), so that it is found again after its scene was reloaded: a step that rebinds the scene file to a
+        /// renamed node of the model (<see cref="FbxNodeRename"/>) reopens the scene and destroys the object.
+        /// </summary>
+        internal void Remember()
+        {
+            if (heldObject == null || !heldObject.scene.IsValid()) return;
+            scenePath = heldObject.scene.path;
+            placeName = heldObject.name;
+            var indices = new List<int>();
+            for (var t = heldObject.transform; t != null; t = t.parent) indices.Add(t.GetSiblingIndex());
+            indices.Reverse();
+            place = indices.ToArray();
+        }
+
+        GameObject FindAgain()
+        {
+            if (place == null || string.IsNullOrEmpty(scenePath)) return null;
+            var scene = SceneManager.GetSceneByPath(scenePath);
+            if (!scene.IsValid() || !scene.isLoaded) return null;
+            var roots = scene.GetRootGameObjects();
+            if (place[0] >= roots.Length) return null;
+            var t = roots[place[0]].transform;
+            for (int i = 1; i < place.Length; i++)
+            {
+                if (place[i] >= t.childCount) return null;
+                t = t.GetChild(place[i]);
+            }
+            return t.name == placeName ? t.gameObject : null;
         }
 
         internal PrepareTargetKind Kind { get; }
@@ -77,8 +116,20 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The model or prefab asset's path; null for a scene object.</summary>
         internal string AssetPath { get; }
 
-        /// <summary>The scene object; null for an asset.</summary>
-        internal GameObject SceneObject { get; }
+        /// <summary>
+        /// The scene object; null for an asset. One destroyed by a reload of its scene is found again where
+        /// <see cref="Remember"/> last saw it (null when nothing of its name stands there).
+        /// </summary>
+        internal GameObject SceneObject
+        {
+            get
+            {
+                if (heldObject is null || heldObject != null) return heldObject;
+                var found = FindAgain();
+                if (found != null) heldObject = found;
+                return found;
+            }
+        }
 
         /// <summary>The asset's file name without extension, or the scene object's name.</summary>
         internal string Name => SceneObject != null ? SceneObject.name : Path.GetFileNameWithoutExtension(AssetPath);
@@ -173,16 +224,28 @@ namespace SashaRX.UnityMeshLab
     {
         internal PrepareContext(PrepareTarget target, GameObject root, bool usesUndo, string noRoot = null, PrefabOutput output = null)
         {
-            Target = target; Root = root; UsesUndo = usesUndo; NoRoot = noRoot; Output = output;
+            Target = target; heldRoot = root; UsesUndo = usesUndo; NoRoot = noRoot; Output = output;
         }
+
+        GameObject heldRoot;
 
         internal PrepareTarget Target { get; }
 
         /// <summary>
         /// The hierarchy the steps edit: the prefab's contents, the scene object, or a model's
-        /// prefab variant; null when there is none (<see cref="NoRoot"/> says why).
+        /// prefab variant; null when there is none (<see cref="NoRoot"/> says why). A scene object destroyed by a
+        /// reload of its scene is the target's, found again.
         /// </summary>
-        internal GameObject Root { get; }
+        internal GameObject Root
+        {
+            get
+            {
+                if (heldRoot is null || heldRoot != null || Target.Kind != PrepareTargetKind.SceneObject) return heldRoot;
+                var found = Target.SceneObject;
+                if (found != null) heldRoot = found;
+                return found;
+            }
+        }
 
         /// <summary>Why there is no hierarchy to edit, or null.</summary>
         internal string NoRoot { get; }

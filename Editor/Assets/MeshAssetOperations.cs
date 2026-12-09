@@ -298,11 +298,21 @@ namespace SashaRX.UnityMeshLab
         // where an overwrite asks for its own file.
         HashSet<string> approvedOverwrites;
 
-        // Asks once which of the groups' files to overwrite. Null when a tool chooses the paths itself.
-        HashSet<string> AskOverwrites(IEnumerable<KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>> groups, FbxExportIntent intent)
+        // Asks once which of the groups' files to overwrite. Null when a tool chooses the paths itself. Each row says what
+        // the save changes in its file: what the full save found (fileChanges, from LeaveOutUnchangedFiles), else the
+        // channels asked and the sidecar's collision.
+        HashSet<string> AskOverwrites(IEnumerable<KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>> groups, FbxExportIntent intent,
+            IReadOnlyDictionary<string, Uv2DataAsset> collisions = null, IReadOnlyDictionary<string, string> fileChanges = null)
         {
             if (ToolExportPathChooser != null) return null;
-            return FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(intent), groups.Select(g => (g.Key, g.Value.Count)));
+            string Changes(string path)
+            {
+                if (fileChanges != null && fileChanges.TryGetValue(path, out string found)) return found;
+                Uv2DataAsset data = null;
+                if ((intent & FbxExportIntent.Collision) != 0) collisions?.TryGetValue(path, out data);
+                return FbxSaveChanges.Join(FbxSaveChanges.OfIntent(intent), FbxSaveChanges.OfCollision(data));
+            }
+            return FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(intent), groups.Select(g => (g.Key, g.Value.Count, Changes(g.Key))));
         }
 
         static string Words(FbxExportIntent intent)
@@ -480,7 +490,7 @@ namespace SashaRX.UnityMeshLab
                 // One question for every file the tool's save would overwrite.
                 if (overwriteSource && choosePath == null)
                 {
-                    approvedOverwrites = AskOverwrites(groups.Where(g => collisions == null || collisions.ContainsKey(g.Key)), intent);
+                    approvedOverwrites = AskOverwrites(groups.Where(g => collisions == null || collisions.ContainsKey(g.Key)), intent, collisions);
                     if (approvedOverwrites != null && approvedOverwrites.Count == 0) return null;
                 }
                 var chosen = new List<ToolSaveFile>();
@@ -648,7 +658,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             if (!FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(VertexColorIntent(-1)) + " only (the mesh topology stays as it is)",
-                    new[] { (sourceFbxPath, ctx.MeshEntries.Count(e => e != null && e.include)) }).Contains(sourceFbxPath))
+                    new[] { (sourceFbxPath, ctx.MeshEntries.Count(e => e != null && e.include)) },
+                    changes: FbxSaveChanges.OfIntent(VertexColorIntent(-1))).Contains(sourceFbxPath))
                 return;
 
             ExportVertexColorsToFbxCore(sourceFbxPath, ctx.MeshEntries);
@@ -900,7 +911,8 @@ namespace SashaRX.UnityMeshLab
             {
                 // Asked already, with the save's other files; else this file alone.
                 var approved = approvedOverwrites
-                    ?? FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(intent), new[] { (sourceFbxPath, -1) });
+                    ?? FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(intent), new[] { (sourceFbxPath, -1) },
+                        changes: FbxSaveChanges.OfIntent(intent));
                 if (!approved.Contains(sourceFbxPath)) return false;
             }
             else
@@ -1214,7 +1226,7 @@ namespace SashaRX.UnityMeshLab
             // into its node and mesh; refused, it stays pending for this group's next save.
             if (ctx?.LodGroup != null && lod0RenameGroup == ctx.LodGroup)
             {
-                ctx.LodGroup = LodSourceRename.Apply(ctx.LodGroup);
+                ctx.LodGroup = LodSourceRename.Apply(ctx.LodGroup, askToSaveScenes: !asksNothing);
                 lod0RenameGroup = ctx.LodGroup != null && LodSourceRename.Find(ctx.LodGroup).Count > 0 ? ctx.LodGroup : null;
             }
 #endif
@@ -1431,12 +1443,14 @@ namespace SashaRX.UnityMeshLab
             // Read as a job of its own when the save is one (the meshes one a step), the save going on after it.
             if (intent == FbxExportIntent.All && scope != null && !SavesInline)
                 return CheckThenSave(fbxGroups, overwriteSource, scope);
-            if (intent == FbxExportIntent.All && LeaveOutUnchangedFiles(fbxGroups) == 0)
+            // What the full save found it would change in each file, worded for this save's overwrite question only.
+            var fileChanges = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (intent == FbxExportIntent.All && LeaveOutUnchangedFiles(fbxGroups, fileChanges) == 0)
             {
                 UvtLog.Info("[FBX Export] Nothing to save: no file of the model holds an edit.");
                 return false;
             }
-            return SaveGroups(fbxGroups, overwriteSource, intent, scope);
+            return SaveGroups(fbxGroups, overwriteSource, intent, scope, fileChanges);
 #else
             return false;
 #endif
@@ -1448,7 +1462,8 @@ namespace SashaRX.UnityMeshLab
         // save's own job. The previews stay parked throughout: the scope goes to the save or is given back here.
         bool CheckThenSave(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource, IDisposable scope)
         {
-            var job = new UiJob(SaveFbxTitle).InSlices("Checking what to save", () => LeaveOutUnchangedFilesSteps(fbxGroups));
+            var fileChanges = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var job = new UiJob(SaveFbxTitle).InSlices("Checking what to save", () => LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges));
             job.Then((outcome, error) =>
             {
                 saveJob = null;
@@ -1479,7 +1494,7 @@ namespace SashaRX.UnityMeshLab
                         else if (ctx?.MeshEntries == null || fbxGroups.Values.Any(g => g.Any(p => p.entry == null || (p.resultMesh is Mesh m && m == null))))
                             UvtLog.Warn("[FBX Export] The model changed before the save could start; nothing was written.");
                         else
-                            handedOff = SaveGroups(fbxGroups, overwriteSource, FbxExportIntent.All, scope);
+                            handedOff = SaveGroups(fbxGroups, overwriteSource, FbxExportIntent.All, scope, fileChanges);
                     }
                     finally { if (!handedOff) scope.Dispose(); }
                 };
@@ -1488,22 +1503,25 @@ namespace SashaRX.UnityMeshLab
             if (job.Start()) return true;
             saveJob = null;
             // No job could start: the check and the save run here.
-            if (LeaveOutUnchangedFiles(fbxGroups) == 0)
+            fileChanges.Clear();
+            if (LeaveOutUnchangedFiles(fbxGroups, fileChanges) == 0)
             {
                 UvtLog.Info("[FBX Export] Nothing to save: no file of the model holds an edit.");
                 return false;
             }
-            return SaveGroups(fbxGroups, overwriteSource, FbxExportIntent.All, scope);
+            return SaveGroups(fbxGroups, overwriteSource, FbxExportIntent.All, scope, fileChanges);
         }
 #endif
 
-        bool SaveGroups(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource, FbxExportIntent intent, IDisposable scope)
+        // fileChanges: what the full save's check found it would change in each file, for the overwrite question; null for none.
+        bool SaveGroups(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource, FbxExportIntent intent, IDisposable scope,
+            IReadOnlyDictionary<string, string> fileChanges = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             // One question for every file this save would overwrite, before anything is written.
             if (overwriteSource)
             {
-                approvedOverwrites = AskOverwrites(fbxGroups, intent);
+                approvedOverwrites = AskOverwrites(fbxGroups, intent, fileChanges: fileChanges);
                 if (approvedOverwrites != null && approvedOverwrites.Count == 0)
                 {
                     approvedOverwrites = null;
@@ -1553,36 +1571,46 @@ namespace SashaRX.UnityMeshLab
 
         // Drops the files the full save would leave as they are: no channel edit read as the write reads it (without the
         // lightmap UV baseline, which only takes edits away), no structure change, no weld import to retry. Each is named
-        // in the log. Answers the files left.
-        int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups)
+        // in the log. What each file left would change is noted in fileChanges for the overwrite question. Answers the
+        // files left.
+        int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, Dictionary<string, string> fileChanges)
         {
-            using (var steps = LeaveOutUnchangedFilesSteps(fbxGroups)) while (steps.MoveNext()) { }
+            using (var steps = LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges)) while (steps.MoveNext()) { }
             return fbxGroups.Count;
         }
 
         // LeaveOutUnchangedFiles in steps: a file's plan in one, its meshes one a step after it (the share of the files
         // looked at is each step's answer). The files are taken out of fbxGroups at the end.
-        IEnumerator<float> LeaveOutUnchangedFilesSteps(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups)
+        IEnumerator<float> LeaveOutUnchangedFilesSteps(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups,
+            Dictionary<string, string> fileChanges)
         {
             var unchanged = new List<string>();
             var files = fbxGroups.ToList();
             for (int f = 0; f < files.Count; f++)
             {
                 var kv = files[f];
-                if (weldsAwaitingImport.ContainsKey(kv.Key)) continue;
+                if (weldsAwaitingImport.ContainsKey(kv.Key)) { fileChanges[kv.Key] = "weld re-import"; continue; }
                 if (f > 0) yield return (float)f / files.Count;
                 List<MeshEntry> entries;
+                bool structure;
+                string structureWords;
+                ICollection<string> wholeMeshes;
                 try
                 {
                     using var plan = FbxStructureWrite.Plan(kv.Key, kv.Value, ctx.SourceLodIndex);
-                    if (!plan.IsEmpty) continue;
+                    structure = !plan.IsEmpty;
+                    structureWords = structure ? FbxSaveChanges.Of(plan, FbxExportIntent.None) : null;
+                    // The channel step leaves out the meshes the structure step writes whole.
+                    wholeMeshes = structure ? plan.WholeMeshNames() : null;
                     entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
                 }
                 // A file that cannot be read here goes on to the save, which reports why.
                 catch (Exception) { continue; }
                 yield return (f + 0.1f) / files.Count;
                 bool may = true;
-                using (var read = FbxChannelWrite.MayWriteChannelsSteps(kv.Key, entries, FbxChannelWrite.Supported, m => may = m))
+                var written = FbxExportIntent.None;
+                using (var read = FbxChannelWrite.MayWriteChannelsSteps(kv.Key, entries, FbxChannelWrite.Supported, m => may = m, wholeMeshes,
+                           w => written = w))
                 {
                     while (true)
                     {
@@ -1591,7 +1619,9 @@ namespace SashaRX.UnityMeshLab
                         yield return (f + 0.1f + 0.9f * read.Current) / files.Count;
                     }
                 }
-                if (!may) unchanged.Add(kv.Key);
+                if (!may && !structure) { unchanged.Add(kv.Key); continue; }
+                // Kept with no words: the check could not tell which channels (the meshes not read here), not that none change.
+                fileChanges[kv.Key] = FbxSaveChanges.Join(FbxSaveChanges.Channels(written), structureWords) ?? FbxSaveChanges.Unread;
             }
             foreach (string path in unchanged) fbxGroups.Remove(path);
             if (unchanged.Count > 0)
@@ -1656,6 +1686,70 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
                 }, scope, (i, done) => SaveFile(i, done, sliced: true));
         }
+
+        /// <summary>
+        /// The hub's full save (Overwrite FBX: channels, generated LODs, sidecar collision, edited faces) of every file of
+        /// the context's model, in steps of the caller's job: no question is asked and no job of its own is started, the
+        /// files are written where <see cref="ToolExportPathChooser"/> puts them (a batch puts them over their sources).
+        /// <paramref name="sliced"/>: the steps are a job's (the FBX read on a worker, the editor drawing meanwhile); else they
+        /// run in the call that drains them. A file the document edit refuses is not rebuilt: it is left as it was, the
+        /// reason in the Console. <paramref name="done"/> hears the files written; it is not called when the steps are
+        /// stopped first, and a file not reached is then as it was.
+        /// </summary>
+        internal IEnumerator<float> SaveModelSteps(bool sliced, Action<IReadOnlyList<string>> done)
+        {
+            var written = new List<string>();
+            if (ctx?.MeshEntries == null || ctx.MeshEntries.Count == 0 || ToolExportPathChooser == null)
+            {
+                if (ToolExportPathChooser == null) UvtLog.Warn("[FBX Export] A save in steps needs the paths chosen by the caller; nothing was written.");
+                done(written);
+                yield break;
+            }
+            RestoreAllPreviews();
+            foreach (var entry in ctx.MeshEntries)
+                if (entry != null) ImportOf(entry);
+            string sourceFbxFile = FbxExport.ResolveSourceFbxPath(ctx.MeshEntries, ctx.LodGroup, ctx.SourceFbxPath);
+            var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
+            using (var check = LeaveOutUnchangedFilesSteps(fbxGroups, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)))
+                while (check.MoveNext())
+                    if (sliced) yield return .2f * check.Current;
+            if (fbxGroups.Count == 0)
+            {
+                UvtLog.Info("[FBX Export] Nothing to save: no file of the model holds an edit.");
+                done(written);
+                yield break;
+            }
+            var chosen = new List<(string source, string output, List<(MeshEntry entry, Mesh resultMesh)> group)>();
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in fbxGroups)
+                if (TryChooseNarrowExportPath(kv.Key, FbxExportIntent.All, true, out string output, taken)) chosen.Add((kv.Key, output, kv.Value));
+            var rebuilds = new HierarchyExportBatch();
+            int reached = 0;
+            asksNothing = true;
+            BeginSourceSaves();
+            try
+            {
+                for (; reached < chosen.Count; reached++)
+                {
+                    var (source, output, group) = chosen[reached];
+                    if (InputsGone(source, group)) break;
+                    using var steps = SaveDocumentGroup(source, group, output, true, rebuilds, ok => { if (ok) written.Add(source); }, sliced);
+                    while (steps.MoveNext())
+                        if (sliced) yield return .2f + .8f * (reached + Mathf.Clamp01(steps.Current)) / chosen.Count;
+                }
+            }
+            finally
+            {
+                for (int i = reached; i < chosen.Count; i++) MarkUnsaved(chosen[i].group);
+                try { EndSourceSaves(); }
+                finally { asksNothing = false; }
+            }
+            done(written);
+        }
+
+        // A save in a caller's steps (SaveModelSteps) asks nothing: a file the document edit refuses is left as it was, and
+        // LOD0's name is written only when no open scene with unsaved changes holds the model (no prompt to save them).
+        bool asksNothing;
 
         // One file of the hub's full save, in steps (FbxChannelWrite.WriteSteps); done hears whether it was written, and
         // is not called when the steps are stopped before their end (the file untouched, its edits left unsaved). Each
@@ -1948,6 +2042,11 @@ namespace SashaRX.UnityMeshLab
             string outputFbxPath, bool overwriteSource, string reason, HierarchyExportBatch rebuilds)
         {
             UvtLog.Warn($"[FBX Export] '{sourceFbxPath}': {reason}.");
+            if (asksNothing)
+            {
+                UvtLog.Warn($"[FBX Export] '{sourceFbxPath}' is left as it was: a save that asks nothing does not rebuild a file. Save it from its tab to choose.");
+                return false;
+            }
             int choice = UiDialogs.Choose("Rebuild FBX?",
                 $"'{System.IO.Path.GetFileName(sourceFbxPath)}' cannot take this save as an edit of the file:\n\n{reason}.\n\n" +
                 "A rebuild re-exports every mesh from Unity's data through the FBX Exporter: polygons become triangles, " +
@@ -2248,7 +2347,7 @@ namespace SashaRX.UnityMeshLab
                 // Asked already with the save's other files; else this file alone. The original is kept as a .fbx.bak
                 // under Library/MeshLab until the next save of this file.
                 approved ??= FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "the whole model, rebuilt through the FBX Exporter (a .fbx.bak of the original is kept under Library/MeshLab)",
-                    new[] { (sourceFbxPath, -1) }, rewrites: true);
+                    new[] { (sourceFbxPath, -1) }, rewrites: true, changes: "rebuilt whole by the FBX Exporter");
                 if (!approved.Contains(sourceFbxPath)) return false;
                 exportPath = sourceFbxPath;
                 string fullMeta = fullSourcePath + ".meta";

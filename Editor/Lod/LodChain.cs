@@ -51,6 +51,13 @@ namespace SashaRX.UnityMeshLab
         /// still measured on the surfaces, so its silhouette stays within the error.
         /// </summary>
         public int freeShapeEdgesFrom;
+        /// <summary>
+        /// A level still far above its ceiling (more than <see cref="LodChain.Near"/> times it) is
+        /// taken nearer, one thing let go at a time while it stays within its allowance: small
+        /// parts pruned, then vertex colour, lightmap (UV2) and texture (UV0) seams, then shape
+        /// edges. The level says what it let go. Material borders always stay.
+        /// </summary>
+        public bool reachRatio;
         public LodRegularize regularize;
         public float normalWeight;
         /// <summary>The kept vertices move to where they fit the source best (meshopt_simplifyWithUpdate).</summary>
@@ -73,7 +80,7 @@ namespace SashaRX.UnityMeshLab
             {
                 firstLod = firstLod, ratios = ratios, entryHeights = heights,
                 pixelError = 1, screenHeight = 1080, allowance = 2,
-                features = LodFeatures.Settings.Default, prune = true, freeShapeEdgesFrom = 1,
+                features = LodFeatures.Settings.Default, prune = true, freeShapeEdgesFrom = 1, reachRatio = true,
                 regularize = LodRegularize.Off, normalWeight = 1,
                 update = true, preserveFolds = true, clampAttributes = true
             };
@@ -108,6 +115,12 @@ namespace SashaRX.UnityMeshLab
         public int trianglesWithoutHold;
         /// <summary>Where seams of more kinds meet and hold the level only together: the kinds besides <see cref="limit"/>; else null.</summary>
         public LodLimit[] alsoHeldBy;
+        /// <summary>What the level let go to come nearer its ceiling (<see cref="LodChainSettings.reachRatio"/>): seams no longer kept; shape edges are <see cref="shapeEdgesFreed"/>.</summary>
+        public LodFeatures.Holds released;
+        /// <summary>Small parts were pruned to come nearer its ceiling (a level before LOD2 keeps them otherwise).</summary>
+        public bool pruned;
+        /// <summary>How many triangles the level had before it let anything go for its ceiling; zero when it let nothing go.</summary>
+        public int trianglesKeepingAll;
         public double milliseconds;
 
         internal float ErrorPixels => pixel > 0 ? error / pixel : 0;
@@ -183,7 +196,7 @@ namespace SashaRX.UnityMeshLab
                 };
                 int runsBefore = search.Runs;
                 bool mayFree = settings.freeShapeEdgesFrom > 0 && lod >= settings.freeShapeEdgesFrom;
-                var level = search.Level(pass, settings.allowance, previous, mayFree);
+                var level = search.Level(pass, settings.allowance, previous, mayFree, settings.reachRatio && settings.prune);
                 float allowed = tolerances[i] * Mathf.Max(1, settings.allowance) * Slack;
                 // A level never heavier than the one before, nor past its allowance as measured:
                 // the level before stands in (its error is within this one's), else a verified run.
@@ -211,8 +224,12 @@ namespace SashaRX.UnityMeshLab
             mesh = before.mesh, ceiling = ceiling, triangles = before.triangles, error = before.error,
             limit = limit, shapeEdges = before.shapeEdges, shapeEdgesKept = before.shapeEdgesKept,
             unreduced = before.unreduced, shapeEdgesFreed = before.shapeEdgesFreed,
-            trianglesWithoutHold = before.trianglesWithoutHold, alsoHeldBy = before.alsoHeldBy
+            trianglesWithoutHold = before.trianglesWithoutHold, alsoHeldBy = before.alsoHeldBy,
+            released = before.released, pruned = before.pruned, trianglesKeepingAll = before.trianglesKeepingAll
         };
+
+        /// <summary>A level more than this many times its ceiling is far from it: what holds it is let go (<see cref="LodChainSettings.reachRatio"/>).</summary>
+        internal const float Near = 1.5f;
 
         /// <summary>How far past its limit a measured error may be: sampling and float noise.</summary>
         const float Slack = 1.02f;
@@ -256,19 +273,67 @@ namespace SashaRX.UnityMeshLab
             /// <paramref name="mayFree"/>, the same again without them (three runs more at most), taken
             /// when lighter.
             /// </summary>
-            internal LodLevel Level(LodReducer.Pass pass, float allowance, int previous, bool mayFree = false)
+            internal LodLevel Level(LodReducer.Pass pass, float allowance, int previous, bool mayFree = false, bool mayPrune = false)
             {
                 var level = Freed(pass, allowance, previous, mayFree);
+                if (mayPrune) level = Reached(pass, allowance, previous, level, mayFree);
                 Explain(pass, level);
                 return level;
             }
 
+            /// <summary>
+            /// A level far above its ceiling taken nearer: one thing more let go a run at a time
+            /// (small parts pruned, vertex colour, UV2 and UV0 seams, shape edges where
+            /// <paramref name="mayFree"/>), each kept while it makes the level lighter within its
+            /// allowance, until the level is near its ceiling. Material borders always stay: past
+            /// one, a triangle would take another material's place.
+            /// </summary>
+            LodLevel Reached(LodReducer.Pass pass, float allowance, int previous, LodLevel level, bool mayFree)
+            {
+                if (level.unreduced || level.triangles <= level.ceiling * Near) return level;
+                var steps = new List<(bool prune, LodFeatures.Holds hold)>();
+                if (!pass.prune) steps.Add((true, LodFeatures.Holds.None));
+                if (features.colorSeamEdges > 0) steps.Add((false, LodFeatures.Holds.ColorSeam));
+                if (features.settings.uv2Seams == LodUv2Seams.Keep && features.uv2SeamEdges > 0) steps.Add((false, LodFeatures.Holds.Uv2Seam));
+                if (features.uv0SeamEdges > 0) steps.Add((false, LodFeatures.Holds.Uv0Seam));
+                if (mayFree && !level.shapeEdgesFreed && features.shapeEdges.Count > 0) steps.Add((false, LodFeatures.Holds.ShapeEdge));
+                float allowed = pass.error * Mathf.Max(1, allowance) * Slack;
+                int keepingAll = level.triangles;
+                var release = level.shapeEdgesFreed ? LodFeatures.Holds.ShapeEdge : LodFeatures.Holds.None;
+                var best = level;
+                var bestRelease = release;
+                bool bestPruned = false;
+                var trial = pass;
+                // Cumulative: where seams of two kinds meet, one let go alone takes nothing away,
+                // so what did not help stays let go for the next try; the level takes the last
+                // try that helped, with what it let go up to there.
+                foreach (var step in steps)
+                {
+                    if (best.triangles <= best.ceiling * Near) break;
+                    trial.prune |= step.prune;
+                    release |= step.hold;
+                    bool corners = pass.lockCorners && (release & LodFeatures.Holds.ShapeEdge) == 0;
+                    var run = Strict(trial, allowance, previous, features.VertexFlags(corners, release), release, FreedRuns);
+                    // A try that takes almost nothing away is not worth what it lets go.
+                    if (run.triangles > best.triangles * .95f || run.error > allowed) continue;
+                    best = run;
+                    bestRelease = release;
+                    bestPruned = trial.prune && !pass.prune;
+                }
+                if (best == level) return level;
+                best.shapeEdgesFreed = (bestRelease & LodFeatures.Holds.ShapeEdge) != 0;
+                best.released = bestRelease & ~LodFeatures.Holds.ShapeEdge;
+                best.pruned = bestPruned;
+                best.trianglesKeepingAll = keepingAll;
+                return best;
+            }
+
             LodLevel Freed(LodReducer.Pass pass, float allowance, int previous, bool mayFree)
             {
-                var level = Strict(pass, allowance, previous, features.VertexFlags(pass.lockCorners), false, LevelRuns);
+                var level = Strict(pass, allowance, previous, features.VertexFlags(pass.lockCorners), LodFeatures.Holds.None, LevelRuns);
                 if (!mayFree || level.triangles <= pass.ceiling || level.limit != LodLimit.ShapeEdge) return level;
                 // Corners are where shape edges meet: they go with them.
-                var freed = Strict(pass, allowance, previous, features.VertexFlags(false, keepShapeEdges: false), true, FreedRuns);
+                var freed = Strict(pass, allowance, previous, features.VertexFlags(false, keepShapeEdges: false), LodFeatures.Holds.ShapeEdge, FreedRuns);
                 if (freed.triangles >= level.triangles || freed.error > pass.error * Mathf.Max(1, allowance) * Slack)
                 {
                     // Without its shape edges the level is no lighter: what held it then holds it still.
@@ -290,17 +355,18 @@ namespace SashaRX.UnityMeshLab
             void Explain(LodReducer.Pass pass, LodLevel level)
             {
                 if (level.triangles <= level.ceiling || level.unreduced) return;
+                var freed = level.released | (level.shapeEdgesFreed ? LodFeatures.Holds.ShapeEdge : LodFeatures.Holds.None);
                 var kinds = new List<(LodLimit limit, LodFeatures.Holds hold)>();
-                if (!level.shapeEdgesFreed && features.shapeEdges.Count > 0) kinds.Add((LodLimit.ShapeEdge, LodFeatures.Holds.ShapeEdge));
-                if (features.uv0SeamEdges > 0) kinds.Add((LodLimit.Uv0Seam, LodFeatures.Holds.Uv0Seam));
-                if (features.settings.uv2Seams == LodUv2Seams.Keep && features.uv2SeamEdges > 0) kinds.Add((LodLimit.Uv2Seam, LodFeatures.Holds.Uv2Seam));
-                if (features.colorSeamEdges > 0) kinds.Add((LodLimit.ColorSeam, LodFeatures.Holds.ColorSeam));
+                if ((freed & LodFeatures.Holds.ShapeEdge) == 0 && features.shapeEdges.Count > 0) kinds.Add((LodLimit.ShapeEdge, LodFeatures.Holds.ShapeEdge));
+                if ((freed & LodFeatures.Holds.Uv0Seam) == 0 && features.uv0SeamEdges > 0) kinds.Add((LodLimit.Uv0Seam, LodFeatures.Holds.Uv0Seam));
+                if ((freed & LodFeatures.Holds.Uv2Seam) == 0 && features.settings.uv2Seams == LodUv2Seams.Keep && features.uv2SeamEdges > 0) kinds.Add((LodLimit.Uv2Seam, LodFeatures.Holds.Uv2Seam));
+                if ((freed & LodFeatures.Holds.ColorSeam) == 0 && features.colorSeamEdges > 0) kinds.Add((LodLimit.ColorSeam, LodFeatures.Holds.ColorSeam));
                 if (features.materialEdges > 0) kinds.Add((LodLimit.MaterialBorder, LodFeatures.Holds.MaterialBorder));
                 if (kinds.Count == 0) return;
                 var trial = pass;
                 trial.ceiling = level.ceiling;
                 trial.error = pass.error * scale;
-                var freed = level.shapeEdgesFreed ? LodFeatures.Holds.ShapeEdge : LodFeatures.Holds.None;
+                trial.prune |= level.pruned;
                 var stages = new List<List<int[]>> { new List<int[]>(), new List<int[]>(), new List<int[]>() };
                 for (int a = 0; a < kinds.Count; a++)
                 {
@@ -334,7 +400,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            LodLevel Strict(LodReducer.Pass pass, float allowance, int previous, byte[] flags, bool shapeEdgesFree, int budget)
+            LodLevel Strict(LodReducer.Pass pass, float allowance, int previous, byte[] flags, LodFeatures.Holds released, int budget)
             {
                 var free = Within(pass, flags, 1, pass.error, ref budget);
                 if (free.within && free.outcome.triangles <= pass.ceiling)
@@ -350,10 +416,10 @@ namespace SashaRX.UnityMeshLab
                     {
                         var lighter = Within(pass, flags, previous - 1, widest, ref budget);
                         if (lighter.within && lighter.outcome.triangles < previous)
-                            return Finish(lighter, pass.ceiling, Holding(features, free.outcome.indices, shapeEdgesFree), pass.error);
+                            return Finish(lighter, pass.ceiling, Holding(features, free.outcome.indices, released), pass.error);
                     }
                 }
-                return Finish(free, pass.ceiling, Holding(features, free.outcome.indices, shapeEdgesFree), pass.error);
+                return Finish(free, pass.ceiling, Holding(features, free.outcome.indices, released), pass.error);
             }
 
             /// <summary>
@@ -370,7 +436,7 @@ namespace SashaRX.UnityMeshLab
                     error *= .25f;
                     pass.error = error;
                     var run = new Try { outcome = reducer.Run(pass, flags, cancel) };
-                    run.measured = Measure(run.outcome);
+                    run.measured = Measure(run.outcome, pass.prune);
                     if (run.measured <= allowed) return Finish(run, pass.ceiling, Holding(features, run.outcome.indices), allowed);
                 }
                 var source = new Try { outcome = new LodReducer.Outcome { indices = features.workIndices, triangles = features.workIndices.Length / 3 } };
@@ -405,7 +471,7 @@ namespace SashaRX.UnityMeshLab
                     budget--;
                     pass.error = error;
                     last.outcome = reducer.Run(pass, flags, cancel);
-                    last.measured = Measure(last.outcome);
+                    last.measured = Measure(last.outcome, pass.prune);
                     last.within = last.measured <= limit * Slack;
                     if (last.within)
                     {
@@ -423,10 +489,10 @@ namespace SashaRX.UnityMeshLab
                 return best.within ? best : last;
             }
 
-            float Measure(LodReducer.Outcome outcome)
+            float Measure(LodReducer.Outcome outcome, bool piecesMayGo)
             {
                 var mesh = reducer.Mesh(outcome);
-                return distance.Measure(mesh.Positions(reducer.Surface), mesh.AllTriangles());
+                return distance.Measure(mesh.Positions(reducer.Surface), mesh.AllTriangles(), piecesMayGo);
             }
 
             LodLevel Finish(Try run, int ceiling, LodLimit limit, float tolerance)
@@ -446,20 +512,23 @@ namespace SashaRX.UnityMeshLab
         /// What holds a level that stopped at its error: the kind of protected vertex most of
         /// the kept vertices are, or the surface itself when most are free.
         /// </summary>
-        internal static LodLimit Holding(LodFeatures features, uint[] indices, bool shapeEdgesFree = false)
+        internal static LodLimit Holding(LodFeatures features, uint[] indices, LodFeatures.Holds released = LodFeatures.Holds.None)
         {
             var kept = new HashSet<int>();
             foreach (uint index in indices) kept.Add(features.workSlot[index]);
             int shape = 0, uv0 = 0, uv2 = 0, color = 0, material = 0, free = 0;
-            bool uv2Held = features.settings.uv2Seams == LodUv2Seams.Keep;
+            bool shapeEdgesFree = (released & LodFeatures.Holds.ShapeEdge) != 0;
+            bool uv0Held = (released & LodFeatures.Holds.Uv0Seam) == 0;
+            bool uv2Held = features.settings.uv2Seams == LodUv2Seams.Keep && (released & LodFeatures.Holds.Uv2Seam) == 0;
+            bool colorHeld = (released & LodFeatures.Holds.ColorSeam) == 0;
             foreach (int slot in kept)
             {
                 var hold = features.slotHold[slot];
                 if ((hold & LodFeatures.Holds.MaterialBorder) != 0) material++;
                 else if (!shapeEdgesFree && (hold & LodFeatures.Holds.ShapeEdge) != 0) shape++;
-                else if ((hold & LodFeatures.Holds.Uv0Seam) != 0) uv0++;
+                else if (uv0Held && (hold & LodFeatures.Holds.Uv0Seam) != 0) uv0++;
                 else if (uv2Held && (hold & LodFeatures.Holds.Uv2Seam) != 0) uv2++;
-                else if ((hold & LodFeatures.Holds.ColorSeam) != 0) color++;
+                else if (colorHeld && (hold & LodFeatures.Holds.ColorSeam) != 0) color++;
                 else free++;
             }
             var counts = new[] { (free, LodLimit.Tolerance), (shape, LodLimit.ShapeEdge), (uv0, LodLimit.Uv0Seam),
