@@ -678,7 +678,7 @@ namespace SashaRX.UnityMeshLab
         UiCheck ColliderRow() => IssueRow("Colliders",
             "Collision meshes with channels they do not need, copies of one collision mesh, collision objects drawn in the game.",
             colliderIssues, i => LevelOf(i.kind), colliderIssues != null && colliderIssues.Any(i => i.gameObject != null),
-            "Fix the scene's collision objects (Undo); the attributes inside the FBX need Overwrite FBX.");
+            "Fix the scene's collision objects (Undo).");
 
         void DrawCollidersSection(UiCheck row)
         {
@@ -687,8 +687,6 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var issue in colliderIssues)
                 UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
-            if (colliderIssues.Any(i => i.gameObject == null))
-                UiStatus.Note("The collider attributes of an FBX mesh are in the file: Overwrite FBX at the bottom of the window writes it without them.");
         }
 
         void ScanColliders()
@@ -742,31 +740,11 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // 2. Scan FBX sub-assets for _COL meshes not in scene
-            var fbxPaths = new HashSet<string>();
-            foreach (var e in ctx.MeshEntries)
-            {
-                Mesh m = e.fbxMesh ?? e.originalMesh;
-                if (m == null) continue;
-                string p = AssetDatabase.GetAssetPath(m);
-                if (!string.IsNullOrEmpty(p) && p.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase))
-                    fbxPaths.Add(p);
-            }
-
-            foreach (string fbxPath in fbxPaths)
-            {
-                var subAssets = AssetDatabase.LoadAllAssetsAtPath(fbxPath);
-                foreach (var asset in subAssets)
-                {
-                    var mesh = asset as Mesh;
-                    if (mesh == null) continue;
-                    if (checkedMeshes.Contains(mesh.GetInstanceID())) continue;
-                    if (!MeshNaming.IsCollision(mesh.name)) continue;
-
-                    checkedMeshes.Add(mesh.GetInstanceID());
-                    CheckColliderMesh(mesh, $"{mesh.name} (FBX: {System.IO.Path.GetFileName(fbxPath)})", null);
-                }
-            }
+            // A collision mesh in the FBX that no scene object uses is not checked for channels:
+            // Unity's model import gives every mesh normals (and tangents, and the file's UVs),
+            // whatever the file holds, so no save of the FBX can take them away, and a
+            // MeshCollider reads only positions and triangles. Only a scene object's mesh can be
+            // replaced by a stripped copy (Fix).
 
             // Check duplicates (scene objects only)
             for (int i = 0; i < colObjects.Count; i++)
@@ -833,13 +811,8 @@ namespace SashaRX.UnityMeshLab
                     case ColliderIssue.Kind.ExtraAttributes:
                         if (issue.mesh == null) break;
 
-                        // For FBX sub-asset colliders (no scene object) — info only,
-                        // needs "Overwrite Source FBX" to strip attributes
-                        if (issue.gameObject == null)
-                        {
-                            UvtLog.Warn($"Cannot strip {issue.mesh.name} — FBX sub-asset. Use \"Overwrite Source FBX\".");
-                            break;
-                        }
+                        // Found only on scene objects; nothing to replace without one.
+                        if (issue.gameObject == null) break;
 
                         // Safety: don't strip if mesh is shared with a Renderer (would destroy render data)
                         {

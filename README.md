@@ -125,7 +125,7 @@ Two modes for generating physics collision meshes from any LOD:
 
 ## Prefab Builder
 
-One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{n}` names, move a root mesh into a LOD0 child), **LOD Levels**, **Split / Merge** by material (every vertex attribute carried, static flags and renderer settings kept), **Collision** (collider from the collision child) and a **Build Pipeline** that runs them in order. Its *Edges* and *Problems* previews colour edge classes and unused vertices in the Scene view and in the 3D canvas.
+One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{n}` names, move a root mesh into a LOD0 child), **LOD Levels**, **Split / Merge** by material (every vertex attribute carried, static flags and renderer settings kept), **Collision** (collider from the collision child) and a **Build Pipeline** that runs them in order. Its checks (Validate's References, Materials, UV2 and Topology, and Split / Merge's Multi-material and Same material) are rows as in Cleanup: what the last check found, one button, the findings as lines under the row. Its *Edges* and *Problems* previews colour edge classes and unused vertices in the Scene view and in the 3D canvas, with a legend in the sidebar.
 
 ## Prepare
 
@@ -257,7 +257,7 @@ Leave out `--depth 1 --branch upm` to work on Mesh Lab itself.
 1. Open **Tools → Mesh Lab → Open Mesh Lab**
 2. Select a `LODGroup` in the scene, or a GameObject with LOD children (LOD Gen and Prefab Builder can create the group)
 3. Use the tabs for your workflow:
-   - **UV2 Transfer**: Setup tab — toggle the stages (Analyze / Weld / SymSplit / Repack / Transfer) → **▶ Run Full Pipeline** → Apply UV2 / Save to Sidecar / Export FBX; Repack tab — standalone repack iteration; Transfer tab — per-LOD quality report
+   - **UV2 Transfer**: Setup page — the stages (Analyze / Weld / SymSplit / Repack / Transfer) as rows with their state, each with its switch and settings (every Repack setting under Repack, with Repack only) → **Run Full Pipeline**; Transfer page — per-LOD results, the quality report and **Apply UV2 to FBX** (a model without a LODGroup applies its UV2 on the Setup page, after Repack)
    - **LOD Gen**: configure ratios → Generate LODs (or create the LODGroup from the renderers)
    - **Remesh & Bake**: select the source root → run the stages in order (each re-runnable) → Save
    - **Collision**: choose the mode → Generate → Apply to Scene / Save to Sidecar

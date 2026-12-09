@@ -16,24 +16,6 @@ namespace SashaRX.UnityMeshLab
         float reverseReach = .05f;
         string reverseSummary;
 
-        void DrawReverseTransferActions()
-        {
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Reverse UV — coarse → fine (experimental)", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Freeze ordinary Transfer, cut the coarsest foundation, then match whole islands towards LOD0. Repack the completed groups together.", MessageType.None);
-            reversePrepareSeed = EditorGUILayout.ToggleLeft(new GUIContent("Prepare with ordinary Transfer",
-                "Run Analyze / Weld / Symmetry / Repack / Transfer on detached copies. Uses the Repack junction-cut settings. Disable to regroup an existing forward result."), reversePrepareSeed);
-            reversePreserveOverlap = EditorGUILayout.ToggleLeft(new GUIContent("Allow projected detail overlap",
-                "Details can inherit the light under them. Overlap ancestry is saved; ordered baking is not implemented yet."), reversePreserveOverlap);
-            reverseFillAtlas = EditorGUILayout.ToggleLeft(new GUIContent("Fill final atlas uniformly",
-                "After packing at the requested density, try denser atlases whose padding grows by the same factor, so a bake at the requested density keeps the padding between charts. A denser atlas is kept only when it packs tighter."),reverseFillAtlas);
-            reverseReach = EditorGUILayout.FloatField(new GUIContent("Projection reach (model units)"), reverseReach);
-            using (new EditorGUI.DisabledScope(!ctx.LodGroup || ctx.MeshEntries.Where(e => e.include).Select(e => e.lodIndex).Distinct().Count() < 2))
-                if (GUILayout.Button("Run Reverse UV", GUILayout.Height(24)) && ConfirmReverseReimport())
-                    FireAndForget(() => RunReverseTransfer(true), "Reverse UV");
-            if (!string.IsNullOrEmpty(reverseSummary)) EditorGUILayout.HelpBox(reverseSummary, MessageType.Info);
-        }
-
         // Preparation reimports models that are not yet imported for precision, and the reimport
         // resets the whole working chain without undo. Ask before that discards a result;
         // regrouping the existing forward result never reimports.
