@@ -4,7 +4,8 @@
 // on a worker (VisibilityPlaces) each time a place setting changes. A change in the scenes marks the walking out of date
 // and the tab offers to read it again: a NavMesh build is too slow to follow every edit. The read is a job (UiJob), so it
 // stands in the window's strip and its Cancel works like any other; it runs in short main-thread steps
-// (VisibilityScene.WalkingRead), its plain-data work on a worker.
+// (VisibilityScene.WalkingRead), its plain-data work on a worker. A walking read is kept (VisibilityWalkingCache) and taken
+// again instead of a read while the scenes it was read from stand as they were.
 
 using System;
 using System.Globalization;
@@ -65,6 +66,9 @@ namespace SashaRX.UnityMeshLab
                     settleAt = Walking == null && Error == null ? now : now + Settle;
                 }
                 if (now < settleAt) return changed;
+                // Kept from an earlier read (this session, or on disk for the scenes as they stand): taken, not read again.
+                if (TakeKept(walkKey, out bool waiting)) return true;
+                if (waiting) return changed;
                 // Read on the next step, with the strip taken by another job; its answer comes with a later one.
                 bool started = Read(settings, walkKey);
                 return started || changed;
@@ -127,6 +131,49 @@ namespace SashaRX.UnityMeshLab
             Error = null;
             failedWalkKey = pendingWalkKey = pendingLayoutKey = null;
             layoutKey = null;
+            loading = null;
+            loadingKey = loadedKey = null;
+        }
+
+        // A load of a kept walking from disk under way, for this key.
+        Task<VisibilityWalking> loading;
+        string loadingKey, loadedKey;
+
+        // Takes the walking kept for the key: true when it is shown now; waiting while it is being read from disk.
+        bool TakeKept(string walkKey, out bool waiting)
+        {
+            waiting = false;
+            var kept = VisibilityWalkingCache.Find(walkKey);
+            if (kept == null && loading != null && loadingKey == walkKey)
+            {
+                if (!loading.IsCompleted) { waiting = true; return false; }
+                kept = loading.Status == TaskStatus.RanToCompletion ? loading.Result : null;
+                loading = null;
+                loadedKey = walkKey;
+                VisibilityWalkingCache.Adopt(kept);
+            }
+            else if (kept == null && loadedKey != walkKey)
+            {
+                // Looked for on disk once per key: what is not there is read from the scenes.
+                loading = VisibilityWalkingCache.Load(walkKey);
+                loadingKey = walkKey;
+                if (loading != null) { waiting = true; return false; }
+                loadedKey = walkKey;
+            }
+            if (kept == null) return false;
+            Walking = kept;
+            Error = null;
+            failedWalkKey = pendingWalkKey = null;
+            walkStamp++;
+            layoutKey = null;
+            return true;
+        }
+
+        /// <summary>Reads the walking again from the scenes, past what is kept for these settings.</summary>
+        public void ReadAgain(VisibilitySettings settings)
+        {
+            VisibilityWalkingCache.Forget(VisibilityWalking.Key(settings));
+            Refresh();
         }
 
         // Starts the job that reads the walking (the strip shows it a frame before the editor waits for the call); false
@@ -173,6 +220,7 @@ namespace SashaRX.UnityMeshLab
                 Walking = walking;
                 Error = error;
                 failedWalkKey = walking == null ? walkKey : null;
+                VisibilityWalkingCache.Put(walking);
                 walkStamp++;
                 layoutKey = null;
                 if (walking == null) Layout = null;

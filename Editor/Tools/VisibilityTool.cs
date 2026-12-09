@@ -143,6 +143,8 @@ namespace SashaRX.UnityMeshLab
         {
             SceneChanges(OnSceneChanged, true);
             SelectionChanges(OnSelectionChanged, true);
+            // The tab's own renderer switches are no change to the scenes the kept places were read from.
+            VisibilityWalkingCache.OwnToggles = ownToggles;
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
             Updates(PreviewStep, true);
@@ -158,8 +160,8 @@ namespace SashaRX.UnityMeshLab
         {
             SelectionChanges(OnSelectionChanged, false);
             Updates(PreviewStep, false);
-            // The walking may change while the tab is away; it is read again when it comes back.
-            preview.Refresh();
+            // The walking stays: the scenes are still watched while the tab is away (a change marks it out of date), and
+            // what was read is kept (VisibilityWalkingCache), so coming back reads nothing again.
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             DropPaint();
             SaveWindowPreferences();
@@ -198,7 +200,7 @@ namespace SashaRX.UnityMeshLab
             // The editor is live while the scenes are read: a change from here on makes the run's result stale.
             runStale = false;
             ownToggles.Clear();
-            var walking = preview.Current(runSettings);
+            var walking = preview.Current(runSettings) ?? VisibilityWalkingCache.Find(VisibilityWalking.Key(runSettings));
             var reading = new VisibilityScene.Reading(runSettings, walking);
             var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects);
             // In short main-thread steps, its plain-data work on a worker and a NavMesh built by Unity's asynchronous build.
@@ -574,6 +576,13 @@ namespace SashaRX.UnityMeshLab
                         UiTheme.NumberWidth))
                 {
                     preview.Refresh();
+                    Updates(PreviewStep, true);
+                }
+                else if (!preview.Outdated && !preview.Failed && preview.Walking != null && !preview.Busy && UiActions.Row("Read again",
+                        "The places are kept once read and taken again while the scenes stand as they were. Read them from the scenes anew.",
+                        UiTheme.RowWideButtonWidth))
+                {
+                    preview.ReadAgain(s);
                     Updates(PreviewStep, true);
                 }
             }
