@@ -299,6 +299,8 @@ namespace SashaRX.UnityMeshLab
         // A preset of the plan sets the model's row (the rows below keep what they set); Surface is the Simplified mode.
         void ApplyPreset(CollisionPresets.Preset preset)
         {
+            // The plan of the model shown now: one picked while another mode was drawn has not been read yet.
+            if (ctx?.LodGroup != null) LoadPlan(SourceMeshes());
             if (CollisionPresets.Apply(preset, plan))
             {
                 mode = CollisionMode.Parts;
@@ -657,9 +659,10 @@ namespace SashaRX.UnityMeshLab
                 string planned = JsonUtility.ToJson(plan);
                 // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
                 var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
+                bool wrap = WrapAvailable;
                 job.InSlices("Reading meshes", () => ReadParts(sources))
                    // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
-                   .OnWorker("Building the parts", worker => BuildParts(sources, plannedCopy, target, modelSize, worker), stallSeconds: 0)
+                   .OnWorker("Building the parts", worker => BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0)
                    .InSlices("Making meshes", () => MakeParts(sources, made, infos))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker), stallSeconds: 0);
                 job.Then((outcome, error) =>

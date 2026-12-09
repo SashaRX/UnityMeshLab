@@ -268,13 +268,21 @@ namespace SashaRX.UnityMeshLab
             // A collision object under the model that no saved generation of this tab made is made by hand.
             var ours = new List<string>();
             foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries)) ours.AddRange(SidecarStore.CollisionSources(fbx).Keys);
-            var hand = new HashSet<string>(StringComparer.Ordinal);
+            var hand = new List<(Transform parent, string key)>();
             foreach (var go in FindExistingCollisionObjects(root))
-                if (!ours.Any(key => MeshNaming.IsCollisionOf(go.name, key))) hand.Add(MeshNaming.GroupKey(go.name));
+                if (!ours.Any(key => MeshNaming.IsCollisionOf(go.name, key))) hand.Add((go.transform.parent, MeshNaming.GroupKey(go.name)));
+            // Where each name is in the model: two parts of one name under different nodes are two parts.
+            var places = new HashSet<(Transform parent, string key)>();
             var keys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var source in sources) keys.Add(GroupKeyOf(source));
+            foreach (var source in sources)
+            {
+                string key = GroupKeyOf(source);
+                keys.Add(key);
+                var at = NodeOf(root, source);
+                places.Add((at != null ? at.parent : null, key));
+            }
             // One named after no part is the whole model's: every part has it.
-            bool whole = hand.Any(key => !keys.Contains(key));
+            bool whole = hand.Any(made => !keys.Contains(made.key));
 
             var model = new Bounds();
             bool any = false;
@@ -291,7 +299,7 @@ namespace SashaRX.UnityMeshLab
                 else model = bounds;
                 any = true;
                 facts.TryGetValue(row, out var known);
-                known.handMade = whole || hand.Contains(GroupKeyOf(source));
+                known.handMade = whole || IsHandMade(hand, places, GroupKeyOf(source), node != null ? node.parent : null);
                 known.lods = LodLevels(source);
                 known.hullAir = -1;
                 facts[row] = known;
@@ -304,6 +312,18 @@ namespace SashaRX.UnityMeshLab
                 facts[pair.Key] = known;
             }
             return facts;
+        }
+
+        // A collision mesh made by hand is the part's when it has the part's name and stands beside it; one that
+        // stands beside no part of its name (at the model's root, say) is every such part's.
+        internal static bool IsHandMade(List<(Transform parent, string key)> hand, HashSet<(Transform parent, string key)> places, string key, Transform parent)
+        {
+            foreach (var made in hand)
+            {
+                if (made.key != key) continue;
+                if (made.parent == parent || !places.Contains((made.parent, key))) return true;
+            }
+            return false;
         }
 
         static string GroupKeyOf(Source source) =>
@@ -789,7 +809,7 @@ namespace SashaRX.UnityMeshLab
             if (resolved.method == CollisionPlan.Method.Auto)
             {
                 if (row.facts.handMade)
-                    UiStatus.Note("Auto keeps the collision mesh made by hand that is in the model. Name a method to make another in its place.");
+                    UiStatus.Note("Auto keeps the collision mesh made by hand that is in the model. Name a method to make another; the one made by hand stays in the model beside it until it is removed there.");
                 else if (row.facts.sizeShare < resolved.minDetail)
                     UiStatus.Note(FormattableString.Invariant($"Auto gives it no collider: it is {row.facts.sizeShare:0.#%} of the model's size, under Ignore Parts Under."));
                 return;
@@ -994,8 +1014,9 @@ namespace SashaRX.UnityMeshLab
 
         // Worker: plain arrays only. First each part is put together of its meshes, the elements the plan makes
         // parts of their own taken out of them as sources of their own, after their part; then every one is
-        // built. A part is one piece of work; its build looks at the cancel between its steps.
-        static void BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, UiJobWorker worker)
+        // built. A part is one piece of work; its build looks at the cancel between its steps. wrap: whether
+        // the Remesh library is on, read on the main thread.
+        static void BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
         {
             var all = new List<Source>();
             var numbered = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1003,7 +1024,7 @@ namespace SashaRX.UnityMeshLab
             {
                 worker.ThrowIfCancelled();
                 all.Add(part);
-                if (part.error == null) PutTogether(part, plan, target, modelSize, numbered, all);
+                if (part.error == null) PutTogether(part, plan, target, modelSize, wrap, numbered, all);
                 worker.Alive();
             }
             for (int i = 0; i < all.Count; i++)
@@ -1021,7 +1042,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A part's geometry in its frame: its meshes, without the elements that are parts of their own.
-        static void PutTogether(Source part, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize,
+        static void PutTogether(Source part, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap,
             Dictionary<string, int> numbered, List<Source> all)
         {
             bool built = IsBuilt(part);
@@ -1050,7 +1071,7 @@ namespace SashaRX.UnityMeshLab
                         if (!surface) apart[e] = false;
                         else if (!apart[e]) rest = true;
                         if (!apart[e]) continue;
-                        all.Add(ElementSource(member, e, plan, target, modelSize));
+                        all.Add(ElementSource(member, e, plan, target, modelSize, wrap));
                         apartCount++;
                     }
                 }
@@ -1066,7 +1087,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One element of a mesh as a source of its own, in its mesh's frame, where its collider is kept.
-        static Source ElementSource(PartMember member, int element, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize)
+        static Source ElementSource(PartMember member, int element, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap)
         {
             int number = member.firstElement + element;
             string row = CollisionPlan.Element(member.row, number);
@@ -1084,6 +1105,9 @@ namespace SashaRX.UnityMeshLab
                 decision = CollisionPlan.Decide(settings, target, facts),
                 node = new CollisionReport.Node { path = path, mesh = member.name },
             };
+            // As on a mesh's row: a wrap is not built where the project turned its library off (read on the main thread).
+            if (source.decision.method == CollisionPlan.Method.Wrap && source.decision.blocked == null && !wrap)
+                source.decision.blocked = WrapUnavailable;
             if (IsBuilt(source))
                 CollisionElements.Take(member.positions, member.indices, member.found, element, out source.positions, out source.indices);
             return source;

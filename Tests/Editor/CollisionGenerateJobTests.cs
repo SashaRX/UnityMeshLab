@@ -447,6 +447,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnElementNamedWrap_IsNotBuiltWhereTheRemeshLibraryIsOff()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Proxy);
+            CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 1)).method = CollisionPlan.Method.Wrap;
+            var off = MeshLabProjectSettings.Instance.disabledLibraryIds;
+            bool wasOff = off.Contains(MeshLabLibraries.Remesh);
+            if (!wasOff) off.Add(MeshLabLibraries.Remesh);
+            try
+            {
+                RunToEnd(tool.GenerateJob());
+                var node = tool.MadeOn(CollisionPlan.Element(Block(0), 1));
+                Assert.AreEqual(CollisionReport.Built.Failed, node.built, "no wrap is started without its library");
+                StringAssert.Contains("Remesh", node.error);
+                Assert.AreEqual(CollisionReport.Built.Proxy, tool.MadeOn(Block(0)).built, "the rest of the mesh is built");
+            }
+            finally
+            {
+                if (!wasOff) off.Remove(MeshLabLibraries.Remesh);
+            }
+        }
+
+        [Test]
         public void FindElements_ListsAMeshsElements_WithoutGenerating()
         {
             ModelOfElements();
@@ -484,6 +507,28 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(CollisionReport.Built.None, Report[1].built);
             Assert.AreEqual(0, Report[1].sourceTriangles, "its mesh was not read");
             StringAssert.Contains("smaller than", Report[1].why);
+        }
+
+        [Test]
+        public void AHandMadeMesh_IsThePartsBesideIt_OrEveryPartsOfItsNameWhenBesideNone()
+        {
+            var left = new GameObject("Left").transform;
+            var right = new GameObject("Right").transform;
+            var top = new GameObject("Top").transform;
+            owned.Add(left.gameObject);
+            owned.Add(right.gameObject);
+            owned.Add(top.gameObject);
+            // Two chairs of one name, under Left and under Right.
+            var places = new HashSet<(Transform, string)> { (left, "Chair"), (right, "Chair") };
+
+            var beside = new List<(Transform, string)> { (left, "Chair") };
+            Assert.IsTrue(CollisionMeshTool.IsHandMade(beside, places, "Chair", left));
+            Assert.IsFalse(CollisionMeshTool.IsHandMade(beside, places, "Chair", right), "the other chair has none");
+
+            var above = new List<(Transform, string)> { (top, "Chair") };
+            Assert.IsTrue(CollisionMeshTool.IsHandMade(above, places, "Chair", left), "one that stands beside no chair is every chair's");
+            Assert.IsTrue(CollisionMeshTool.IsHandMade(above, places, "Chair", right));
+            Assert.IsFalse(CollisionMeshTool.IsHandMade(above, places, "Table", left));
         }
 
         [Test]
