@@ -367,7 +367,7 @@ namespace SashaRX.UnityMeshLab
         static string DetachRefusal(string modelPath, IReadOnlyList<Transform> nodes)
         {
             // The files are read as saved.
-            AssetDatabase.SaveAssets();
+            SaveAssets();
             string guid = AssetDatabase.AssetPathToGUID(modelPath);
             var placedIds = new List<long>();
             foreach (var t in nodes)
@@ -522,7 +522,7 @@ namespace SashaRX.UnityMeshLab
                 for (var at = t.parent; at != null && at != common; at = at.parent) placed.Add(at);
                 for (var at = plan.mergeInto; at != null && at != common; at = at.parent) placed.Add(at);
             }
-            AssetDatabase.SaveAssets();
+            SaveAssets();
             var placedIds = new List<long>();
             foreach (var t in placed)
                 if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id)) placedIds.Add(id);
@@ -557,7 +557,7 @@ namespace SashaRX.UnityMeshLab
             if (data != null && (data.entries.Any(e => meshes.Contains(e.meshName)) || data.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName))))
                 return $"the sidecar keeps UV2 or collision of a mesh of {what}; it would be left behind";
             // The files are read as saved: unsaved references would be written by Run's save after this check.
-            AssetDatabase.SaveAssets();
+            SaveAssets();
             var ids = new List<long>();
             foreach (var t in removed)
                 foreach (var (_, obj) in Objects(t))
@@ -626,7 +626,7 @@ namespace SashaRX.UnityMeshLab
             IEnumerator<float> Saving()
             {
                 // The files are read as saved: an asset's unsaved edits go to its file first.
-                AssetDatabase.SaveAssets();
+                SaveAssets();
                 project.guid = AssetDatabase.AssetPathToGUID(modelPath);
                 yield return 1f;
             }
@@ -684,8 +684,7 @@ namespace SashaRX.UnityMeshLab
             void Commit()
             {
                 // Saved first, and the files changed since they were read read again (one listing of Assets/).
-                AssetDatabase.SaveAssets();
-                project.files?.Refresh();
+                SaveAssets();
                 // The editor was the user's while the worker edited: what the plan's checks refused (a reference to a
                 // node that leaves, an override, unsaved work, a holder gone) may have come since. The change is planned
                 // again, its checks with it, against the project as it is now; refused, the file is left as it was.
@@ -798,6 +797,14 @@ namespace SashaRX.UnityMeshLab
 
         [ThreadStatic] static Project current;
 
+        // Every save of this class: the assets' unsaved edits to their files, then the project's files as a staged change
+        // read them brought up to date, so its checks and rebind read what was just saved.
+        static void SaveAssets()
+        {
+            AssetDatabase.SaveAssets();
+            current?.files?.Refresh();
+        }
+
         // One change of the file in its three parts: Read (main thread, in steps), Edit (any thread, no Unity object)
         // and Commit (main thread: the save, the imports and the rebind, which must not stop half way).
         sealed class Running : IDisposable
@@ -828,7 +835,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // The rebind rewrites the saved files and reimports them: an asset's unsaved edits go
                 // to its file first, or the reimport would drop them (scenes and Prefab Mode are refused above).
-                AssetDatabase.SaveAssets();
+                SaveAssets();
                 yield return 0.4f;
                 oldIds = ObjectIds(plan);
                 yield return 0.7f;
@@ -895,7 +902,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 // And assets edited meanwhile go to their files before the rebind rewrites them.
-                AssetDatabase.SaveAssets();
+                SaveAssets();
                 try { document.SaveAtomic(plan.physicalPath); }
                 catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
                 {
