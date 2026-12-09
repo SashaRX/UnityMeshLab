@@ -298,8 +298,8 @@ namespace SashaRX.UnityMeshLab
                         doing = "closing the model's instance";
                         bench.Close();
                     }
-                    if (!stopAsked) foreach (var wait in Stage(model, "Collision", s => Collision(copy, s))) yield return wait;
-                    if (!stopAsked) foreach (var wait in Stage(model, "Check", s => Check(copy, s))) yield return wait;
+                    if (!stopAsked) foreach (var wait in Stage(model, "Collision", s => Collision(copy, bench, s))) yield return wait;
+                    if (!stopAsked) foreach (var wait in Stage(model, "Check", s => Check(copy, bench, s))) yield return wait;
                 }
             }
 
@@ -603,14 +603,32 @@ namespace SashaRX.UnityMeshLab
                 var before = File.GetLastWriteTimeUtc(copy);
                 doing = "starting the save";
                 bench.ctx.Assets.ExportFbxPublic(true, FbxExportIntent.All);
-                yield return () => !bench.ctx.Assets.Saving && UiJob.Current == null;
+                // The save is one job or two (the check of what to save, then the save itself, started a frame later):
+                // each is heard as it comes, so a Cancel in either is the stage's, and the run's.
+                var heard = new HashSet<UiJob>();
+                bool cancelled = false;
+                var assets = bench.ctx.Assets;
+                yield return () =>
+                {
+                    var job = UiJob.Current;
+                    if (job != null && heard.Add(job))
+                        job.Then((outcome, error) => cancelled |= outcome == UiJobOutcome.Cancelled);
+                    return !assets.Saving && UiJob.Current == null;
+                };
                 bool written = File.GetLastWriteTimeUtc(copy) != before;
                 s.note = written ? $"written, {new FileInfo(copy).Length / 1024} KB" : "the FBX was not written (see the messages)";
-                if (!written) s.status = SmokeStatus.Failed;
+                if (cancelled) s.status = SmokeStatus.Cancelled;
+                else if (!written) s.status = SmokeStatus.Failed;
+                else
+                {
+                    // What the read-back must find: the levels the instance held when it was saved, UV2 where the pipeline ran.
+                    bench.savedLevels = bench.lodsDone && bench.ctx.LodGroup ? bench.ctx.LodGroup.lodCount : 0;
+                    bench.savedUv2 = bench.uvDone;
+                }
             }
 
             // The Collision tab's making of the copy, by the plan saved with it or as a Static Prop, written into its FBX.
-            IEnumerator<Func<bool>> Collision(string copy, SmokeStage s)
+            IEnumerator<Func<bool>> Collision(string copy, Bench bench, SmokeStage s)
             {
                 var make = ModelCollision.Make;
                 if (make == null)
@@ -641,14 +659,16 @@ namespace SashaRX.UnityMeshLab
                     s.note = $"nothing written {by}: {made.refusal}{before}";
                     yield break;
                 }
+                bench.writtenColliders = made.colliders;
                 int failedParts = made.parts.Count(CollisionReport.Failed);
                 s.note = $"{made.colliders} collider meshes, {made.triangles} tris, {by}{before}" +
                     (failedParts > 0 ? $"; {failedParts} parts not built" : "") + (made.budget != null && made.budget.Over ? "; over the triangle limit" : "");
                 if (failedParts > 0) s.status = SmokeStatus.Warning;
             }
 
-            // The copy read back as Unity imported it last: its meshes, levels and collision.
-            IEnumerator<Func<bool>> Check(string copy, SmokeStage s)
+            // The copy read back as Unity imported it last: its meshes, levels and collision, held to what the stages
+            // before wrote (the levels saved, a collider made, UV2 where the pipeline ran).
+            IEnumerator<Func<bool>> Check(string copy, Bench bench, SmokeStage s)
             {
                 doing = "reading the copy back";
                 var asset = AssetDatabase.LoadAssetAtPath<GameObject>(copy);
@@ -659,12 +679,23 @@ namespace SashaRX.UnityMeshLab
                     yield break;
                 }
                 var filters = asset.GetComponentsInChildren<MeshFilter>(true).Where(f => f.sharedMesh).ToList();
-                int collision = filters.Count(f => MeshNaming.IsCollision(f.name));
+                var rendered = filters.Where(f => !MeshNaming.IsCollision(f.name)).ToList();
+                int collision = filters.Count - rendered.Count;
                 int levels = asset.GetComponentsInChildren<LODGroup>(true).Select(g => g.lodCount).DefaultIfEmpty(0).Max();
-                bool uv2 = filters.Where(f => !MeshNaming.IsCollision(f.name)).All(f => f.sharedMesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1));
-                s.note = $"{filters.Count - collision} meshes, {levels} LOD levels, {collision} collision meshes, UV2 {(uv2 ? "on every mesh" : "missing on some")}, " +
+                bool uv2 = rendered.Count > 0 && rendered.All(f => f.sharedMesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1));
+                s.note = $"{rendered.Count} meshes, {levels} LOD levels, {collision} collision meshes, UV2 {(uv2 ? "on every mesh" : "missing on some")}, " +
                     $"{new FileInfo(copy).Length / 1024} KB";
-                if (!uv2) s.status = SmokeStatus.Warning;
+                var lost = new List<string>();
+                if (rendered.Count == 0) lost.Add("no mesh to draw");
+                if (levels < bench.savedLevels) lost.Add($"{bench.savedLevels} LOD levels were saved, {levels} came back");
+                if (bench.writtenColliders > 0 && collision == 0) lost.Add($"{bench.writtenColliders} collider meshes were written, none came back");
+                if (bench.savedUv2 && !uv2) lost.Add("UV2 was saved, a mesh came back without it");
+                if (lost.Count > 0)
+                {
+                    s.status = SmokeStatus.Failed;
+                    s.note += "; lost: " + string.Join("; ", lost);
+                }
+                else if (!uv2) s.status = SmokeStatus.Warning;
             }
 
             void Finish()
@@ -705,6 +736,9 @@ namespace SashaRX.UnityMeshLab
             internal UvToolContext ctx;
             internal UvTransferWorkflow workflow;
             internal bool uvDone, lodsDone;
+            // What the read-back must find (Check): kept after Close.
+            internal int savedLevels, writtenColliders;
+            internal bool savedUv2;
             UvCanvasView canvas;
             UnityEngine.SceneManagement.Scene scene;
 
