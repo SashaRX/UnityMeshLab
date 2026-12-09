@@ -84,8 +84,82 @@ namespace SashaRX.UnityMeshLab
                         Recolour();
                     }
                 }
+                if (UiActions.Button("Take Out Picked", DetachTooltip, UiRole.Overwrite, DetachBlockedBy()))
+                    Later(StartDetach);
             }, ElementsTooltip);
             UiSection.Gap();
+        }
+
+        const string DetachTooltip =
+            "Takes the picked elements out of the mesh on every LOD where they are, in the FBX: from each LOD node they go to a new node beside " +
+            "it, {name}_Part{N} with the LOD suffix kept last (one N for the whole chain, so the parts switch with the LODs), placed where " +
+            "they were, with the node's materials and their polygons, " +
+            "UVs, normals and colours as the file has them; the node keeps the rest in its mesh (its name and ID kept). Scenes and " +
+            "prefabs using the model are rebound. The file cannot be undone.";
+
+        string DetachBlockedBy()
+        {
+            if (!ElementsShown || pickedElements.Count == 0) return "Pick elements in the 3D view first";
+            if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            if (elements.lods.Exists(l => l.node == 0)) return "The model's root shows this mesh: put the mesh on a child node first";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartDetach()
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (DetachBlockedBy() != null) return;
+            string modelPath = target.fbxPath;
+            var picks = new List<FbxNodeRename.ElementPick>();
+            for (int i = 0; i < elements.lods.Count; i++)
+            {
+                var places = elements.PickedPlaces(i, pickedElements);
+                if (places.Length == 0) continue;
+                var lod = elements.lods[i];
+                picks.Add(new FbxNodeRename.ElementPick
+                {
+                    path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[lod.node].model),
+                    meshName = lod.meshName,
+                    positions = places,
+                });
+            }
+            string what = string.Join(", ", picks.Select(p => $"'{CollisionHierarchyAnalyzer.NodeName(p.path)}'"));
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Taking the picked elements out of {what} in {System.IO.Path.GetFileName(modelPath)} (this holds the editor; hold Escape to stop)",
+                    () => outcome = FbxNodeRename.DetachElements(modelPath, picks))
+                .Then((_, error) =>
+                {
+                    if (error is System.OperationCanceledException) { resultState = UiState.NotRun; resultLine = "Stopped: the file was not changed"; }
+                    else if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = "The elements were not taken out: " + error.Message;
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = "The elements were not taken out: " + outcome.refusal; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"The picked elements of {what} are taken out; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    DropElements();
+                    draft = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
         }
 
         void StartElements()

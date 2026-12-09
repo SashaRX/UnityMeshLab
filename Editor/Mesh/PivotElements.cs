@@ -22,8 +22,10 @@ namespace SashaRX.UnityMeshLab
             public string name;
             /// <summary>Its LOD level from its name; -1 for a mesh with no LOD suffix.</summary>
             public int lodIndex;
-            /// <summary>The mesh in the instance root's space.</summary>
+            /// <summary>The mesh in the instance root's space, its name, and the map from its own space to the root's.</summary>
             public VertexPaintMesh mesh;
+            public string meshName;
+            public Matrix4x4 rootFromNode;
             public TriangleBvh rays;
             /// <summary>The element of each triangle of mesh.AllTriangles.</summary>
             public int[] triangleKey;
@@ -70,6 +72,8 @@ namespace SashaRX.UnityMeshLab
                     node = i,
                     name = n.name,
                     lodIndex = lod,
+                    meshName = mesh.name,
+                    rootFromNode = rootFromNode,
                     mesh = VertexPaintMesh.Read(mesh, rootFromNode, Mathf.Max(0, lod), elements.lods.Count),
                 });
             }
@@ -115,6 +119,18 @@ namespace SashaRX.UnityMeshLab
             for (int v = 0; v < mesh.VertexCount; v++)
                 if (picked.Contains(mesh.ElementKey(v))) seen.Add(mesh.VertexElement[v]);
             return seen.Count;
+        }
+
+        /// <summary>The places of a LOD's vertices whose element has one of the keys, in its mesh's own space.</summary>
+        internal Vector3[] PickedPlaces(int lod, ICollection<int> picked)
+        {
+            if (!Ready || picked.Count == 0) return System.Array.Empty<Vector3>();
+            var l = lods[lod];
+            var nodeFromRoot = l.rootFromNode.inverse;
+            var places = new List<Vector3>();
+            for (int v = 0; v < l.mesh.VertexCount; v++)
+                if (picked.Contains(l.mesh.ElementKey(v))) places.Add(nodeFromRoot.MultiplyPoint3x4(l.mesh.positions[v]));
+            return places.ToArray();
         }
 
         /// <summary>Main thread: a LOD's mesh in the instance root's space, each vertex coloured by its element.</summary>
