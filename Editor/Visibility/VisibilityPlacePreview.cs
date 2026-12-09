@@ -29,7 +29,16 @@ namespace SashaRX.UnityMeshLab
         // Why there is no walking or no layout (null: none of that).
         public string Error { get; private set; }
         // The scenes changed since the walking was read: it is still shown, and read again on Refresh.
-        public bool Outdated { get; private set; }
+        // Also when what is kept was dropped since the walking was taken (an asset its colliders are made of imported, a
+        // scene opened or closed): VisibilityWalkingCache.Generation moved on.
+        public bool Outdated
+        {
+            get => outdated || (Walking != null && walkGeneration != VisibilityWalkingCache.Generation);
+            private set => outdated = value;
+        }
+        bool outdated;
+        // VisibilityWalkingCache.Generation the walking shown was read or taken under.
+        int walkGeneration;
         // The last read found no walking: a change in the scenes may give one.
         public bool Failed => Walking == null && failedWalkKey != null;
         // A layout is being made for settings other than the shown one's, or the walking is being read.
@@ -168,6 +177,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (kept == null) return false;
             Walking = kept;
+            walkGeneration = VisibilityWalkingCache.Generation;
             Error = null;
             failedWalkKey = pendingWalkKey = null;
             walkStamp++;
@@ -189,6 +199,7 @@ namespace SashaRX.UnityMeshLab
             if (UiJob.BusyReason != null) return false;
             var copy = settings.Clone();
             int stamp = ++readStamp;
+            int generation = VisibilityWalkingCache.Generation;
             VisibilityWalking walking = null;
             string error = null;
             var read = new VisibilityScene.WalkingRead(copy, inSteps: true);
@@ -224,9 +235,12 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 Walking = walking;
+                // Read under the generation it started in: a drop since (an asset imported) shows it as out of date.
+                walkGeneration = generation;
                 Error = error;
                 failedWalkKey = walking == null ? walkKey : null;
-                VisibilityWalkingCache.Put(walking);
+                // Kept only when nothing was dropped while it was read.
+                if (generation == VisibilityWalkingCache.Generation) VisibilityWalkingCache.Put(walking);
                 walkStamp++;
                 layoutKey = null;
                 if (walking == null) Layout = null;
