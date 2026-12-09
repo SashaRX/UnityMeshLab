@@ -122,7 +122,7 @@ namespace SashaRX.UnityMeshLab
             if (requirements.smoothingGroups == RequirementLevel.Off
                 || !assetPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return;
             Dictionary<string, bool> smoothing;
-            try { smoothing = FbxUvSetNames.ReadLayers(AssetFilePath.Physical(assetPath)).smoothing; }
+            try { smoothing = ModelFileReads.Smoothing(AssetFilePath.Physical(assetPath)); }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException
                 || error is ArgumentException || error is IndexOutOfRangeException)
             {
