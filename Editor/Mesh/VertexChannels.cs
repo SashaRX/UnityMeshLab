@@ -25,17 +25,19 @@ namespace SashaRX.UnityMeshLab
 
         // ── channels written into an imported mesh ──
 
-        // The channels this class wrote into a mesh asset (a model's imported mesh) in memory, by mesh, each with the
-        // content it was left holding. A Save Project clears the mesh's dirty mark but never this, so a save still reads
-        // them as edits however it reaches the mesh (any tab's entries); a channel whose content changed since (an Undo
-        // of the write) no longer counts. Forgotten once the model's file is written and imported again.
+        // The channels this class writes into a mesh asset (a model's imported mesh) in memory, by mesh, each with the
+        // content it held before its first write since the import. A Save Project clears the mesh's dirty mark but never
+        // this, so a save still reads a channel as an edit however it reaches the mesh (any tab's entries) while the
+        // channel differs from what the import gave: every Undo back to it ends the edit, a partial one keeps it.
+        // Forgotten once the model's file is written and imported again.
         static readonly Dictionary<Mesh, Dictionary<FbxExportIntent, Hash128>> writtenInPlace = new Dictionary<Mesh, Dictionary<FbxExportIntent, Hash128>>();
 
-        static void NoteWritten(Mesh mesh, FbxExportIntent channel)
+        // Called before a write: the channel's content as the import left it, kept from the first write on.
+        static void BeforeWrite(Mesh mesh, FbxExportIntent channel)
         {
             if (mesh == null || !EditorUtility.IsPersistent(mesh)) return;
             if (!writtenInPlace.TryGetValue(mesh, out var channels)) writtenInPlace[mesh] = channels = new Dictionary<FbxExportIntent, Hash128>();
-            channels[channel] = ChannelContent(mesh, channel);
+            if (!channels.ContainsKey(channel)) channels[channel] = ChannelContent(mesh, channel);
         }
 
         // One channel's values: a UV set (one bit of FbxExportIntent's UV0–UV7) or the vertex colours.
@@ -60,15 +62,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The channels written into <paramref name="mesh"/>, a mesh asset, in memory since its last import that still
-        /// hold what was written.
+        /// The channels written into <paramref name="mesh"/>, a mesh asset, in memory since its last import that differ
+        /// from what the import gave.
         /// </summary>
         internal static FbxExportIntent WrittenInPlace(Mesh mesh)
         {
             if (mesh == null || !writtenInPlace.TryGetValue(mesh, out var channels)) return FbxExportIntent.None;
             var written = FbxExportIntent.None;
             foreach (var kv in channels)
-                if (ChannelContent(mesh, kv.Key) == kv.Value) written |= kv.Key;
+                if (ChannelContent(mesh, kv.Key) != kv.Value) written |= kv.Key;
             return written;
         }
 
@@ -164,6 +166,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (mesh == null || values == null || values.Length != mesh.vertexCount) return;
             if (undoLabel != null) Undo.RecordObject(mesh, undoLabel);
+            BeforeWrite(mesh, IntentOf(channel));
 
             if (IsColor(channel))
             {
@@ -207,7 +210,6 @@ namespace SashaRX.UnityMeshLab
                 }
                 mesh.SetUVs(uvIdx, uvs);
             }
-            NoteWritten(mesh, IntentOf(channel));
             RaiseChanged(mesh);
         }
 
@@ -270,9 +272,9 @@ namespace SashaRX.UnityMeshLab
             if (undoLabel != null) Undo.RecordObject(mesh, undoLabel);
             var arr = new Color32[mesh.vertexCount];
             for (int i = 0; i < arr.Length; i++) arr[i] = color32;
+            BeforeWrite(mesh, FbxExportIntent.VertexColors);
             mesh.colors32 = arr;
             EditorUtility.SetDirty(mesh);
-            NoteWritten(mesh, FbxExportIntent.VertexColors);
             RaiseChanged(mesh);
         }
 
@@ -281,8 +283,8 @@ namespace SashaRX.UnityMeshLab
         internal static void SetColors(Mesh mesh, Color[] colors)
         {
             if (mesh == null) return;
+            BeforeWrite(mesh, FbxExportIntent.VertexColors);
             mesh.colors = colors;
-            NoteWritten(mesh, FbxExportIntent.VertexColors);
             RaiseChanged(mesh);
         }
 
@@ -290,8 +292,8 @@ namespace SashaRX.UnityMeshLab
         internal static void SetUvs(Mesh mesh, int channel, Vector2[] uvs)
         {
             if (mesh == null) return;
+            if (channel >= 0 && channel < 8) BeforeWrite(mesh, (FbxExportIntent)(1 << channel));
             if (uvs == null) mesh.SetUVs(channel, (List<Vector2>)null); else mesh.SetUVs(channel, uvs);
-            if (channel >= 0 && channel < 8) NoteWritten(mesh, (FbxExportIntent)(1 << channel));
             RaiseChanged(mesh);
         }
 

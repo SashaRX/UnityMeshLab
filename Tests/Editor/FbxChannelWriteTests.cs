@@ -3254,8 +3254,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 mesh.SetUVs(2, new[] { new Vector2(.2f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
                 EditorUtility.ClearDirty(mesh);
                 Assert.IsFalse(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "the write undone: nothing to write");
+                // Two writes, the second undone: the first is still an edit.
                 VertexChannels.SetUvs(mesh, 2, new[] { new Vector2(.3f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                VertexChannels.SetUvs(mesh, 2, new[] { new Vector2(.4f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                mesh.SetUVs(2, new[] { new Vector2(.3f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
                 EditorUtility.ClearDirty(mesh);
+                Assert.IsTrue(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "the later write undone: the earlier one stays an edit");
                 VertexChannels.ForgetWritten(mesh);
                 Assert.IsFalse(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "once its file was written and imported, nothing again");
             }
