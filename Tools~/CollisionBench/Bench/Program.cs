@@ -18,7 +18,7 @@ namespace Bench
                 return new NUnitLite.AutoRun(typeof(Program).Assembly).Execute(args.Skip(1).ToArray());
             if (args.Length < 3)
             {
-                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: shapes, simplified, convex");
+                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: proxy, shapes, simplified, convex");
                 return 2;
             }
             string models = args[0], output = args[1];
@@ -68,7 +68,7 @@ namespace Bench
         }
 
         // Every file a run writes for a model: its source, its hand-made collider, a result per method.
-        static readonly string[] Kinds = { "source", "hand", "shapes", "simplified", "convex" };
+        static readonly string[] Kinds = { "source", "hand", "proxy", "shapes", "simplified", "convex" };
 
         static float Setting(string name, float fallback) =>
             Environment.GetEnvironmentVariable(name) is string text ? float.Parse(text, CultureInfo.InvariantCulture) : fallback;
@@ -90,6 +90,17 @@ namespace Bench
                         made.Add(new Group { name = source.name + (shape.kind == CollisionShapes.Kind.Box ? "_box" : "_hull") + n++, positions = shape.positions, indices = shape.indices });
                     return $"[elements={result.elements} pieces={result.pieces} absorbed={result.absorbed} leftOut={result.leftOut} boxes={result.boxes} hulls={result.hulls} joinedAt={result.joinedAt / result.tolerance:F1}x]";
                 }
+                case "proxy":
+                {
+                    var settings = CollisionProxy.Settings.Default;
+                    settings.tolerance = Setting("TOLERANCE", settings.tolerance);
+                    settings.maxTriangles = (int)Setting("MAX_TRIANGLES", settings.maxTriangles);
+                    settings.minDetail = Setting("MIN_DETAIL", settings.minDetail);
+                    var result = CollisionProxy.Build(source.positions, source.indices, settings);
+                    if (!result.ok) return "ERROR " + result.error;
+                    made.Add(new Group { name = source.name + "_proxy", positions = result.positions, indices = result.indices });
+                    return $"[elements={result.elements} boxes={result.boxes} hulls={result.hulls} surfaces={result.surfaces} absorbed={result.absorbed} leftOut={result.leftOut} raised={result.raisedTo / result.tolerance:F1}x{(result.overLimit ? " OVER" : "")}]";
+                }
                 case "simplified":
                 {
                     // The Collision tab's starting values.
@@ -98,10 +109,13 @@ namespace Bench
                         targetTriangles = CollisionSimplifier.DefaultTriangles, maxError = CollisionSimplifier.BudgetMaxError,
                         featureAngle = CollisionSimplifier.DefaultFeatureAngle, openMeshes = CollisionMeshBuilder.OpenMeshes.CloseHoles,
                     };
+                    settings.targetTriangles = (int)Setting("TRIANGLES", settings.targetTriangles);
+                    settings.maxError = Setting("MAX_ERROR", settings.maxError);
+                    settings.featureAngle = Setting("FEATURE_ANGLE", settings.featureAngle);
                     var result = CollisionSimplifier.Simplify(source.positions, source.indices, settings);
                     if (!result.ok) return "ERROR " + result.error;
                     made.Add(new Group { name = source.name + "_simplified", positions = result.positions, indices = result.indices });
-                    return "";
+                    return $"[{result.sourceTriangles} -> {result.indices.Length / 3}]";
                 }
                 case "convex":
                 {

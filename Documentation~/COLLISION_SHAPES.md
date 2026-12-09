@@ -1,5 +1,9 @@
 # Collision shapes
 
+> Superseded. Cutting a model's parts into boxes was turned down; the generator that keeps
+> every part whole is `CollisionProxy`, described in `COLLISION_PROXY.md`, and the Shapes mode
+> leaves the Collision tab. This page stays for its measurements of the generators before.
+
 The Collision tab's generator, rebuilt from what a hand-made collider is. This page says what
 the generator before it made on real models, how the new one works, and what it measures.
 The numbers come from `Tools~/CollisionBench` and can be measured again at any time.

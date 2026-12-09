@@ -3,8 +3,8 @@
 #   Tools~/CollisionBench/run.sh test
 #   Tools~/CollisionBench/run.sh bench <models dir with .obj> <out dir> [methods] [name filter]
 #   Tools~/CollisionBench/run.sh fbx <dir with .fbx> <models dir>      (needs assimp)
-# Needs the .NET 8 SDK and python3; "convex" and "simplified" also need cmake and a C++ compiler
-# (the native plugin is built for this machine). See README.md.
+# Needs the .NET 8 SDK, python3, cmake and a C++ compiler
+# (the native plugin, with the simplifier in it, is built for this machine). See README.md.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -34,20 +34,26 @@ quiet dotnet "$WORK/patch/Patch.dll" "$UNITY_LIB/UnityEditor.dll" "$WORK/shim/Un
 quiet dotnet build "$HERE/Bench/Bench.csproj" -c Release -o "$WORK/bench" -p:MeshLabBin="$WORK/package/bin" -p:UnityPatched="$WORK/unity"
 cp "$WORK/unity/"*.dll "$WORK/bench/"
 
+# The native plugin for this machine (the simplifier, the convex decompositions): built once from
+# a copy of the sources, so the build leaves Plugins/ alone.
+native() {
+  if [ ! -f "$WORK/native/libxatlas-unity.so" ] && [ ! -f "$WORK/native/libxatlas-unity.dylib" ]; then
+    rm -rf "$WORK/native-src" && mkdir -p "$WORK/native-src/Plugins" "$WORK/native"
+    cp -r "$ROOT/Native~" "$WORK/native-src/Native~"
+    quiet cmake -S "$WORK/native-src/Native~" -B "$WORK/native" -DCMAKE_BUILD_TYPE=Release
+    quiet cmake --build "$WORK/native" -j
+  fi
+  cp "$WORK/native/"libxatlas-unity.* "$WORK/bench/"
+}
+
 case "$mode" in
   test)
+    native
     dotnet "$WORK/bench/SashaRX.UnityMeshLab.Tests.Editor.dll" test --noresult "$@"
     ;;
   bench)
-    models="$1"; out="$2"; methods="${3:-shapes}"; filter="${4:-}"
-    if [[ "$methods" == *convex* || "$methods" == *simplified* ]] && [ ! -f "$WORK/native/libxatlas-unity.so" ] && [ ! -f "$WORK/native/libxatlas-unity.dylib" ]; then
-      # The plugin for this machine; a copy of the sources, so the build leaves Plugins/ alone.
-      rm -rf "$WORK/native-src" && mkdir -p "$WORK/native-src/Plugins" "$WORK/native"
-      cp -r "$ROOT/Native~" "$WORK/native-src/Native~"
-      quiet cmake -S "$WORK/native-src/Native~" -B "$WORK/native" -DCMAKE_BUILD_TYPE=Release
-      quiet cmake --build "$WORK/native" -j
-    fi
-    cp "$WORK/native/"libxatlas-unity.* "$WORK/bench/" 2>/dev/null || true
+    models="$1"; out="$2"; methods="${3:-proxy}"; filter="${4:-}"
+    if [[ "$methods" == *convex* || "$methods" == *simplified* || "$methods" == *proxy* ]]; then native; fi
     dotnet "$WORK/bench/SashaRX.UnityMeshLab.Tests.Editor.dll" "$models" "$out" "$methods" $filter
     python3 "$HERE/metrics.py" "$out" "hand,$methods"
     ;;
