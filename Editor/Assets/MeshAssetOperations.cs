@@ -1022,6 +1022,14 @@ namespace SashaRX.UnityMeshLab
             sourceSavesOpen = false;
             if (!sceneReloadPending) return;
             sceneReloadPending = false;
+            // The relink of a batch runs here, after the files' own timed lines: it gets a line of its own.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try { RelinkAfterSourceSaves(); }
+            finally { UvtLog.Info($"[FBX Export] After the save: relink of the model to the written files {clock.Elapsed.TotalSeconds:F2} s."); }
+        }
+
+        void RelinkAfterSourceSaves()
+        {
             if (workLeftUnsaved)
             {
                 UvtLog.Warn("[FBX Export] Some mesh edits are still unsaved. Their working copies stay loaded.");
@@ -1373,14 +1381,26 @@ namespace SashaRX.UnityMeshLab
                 }, scope);
         }
 
-        // One file of the hub's full save; true when it was written.
+        // One file of the hub's full save; true when it was written. Each phase's seconds go to the log when the file
+        // is done (the write's own phases come in under it), the line saying whether it was written.
         bool SaveDocumentGroup(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
+            bool overwriteSource, HierarchyExportBatch rebuilds)
+        {
+            using var phases = FbxSavePhases.Begin(string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath);
+            bool written = SaveDocumentGroupTimed(sourceFbxPath, group, outputFbxPath, overwriteSource, rebuilds);
+            if (written) FbxSavePhases.Written();
+            return written;
+        }
+
+        bool SaveDocumentGroupTimed(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
             bool overwriteSource, HierarchyExportBatch rebuilds)
         {
             var kv = new KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>(sourceFbxPath, group);
             // The plan reads renderer materials: previews (checker, AO, shells) must be off.
             RestoreAllPreviews();
+            FbxSavePhases.Mark("previews off");
             using var plan = FbxStructureWrite.Plan(sourceFbxPath, kv.Value, ctx.SourceLodIndex);
+            FbxSavePhases.Mark("plan");
             bool isVariant = !string.IsNullOrEmpty(outputFbxPath)
                 && !string.Equals(outputFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
             var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
@@ -1394,6 +1414,7 @@ namespace SashaRX.UnityMeshLab
             // file (other scenes' objects, prefab assets): read before the write, bound after it.
             var consumers = isVariant ? null : StructureConsumers(sourceFbxPath, plan);
             if (consumers != null && consumers.Refusals.Count > 0) plan.refusals.AddRange(consumers.Refusals);
+            FbxSavePhases.Mark("users of the model");
             // Reimport may replace the Unity objects. Capture every Weld target's identity first.
             weldsAwaitingImport.TryGetValue(sourceFbxPath, out var retry);
             var reshaped = new HashSet<MeshEntry>(kv.Value.Select(p => p.entry)
@@ -1508,9 +1529,11 @@ namespace SashaRX.UnityMeshLab
                         "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
                 else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
             }
+            FbxSavePhases.Mark("scene edits");
             consumers?.Apply();
             if (plan.splits.Count > 0 || plan.merges.Count > 0) boundsPending = true;
             AfterSourceSave(plan.lods.Count > 0, plan.splits.Count > 0 ? sourceFbxPath : null);
+            FbxSavePhases.Mark("relink");
             return written;
         }
 
@@ -1788,6 +1811,7 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn("[FBX Export] " + ex.Message);
                 }
                 written = true;
+                FbxSavePhases.Written();
                 if (overwriteSource) batch.OverwrittenFbxPaths.Add(sourceFbxPath);
                 UvtLog.Info($"[FBX Export] Exported ({FbxWriteSettings.FromProject().FormatName}) {entries.Count + collisions} mesh(es) -> {exportPath}");
             }

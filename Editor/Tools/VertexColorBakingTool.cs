@@ -67,6 +67,12 @@ namespace SashaRX.UnityMeshLab
         float faceAreaStrength = 0f;
         float ppBrightness = 0f;
         float ppContrast   = 1f;
+        // Lower LODs take LOD0's AO at their nearest point (VertexLodMatch), so a LOD switch shows the same shading.
+        bool matchLods = true;
+        // The map from the lower LODs to LOD0's surface, for the result it was made for (bakedRawAO's meshes).
+        VertexLodMatch.Sample[][] aoLodMap;
+        List<Mesh> aoLodMeshes;
+        Dictionary<Mesh, float[]> aoLodMapFor;
         // Bake settings
         bool  backfaceCulling = true;
         bool  cosineWeighted  = true;
@@ -557,6 +563,9 @@ namespace SashaRX.UnityMeshLab
         void ClearResults()
         {
             bakedRawAO = null;
+            aoLodMap = null;
+            aoLodMeshes = null;
+            aoLodMapFor = null;
             bakedFaceAreaAO = null;
             bakedFinalAO = null;
             bakedVertexCount = 0;
@@ -999,6 +1008,8 @@ namespace SashaRX.UnityMeshLab
             }
             ppBrightness = UiFields.Slider("Brightness", "Shift the AO: + lighter, - darker.", ppBrightness, -1f, 1f);
             ppContrast = UiFields.Slider("Contrast", "AO contrast around 0.5. Above 1: sharper; below 1: flatter.", ppContrast, 0f, 3f);
+            if (!hierarchyMode)
+                matchLods = UiFields.Check("Match LODs", "Every lower LOD takes LOD0's AO at its nearest point of LOD0's surface (facing its way), so the shading does not jump when the LODs switch. Off: each LOD keeps its own bake.", matchLods);
             if (EditorGUI.EndChangeCheck())
                 ApplyBlur();
         });
@@ -2358,6 +2369,40 @@ namespace SashaRX.UnityMeshLab
             if (ppBrightness != 0f || ppContrast != 1f)
                 foreach (var ao in bakedFinalAO.Values)
                     VertexChannels.Levels(ao, ppBrightness, ppContrast);
+
+            // 4. The lower LODs take LOD0's values.
+            if (matchLods && !hierarchyMode) MatchAoLods();
+        }
+
+        // Each lower LOD's AO becomes LOD0's at the nearest point of LOD0's surface. The map is made once per bake.
+        void MatchAoLods()
+        {
+            if (aoLodMapFor != bakedRawAO || aoLodMap == null)
+            {
+                aoLodMapFor = bakedRawAO;
+                aoLodMeshes = new List<Mesh>();
+                aoLodMap = null;
+                var entries = ActiveEntries();
+                var owners = new List<MeshEntry>();
+                foreach (var mesh in bakedRawAO.Keys)
+                {
+                    var owner = entries.FirstOrDefault(e => e != null && e.renderer != null &&
+                        (e.originalMesh == mesh || e.fbxMesh == mesh || e.repackedMesh == mesh || e.transferredMesh == mesh));
+                    if (owner == null) continue;
+                    aoLodMeshes.Add(mesh);
+                    owners.Add(owner);
+                }
+                var root = LayerModelRoot(owners);
+                var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
+                var read = new List<VertexPaintMesh>();
+                for (int i = 0; i < aoLodMeshes.Count; i++)
+                    read.Add(VertexPaintMesh.Read(aoLodMeshes[i], worldToModel * owners[i].renderer.transform.localToWorldMatrix,
+                        owners[i].lodIndex, i));
+                aoLodMap = VertexLodMatch.Map(read);
+            }
+            if (aoLodMap == null) return;
+            var values = aoLodMeshes.Select(m => bakedFinalAO.TryGetValue(m, out var v) ? v : null).ToArray();
+            VertexLodMatch.Apply(aoLodMap, values);
         }
 
         // ── Apply ──
