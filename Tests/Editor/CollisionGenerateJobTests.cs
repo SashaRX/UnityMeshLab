@@ -647,6 +647,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheViewsDrawEachPieceByTheMethodThatMadeIt()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            RunToEnd(tool.GenerateJob());
+            CollectionAssert.AreEqual(new[] { CollisionPlan.Method.Proxy, CollisionPlan.Method.Proxy }, tool.ShownMethods);
+            // The 3D view is handed one mesh of lines per piece, the same on every repaint, gone with the result.
+            var wire = tool.ShownWire(0);
+            Assert.AreEqual(MeshTopology.Lines, wire.GetTopology(0));
+            Assert.Greater(wire.vertexCount, 0);
+            Assert.AreSame(wire, tool.ShownWire(0));
+
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Hull;
+            RunToEnd(tool.GenerateJob());
+            CollectionAssert.AreEquivalent(new[] { CollisionPlan.Method.Proxy, CollisionPlan.Method.Hull }, tool.ShownMethods);
+            Assert.IsFalse(wire, "a new result gives up the lines of the one before");
+
+            // The modes that make no parts draw their result as before, with no key.
+            SetMode(false);
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ShownMethods);
+        }
+
+        [Test]
         public void OverTheModelsTriangleLimit_AProxyIsLoosened_AndTheResultSaysSo()
         {
             Model(2);

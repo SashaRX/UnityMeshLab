@@ -326,6 +326,10 @@ With the models set to Dynamic (`TARGET=dynamic`) Auto is the compound of the se
   model is shown again; until a save it lives in the window, per model.
 - A result that made no mesh is saved too: with every part None the save takes the collision
   saved for the model out of the sidecar and its nodes out of the FBX.
+- The Scene view and the tab's 3D view draw the result piece by piece, each collider's edges
+  in the colour of the method that made it (`CollisionPalette`: proxy, wrap, LOD, compound,
+  hull, primitive), and the result has the key to the colours of the methods it holds. A mesh
+  that keeps several colliders together (a part and its elements) shows each in its own.
 
 ### The mesh made by hand, once a method is named
 
@@ -496,8 +500,7 @@ it, not a way to make any model fit.
 
 ## What follows
 
-- A live preview: each row's result made in the background and the Scene view coloured by
-  method.
+- A live preview: each row's result made in the background as its settings change.
 - The plan's rules run in batch through Prepare.
 
 ## Measuring again
