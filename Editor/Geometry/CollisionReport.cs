@@ -262,8 +262,10 @@ namespace SashaRX.UnityMeshLab
             internal string name;
             internal bool stays;
             // Why it stays: the part it is also the collision of and what that part came to ("keeps it", "has no
-            // collider", "was not built"), or what stands under it that is no collision node.
+            // collider", "was not built"), or what stands under it that is not its to take: a node that is no
+            // collision node, or (holdsCollision) the collision of another name.
             internal string part, why, holds;
+            internal bool holdsCollision;
         }
 
         /// <summary>What the save does with a collision mesh made by hand, as one line.</summary>
@@ -273,7 +275,8 @@ namespace SashaRX.UnityMeshLab
                 return $"'{made.name}', made by hand, leaves the FBX with the save: the collision made here takes its place. " +
                        "A collider that uses its mesh is left without one until it is made again (Prepare)";
             if (made.holds != null)
-                return $"'{made.name}', made by hand, stays in the FBX beside the collision made here: it holds '{made.holds}', which is no collision node";
+                return $"'{made.name}', made by hand, stays in the FBX beside the collision made here: it holds '{made.holds}', " +
+                       (made.holdsCollision ? "which is the collision of another part" : "which is no collision node");
             return $"'{made.name}', made by hand, stays in the FBX beside the collision made here: it is also the collision of {made.part}, which {made.why}";
         }
 

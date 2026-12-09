@@ -347,7 +347,8 @@ source keeps it). The rule is about what the mesh is the collision of:
 - A mesh left out of the generation (not included in Setup) is a part of the model all the
   same: its own hand-made mesh is not touched, and the whole model's stays while it is out.
 - The mesh leaves with what stands under it (its hulls). One that holds a node that is no
-  collision node stays, and the result names the node.
+  collision node, or a collision node of another name (another part's, standing under it),
+  stays, and the result names the node.
 
 The result lists each such mesh with what the save does with it, and the save's log names what
 it removed. A collider that uses the removed mesh (a MeshCollider on a prefab) is left without

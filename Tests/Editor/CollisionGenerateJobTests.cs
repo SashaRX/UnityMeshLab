@@ -647,6 +647,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AHandMadeMeshThatHoldsAnotherPartsCollision_Stays()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.None;
+            // The second block's collision mesh stands under the first one's: taking the first out would take it too.
+            var hand = HandMade("Block0_COL", Ctx.LodGroup.transform);
+            HandMade("Block1_COL", hand.transform);
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.AreEqual(1, tool.HandMadeReport.Count);
+            var words = tool.HandMadeReport[0];
+            Assert.AreEqual("Block0_COL", words.name);
+            Assert.IsTrue(words.stays);
+            Assert.AreEqual("Block1_COL", words.holds);
+            Assert.IsTrue(words.holdsCollision);
+        }
+
+        [Test]
         public void AHandMadeMeshOfAPartLeftOutOfTheGeneration_Stays()
         {
             Model(2);

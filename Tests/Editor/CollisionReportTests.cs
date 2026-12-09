@@ -408,6 +408,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var holds = new CollisionReport.HandMade { name = "Crate_COL", stays = true, holds = "Socket" };
             StringAssert.Contains("it holds 'Socket', which is no collision node", CollisionReport.Line(holds));
+            var another = new CollisionReport.HandMade { name = "Crate_COL", stays = true, holds = "Lid_COL", holdsCollision = true };
+            StringAssert.Contains("it holds 'Lid_COL', which is the collision of another part", CollisionReport.Line(another));
 
             var node = new CollisionReport.Node { path = "Chair[0]", built = CollisionReport.Built.Lod, lod = 1, sourceTriangles = 900, resultTriangles = 120 };
             string text = CollisionReport.Text(new[] { node }, new[] { leaves, shared });

@@ -1521,7 +1521,7 @@ namespace SashaRX.UnityMeshLab
                     words.part = leftOut[outside].name;
                     words.why = "is left out of the generation";
                 }
-                else if ((words.holds = OtherUnder(hand.node)) != null) words.stays = true;
+                else if ((words.holds = OtherUnder(hand.node, hand.key, out words.holdsCollision)) != null) words.stays = true;
                 else
                 {
                     var mesh = its[0].entry?.fbxMesh;
@@ -1536,14 +1536,21 @@ namespace SashaRX.UnityMeshLab
 
         static Transform ParentOf(PartMember member) => member.node != null ? member.node.parent : null;
 
-        // The first node under a collision object that is no collision node itself: what would leave the file with it.
-        static string OtherUnder(Transform node)
+        // The first node under a collision object that would leave the file with it and is not its to take: one
+        // that is no collision node, or the collision of another name (another part's, standing under this one).
+        internal static string OtherUnder(Transform node, string key, out bool collision)
         {
+            collision = false;
             for (int i = 0; i < node.childCount; i++)
             {
                 var child = node.GetChild(i);
                 if (!MeshNaming.IsCollision(child.name)) return child.name;
-                string below = OtherUnder(child);
+                if (!string.Equals(MeshNaming.GroupKey(child.name), key, StringComparison.Ordinal))
+                {
+                    collision = true;
+                    return child.name;
+                }
+                string below = OtherUnder(child, key, out collision);
                 if (below != null) return below;
             }
             return null;
