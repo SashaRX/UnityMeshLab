@@ -102,7 +102,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var context = CreateBarrier(out var full, out var filter);
             int fullTris = LodMeshData.TriangleCount(full);
             Assert.That(Generate(context, Options(reduceSource: true)).ok, Is.True);
-            owned.Add(filter.sharedMesh);
+            var first = filter.sharedMesh;
+            owned.Add(first);
 
             var again = Generate(context, Options(reduceSource: true, sourceRatio: .6f));
             Assert.That(again.ok, Is.True, again.error);
@@ -110,12 +111,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(again.perLod.Find(info => info.lodLevel == 0).core.sourceTriangles, Is.EqualTo(fullTris),
                 "reduced again from the full mesh, not from the reduction");
             Assert.That(LodSourceReductions.FullOf(filter.sharedMesh), Is.SameAs(full));
+            Assert.That(first == null, Is.True, "the reduction it replaced, shown by no renderer, is released (through Undo)");
 
             var kept = Generate(context, Options(reduceSource: false));
             Assert.That(kept.ok, Is.True, kept.error);
             Assert.That(filter.sharedMesh, Is.SameAs(full), "the source level shows its full mesh again");
             Assert.That(kept.perLod.Exists(info => info.lodLevel == 0), Is.False);
             Assert.That(kept.perLod.Find(info => info.lodLevel == 1).core.sourceTriangles, Is.EqualTo(fullTris));
+        }
+
+        [Test]
+        public void AReductionWithKeptLevelsBetweenIsRefused()
+        {
+            var context = CreateBarrier(out _, out var filter);
+            var mesh = filter.sharedMesh;
+            var result = LodPipelineOps.Generate(context, 2, Options(reduceSource: true), replaceGenerated: true);
+            Assert.That(result.ok, Is.False);
+            Assert.That(result.error, Does.Contain("follow"));
+            Assert.That(filter.sharedMesh, Is.SameAs(mesh));
         }
 
         [Test]

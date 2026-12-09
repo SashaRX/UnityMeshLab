@@ -459,6 +459,13 @@ namespace SashaRX.UnityMeshLab
                 opts.ratios = (float[])opts.ratios.Clone();
                 if (opts.pixelErrors != null) opts.pixelErrors = (float[])opts.pixelErrors.Clone();
                 if (opts.reduceSource && !(opts.sourceRatio > 0 && opts.sourceRatio <= 1)) { error = "The source level's ratio must be above 0 and at most 1"; return null; }
+                // The reduced source leads the chain as the level before the generated ones: with levels kept between
+                // them, its error would be set at another level's height and its edges treated as that level's.
+                if (opts.reduceSource && startLod != ctx.SourceLodIndex + 1)
+                {
+                    error = $"LOD{ctx.SourceLodIndex} can be reduced only when the generated levels follow it (LOD{ctx.SourceLodIndex + 1} on), not after kept levels";
+                    return null;
+                }
                 var sources = new List<(MeshEntry entry, Mesh mesh)>();
                 foreach (var e in ctx.MeshEntries)
                 {
@@ -544,6 +551,7 @@ namespace SashaRX.UnityMeshLab
                 const string undoName = "Reduce Source Level";
                 var swaps = new List<SourceSwap>();
                 var reducedByChain = new Dictionary<CoreChain, Mesh>();
+                var displaced = new HashSet<Mesh>();
                 for (int sourceIdx = 0; sourceIdx < sourceMeshes.Count; sourceIdx++)
                 {
                     var (entry, full) = sourceMeshes[sourceIdx];
@@ -570,11 +578,18 @@ namespace SashaRX.UnityMeshLab
                         shown = LodSourceReductions.FullOf(filter.sharedMesh);
                         if (shown == null) continue;
                     }
+                    // A reduction an earlier run made, now replaced: released below once no renderer shows it.
+                    var before = filter.sharedMesh;
+                    if (before != null && before != shown && LodSourceReductions.FullOf(before) != null && !AssetDatabase.Contains(before))
+                        displaced.Add(before);
                     Undo.RecordObject(filter, undoName);
                     filter.sharedMesh = shown;
                     if (PrefabUtility.IsPartOfPrefabInstance(filter)) PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
                     swaps.Add(new SourceSwap { entry = entry, shown = shown, full = full, reduced = opts.reduceSource });
                 }
+                // Through Undo: an Undo of the generation brings the earlier reduction back on its renderers.
+                foreach (var old in displaced.Where(mesh => !LodGroupUtility.IsMeshReferenced(mesh)))
+                    Undo.DestroyObjectImmediate(old);
                 return swaps;
             }
 

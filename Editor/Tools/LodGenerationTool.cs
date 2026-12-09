@@ -485,7 +485,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The source level's own reduction: off by default, the source stays as it is.</summary>
         void DrawSourceReduction()
         {
-            int sourceLod = Mathf.Max(0, baselineStartLod - 1);
+            int sourceLod = Context != null ? Context.SourceLodIndex : 0;
+            if (baselineStartLod != sourceLod + 1)
+            {
+                UiStatus.Line(UiState.NotRun, $"LOD{sourceLod} is not reduced: kept levels stand between it and the generated ones",
+                    $"Reduce LOD{sourceLod} works when the generated levels follow it directly.");
+                return;
+            }
             reduceSource = UiFields.Check($"Reduce LOD{sourceLod}", $"Make LOD{sourceLod} lighter too: its renderers take the reduced mesh " +
                 "(saved into the FBX like any edit), and the other levels are still made from the full mesh. Off, a reduction made before is undone.",
                 reduceSource);
@@ -648,7 +654,7 @@ namespace SashaRX.UnityMeshLab
         {
             count = generateLodCount, ratios = generateLodRatios, firstGeneratedLod = startLod, core = core,
             pixelErrors = generateLodPixelErrors,
-            reduceSource = reduceSource, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
+            reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };
 
         internal static float[] SteppedRatios(float sourceRatio,float reduction,int count)
