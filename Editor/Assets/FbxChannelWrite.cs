@@ -246,6 +246,15 @@ namespace SashaRX.UnityMeshLab
             // The import that follows a source save recreates the file's meshes: the renderers
             // showing them are noted now, by name, so a node whose name differs from its mesh's
             // (Wheel_LOD0 showing Wheel) takes the recreated mesh after the import.
+            // Written by this session from these very meshes and untouched since: nothing to write, known before any import.
+            Hash128? savedContent = validationOnly || hasStructure || shadingSelection != null ? null : SavedContent(sourceFbxPath, entries, intent);
+            if (savedContent.HasValue && SavedAsIs(sourceFbxPath, targetFbxPath, savedContent.Value))
+            {
+                UvtLog.Info($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': nothing changed since its last save; file left as is.");
+                run.outcome = FbxWriteOutcome.Unchanged;
+                run.over = true;
+                yield break;
+            }
             var bindings = !isVariant && sceneRoot != null && !validationOnly ? FbxExport.CaptureSceneMeshReferences(sourceFbxPath, entries) : null;
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             bool swapUv = importer != null && importer.swapUVChannels;
@@ -464,6 +473,9 @@ namespace SashaRX.UnityMeshLab
             catch (Exception) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
             finally { FbxSavePhases.Mark("write FBX"); }
             FbxSavePhases.Written();
+            // The file is written: what follows (its import, the scene relinked to it) is no longer stopped by a Cancel,
+            // which waits for the file's last step. Each is a step of its own, so the editor draws between them.
+            using var pastCancel = sliced ? UiJob.HoldCancel() : null;
             string format = $"FBX {document.Major}.{document.Minor}, {FbxWriteSettings.FromProject().FormatName}";
             if (meshesWritten > 0)
                 UvtLog.Info($"[FBX Export] {meshesWritten} mesh(es), {cornersWritten} corner value(s) of {string.Join(", ", channelsWritten.OrderBy(c => c))} -> {targetFbxPath} " +
@@ -476,6 +488,7 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': {splitPolygons} polygon(s) (quads or n-gons) were split into triangles " +
                     "where a new UV seam runs through them; the file's other polygons are as they were.");
             foreach (string warning in options.warnings) UvtLog.Warn($"[FBX Export] {warning} -> {targetFbxPath}");
+            if (sliced) yield return 0.85f;
 
             // A save-as outside the project is a plain file; nothing to import.
             if (!inProject)
@@ -493,7 +506,7 @@ namespace SashaRX.UnityMeshLab
             // foliage variants instead propagate import failures and remove the failed output. The
             // postprocessor consumes the overwrite marker; an import that throws before it runs
             // must not leave it for a later, unrelated import.
-            bool configured = true;
+            bool configured = true, importFailed = false;
             void ConfigureVariant()
             {
                 ConfigureLikeSource(sourceFbxPath, targetFbxPath, uv1Changed, options.materialRemaps);
@@ -534,11 +547,6 @@ namespace SashaRX.UnityMeshLab
                     }
                     finally { FbxSavePhases.Mark("import"); }
                 }
-                else if (!isVariant && sceneRoot != null)
-                {
-                    bindings?.Relink(sourceFbxPath);
-                    FbxExport.RelinkSceneMeshReferences(sourceFbxPath, null, sceneRoot);
-                }
             }
             catch (Exception ex)
             {
@@ -546,9 +554,28 @@ namespace SashaRX.UnityMeshLab
                 if (weld != null && !isVariant) weld.retryImport = configured;
                 // The file still needs an import: the caller hears it as written without its import set up.
                 configured = false;
+                importFailed = true;
                 UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written, but setting up or running its import failed: {ex.Message}. Reimport it once the cause is fixed.");
                 UvtLog.Verbose(ex.ToString());
             }
+            // The scene takes the imported meshes in a step of its own, after the import's.
+            if (!importFailed && !isVariant && sceneRoot != null)
+            {
+                if (sliced) yield return 0.95f;
+                try
+                {
+                    bindings?.Relink(sourceFbxPath);
+                    FbxExport.RelinkSceneMeshReferences(sourceFbxPath, null, sceneRoot);
+                }
+                catch (Exception ex)
+                {
+                    if (weld != null) weld.retryImport = configured;
+                    configured = false;
+                    UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written and imported, but relinking the scene to it failed: {ex.Message}. Reimport it once the cause is fixed.");
+                    UvtLog.Verbose(ex.ToString());
+                }
+            }
+            if (configured && !hasStructure && shadingSelection == null && savedContent.HasValue) RememberSaved(sourceFbxPath, targetFbxPath, savedContent.Value);
             run.outcome = configured ? FbxWriteOutcome.Written : FbxWriteOutcome.WrittenUnconfigured;
             run.over = true;
         }
@@ -934,6 +961,84 @@ namespace SashaRX.UnityMeshLab
             return donors;
         }
 
+        // What each file was last written with by a save of this session: the working meshes' content and the file's and
+        // its .meta's length and time once written and imported. A save that finds both as they were has nothing to
+        // write and is left before any import (a second Save right after the first): an import of the written file
+        // gives meshes the working copies no longer compare with cheaply, which would otherwise take two imports to
+        // find out. Anything else that touched the file or its import settings changes a stamp, and the save runs.
+        static readonly Dictionary<string, (Hash128 content, string stamp)> lastSaved = new Dictionary<string, (Hash128, string)>(StringComparer.OrdinalIgnoreCase);
+
+        static string FileStamp(string assetPath)
+        {
+            string full = Path.GetFullPath(assetPath);
+            var file = new FileInfo(full);
+            var meta = new FileInfo(full + ".meta");
+            if (!file.Exists) return null;
+            return file.Length + ":" + file.LastWriteTimeUtc.Ticks + ":" + (meta.Exists ? meta.Length + ":" + meta.LastWriteTimeUtc.Ticks : "-");
+        }
+
+        /// <summary>The content of the working meshes a save of <paramref name="entries"/> reads, for <paramref name="intent"/>.</summary>
+        internal static Hash128 SavedContent(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent)
+        {
+            var hash = new Hash128();
+            hash.Append(sourceFbxPath);
+            hash.Append((int)intent);
+            foreach (var entry in entries)
+            {
+                var source = entry.originalMesh ?? entry.fbxMesh;
+                var working = entry.repackedMesh ?? entry.transferredMesh ?? source;
+                hash.Append(entry.fbxMesh != null ? entry.fbxMesh.name : "-");
+                hash.Append((int)entry.writtenChannels);
+                if (working == null) { hash.Append(-1); continue; }
+                hash.Append(working.vertexCount);
+                if (!working.isReadable)
+                {
+                    // A mesh that cannot be read is told apart by its object: a new one is a new edit.
+                    hash.Append(working.GetInstanceID());
+                    continue;
+                }
+                hash.Append(working.vertices);
+                var uvs = new List<Vector4>();
+                for (int ch = 0; ch < 8; ch++)
+                {
+                    if (!working.HasVertexAttribute((VertexAttribute)((int)VertexAttribute.TexCoord0 + ch))) continue;
+                    working.GetUVs(ch, uvs);
+                    hash.Append(ch);
+                    hash.Append(uvs.ToArray());
+                }
+                // Colours at full precision: a float colour stream is written and compared as floats.
+                if (working.HasVertexAttribute(VertexAttribute.Color))
+                {
+                    hash.Append((int)working.GetVertexAttributeFormat(VertexAttribute.Color));
+                    hash.Append(working.colors);
+                }
+                if (working.HasVertexAttribute(VertexAttribute.Normal)) hash.Append(working.normals);
+                if (working.HasVertexAttribute(VertexAttribute.Tangent)) hash.Append(working.tangents);
+            }
+            return hash;
+        }
+
+        /// <summary>Whether <paramref name="targetFbxPath"/> was written by this session from <paramref name="content"/> and is as it was left.</summary>
+        internal static bool SavedAsIs(string sourceFbxPath, string targetFbxPath, Hash128 content)
+        {
+            if (!lastSaved.TryGetValue(targetFbxPath, out var saved) || saved.content != content) return false;
+            string stamp = SavedStamp(sourceFbxPath, targetFbxPath);
+            return stamp != null && saved.stamp == stamp;
+        }
+
+        static void RememberSaved(string sourceFbxPath, string targetFbxPath, Hash128 content)
+            => lastSaved[targetFbxPath] = (content, SavedStamp(sourceFbxPath, targetFbxPath));
+
+        // A variant written from another file is as it was left only while that source, read for everything the
+        // working meshes leave alone, and its import settings are as they were too.
+        static string SavedStamp(string sourceFbxPath, string targetFbxPath)
+        {
+            string target = FileStamp(targetFbxPath);
+            if (target == null || string.Equals(sourceFbxPath, targetFbxPath, StringComparison.OrdinalIgnoreCase)) return target;
+            string source = FileStamp(sourceFbxPath);
+            return source == null ? null : target + "|" + source;
+        }
+
         /// <summary>
         /// Whether a save of <paramref name="entries"/> into <paramref name="sourceFbxPath"/> would write a channel for
         /// <paramref name="intent"/>, read as the write reads them but without the lightmap UV baseline: true may still find
@@ -941,6 +1046,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, ICollection<string> skip = null)
         {
+            if (SavedAsIs(sourceFbxPath, sourceFbxPath, SavedContent(sourceFbxPath, entries, intent))) return false;
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             bool fileNormals = importer != null && importer.importNormals == ModelImporterNormals.Import;
             var capture = new Capture

@@ -437,9 +437,53 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Asks the job to stop. The stage in flight ends at its next safe point; Then gets Cancelled.</summary>
+        // Holds of Cancel (HoldCancel) open now, and whether a Cancel waits for the last to end.
+        int cancelHolds;
+        bool cancelWaiting;
+
+        /// <summary>
+        /// From here until the returned scope is disposed, a Cancel of the current job waits: the job's steps go on, and
+        /// the Cancel takes effect at the first step boundary after it. For work past its point of no return split into
+        /// steps so the editor draws between them (a file written, then imported, then the scene relinked to it). Null
+        /// with no job running.
+        /// </summary>
+        internal static IDisposable HoldCancel()
+        {
+            var job = Current;
+            if (job == null) return null;
+            job.cancelHolds++;
+            return new CancelHold(job);
+        }
+
+        /// <summary>Whether a Cancel of this job waits for a HoldCancel scope to end: its steps past a point of no return go on.</summary>
+        internal bool CancelHeld => IsRunning && cancelHolds > 0;
+
+        sealed class CancelHold : IDisposable
+        {
+            UiJob job;
+            internal CancelHold(UiJob job) => this.job = job;
+
+            public void Dispose()
+            {
+                var held = job;
+                job = null;
+                if (held == null || --held.cancelHolds > 0) return;
+                if (held.cancelWaiting)
+                {
+                    held.cancelWaiting = false;
+                    held.Cancel();
+                }
+            }
+        }
+
         internal void Cancel()
         {
             if (!IsRunning || cancelRequested || stall != null) return;
+            if (cancelHolds > 0)
+            {
+                cancelWaiting = true;
+                return;
+            }
             cancelRequested = true;
             sinceCancel = Stopwatch.StartNew();
             cancellation.Cancel();
@@ -614,7 +658,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (stall != null) throw stall;
             // Cancel asked while the step holds the editor (Escape, UiEscapeStop) is seen here: the strip cannot be pressed.
-            if (cancelRequested || UvProgress.CancelRequested) throw new OperationCanceledException();
+            if (cancelHolds == 0 && (cancelRequested || UvProgress.CancelRequested)) throw new OperationCanceledException();
             long now = Stopwatch.GetTimestamp();
             // The step's first progress told is a move: none was told before it (NaN).
             bool moved = float.IsNaN(holdFraction) || Math.Abs(progress - holdFraction) > 1e-6f || detail != holdDetail;
