@@ -58,6 +58,15 @@ namespace SashaRX.UnityMeshLab
         /// root. A lightmap that cannot be read is left out, with a warning.
         /// </summary>
         public static VertexSceneLighting Capture(Transform root, IReadOnlyList<Renderer> renderers, VertexPaintModel model)
+            => root == null ? null : Capture(root, root.localToWorldMatrix, renderers, model);
+
+        /// <summary>
+        /// As <see cref="Capture(Transform, IReadOnlyList{Renderer}, VertexPaintModel)"/>, with the model's positions
+        /// in the frame <paramref name="modelToWorld"/> maps to the world (the identity for a model read in world
+        /// space); <paramref name="root"/> is the object whose renderers are the model's own.
+        /// </summary>
+        public static VertexSceneLighting Capture(Transform root, Matrix4x4 modelToWorld, IReadOnlyList<Renderer> renderers,
+            VertexPaintModel model)
         {
             if (root == null || model == null || renderers == null) return null;
             float diagonal = Mathf.Max(model.frame.size.magnitude, 1e-3f);
@@ -101,8 +110,8 @@ namespace SashaRX.UnityMeshLab
             }
             string summary = $"{lightmapped} of {count} mesh(es) lightmapped, {probed} with a light probe" +
                              (string.IsNullOrEmpty(beauty.occluderSummary) ? "" : "; " + beauty.occluderSummary);
-            var casters = CaptureOwnCasters(root, lodOf, meshLods);
-            return new VertexSceneLighting(beauty, root.localToWorldMatrix, diagonal, layers, lightmaps, grids, model.meshes,
+            var casters = CaptureOwnCasters(root, modelToWorld.inverse, lodOf, meshLods);
+            return new VertexSceneLighting(beauty, modelToWorld, diagonal, layers, lightmaps, grids, model.meshes,
                 meshLods, casters, summary);
         }
 
@@ -121,8 +130,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The model's own shadow casters (main thread): the renderers under the root that the scene's capture
-        // leaves out (rootCasts off), grouped by the LOD they are shown with, in the root's frame.
-        static Dictionary<int, RemeshSource> CaptureOwnCasters(Transform root, Dictionary<Renderer, int> lodOf, int[] meshLods)
+        // leaves out (rootCasts off), grouped by the LOD they are shown with, in the model's frame.
+        static Dictionary<int, RemeshSource> CaptureOwnCasters(Transform root, Matrix4x4 worldToModel,
+            Dictionary<Renderer, int> lodOf, int[] meshLods)
         {
             var own = new List<Renderer>();
             foreach (var r in RemeshSource.CollectSceneShadowCasters(includeHigherLods: true))
@@ -140,7 +150,7 @@ namespace SashaRX.UnityMeshLab
                     return k == key || k == with;
                 });
                 if (chosen.Count == 0) continue;
-                try { result[key] = RemeshSource.Capture(root.worldToLocalMatrix, chosen, required: false, geometryOnly: true); }
+                try { result[key] = RemeshSource.Capture(worldToModel, chosen, required: false, geometryOnly: true); }
                 catch (InvalidOperationException) { /* nothing capturable: that LOD casts no shadow of its own */ }
             }
             return result;
