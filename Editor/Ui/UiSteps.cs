@@ -13,7 +13,8 @@
 // step lays itself out by the width it is handed, and owns its scrolling.
 //
 // A click is answered after the step was drawn: the step on screen does not change
-// in the middle of an event.
+// in the middle of an event. Up / Down choose the step above or below, Home / End the
+// first and the last (UiKeys), once the list was clicked or while no other list was.
 using System;
 using System.Collections.Generic;
 using UnityEditor;
@@ -47,6 +48,8 @@ namespace SashaRX.UnityMeshLab
     {
         static readonly Dictionary<string, Vector2> Scrolls = new Dictionary<string, Vector2>();
         static GUIStyle stepStyle;
+        // The list whose chosen step is to be scrolled into view on the next repaint (a key chose it).
+        static string reveal;
 
         // A step's name in bold over its summary, room for the state's icon before them.
         static GUIStyle StepStyle
@@ -122,8 +125,27 @@ namespace SashaRX.UnityMeshLab
                         content(ContentWidthFor(window, width));
                 }
             }
+            if (picked >= 0) UiKeys.Claim(KeysOf(key));
+            else picked = KeyPicked(key, steps.Count, current);
             if (acted >= 0) act(acted);
             else if (picked >= 0 && picked != current) select(picked);
+        }
+
+        static string KeysOf(string key) => "Steps:" + key;
+
+        // Up / Down (Left / Right in the row of tabs too) choose the step above or below, Home / End the first and the last,
+        // as in a list: the list shown is scrolled to the step chosen.
+        static int KeyPicked(string key, int count, int current)
+        {
+            string list = KeysOf(key);
+            var pressed = UiKeys.Read(list);
+            if (pressed == UiKey.Left) pressed = UiKey.Up;
+            else if (pressed == UiKey.Right) pressed = UiKey.Down;
+            if (!UiKeys.Moves(pressed)) return -1;
+            UiKeys.Use(list);
+            int next = UiKeys.Step(pressed, current, count, 1);
+            if (next != current) reveal = key;
+            return next;
         }
 
         static int Tabs(IReadOnlyList<UiStep> steps, int current)
@@ -149,19 +171,26 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < steps.Count; i++)
             {
                 if (steps[i].Apart) GUILayout.Space(UiTheme.StepsApartGap);
-                if (Step(steps[i], i == current)) picked = i;
+                if (Step(steps[i], i == current, reveal == key)) picked = i;
                 if (StepAction(steps[i])) acted = i;
                 GUILayout.Space(UiTheme.RowGap);
             }
             EditorGUILayout.EndScrollView();
+            if (reveal == key && Event.current.type == EventType.Repaint) reveal = null;
             Scrolls[key] = scroll;
         }
 
         // The step as a button that stays pressed while it is the chosen one. True when it was clicked.
-        static bool Step(UiStep step, bool chosen)
+        static bool Step(UiStep step, bool chosen, bool revealChosen)
         {
             var text = new GUIContent(StepText(step), step.Tooltip);
             Rect row = GUILayoutUtility.GetRect(text, StepStyle, GUILayout.ExpandWidth(true));
+            if (chosen && revealChosen && Event.current.type == EventType.Repaint)
+            {
+                // The scroll view takes the new place on the next pass: one more repaint brings it.
+                GUI.ScrollTo(row);
+                EditorWindow.focusedWindow?.Repaint();
+            }
             bool clicked = GUI.Toggle(row, chosen, text, StepStyle) != chosen;
             if (step.State.HasValue && Event.current.type == EventType.Repaint)
                 UiStatus.Icon(new Rect(row.x + UiTheme.RowGap, row.y, IconRoom, row.height), step.State.Value);

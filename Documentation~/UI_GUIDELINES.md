@@ -299,9 +299,22 @@ The window never freezes the editor.
 | Delete | removes the selected rows where the tab allows it |
 | Double click on a row | frames its object |
 | Right click on a row | the row's menu |
+| Up / Down, Page Up / Page Down, Home / End | in a list, a tree or a tab's steps: the row above or below, a page, the first or the last |
+| Left / Right | in a tree: closes the picked row or goes to its parent / opens it or goes to its first child (Alt: the whole branch) |
+| F2 | renames the picked row where it has a name to change |
+
+Lists and trees take their keys through `UiKeys` (`Editor/Ui/UiKeys.cs`), as the
+Hierarchy does: the list last clicked hears every key; while none shown was clicked,
+the first list drawn hears only the moves (Up, Down, a page, Home, End), so F,
+Delete and Left / Right stay with the canvas and the 3D view. A press of the mouse
+elsewhere in the window lets go of the list, and no key reaches a list while a text
+field has the keyboard. A list reads its keys after its rows were drawn: a flat list
+through `UiList.Keys` (its picked row on `UiList.Row(picked, focused)`'s band), a
+tree through `UiKeys.Tree` over its shown rows, the steps by `UiSteps` itself. Never
+read `KeyCode.UpArrow` / `DownArrow` / `F2` / `Delete` for a list in a tab.
 
 A key works where the tab's primary action is visible, and is named in that action's
 tooltip.
 
-Tab and F work today; the others come with the shortcuts change and are listed here
-so that no tab takes these keys for something else.
+Tab, F and the keys of the lists work today; the others come with the shortcuts change
+and are listed here so that no tab takes these keys for something else.

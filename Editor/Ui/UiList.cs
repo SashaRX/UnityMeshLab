@@ -117,6 +117,38 @@ namespace SashaRX.UnityMeshLab
         internal static EditorGUILayout.HorizontalScope Row() => new EditorGUILayout.HorizontalScope(GUILayout.Height(UiTheme.RowHeight));
 
         /// <summary>
+        /// The scope of one row, on the selection's band while it is the picked row (blue while the window has the focus,
+        /// grey without it, as in the Hierarchy): the row the keys move.
+        /// </summary>
+        internal static EditorGUILayout.HorizontalScope Row(bool picked, bool focused)
+        {
+            var scope = Row();
+            if (picked && Event.current.type == EventType.Repaint) EditorGUI.DrawRect(scope.rect, UiTheme.TreePicked(focused));
+            return scope;
+        }
+
+        /// <summary>
+        /// The keys of a list whose rows the tab picks (UiKeys), read after the rows were drawn. Up / Down, a page, Home and
+        /// End move <paramref name="picked"/> (the row's index, -1 for none) and scroll it into view; the key is answered and
+        /// returned when the pick moved. Any other key (F, Delete, Enter, ...) is returned unanswered for the tab: it calls
+        /// UiKeys.Use when it acts on it. <paramref name="pickedNow"/> reads the picked row only when a key was pressed.
+        /// </summary>
+        internal static UiKey Keys(string list, ref Vector2 scroll, float viewHeight, int count, Func<int> pickedNow, out int picked)
+        {
+            picked = -1;
+            var key = UiKeys.Read(list);
+            if (key == UiKey.None) return key;
+            int before = pickedNow();
+            picked = before;
+            if (!UiKeys.Moves(key)) return key;
+            UiKeys.Use(list);
+            picked = UiKeys.Step(key, before, count, UiKeys.Page(viewHeight));
+            if (picked == before) return UiKey.None;
+            UiKeys.Reveal(ref scroll, viewHeight, picked);
+            return key;
+        }
+
+        /// <summary>
         /// The rows in a scroll view that fills what is left of the window (in a result pane
         /// stacked under the settings, where nothing is left to fill, UiTheme.StackedListHeight).
         /// <paramref name="scroll"/> and <paramref name="viewHeight"/> are the tab's to keep

@@ -73,6 +73,7 @@ namespace SashaRX.UnityMeshLab.Tests
             (@"Display(Cancelable)?ProgressBar\(", "a modal progress dialog: UiJob"),
             (@"\bFile\.(WriteAll\w+|AppendAll\w+|Create|OpenWrite)\(", "a file written in place: WholeFile writes it whole or not at all"),
             (@"\bclass\s+Ui[A-Z]\w*", "a private copy of a helper of Editor/Ui"),
+            (@"KeyCode\.(UpArrow|DownArrow|PageUp|PageDown|Home|End|F2)\b", "a list's key read by hand: UiKeys (UiList.Keys, UiKeys.Tree)"),
         };
 
         // What a migrated tab still does against a rule, with what ends it. An entry that matches nothing any more
@@ -136,6 +137,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, Violations("EditorGUILayout.HelpBox(text, MessageType.Info);").Count);
             Assert.AreEqual(1, Violations("EditorUtility.DisplayProgressBar(title, info, 0.5f);").Count);
             Assert.AreEqual(1, Violations("static class UiFields").Count);
+            Assert.AreEqual(1, Violations("if (e.keyCode == KeyCode.DownArrow) picked++;").Count);
 
             Assert.IsEmpty(Violations("// GUI.backgroundColor = tint; was here before"));
             Assert.IsEmpty(Violations("GUILayout.Label(text, GUILayout.Width(UiTheme.LabelWidth));"));
