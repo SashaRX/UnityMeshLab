@@ -1674,14 +1674,16 @@ namespace SashaRX.UnityMeshLab
                 try
                 {
                     using (var write = UiJob.Wait("Tagging the corners of " + Path.GetFileName(sourceFbxPath),
-                        _ => WriteTagCopy(fullSource, swapUv, staged), c => copy = c, 0.4f))
+                        _ => WriteTagCopy(fullSource, swapUv, staged), c => copy = c, 0.4f,
+                        abandon: _ => DeleteStaged(staged)))
                         while (write.MoveNext()) yield return write.Current;
                     // A Unity import: one step that cannot be split, its own.
                     yield return 0.42f;
                     if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
                     File.Move(staged, fullTemp);
                 }
-                finally { if (File.Exists(staged)) File.Delete(staged); }
+                // A work still running when the job stopped deletes its copy itself, once written (abandon).
+                finally { if (copy != null) DeleteStaged(staged); }
             }
             else
             {
@@ -1748,12 +1750,28 @@ namespace SashaRX.UnityMeshLab
         {
             var copy = new TagCopy();
             Directory.CreateDirectory(Path.GetDirectoryName(fullTarget));
-            using (var tagDocument = FbxSourceDocument.Load(fullSource))
+            try
             {
-                AddCornerTags(tagDocument, swapUv, copy.tagChannels, copy.takenSets, copy.cornerCounts);
-                tagDocument.SaveForImport(fullTarget);
+                using (var tagDocument = FbxSourceDocument.Load(fullSource))
+                {
+                    AddCornerTags(tagDocument, swapUv, copy.tagChannels, copy.takenSets, copy.cornerCounts);
+                    tagDocument.SaveForImport(fullTarget);
+                }
+            }
+            catch
+            {
+                // A write that failed leaves no part of the copy behind.
+                DeleteStaged(fullTarget);
+                throw;
             }
             return copy;
+        }
+
+        static void DeleteStaged(string fullPath)
+        {
+            try { if (File.Exists(fullPath)) File.Delete(fullPath); }
+            catch (IOException ex) { UvtLog.Verbose($"[FBX Export] Could not delete the staged copy '{fullPath}': {ex.Message}"); }
+            catch (UnauthorizedAccessException ex) { UvtLog.Verbose($"[FBX Export] Could not delete the staged copy '{fullPath}': {ex.Message}"); }
         }
 
         static void AddCornerTags(FbxSourceDocument document, bool swapUv, Dictionary<int, int> channels, Dictionary<int, double[]> takenSets, Dictionary<int, int> cornerCounts)
