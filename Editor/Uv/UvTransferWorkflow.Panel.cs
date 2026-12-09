@@ -533,10 +533,10 @@ namespace SashaRX.UnityMeshLab
             // A run in flight reads the switch: it holds still until the run is over.
             using (new EditorGUI.DisabledScope(_pipelineInFlight))
                 DrawShareLightmapSwitch();
-            if (!hasTargets)
-                UiStatus.Line(UiState.Skipped, "No target LOD included: Transfer skips", "Include a mesh of another LOD in the LOD lists above.");
+            // Why Transfer cannot run is the button's tooltip, never a line of its own: the column keeps its height
+            // whatever is ticked (Sasha: a line that comes and goes makes the panel jump).
             string blocked = PipelineBusy;
-            if (blocked == null && !hasTargets) blocked = "No target LOD is included.";
+            if (blocked == null && !hasTargets) blocked = "No target LOD is included: tick a mesh of another LOD (the meshes at the right of the canvas).";
             else if (blocked == null && !HasTransferSource()) blocked = "Run Repack on the source LOD first, or give it a UV2 of its own.";
             if (UiStageRow.Action("Transfer only", "Re-run Transfer against the source UV2: the repacked atlas, else the source LOD's own UV2.",
                     Stage(5), blocked))

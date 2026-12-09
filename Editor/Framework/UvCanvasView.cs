@@ -319,7 +319,7 @@ namespace SashaRX.UnityMeshLab
             if (ee.Count == 0) { EditorGUI.HelpBox(canvasRect, "No meshes for this LOD.", MessageType.Info); HoveredShellDebug = null; return; }
 
             List<string> canvasGroupKeys = null;
-            if (EntriesOverride == null && ctx.RepackPerMesh && ctx.IsolatedMeshGroup >= 0)
+            if (EntriesOverride == null && ctx.IsolatedMeshGroup >= 0)
                 canvasGroupKeys = ctx.BuildGroupKeys(ctx.PreviewLod);
 
             var draws = new List<ValueTuple<Mesh, MeshEntry, int>>();
@@ -1489,7 +1489,7 @@ namespace SashaRX.UnityMeshLab
         internal List<MeshEntry> FilteredEntries(UvToolContext ctx)
         {
             var ee = Entries(ctx);
-            if (EntriesOverride != null || !ctx.RepackPerMesh || ctx.IsolatedMeshGroup < 0) return ee;
+            if (EntriesOverride != null || ctx.IsolatedMeshGroup < 0) return ee;
             var keys = ctx.BuildGroupKeys(ctx.PreviewLod);
             if (ctx.IsolatedMeshGroup >= keys.Count) return ee;
             string isoKey = keys[ctx.IsolatedMeshGroup];
