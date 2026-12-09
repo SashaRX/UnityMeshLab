@@ -97,12 +97,16 @@ namespace SashaRX.UnityMeshLab
         {
             var found = new List<string>();
             var read = For(AssetDatabase.AssetPathToGUID(modelPath));
-            foreach (string file in read != null ? read.Binary.OrderBy(f => f, StringComparer.Ordinal).ToList() : TextAssets())
+            // The project read for the model knows its binary users from the index; only a binary file the index has
+            // not read the dependencies of (none after ReadBinaryNames) is asked about by itself.
+            if (read != null) found.AddRange(read.BinaryUsers);
+            foreach (string file in read != null ? read.BinaryUnread.ToList() : TextAssets())
             {
                 if (read == null && StartsAsText(file)) continue;
                 if (AssetDatabase.GetDependencies(file, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase)) found.Add(file);
             }
-            return found;
+            found.Sort(StringComparer.Ordinal);
+            return found.Distinct(StringComparer.Ordinal).ToList();
         }
 
         static bool StartsAsText(string file)

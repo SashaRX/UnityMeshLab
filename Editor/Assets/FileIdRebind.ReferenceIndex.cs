@@ -27,10 +27,14 @@ namespace SashaRX.UnityMeshLab
                 internal (long length, long written) metaStamp;
                 internal string guid;
                 internal bool binary;
+                // The GUIDs the file names. A binary file's are not in its text: they are what Unity's asset database
+                // says it depends on directly, read on the main thread a few files a step (ReadBinaryNames); until
+                // then namesRead is false and the file is asked about by itself.
                 internal string[] names = Array.Empty<string>();
+                internal bool namesRead;
             }
 
-            const int FormatVersion = 1;
+            const int FormatVersion = 2;
             const string CachePath = "Library/MeshLab/ReferenceIndex.bin";
             static readonly object gate = new object();
             static ReferenceIndex shared;
@@ -84,6 +88,37 @@ namespace SashaRX.UnityMeshLab
             internal bool TryGet(string file, out Entry entry) => entries.TryGetValue(file, out entry);
 
             internal IEnumerable<string> BinaryFiles => entries.Where(e => e.Value.binary).Select(e => e.Key);
+
+            /// <summary>The binary files whose names have not been read from the asset database yet, with their stamps.</summary>
+            internal List<(string file, (long, long) stamp)> BinaryUnread()
+                => entries.Where(e => e.Value.binary && !e.Value.namesRead).Select(e => (e.Key, e.Value.stamp)).ToList();
+
+            /// <summary>
+            /// What the asset database says the binary file depends on directly, by GUID; kept only while the file stands
+            /// as it was listed (an update since, which read it again, keeps its own entry).
+            /// </summary>
+            internal bool SetBinaryNames(string file, (long, long) stamp, string[] guids)
+            {
+                if (!entries.TryGetValue(file, out var entry) || !entry.binary || entry.namesRead || entry.stamp != stamp) return false;
+                entry.names = guids;
+                entry.namesRead = true;
+                fileOf = null;
+                namedBy = null;
+                dirty = true;
+                return true;
+            }
+
+            bool dirty;
+
+            /// <summary>Keeps the session's index in Library/ when names were added to it since it was last kept.</summary>
+            internal static void SaveIfChanged()
+            {
+                lock (gate)
+                {
+                    if (shared == null || !shared.dirty) return;
+                    shared.Save();
+                }
+            }
 
             internal string FileOf(string assetGuid)
             {
@@ -200,10 +235,15 @@ namespace SashaRX.UnityMeshLab
             static Entry ReadEntry(string file, (long, long) stamp, (long, long) meta)
             {
                 string text;
-                try { text = File.ReadAllText(file); }
+                try
+                {
+                    // A binary file (lighting data, a NavMesh: often tens of MB) is known by its first bytes, not read whole.
+                    if (!StartsAsText(file)) return new Entry { stamp = stamp, metaStamp = meta, guid = MetaGuid(file), binary = true };
+                    text = File.ReadAllText(file);
+                }
                 catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { return null; }
-                var entry = new Entry { stamp = stamp, metaStamp = meta, guid = MetaGuid(file) };
-                if (!IsText(text)) entry.binary = true;
+                var entry = new Entry { stamp = stamp, metaStamp = meta, guid = MetaGuid(file), namesRead = true };
+                if (!IsText(text)) { entry.binary = true; entry.namesRead = false; }
                 else entry.names = NamedGuids(text).Distinct(StringComparer.Ordinal).Select(string.Intern).ToArray();
                 return entry;
             }
@@ -230,6 +270,7 @@ namespace SashaRX.UnityMeshLab
                         int g = reader.ReadInt32();
                         entry.guid = g < 0 ? null : table[g];
                         entry.binary = reader.ReadBoolean();
+                        entry.namesRead = reader.ReadBoolean();
                         entry.names = new string[reader.ReadInt32()];
                         for (int n = 0; n < entry.names.Length; n++) entry.names[n] = table[reader.ReadInt32()];
                         index.entries[file] = entry;
@@ -245,6 +286,7 @@ namespace SashaRX.UnityMeshLab
 
             void Save()
             {
+                dirty = false;
                 var table = new Dictionary<string, int>(StringComparer.Ordinal);
                 int Id(string g)
                 {
@@ -269,6 +311,7 @@ namespace SashaRX.UnityMeshLab
                         writer.Write(row.entry.metaStamp.written);
                         writer.Write(row.guid);
                         writer.Write(row.entry.binary);
+                        writer.Write(row.entry.namesRead);
                         writer.Write(row.names.Length);
                         foreach (int n in row.names) writer.Write(n);
                     }
