@@ -1,4 +1,5 @@
-// VisibilityWalls.cs — the colliders that stop the player as triangles in one TriangleBvh, for the wall tests of the walking
+// VisibilityWalls.cs — the colliders that stop the player as triangles in one TriangleRays (Embree when the
+// meshlab-rays plugin loads, else a TriangleBvh), for the wall tests of the walking
 // read (rooms behind doors joined, parkour climbed): a segment crosses a wall or not. The colliders are read on the main
 // thread in short steps (Capture: a root's colliders a step, a mesh's buffers copied once per mesh), the triangles placed in
 // the world and the tree built on a worker (Build), and every test after runs on any thread at once: no physics query, so
@@ -17,9 +18,9 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed class VisibilityWalls
     {
-        readonly TriangleBvh tree;
+        readonly TriangleRays tree;
 
-        VisibilityWalls(TriangleBvh tree, int triangles, int colliders)
+        VisibilityWalls(TriangleRays tree, int triangles, int colliders)
         {
             this.tree = tree;
             Triangles = triangles;
@@ -82,7 +83,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var p in part.vertices) vertices[v++] = matrix.MultiplyPoint3x4(p);
                 foreach (int index in part.indices) indices[i++] = first + index;
             }
-            var tree = indices.Length > 0 ? new TriangleBvh(vertices, indices, cancel) : null;
+            var tree = indices.Length > 0 ? TriangleRays.Build(vertices, indices, cancel) : null;
             return new VisibilityWalls(tree, indices.Length / 3, capture.Colliders);
         }
 

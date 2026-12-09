@@ -1,12 +1,13 @@
 // PrepareBatch.cs — prepares the project's models from the command line:
 //
 //   Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLab.PrepareBatch.Run
-//         [-prepareFolders "Assets/Art;Assets/Props"] [-preparePreview] [-prepareReport <file>]
+//         [-prepareFolders "Assets/Art;Assets/Props"] [-preparePreview] [-prepareReport <file>] [-prepareTable <file.csv>]
 //
 // Every model under the folders (Assets when none are given) that a recipe matches is taken
 // through its chain, as Prepare ▸ Apply would; with -preparePreview each is planned and nothing
 // changes. A model no recipe matches is counted and left. Each result is logged, the report
-// file (when given) holds them all, and in batch mode Unity exits with 1 when a model was not
+// file (when given) holds them all, the table (when given) a row per model and a column per step (PrepareSummary)
+// as CSV, and in batch mode Unity exits with 1 when a model was not
 // applied (in a preview: would not be, an error blocking it) or a folder does not exist, else 0.
 
 using System;
@@ -25,6 +26,7 @@ namespace SashaRX.UnityMeshLab
         internal const string FoldersArgument = "-prepareFolders";
         internal const string PreviewArgument = "-preparePreview";
         internal const string ReportArgument = "-prepareReport";
+        internal const string TableArgument = "-prepareTable";
 
         /// <summary>What the command line asks for.</summary>
         internal sealed class Options
@@ -32,6 +34,7 @@ namespace SashaRX.UnityMeshLab
             internal List<string> folders = new List<string> { "Assets" };
             internal bool preview;
             internal string report;
+            internal string table;
         }
 
         /// <summary>A batch run: each prepared model's result, and how many models no recipe matched.</summary>
@@ -55,10 +58,11 @@ namespace SashaRX.UnityMeshLab
                 string arg = args[i];
                 // A name that takes a value consumes the argument after it, unless that is another name.
                 string next = i + 1 < args.Count && !args[i + 1].StartsWith("-", StringComparison.Ordinal) ? args[i + 1] : null;
-                bool valued = next != null && (Is(arg, FoldersArgument) || Is(arg, ReportArgument));
+                bool valued = next != null && (Is(arg, FoldersArgument) || Is(arg, ReportArgument) || Is(arg, TableArgument));
                 if (Is(arg, PreviewArgument)) options.preview = true;
                 else if (valued && Is(arg, FoldersArgument))
                     options.folders = next.Split(';').Select(f => f.Trim().TrimEnd('/')).Where(f => f.Length > 0).ToList();
+                else if (valued && Is(arg, TableArgument)) options.table = next;
                 else if (valued) options.report = next;
                 i += valued ? 2 : 1;
             }
@@ -84,6 +88,7 @@ namespace SashaRX.UnityMeshLab
             if (outcome.Failed) UvtLog.Error(report);
             else UvtLog.Info(report);
             if (!string.IsNullOrEmpty(options.report)) File.WriteAllText(options.report, report);
+            if (!string.IsNullOrEmpty(options.table)) WholeFile.WriteAllText(options.table, PrepareSummary.Of(outcome.results).Csv());
             Exit(outcome.Failed ? 1 : 0);
         }
 
