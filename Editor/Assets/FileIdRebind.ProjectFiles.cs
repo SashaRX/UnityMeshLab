@@ -77,14 +77,13 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal void Refresh()
             {
-                var changed = new List<string>();
+                var changed = new List<(string path, (long, long) stamp)>();
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var (path, stamp) in Listed())
                 {
                     seen.Add(path);
                     if (stamps.TryGetValue(path, out var was) && was == stamp) continue;
-                    stamps[path] = stamp;
-                    changed.Add(path);
+                    changed.Add((path, stamp));
                 }
                 var gone = stamps.Keys.Where(f => !seen.Contains(f)).ToList();
                 foreach (string file in gone)
@@ -96,8 +95,18 @@ namespace SashaRX.UnityMeshLab
                     if (guidOf.TryGetValue(file, out string g)) { fileOf.Remove(g); guidOf.Remove(file); }
                 }
                 if (changed.Count == 0 && gone.Count == 0) return;
-                foreach (string file in changed) TakeGuid(file);
-                foreach (string file in changed) TakeNames(file, keep: true);
+                foreach (var (file, _) in changed) TakeGuid(file);
+                // A file's time is taken once it is read: one that failed is read again by the next refresh.
+                foreach (var (file, stamp) in changed)
+                {
+                    stamps[file] = stamp;
+                    try { TakeNames(file, keep: true); }
+                    catch
+                    {
+                        stamps.Remove(file);
+                        throw;
+                    }
+                }
                 Close();
             }
 
@@ -116,9 +125,11 @@ namespace SashaRX.UnityMeshLab
                 texts.Remove(file);
                 string text;
                 try { text = File.ReadAllText(file); }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
                 {
-                    // Gone or locked meanwhile: as if absent; the old full read would have failed on it.
+                    // Deleted since the listing: as if absent. A file that cannot be read (locked) fails the read, as the
+                    // whole-project read did: a user left out would keep references the rebind did not follow.
+                    stamps.Remove(file);
                     names.Remove(file);
                     binary.Remove(file);
                     return;
@@ -186,7 +197,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (string line in File.ReadLines(file + ".meta"))
                         if (line.StartsWith("guid: ", StringComparison.Ordinal) && line.Length >= 38) return line.Substring(6, 32);
                 }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+                catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { }
                 return null;
             }
 
