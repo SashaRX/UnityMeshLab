@@ -33,6 +33,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(row.tolerance, Is.EqualTo(CollisionProxy.Settings.Default.tolerance), path);
                 Assert.That(row.minDetail, Is.EqualTo(CollisionProxy.Settings.Default.minDetail), path);
                 Assert.That(row.maxVertices, Is.EqualTo(CollisionProxy.Settings.Default.maxVertices), path);
+                Assert.That(row.maxTriangles, Is.EqualTo(0), path);
                 Assert.That(row.resolution, Is.EqualTo(CollisionWrap.Settings.Default.resolution), path);
                 Assert.That(row.primitive, Is.EqualTo(CollisionConvex.Want.Primitive), path);
                 Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.Nothing), path);
@@ -242,6 +243,49 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assert.That(Named(CollisionPlan.Method.Keep, Part(handMade: true)).blocked, Is.Null);
             Assert.That(Named(CollisionPlan.Method.Keep, Part()).blocked, Does.Contain("made by hand"));
+        }
+
+        // ── The generators' settings ──
+
+        [Test]
+        public void ARowsSettingsAreTheGeneratorsSettings()
+        {
+            var row = CollisionPlan.Defaults;
+            row.tolerance = .03f;
+            row.minDetail = .05f;
+            row.maxVertices = 12;
+            row.maxTriangles = 200;
+            row.resolution = 48;
+
+            var proxy = CollisionPlan.Proxy(row);
+            Assert.That((proxy.tolerance, proxy.minDetail, proxy.maxVertices, proxy.maxTriangles), Is.EqualTo((.03f, .05f, 12, 200)));
+            Assert.That(CollisionProxy.ValidSettings(proxy), Is.True);
+
+            var wrap = CollisionPlan.Wrap(row);
+            Assert.That((wrap.resolution, wrap.tolerance, wrap.minDetail), Is.EqualTo((48, .03f, .05f)));
+            Assert.That(CollisionWrap.ValidSettings(wrap), Is.True);
+
+            var hull = CollisionPlan.Shape(row, CollisionPlan.Method.Hull);
+            Assert.That((hull.want, hull.tolerance, hull.maxVertices), Is.EqualTo((CollisionConvex.Want.Hull, .03f, 12)));
+
+            Assert.That(CollisionPlan.Shape(row, CollisionPlan.Method.Primitive).want, Is.EqualTo(CollisionConvex.Want.Primitive), "the closest where the row names none");
+            row.primitive = CollisionConvex.Want.Capsule;
+            Assert.That(CollisionPlan.Shape(row, CollisionPlan.Method.Primitive).want, Is.EqualTo(CollisionConvex.Want.Capsule));
+            Assert.That(CollisionPlan.Shape(row, CollisionPlan.Method.Hull).want, Is.EqualTo(CollisionConvex.Want.Hull), "a hull is a hull whatever primitive the row names");
+            row.primitive = CollisionConvex.Want.Hull;
+            Assert.That(CollisionPlan.Shape(row, CollisionPlan.Method.Primitive).want, Is.EqualTo(CollisionConvex.Want.Primitive), "a hull is no primitive");
+        }
+
+        [Test]
+        public void AMethodUsesItsOwnSettingsOnly()
+        {
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Proxy), Is.EqualTo(CollisionPlan.Uses(CollisionPlan.Method.Auto)));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Wrap) & CollisionPlan.Sets.Resolution, Is.Not.EqualTo(CollisionPlan.Sets.Nothing));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Proxy) & CollisionPlan.Sets.Resolution, Is.EqualTo(CollisionPlan.Sets.Nothing));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Primitive), Is.EqualTo(CollisionPlan.Sets.Primitive));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Lod), Is.EqualTo(CollisionPlan.Sets.Lod));
+            foreach (var method in new[] { CollisionPlan.Method.Keep, CollisionPlan.Method.None, CollisionPlan.Method.Join })
+                Assert.That(CollisionPlan.Uses(method), Is.EqualTo(CollisionPlan.Sets.Nothing), method.ToString());
         }
 
         // ── Parts ──

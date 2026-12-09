@@ -61,13 +61,28 @@ namespace SashaRX.UnityMeshLab.Tests
 
         void SetMode(bool convex) => SetMode(convex ? 1 : 0);
 
-        // 0 Simplified, 1 Convex Decomposition, 2 Proxy, 3 One Shape.
+        // 0 Simplified, 1 Convex Decomposition, 2 Parts.
         void SetMode(int mode)
         {
             var field = typeof(CollisionMeshTool).GetField("mode", Private);
             field.SetValue(tool, Enum.ToObject(field.FieldType, mode));
             typeof(CollisionMeshTool).GetField("convexResolution", Private).SetValue(tool, 10000);
         }
+
+        // The Parts mode on a new plan whose model row names the method: every part is made by it.
+        CollisionPlan.Choice Parts(CollisionPlan.Method method)
+        {
+            SetMode(2);
+            tool.plan = new CollisionPlan.Model();
+            var row = CollisionPlan.Edit(tool.plan, "");
+            row.method = method;
+            return row;
+        }
+
+        UvToolContext Ctx => (UvToolContext)typeof(CollisionMeshTool).GetField("ctx", Private).GetValue(tool);
+
+        // The row of the model's block number i.
+        static string Block(int i) => CollisionHierarchyAnalyzer.PathPart("Block" + i + "_LOD0", 0);
 
         // A LODGroup with <paramref name="count"/> grid boxes side by side as its LOD0 renderers.
         void Model(int count)
@@ -117,7 +132,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TheProxyOfABoxIsTheBox()
         {
             Model(2);
-            SetMode(2);
+            Parts(CollisionPlan.Method.Proxy);
             RunToEnd(tool.GenerateJob());
             Assert.AreEqual(2, Generated.Count);
             foreach (var mesh in Generated)
@@ -140,17 +155,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(CollisionReport.HasWarning(node));
             }
             // Kept as the sidecar reads it: one mesh per source.
-            var kept = typeof(CollisionMeshTool).GetField("generatedMode", Private).GetValue(tool);
-            Assert.AreEqual(0, (int)kept);
+            CollectionAssert.AreEqual(new[] { false, false }, tool.ResultsKeptAsHulls);
         }
 
         [Test]
         public void TheProxyOverItsTriangleLimitIsReportedWithAWarning()
         {
             Model(1);
-            SetMode(2);
             // A box is twelve triangles at any tolerance: a limit under that cannot be met.
-            typeof(CollisionMeshTool).GetField("proxyMaxTriangles", Private).SetValue(tool, 8);
+            Parts(CollisionPlan.Method.Proxy).maxTriangles = 8;
             RunToEnd(tool.GenerateJob());
             Assert.AreEqual(1, Generated.Count);
             var node = Report[0];
@@ -165,7 +178,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void OneShapeOfABoxIsTheBox_KeptAsAHull()
         {
             Model(2);
-            SetMode(3);
+            Parts(CollisionPlan.Method.Hull);
             RunToEnd(tool.GenerateJob());
             Assert.AreEqual(2, Generated.Count);
             foreach (var mesh in Generated)
@@ -184,17 +197,14 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(CollisionReport.HasWarning(node));
             }
             // Kept as the sidecar reads it: a hull per source.
-            var kept = typeof(CollisionMeshTool).GetField("generatedMode", Private).GetValue(tool);
-            Assert.AreEqual(1, (int)kept);
+            CollectionAssert.AreEqual(new[] { true, true }, tool.ResultsKeptAsHulls);
         }
 
         [Test]
         public void OneShapeAskedForByName_IsThatShape()
         {
             Model(1);
-            SetMode(3);
-            var want = typeof(CollisionMeshTool).GetField("shapeWant", Private);
-            want.SetValue(tool, CollisionConvex.Want.Sphere);
+            Parts(CollisionPlan.Method.Primitive).primitive = (int)CollisionConvex.Want.Sphere;
             RunToEnd(tool.GenerateJob());
             Assert.AreEqual(1, Generated.Count);
             Assert.AreEqual("sphere", Report[0].shape);
@@ -204,10 +214,134 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void TheTabStartsWithTheProxy()
+        public void TheTabStartsWithTheParts_EveryRowOnAuto()
         {
+            var fresh = new CollisionMeshTool();
             var field = typeof(CollisionMeshTool).GetField("mode", Private);
-            Assert.AreEqual(2, (int)field.GetValue(new CollisionMeshTool()));
+            Assert.AreEqual(2, (int)field.GetValue(fresh));
+            Assert.IsEmpty(fresh.plan.rows);
+            Assert.AreEqual(CollisionPlan.Target.Static, fresh.plan.target);
+        }
+
+        // ── Parts: each part by its row ──
+
+        [Test]
+        public void Auto_ABoxIsItsHull_OnAModelThatStandsStillToo()
+        {
+            Model(2);
+            SetMode(2);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Generated.Count);
+            foreach (var node in Report)
+            {
+                Assert.AreEqual(CollisionReport.Built.Shape, node.built, node.error);
+                Assert.AreEqual("box", node.shape);
+                Assert.AreEqual("a convex shape follows it", node.why);
+                Assert.AreEqual(1, node.members);
+            }
+            CollectionAssert.AreEqual(new[] { true, true }, tool.ResultsKeptAsHulls);
+            Assert.AreSame(Report[1], tool.MadeOn(Block(1)));
+            Assert.IsNull(tool.MadeOn(""), "the model's row makes nothing itself");
+        }
+
+        [Test]
+        public void ARowSetsItsOwnMethod_TheOthersTakeTheModels()
+        {
+            Model(3);
+            Parts(CollisionPlan.Method.Proxy);
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Primitive;
+            CollisionPlan.Edit(tool.plan, Block(1)).primitive = (int)CollisionConvex.Want.Sphere;
+            CollisionPlan.Edit(tool.plan, Block(2)).method = CollisionPlan.Method.None;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(3, Report.Count);
+            Assert.AreEqual(CollisionReport.Built.Proxy, Report[0].built, Report[0].error);
+            Assert.AreEqual(CollisionReport.Built.Shape, Report[1].built, Report[1].error);
+            Assert.AreEqual("sphere", Report[1].shape);
+            Assert.AreEqual(CollisionReport.Built.None, Report[2].built);
+            Assert.AreEqual(2, Generated.Count, "a part with no collider makes no mesh");
+            CollectionAssert.AreEqual(new[] { false, true }, tool.ResultsKeptAsHulls, "each result kept as what it is");
+            Assert.IsFalse(CollisionReport.Failed(Report[2]));
+        }
+
+        [Test]
+        public void JoinedParts_AreOneCollider_InTheFirstOnesFrame()
+        {
+            Model(3);
+            Parts(CollisionPlan.Method.Hull);
+            // The second and third block go into the model's own collider; the first stays a part.
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Join;
+            CollisionPlan.Edit(tool.plan, Block(2)).method = CollisionPlan.Method.Join;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Report.Count);
+            Assert.AreEqual(2, Generated.Count);
+            var joined = tool.MadeOn("");
+            Assert.IsNotNull(joined);
+            Assert.AreEqual(2, joined.members);
+            Assert.AreEqual(CollisionReport.Built.Shape, joined.built, joined.error);
+            // Blocks of 2 × 1 × 1 three apart, in the frame of the second block: from -1 to 4 along x.
+            var bounds = Generated[1].bounds;
+            Assert.AreEqual(-1f, bounds.min.x, .01f);
+            Assert.AreEqual(4f, bounds.max.x, .01f);
+            Assert.AreEqual(1f, bounds.size.y, .01f);
+        }
+
+        [Test]
+        public void AMeshOnAModelThatMoves_IsNotBuilt_AndSaysWhy()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            tool.plan.target = CollisionPlan.Target.Dynamic;
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Hull;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            Assert.AreEqual(CollisionReport.Built.Failed, Report[0].built);
+            StringAssert.Contains("Static", Report[0].error);
+            Assert.AreEqual(CollisionReport.Built.Shape, Report[1].built, Report[1].error);
+        }
+
+        [Test]
+        public void Auto_APartUnderTheDetail_GetsNoCollider_AndIsNotRead()
+        {
+            Model(2);
+            SetMode(2);
+            // The second block a fiftieth of its size: under 4% of the model.
+            Ctx.MeshEntries[1].renderer.transform.localScale = Vector3.one * .02f;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            Assert.AreEqual(CollisionReport.Built.None, Report[1].built);
+            Assert.AreEqual(0, Report[1].sourceTriangles, "its mesh was not read");
+            StringAssert.Contains("smaller than", Report[1].why);
+        }
+
+        [Test]
+        public void Auto_APartWithAHandMadeMesh_KeepsIt_ANamedMethodReplacesIt()
+        {
+            Model(2);
+            SetMode(2);
+            var hand = new GameObject("Block0_COL");
+            owned.Add(hand);
+            hand.transform.SetParent(Ctx.LodGroup.transform, false);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(CollisionReport.Built.Kept, Report[0].built);
+            Assert.AreEqual(CollisionReport.Built.Shape, Report[1].built, Report[1].error);
+            Assert.AreEqual(1, Generated.Count);
+
+            CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.Proxy;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(CollisionReport.Built.Proxy, Report[0].built, Report[0].error);
+            Assert.AreEqual(2, Generated.Count);
+        }
+
+        [Test]
+        public void KeepWithNoHandMadeMesh_IsNotBuilt_AndSaysWhy()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Keep);
+            Assert.IsNotNull(tool.GenerateJob());
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(Generated);
+            Assert.AreEqual(CollisionReport.Built.Failed, Report[0].built);
+            StringAssert.Contains("made by hand", Report[0].error);
         }
 
         List<CollisionReport.Node> Report => (List<CollisionReport.Node>)typeof(CollisionMeshTool).GetField("lastReport", Private).GetValue(tool);

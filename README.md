@@ -14,7 +14,7 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 | **LOD Gen** | Generate LOD meshes from a screen error with meshoptimizer, shape edges and UV2 seams kept; create the LODGroup |
 | **Remesh & Bake** | Experimental: voxel remesh → simplify → new UV0 → bake materials or the lit scene onto a fresh low-poly model, saved as FBX / mesh + material + prefab + maps |
 | **Foliage Normals** | Build a smooth voxel envelope with uniform proxy triangles, or use a sphere/open hemisphere, then transfer normals to selected leaf cards; preview, Undo apply and separate mesh assets |
-| **Collision** | Collision meshes from any LOD: one simplified non-convex mesh, or a convex decomposition (CoACD, V-HACD for parts that are not closed) |
+| **Collision** | Collision meshes from any LOD: a method per part of the model (a proxy of its own elements, a wrap, one convex shape, a LOD, joined or none), one simplified non-convex mesh, or a convex decomposition (CoACD, V-HACD for parts that are not closed) |
 | **reStruct** | Edit a model's FBX in place: move the pivot of the model or of a part (drag it in the Scene view, type it, or snap it to the bounds or to a vertex), drag nodes under others, rename them and add empty nodes, written in one go; the instances in scenes and prefabs stay where they were |
 | **Prefab Builder** | Hierarchy, LOD levels, split / merge by material and collision of a prefab in one place, with edge and problem previews in the 3D view |
 | **Cleanup** | Scan and fix mesh, material, collider and scene hygiene after UV, LOD, collision and FBX operations |
@@ -103,18 +103,19 @@ Select a foliage root in the **Foliage Normals** tab, filter triangle submeshes 
 
 ## Collision Mesh Generation
 
-Four modes for generating physics collision meshes from any LOD:
+Three modes for generating physics collision meshes from any LOD:
 
-### Proxy (the model's own parts)
-* The default, for an object that does not move. One collision mesh of the model's own parts, none of them cut: a part a convex shape follows becomes a box or a hull of a few corners, neighbours one shape follows are joined, and a part no convex shape follows (an L-shaped block, a bent leg, a shell) stays one surface, simplified on positions alone.
-* One setting decides the result: **Tolerance**, how far the collider may stand from the model (2% of its size by default); the triangles are what the model needs at it and are reported. Parts under **Ignore Parts Under** (bolts, handles) and parts inside another's shape are left out. **Max Triangles** (Fine-tuning, off by default) raises the tolerance where a mesh needs more, and the result says how far.
-* Kept as one mesh per source mesh (`MeshCollider(convex=false)`). For an object that moves use One Shape.
+### Parts (a method per part of the model)
+* The default. The model is shown as a tree of its parts: a row per node that holds a mesh of the source LOD, the model itself first. Each row has a **Method**, and a row sets only what it wants different: the rest it takes from the row above, down from the model's row. What a row sets itself is in bold and listed under its settings, and **Reset to As Above** gives it back.
+* **Auto** decides by what the part is: a collision mesh made by hand that is in the model is kept, a part under **Ignore Parts Under** (4% of the model) gets no collider, a part a convex shape follows within the tolerance is that shape, and the rest is a proxy on a **Static** model and one hull on a **Dynamic** one (**Body**, set once for the model). The result says why.
+* **Proxy**: one collision mesh of the part's own elements, none of them cut: an element a convex shape follows becomes a box or a hull of a few corners, neighbours one shape follows are joined, and one no convex shape follows (an L-shaped block, a bent leg, a shell) stays one surface, simplified on positions alone. **Tolerance** decides the result (2% of the part's size by default); the triangles are what the part needs at it and are reported. **Max Triangles** (Fine-tuning, off by default) raises the tolerance where a part needs more, and the result says how far.
+* **Wrap**: a shell wrapped around the part on a grid (**Wrap Cells** along its longest side), then simplified: for geometry with no clean parts, rubble, a ruin, parts that pass through each other. One closed skin, nothing inside; a gap narrower than a cell is closed.
+* **Hull** (one convex shape on at most 16 corners, a box where a box stands within the tolerance) and **Primitive** (the closest of a box, a capsule and a sphere, or one of them by name): what a part of a model that moves collides as.
+* **LOD**: one of the part's LOD meshes as it is. **Keep Hand-made**: the collision mesh in the model stays. **None**: no collider. **Join**: the part's geometry goes into the collider of the row above (a bolt into its wheel, wheels into their group, a group into the model), so several meshes make one collider.
+* On a Dynamic model a mesh method (Proxy, Wrap, LOD) is not swapped behind your back: the row says that physics collides only convex shapes on a body that moves, and the part is not built.
+* Presets set the model's row and leave the other rows as they are: **Static**, **Static Fine**, **Static Rough** (a proxy at 2%, 1%, 4%), **Dynamic** (a hull) and **Dynamic Primitive**.
+* A proxy, a wrap and a LOD are kept as one mesh (`MeshCollider(convex=false)`), one shape as a hull (`_COL_Hull0`, `MeshCollider(convex=true)`; in Prepare a box becomes a BoxCollider, a sphere a SphereCollider, a capsule along an axis a CapsuleCollider). The plan is saved in the sidecar with the collision it made.
 * Measured against hand-made colliders, with the survey of how engines and tools make colliders: [design and numbers](Documentation~/COLLISION_PROXY.md).
-
-### One Shape (a convex shape per mesh)
-* For an object that moves: one convex collider around each source mesh, nothing cut and nothing decomposed. **Shape** chooses it: **Hull** (the mesh's convex hull on at most 16 corners, a box where a box stands within the tolerance), **Primitive** (the closest of a box, a capsule and a sphere; a box unless a round shape is clearly closer), or **Box**, **Capsule**, **Sphere** by name. Every shape holds the whole mesh; a box and a capsule lie along the mesh's own axes unless a turned one is far smaller.
-* Presets: **Dynamic** (the hull) and **Dynamic Primitive**. The result says what the shape is and how far it stands from the model: one shape closes what is hollow or bent in a mesh, so a model of several parts wants a shape per part (Convex Decomp until the tab's tree of parts).
-* Kept as a hull per source mesh (`_COL_Hull0`, `MeshCollider(convex=true)`; in Prepare a box becomes a BoxCollider, a sphere a SphereCollider, a capsule along an axis a CapsuleCollider).
 
 ### Simplified (non-convex)
 * Aggressively simplifies the source mesh via meshoptimizer

@@ -582,6 +582,14 @@ namespace SashaRX.UnityMeshLab
             return result;
         }
 
+        /// <summary>The plan the model's saved collision was made by, as a copy the caller may change; null when there is no sidecar.</summary>
+        internal static CollisionPlan.Model CollisionPlanOf(string fbxPath)
+        {
+            var data = Load(fbxPath);
+            if (data == null || data.collisionPlan == null) return null;
+            return JsonUtility.FromJson<CollisionPlan.Model>(JsonUtility.ToJson(data.collisionPlan));
+        }
+
         /// <summary>
         /// The collision meshes stored next to <paramref name="fbxPath"/>, one list per
         /// entry: a single mesh for a simplified collider, one per hull for a convex
