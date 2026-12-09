@@ -1029,6 +1029,14 @@ namespace SashaRX.UnityMeshLab
             if (!CanExportFbx) return;
             if (!TryStartSidecars(out var prepared)) return;
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            // Where the save itself runs in the call (batch mode, a tool that chooses the paths and reads the result
+            // right after, another job holding the editor), so does the read before it.
+            if (ctx.Assets.SavesInline)
+            {
+                foreach (var sidecar in prepared) ReadDocumentPaths(sidecar);
+                SaveStaged(prepared, overwriteSource);
+                return;
+            }
             // How each file itself names the source nodes is read from the FBX, a whole file through the FBX SDK:
             // on a worker, the editor free meanwhile. The save, a job of its own, starts once that is over.
             int version = resultVersion;
