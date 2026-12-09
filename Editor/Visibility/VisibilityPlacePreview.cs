@@ -138,6 +138,8 @@ namespace SashaRX.UnityMeshLab
         // A load of a kept walking from disk under way, for this key.
         Task<VisibilityWalking> loading;
         string loadingKey, loadedKey;
+        // VisibilityWalkingCache.Generation when the load started: a change since gives the scenes as they were.
+        int loadingGeneration;
 
         // Takes the walking kept for the key: true when it is shown now; waiting while it is being read from disk.
         bool TakeKept(string walkKey, out bool waiting)
@@ -150,11 +152,13 @@ namespace SashaRX.UnityMeshLab
                 kept = loading.Status == TaskStatus.RanToCompletion ? loading.Result : null;
                 loading = null;
                 loadedKey = walkKey;
-                VisibilityWalkingCache.Adopt(kept);
+                // Kept for the scenes as they were before a change since the load began: read from the scenes instead.
+                if (!VisibilityWalkingCache.Adopt(kept, loadingGeneration)) kept = null;
             }
             else if (kept == null && loadedKey != walkKey)
             {
                 // Looked for on disk once per key: what is not there is read from the scenes.
+                loadingGeneration = VisibilityWalkingCache.Generation;
                 loading = VisibilityWalkingCache.Load(walkKey);
                 loadingKey = walkKey;
                 if (loading != null) { waiting = true; return false; }

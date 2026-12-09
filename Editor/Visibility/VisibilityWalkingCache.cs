@@ -15,6 +15,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -41,6 +42,17 @@ namespace SashaRX.UnityMeshLab
         /// change to the scenes the walking is read from (VisibilityScene.Outdated). Set by the tab.
         /// </summary>
         internal static Dictionary<int, string> OwnToggles;
+
+        // Every file read, write and delete in one line, in the order asked: a forget or a drop takes effect before a load
+        // asked after it, and a write asked before a delete never comes back after it.
+        static readonly object ChainGate = new object();
+        static Task chain = Task.CompletedTask;
+
+        /// <summary>
+        /// Counts what kept walkings became of no use (a change, a scene opened or closed, a forget): a load started under
+        /// an older count gives back what the scenes no longer are, and is not taken.
+        /// </summary>
+        internal static int Generation { get; private set; }
 
         /// <summary>Kept walkings are dropped (a change in the open scenes, a scene opened or closed): a count, for tests.</summary>
         internal static int Drops { get; private set; }
@@ -93,6 +105,7 @@ namespace SashaRX.UnityMeshLab
             // Other scenes now (opened, closed): their own files may be on disk.
             if (!forgetFiles) filesMayHold = true;
             bool files = forgetFiles && filesMayHold;
+            Generation++;
             if (Memory.Count == 0 && !files) return;
             Drops++;
             if (files)
@@ -118,9 +131,9 @@ namespace SashaRX.UnityMeshLab
             string stamp = ScenesStamp();
             if (stamp == null || key == null) return null;
             string path = FileOf(stamp, key);
-            if (!File.Exists(path)) return null;
-            return Task.Run(() =>
+            return InLine(() =>
             {
+                if (!File.Exists(path)) return null;
                 try { return ReadFile(path, stamp, key); }
                 catch (Exception error)
                 {
@@ -130,10 +143,15 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        /// <summary>Takes a walking a load gave back into memory (main thread).</summary>
-        internal static void Adopt(VisibilityWalking walking)
+        /// <summary>
+        /// Takes a walking a load gave back into memory (main thread), unless what is kept became of no use since the load
+        /// started (generation: Generation then): false then, and the walking is read from the scenes.
+        /// </summary>
+        internal static bool Adopt(VisibilityWalking walking, int generation)
         {
-            if (walking?.key != null) Memory[walking.key] = walking;
+            if (walking?.key == null || generation != Generation) return false;
+            Memory[walking.key] = walking;
+            return true;
         }
 
         /// <summary>Keeps a walking just read (main thread): in memory, and on disk on a worker when the scenes are saved.</summary>
@@ -149,6 +167,7 @@ namespace SashaRX.UnityMeshLab
         internal static void Forget(string key)
         {
             if (key == null) return;
+            Generation++;
             Memory.Remove(key);
             string stamp = ScenesStamp();
             if (stamp != null) Delete(FileOf(stamp, key));
@@ -205,7 +224,7 @@ namespace SashaRX.UnityMeshLab
         {
             string folderNow = Folder;
             string prefix = Hash(stamp) + "-";
-            Task.Run(() =>
+            InLine(() =>
             {
                 if (!Directory.Exists(folderNow)) return;
                 foreach (var file in Directory.GetFiles(folderNow, prefix + "*.walk"))
@@ -213,7 +232,21 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        static void Delete(string path) => Task.Run(() => TryDelete(path));
+        static void Delete(string path) => InLine(() => TryDelete(path));
+
+        // Runs work after every file work asked before it, on a worker.
+        static Task InLine(Action work) => InLine<bool>(() => { work(); return true; });
+
+        static Task<T> InLine<T>(Func<T> work)
+        {
+            lock (ChainGate)
+            {
+                var next = chain.ContinueWith(_ => work(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+                // The line goes on after a failure: each work reports its own.
+                chain = next.ContinueWith(_ => { }, TaskScheduler.Default);
+                return next;
+            }
+        }
 
         static void TryDelete(string path)
         {
@@ -227,7 +260,7 @@ namespace SashaRX.UnityMeshLab
             filesMayHold = true;
             string path = FileOf(stamp, walking.key);
             string folderNow = Folder;
-            Task.Run(() =>
+            InLine(() =>
             {
                 try
                 {
