@@ -304,6 +304,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── The table of a run over several targets: a row per target, a column per step it took ──
 
+        float cellWidth = UiTheme.NumberWidth;
+
         void DrawTable()
         {
             using (new EditorGUILayout.HorizontalScope())
@@ -315,8 +317,9 @@ namespace SashaRX.UnityMeshLab
                         UiTheme.RowWideButtonWidth))
                     Later(SaveTable);
             }
-            var columns = new List<(string title, float width, bool sorts)> { (TargetTitle, 0f, true), (ResultTitle, UiTheme.NumberWidth, true) };
-            columns.AddRange(summary.steps.Select(step => (step, UiTheme.NumberWidth, true)));
+            cellWidth = CellWidth(summary.steps.Count + 1);
+            var columns = new List<(string title, float width, bool sorts)> { (TargetTitle, 0f, true), (ResultTitle, cellWidth, true) };
+            columns.AddRange(summary.steps.Select(step => (step, cellWidth, true)));
             if (UiList.Header(ref tableSort, columns.ToArray()))
             {
                 OrderTable();
@@ -341,10 +344,25 @@ namespace SashaRX.UnityMeshLab
                     UiKeys.Claim(TableKeys);
                     pickedRow = row;
                 }
-                UiStatus.Text(CellState(row.overall), PrepareSummary.Word(row.overall), UiTheme.NumberWidth, row.result.State());
-                for (int c = 0; c < row.cells.Length; c++)
-                    UiStatus.Text(CellState(row.cells[c]), PrepareSummary.Word(row.cells[c]), UiTheme.NumberWidth, row.words[c]);
+                DrawCell(row.overall, row.result.State());
+                for (int c = 0; c < row.cells.Length; c++) DrawCell(row.cells[c], row.words[c]);
             }
+        }
+
+        // The width of a state column: a word's where the pane holds every column at it, else narrower down to the state's
+        // icon, so that every step's column and its header stay in the pane (a name keeps a word's width at least).
+        static float CellWidth(int count)
+        {
+            float room = UiColumns.ResultWidth - UiTheme.NumberWidth - GUI.skin.verticalScrollbar.fixedWidth;
+            return Mathf.Clamp(room / Mathf.Max(1, count), UiTheme.StateIconWidth, UiTheme.NumberWidth);
+        }
+
+        // A cell in its word, or as its icon (the word first in the tooltip) where the column is narrower than a word.
+        void DrawCell(PrepareSummary.Cell cell, string words)
+        {
+            var state = CellState(cell);
+            if (cellWidth >= UiTheme.NumberWidth) UiStatus.Text(state, PrepareSummary.Word(cell), cellWidth, words);
+            else UiStatus.Text(state, UiTheme.Glyph(state), cellWidth, PrepareSummary.Word(cell) + "\n" + words);
         }
 
         // The picked row's block: its steps, their lines and hints, as a run over one target shows it.
