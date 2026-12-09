@@ -314,6 +314,11 @@ namespace SashaRX.UnityMeshLab
         /// the imported mesh; the FBX keeps the offset (CollisionRootPlacement).
         /// </summary>
         public List<string> collisionAtRoot = new List<string>();
+        /// <summary>
+        /// The plan the Collision tab's Parts mode made the saved collision by: what each row of the model's
+        /// hierarchy asks for, by node path (CollisionPlan). Empty in a sidecar written before it.
+        /// </summary>
+        [SerializeField] internal CollisionPlan.Model collisionPlan = new CollisionPlan.Model();
         public ToolSettings toolSettings;
 
         /// <summary>Find entry by mesh name, or null.</summary>
