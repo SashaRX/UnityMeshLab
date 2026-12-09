@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Which settings a row sets itself.</summary>
         [Flags]
-        internal enum Sets { Nothing = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64, MaxTriangles = 128 }
+        internal enum Sets { None = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64, MaxTriangles = 128 }
 
         /// <summary>A row's settings with everything it takes from above filled in.</summary>
         internal struct Resolved
@@ -173,7 +173,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < lineage.Count; i++)
             {
                 var row = Find(plan, lineage[i]);
-                resolved.own = Sets.Nothing;
+                resolved.own = Sets.None;
                 if (row == null) continue;
                 if (row.method != Method.Inherit) { resolved.method = row.method; resolved.own |= Sets.Method; }
                 if (row.tolerance >= 0) { resolved.tolerance = row.tolerance; resolved.own |= Sets.Tolerance; }
@@ -258,7 +258,7 @@ namespace SashaRX.UnityMeshLab
                 case Method.Hull: return Sets.Tolerance | Sets.MaxVertices;
                 case Method.Primitive: return Sets.Primitive;
                 case Method.Lod: return Sets.Lod;
-                default: return Sets.Nothing;
+                default: return Sets.None;
             }
         }
 

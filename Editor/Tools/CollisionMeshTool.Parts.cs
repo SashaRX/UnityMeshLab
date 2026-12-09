@@ -369,7 +369,7 @@ namespace SashaRX.UnityMeshLab
 
             var resolved = CollisionPlan.Resolve(plan, row.path);
             UiTree.Label(parts, UiTree.Icon(row.depth == 0 ? "PrefabModel Icon" : row.mesh ? "MeshFilter Icon" : "GameObject Icon"),
-                new GUIContent(row.name, RowTooltip(row)), "  " + RowNote(row, resolved), picked, focused, resolved.own != CollisionPlan.Sets.Nothing);
+                new GUIContent(row.name, RowTooltip(row)), "  " + RowNote(row, resolved), picked, focused, resolved.own != CollisionPlan.Sets.None);
 
             if (e.type == EventType.MouseDown && e.button == 0 && parts.band.Contains(e.mousePosition))
             {
@@ -396,7 +396,7 @@ namespace SashaRX.UnityMeshLab
             }
             joinedInto.TryGetValue(row.path, out int members);
             // A row with no mesh of its own and none joined into it makes nothing: it only passes its settings down.
-            if (members == 0) return resolved.own != CollisionPlan.Sets.Nothing ? method + " below" : "";
+            if (members == 0) return resolved.own != CollisionPlan.Sets.None ? method + " below" : "";
             string note = method;
             if (members > 1) note += $", {members} meshes";
             if (madeOutOfDate || !madeByRow.TryGetValue(row.path, out var node)) return note;
@@ -523,7 +523,7 @@ namespace SashaRX.UnityMeshLab
         // Under the settings: what the row sets itself, with the way back; what stands against its method; what Auto will do.
         void DrawRowState(PartRow row, bool model, CollisionPlan.Resolved resolved)
         {
-            if (resolved.own != CollisionPlan.Sets.Nothing)
+            if (resolved.own != CollisionPlan.Sets.None)
             {
                 UiStatus.Note((model ? "Changed from the defaults: " : "Set on this row: ") + OwnWords(resolved.own) + ".");
                 if (UiActions.Button(model ? "Defaults" : "Reset to As Above",

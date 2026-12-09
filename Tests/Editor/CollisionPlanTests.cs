@@ -36,7 +36,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(row.maxTriangles, Is.EqualTo(0), path);
                 Assert.That(row.resolution, Is.EqualTo(CollisionWrap.Settings.Default.resolution), path);
                 Assert.That(row.primitive, Is.EqualTo(CollisionConvex.Want.Primitive), path);
-                Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.Nothing), path);
+                Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.None), path);
             }
         }
 
@@ -73,7 +73,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(row.tolerance, Is.EqualTo(.05f));
             Assert.That(row.resolution, Is.EqualTo(96));
             Assert.That(row.minDetail, Is.EqualTo(CollisionProxy.Settings.Default.minDetail), "what the model does not set stays at the default");
-            Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.Nothing), "taken from above: not the row's own");
+            Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.None), "taken from above: not the row's own");
 
             var top = CollisionPlan.Resolve(plan, "");
             Assert.That(top.own, Is.EqualTo(CollisionPlan.Sets.Method | CollisionPlan.Sets.Tolerance | CollisionPlan.Sets.Resolution));
@@ -98,7 +98,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(left.method, Is.EqualTo(CollisionPlan.Method.Primitive));
             Assert.That(left.primitive, Is.EqualTo(CollisionConvex.Want.Capsule));
             Assert.That(left.tolerance, Is.EqualTo(.05f), "the group sets no tolerance: the model's");
-            Assert.That(left.own, Is.EqualTo(CollisionPlan.Sets.Nothing));
+            Assert.That(left.own, Is.EqualTo(CollisionPlan.Sets.None));
 
             var mine = CollisionPlan.Resolve(plan, Right);
             Assert.That(mine.method, Is.EqualTo(CollisionPlan.Method.Primitive), "the row sets no method: the group's");
@@ -124,7 +124,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollisionPlan.Reset(plan, Right);
             Assert.That(CollisionPlan.Find(plan, Right), Is.Null);
             Assert.That(CollisionPlan.Resolve(plan, Right).method, Is.EqualTo(CollisionPlan.Method.Hull));
-            Assert.That(CollisionPlan.Resolve(plan, Right).own, Is.EqualTo(CollisionPlan.Sets.Nothing));
+            Assert.That(CollisionPlan.Resolve(plan, Right).own, Is.EqualTo(CollisionPlan.Sets.None));
         }
 
         [Test]
@@ -280,12 +280,12 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AMethodUsesItsOwnSettingsOnly()
         {
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Proxy), Is.EqualTo(CollisionPlan.Uses(CollisionPlan.Method.Auto)));
-            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Wrap) & CollisionPlan.Sets.Resolution, Is.Not.EqualTo(CollisionPlan.Sets.Nothing));
-            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Proxy) & CollisionPlan.Sets.Resolution, Is.EqualTo(CollisionPlan.Sets.Nothing));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Wrap) & CollisionPlan.Sets.Resolution, Is.Not.EqualTo(CollisionPlan.Sets.None));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Proxy) & CollisionPlan.Sets.Resolution, Is.EqualTo(CollisionPlan.Sets.None));
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Primitive), Is.EqualTo(CollisionPlan.Sets.Primitive));
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Lod), Is.EqualTo(CollisionPlan.Sets.Lod));
             foreach (var method in new[] { CollisionPlan.Method.Keep, CollisionPlan.Method.None, CollisionPlan.Method.Join })
-                Assert.That(CollisionPlan.Uses(method), Is.EqualTo(CollisionPlan.Sets.Nothing), method.ToString());
+                Assert.That(CollisionPlan.Uses(method), Is.EqualTo(CollisionPlan.Sets.None), method.ToString());
         }
 
         // ── Parts ──
