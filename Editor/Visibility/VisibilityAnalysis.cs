@@ -42,8 +42,9 @@ namespace SashaRX.UnityMeshLab
         // Objects whose lines ran in the Burst kernel, and those where it fell back to its managed copy (an object with no line
         // in reach is in neither).
         public int burstObjects, burstManaged;
-        // Whether the run had the Burst kernel (com.unity.burst in the project, its compilation on).
-        public bool burstOn;
+        // Whether the run's lines ran in Embree (the meshlab-rays plugin), else whether it had the Burst kernel (com.unity.burst
+        // in the project, its compilation on).
+        public bool embreeOn, burstOn;
         // Objects no rendered view showed, confirmed hidden by checking every eye in reach.
         public int byRender;
         public float Fraction => total <= 0 ? 0f : Mathf.Clamp01(done / (float)total);
@@ -62,7 +63,9 @@ namespace SashaRX.UnityMeshLab
             Func<Vector3[], CancellationToken, VisibilitySeen> render = null)
         {
             progress.stage = "Indexing the scene's triangles";
-            var bvh = new TriangleBvh(scene.vertices, scene.occluders, cancel) { Clip = scene.clip };
+            // Embree (meshlab-rays) when the plugin loads, else TriangleBvh for the Burst kernel or the C# loop.
+            // Released when the run ends: Parallel.For returns (or throws) only after every query is over.
+            using var bvh = TriangleRays.Build(scene.vertices, scene.occluders, scene.clip, cancel);
             cancel.ThrowIfCancellationRequested();
 
             progress.stage = "Placing the eyes";
@@ -82,7 +85,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             progress.stage = "Casting rays";
-            progress.burstOn = VisibilityRayAcceleration.Kernel != null;
+            progress.embreeOn = bvh.Native;
+            progress.burstOn = !bvh.Native && VisibilityRayAcceleration.Kernel != null;
             progress.done = 0;
             progress.total = scene.targets.Count;
             var results = new VisibilityResult[scene.targets.Count];
@@ -119,7 +123,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // An eye at each height over each place, lowered under a ceiling that is closer.
-        internal static Vector3[] Eyes(Vector3[] ground, VisibilitySettings settings, TriangleBvh bvh, CancellationToken cancel = default)
+        internal static Vector3[] Eyes(Vector3[] ground, VisibilitySettings settings, TriangleRays bvh, CancellationToken cancel = default)
         {
             var heights = EyeHeights(settings);
             var eyes = new Vector3[ground.Length * heights.Count];
@@ -142,7 +146,7 @@ namespace SashaRX.UnityMeshLab
         // between their pixels.
         const float ReliablePixels = 3f;
 
-        static VisibilityResult Judge(int index, VisibilityScene scene, Vector3[] eyes, VisibilitySeen seen, VisibilitySettings settings, TriangleBvh bvh,
+        static VisibilityResult Judge(int index, VisibilityScene scene, Vector3[] eyes, VisibilitySeen seen, VisibilitySettings settings, TriangleRays bvh,
             VisibilityProgress progress, CancellationToken cancel)
         {
             var target = scene.targets[index];
@@ -229,7 +233,7 @@ namespace SashaRX.UnityMeshLab
         // A view's pixel alone is not enough: the views draw back faces, and a view's corner reaches past the view distance.
         // The points that missed are not tried again.
         internal static HashSet<int> Confirm(int[] rendered, Sightings sight, (Vector3[] points, Vector3[] normals) samples,
-            Vector3[] eyes, VisibilitySettings settings, TriangleBvh bvh, CancellationToken cancel)
+            Vector3[] eyes, VisibilitySettings settings, TriangleRays bvh, CancellationToken cancel)
         {
             if (rendered == null) return sight.eyes;
             foreach (int e in rendered)
@@ -242,7 +246,7 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a line of sight from one of the points (but those the sightings say missed; null: none) reaches the eye.
         internal static bool Reaches(int eye, Sightings sight, (Vector3[] points, Vector3[] normals) samples, Vector3[] eyes,
-            VisibilitySettings settings, TriangleBvh bvh, CancellationToken cancel)
+            VisibilitySettings settings, TriangleRays bvh, CancellationToken cancel)
         {
             float maxDistance = settings.maxDistance > 0f ? settings.maxDistance : float.MaxValue;
             var only = new[] { eye };
@@ -276,7 +280,7 @@ namespace SashaRX.UnityMeshLab
         // corner of a large object out of the ground, its points all on the buried rest) are tried from the eyes that showed
         // it, and only a front reached counts. A wrong "never seen" turns off what the player sees.
         static bool Sliver(VisibilityTarget target, Vector3[] vertices, Vector3[] eyes, int[] shownFrom, float maxDistance, bool backFaces,
-            TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
+            TriangleRays bvh, CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
         {
             if (backFaces) return InReach(target.bounds, eyes, shownFrom, maxDistance);
             var sorted = Nearest(eyes, shownFrom, target.bounds.center, target.bounds.extents.magnitude, maxDistance, cancel, null);
@@ -342,7 +346,7 @@ namespace SashaRX.UnityMeshLab
         // except contains eyes already tried for every sample by a pass that saw nothing. The eyes reached and the points that
         // reached none go into from.
         static int Cast(Vector3[] points, Vector3[] normals, Vector3[] eyes, int[] which, Vector3 centre, float radius, float maxDistance,
-            bool backFaces, TriangleBvh bvh, CancellationToken cancel, ref long rays, ref float nearest, Sightings from, int[] except = null)
+            bool backFaces, TriangleRays bvh, CancellationToken cancel, ref long rays, ref float nearest, Sightings from, int[] except = null)
         {
             var sorted = Nearest(eyes, which, centre, radius, maxDistance, cancel, except);
             int seen = 0;
@@ -381,9 +385,10 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a straight line from the point reaches one of the eyes, in front of its face unless back faces count; the eye
         // it reached goes into from, whose recent blockers are tried first (null: none).
-        static bool Sees(Vector3 p, Vector3 n, Vector3[] eyes, int[] sorted, float maxDistance, bool backFaces, TriangleBvh bvh,
+        static bool Sees(Vector3 p, Vector3 n, Vector3[] eyes, int[] sorted, float maxDistance, bool backFaces, TriangleRays bvh,
             CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
         {
+            if (bvh.Native) return SeesNative(p, n, eyes, sorted, maxDistance, backFaces, bvh, cancel, ref rays, ref nearest, from);
             if (from?.kernel != null)
                 return SeesInKernel(new VisibilityRayAcceleration.Query { point = p, normal = n, maxDistance = maxDistance, backFaces = backFaces },
                     eyes, sorted, bvh, cancel, ref rays, ref nearest, from);
@@ -395,9 +400,29 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 rays++;
                 bool blocked = from != null
-                    ? bvh.Occluded(start, direction, reach, from.blockers, ref from.blockerHits)
-                    : bvh.Occluded(start, direction, reach);
+                    ? bvh.Managed.Occluded(start, direction, reach, from.blockers, ref from.blockerHits)
+                    : bvh.Managed.Occluded(start, direction, reach);
                 if (blocked) continue;
+                nearest = Mathf.Min(nearest, length);
+                from?.eyes.Add(e);
+                return true;
+            }
+            return false;
+        }
+
+        // Sees, its lines in Embree: the same eyes in the same order, each line one occlusion query (no recent blockers: the
+        // plugin's tree answers a blocked line about as fast as a cache of them would).
+        static bool SeesNative(Vector3 p, Vector3 n, Vector3[] eyes, int[] sorted, float maxDistance, bool backFaces, TriangleRays bvh,
+            CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
+        {
+            for (int i = 0; i < sorted.Length; i++)
+            {
+                if ((i & 1023) == 0) cancel.ThrowIfCancellationRequested();
+                int e = sorted[i];
+                if (!VisibilityLine.Cast(p, n, eyes[e], maxDistance, backFaces, out var start, out var direction, out float reach, out float length))
+                    continue;
+                rays++;
+                if (bvh.Occluded(start, direction, reach)) continue;
                 nearest = Mathf.Min(nearest, length);
                 from?.eyes.Add(e);
                 return true;
@@ -409,7 +434,7 @@ namespace SashaRX.UnityMeshLab
         const int KernelSlice = 4096;
 
         // Sees, its lines in the Burst kernel: the same eyes in the same order, the same answer.
-        static bool SeesInKernel(VisibilityRayAcceleration.Query query, Vector3[] eyes, int[] sorted, TriangleBvh bvh,
+        static bool SeesInKernel(VisibilityRayAcceleration.Query query, Vector3[] eyes, int[] sorted, TriangleRays bvh,
             CancellationToken cancel, ref long rays, ref float nearest, Sightings from)
         {
             for (int start = 0; start < sorted.Length; start += KernelSlice)
@@ -417,7 +442,7 @@ namespace SashaRX.UnityMeshLab
                 cancel.ThrowIfCancellationRequested();
                 query.start = start;
                 query.count = Math.Min(KernelSlice, sorted.Length - start);
-                var answer = from.kernel(bvh, eyes, sorted, from.blockers, in query);
+                var answer = from.kernel(bvh.Managed, eyes, sorted, from.blockers, in query);
                 from.called = true;
                 rays += answer.rays;
                 from.blockerHits += answer.hits;

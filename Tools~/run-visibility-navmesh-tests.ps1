@@ -36,7 +36,7 @@ $navUnity = (Resolve-Path -LiteralPath $UnityEditor).Path
 $navPackageInfo = Get-Content -LiteralPath (Join-Path $navPackage 'package.json') -Raw | ConvertFrom-Json
 if ($navPackageInfo.name -ne 'com.sasharx.unitymeshlab') { throw 'PackagePath must point to UnityMeshLab.' }
 $navExpectedCases = [ordered]@{
-    'SashaRX.UnityMeshLab.Tests.VisibilityNavMeshTests' = 9
+    'SashaRX.UnityMeshLab.Tests.VisibilityNavMeshTests' = 11
     'SashaRX.UnityMeshLab.Tests.ProbeNavMeshCaptureTests' = 13
     'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 11
     'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkTests' = 8

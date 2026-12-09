@@ -42,8 +42,10 @@ namespace SashaRX.UnityMeshLab.Tests
         private static List<VisibilityResult> Run(VisibilityScene scene, bool burst, out VisibilityProgress progress, out long ms)
         {
             progress = new VisibilityProgress();
-            bool off = VisibilityRayAcceleration.off;
+            bool off = VisibilityRayAcceleration.off, native = TriangleRays.UseNative;
             VisibilityRayAcceleration.off = !burst;
+            // The Burst kernel and the C# loop run over TriangleBvh: Embree, which would take the run, stays out.
+            TriangleRays.UseNative = false;
             try
             {
                 var clock = Stopwatch.StartNew();
@@ -51,7 +53,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 ms = clock.ElapsedMilliseconds;
                 return results;
             }
-            finally { VisibilityRayAcceleration.off = off; }
+            finally
+            {
+                VisibilityRayAcceleration.off = off;
+                TriangleRays.UseNative = native;
+            }
         }
 
         // Inside the compiler's test scope. Ignored without com.unity.burst or with its compilation off; with it on, the kernel

@@ -140,10 +140,46 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void APanelBehindACutoutWallIsSeenThroughItsHoleOnly()
         {
-            var through = VisibilityAnalysis.Run(WallWithHole(true), NoJump(), new VisibilityProgress(), CancellationToken.None)[0];
-            Assert.AreEqual(VisibilityState.Visible, through.state);
-            var solid = VisibilityAnalysis.Run(WallWithHole(false), NoJump(), new VisibilityProgress(), CancellationToken.None)[0];
-            Assert.AreEqual(VisibilityState.Hidden, solid.state);
+            // On Embree where the meshlab-rays plugin loads, and on the managed tree: both open the hole alike.
+            bool native = TriangleRays.UseNative;
+            try
+            {
+                foreach (bool useNative in new[] { true, false })
+                {
+                    TriangleRays.UseNative = useNative;
+                    var through = VisibilityAnalysis.Run(WallWithHole(true), NoJump(), new VisibilityProgress(), CancellationToken.None)[0];
+                    Assert.AreEqual(VisibilityState.Visible, through.state, "native " + useNative);
+                    var solid = VisibilityAnalysis.Run(WallWithHole(false), NoJump(), new VisibilityProgress(), CancellationToken.None)[0];
+                    Assert.AreEqual(VisibilityState.Hidden, solid.state, "native " + useNative);
+                }
+            }
+            finally { TriangleRays.UseNative = native; }
+        }
+
+        [Test]
+        public void EmbreeOpensTheHolesAsTheManagedTreeDoes()
+        {
+            if (!TriangleRays.NativeAvailable) Assert.Ignore("The meshlab-rays plugin is not in this package.");
+            var (vertices, uvs, triangles) = Wall(1f, 1f);
+            // A 4 × 4 mask with scattered holes, tiled twice and offset, Mirror on one axis: every part of Texel is used.
+            var texels = new byte[16];
+            for (int i = 0; i < texels.Length; i++) texels[i] = (byte)(i % 3 == 0 ? 10 : 240);
+            var clip = Clip(2, uvs, texels, 4, 4);
+            clip.masks[0].scaleOffset = new Vector4(2f, 1.5f, .25f, -.1f);
+            clip.masks[0].wrapV = TriangleAlphaClip.Mirror;
+            var managed = new TriangleBvh(vertices, triangles) { Clip = clip };
+            using var rays = TriangleRays.Build(vertices, triangles, clip);
+            Assert.IsTrue(rays.Native);
+            var rnd = new System.Random(17);
+            int open = 0;
+            for (int i = 0; i < 4000; i++)
+            {
+                var from = new Vector3((float)rnd.NextDouble() * 2.2f - 1.1f, (float)rnd.NextDouble() * 2.2f - 1.1f, -1f);
+                bool m = managed.Occluded(from, Vector3.forward, 5f);
+                if (!m) open++;
+                Assert.AreEqual(m, rays.Occluded(from, Vector3.forward, 5f), $"line from {from}");
+            }
+            Assert.Greater(open, 400, "the holes let lines through");
         }
 
         [Test]

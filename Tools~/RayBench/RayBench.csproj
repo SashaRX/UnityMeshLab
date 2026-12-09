@@ -10,5 +10,6 @@
   <ItemGroup>
     <Compile Include="../../Editor/Core/TriangleBvh.cs" />
     <Compile Include="../../Editor/Core/TriangleRays.cs" />
+    <Compile Include="../../Editor/Core/Geometry/TriangleAlphaClip.cs" />
   </ItemGroup>
 </Project>

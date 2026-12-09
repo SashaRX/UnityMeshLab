@@ -628,6 +628,9 @@ namespace SashaRX.UnityMeshLab
                 // Every scene, prefab and asset file that may use the model, read on a worker: the checks and the rebind
                 // read these instead of the whole project on the main thread.
                 .OnWorker(what + ": reading the project's files", worker => staged.ReadFiles(worker.Token, (f, line) => worker.Report(f, line)))
+                // What the binary files depend on, from the asset database a few files a step (once per project: kept in
+                // Library/ until a file changes): the checks ask the index instead of every binary file in one step.
+                .InSlices(what + ": reading the binary files' dependencies", staged.BinaryNames)
                 .InSlices(what + ": checking the open scenes", staged.CheckScenes)
                 // What the change reads ahead of its plan (BakeModelScale: the holder's file a few ms a step, then what the
                 // files using the model say of it on a worker): the plan takes it instead of reading it in one step.
@@ -657,6 +660,9 @@ namespace SashaRX.UnityMeshLab
                         if (sliced) yield return .05f;
                 using (var files = OnWorkerIf(sliced, what + ": reading the project's files", token => staged.ReadFiles(token, null), .1f))
                     while (files.MoveNext()) yield return files.Current;
+                using (var binary = staged.BinaryNames())
+                    while (binary.MoveNext())
+                        if (sliced) yield return .1f;
                 using (var scenes = staged.CheckScenes())
                     while (scenes.MoveNext())
                         if (sliced) yield return .1f + .2f * scenes.Current;
@@ -736,6 +742,9 @@ namespace SashaRX.UnityMeshLab
                 => project.files = string.IsNullOrEmpty(project.guid) ? null : FileIdRebind.ProjectFiles.Read(project.guid, report, token);
 
             internal IEnumerator<float> CheckScenes() => project.CheckScenes();
+
+            internal IEnumerator<float> BinaryNames()
+                => project.files == null ? Enumerable.Repeat(1f, 1).GetEnumerator() : FileIdRebind.ReadBinaryNames(project.files, WalkStepSeconds);
 
             internal IEnumerator<float> Reading()
             {
@@ -1367,8 +1376,8 @@ namespace SashaRX.UnityMeshLab
             var project = current;
             var files = project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase) ? project.files : null;
             string g = files != null ? AssetDatabase.AssetPathToGUID(asset) : null;
-            // A binary asset is not among the files read: its dependencies are asked.
-            uses = files != null && !files.Binary.Contains(asset) && !string.IsNullOrEmpty(g)
+            // A binary asset whose dependencies the index has not read is asked about by itself.
+            uses = files != null && !files.BinaryUnread.Contains(asset) && !string.IsNullOrEmpty(g)
                 ? files.Covers(g)
                 : AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
             known[asset] = uses;

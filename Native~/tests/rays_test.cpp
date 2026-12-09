@@ -7,10 +7,13 @@ struct V3 { float x, y, z; };
 struct Ray { V3 origin, direction; float maxDistance; };
 struct Hit { int triangle; float distance, u, v; };
 struct Near { int triangle; float distSq; V3 point; };
+struct Mask { int start, width, height, threshold; float scaleOffset[4]; int wrapU, wrapV; };
+struct Uv { float u, v; };
 
 extern "C" {
 int meshLabRaysVersion();
 void* meshLabRaysCreate(const V3*, int, const int*, int);
+void* meshLabRaysCreateClipped(const V3*, int, const int*, int, const int*, const Uv*, const Mask*, int, const uint8_t*, int);
 void meshLabRaysDestroy(void*);
 int meshLabRaysOccluded1(const void*, const Ray*);
 int meshLabRaysIntersect1(const void*, const Ray*, Hit*);
@@ -23,7 +26,7 @@ static void Check(bool ok, const char* what) { if (!ok) { std::printf("FAIL: %s\
 
 int main()
 {
-    Check(meshLabRaysVersion() == 1, "version");
+    Check(meshLabRaysVersion() == 2, "version");
     const V3 v[] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 } };
     const int t[] = { 0, 2, 1, 0, 3, 2 };
     Check(meshLabRaysCreate(v, 4, t, 0) == nullptr, "no triangles: no scene");
@@ -60,6 +63,28 @@ int main()
     Check(meshLabRaysOccluded(nullptr, rays, 3, blocked) == 0, "null scene refused");
 
     meshLabRaysDestroy(s);
+
+    // Holes: the square's UVs are its XZ; a 2 × 2 mask open (0) at u < .5, v >= .5, solid (255) elsewhere, cutoff 128.
+    const Uv uvs[] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+    const int maskOf[] = { 0, 0 };
+    const Mask mask { 0, 2, 2, 128, { 1, 1, 0, 0 }, 1, 1 };
+    const uint8_t texels[] = { 255, 255, 0, 255 }; // rows from the bottom: (0,0) (1,0) / (0,1) (1,1)
+    void* c = meshLabRaysCreateClipped(v, 4, t, 2, maskOf, uvs, &mask, 1, texels, 4);
+    Check(c != nullptr, "clipped scene");
+    if (c)
+    {
+        Ray hole { { .25f, 1, .75f }, { 0, -1, 0 }, 2 };
+        Check(meshLabRaysOccluded1(c, &hole) == 0, "a ray through the hole passes");
+        Ray solid { { .75f, 1, .75f }, { 0, -1, 0 }, 2 };
+        Check(meshLabRaysOccluded1(c, &solid) == 1, "a ray through the solid part is blocked");
+        Ray solid2 { { .25f, 1, .25f }, { 0, -1, 0 }, 2 };
+        Check(meshLabRaysOccluded1(c, &solid2) == 1, "the other triangle's solid part blocks");
+        Check(meshLabRaysIntersect1(c, &hole, &h) == 1 && h.triangle == 1, "the closest hit ignores holes");
+        meshLabRaysDestroy(c);
+    }
+    const Mask outside { 2, 2, 2, 128, { 1, 1, 0, 0 }, 0, 0 };
+    Check(meshLabRaysCreateClipped(v, 4, t, 2, maskOf, uvs, &outside, 1, texels, 4) == nullptr, "a mask past its texels is refused");
+
     std::printf(failures ? "%d failed\n" : "rays: all passed\n", failures);
     return failures ? 1 : 0;
 }

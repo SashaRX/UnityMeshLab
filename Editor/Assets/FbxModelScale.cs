@@ -30,13 +30,18 @@ namespace SashaRX.UnityMeshLab
         {
             var outcome = new Outcome();
             var plan = new Plan { modelPath = modelPath };
-            outcome.refusal = ModelRefusal(modelPath, null) ?? OpenWorkRefusal(modelPath);
+            var timings = new PlanTimings();
+            outcome.refusal = ModelRefusal(modelPath, null);
+            timings.Lap("the model's file and its binary users");
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            timings.Lap("open scenes and Prefab Mode");
             Holder holder = null;
             if (outcome.Done)
             {
                 plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
-                outcome.refusal = ModelScaleRefusal(plan, instance, out holder);
+                outcome.refusal = ModelScaleRefusal(plan, instance, out holder, timings);
             }
+            timings.Report(modelPath);
             if (!outcome.Done) return outcome;
             var root = plan.model.transform;
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
@@ -205,30 +210,42 @@ namespace SashaRX.UnityMeshLab
 
             internal string HolderWhy => walk.why;
 
+            internal List<long> Watched => walk.watchedIds;
+
             internal UsersSay Say => say != null && current?.files != null && current.files.Version == version ? say : null;
         }
 
-        static string ModelScaleRefusal(Plan plan, Transform instance, out Holder holder)
+        static string ModelScaleRefusal(Plan plan, Transform instance, out Holder holder, PlanTimings timings)
         {
             string why = HolderOf(plan.model, instance, out holder);
             if (why != null) return why;
             var data = SidecarStore.Load(plan.modelPath);
             if (data != null && (data.entries.Count > 0 || data.collisionEntries.Count > 0))
                 return "the sidecar keeps UV2 or collision for the model's meshes, made for their points as they stand now";
+            timings.Lap("the holder and the sidecar");
             SaveAssets();
+            timings.Lap("saving the assets");
             var ahead = ModelScaleAhead.For(plan.modelPath, instance, holder);
             string holderWhy;
-            List<long> watched = null;
-            if (ahead != null) holderWhy = ahead.HolderWhy;
+            List<long> watched;
+            if (ahead != null)
+            {
+                holderWhy = ahead.HolderWhy;
+                watched = ahead.Watched;
+            }
             else
             {
+                // Nothing read ahead (a plan outside a staged change, or an object changed since): the holder in one walk.
                 var walk = new HolderWalk(holder, plan.model);
                 walk.Step(null, 0);
                 holderWhy = walk.why;
                 watched = walk.watchedIds;
             }
-            var say = ahead?.Say ?? UsersSay.Read(plan.modelPath, holder, ModelIds.Of(plan.modelPath, plan.model),
-                holder.scene ? null : AssetDatabase.AssetPathToGUID(holder.file), watched ?? new HolderWalk(holder, plan.model).WalkAll());
+            timings.Lap(ahead != null ? "the holder (read ahead)" : "walking the holder");
+            var said = ahead?.Say;
+            var say = said ?? UsersSay.Read(plan.modelPath, holder, ModelIds.Of(plan.modelPath, plan.model),
+                holder.scene ? null : AssetDatabase.AssetPathToGUID(holder.file), watched);
+            timings.Lap(said != null ? "the files using the model (read ahead)" : "reading the files using the model");
             if (say.users.Count > 0)
                 return $"{say.users.Count} other scene/prefab file(s) use the model or its meshes ({string.Join(", ", say.users.Take(3))}): it would grow there. Bake where it is used once";
             if (say.rescaled.Count > 0)
@@ -237,7 +254,9 @@ namespace SashaRX.UnityMeshLab
                 return $"{say.placed.Count} scene/prefab file(s) place a node of the model themselves ({string.Join(", ", say.placed.Take(3))}): those values would not grow with it. Revert them first";
             if (say.added.Count > 0)
                 return $"{say.added.Count} scene/prefab file(s) add to the model outside '{holder.file}' ({string.Join(", ", say.added.Take(3))}): what they add would not be resized. Remove those first";
-            return ForeignMeshRefusal(instance, plan.modelPath) ?? holderWhy
+            string foreign = ForeignMeshRefusal(instance, plan.modelPath);
+            timings.Lap("meshes of other files");
+            return foreign ?? holderWhy
                 ?? (say.downstream.Count > 0
                     ? $"{say.downstream.Count} scene/prefab file(s) set or refer to what '{holder.file}' added to the model, or to the model's meshes there, ({string.Join(", ", say.downstream.Take(3))}): those values would not be resized. Revert them first"
                     : null);
@@ -261,6 +280,29 @@ namespace SashaRX.UnityMeshLab
                         return $"'{t.name}' collides with the mesh '{collider.sharedMesh.name}' of another file, which would not grow with the model. Revert that override first";
             }
             return null;
+        }
+
+        // How long each check of a plan took on the main thread: logged when the plan held the editor longer than a step
+        // should (the job's watchdog names the stage, this the check in it).
+        sealed class PlanTimings
+        {
+            readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            readonly List<(string what, double ms)> laps = new List<(string, double)>();
+            double last;
+
+            internal void Lap(string what)
+            {
+                double now = clock.Elapsed.TotalMilliseconds;
+                laps.Add((what, now - last));
+                last = now;
+            }
+
+            internal void Report(string modelPath)
+            {
+                if (clock.Elapsed.TotalMilliseconds < 50) return;
+                UvtLog.Info($"[reStruct] Bake Scale of '{System.IO.Path.GetFileName(modelPath)}': its checks took {clock.Elapsed.TotalMilliseconds:0} ms: "
+                    + string.Join(", ", laps.Where(l => l.ms >= 1).OrderByDescending(l => l.ms).Select(l => $"{l.what} {l.ms:0} ms")));
+            }
         }
 
         static List<long> Ids(IEnumerable<UnityEngine.Object> objects)

@@ -24,6 +24,10 @@ namespace SashaRX.UnityMeshLab
             // Taken from the project's reference index at the last read or refresh.
             HashSet<string> users = new HashSet<string>(StringComparer.Ordinal);
             HashSet<string> binary = new HashSet<string>(StringComparer.Ordinal);
+            // The binary files among the users (by what the asset database says they depend on), and the binary files
+            // whose dependencies were not read into the index yet: only those are asked about one by one.
+            HashSet<string> binaryUsers = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> binaryUnread = new HashSet<string>(StringComparer.Ordinal);
             Dictionary<string, string> guidOf = new Dictionary<string, string>(StringComparer.Ordinal);
             readonly HashSet<string> userGuids = new HashSet<string>(StringComparer.Ordinal);
             // Each user's text, with the size and time it was read at.
@@ -36,6 +40,15 @@ namespace SashaRX.UnityMeshLab
 
             /// <summary>The files saved as binary.</summary>
             internal IReadOnlyCollection<string> Binary => binary;
+
+            /// <summary>The files saved as binary that use the model, directly or through a chain of assets, as far as the index knows them.</summary>
+            internal IReadOnlyCollection<string> BinaryUsers => binaryUsers;
+
+            /// <summary>The files saved as binary whose use of the model the index cannot answer: dependencies not read yet (<see cref="ReadBinaryNames"/>), or one on a file it does not list.</summary>
+            internal IReadOnlyCollection<string> BinaryUnread => binaryUnread;
+
+            /// <summary>Takes the users from the index again (after <see cref="ReadBinaryNames"/> added to it). Main thread or worker.</summary>
+            internal void Retake() => Take(CancellationToken.None);
 
             /// <summary>The text files that name the model or an asset in its chain of users, in path order.</summary>
             internal List<string> Users => texts.Keys.OrderBy(f => f, StringComparer.Ordinal).ToList();
@@ -102,19 +115,23 @@ namespace SashaRX.UnityMeshLab
                 {
                     users = index.Users(guid);
                     binary = new HashSet<string>(index.BinaryFiles, StringComparer.Ordinal);
+                    binaryUnread = new HashSet<string>(index.BinaryToAsk(), StringComparer.Ordinal);
+                    binaryUsers = new HashSet<string>(StringComparer.Ordinal);
                     guidOf = new Dictionary<string, string>(StringComparer.Ordinal);
                     var found = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
                     foreach (string file in users)
                     {
                         index.TryGet(file, out var entry);
-                        found[file] = entry.stamp;
                         if (entry.guid != null) guidOf[file] = entry.guid;
+                        // A binary user has no text to read: it is named, and refused by the checks that ask.
+                        if (entry.binary) binaryUsers.Add(file);
+                        else found[file] = entry.stamp;
                     }
                     return found;
                 });
                 userGuids.Clear();
                 userGuids.UnionWith(guidOf.Values);
-                foreach (string file in texts.Keys.Where(f => !users.Contains(f)).ToList())
+                foreach (string file in texts.Keys.Where(f => !users.Contains(f) || binaryUsers.Contains(f)).ToList())
                 {
                     texts.Remove(file);
                     Version++;

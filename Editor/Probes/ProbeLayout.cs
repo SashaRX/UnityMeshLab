@@ -777,7 +777,7 @@ namespace SashaRX.UnityMeshLab
             // thousands, 17 million entries on Level_Plan.
             private float _bucketSize = 1f;
             private readonly List<(Vector3Int from, Vector3Int to)> _boxes = new List<(Vector3Int, Vector3Int)>();
-            private readonly Dictionary<Vector3Int, int[]> _buckets = new Dictionary<Vector3Int, int[]>();
+            private readonly Dictionary<Vector3Int, int[]> _buckets = new Dictionary<Vector3Int, int[]>(GridKeyComparer.Cell3);
 
             // eager: every cell of every box filled at once, as before; the reference the tests compare the lookup with.
             public static Hull Build(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, float bucketSize = 1f, bool eager = false)
@@ -794,7 +794,7 @@ namespace SashaRX.UnityMeshLab
                 var owner = positions.Select(position => byPosition.TryGetValue(position, out var probe)
                     ? probe : probes.OrderBy(other => (other.position - position).sqrMagnitude).First()).ToArray();
                 var hull = new Hull { _bucketSize = Mathf.Max(.25f, bucketSize) };
-                var lists = eager ? new Dictionary<Vector3Int, List<int>>() : null;
+                var lists = eager ? new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3) : null;
                 for (int t = 0; t + 3 < indices.Length; t += 4)
                 {
                     var tetrahedron = new[] { positions[indices[t]], positions[indices[t + 1]], positions[indices[t + 2]], positions[indices[t + 3]] };

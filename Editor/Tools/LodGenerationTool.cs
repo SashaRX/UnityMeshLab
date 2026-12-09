@@ -452,7 +452,38 @@ namespace SashaRX.UnityMeshLab
 
         // ── Ratios ──
 
-        void DrawRatios() => UiSection.Draw($"Generate LOD{baselineStartLod}+", () =>
+        void DrawRatios()
+        {
+            NormalizeRatios();
+            UiSection.Draw($"Generate LOD{baselineStartLod}+", DrawRatioFields,
+                "How many levels, and for each the most triangles it may keep and the error it may make.");
+        }
+
+        /// <summary>
+        /// Each ratio below the last kept level's and below the one before it. Run whether or not
+        /// the box is open: a folded box must not leave the ratios of another group's baseline.
+        /// </summary>
+        void NormalizeRatios()
+        {
+            float lastRatio = baselineLastRatio;
+            if (lastRatio < 1f)
+                for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
+                    if (generateLodRatios[i] >= lastRatio && lastRatio > 0.01f)
+                        generateLodRatios[i] = lastRatio / Mathf.Pow(generateReductionStep, i + 1);
+            for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
+            {
+                float maxRatio = MaxRatio(i, lastRatio);
+                if (generateLodRatios[i] > maxRatio) generateLodRatios[i] = maxRatio / generateReductionStep;
+            }
+        }
+
+        float MaxRatio(int i, float lastRatio)
+        {
+            float maxRatio = i == 0 ? lastRatio * 0.99f : generateLodRatios[i - 1] * 0.99f;
+            return maxRatio < 0.001f ? 0.001f : maxRatio;
+        }
+
+        void DrawRatioFields()
         {
             float lastRatio = baselineLastRatio;
             generateLodCount = UiFields.IntSlider("Count", "How many levels to make after the last one kept.", generateLodCount, 1, 4);
@@ -461,15 +492,11 @@ namespace SashaRX.UnityMeshLab
             generateReductionStep = UiFields.Slider("Reduction per LOD", "How many times fewer triangles each level may keep than the one before.",
                 generateReductionStep, 2, 8, "Set", $"Set every ratio to {generateReductionStep:F1}× fewer triangles than the level before.", out bool setRatios);
             if (setRatios) generateLodRatios = SteppedRatios(lastRatio, generateReductionStep, 4);
-            if (lastRatio < 1f)
-                for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
-                    if (generateLodRatios[i] >= lastRatio && lastRatio > 0.01f)
-                        generateLodRatios[i] = lastRatio / Mathf.Pow(generateReductionStep, i + 1);
+            NormalizeRatios();
 
             for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
             {
-                float maxRatio = i == 0 ? lastRatio * 0.99f : generateLodRatios[i - 1] * 0.99f;
-                if (maxRatio < 0.001f) maxRatio = 0.001f;
+                float maxRatio = MaxRatio(i, lastRatio);
                 if (generateLodRatios[i] > maxRatio) generateLodRatios[i] = maxRatio / generateReductionStep;
                 generateLodRatios[i] = UiFields.Slider($"LOD{baselineStartLod + i} ratio",
                     "The most triangles the level keeps, as a share of the source's: a ceiling. The level stops earlier where its pixel error allows no more.",
@@ -481,7 +508,7 @@ namespace SashaRX.UnityMeshLab
                     generateLodPixelErrors[i], MinPixelError, MaxPixelError);
                 DrawPreviewLine(i);
             }
-        }, "How many levels, and for each the most triangles it may keep and the error it may make.");
+        }
 
         /// <summary>The source level's own reduction: off by default, the source stays as it is.</summary>
         void DrawSourceReduction()
