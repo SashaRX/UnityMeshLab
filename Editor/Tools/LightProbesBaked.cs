@@ -108,16 +108,35 @@ namespace SashaRX.UnityMeshLab
             var positions = probes.positions;
             var baked = probes.bakedProbes;
             List<BakedProbeCheck.Finding> found = null;
+            int[] indices = null;
+            Vector3[] output = null;
             bakedError = null;
+            // Unity's tetrahedralization is one editor call, a step of its own; the measure over it runs on a worker, and the
+            // groups are matched a group a step.
             var job = new UiJob(ToolName)
-                .AtOnce("Dark probes: measuring the baked probes", () => found = BakedProbeCheck.Measure(positions, baked, Lightmapping.Tetrahedralize))
-                .AtOnce("Dark probes: finding their groups and rooms", () =>
-                {
-                    BakedProbeCheck.MapToGroups(found);
-                    BakedProbeCheck.MapToZones(found, DarkZoneBoxes());
-                })
+                .InSlices("Dark probes: tetrahedralizing the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
+                .OnWorker("Dark probes: measuring the baked probes", worker =>
+                    found = BakedProbeCheck.Measure(positions, baked, BakedProbeCheck.Given(indices, output)))
+                .InSlices("Dark probes: finding their groups", () => BakedProbeCheck.MapToGroupsSteps(found))
+                .InSlices("Dark probes: finding their rooms", () => MapToRooms(found))
                 .Then((outcome, error) => DarkFound(found, outcome, error));
             StartBakeCheck(job, "The check could not start.");
+        }
+
+        static IEnumerator<float> Tetrahedralize(Vector3[] positions, Action<(int[] indices, Vector3[] output)> take)
+        {
+            int[] indices = Array.Empty<int>();
+            Vector3[] output = Array.Empty<Vector3>();
+            if (positions.Length >= 4)
+                Lightmapping.Tetrahedralize(positions, out indices, out output);
+            take((indices, output));
+            yield return 1f;
+        }
+
+        IEnumerator<float> MapToRooms(List<BakedProbeCheck.Finding> found)
+        {
+            BakedProbeCheck.MapToZones(found, DarkZoneBoxes());
+            yield return 1f;
         }
 
         // The findings are this bake's: the next one drops them, and stops the check if it is still going (OnBaked).

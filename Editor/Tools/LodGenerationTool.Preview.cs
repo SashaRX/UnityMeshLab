@@ -63,7 +63,11 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Called from the sidebar on a layout event: asks for the levels when the settings changed since the last ask.</summary>
         void PreviewWhenStale()
         {
-            if (!previewStale || Event.current == null || Event.current.type != EventType.Layout) return;
+            if (Event.current == null || Event.current.type != EventType.Layout) return;
+            // A change outside the tab's settings (the group's heights in the Inspector) shows as another key.
+            if (!previewStale && livePreview && previewRequestedKey != null && previewRequestedKey != CurrentPreviewKey())
+                previewStale = true;
+            if (!previewStale) return;
             previewStale = false;
             Later(RequestPreview);
         }
@@ -140,7 +144,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The settings a run is made with, as a key: two equal keys make the same levels. The group's
-        /// state comes in through <see cref="groupVersion"/>, raised whenever the tab reads it again.
+        /// state comes in through <see cref="groupVersion"/>, raised whenever the tab reads it again, and
+        /// its transition heights, read each time.
         /// </summary>
         internal string CurrentPreviewKey()
         {
@@ -154,6 +159,12 @@ namespace SashaRX.UnityMeshLab
             key.Append('|').Append(c.shapeAngle.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.screenHeight)
                .Append('|').Append(c.diagonalError.ToString("R", CultureInfo.InvariantCulture)).Append('|')
                .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom);
+            // The group's transition heights: a level's error is set at the height it starts to show, and Commit
+            // refuses a run planned for other heights, so a height changed in the Inspector makes another run.
+            var group = Context?.LodGroup;
+            if (group != null)
+                foreach (var lod in group.GetLODs())
+                    key.Append('|').Append(lod.screenRelativeTransitionHeight.ToString("R", CultureInfo.InvariantCulture));
             return key.ToString();
         }
 

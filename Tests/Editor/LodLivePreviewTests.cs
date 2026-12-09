@@ -116,6 +116,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(coarse.ChainOf(0).levels[0].triangles, Is.LessThanOrEqualTo(fine.ChainOf(0).levels[0].triangles));
         }
 
+        [Test]
+        public void AHeightChangedInTheGroupMakesAnotherPreviewKey()
+        {
+            var context = CreateBarrier();
+            var tool = new LodGenerationTool { PreviewQuiet = 0 };
+            tool.OnActivate(context, null);
+            tool.ReadGroup();
+            string before = tool.CurrentPreviewKey();
+            Assert.That(tool.CurrentPreviewKey(), Is.EqualTo(before), "the same settings give the same key");
+            var lods = context.LodGroup.GetLODs();
+            lods[0].screenRelativeTransitionHeight = .3f;
+            context.LodGroup.SetLODs(lods);
+            Assert.That(tool.CurrentPreviewKey(), Is.Not.EqualTo(before),
+                "a run planned for the old heights is not taken by Generate, whose write refuses it");
+            tool.OnDeactivate();
+        }
+
         [UnityTest]
         public IEnumerator ThePreviewShowsTheLevelsAndGenerateWritesThemWithoutMakingThemAgain()
         {

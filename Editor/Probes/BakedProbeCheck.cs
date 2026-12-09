@@ -193,6 +193,17 @@ namespace SashaRX.UnityMeshLab
         // Average light of the probe over all directions: the constant (L0) term, as luminance.
         public static float Luminance(SphericalHarmonicsL2 sh) => .2126f * sh[0, 0] + .7152f * sh[1, 0] + .0722f * sh[2, 0];
 
+        /// <summary>
+        /// A tetrahedralizer that hands back a tetrahedralization already made of the same positions: the editor call made on
+        /// the main thread, the measure over it run on a worker.
+        /// </summary>
+        internal static ProbeLayout.Tetrahedralizer Given(int[] indices, Vector3[] output) =>
+            (Vector3[] positions, out int[] tetrahedra, out Vector3[] placed) =>
+            {
+                tetrahedra = indices;
+                placed = output;
+            };
+
         // Each probe's neighbours: the probes it shares a tetrahedron with in Unity's tetrahedralization of them all.
         internal static List<int>[] Neighbours(Vector3[] positions, ProbeLayout.Tetrahedralizer tetrahedralize)
         {
@@ -223,20 +234,53 @@ namespace SashaRX.UnityMeshLab
 
         public static void MapToGroups(List<Finding> findings)
         {
+            using (var steps = MapToGroupsSteps(findings))
+                while (steps.MoveNext())
+                {
+                    // Every step at once: the caller waits for the whole match.
+                }
+        }
+
+        // Findings matched in one step, the rest wait for the next: a tab's job stays well inside its step budget.
+        const int MatchedPerStep = 4096;
+
+        /// <summary>
+        /// <see cref="MapToGroups"/> in steps, for a tab's <c>UiJob.InSlices</c>: a group's probes read per step, then the
+        /// findings matched a batch per step. Main thread (the groups are scene objects).
+        /// </summary>
+        internal static IEnumerator<float> MapToGroupsSteps(List<Finding> findings)
+        {
             var cells = new Dictionary<Vector3Int, List<(Vector3 position, LightProbeGroup group, int index)>>();
-            foreach (var group in Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None).OrderBy(found => found.GetInstanceID()))
+            var groups = Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None).OrderBy(found => found.GetInstanceID()).ToArray();
+            int batches = (findings.Count + MatchedPerStep - 1) / MatchedPerStep;
+            float total = Mathf.Max(1, groups.Length + batches);
+            for (int g = 0; g < groups.Length; g++)
             {
+                var group = groups[g];
+                if (group == null)
+                    continue;
                 var local = group.probePositions;
+                var transform = group.transform;
                 for (int i = 0; i < local.Length; i++)
                 {
-                    var position = group.transform.TransformPoint(local[i]);
+                    var position = transform.TransformPoint(local[i]);
                     var key = Cell(position);
                     if (!cells.TryGetValue(key, out var list))
                         cells[key] = list = new List<(Vector3, LightProbeGroup, int)>();
                     list.Add((position, group, i));
                 }
+                yield return (g + 1) / total;
             }
-            foreach (var finding in findings)
+            for (int f = 0; f < findings.Count; f++)
+            {
+                var finding = findings[f];
+                Match(finding);
+                if ((f + 1) % MatchedPerStep == 0 && f + 1 < findings.Count)
+                    yield return (groups.Length + (f + 1) / MatchedPerStep) / total;
+            }
+            yield return 1f;
+
+            void Match(Finding finding)
             {
                 float best = MatchDistance;
                 var center = Cell(finding.position);

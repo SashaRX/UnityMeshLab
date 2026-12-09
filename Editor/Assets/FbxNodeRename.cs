@@ -82,6 +82,65 @@ namespace SashaRX.UnityMeshLab
             internal Transform scaled;
             /// <summary>The factor the whole model grows by in its file (BakeModelScale); 0 otherwise.</summary>
             internal double modelScale;
+
+            /// <summary>What follows the write and its imports when they went through (BakeModelScale); null otherwise.</summary>
+            internal Action afterImport;
+            /// <summary>What else the write and <see cref="afterImport"/> were planned on, in words (BakeModelScale: the holder and its scale).</summary>
+            internal string inputs;
+
+            /// <summary>
+            /// The change as one string, every node by its path: two plans with the same signature write the same file. Main
+            /// thread. A staged write plans again before its commit and refuses when the signature changed meanwhile.
+            /// </summary>
+            internal string Signature()
+            {
+                var root = model.transform;
+                string At(Transform t) => t == null ? "-" : CollisionHierarchyAnalyzer.RelativePath(root, t);
+                var text = new System.Text.StringBuilder(modelPath);
+                foreach (var node in changed) text.Append('|').Append(node.oldPath).Append('>').Append(node.newPath);
+                text.Append("|moved ").Append(At(moved)).Append('>').Append(At(newParent))
+                    .Append("|added ").Append(At(addedUnder)).Append('/').Append(addedName)
+                    .Append("|removed ").Append(At(removed))
+                    .Append("|split ").Append(At(split)).Append(':').Append(string.Join(",", splitParts))
+                    .Append("|merge ").Append(At(mergeInto)).Append('<').Append(string.Join(",", mergedAway.Select(At)))
+                    .Append("|aligned ").Append(At(aligned)).Append(alignToWorld ? " world" : "")
+                    .Append("|scaled ").Append(At(scaled))
+                    .Append("|model ").Append(modelScale.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                    .Append("|").Append(inputs)
+                    // How the import reads the file's top: a node's place in the file depends on it (ImportRoot).
+                    .Append("|preserve ").Append((AssetImporter.GetAtPath(modelPath) as ModelImporter)?.preserveHierarchy);
+                return text.ToString();
+            }
+
+            // What the write reads of Unity, taken on the main thread by Take() before it: the write itself
+            // touches no Unity object, so it may run on a worker. A node is looked up by reference only.
+            internal string physicalPath;
+            internal bool preserveHierarchy;
+            readonly Dictionary<Transform, (string path, string name)> taken = new Dictionary<Transform, (string path, string name)>(SameNode.Instance);
+
+            internal void Take()
+            {
+                var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
+                preserveHierarchy = importer.preserveHierarchy;
+                physicalPath = AssetFilePath.Physical(modelPath);
+                foreach (var t in new[] { moved, newParent, addedUnder, removed, split, mergeInto, aligned, scaled }.Concat(mergedAway))
+                    if (t != null && !taken.ContainsKey(t))
+                        taken[t] = (CollisionHierarchyAnalyzer.RelativePath(model.transform, t), t.name);
+            }
+
+            /// <summary>The node's path below the model's root, as taken before the write.</summary>
+            internal string PathOf(Transform t) => taken[t].path;
+
+            /// <summary>The node's name, as taken before the write.</summary>
+            internal string NameOf(Transform t) => taken[t].name;
+        }
+
+        // Nodes compared as references: UnityEngine.Object's own equality asks the engine, which only the main thread may.
+        sealed class SameNode : IEqualityComparer<Transform>
+        {
+            internal static readonly SameNode Instance = new SameNode();
+            public bool Equals(Transform a, Transform b) => ReferenceEquals(a, b);
+            public int GetHashCode(Transform t) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(t);
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
@@ -392,49 +451,229 @@ namespace SashaRX.UnityMeshLab
 
         static Outcome Run(Plan plan, Outcome outcome)
         {
-            string modelPath = plan.modelPath;
-            // The rebind rewrites the saved files and reimports them: an asset's unsaved edits go
-            // to its file first, or the reimport would drop them (scenes and Prefab Mode are refused above).
-            AssetDatabase.SaveAssets();
-            var oldIds = ObjectIds(plan);
-            var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath);
-            var oldMeshes = NodeMeshes(plan.model, t => newPaths.TryGetValue(t, out string p) ? p : null);
-            try { WriteFile(plan); }
-            catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
+            // Inside Stages: the plan is handed to the job, which runs it in its stages.
+            if (planning != null)
             {
-                outcome.refusal = ex.Message;
+                planning.plan = plan;
+                planning.outcome = outcome;
                 return outcome;
             }
-            outcome.renamed = plan.changed.Count + (plan.moved != null || plan.addedUnder != null || plan.removed != null || plan.mergeInto != null || plan.aligned != null || plan.scaled != null || plan.modelScale > 0 ? 1 : 0) + plan.splitParts.Count;
-            // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
-            RenameInSidecar(plan, null);
-            var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
-            importer.SaveAndReimport();
-            // Unity names a mesh after a node that shows it: which meshes took a new name is told by the import.
-            // They get their IDs back through the name table, and the sidecar's entries follow, in one more import.
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
-            var meshes = RenamedMeshes(oldMeshes, NodeMeshes(model, t => CollisionHierarchyAnalyzer.RelativePath(model.transform, t)));
-            if (meshes.Count > 0)
+            using (var running = new Running(plan, outcome))
             {
-                plan.meshNames.Clear();
-                foreach (var m in meshes.Values) plan.meshNames[m.oldName] = m.newName;
-                RenameInSidecar(plan, plan.meshNames);
-                KeepMeshIds(importer, meshes);
-                importer.SaveAndReimport();
+                using (var read = running.Read())
+                    while (read.MoveNext()) { }
+                running.Edit(default);
+                running.Commit();
+            }
+            return outcome;
+        }
+
+        [ThreadStatic] static Running planning;
+
+        /// <summary>
+        /// Adds to <paramref name="job"/> the stages of one change of a model's FBX made by <paramref name="change"/> (one of
+        /// this class's operations, called as it is), holding the editor no longer than Unity makes it: the change is planned
+        /// and what it reads of the model taken on the main thread, the FBX is loaded and edited through the FBX SDK on a
+        /// worker (the long part; Cancel stops it and nothing is written), then the file is saved, imported and what uses it
+        /// rebound in one main-thread call, which cannot be split: Unity's import holds the editor while it runs.
+        /// <paramref name="took"/> gets the outcome once the change is over or refused; not after a Cancel before the write.
+        /// </summary>
+        internal static UiJob Stages(UiJob job, string what, Func<Outcome> change, Action<Outcome> took)
+        {
+            Running running = null;
+            IEnumerator<float> Reading()
+            {
+                var at = new Running(null, null);
+                planning = at;
+                Outcome outcome;
+                try { outcome = change(); }
+                finally { planning = null; }
+                // Refused, or nothing to write: told now, the stages after it have nothing to do.
+                if (at.plan == null)
+                {
+                    took(outcome);
+                    yield break;
+                }
+                running = at;
+                yield return 0.25f;
+                using (var read = running.Read())
+                    while (read.MoveNext()) yield return 0.25f + 0.75f * read.Current;
+            }
+            return job
+                .InSlices(what + ": reading the model", Reading)
+                // One FBX SDK edit gives no sign of life while it runs (a split of a large mesh takes minutes): no stall
+                // limit. Cancel ends the job at once; the edit is left behind, its document disposed and nothing written.
+                .OnWorker(what + ": editing the FBX", worker => running?.Edit(worker.Token), stallSeconds: 0)
+                .AtOnce(what + ": writing the FBX and importing it", () =>
+                {
+                    if (running == null) return;
+                    // The editor was the user's while the worker edited: what the plan's checks refused (a reference to a
+                    // node that leaves, an override, unsaved work, a holder gone) may have come since. The change is planned
+                    // again, its checks with it, against the project as it is now; refused, the file is left as it was.
+                    var again = new Running(null, null);
+                    planning = again;
+                    Outcome now;
+                    try { now = change(); }
+                    catch (Exception ex) when (!(ex is OutOfMemoryException))
+                    {
+                        // What the plan read is gone (a scene closed with the instance it holds): no write over it.
+                        now = new Outcome { refusal = ex.Message };
+                    }
+                    finally { planning = null; }
+                    if (now != null && !now.Done) running.Refuse(now.refusal + "; the FBX is left as it was");
+                    // The same change planned on what is there now: the edit made on the worker is of an earlier plan (a holder's
+                    // scale saved meanwhile, a node renamed): it is not written, the user runs it again.
+                    else if (again.plan == null || again.plan.Signature() != running.signature)
+                        running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
+                    running.Commit();
+                    took(running.outcome);
+                })
+                .Then((_, __) => running?.Dispose());
+        }
+
+        // One change of the file in its three parts: Read (main thread, in steps), Edit (any thread, no Unity object)
+        // and Commit (main thread: the save, the imports and the rebind, which must not stop half way).
+        sealed class Running : IDisposable
+        {
+            internal Plan plan;
+            internal Outcome outcome;
+            Dictionary<(string path, string kind), long> oldIds;
+            Dictionary<string, (long id, string name)> oldMeshes;
+            FbxSourceDocument document;
+            volatile bool disposed;
+            internal string signature;
+            (long length, long written) source;
+
+            // The file as it was read: a save from elsewhere meanwhile (a DCC tool) changes one of the two.
+            static (long length, long written) Fingerprint(string path)
+            {
+                var file = new System.IO.FileInfo(path);
+                return file.Exists ? (file.Length, file.LastWriteTimeUtc.Ticks) : (-1, 0);
             }
 
-            var moved = MovedIds(modelPath, oldIds, outcome.warnings);
-            outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
-            foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-            ReloadScenes(outcome.rebound);
-            string what = plan.moved != null ? $"'{plan.moved.name}' moved under '{plan.newParent.name}'"
-                : plan.addedUnder != null ? $"empty node '{plan.addedName}' added under '{plan.addedUnder.name}'"
-                : plan.removedWords != null ? plan.removedWords
-                : plan.split != null ? $"'{plan.split.name}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
-                : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
-            UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
-            foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
-            return outcome;
+            internal Running(Plan plan, Outcome outcome)
+            {
+                this.plan = plan;
+                this.outcome = outcome;
+            }
+
+            internal IEnumerator<float> Read()
+            {
+                // The rebind rewrites the saved files and reimports them: an asset's unsaved edits go
+                // to its file first, or the reimport would drop them (scenes and Prefab Mode are refused above).
+                AssetDatabase.SaveAssets();
+                yield return 0.4f;
+                oldIds = ObjectIds(plan);
+                yield return 0.7f;
+                var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath, SameNode.Instance);
+                oldMeshes = NodeMeshes(plan.model, t => newPaths.TryGetValue(t, out string p) ? p : null);
+                plan.Take();
+                signature = plan.Signature();
+                source = Fingerprint(plan.physicalPath);
+                yield return 1f;
+            }
+
+            internal void Edit(System.Threading.CancellationToken token)
+            {
+                if (!outcome.Done) return;
+                FbxSourceDocument edited = null;
+                try { edited = EditFile(plan, token); }
+                catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
+                {
+                    outcome.refusal = ex.Message;
+                    return;
+                }
+                lock (this)
+                {
+                    // Cancelled and left behind meanwhile: the job is over, nobody saves this.
+                    if (disposed) edited.Dispose();
+                    else document = edited;
+                }
+            }
+
+            internal void Refuse(string why)
+            {
+                outcome.refusal ??= why;
+                Dispose();
+            }
+
+            internal void Commit()
+            {
+                if (!outcome.Done || document == null) return;
+                // The editor was the user's while the worker edited: a scene holding the model may have unsaved changes
+                // now, or a prefab using it be open, which the reimport and the scene reload would drop. Asked again here.
+                string late = OpenWorkRefusal(plan.modelPath);
+                if (late != null)
+                {
+                    outcome.refusal = late + "; the FBX is left as it was";
+                    Dispose();
+                    return;
+                }
+                // The FBX saved from elsewhere since it was read: the edit is of the older file, and would replace the newer one.
+                if (Fingerprint(plan.physicalPath) != source)
+                {
+                    outcome.refusal = $"'{plan.modelPath}' was saved by another program while it was edited; run it again. The FBX is left as it was";
+                    Dispose();
+                    return;
+                }
+                // And assets edited meanwhile go to their files before the rebind rewrites them.
+                AssetDatabase.SaveAssets();
+                try { document.SaveAtomic(plan.physicalPath); }
+                catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
+                {
+                    outcome.refusal = ex.Message;
+                    return;
+                }
+                finally { Dispose(); }
+                Imported();
+            }
+
+            void Imported()
+            {
+                string modelPath = plan.modelPath;
+                outcome.renamed = plan.changed.Count + (!(plan.moved is null) || !(plan.addedUnder is null) || !(plan.removed is null) || !(plan.mergeInto is null)
+                    || !(plan.aligned is null) || !(plan.scaled is null) || plan.modelScale > 0 ? 1 : 0) + plan.splitParts.Count;
+                // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
+                RenameInSidecar(plan, null);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
+                importer.SaveAndReimport();
+                // Unity names a mesh after a node that shows it: which meshes took a new name is told by the import.
+                // They get their IDs back through the name table, and the sidecar's entries follow, in one more import.
+                var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var meshes = RenamedMeshes(oldMeshes, NodeMeshes(model, t => CollisionHierarchyAnalyzer.RelativePath(model.transform, t)));
+                if (meshes.Count > 0)
+                {
+                    plan.meshNames.Clear();
+                    foreach (var m in meshes.Values) plan.meshNames[m.oldName] = m.newName;
+                    RenameInSidecar(plan, plan.meshNames);
+                    KeepMeshIds(importer, meshes);
+                    importer.SaveAndReimport();
+                }
+
+                var moved = MovedIds(modelPath, oldIds, outcome.warnings);
+                outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
+                foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                ReloadScenes(outcome.rebound);
+                // Names as taken before the write: the import has replaced the model's objects since.
+                string what = !(plan.moved is null) ? $"'{plan.NameOf(plan.moved)}' moved under '{plan.NameOf(plan.newParent)}'"
+                    : !(plan.addedUnder is null) ? $"empty node '{plan.addedName}' added under '{plan.NameOf(plan.addedUnder)}'"
+                    : plan.removedWords != null ? plan.removedWords
+                    : !(plan.split is null) ? $"'{plan.NameOf(plan.split)}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
+                    : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
+                UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
+                foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
+                plan.afterImport?.Invoke();
+            }
+
+            public void Dispose()
+            {
+                lock (this)
+                {
+                    disposed = true;
+                    document?.Dispose();
+                    document = null;
+                }
+            }
         }
 
         // ── Plan ──
@@ -744,11 +983,28 @@ namespace SashaRX.UnityMeshLab
 
         // ── The file ──
 
-        static void WriteFile(Plan plan)
+        // The file loaded and edited as the plan says, not saved. No Unity object is touched (Plan.Take ran
+        // before), so this runs on a worker; Running.Commit saves the document on the main thread.
+        static FbxSourceDocument EditFile(Plan plan, System.Threading.CancellationToken token)
         {
-            var importer = (ModelImporter)AssetImporter.GetAtPath(plan.modelPath);
-            using var document = FbxSourceDocument.Load(AssetFilePath.Physical(plan.modelPath));
-            var root = ImportRoot(document.Scene, importer.preserveHierarchy);
+            var document = FbxSourceDocument.Load(plan.physicalPath);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                EditDocument(document, plan);
+                token.ThrowIfCancellationRequested();
+                return document;
+            }
+            catch
+            {
+                document.Dispose();
+                throw;
+            }
+        }
+
+        static void EditDocument(FbxSourceDocument document, Plan plan)
+        {
+            var root = ImportRoot(document.Scene, plan.preserveHierarchy);
             // Every node is found before any is renamed: a path names the nodes above it by their old names.
             var found = plan.changed.Select(n => (node: n, fbx: FbxNodeAt(root, n.oldPath)
                 ?? throw new FbxStructureRefusalException($"'{n.oldName}' was not found in the FBX at the place the import shows it"))).ToList();
@@ -760,42 +1016,41 @@ namespace SashaRX.UnityMeshLab
                     mesh.SetName(node.newName);
                 fbx.SetName(node.newName);
             }
-            if (plan.moved != null) MoveNode(document, root, plan, importer.preserveHierarchy);
-            if (plan.addedUnder != null)
+            if (!(plan.moved is null)) MoveNode(document, root, plan, plan.preserveHierarchy);
+            if (!(plan.addedUnder is null))
             {
-                string parentPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.addedUnder);
+                string parentPath = plan.PathOf(plan.addedUnder);
                 var parent = parentPath == "." ? root : FbxNodeAt(root, parentPath)
-                    ?? throw new FbxStructureRefusalException($"'{plan.addedUnder.name}' was not found in the FBX at the place the import shows it");
+                    ?? throw new FbxStructureRefusalException($"'{plan.NameOf(plan.addedUnder)}' was not found in the FBX at the place the import shows it");
                 // Unity takes the file's only top-level node as the model's root: a second one would change it.
-                if (parent == document.Scene.GetRootNode() && !importer.preserveHierarchy && parent.GetChildCount() == 1)
+                if (parent == document.Scene.GetRootNode() && !plan.preserveHierarchy && parent.GetChildCount() == 1)
                     throw new FbxStructureRefusalException("a node beside the file's only top node would change which node Unity imports as the model's root");
                 parent.AddChild(FbxNode.Create(document.Scene, plan.addedName));
             }
-            if (plan.split != null) SplitNode(document, root, plan);
-            if (plan.mergeInto != null) MergeNodes(document, root, plan, importer.preserveHierarchy);
-            if (plan.aligned != null) AlignNode(root, plan);
-            if (plan.scaled != null) ScaleNode(root, plan);
+            if (!(plan.split is null)) SplitNode(document, root, plan);
+            if (!(plan.mergeInto is null)) MergeNodes(document, root, plan, plan.preserveHierarchy);
+            if (!(plan.aligned is null)) AlignNode(root, plan);
+            if (!(plan.scaled is null)) ScaleNode(root, plan);
             if (plan.modelScale > 0) ScaleModel(root, plan);
-            if (plan.removed != null)
+            if (!(plan.removed is null))
             {
-                string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.removed);
+                string path = plan.PathOf(plan.removed);
                 var node = FbxNodeAt(root, path)
-                    ?? throw new FbxStructureRefusalException($"'{plan.removed.name}' was not found in the FBX at the place the import shows it");
+                    ?? throw new FbxStructureRefusalException($"'{plan.NameOf(plan.removed)}' was not found in the FBX at the place the import shows it");
                 // Unity takes the file's only top-level node as the model's root: going from two to one would change it.
                 var parent = node.GetParent();
-                if (parent == document.Scene.GetRootNode() && !importer.preserveHierarchy && parent.GetChildCount() == 2)
+                if (parent == document.Scene.GetRootNode() && !plan.preserveHierarchy && parent.GetChildCount() == 2)
                     throw new FbxStructureRefusalException("the removal would leave one top node in the file, which Unity would import as the model's root");
                 FbxStructureEdit.RemoveSubtree(node);
             }
-            document.SaveAtomic(AssetFilePath.Physical(plan.modelPath));
         }
 
         // The kept node's mesh replaced by one holding its polygons and the others', placed in its space;
         // the others leave the file. The new mesh takes the old one's name, so Unity keeps its ID.
         static void MergeNodes(FbxSourceDocument document, FbxNode root, Plan plan, bool preserveHierarchy)
         {
-            FbxNode Find(Transform t) => FbxNodeAt(root, CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, t))
-                ?? throw new FbxStructureRefusalException($"'{t.name}' was not found in the FBX at the place the import shows it");
+            FbxNode Find(Transform t) => FbxNodeAt(root, plan.PathOf(t))
+                ?? throw new FbxStructureRefusalException($"'{plan.NameOf(t)}' was not found in the FBX at the place the import shows it");
             var kept = Find(plan.mergeInto);
             var others = plan.mergedAway.Select(Find).ToList();
             foreach (var node in others.Prepend(kept))
@@ -884,8 +1139,8 @@ namespace SashaRX.UnityMeshLab
         // The split node's mesh as one mesh per element on new children; the node keeps no mesh.
         static void SplitNode(FbxSourceDocument document, FbxNode root, Plan plan)
         {
-            string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.split);
-            string name = plan.split.name;
+            string path = plan.PathOf(plan.split);
+            string name = plan.NameOf(plan.split);
             var node = FbxNodeAt(root, path)
                 ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
             var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
@@ -963,13 +1218,14 @@ namespace SashaRX.UnityMeshLab
         // post-rotation, another rotation order or inherit type) or the new parent would need a shear.
         static void MoveNode(FbxSourceDocument document, FbxNode root, Plan plan, bool preserveHierarchy)
         {
-            string oldPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.moved);
-            string parentPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.newParent);
-            string name = plan.moved.name;
+            string oldPath = plan.PathOf(plan.moved);
+            string parentPath = plan.PathOf(plan.newParent);
+            string name = plan.NameOf(plan.moved);
+            string parentName = plan.NameOf(plan.newParent);
             var node = FbxNodeAt(root, oldPath)
                 ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
             var parent = parentPath == "." ? root : FbxNodeAt(root, parentPath)
-                ?? throw new FbxStructureRefusalException($"'{plan.newParent.name}' was not found in the FBX at the place the import shows it");
+                ?? throw new FbxStructureRefusalException($"'{parentName}' was not found in the FBX at the place the import shows it");
             string why = PlacementRefusal(node);
             if (why != null) throw new FbxStructureRefusalException($"'{name}' {why}; it cannot be moved under another node keeping its place");
             for (var at = node; at != null; at = at.GetParent())
@@ -977,7 +1233,7 @@ namespace SashaRX.UnityMeshLab
                     throw new FbxStructureRefusalException($"'{name}': '{at.GetName()}' is animated; an animated node keeps its place only under its own parent");
             for (var at = parent; at != null; at = at.GetParent())
                 if (FbxStructureEdit.HasTransformAnimation(at))
-                    throw new FbxStructureRefusalException($"'{plan.newParent.name}': '{at.GetName()}' is animated; '{name}' would move with it");
+                    throw new FbxStructureRefusalException($"'{parentName}': '{at.GetName()}' is animated; '{name}' would move with it");
             // Unity takes the file's only top-level node as the model's root: the move must not change how many there are.
             var sceneRoot = document.Scene.GetRootNode();
             int before = sceneRoot.GetChildCount();
@@ -990,18 +1246,18 @@ namespace SashaRX.UnityMeshLab
             // (a mirror is a scale of -1 along one axis, which does not commute with the node's turn).
             if (node.InheritType.Get() == FbxTransform.EInheritType.eInheritRrSs
                 && (!Conformal(parentGlobal.linear) || Determinant(parentGlobal.linear) <= 0))
-                throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled differently along its axes or mirrored, which '{name}' would inherit otherwise than it shows");
+                throw new FbxStructureRefusalException($"'{parentName}' is scaled differently along its axes or mirrored, which '{name}' would inherit otherwise than it shows");
             var local = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Of(node.EvaluateGlobalTransform()),
                 Inverse(parentGlobal)
-                ?? throw new FbxStructureRefusalException($"'{plan.newParent.name}' is scaled to zero in the FBX"));
+                ?? throw new FbxStructureRefusalException($"'{parentName}' is scaled to zero in the FBX"));
             if (!Decompose(local.linear, out var scaling, out var euler))
-                throw new FbxStructureRefusalException($"'{name}' would need a shear under '{plan.newParent.name}' (a turn inside a scale that differs along its axes)");
+                throw new FbxStructureRefusalException($"'{name}' would need a shear under '{parentName}' (a turn inside a scale that differs along its axes)");
             var t = new FbxVector4(local.translation[0], local.translation[1], local.translation[2], 1);
             var r = new FbxVector4(euler[0], euler[1], euler[2], 0);
             var s = new FbxVector4(scaling[0], scaling[1], scaling[2], 0);
             // The SDK's own matrix for those values must be the one wanted: the rotation order and its signs are the SDK's.
             if (!Same(FbxPolygonCopy.Affine.Of(new FbxAMatrix(t, r, s)), local))
-                throw new FbxStructureRefusalException($"'{name}': its place under '{plan.newParent.name}' could not be written as a translation, rotation and scaling");
+                throw new FbxStructureRefusalException($"'{name}': its place under '{parentName}' could not be written as a translation, rotation and scaling");
             // A child that does not inherit its parent's scale (Rrs) undoes the parent's own local scaling: a
             // new scaling of the moved node would resize it. Children of the other inherit types take the
             // parent's global transform, which the move keeps.
@@ -1012,7 +1268,7 @@ namespace SashaRX.UnityMeshLab
             if (rescaled)
                 for (int i = 0; i < node.GetChildCount(); i++)
                     if (node.GetChild(i).InheritType.Get() == FbxTransform.EInheritType.eInheritRrs)
-                        throw new FbxStructureRefusalException($"'{name}' would take a new scaling under '{plan.newParent.name}', and its child '{node.GetChild(i).GetName()}', which does not inherit its parent's scale, would change size");
+                        throw new FbxStructureRefusalException($"'{name}' would take a new scaling under '{parentName}', and its child '{node.GetChild(i).GetName()}', which does not inherit its parent's scale, would change size");
             node.GetParent()?.RemoveChild(node);
             parent.AddChild(node);
             node.LclTranslation.Set(new FbxDouble3(t.X, t.Y, t.Z));
