@@ -137,6 +137,25 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Corners per face of each submesh: 3, or 4 for a Keep Quads submesh.</summary>
             public int[] submeshFaceSizes;
 
+            /// <summary>A copy that shares no array with this one: a cached import is handed out as copies.</summary>
+            public Tagged Clone()
+            {
+                var copy = new Tagged
+                {
+                    ordinal = ordinal,
+                    ambiguous = ambiguous,
+                    cornerPositions = (float[])cornerPositions?.Clone(),
+                    colors32 = (Color32[])colors32?.Clone(),
+                    colors = (Color[])colors?.Clone(),
+                    normals = (Vector3[])normals?.Clone(),
+                    tangents = (Vector4[])tangents?.Clone(),
+                    submeshCorners = submeshCorners == null ? null : Array.ConvertAll(submeshCorners, c => (int[])c?.Clone()),
+                    submeshFaceSizes = (int[])submeshFaceSizes?.Clone(),
+                };
+                for (int ch = 0; ch < uvs.Length; ch++) copy.uvs[ch] = (Vector2[])uvs[ch]?.Clone();
+                return copy;
+            }
+
             /// <summary>The import's faces as triangles (quads split along their first diagonal), as FBX corners.</summary>
             public int[] TriangleCorners()
             {
@@ -1198,6 +1217,17 @@ namespace SashaRX.UnityMeshLab
         // mesh; the source asset is never reimported.
         static Dictionary<string, Uv1Baseline> ImportUv1Baseline(string sourceFbxPath)
         {
+            // A baseline is never changed once read: the cached one is shared, the dictionary copied.
+            string key = FbxImportCache.Key(sourceFbxPath, "uv1-baseline");
+            if (FbxImportCache.TryGet(key, out Dictionary<string, Uv1Baseline> cached))
+                return new Dictionary<string, Uv1Baseline>(cached, StringComparer.Ordinal);
+            var baselines = ImportUv1BaselineUncached(sourceFbxPath);
+            FbxImportCache.Put(key, new Dictionary<string, Uv1Baseline>(baselines, StringComparer.Ordinal));
+            return baselines;
+        }
+
+        static Dictionary<string, Uv1Baseline> ImportUv1BaselineUncached(string sourceFbxPath)
+        {
             if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
             string tempPath = $"{TempFolder}/uv1_baseline_{Guid.NewGuid():N}.fbx";
             Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
@@ -1268,7 +1298,41 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        sealed class TaggedImport
+        {
+            public Dictionary<string, Tagged> tagged;
+            public HashSet<string> importedNames;
+        }
+
+        static Dictionary<string, Tagged> CloneTagged(Dictionary<string, Tagged> tagged)
+        {
+            var copy = new Dictionary<string, Tagged>(tagged.Count, StringComparer.Ordinal);
+            foreach (var pair in tagged) copy[pair.Key] = pair.Value.Clone();
+            return copy;
+        }
+
+        /// <summary>
+        /// The tagged import of the file as it is now: a copy of the last one read from the same bytes and import
+        /// settings (<see cref="FbxImportCache"/>), else a temporary import. The caller may change what it is given.
+        /// </summary>
         internal static Dictionary<string, Tagged> ImportTagged(string sourceFbxPath, bool swapUv, out HashSet<string> importedNames, bool uncompressed = false)
+        {
+            string key = FbxImportCache.Key(sourceFbxPath, $"tagged|swap={swapUv}|uncompressed={uncompressed}");
+            if (FbxImportCache.TryGet(key, out TaggedImport cached))
+            {
+                importedNames = new HashSet<string>(cached.importedNames, StringComparer.Ordinal);
+                return CloneTagged(cached.tagged);
+            }
+            var tagged = ImportTaggedUncached(sourceFbxPath, swapUv, out importedNames, uncompressed);
+            FbxImportCache.Put(key, new TaggedImport
+            {
+                tagged = CloneTagged(tagged),
+                importedNames = new HashSet<string>(importedNames, StringComparer.Ordinal),
+            });
+            return tagged;
+        }
+
+        static Dictionary<string, Tagged> ImportTaggedUncached(string sourceFbxPath, bool swapUv, out HashSet<string> importedNames, bool uncompressed)
         {
             importedNames = new HashSet<string>(StringComparer.Ordinal);
             if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
