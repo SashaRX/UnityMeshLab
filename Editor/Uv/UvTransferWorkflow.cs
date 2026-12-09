@@ -694,8 +694,9 @@ namespace SashaRX.UnityMeshLab
                 if (!UiSection.Fold(StandaloneMeshesFold, "Meshes", count <= 8, count.ToString())) return;
                 var parts = MeshParts(ctx.MeshEntries.Where(e => e.renderer != null && e.originalMesh != null));
                 if (parts.Count > 1) { DrawMeshPartRows(parts); return; }
-                foreach (var e in ctx.MeshEntries)
-                    if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
+                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                    foreach (var e in ctx.MeshEntries)
+                        if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
             });
         }
 
@@ -774,10 +775,9 @@ namespace SashaRX.UnityMeshLab
                 GUI.contentColor = c;
                 if (!lodFoldouts[li]) continue;
                 if (ee.Count > 1) DrawLodIncludeRow(li, ee);
-                foreach (var e in ee)
-                {
-                    DrawSetupMeshRow(e);
-                }
+                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                    foreach (var e in ee)
+                        DrawSetupMeshRow(e);
             }
 
         }

@@ -100,9 +100,9 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Row("All", "Switch every mesh on for the pipeline, on every LOD.", UiTheme.RowButtonWidth))
+                if (UiActions.Row("All", "Switch every mesh on for the pipeline, on every LOD.", UiTheme.RowButtonWidth, blockedBy: PipelineBusy))
                     SetIncluded(ctx.MeshEntries, true);
-                if (UiActions.Row("None", "Switch every mesh off: then tick only the ones to work on.", UiTheme.RowButtonWidth))
+                if (UiActions.Row("None", "Switch every mesh off: then tick only the ones to work on.", UiTheme.RowButtonWidth, blockedBy: PipelineBusy))
                     SetIncluded(ctx.MeshEntries, false);
                 GUILayout.FlexibleSpace();
             }
@@ -123,9 +123,14 @@ namespace SashaRX.UnityMeshLab
             {
                 bool wasOn = part.Any(e => e.include);
                 bool mixed = wasOn && part.Any(e => !e.include);
-                EditorGUI.showMixedValue = mixed;
-                bool nowOn = EditorGUILayout.Toggle(wasOn, GUILayout.Width(UiTheme.CheckWidth));
-                EditorGUI.showMixedValue = false;
+                // A run switches meshes off for its length (a run over one mesh): the switches wait for it.
+                bool nowOn;
+                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                {
+                    EditorGUI.showMixedValue = mixed;
+                    nowOn = EditorGUILayout.Toggle(wasOn, GUILayout.Width(UiTheme.CheckWidth));
+                    EditorGUI.showMixedValue = false;
+                }
                 if (nowOn != wasOn) SetIncluded(part, nowOn);
 
                 Rect swatch = GUILayoutUtility.GetRect(UiTheme.SwatchSize, UiTheme.RowButtonHeight, GUILayout.Width(UiTheme.SwatchSize));
@@ -191,9 +196,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Space(UiTheme.CheckWidth);
-                if (UiActions.Row("All", "Switch every mesh of LOD" + lod + " on.", UiTheme.RowButtonWidth))
+                if (UiActions.Row("All", "Switch every mesh of LOD" + lod + " on.", UiTheme.RowButtonWidth, blockedBy: PipelineBusy))
                     SetIncluded(entries, true);
-                if (UiActions.Row("None", "Switch every mesh of LOD" + lod + " off.", UiTheme.RowButtonWidth))
+                if (UiActions.Row("None", "Switch every mesh of LOD" + lod + " off.", UiTheme.RowButtonWidth, blockedBy: PipelineBusy))
                     SetIncluded(entries, false);
                 GUILayout.FlexibleSpace();
             }
