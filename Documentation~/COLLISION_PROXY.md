@@ -200,6 +200,45 @@ A sphere and a capsule are also given as a mesh (12 sides, 62 and 74 points), so
 travel as `_COL_Hull{N}` like any hull; reading such a mesh back as a SphereCollider or a
 CapsuleCollider in Prepare comes with the tab.
 
+## Wrap
+
+Where the model's own parts are not worth keeping (rubble, a ruin, an organic shape, a kitbash
+of parts that pass through each other, faces doubled or left open) the packages remesh (the
+survey above): Pixyz's Proxy Mesh fills the model into voxels and takes the surface of the
+filled volume, Simplygon's remesher makes a new closed mesh. `CollisionWrap.Build` is that: the model
+filled into a grid as a solid, the surface of the solid fitted back to the model
+(`RemeshNative.Voxelize`, the remesh the Remesh & Bake tab runs), its separate pieces smaller
+than the detail left out, each of the rest simplified on positions alone, and the result
+measured: every corner and face of the shell within twice the tolerance of it and its volume
+still in it, or the piece is simplified again at a smaller error (the simplifier's own error is
+no bound: a thin part of the shell folds or goes within it).
+
+What comes out has no open edge, is one skin over parts that cross, and has nothing inside it:
+a hollow part is filled, an opening narrower than a cell is shut. What it costs is the cell: a
+part thinner than a cell is thickened to one or lost, a thin one may fold into a sheet of two
+sides when it is simplified (asking for a shell with no such fold cost six times the triangles
+on the reference models, so it is not asked), and a flat face comes back with the triangles of
+a remesh, not the model's own. A box comes out as its 12 triangles, an L-shaped
+prism as 24.
+
+On the 23 models at the tolerance of 2%, by the cells along the longest side (mean per model):
+
+| collider | triangles | miss p95 | miss max | air p95 | air max | time |
+|---|---:|---:|---:|---:|---:|---:|
+| wrap, 32 cells | 272 | 2.28 | 3.91 | 2.34 | 3.92 | 4 s |
+| **wrap, 64 cells** (default) | 365 | 1.31 | 2.79 | 1.30 | 2.40 | 22 s |
+| wrap, 96 cells | 536 | 0.99 | 2.27 | 0.93 | 2.07 | 59 s |
+| wrap, 128 cells | 635 | 0.94 | 2.32 | 0.82 | 2.28 | 151 s |
+| proxy (2%) | 330 | 0.71 | 1.70 | 0.84 | 1.82 | 22 s |
+| hand-made (15 models) | 356 | 0.89 | 2.01 | 1.04 | 2.98 | |
+
+These models are props made of clean parts, and on them the proxy is the better collider on
+nearly every one: closer to the model on fewer triangles, with the model's own flat faces. The
+wrap follows a chair (168 triangles, the artist's 104, the proxy's 231), a dumpster and a pallet
+truck well; a fence of thin bars comes out thickened and wavy (miss max 6%), a carousel's
+tubes as a tangle. So the proxy stays the default for what stands still, and the wrap is the
+method for what the proxy cannot read: geometry with no clean parts.
+
 ## What follows
 
 - The Collision tab as a tree of the model's parts, a method per row (Auto, Proxy, Wrap,
@@ -209,15 +248,15 @@ CapsuleCollider in Prepare comes with the tab.
 - The single convex shape in the tab, per model and then per row of the tree, and Prepare's
   Colliders step making a SphereCollider and a CapsuleCollider of its meshes as it makes a
   BoxCollider of a box.
-- Wrap: a voxel shell and its simplification, for rubble, organic and broken geometry.
+- Wrap as a method in the tab, with its cells and tolerance, per model and per row of the tree.
 
 ## Measuring again
 
 ```
 Tools~/CollisionBench/run.sh test
-Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,shapes,simplified,convex
+Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,wrap,hull,primitive
 python3 Tools~/CollisionBench/render.py <out dir> <model,model> source,hand,proxy <picture.png>
 ```
 
 `TOLERANCE`, `MAX_TRIANGLES` and `MIN_DETAIL` in the environment set the proxy's settings for
-a run. See `Tools~/CollisionBench/README.md`.
+a run, `RESOLUTION` the wrap's cells. See `Tools~/CollisionBench/README.md`.

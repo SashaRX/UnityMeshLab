@@ -220,7 +220,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Every corner and every face's middle of the element within the reach of the result.
-        static bool Covers(CollisionPiece element, Vector3[] positions, int[] indices, float reach)
+        internal static bool Covers(CollisionPiece element, Vector3[] positions, int[] indices, float reach)
         {
             var surface = new TriangleBvh(positions, indices);
             foreach (var p in element.points)

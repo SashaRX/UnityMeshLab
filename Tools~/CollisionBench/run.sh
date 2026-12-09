@@ -53,7 +53,7 @@ case "$mode" in
     ;;
   bench)
     models="$1"; out="$2"; methods="${3:-proxy}"; filter="${4:-}"
-    if [[ "$methods" == *convex* || "$methods" == *simplified* || "$methods" == *proxy* ]]; then native; fi
+    if [[ "$methods" == *convex* || "$methods" == *simplified* || "$methods" == *proxy* || "$methods" == *wrap* ]]; then native; fi
     dotnet "$WORK/bench/SashaRX.UnityMeshLab.Tests.Editor.dll" "$models" "$out" "$methods" $filter
     python3 "$HERE/metrics.py" "$out" "hand,$methods"
     ;;
