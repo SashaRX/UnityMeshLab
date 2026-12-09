@@ -949,6 +949,8 @@ namespace SashaRX.UnityMeshLab
                 made.Add(part);
                 plan.splitParts.Add(partName);
             }
+            // A stop asked for while the last part was built: still before anything is written.
+            UiJob.Checkpoint(1f, "parts built");
             // The node stays as the parts' container; its mesh leaves the file.
             mesh.Destroy();
             // The copies carry the file's normals but no smoothing: they take smoothing that follows them.
