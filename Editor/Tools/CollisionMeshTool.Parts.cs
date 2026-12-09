@@ -483,12 +483,73 @@ namespace SashaRX.UnityMeshLab
             for (int r = first; r < last; r++) DrawPartRow(shownRows[r], focused);
             GUILayout.Space((shownRows.Count - last) * UiTheme.RowHeight);
             EditorGUILayout.EndScrollView();
+            PartsKeys(height);
             if (hoverRow != hoverBefore) Repaint();
             if (madeOutOfDate) UiStatus.Note("The plan changed since the last Generate: the result below is of the plan before.");
         }, "The model's nodes that hold a mesh of the source LOD, the model itself first. After each name: how its collider is made, " +
            "and after Generate what it came to. A name in bold sets something itself; the rest it takes from the row above. " +
            "Pick a row to set its method and settings below. The eye at the left hides a node in the Scene view. " +
-           "A mesh's elements (the pieces of its surface that touch nowhere) stand under its row once they were found: Find Elements on the mesh's row.");
+           "A mesh's elements (the pieces of its surface that touch nowhere) stand under its row once they were found: Find Elements on the mesh's row. " +
+           "Keys as in the Hierarchy: Up / Down pick the row above or below, Left / Right close or open it, Home / End the first and the last, F frames its object.");
+
+        const string PartsKeysName = "Collision.Parts";
+
+        // The tree's keys, read after its rows were drawn: the picked row moves as in the Hierarchy, F frames the row's object.
+        void PartsKeys(float viewHeight)
+        {
+            var key = UiKeys.Read(PartsKeysName);
+            if (key == UiKey.None) return;
+            int at = shownRows.FindIndex(r => r.path == pickedRow);
+            if (key == UiKey.Frame)
+            {
+                var shown = at >= 0 ? shownRows[at].shown : null;
+                if (shown == null) return;
+                Later(() =>
+                {
+                    Selection.activeGameObject = shown;
+                    SceneView.lastActiveSceneView?.FrameSelected();
+                });
+                UiKeys.Use(PartsKeysName);
+                return;
+            }
+            if (!UiKeys.Moves(key) && key != UiKey.Left && key != UiKey.Right) return;
+
+            var rows = new List<UiTreeRow>(shownRows.Count);
+            foreach (var row in shownRows)
+            {
+                // A row folds the nodes under it, or (a mesh with no node below it) its elements.
+                bool holds = row.holds || row.elements > 0;
+                bool open = row.holds ? !foldedRows.Contains(row.path) : openElements.Contains(row.path);
+                rows.Add(new UiTreeRow(row.depth, holds, open));
+            }
+            var move = UiKeys.Tree(key, at, rows, UiKeys.Page(viewHeight));
+            if (move.fold >= 0)
+            {
+                var row = shownRows[move.fold];
+                string path = row.path;
+                bool open = move.open;
+                if (row.holds)
+                {
+                    if (open) foldedRows.Remove(path);
+                    else foldedRows.Add(path);
+                }
+                else Later(() => ShowElements(path, open));
+            }
+            else if (move.pick >= 0 && move.pick != at)
+            {
+                string path = shownRows[move.pick].path;
+                UiKeys.Reveal(ref partsScroll, viewHeight, move.pick);
+                // The picked row's settings are drawn under the tree in this same pass: picked after it.
+                Later(() =>
+                {
+                    pickedRow = path;
+                    Repaint();
+                    SceneView.RepaintAll();
+                });
+            }
+            UiKeys.Use(PartsKeysName);
+            Repaint();
+        }
 
         void DrawPartRow(PartRow row, bool focused)
         {
@@ -527,6 +588,7 @@ namespace SashaRX.UnityMeshLab
 
             if (e.type == EventType.MouseDown && e.button == 0 && parts.band.Contains(e.mousePosition))
             {
+                UiKeys.Claim(PartsKeysName);
                 // The picked row's settings are drawn under the tree in this same pass: picked after it.
                 string path = row.path;
                 Later(() =>
