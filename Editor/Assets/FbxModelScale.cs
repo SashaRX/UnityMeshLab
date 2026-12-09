@@ -47,20 +47,22 @@ namespace SashaRX.UnityMeshLab
                 plan.paths[p] = p;
             }
             plan.modelScale = holder.factor;
-            Run(plan, outcome);
-            if (!outcome.Done) return outcome;
-            int before = outcome.warnings.Count;
-            try { Rescale(holder, outcome.warnings); }
-            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
+            // After the write and its import (also when a job runs the write in its stages): the holder takes the model's own scale.
+            plan.afterImport = () =>
             {
-                // The FBX is written already: the bake is reported as failed, with what is left to do by hand.
-                outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:G9}, {holder.scale.y:G9}, {holder.scale.z:G9}) by hand, and resize what it added";
-                UvtLog.Error($"[FBX Rename] '{modelPath}': {outcome.refusal}");
-                return outcome;
-            }
-            foreach (string warning in outcome.warnings.Skip(before)) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
-            UvtLog.Info($"[FBX Rename] '{modelPath}': its scale {holder.factor:0.####} baked in; '{holder.file}' holds it at its own scale");
-            return outcome;
+                int before = outcome.warnings.Count;
+                try { Rescale(holder, outcome.warnings); }
+                catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
+                {
+                    // The FBX is written already: the bake is reported as failed, with what is left to do by hand.
+                    outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:G9}, {holder.scale.y:G9}, {holder.scale.z:G9}) by hand, and resize what it added";
+                    UvtLog.Error($"[FBX Rename] '{modelPath}': {outcome.refusal}");
+                    return;
+                }
+                foreach (string warning in outcome.warnings.Skip(before)) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
+                UvtLog.Info($"[FBX Rename] '{modelPath}': its scale {holder.factor:0.####} baked in; '{holder.file}' holds it at its own scale");
+            };
+            return Run(plan, outcome);
         }
 
         // Where the model is held at the scale that is baked: the file (a prefab asset or the instance's scene), the

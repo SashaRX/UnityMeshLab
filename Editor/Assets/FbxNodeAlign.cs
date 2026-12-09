@@ -119,9 +119,9 @@ namespace SashaRX.UnityMeshLab
         // node's axes become the model's and the children keep their values, turning with it.
         static void AlignNode(FbxNode root, Plan plan)
         {
-            string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.aligned);
+            string path = plan.PathOf(plan.aligned);
             var node = FbxNodeAt(root, path)
-                ?? throw new FbxStructureRefusalException($"'{plan.aligned.name}' was not found in the FBX at the place the import shows it");
+                ?? throw new FbxStructureRefusalException($"'{plan.NameOf(plan.aligned)}' was not found in the FBX at the place the import shows it");
             string name = node.GetName();
             var mesh = AlignedMesh(node);
 

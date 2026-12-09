@@ -761,9 +761,8 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
             string name = target.nodes[source].name;
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = FbxNodeRename.SplitElements(modelPath, path))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)}",
+                    () => FbxNodeRename.SplitElements(modelPath, path), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error != null)
@@ -826,9 +825,8 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, Node.model);
             string verb = toWorld ? "turned to the model's axes" : "aligned to its least box";
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = FbxNodeRename.AlignToBox(modelPath, path, toWorld))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+                    () => FbxNodeRename.AlignToBox(modelPath, path, toWorld), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error != null)
@@ -896,9 +894,8 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
             var instance = target.instance;
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+                    () => source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error != null)
@@ -958,9 +955,8 @@ namespace SashaRX.UnityMeshLab
             string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
             var otherPaths = others.Select(o => CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[o].model)).ToList();
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+                    () => FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error != null)
@@ -1022,16 +1018,16 @@ namespace SashaRX.UnityMeshLab
             foreach (var step in steps)
             {
                 var s = step;
-                job.AtOnce($"{Words(s)} in {file} (this holds the editor)", () =>
+                // Each step planned once the steps before it are written and imported; one refused stops the ones after it.
+                FbxNodeRename.Stages(job, $"{Words(s)} in {file}", () => refused != null ? null : s.kind switch
                 {
-                    if (refused != null) return;
-                    var outcome = s.kind switch
-                    {
-                        PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
-                        PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
-                        PivotHierarchyDraft.StepKind.Remove => FbxNodeRename.RemoveNode(modelPath, s.path),
-                        _ => FbxNodeRename.Apply(modelPath, s.renames.Select(r => new FbxNodeRename.Change(r.path, r.name)).ToList()),
-                    };
+                    PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
+                    PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
+                    PivotHierarchyDraft.StepKind.Remove => FbxNodeRename.RemoveNode(modelPath, s.path),
+                    _ => FbxNodeRename.Apply(modelPath, s.renames.Select(r => new FbxNodeRename.Change(r.path, r.name)).ToList()),
+                }, outcome =>
+                {
+                    if (outcome == null) return;
                     if (!outcome.Done) { refused = $"{Words(s)}: {outcome.refusal}"; return; }
                     done++;
                     rebound = Math.Max(rebound, outcome.rebound.Count);
