@@ -536,8 +536,11 @@ namespace SashaRX.UnityMeshLab
             DrawInspectionToolbar();
             canvas.InspectionShading = viewport.Mode;
 
-            // Atlas per mesh: the meshes' list stands at the right of the canvas, behind a divider the user drags.
-            bool showGroupPanel = ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1;
+            // The meshes' list stands at the right of the canvas, behind a divider the user drags: the tool's own
+            // (UV2 Transfer: tick, Atlas per mesh, one mesh again) or, with Atlas per mesh, the hub's atlas picker.
+            var meshPanel = ActiveTool as IUvToolMeshPanel;
+            bool toolMeshPanel = meshPanel != null && meshPanel.HasMeshPanel;
+            bool showGroupPanel = toolMeshPanel || (ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1);
             float groupPanelW = showGroupPanel ? MeshGroupPanelWidth(canvasRect.width, MeshGroupPanelWanted) : 0f;
             if (showGroupPanel)
                 EditorGUILayout.BeginHorizontal();
@@ -569,7 +572,8 @@ namespace SashaRX.UnityMeshLab
             if (showGroupPanel)
             {
                 DrawMeshGroupDivider(canvasRect.width, groupPanelW);
-                DrawMeshGroupPanel(groupPanelW);
+                if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
+                else DrawMeshGroupPanel(groupPanelW);
                 EditorGUILayout.EndHorizontal();
             }
 
