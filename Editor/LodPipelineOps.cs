@@ -150,8 +150,9 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static UiJob JobFromRun(Run run, System.Action<UiJobOutcome, Result, System.Exception> done, out string error)
         {
-            error = run == null ? "No run" : run.Reduced ? null : "The levels are not made yet";
-            if (error != null) return null;
+            if (run == null) { error = "No run"; return null; }
+            if (!run.Reduced) { error = "The levels are not made yet"; return null; }
+            error = null;
             run.Quiet = false;
             return Writing(new UiJob($"Generate LODs ({run.Count} levels)"), run, done);
         }

@@ -7,6 +7,7 @@
 
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 
@@ -94,7 +95,7 @@ namespace SashaRX.UnityMeshLab
             previewWork.Enqueue(() =>
             {
                 // On the editor's update: the sources as read before, a mesh read only when it is new.
-                using (var read = run.Read()) while (read.MoveNext()) { }
+                using (var read = run.Read()) while (read.MoveNext()) _ = read.Current;
                 return token =>
                 {
                     // A quiet spell: a slider still moving cancels this run before it starts.
@@ -215,13 +216,13 @@ namespace SashaRX.UnityMeshLab
             if (previewShown < 0)
             {
                 // The source LOD itself, whatever LOD the hub's own switch shows: the levels are compared with it.
-                foreach (var entry in Context.MeshEntries)
-                    if (entry.include && entry.lodIndex == Context.SourceLodIndex && entry.renderer != null)
-                    {
-                        var mesh = entry.repackedMesh ?? entry.originalMesh ?? entry.fbxMesh;
-                        if (mesh != null)
-                            items.Add(new MeshViewport3D.Item(mesh, Context.PreviewMatrix(entry.renderer.transform), entry.renderer.sharedMaterials));
-                    }
+                int sourceLod = Context.SourceLodIndex;
+                foreach (var entry in Context.MeshEntries.Where(e => e.include && e.lodIndex == sourceLod && e.renderer != null))
+                {
+                    var mesh = entry.repackedMesh ?? entry.originalMesh ?? entry.fbxMesh;
+                    if (mesh != null)
+                        items.Add(new MeshViewport3D.Item(mesh, Context.PreviewMatrix(entry.renderer.transform), entry.renderer.sharedMaterials));
+                }
                 return items.Count > 0;
             }
             var run = CurrentPreview;

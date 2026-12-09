@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(run, Is.Not.Null, error);
                 run.Cache = cache;
                 run.Quiet = true;
-                using (var read = run.Read()) while (read.MoveNext()) { }
+                using (var read = run.Read()) while (read.MoveNext()) _ = read.Current;
                 run.Reduce(default, null);
                 Assert.That(run.Reduced, Is.True);
                 if (first == null) { first = run; continue; }
@@ -107,11 +107,11 @@ namespace SashaRX.UnityMeshLab.Tests
             var context = CreateBarrier();
             var opts = new LodPipelineOps.Options { count = 1, ratios = new[] { .9f }, core = LodPipelineOps.CoreOptions.Default, pixelErrors = new[] { .25f } };
             var fine = LodPipelineOps.Run.Plan(context, 1, opts, true, out _);
-            using (var read = fine.Read()) while (read.MoveNext()) { }
+            using (var read = fine.Read()) while (read.MoveNext()) _ = read.Current;
             fine.Reduce(default, null);
             opts.pixelErrors = new[] { 8f };
             var coarse = LodPipelineOps.Run.Plan(context, 1, opts, true, out _);
-            using (var read = coarse.Read()) while (read.MoveNext()) { }
+            using (var read = coarse.Read()) while (read.MoveNext()) _ = read.Current;
             coarse.Reduce(default, null);
             Assert.That(coarse.ChainOf(0).levels[0].triangles, Is.LessThanOrEqualTo(fine.ChainOf(0).levels[0].triangles));
         }

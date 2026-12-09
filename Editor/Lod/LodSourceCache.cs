@@ -62,6 +62,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         static bool Same(LodFeatures.Settings a, LodFeatures.Settings b) =>
-            a.shapeAngle.Equals(b.shapeAngle) && a.colorThreshold.Equals(b.colorThreshold) && a.uv2Seams == b.uv2Seams;
+            Mathf.Approximately(a.shapeAngle, b.shapeAngle) && Mathf.Approximately(a.colorThreshold, b.colorThreshold) && a.uv2Seams == b.uv2Seams;
     }
 }
