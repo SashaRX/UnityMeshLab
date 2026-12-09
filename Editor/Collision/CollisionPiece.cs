@@ -59,7 +59,7 @@ namespace SashaRX.UnityMeshLab
                 set.Union(triangles[i], triangles[i + 1]);
                 set.Union(triangles[i], triangles[i + 2]);
             }
-            var uses = new Dictionary<long, int>(triangles.Length);
+            var uses = new Dictionary<long, int>(triangles.Length, PackedKeyComparer.Instance);
             for (int i = 0; i + 2 < triangles.Length; i += 3)
                 for (int k = 0; k < 3; k++)
                 {
@@ -132,7 +132,7 @@ namespace SashaRX.UnityMeshLab
             var all = new List<Vector3>(points);
             var lowFaces = new List<int>();
             var highFaces = new List<int>();
-            var crossings = new Dictionary<long, int>();
+            var crossings = new Dictionary<long, int>(PackedKeyComparer.Instance);
             var polygon = new int[4];
             for (int i = 0; i + 2 < triangles.Length; i += 3)
             {

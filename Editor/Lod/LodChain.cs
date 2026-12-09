@@ -541,7 +541,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The source's shape edges the level keeps whole: both ends and the edge between them.</summary>
         static int KeptShapeEdges(LodFeatures features, uint[] indices)
         {
-            var edges = new HashSet<long>(LodFeatures.EdgeKeys.Instance);
+            var edges = new HashSet<long>(PackedKeyComparer.Instance);
             for (int i = 0; i + 2 < indices.Length; i += 3)
                 for (int k = 0; k < 3; k++)
                 {

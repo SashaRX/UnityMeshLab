@@ -297,7 +297,7 @@ namespace SashaRX.UnityMeshLab
 
             // Build edge → list-of-faces map for adjacency.
             // Key = (minVi, maxVi) packed as long.
-            var edgeFaces = new Dictionary<long, List<int>>(n * 3);
+            var edgeFaces = new Dictionary<long, List<int>>(n * 3, PackedKeyComparer.Instance);
             void AddEdge(int va, int vb, int face)
             {
                 long key = va < vb
