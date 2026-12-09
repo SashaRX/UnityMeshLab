@@ -107,7 +107,7 @@ Editor/TextureChannelPackerPanel.cs | import | 1 | The packed texture's import a
 Editor/TexturePackingImports.cs | import | 2 | Texture imports and importer settings of a packing, one per texture.
 Editor/Tools/CollisionMeshTool.cs | fbx-load | 1 | DEBT: the sidecar save loads the FBX on the main thread to match node paths.
 Editor/Tools/TextureAoBakePanel.cs | import | 1 | The baked texture's import after its write on a worker.
-Editor/Uv/UvTransferInputPreparation.cs | import | 1 | DEBT: a UV transfer input's model reimported with compression off, in the button's call.
+Editor/Uv/UvTransferInputPreparation.cs | import | 1 | DEBT: once per model, the first UV stage reimports its compressed or optimized inputs with compression off, every input in one AssetEditingScope (one batched import), from 11 synchronous callers; never again once the importer is set.
 Editor/Uv2AssetPostprocessor.cs | import | 1 | PrepareImportSettings: the model reimported once when its import settings had to change before a UV2 apply.
 Editor/Assets/ModelReimport.cs | import | 1 | One model's import a step of a reimport job (Reset UV2, Reset Pipeline State): Unity's import of one model cannot be split.
 Editor/Bench/BenchmarkSweep.cs | block-wait | 2 | DEBT (debug UI): git probes for a sweep's manifest wait for git, 2 s at most each.
