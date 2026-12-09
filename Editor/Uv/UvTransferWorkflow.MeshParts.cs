@@ -353,10 +353,11 @@ namespace SashaRX.UnityMeshLab
             // these meshes; with other meshes' results it would drop them, so the run stops and says why.
             if (UvTransferInputPreparation.FindPaths(ctx.MeshEntries).Count > 0)
             {
-                var keys = new HashSet<string>(partKeys);
+                // Every entry the run will not take (another mesh, or an unticked LOD of a picked one) is checked.
                 // A UV2 saved in the sidecar counts too: the reimport skips its replay, so the saved UV2 of every
                 // mesh would leave the imported model.
-                bool othersHaveResults = ctx.MeshEntries.Any(e => e != null && !keys.Contains(PartKey(e))
+                var runScope = MeshPartScope(ctx.MeshEntries, partKeys, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
+                bool othersHaveResults = ctx.MeshEntries.Any(e => e != null && !(e.include && runScope.Contains(e))
                     && (e.repackedMesh != null || e.transferredMesh != null))
                     || SidecarStore.TryFindFirst(SidecarStore.FbxPaths(ctx.MeshEntries), out _, out _, withUv2: true);
                 if (othersHaveResults)
