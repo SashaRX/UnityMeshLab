@@ -272,6 +272,8 @@ namespace SashaRX.UnityMeshLab
         public List<VertexColorLayer> layers = new List<VertexColorLayer>();
         // Softens the whole result, every component, after the last layer.
         public VertexColorBlur finalBlur = new VertexColorBlur();
+        // Every lower LOD takes the first LOD's colours at its nearest point, after the blur: LODs switch alike.
+        public bool matchLods = true;
 
         /// <summary>A stack of one solid layer: what a Solid Color variant was.</summary>
         public static VertexColorStack Solid(Color color)
@@ -284,7 +286,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A deep copy, to hand to a worker while the settings stay editable.</summary>
         public VertexColorStack Clone()
         {
-            var copy = new VertexColorStack { startFromExisting = startFromExisting, baseColor = baseColor, finalBlur = finalBlur?.Clone() };
+            var copy = new VertexColorStack { startFromExisting = startFromExisting, baseColor = baseColor, finalBlur = finalBlur?.Clone(), matchLods = matchLods };
             if (layers != null) foreach (var l in layers) if (l != null) copy.layers.Add(l.Clone());
             return copy;
         }
