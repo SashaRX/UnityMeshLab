@@ -159,12 +159,13 @@ namespace SashaRX.UnityMeshLab
             public bool coreSaved;
             public float coreShapeAngle, corePixelError, coreAllowance;
             public int coreScreenHeight, coreFreeShapeEdgesFrom;
+            public bool coreReachRatio;
             public LodUv2Seams coreUv2Seams;
             /// <summary>The defaults the core's settings were stored under: 2 frees shape edges from LOD1 (before: LOD2).</summary>
             public int coreVersion;
         }
 
-        const int CoreSettingsVersion = 2;
+        const int CoreSettingsVersion = 3;
 
         /// <summary>
         /// Takes the settings kept from the last session, once, when the tab is first drawn. A
@@ -210,8 +211,10 @@ namespace SashaRX.UnityMeshLab
             restored.allowance = MeshLabWindowPreferences.Clamp(saved.coreAllowance, 1, 4, defaults.allowance);
             restored.screenHeight = Mathf.Clamp(saved.coreScreenHeight, 240, 4320);
             // Stored under the older default (LOD2), the setting takes the new one; a later store keeps the user's.
-            restored.freeShapeEdgesFrom = saved.coreVersion >= CoreSettingsVersion
+            restored.freeShapeEdgesFrom = saved.coreVersion >= 2
                 ? Mathf.Clamp(saved.coreFreeShapeEdgesFrom, 0, 8) : defaults.freeShapeEdgesFrom;
+            // Stored before the setting existed, it takes its default (on).
+            restored.reachRatio = saved.coreVersion >= 3 ? saved.coreReachRatio : defaults.reachRatio;
             restored.uv2Seams = MeshLabWindowPreferences.ValidEnum(saved.coreUv2Seams, defaults.uv2Seams);
             return restored;
         }
@@ -239,7 +242,7 @@ namespace SashaRX.UnityMeshLab
                 coreSaved = true,
                 coreShapeAngle = core.shapeAngle, corePixelError = core.pixelError, coreAllowance = core.allowance,
                 coreScreenHeight = core.screenHeight, coreFreeShapeEdgesFrom = core.freeShapeEdgesFrom,
-                coreUv2Seams = core.uv2Seams, coreVersion = CoreSettingsVersion,
+                coreUv2Seams = core.uv2Seams, coreReachRatio = core.reachRatio, coreVersion = CoreSettingsVersion,
             });
         }
 
@@ -516,6 +519,9 @@ namespace SashaRX.UnityMeshLab
                     "which levels keep while it is larger than the error.", core.shapeAngle, 5, 90);
                 core.uv2Seams = UiFields.Choice("UV2 seams", "Keep: lightmap seams hold like texture seams, the level's UV2 stays the source's. " +
                     "Free: levels go lighter across them; run UV2 Transfer for each level before baking.", core.uv2Seams);
+                core.reachRatio = UiFields.Check("Reach ratio", "A level more than 1.5× its ratio lets go what holds it, one thing at a time " +
+                    "and only within its allowance: small parts, vertex colour seams, UV2 seams, texture seams, then shape edges. " +
+                    "The result says what each level let go. Off: every seam stays and the level says what holds it.", core.reachRatio);
                 var defaults = LodPipelineOps.CoreOptions.Default;
                 bool isDefault = core.screenHeight == defaults.screenHeight && Mathf.Approximately(core.allowance, defaults.allowance) &&
                     core.freeShapeEdgesFrom == defaults.freeShapeEdgesFrom;
