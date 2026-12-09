@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -112,14 +113,13 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
         readonly struct Wide
         {
             readonly double x, y, z;
             internal Wide(Vector3 value) : this(value.x, value.y, value.z) { }
             internal Wide(double x, double y, double z) { this.x = x; this.y = y; this.z = z; }
-            internal bool IsFinite => RemeshNormalFrame.Finite(x) && RemeshNormalFrame.Finite(y) && RemeshNormalFrame.Finite(z);
+            internal bool IsFinite => FiniteValues.Finite(x) && FiniteValues.Finite(y) && FiniteValues.Finite(z);
             internal double Length => Math.Sqrt(x * x + y * y + z * z);
             internal Vector3 Single() => new Vector3((float)x, (float)y, (float)z);
             internal Vector3 Unit()

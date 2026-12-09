@@ -27,9 +27,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var bad = new bool[4];
             var values = new[] { Vector2.zero, new Vector2(float.NaN, 0), new Vector2(1, float.PositiveInfinity), Vector2.one };
-            Assert.IsTrue(MeshDefects.MarkNonFinite(values, MeshDefects.Finite, bad));
+            Assert.IsTrue(MeshDefects.MarkNonFinite(values, FiniteValues.Finite, bad));
             CollectionAssert.AreEqual(new[] { false, true, true, false }, bad);
-            Assert.IsFalse(MeshDefects.MarkNonFinite(new[] { Vector2.zero }, MeshDefects.Finite, new bool[1]));
+            Assert.IsFalse(MeshDefects.MarkNonFinite(new[] { Vector2.zero }, FiniteValues.Finite, new bool[1]));
         }
 
         [Test]

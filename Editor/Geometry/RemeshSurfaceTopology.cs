@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -194,10 +195,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         static bool InRange(int vertex, int count) => (uint)vertex < (uint)count;
-        static bool Finite(Vector3 value) =>
-            !float.IsNaN(value.x) && !float.IsInfinity(value.x) &&
-            !float.IsNaN(value.y) && !float.IsInfinity(value.y) &&
-            !float.IsNaN(value.z) && !float.IsInfinity(value.z);
 
         static bool TryFace(Vector3[] positions, int[] indices, int face, out FaceKey key, out int rotation)
         {

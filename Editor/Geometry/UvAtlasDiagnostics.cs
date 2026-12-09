@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -309,8 +310,6 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static bool Finite(Vector2 p)
-            => !float.IsNaN(p.x) && !float.IsNaN(p.y) && !float.IsInfinity(p.x) && !float.IsInfinity(p.y);
 
         static double Cross(in Point a, in Point b, in Point p)
             => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);

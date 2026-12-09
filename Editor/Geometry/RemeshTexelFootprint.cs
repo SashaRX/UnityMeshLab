@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -379,7 +380,6 @@ namespace SashaRX.UnityMeshLab
             return area > 0 && centroid.IsFinite;
         }
 
-        static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
         sealed class Workspace
         {
@@ -412,7 +412,7 @@ namespace SashaRX.UnityMeshLab
             public Weights(double x, double y, double z) { this.x = x; this.y = y; this.z = z; }
             public double At(int corner) => corner == 0 ? x : corner == 1 ? y : z;
             public bool Inside => x >= -InsideTolerance && y >= -InsideTolerance && z >= -InsideTolerance;
-            public bool IsFinite => RemeshTexelFootprint.Finite(x) && RemeshTexelFootprint.Finite(y) && RemeshTexelFootprint.Finite(z);
+            public bool IsFinite => FiniteValues.Finite(x) && FiniteValues.Finite(y) && FiniteValues.Finite(z);
             public Vector3 Clamped()
             {
                 double a = Math.Max(0, x), b = Math.Max(0, y), c = Math.Max(0, z), sum = a + b + c;
@@ -427,7 +427,7 @@ namespace SashaRX.UnityMeshLab
             public readonly double x, y;
             public Point(double x, double y) { this.x = x; this.y = y; }
             public double LengthSquared => x * x + y * y;
-            public bool IsFinite => RemeshTexelFootprint.Finite(x) && RemeshTexelFootprint.Finite(y);
+            public bool IsFinite => FiniteValues.Finite(x) && FiniteValues.Finite(y);
             public static Point operator +(Point a, Point b) => new Point(a.x + b.x, a.y + b.y);
             public static Point operator -(Point a, Point b) => new Point(a.x - b.x, a.y - b.y);
             public static Point operator *(Point a, double b) => new Point(a.x * b, a.y * b);

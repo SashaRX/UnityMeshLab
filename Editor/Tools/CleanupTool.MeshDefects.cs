@@ -93,15 +93,15 @@ namespace SashaRX.UnityMeshLab
             {
                 var bad = new bool[positions.Length];
                 var streams = new List<string>();
-                if (MeshDefects.MarkNonFinite(positions, MeshDefects.Finite, bad)) streams.Add("positions");
-                if (mesh.HasVertexAttribute(VertexAttribute.Normal) && MeshDefects.MarkNonFinite(mesh.normals, MeshDefects.Finite, bad)) streams.Add("normals");
-                if (mesh.HasVertexAttribute(VertexAttribute.Tangent) && MeshDefects.MarkNonFinite(mesh.tangents, MeshDefects.Finite, bad)) streams.Add("tangents");
+                if (MeshDefects.MarkNonFinite(positions, FiniteValues.Finite, bad)) streams.Add("positions");
+                if (mesh.HasVertexAttribute(VertexAttribute.Normal) && MeshDefects.MarkNonFinite(mesh.normals, FiniteValues.Finite, bad)) streams.Add("normals");
+                if (mesh.HasVertexAttribute(VertexAttribute.Tangent) && MeshDefects.MarkNonFinite(mesh.tangents, FiniteValues.Finite, bad)) streams.Add("tangents");
                 var uv = new List<Vector4>();
                 for (int ch = 0; ch < 8; ch++)
                 {
                     if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord0 + ch)) continue;
                     mesh.GetUVs(ch, uv);
-                    if (MeshDefects.MarkNonFinite(uv, MeshDefects.Finite, bad)) streams.Add("UV" + ch);
+                    if (MeshDefects.MarkNonFinite(uv, FiniteValues.Finite, bad)) streams.Add("UV" + ch);
                 }
                 int count = MeshDefects.CountTrue(bad);
                 if (count > 0)
@@ -388,17 +388,17 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.NonFinite:
                 {
                     var bad = new bool[positions.Length];
-                    if (mesh.HasVertexAttribute(VertexAttribute.Normal)) MeshDefects.MarkNonFinite(mesh.normals, MeshDefects.Finite, bad);
-                    if (mesh.HasVertexAttribute(VertexAttribute.Tangent)) MeshDefects.MarkNonFinite(mesh.tangents, MeshDefects.Finite, bad);
+                    if (mesh.HasVertexAttribute(VertexAttribute.Normal)) MeshDefects.MarkNonFinite(mesh.normals, FiniteValues.Finite, bad);
+                    if (mesh.HasVertexAttribute(VertexAttribute.Tangent)) MeshDefects.MarkNonFinite(mesh.tangents, FiniteValues.Finite, bad);
                     var uv = new List<Vector4>();
                     for (int ch = 0; ch < 8; ch++)
                     {
                         if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord0 + ch)) continue;
                         mesh.GetUVs(ch, uv);
-                        MeshDefects.MarkNonFinite(uv, MeshDefects.Finite, bad);
+                        MeshDefects.MarkNonFinite(uv, FiniteValues.Finite, bad);
                     }
                     // A point that is not a number has no place to draw it at.
-                    for (int i = 0; i < bad.Length; i++) if (bad[i] && MeshDefects.Finite(positions[i])) shape.points.Add(i);
+                    for (int i = 0; i < bad.Length; i++) if (bad[i] && FiniteValues.Finite(positions[i])) shape.points.Add(i);
                     break;
                 }
                 case MeshCheck.Normals:
