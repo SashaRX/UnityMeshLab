@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
+- Collision tab ▸ Parts (Generate, Live Preview, Prepare's Collision step): the parts that are not in the cache are built on the cores, a core left to the editor, instead of one after another; a wrap (the native voxel shell) is still built alone. Each part is built as before, so every collider is the same, and the cache counts the same parts built and reused. Outside Unity, twelve proxy parts on 4 cores: 3.9 s → 1.5 s. Not run in Unity yet.
 - Repack's repair of stretched shells builds a shell's coordinate map once instead of three times (the checks every shell goes through, and the layout ARAP's result is compared with): less garbage on a model of many shells, the same results. Not run in Unity yet.
 
 ### Changed
