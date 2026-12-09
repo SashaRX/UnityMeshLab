@@ -178,6 +178,24 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<string> References(string guid, IEnumerable<long> ids) => Using(guid, ids, ReferencedIds);
 
+        static readonly Regex LookOverride = new Regex(
+            @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_(Materials|Mesh)\b",
+            RegexOptions.Compiled, Timeout);
+
+        /// <summary>The IDs of <paramref name="guid"/>'s renderers and mesh filters whose materials or mesh <paramref name="text"/> overrides.</summary>
+        internal static IEnumerable<long> LookOverrideIds(string text, string guid)
+        {
+            foreach (Match m in LookOverride.Matches(text))
+                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
+        }
+
+        /// <summary>
+        /// The text assets under Assets/ that override the materials of a renderer or the mesh of a mesh filter among
+        /// <paramref name="ids"/> (objects of the asset <paramref name="guid"/>) on an instance of it, directly or through
+        /// a prefab built on one.
+        /// </summary>
+        internal static List<string> LookOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, LookOverrideIds);
+
         static readonly Regex ScaleOverride = new Regex(
             @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\b",
             RegexOptions.Compiled, Timeout);

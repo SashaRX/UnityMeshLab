@@ -323,6 +323,8 @@ namespace SashaRX.UnityMeshLab
                     if (!outcome.Done) return outcome;
                     nodes.Add((node, pick));
                 }
+                outcome.refusal = DetachRefusal(modelPath, nodes.Select(x => x.node).ToList());
+                if (!outcome.Done) return outcome;
                 // One part number for every node: LOD0's part and LOD1's are one LOD chain.
                 for (int n = 1; ; n++)
                 {
@@ -344,6 +346,31 @@ namespace SashaRX.UnityMeshLab
             // The corners' places come from a trial import, made once by the read before the edit (Running.Read), not here:
             // the change is planned again before its commit, which must not import the model a second time.
             return Run(plan, outcome);
+        }
+
+        // What an instance does to a node whose elements leave it, and the new node beside it would not do alike: the part
+        // takes the file's placement and the node's materials as the file has them, nothing an instance set on the node.
+        static string DetachRefusal(string modelPath, IReadOnlyList<Transform> nodes)
+        {
+            // The files are read as saved.
+            AssetDatabase.SaveAssets();
+            string guid = AssetDatabase.AssetPathToGUID(modelPath);
+            var placedIds = new List<long>();
+            foreach (var t in nodes)
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id)) placedIds.Add(id);
+            var placed = FileIdRebind.PlacementOverrides(guid, placedIds);
+            if (placed.Count > 0)
+                return $"{placed.Count} scene/prefab file(s) override the place of '{string.Join("', '", nodes.Select(t => t.name))}' " +
+                    $"({string.Join(", ", placed.Take(3))}): the part beside it would stand where the file puts it there. Revert those overrides first";
+            var lookIds = new List<long>();
+            foreach (var t in nodes)
+                foreach (var component in new Component[] { t.GetComponent<MeshFilter>(), t.GetComponent<MeshRenderer>() })
+                    if (component != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(component, out _, out long id)) lookIds.Add(id);
+            var looks = FileIdRebind.LookOverrides(guid, lookIds);
+            if (looks.Count > 0)
+                return $"{looks.Count} scene/prefab file(s) override the materials or mesh of '{string.Join("', '", nodes.Select(t => t.name))}' " +
+                    $"({string.Join(", ", looks.Take(3))}): the part would show the file's materials there. Revert those overrides first";
+            return null;
         }
 
         // A part's name: the node's name with _Part{n} before its LOD suffix.

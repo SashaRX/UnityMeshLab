@@ -735,6 +735,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 "    - target: {fileID: 400006, guid: ffffffffffffffffffffffffffffffff, type: 3}\n      propertyPath: m_LocalRotation.w\n";
             CollectionAssert.AreEqual(new long[] { 400002 }, FileIdRebind.PlacementOverrideIds(text, guid).ToList());
         }
+
+        [Test]
+        public void LookOverrideIds_ReadsOnlyMaterialAndMeshOverridesOfTheAsset()
+        {
+            const string guid = "0123456789abcdef0123456789abcdef";
+            string text = "    - target: {fileID: 2300000, guid: " + guid + ", type: 3}\n      propertyPath: m_Materials.Array.data[0]\n" +
+                "    - target: {fileID: 3300000, guid: " + guid + ", type: 3}\n      propertyPath: m_Mesh\n" +
+                "    - target: {fileID: 2300002, guid: " + guid + ", type: 3}\n      propertyPath: m_Enabled\n" +
+                "    - target: {fileID: 2300004, guid: ffffffffffffffffffffffffffffffff, type: 3}\n      propertyPath: m_Materials.Array.size\n";
+            CollectionAssert.AreEqual(new long[] { 2300000, 3300000 }, FileIdRebind.LookOverrideIds(text, guid).ToList());
+        }
     }
 }
 #endif
