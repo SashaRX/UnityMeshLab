@@ -581,13 +581,14 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             UiJob.ClearOverBudget();
             double held = UiJob.StepBudgetSeconds + 0.03;
-            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("\"Slow write\" held the editor \\d+ ms in one main-thread step"));
+            // In the order the stages end: Unity matches expected logs in the order they are registered.
             LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("\"Slow slice\" held the editor \\d+ ms in one main-thread step \\(2 steps over"));
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("\"Slow write\" held the editor \\d+ ms in one main-thread step"));
 
             job = new UiJob("Budget")
                 .InSlices("Quick slice", () => Steps(3, _ => { }))
-                .InSlices("Slow slice", () => Steps(2, _ => Thread.Sleep((int)(held * 1000))))
-                .AtOnce("Slow write", () => Thread.Sleep((int)(held * 1000)))
+                .InSlices("Slow slice", () => Steps(2, _ => Busy(held)))
+                .AtOnce("Slow write", () => Busy(held))
                 .AtOnce("Quick write", () => { });
             Assert.IsTrue(job.Start(pump: false));
             Pump(job);
@@ -599,6 +600,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.GreaterOrEqual(pair.Value, UiJob.StepBudgetSeconds, pair.Key);
             }
             CollectionAssert.AreEqual(new[] { "Budget / Slow slice", "Budget / Slow write" }, named, "Only the stages that held the editor too long");
+        }
+
+        // The main thread kept busy for the given time, as a slow step keeps it.
+        static void Busy(double seconds)
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed.TotalSeconds < seconds) Thread.SpinWait(1000);
         }
 
         [Test]
