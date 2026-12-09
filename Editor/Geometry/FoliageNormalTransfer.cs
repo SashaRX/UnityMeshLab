@@ -45,15 +45,9 @@ namespace SashaRX.UnityMeshLab
         internal static TriangleBvh.HitResult[] QueryCpu(TriangleBvh bvh, Vector3[] points, float reach, CancellationToken token)
         {
             var hits = new TriangleBvh.HitResult[points.Length];
-            for (int i = 0; i < points.Length; i++)
-            {
-                if ((i & 255) == 0)
-                {
-                    token.ThrowIfCancellationRequested();
-                }
-
-                hits[i] = bvh.FindNearest(points[i], reach);
-            }
+            // Each point's query stands alone and writes its own hit: on the cores, the same hits.
+            Parallel.For(0, points.Length, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) },
+                i => hits[i] = bvh.FindNearest(points[i], reach));
             return hits;
         }
 
