@@ -313,26 +313,21 @@ namespace SashaRX.UnityMeshLab
                     if (pick.positions == null || pick.positions.Length == 0) continue;
                     var node = string.IsNullOrEmpty(pick.path) || pick.path == "." ? null : CollisionHierarchyAnalyzer.Find(root, pick.path);
                     var mesh = node != null && node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
-                    outcome.refusal = node == null ? $"'{CollisionHierarchyAnalyzer.NodeName(pick.path)}' is not a node below the model's root"
-                        : node.GetComponent<SkinnedMeshRenderer>() != null ? $"'{node.name}' is skinned: its elements share its bones"
-                        : mesh == null ? $"'{node.name}' shows no mesh"
-                        : mesh.name != pick.meshName ? $"'{node.name}' shows '{mesh.name}' now, not the picked '{pick.meshName}': pick again"
-                        : data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name))
-                            ? $"the sidecar keeps UV2 or collision of '{mesh.name}', which taking elements out would leave behind"
-                        : null;
+                    outcome.refusal = PickRefusal(node, mesh, pick, data);
                     if (!outcome.Done) return outcome;
                     nodes.Add((node, pick));
                 }
                 outcome.refusal = DetachRefusal(modelPath, nodes.Select(x => x.node).ToList());
                 if (!outcome.Done) return outcome;
                 // One part number for every node: LOD0's part and LOD1's are one LOD chain.
-                for (int n = 1; ; n++)
+                int n = 1;
+                var names = nodes.Select(x => PartName(x.node.name, n)).ToList();
+                while (nodes.Where((x, i) => x.node.parent.Cast<Transform>().Any(c => c.name == names[i])).Any())
                 {
-                    var names = nodes.Select(x => PartName(x.node.name, n)).ToList();
-                    if (nodes.Where((x, i) => x.node.parent.Cast<Transform>().Any(c => c.name == names[i])).Any()) continue;
-                    for (int i = 0; i < nodes.Count; i++) plan.detached.Add((nodes[i].node, nodes[i].pick, names[i]));
-                    break;
+                    n++;
+                    names = nodes.Select(x => PartName(x.node.name, n)).ToList();
                 }
+                for (int i = 0; i < nodes.Count; i++) plan.detached.Add((nodes[i].node, nodes[i].pick, names[i]));
                 foreach (var t in root.GetComponentsInChildren<Transform>(true))
                 {
                     if (t == root) continue;
@@ -346,6 +341,18 @@ namespace SashaRX.UnityMeshLab
             // The corners' places come from a trial import, made once by the read before the edit (Running.Read), not here:
             // the change is planned again before its commit, which must not import the model a second time.
             return Run(plan, outcome);
+        }
+
+        // Why a pick's node cannot give up elements, read on the model as imported; null when it can.
+        static string PickRefusal(Transform node, Mesh mesh, ElementPick pick, Uv2DataAsset data)
+        {
+            if (node == null) return $"'{CollisionHierarchyAnalyzer.NodeName(pick.path)}' is not a node below the model's root";
+            if (node.GetComponent<SkinnedMeshRenderer>() != null) return $"'{node.name}' is skinned: its elements share its bones";
+            if (mesh == null) return $"'{node.name}' shows no mesh";
+            if (mesh.name != pick.meshName) return $"'{node.name}' shows '{mesh.name}' now, not the picked '{pick.meshName}': pick again";
+            if (data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name)))
+                return $"the sidecar keeps UV2 or collision of '{mesh.name}', which taking elements out would leave behind";
+            return null;
         }
 
         // What an instance does to a node whose elements leave it, and the new node beside it would not do alike: the part

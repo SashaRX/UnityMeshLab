@@ -134,32 +134,37 @@ namespace SashaRX.UnityMeshLab
             FbxNodeRename.Outcome outcome = null;
             Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Taking the picked elements out of {what} in {System.IO.Path.GetFileName(modelPath)}",
                     () => FbxNodeRename.DetachElements(modelPath, picks), took => outcome = took)
-                .Then((_, error) =>
-                {
-                    if (error is System.OperationCanceledException) { resultState = UiState.NotRun; resultLine = "Stopped: the file was not changed"; }
-                    else if (error != null)
-                    {
-                        resultState = UiState.Error;
-                        resultLine = "The elements were not taken out: " + error.Message;
-                        UvtLog.Error("[Pivot] " + error);
-                    }
-                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
-                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = "The elements were not taken out: " + outcome.refusal; }
-                    else
-                    {
-                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = $"The picked elements of {what} are taken out; {outcome.rebound.Count} scene/prefab file(s) rebound"
-                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                        Context?.RefreshShown();
-                    }
-                    DropElements();
-                    draft = null;
-                    stale = true;
-                    Repaint();
-                    SceneView.RepaintAll();
-                }));
+                .Then((_, error) => Detached(error, outcome, what)));
 #endif
         }
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // Take Out Picked over: its result in the tab's line, the elements read again from the changed model.
+        void Detached(System.Exception error, FbxNodeRename.Outcome outcome, string what)
+        {
+            if (error is System.OperationCanceledException) { resultState = UiState.NotRun; resultLine = "Stopped: the file was not changed"; }
+            else if (error != null)
+            {
+                resultState = UiState.Error;
+                resultLine = "The elements were not taken out: " + error.Message;
+                UvtLog.Error("[Pivot] " + error);
+            }
+            else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+            else if (!outcome.Done) { resultState = UiState.Error; resultLine = "The elements were not taken out: " + outcome.refusal; }
+            else
+            {
+                resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                resultLine = $"The picked elements of {what} are taken out; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                    + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                Context?.RefreshShown();
+            }
+            DropElements();
+            draft = null;
+            stale = true;
+            Repaint();
+            SceneView.RepaintAll();
+        }
+#endif
 
         void StartElements()
         {

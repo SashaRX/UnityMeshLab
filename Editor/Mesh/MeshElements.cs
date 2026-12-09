@@ -67,10 +67,16 @@ namespace SashaRX.UnityMeshLab
                 for (long dx = -1; dx <= 1; dx++)
                     for (long dy = -1; dy <= 1; dy++)
                         for (long dz = -1; dz <= 1; dz++)
-                            if (cells.TryGetValue((x + dx, y + dy, z + dz), out var list))
-                                foreach (var q in list)
-                                    if (UnityEngine.Mathf.Abs(q.x - p.x) <= reach && UnityEngine.Mathf.Abs(q.y - p.y) <= reach && UnityEngine.Mathf.Abs(q.z - p.z) <= reach)
-                                        return true;
+                            if (InCell((x + dx, y + dy, z + dz), p)) return true;
+                return false;
+            }
+
+            bool InCell((long, long, long) key, UnityEngine.Vector3 p)
+            {
+                if (!cells.TryGetValue(key, out var list)) return false;
+                foreach (var q in list)
+                    if (UnityEngine.Mathf.Abs(q.x - p.x) <= reach && UnityEngine.Mathf.Abs(q.y - p.y) <= reach && UnityEngine.Mathf.Abs(q.z - p.z) <= reach)
+                        return true;
                 return false;
             }
         }
