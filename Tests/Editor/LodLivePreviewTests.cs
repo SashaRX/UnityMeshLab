@@ -98,6 +98,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var sharper = LodFeatures.Settings.Default;
             sharper.shapeAngle = 60;
             Assert.That(cache.Features(first.ChainOf(0).meshId, surface, sharper, default), Is.Not.SameAs(features), "other settings, other features");
+
+            var mesh = first.ChainOf(0).mesh;
+            var moved = mesh.vertices;
+            for (int i = 0; i < moved.Length; i++) moved[i] *= 2;
+            mesh.vertices = moved;
+            mesh.RecalculateBounds();
+            Assert.That(cache.Source(mesh), Is.Not.SameAs(first.ChainOf(0).source), "a mesh edited in place is read again");
+            Assert.That(cache.Reads, Is.EqualTo(2));
         }
 
         [Test]
@@ -117,7 +125,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AHeightOrASizeChangedInTheGroupMakesAnotherPreviewKey()
+        public void AHeightASizeOrAnEditedSourceMakesAnotherPreviewKey()
         {
             var context = CreateBarrier();
             var tool = new LodGenerationTool { PreviewQuiet = 0 };
@@ -133,6 +141,13 @@ namespace SashaRX.UnityMeshLab.Tests
             string heights = tool.CurrentPreviewKey();
             context.MeshEntries[0].renderer.transform.localScale = Vector3.one * .5f;
             Assert.That(tool.CurrentPreviewKey(), Is.Not.EqualTo(heights), "a source scaled sees the group larger: its levels' error changes");
+            string sized = tool.CurrentPreviewKey();
+            var mesh = context.MeshEntries[0].originalMesh;
+            var moved = mesh.vertices;
+            for (int i = 0; i < moved.Length; i++) moved[i] *= 1.5f;
+            mesh.vertices = moved;
+            mesh.RecalculateBounds();
+            Assert.That(tool.CurrentPreviewKey(), Is.Not.EqualTo(sized), "a source edited in place by another tool makes another run");
             tool.OnDeactivate();
         }
 

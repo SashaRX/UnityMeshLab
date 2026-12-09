@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class LodSourceCache
     {
         // Main thread only.
-        readonly Dictionary<int, (int vertices, LodMeshSource source)> sources = new Dictionary<int, (int, LodMeshSource)>();
+        readonly Dictionary<int, (string stamp, LodMeshSource source)> sources = new Dictionary<int, (string, LodMeshSource)>();
         // Worker: under the lock. One set of features a mesh, the last settings asked for.
         readonly object gate = new object();
         readonly Dictionary<int, (LodFeatures.Settings settings, LodSurface surface, LodFeatures features)> features =
@@ -22,15 +22,40 @@ namespace SashaRX.UnityMeshLab
         /// <summary>How many sources were read (not found kept): a test sees a run made again read nothing.</summary>
         internal int Reads { get; private set; }
 
-        /// <summary>Main thread: <paramref name="mesh"/> as read, read now when it was not or its vertex count changed.</summary>
+        /// <summary>Main thread: <paramref name="mesh"/> as read, read now when it was not or its <see cref="Stamp"/> changed.</summary>
         internal LodMeshSource Source(Mesh mesh)
         {
             int id = mesh.GetInstanceID();
-            if (sources.TryGetValue(id, out var kept) && kept.vertices == mesh.vertexCount) return kept.source;
+            string stamp = Stamp(mesh);
+            if (sources.TryGetValue(id, out var kept) && kept.stamp == stamp) return kept.source;
             var source = new LodMeshSource(mesh);
             Reads++;
-            sources[id] = (mesh.vertexCount, source);
+            sources[id] = (stamp, source);
+            lock (gate)
+            {
+                // Features and measures of the old contents go with them.
+                features.Remove(id);
+                distances.Remove(id);
+            }
             return source;
+        }
+
+        /// <summary>
+        /// Main thread, cheap: what tells a mesh's contents from before without reading its arrays: its counts, its
+        /// bounds and how often the editor marked it changed. An edit in place that keeps all of them (UVs moved
+        /// without a dirty mark) goes unseen.
+        /// </summary>
+        internal static string Stamp(Mesh mesh)
+        {
+            if (mesh == null) return "-";
+            var stamp = new System.Text.StringBuilder();
+            stamp.Append(mesh.vertexCount).Append('/').Append(mesh.subMeshCount);
+            for (int i = 0; i < mesh.subMeshCount; i++) stamp.Append('/').Append(mesh.GetIndexCount(i));
+            var b = mesh.bounds;
+            foreach (float v in new[] { b.center.x, b.center.y, b.center.z, b.extents.x, b.extents.y, b.extents.z })
+                stamp.Append('/').Append(v.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            stamp.Append('/').Append(UnityEditor.EditorUtility.GetDirtyCount(mesh));
+            return stamp.ToString();
         }
 
         /// <summary>Any thread: the features of a source read by <see cref="Source"/>, found again only when its settings changed.</summary>
