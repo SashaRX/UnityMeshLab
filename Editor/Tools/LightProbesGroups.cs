@@ -109,7 +109,9 @@ namespace SashaRX.UnityMeshLab
             UiSort sort = state.groupSort;
             if (sort.Active)
                 shown.Sort((a, b) => CompareGroups(a, b, sort));
+            groupRowsFocused = EditorWindow.focusedWindow is UvToolHub;
             UiList.Rows(ref groupScroll, ref groupViewHeight, shown, row => DrawGroupRow(row.info, row.index, running, wide));
+            GroupKeys(shown);
             DrawFocusedGroup(groups);
         }
 
@@ -200,11 +202,48 @@ namespace SashaRX.UnityMeshLab
             string.IsNullOrEmpty(groupFilter) || info.path.IndexOf(groupFilter, StringComparison.OrdinalIgnoreCase) >= 0
             || info.rooms.Any(room => room.room.IndexOf(groupFilter, StringComparison.OrdinalIgnoreCase) >= 0);
 
+        const string GroupKeysName = "LightProbes.Groups";
+        bool groupRowsFocused;
+
+        // Up / Down mark the group above or below (as a click on its name), Space switches it on or off, Enter and F frame its probes.
+        void GroupKeys(List<(ProbeGroupInfo info, int index)> shown)
+        {
+            var key = UiList.Keys(GroupKeysName, ref groupScroll, groupViewHeight, shown.Count,
+                () => shown.FindIndex(row => row.info.group == focusedGroup), out int at);
+            if (at < 0 || key == UiKey.None) return;
+            var info = shown[at].info;
+            if (UiKeys.Moves(key))
+            {
+                focusedGroup = info.group;
+                SceneView.RepaintAll();
+                Repaint();
+                return;
+            }
+            switch (key)
+            {
+                case UiKey.Toggle when !ParentInactive(info.group):
+                    var group = info.group;
+                    bool on = !ProbeGroupsOverview.IsActive(group);
+                    Later(() => SetGroupActive(group, on));
+                    break;
+                case UiKey.Enter when info.Count > 0:
+                case UiKey.Frame when info.Count > 0:
+                    FrameAll(info.positions);
+                    break;
+                default:
+                    return;
+            }
+            UiKeys.Use(GroupKeysName);
+            Repaint();
+        }
+
         void DrawGroupRow(ProbeGroupInfo info, int index, bool running, bool wide)
         {
             bool focused = info.group == focusedGroup;
-            using (UiList.Row())
+            using (var scope = UiList.Row(focused, groupRowsFocused))
             {
+                // The name's own click marks the group (or unmarks it): the press only gives the list the keys.
+                UiList.Pressed(GroupKeysName, scope.rect);
                 UiStatus.Swatch(info.active ? ProbePalette.Group(index) : ProbePalette.GroupOff, "",
                     info.active ? "The group's colour in the Scene view while this step is shown" : "Off: not drawn in the Scene view");
                 DrawGroupSwitch(info);

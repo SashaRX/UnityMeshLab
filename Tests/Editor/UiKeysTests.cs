@@ -24,6 +24,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiKey.Delete, UiKeys.Of(KeyCode.Delete, false, false));
             Assert.AreEqual(UiKey.Delete, UiKeys.Of(KeyCode.Backspace, false, false));
             Assert.AreEqual(UiKey.Frame, UiKeys.Of(KeyCode.F, false, false));
+            Assert.AreEqual(UiKey.Toggle, UiKeys.Of(KeyCode.Space, false, false));
             Assert.AreEqual(UiKey.None, UiKeys.Of(KeyCode.F, false, true), "Shift+F is the Scene view's");
             Assert.AreEqual(UiKey.None, UiKeys.Of(KeyCode.DownArrow, true, false), "Ctrl / Cmd with a key is a command of its own");
             Assert.AreEqual(UiKey.None, UiKeys.Of(KeyCode.Tab, false, false), "Tab stays the canvas's");

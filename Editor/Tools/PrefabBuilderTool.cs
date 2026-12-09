@@ -1075,8 +1075,9 @@ namespace SashaRX.UnityMeshLab
             {
                 UiSection.Gap();
                 EditorGUILayout.LabelField("Collision Objects", EditorStyles.boldLabel);
-                foreach (var colGo in colObjects)
-                    if (colGo != null) DrawCollisionObjectRow(colGo, rootCollider);
+                for (int i = 0; i < colObjects.Count; i++)
+                    if (colObjects[i] != null) DrawCollisionObjectRow(colObjects[i], rootCollider, i);
+                CollisionObjectKeys(colObjects, rootCollider);
             }
 
             DrawCollisionOffsetBake(root, colObjects);
@@ -1084,14 +1085,46 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A collision node: its size, whether its renderer shows, and Assign to put its mesh on the root's collider.
-        void DrawCollisionObjectRow(GameObject colGo, MeshCollider rootCollider)
+        const string CollisionKeys = "PrefabBuilder.Collision";
+        // The collision node the keys focus; -1: none yet.
+        int collisionFocus = -1;
+
+        // Up / Down move the focused collision node, Space shows or hides its renderer, Enter puts its mesh on the root's collider.
+        void CollisionObjectKeys(List<GameObject> colObjects, MeshCollider rootCollider)
+        {
+            var key = UiList.TickKeys(CollisionKeys, colObjects.Count, ref collisionFocus);
+            if (key != UiKey.Toggle && key != UiKey.Enter) return;
+            var colGo = colObjects[collisionFocus];
+            if (colGo == null) return;
+            if (key == UiKey.Toggle)
+            {
+                var mr = colGo.GetComponent<MeshRenderer>();
+                if (mr == null) return;
+                Undo.RecordObject(mr, "Toggle COL Visibility");
+                mr.enabled = !mr.enabled;
+            }
+            else
+            {
+                var mf = colGo.GetComponent<MeshFilter>();
+                Mesh mesh = mf != null ? mf.sharedMesh : null;
+                if (mesh == null || (rootCollider != null && rootCollider.sharedMesh == mesh)) return;
+                // As the row's Assign button does, after the rows were drawn.
+                AssignCollisionToRoot(mesh, colGo.transform);
+            }
+            UiKeys.Use(CollisionKeys);
+            requestRepaint?.Invoke();
+        }
+
+        void DrawCollisionObjectRow(GameObject colGo, MeshCollider rootCollider, int index)
         {
             var mf = colGo.GetComponent<MeshFilter>();
             var mr = colGo.GetComponent<MeshRenderer>();
             Mesh mesh = mf != null ? mf.sharedMesh : null;
 
-            using (new EditorGUILayout.HorizontalScope())
+            using (var scope = new EditorGUILayout.HorizontalScope())
             {
+                if (UiList.Pressed(CollisionKeys, scope.rect)) collisionFocus = index;
+                if (index == collisionFocus) UiList.Focus(scope.rect, EditorWindow.focusedWindow is UvToolHub);
                 EditorGUILayout.LabelField(colGo.name, EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.FieldMinWidth));
 
                 if (mesh != null)
