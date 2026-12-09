@@ -291,7 +291,7 @@ namespace SashaRX.UnityMeshLab
             var info = groups.FirstOrDefault(found => found.group != null && found.group == focusedGroup);
             if (info == null)
                 return;
-            UiSection.Draw($"{info.group.name}: {MeshValidation.Plural(info.Count, Probe, Probes)}", () => DrawGroupNotes(info), info.path);
+            UiSection.Draw($"{info.group.name}: {MeshValidation.Plural(info.Count, Probe, Probes)}", () => DrawGroupNotes(info), info.path, "LightProbes.FocusedGroup");
         }
 
         // On is what a bake reads: the component and its GameObject. A parent that is off keeps the group off whatever the switch.

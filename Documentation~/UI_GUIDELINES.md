@@ -22,7 +22,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
 | `UiList` | A long list: `Header` (column titles; with the tab's `UiSort`, a title that orders the list is a button marked ↕, ▲ or ▼), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
 | `UiTree` | A tree of objects as Unity's Hierarchy draws it: `Layout` (eye gutter, indent, foldout, icon, name), `Band` (the selection's blue band, grey without the focus; the hovered row lit), `Eye` + `VisibilityOf` / `ToggleHidden` (Unity's scene visibility: click hides with all below, Alt + click the object alone), `Label` (icon, name, a quieter note after it), `Icon` (the editor's own icons) |
-| `UiSection` | Groups: `Draw` (a titled box), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
+| `UiSection` | Groups: `Draw` (a titled box that folds by its title, kept per project), `FoldBox` (the same with what is inside on the closed title), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
 | `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette; `small` in a Scene view panel) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
@@ -112,6 +112,9 @@ another tab.
 ## Groups and folds
 
 - Settings that belong together stand in one titled box (`UiSection.Draw`).
+- Every titled box folds: a click on its title closes it to the title alone, and it
+  stays so per project. A box whose title names a changing thing (an object's name)
+  passes its own `foldKey`; one with a count after a colon needs none.
 - What is needed rarely is folded, and a closed fold's header says what is inside
   ("What blocks the view: doors open, glass").
 - Fine-tuning holds what rarely changes. Its header says "(changed)" while a value
