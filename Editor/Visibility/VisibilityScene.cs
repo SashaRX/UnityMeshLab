@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -177,8 +178,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// A read of the open scenes in the pieces a job runs, so that the editor is not held meanwhile: Objects on the main
-        /// thread, an object a step; Walking on the main thread in one call (a NavMesh is read or built whole); Places on any
-        /// thread. Capture runs the three in one call. A piece does nothing once the read has failed (Error).
+        /// thread, an object a step; WalkingSteps in short main-thread steps with its plain-data work on a worker
+        /// (WalkingRead); Places on any thread. Capture runs the three in one call (Walking). A piece does nothing once the
+        /// read has failed (Error).
         /// </summary>
         internal sealed class Reading
         {
@@ -216,7 +218,18 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (ProbeMeshReader.Session())
                     {
-                        var objects = ListObjects(settings, out var terrains);
+                        // The hierarchy walked a few objects a step (the objects' share of the progress starts after it).
+                        var listing = new Listing(settings);
+                        var clock = Stopwatch.StartNew();
+                        var walk = listing.Run(() =>
+                        {
+                            if (clock.Elapsed.TotalMilliseconds < 1.0) return false;
+                            clock.Restart();
+                            return true;
+                        });
+                        while (walk.MoveNext()) yield return 0f;
+                        var objects = listing.Result;
+                        var terrains = listing.Terrains;
                         if (!settings.terrainOccludes) terrains.Clear();
                         float steps = Mathf.Max(1, objects.Count + terrains.Count);
                         for (int i = 0; i < objects.Count; i++)
@@ -253,13 +266,47 @@ namespace SashaRX.UnityMeshLab
                 AddTarget(scene, target, listed.judged, listed.isTarget, reader, verts, occluders, unreadable, ref baked);
             }
 
-            /// <summary>Where the player walks, unless the walking was given. Main thread.</summary>
+            /// <summary>
+            /// Where the player walks, unless the walking was given, in one call (NavMeshBuilder.BuildNavMeshData, not the
+            /// asynchronous build a job's steps wait for over frames). Main thread.
+            /// </summary>
             internal void Walking()
             {
                 if (Error != null || walking != null) return;
-                walking = ReadWalking(settings, reader, out string error);
-                Error = error;
+                var read = new WalkingRead(settings, inSteps: false, reader.Walls);
+                read.Drain();
+                walking = read.Walking;
+                Error = read.Error ?? (walking == null ? "Where the player walks was not read." : null);
             }
+
+            /// <summary>
+            /// Where the player walks, unless the walking was given, in short main-thread steps for a job's sliced stage
+            /// (WalkingRead); WalkingDoing says what it does now. Given up half-way (Dispose), it frees what it held and gives
+            /// no walking.
+            /// </summary>
+            internal IEnumerator<float> WalkingSteps()
+            {
+                if (Error != null || walking != null) yield break;
+                var read = new WalkingRead(settings, inSteps: true, reader.Walls);
+                walkingRead = read;
+                var steps = read.Run();
+                try
+                {
+                    while (steps.MoveNext()) yield return steps.Current;
+                }
+                finally
+                {
+                    steps.Dispose();
+                    walkingRead = null;
+                }
+                walking = read.Walking;
+                Error = read.Error ?? (walking == null ? "Where the player walks was not read." : null);
+            }
+
+            WalkingRead walkingRead;
+
+            /// <summary>What the walking's read does now, in words; null while it is not under way.</summary>
+            internal string WalkingDoing => walkingRead?.Doing;
 
             /// <summary>
             /// The places on the walking's NavMesh (VisibilityPlaces), the fine grid under them and the notes into the scene;
@@ -326,33 +373,66 @@ namespace SashaRX.UnityMeshLab
         // The open scenes' objects a run reads, in the order it reads them, and their terrains.
         static List<Listed> ListObjects(VisibilitySettings settings, out List<Terrain> terrains)
         {
-            var groups = new List<LODGroup>();
-            var renderers = new List<Renderer>();
-            terrains = new List<Terrain>();
-            foreach (var root in LoadedRoots())
-            {
-                groups.AddRange(root.GetComponentsInChildren<LODGroup>(false));
-                renderers.AddRange(root.GetComponentsInChildren<Renderer>(false));
-                terrains.AddRange(root.GetComponentsInChildren<Terrain>(false));
-            }
+            var listing = new Listing(settings);
+            ProbeHierarchyWalk.Drain(listing.Run(null));
+            terrains = listing.Terrains;
+            return listing.Result;
+        }
 
-            var listed = new List<Listed>();
-            var handled = new HashSet<Renderer>();
-            foreach (var group in groups)
+        /// <summary>
+        /// ListObjects in steps: the open scenes' hierarchies walked a few objects a step (the LODGroups, renderers and
+        /// terrains in GetComponentsInChildren order), then the objects listed from them. A step is yielded whenever due says
+        /// so; an object destroyed between two steps is left out. Main thread.
+        /// </summary>
+        internal sealed class Listing
+        {
+            readonly VisibilitySettings settings;
+
+            internal Listing(VisibilitySettings settings) { this.settings = settings; }
+
+            internal List<Listed> Result { get; } = new List<Listed>();
+            internal List<Terrain> Terrains { get; } = new List<Terrain>();
+
+            internal IEnumerator<float> Run(Func<bool> due)
             {
-                if (!group.enabled || !Wanted(group.gameObject, settings)) continue;
-                var all = new List<Renderer>();
-                var judged = Lods(group, settings, all);
-                if (judged == null) continue;
-                foreach (var r in all) handled.Add(r);
-                listed.Add(new Listed { gameObject = group.gameObject, all = all.ToArray(), judged = judged, isTarget = Judged(group.gameObject, settings) });
+                var groups = new List<LODGroup>();
+                var renderers = new List<Renderer>();
+                var roots = LoadedRoots();
+                var ownGroups = new List<LODGroup>();
+                var ownRenderers = new List<Renderer>();
+                var ownTerrains = new List<Terrain>();
+                // Each root as GetComponentsInChildren(false) walks it (ProbeHierarchyWalk).
+                var walk = ProbeHierarchyWalk.Objects(roots, false, go =>
+                {
+                    go.GetComponents(ownGroups);
+                    go.GetComponents(ownRenderers);
+                    go.GetComponents(ownTerrains);
+                    groups.AddRange(ownGroups);
+                    renderers.AddRange(ownRenderers);
+                    Terrains.AddRange(ownTerrains);
+                    return false;
+                }, due);
+                while (walk.MoveNext()) yield return .8f * walk.Current;
+
+                var handled = new HashSet<Renderer>();
+                foreach (var group in groups)
+                {
+                    if (due != null && due()) yield return .8f;
+                    if (group == null || !group.enabled || !Wanted(group.gameObject, settings)) continue;
+                    var all = new List<Renderer>();
+                    var judged = Lods(group, settings, all);
+                    if (judged == null) continue;
+                    foreach (var r in all) handled.Add(r);
+                    Result.Add(new Listed { gameObject = group.gameObject, all = all.ToArray(), judged = judged, isTarget = Judged(group.gameObject, settings) });
+                }
+                foreach (var r in renderers)
+                {
+                    if (due != null && due()) yield return .9f;
+                    if (r == null || handled.Contains(r) || !Renderable(r) || !Wanted(r.gameObject, settings)) continue;
+                    Result.Add(new Listed { gameObject = r.gameObject, all = new[] { r }, judged = new[] { r }, isTarget = Judged(r.gameObject, settings) });
+                }
+                Terrains.RemoveAll(terrain => terrain == null);
             }
-            foreach (var r in renderers)
-            {
-                if (handled.Contains(r) || !Renderable(r) || !Wanted(r.gameObject, settings)) continue;
-                listed.Add(new Listed { gameObject = r.gameObject, all = new[] { r }, judged = new[] { r }, isTarget = Judged(r.gameObject, settings) });
-            }
-            return listed;
         }
 
         static List<GameObject> LoadedRoots()
@@ -382,25 +462,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Where the player walks in the open scenes for these settings: the NavMesh (ReadNavMesh), its build region set by
-        /// the objects a run judges, read without their meshes. Null with an error when there is none.
+        /// the objects a run judges, read without their meshes. Null with an error when there is none. In one call: a job
+        /// reads it in steps (Reading.WalkingSteps, WalkingRead).
         /// </summary>
-        internal static VisibilityWalking ReadWalking(VisibilitySettings settings, out string error) =>
-            ReadWalking(settings, new Reader(settings), out error);
-
-        static VisibilityWalking ReadWalking(VisibilitySettings settings, Reader reader, out string error)
+        internal static VisibilityWalking ReadWalking(VisibilitySettings settings, out string error)
         {
-            var region = new VisibilityScene();
-            foreach (var listed in ListObjects(settings, out _))
-            {
-                if (!listed.isTarget) continue;
-                var bounds = listed.judged[0].bounds;
-                foreach (var r in listed.judged) bounds.Encapsulate(r.bounds);
-                region.targets.Add(new VisibilityTarget { gameObject = listed.gameObject, bounds = bounds });
-            }
-            if (!ReadNavMesh(region, settings, out var vertices, out var indices, out error, walls: reader.Walls)) return null;
-            var walking = new VisibilityWalking { vertices = vertices, indices = indices, key = VisibilityWalking.Key(settings) };
-            walking.notes.AddRange(region.notes);
-            return walking;
+            var read = new WalkingRead(settings, inSteps: false);
+            read.Drain();
+            error = read.Error;
+            return read.Walking;
         }
 
         static string Sample(ICollection<string> names)
@@ -720,134 +790,12 @@ namespace SashaRX.UnityMeshLab
         internal static bool ReadNavMesh(VisibilityScene scene, VisibilitySettings settings, out Vector3[] vertices, out int[] indices,
             out string error, CaptureSceneNavMesh captureLevel = null, Func<Collider, bool> walls = null)
         {
-            vertices = null;
-            indices = null;
-            var triangles = new List<ProbeTriangle>();
-            // Unity's baked NavMesh of every open scene, read once: an additive scene's own capture leaves it out.
-            var baked = new List<ProbeTriangle>();
-            if (SceneManager.sceneCount > 1)
-            {
-                baked.AddRange(ProbeNavMeshCapture.Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f)));
-                triangles.AddRange(baked);
-                if (triangles.Count > 0)
-                    scene.notes.Add("Places read from Unity's baked NavMesh of the open scenes.");
-            }
-
-            var rules = ProbeSceneRules.Project;
-            // The lowest pose the player takes: a passage only crouched through is walked too.
-            float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
-            var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose), AgentRadius = Mathf.Max(.05f, settings.playerRadius) };
-            // A collider the room build kept as a wall, the same test: it stops the player on any layer (Ignore Raycast too),
-            // is not in an excluded area, and is not open (a door).
-            var references = new Dictionary<Scene, (Transform root, ProbeSceneRules rules)>();
-            bool Blocks(Collider collider)
-            {
-                var owner = collider.gameObject.scene;
-                if (!references.TryGetValue(owner, out var reference))
-                {
-                    var own = rules.ForScene(owner);
-                    references[owner] = reference = (ProbeSceneCapture.ReferenceRoot(owner, own), own);
-                }
-                return ProbeColliderCapture.StopsPlayer(collider, reference.root, reference.rules.playerLayer)
-                    && !(reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
-                    && (walls == null || walls(collider));
-            }
-            // Every scene's floors a NavMesh built from the colliders walks, and every level's unwalkable part: what parkour
-            // climbs onto, and what it never does.
-            var climbing = new List<ProbeTriangle>();
-            var climbingUnwalkable = new List<ProbeTriangle>();
-            for (int s = 0; s < SceneManager.sceneCount; s++)
-            {
-                var each = SceneManager.GetSceneAt(s);
-                if (!each.isLoaded) continue;
-                // The level's unwalkable part, read only from its own NavMesh (a capture passed in has none).
-                var unwalkable = new List<ProbeTriangle>();
-                string source;
-                var local = captureLevel != null ? captureLevel(each, out source) : ProbeNavMeshCapture.CaptureLevel(each, out source, unwalkable);
-                // Every level's unwalkable part stays out of parkour, also one from a scene that adds no floors of its own.
-                climbingUnwalkable.AddRange(unwalkable);
-                bool built = false;
-                // Everything a NavMesh built from the colliders walks, reached or not: what parkour climbs onto.
-                List<ProbeTriangle> climbable = null;
-                // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
-                // colliders past where its own bake lets the player walk.
-                if (local.Count == 0 && ProbeNavMeshCapture.Available && !HasOwnBake(each)
-                    && NavigationRegion(scene, each, out var region) && !Covers(baked, region))
-                {
-                    climbable = ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls);
-                    local = ProbeNavMeshCapture.KeepGround(climbable, walk.GroundShare, out _, walk.MaxRaisedFloor);
-                    // A graph whose nodes are all unwalkable gives no places, and the built walking stays off them too.
-                    if (unwalkable.Count > 0) local = OffUnwalkable(local, unwalkable);
-                    source = "a NavMesh built for the player from the colliders";
-                    built = true;
-                }
-                if (local.Count > 0)
-                {
-                    triangles.AddRange(local);
-                    scene.notes.Add($"Places in {each.name} read from {source}.");
-                }
-                var reach = new List<ProbeTriangle>(local);
-                if (!built) reach.AddRange(baked);
-                // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
-                // extended into the rooms behind its doors, and climbed from.
-                if (!built && (settings.walkIntoRooms || settings.parkour) && (local.Count > 0 || baked.Count > 0)
-                    && ProbeNavMeshCapture.Available && NavigationRegion(scene, each, out var rooms))
-                {
-                    // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
-                    climbable = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded());
-                    if (settings.walkIntoRooms)
-                    {
-                        Physics.SyncTransforms();
-                        var added = Joined(climbable, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks), unwalkable);
-                        if (added.Count > 0)
-                        {
-                            triangles.AddRange(added);
-                            reach.AddRange(added);
-                            scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {Area(added):0} m².");
-                        }
-                    }
-                }
-                if (!settings.parkour || climbable == null || climbable.Count == 0) continue;
-                // Climbed once for every open scene together: a chain of moves crosses from one scene's floors to another's.
-                climbing.AddRange(climbable);
-            }
-            if (climbing.Count > 0 && triangles.Count > 0)
-            {
-                Physics.SyncTransforms();
-                var climbed = Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), (from, to) => OverObstructed(from, to, Blocks),
-                    climbingUnwalkable);
-                if (climbed.Count > 0)
-                {
-                    triangles.AddRange(climbed);
-                    scene.notes.Add($"Places added where parkour gets the player (climbing up to {settings.climbHeight:0.##} m, " +
-                        $"jumping {settings.jumpGap:0.##} m, dropping {settings.dropHeight:0.##} m): {Area(climbed):0} m².");
-                }
-            }
-            if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
-            {
-                error = "The open scenes have no A* Pathfinding navmesh graph, and Unity's AI module (com.unity.modules.ai) is off in this project, " +
-                    "so there is no Unity NavMesh to read or build: the tab needs one to know where the player can stand.";
-                return false;
-            }
-            if (triangles.Count == 0)
-            {
-                error = "The open scenes have no NavMesh (Unity's or A* Pathfinding's) and none could be built from their colliders: " +
-                    "bake one (Window ▸ AI ▸ Navigation) or check the player layer in Project Settings ▸ Mesh Lab, so the tab knows where the player can stand.";
-                return false;
-            }
-            vertices = new Vector3[triangles.Count * 3];
-            indices = new int[triangles.Count * 3];
-            for (int t = 0; t < triangles.Count; t++)
-            {
-                vertices[t * 3] = triangles[t].a;
-                vertices[t * 3 + 1] = triangles[t].b;
-                vertices[t * 3 + 2] = triangles[t].c;
-                indices[t * 3] = t * 3;
-                indices[t * 3 + 1] = t * 3 + 1;
-                indices[t * 3 + 2] = t * 3 + 2;
-            }
-            error = null;
-            return true;
+            var read = new WalkingRead(settings, walls, inSteps: false, scene, regionGiven: true, captureLevel);
+            read.Drain();
+            vertices = read.Vertices;
+            indices = read.Indices;
+            error = read.Error;
+            return error == null && vertices != null;
         }
 
         static List<Scene> Loaded()
@@ -886,13 +834,13 @@ namespace SashaRX.UnityMeshLab
         // The level's unwalkable part (its author's: an A* graph's nodes that are not Walkable) is never walked into: a built
         // triangle near it is dropped before the pieces are found, so no room is reached across it either.
         internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach,
-            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null)
+            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default)
         {
             var result = new List<ProbeTriangle>();
             if (built.Count == 0 || level.Count == 0)
                 return result;
             if (unwalkable != null && unwalkable.Count > 0)
-                built = OffUnwalkable(built, unwalkable);
+                built = OffUnwalkable(built, unwalkable, cancel);
             var near = new TriangleCells(level, reach);
             // A point on the same floor (closer than a wall is thick) needs no wall test.
             const float overlap = .05f;
@@ -907,6 +855,7 @@ namespace SashaRX.UnityMeshLab
             // when every one is.
             for (int i = 0; i < built.Count; i++)
             {
+                cancel.ThrowIfCancellationRequested();
                 var t = built[i];
                 float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
                 // No cap below a reach a step: the builder's tiles keep a triangle's edges to tens of metres.
@@ -929,12 +878,14 @@ namespace SashaRX.UnityMeshLab
         internal const float UnwalkableReach = .75f;
 
         // The built triangles none of whose points comes near the level's unwalkable part.
-        internal static List<ProbeTriangle> OffUnwalkable(List<ProbeTriangle> built, List<ProbeTriangle> unwalkable)
+        internal static List<ProbeTriangle> OffUnwalkable(List<ProbeTriangle> built, List<ProbeTriangle> unwalkable,
+            System.Threading.CancellationToken cancel = default)
         {
             var near = new TriangleCells(unwalkable, UnwalkableReach);
             var kept = new List<ProbeTriangle>(built.Count);
             foreach (var t in built)
             {
+                cancel.ThrowIfCancellationRequested();
                 bool off = true;
                 foreach (var p in Samples(t, 1f))
                     if (near.Any(p, null)) { off = false; break; }
@@ -1080,20 +1031,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Whether the scene carries a NavMesh bake of its own, wherever it lies and whatever the targets' layers: its
-        // Navigation window bake (the scene file's NavMeshSettings) or a NavMeshSurface with data. Such a scene is never
-        // given a NavMesh built from its colliders, which could add places its bake does not let the player reach.
-        static bool HasOwnBake(Scene scene)
-        {
-            foreach (var root in scene.GetRootGameObjects())
-                foreach (var behaviour in root.GetComponentsInChildren<Behaviour>(true))
-                {
-                    if (behaviour == null || behaviour.GetType().Name != "NavMeshSurface") continue;
-                    var data = behaviour.GetType().GetProperty("navMeshData")?.GetValue(behaviour) as UnityEngine.Object;
-                    if (data != null) return true;
-                }
-            return SceneFileBake(scene.path);
-        }
-
+        // Navigation window bake (the scene file's NavMeshSettings) or a NavMeshSurface with data (WalkingRead.OwnBake). Such a
+        // scene is never given a NavMesh built from its colliders, which could add places its bake does not let the player reach.
         // A text scene's NavMeshSettings name its baked NavMeshData; {fileID: 0} is no bake. A binary or unsaved scene is
         // read as having none, and the baked triangles' region check still applies to it.
         static bool SceneFileBake(string path)
@@ -1114,28 +1053,9 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // Only this scene's targets and solid colliders set its build bounds. Colliders include the floor below a raised
-        // target, even if it has no renderer; another scene's distant targets must not enlarge this build or ground filter.
-        static bool NavigationRegion(VisibilityScene captured, Scene scene, out Bounds region)
-        {
-            region = default;
-            bool any = false;
-            foreach (var target in captured.targets)
-            {
-                if (target.gameObject == null || target.gameObject.scene != scene) continue;
-                if (any) region.Encapsulate(target.bounds);
-                else { region = target.bounds; any = true; }
-            }
-            foreach (var root in scene.GetRootGameObjects())
-                foreach (var collider in root.GetComponentsInChildren<Collider>(false))
-                {
-                    if (!collider.enabled || collider.isTrigger) continue;
-                    if (any) region.Encapsulate(collider.bounds);
-                    else { region = collider.bounds; any = true; }
-                }
-            if (any) region.Expand(2f);
-            return any;
-        }
+        // Only this scene's targets and solid colliders set its build bounds (WalkingRead.NavigationRegionSteps). Colliders
+        // include the floor below a raised target, even if it has no renderer; another scene's distant targets must not
+        // enlarge this build or ground filter.
 
         static bool AnyHole(bool[,] solid, int z0, int z1, int x0, int x1)
         {
