@@ -21,6 +21,8 @@ namespace SashaRX.UnityMeshLab
             public bool progressiveScaleInLightmap;
             public int firstGeneratedLod;
             public CoreOptions core;
+            /// <summary>Each level's error in pixels in place of the core's; null, or a value of zero or less, takes the core's.</summary>
+            public float[] pixelErrors;
         }
 
         /// <summary>
@@ -52,13 +54,14 @@ namespace SashaRX.UnityMeshLab
             internal bool IsValid => shapeAngle > 0 && shapeAngle < 180 && allowance >= 1 && freeShapeEdgesFrom >= 0 &&
                 (diagonalError > 0 || (pixelError > 0 && screenHeight > 0));
 
-            internal LodChainSettings Chain(float[] ratios, float[] entryHeights, int firstLod, float objectSize)
+            internal LodChainSettings Chain(float[] ratios, float[] entryHeights, int firstLod, float objectSize, float[] pixelErrors = null)
             {
                 var settings = LodChainSettings.Default(ratios.Length, firstLod);
                 settings.ratios = ratios;
                 settings.entryHeights = entryHeights;
                 settings.objectSize = objectSize;
                 settings.pixelError = pixelError;
+                settings.pixelErrors = pixelErrors;
                 settings.screenHeight = screenHeight;
                 settings.diagonalError = diagonalError;
                 settings.allowance = allowance;
@@ -132,13 +135,33 @@ namespace SashaRX.UnityMeshLab
         {
             var run = Run.Plan(ctx, startLod, opts, replaceGenerated, out error);
             if (run == null) return null;
-            Result result = null;
-            return new UiJob($"Generate LODs ({opts.count} levels)")
+            return Writing(new UiJob($"Generate LODs ({opts.count} levels)")
                 .InSlices("Reading meshes", run.Read)
                 .OnWorker("Reducing", worker => run.Reduce(worker.Token, (fraction, words) => worker.Report(fraction, words)),
                     // Reports once per source, around a LodChain.Run that only reads the token: a large mesh can take
                     // longer than the stall limit with no sign of life. No limit until the chain gives signs of life.
-                    stallSeconds: 0)
+                    stallSeconds: 0), run, done);
+        }
+
+        /// <summary>
+        /// The writing of a run whose levels are made already (a live preview's, for the settings it was
+        /// made with) as a job: only <see cref="Run.Commit"/>. Null with <paramref name="error"/> when the run
+        /// has no levels yet.
+        /// </summary>
+        internal static UiJob JobFromRun(Run run, System.Action<UiJobOutcome, Result, System.Exception> done, out string error)
+        {
+            if (run == null) { error = "No run"; return null; }
+            if (!run.Reduced) { error = "The levels are not made yet"; return null; }
+            error = null;
+            run.Quiet = false;
+            return Writing(new UiJob($"Generate LODs ({run.Count} levels)"), run, done);
+        }
+
+        // The last stage of a generation: the run's objects and LODGroup written in one Undo step.
+        static UiJob Writing(UiJob job, Run run, System.Action<UiJobOutcome, Result, System.Exception> done)
+        {
+            Result result = null;
+            return job
                 // The meshes built a mesh a step: the one-call write below only makes objects and the LODGroup.
                 .InSlices("Building meshes", run.Build)
                 .AtOnce("Writing levels", () =>
@@ -324,6 +347,8 @@ namespace SashaRX.UnityMeshLab
         internal sealed class CoreChain
         {
             public Mesh mesh;
+            /// <summary>The mesh's instance id, read on the main thread: a worker keys the source cache by it.</summary>
+            public int meshId;
             public float size;
             public LodMeshSource source;
             public LodLevel[] levels;
@@ -366,10 +391,40 @@ namespace SashaRX.UnityMeshLab
                     var chain = unique.Find(c => c.mesh == mesh && Mathf.Approximately(c.size, size));
                     if (chain == null)
                     {
-                        chain = new CoreChain { mesh = mesh, size = size };
+                        chain = new CoreChain { mesh = mesh, meshId = mesh.GetInstanceID(), size = size };
                         unique.Add(chain);
                     }
                     chains[i] = chain;
+                }
+            }
+
+            /// <summary>
+            /// Sources, features and measures kept between runs (a live preview runs again on each change):
+            /// set before <see cref="Read"/>; null reads and builds them for this run alone.
+            /// </summary>
+            internal LodSourceCache Cache { get; set; }
+
+            /// <summary>A run made again on each change (a preview): no progress report and no log line per source.</summary>
+            internal bool Quiet { get; set; }
+
+            /// <summary>The first level the run makes.</summary>
+            internal int StartLod => startLod;
+            /// <summary>How many levels each source gets.</summary>
+            internal int Count => opts.count;
+            /// <summary>Each level's ceiling, as the run was planned with.</summary>
+            internal float RatioAt(int level) => opts.ratios[level];
+            /// <summary>The LOD0 renderers the levels are made from.</summary>
+            internal int SourceCount => sourceMeshes.Count;
+            internal MeshEntry SourceEntry(int index) => sourceMeshes[index].entry;
+            /// <summary>The levels of a source, with the source read; null levels before <see cref="Reduce"/>.</summary>
+            internal CoreChain ChainOf(int index) => chains[index];
+            /// <summary>Every source's levels are made: <see cref="Commit"/> writes them without making them again.</summary>
+            internal bool Reduced
+            {
+                get
+                {
+                    foreach (var chain in unique) if (chain.levels == null) return false;
+                    return true;
                 }
             }
 
@@ -385,6 +440,7 @@ namespace SashaRX.UnityMeshLab
                 // The run keeps its own ratios: the tab's array can change while the job runs,
                 // and the levels it writes are worded by the ratios they were made with.
                 opts.ratios = (float[])opts.ratios.Clone();
+                if (opts.pixelErrors != null) opts.pixelErrors = (float[])opts.pixelErrors.Clone();
                 var sources = new List<(MeshEntry entry, Mesh mesh)>();
                 foreach (var e in ctx.MeshEntries)
                 {
@@ -410,8 +466,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     var chain = unique[i];
                     if (chain.mesh == null) throw new System.InvalidOperationException("A source mesh was destroyed before it was read.");
-                    UvProgress.Report((float)i / unique.Count, $"Reading {chain.mesh.name}");
-                    chain.source = new LodMeshSource(chain.mesh);
+                    if (!Quiet) UvProgress.Report((float)i / unique.Count, $"Reading {chain.mesh.name}");
+                    chain.source = Cache != null ? Cache.Source(chain.mesh) : new LodMeshSource(chain.mesh);
                     yield return (i + 1f) / unique.Count;
                 }
             }
@@ -468,10 +524,13 @@ namespace SashaRX.UnityMeshLab
                     var chain = unique[i];
                     if (chain.source == null) throw new System.InvalidOperationException("Reduce before Read.");
                     report?.Invoke((float)i / unique.Count, $"LOD core: {chain.source.Surface.TriangleCount:N0} tris, source {i + 1} of {unique.Count}");
-                    var settings = opts.core.Chain(ratios, heights, startLod, chain.size);
+                    var settings = opts.core.Chain(ratios, heights, startLod, chain.size, opts.pixelErrors);
                     var clock = System.Diagnostics.Stopwatch.StartNew();
-                    chain.levels = LodChain.Run(chain.source.Surface, settings, token);
-                    UvtLog.Info($"[LodPipelineOps] LOD core: source {i + 1} ({chain.source.Surface.TriangleCount:N0} tris) → " +
+                    chain.levels = Cache != null
+                        ? LodChain.Run(Cache.Features(chain.meshId, chain.source.Surface, settings.features, token),
+                            Cache.Distance(chain.meshId, chain.source.Surface), settings, token)
+                        : LodChain.Run(chain.source.Surface, settings, token);
+                    if (!Quiet) UvtLog.Info($"[LodPipelineOps] LOD core: source {i + 1} ({chain.source.Surface.TriangleCount:N0} tris) → " +
                         string.Join(" / ", System.Array.ConvertAll(chain.levels, l => l.triangles.ToString("N0"))) + $" in {clock.ElapsedMilliseconds} ms");
                 }
                 report?.Invoke(1, null);

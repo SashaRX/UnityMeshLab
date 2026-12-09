@@ -32,6 +32,49 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
+    /// <summary>
+    /// The undo of an operation that runs in steps across frames (a <c>UiJob.InSlices</c> stage): each step is its own undo
+    /// group of the label, closed before the editor gets its frame (<see cref="Pause"/>) and a new one opened after
+    /// (<see cref="Resume"/>), so an edit the user makes between two steps keeps its own undo and is never collapsed into ours.
+    /// </summary>
+    internal sealed class SlicedUndo : IDisposable
+    {
+        readonly string label;
+        int group;
+        bool open;
+
+        internal SlicedUndo(string label)
+        {
+            this.label = label;
+            Open();
+        }
+
+        void Open()
+        {
+            Undo.IncrementCurrentGroup();
+            group = Undo.GetCurrentGroup();
+            if (!string.IsNullOrEmpty(label)) Undo.SetCurrentGroupName(label);
+            open = true;
+        }
+
+        /// <summary>The step's changes become one undo group; called before the step yields.</summary>
+        internal void Pause()
+        {
+            if (!open) return;
+            Undo.CollapseUndoOperations(group);
+            Undo.IncrementCurrentGroup();
+            open = false;
+        }
+
+        /// <summary>A new group for the next step; called when the step resumes.</summary>
+        internal void Resume()
+        {
+            if (!open) Open();
+        }
+
+        public void Dispose() => Pause();
+    }
+
     internal static class MeshHygieneUtility
     {
         // ── Compiled regexes (shared, thread-safe) ──
@@ -175,6 +218,9 @@ namespace SashaRX.UnityMeshLab
         // ── Undo group scope factory ──
 
         public static UndoGroupScope BeginUndoGroup(string label) => new UndoGroupScope(label);
+
+        /// <summary>The undo of a fix that runs a mesh a step (<see cref="SlicedUndo"/>).</summary>
+        internal static SlicedUndo BeginSlicedUndo(string label) => new SlicedUndo(label);
 
         // ── Mesh mutation helpers ──
 
