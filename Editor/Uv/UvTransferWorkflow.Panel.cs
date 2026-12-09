@@ -327,6 +327,11 @@ namespace SashaRX.UnityMeshLab
             return entry.hasExistingUv2 ? "[UV2] " : "";
         }
 
+        // A button's stage that edits the working meshes: the inputs, when they still need preparing, are reimported
+        // first as a job, never in the click.
+        void RunAfterPreparedInputs(Action action, string label)
+            => FireAndForget(async () => { await PrepareTransferInputsAsync(); action(); }, label);
+
         // UV0 Analysis & Fix: a diagnostic that edits this tab's working meshes, so it stays here, behind Show Debug UI.
         void DrawSetupDebugSection()
         {
@@ -335,7 +340,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiSection.Fold(Fold + "Uv0Analysis", "UV0 Analysis & Fix", false)) return;
             if (UiActions.Button("Analyze UV0", "Count the shells and false seams of every included mesh's UV0.",
                     UiRole.Check, PipelineBusy))
-                ExecAnalyzeUv0();
+                RunAfterPreparedInputs(ExecAnalyzeUv0, "Analyze UV0");
             if (!uv0Analyzed) return;
             bool anyIssues = DrawUv0Reports();
             bool hasTargetLods = ctx.MeshEntries.Any(e => e.include && e.lodIndex != ctx.SourceLodIndex);
@@ -343,7 +348,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Button("Weld (false seams + source-guided)", "Weld the false seams found, guided by the source LOD.",
                         UiRole.Overwrite, PipelineBusy))
-                    ExecWeldUv0(runMeshoptFirst: stageWeldRunMeshopt);
+                    RunAfterPreparedInputs(() => ExecWeldUv0(runMeshoptFirst: stageWeldRunMeshopt), "Weld UV0");
             }
             else if (uv0Welded) UiStatus.Line(UiState.Ok, "UV0 welded");
         }
