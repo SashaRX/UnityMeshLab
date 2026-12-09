@@ -233,6 +233,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void MovedEntry_NamesAPartMovedInTheModelsFrameNotTheWholeModel()
+        {
+            var root = new GameObject("Bench");
+            owned.Add(root);
+            var part = new GameObject("Leg");
+            part.transform.SetParent(root.transform, false);
+            var entry = new MeshEntry { renderer = part.AddComponent<MeshRenderer>(), include = true };
+            var entries = new[] { entry };
+            var placements = VariantExportPipeline.Placements(entries, root.transform);
+            root.transform.position = new Vector3(3f, 0f, 0f);
+            root.transform.rotation = Quaternion.Euler(0f, 40f, 0f);
+            Assert.IsNull(VariantExportPipeline.MovedEntry(entries, root.transform, placements),
+                "The whole model moving changes nothing in its own frame.");
+            part.transform.localScale = new Vector3(1f, 2f, 1f);
+            Assert.AreEqual("Leg", VariantExportPipeline.MovedEntry(entries, root.transform, placements),
+                "A part scaled between two variants would paint the later ones differently: the variant fails.");
+            entry.include = false;
+            Assert.IsNull(VariantExportPipeline.MovedEntry(entries, root.transform, placements), "An entry left out is not read.");
+        }
+
+        [Test]
         public void SourcePrefabOf_ANestedPrefabsPartGivesThatPrefabsOwnAsset()
         {
             using (var p = new NestedPrefabs())

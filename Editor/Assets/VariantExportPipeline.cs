@@ -187,6 +187,9 @@ namespace SashaRX.UnityMeshLab
             // The objects' names as the batch starts: a name decides what is collision (left unpainted), so a
             // rename between two variants would change which meshes a variant paints.
             var names = Names(entries);
+            // And their placement in the model's frame: a stack's gradients and fields read the meshes there, so
+            // an object moved, turned or scaled between two variants would paint the later ones differently.
+            var placements = Placements(entries, modelRoot);
             // Each variant paints copies of the meshes (PaintedCopies), never the
             // scene or asset meshes, so nothing is left to restore afterwards.
             for (int i = 0; i < variants.Count; i++)
@@ -196,6 +199,14 @@ namespace SashaRX.UnityMeshLab
                 {
                     results.Add(Fail(variants[i].suffix, variants[i].color,
                         $"'{renamed}' was renamed while the export ran: export again."));
+                    yield return (i + 1f) / variants.Count;
+                    continue;
+                }
+                string moved = variants[i].stack != null ? MovedEntry(entries, modelRoot, placements) : null;
+                if (moved != null)
+                {
+                    results.Add(Fail(variants[i].suffix, variants[i].color,
+                        $"'{moved}' was moved, turned or scaled while the export ran: export again."));
                     yield return (i + 1f) / variants.Count;
                     continue;
                 }
@@ -262,6 +273,28 @@ namespace SashaRX.UnityMeshLab
 
         static List<string> Names(IList<MeshEntry> entries)
             => entries.Select(e => e != null && e.renderer != null ? e.renderer.name : null).ToList();
+
+        internal static List<Matrix4x4?> Placements(IList<MeshEntry> entries, Transform modelRoot)
+            => entries.Select(e => e != null && e.renderer != null ? Placement(e, modelRoot) : (Matrix4x4?)null).ToList();
+
+        static Matrix4x4 Placement(MeshEntry e, Transform modelRoot)
+            => (modelRoot != null ? modelRoot.worldToLocalMatrix : Matrix4x4.identity) * e.renderer.transform.localToWorldMatrix;
+
+        // The name of the first included, live entry whose placement in the model's frame changed since the batch
+        // started (the model root itself moving moves nothing in its frame). Null when none did.
+        internal static string MovedEntry(IList<MeshEntry> entries, Transform modelRoot, IList<Matrix4x4?> placements)
+        {
+            for (int i = 0; i < entries.Count && i < placements.Count; i++)
+            {
+                var e = entries[i];
+                if (e == null || !e.include || e.renderer == null || placements[i] == null) continue;
+                var now = Placement(e, modelRoot);
+                var was = placements[i].Value;
+                for (int k = 0; k < 16; k++)
+                    if (Mathf.Abs(now[k] - was[k]) > 1e-5f) return e.renderer.name;
+            }
+            return null;
+        }
 
         // The name the first included, live entry had when the batch started, when its object's name changed since.
         internal static string RenamedEntry(IList<MeshEntry> entries, IList<string> names)
