@@ -14,6 +14,9 @@ namespace SashaRX.UnityMeshLab
     {
         const string Separator = " · ";
 
+        /// <summary>A file the save keeps whose edits the check could not read: it says so rather than nothing.</summary>
+        internal const string Unread = "edits not read before the save (see the log after it)";
+
         /// <summary>The parts that say something, joined; null when none does.</summary>
         internal static string Join(IEnumerable<string> parts)
         {

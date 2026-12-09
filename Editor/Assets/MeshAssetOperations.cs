@@ -1618,7 +1618,8 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
                 if (!may && !structure) { unchanged.Add(kv.Key); continue; }
-                fileChanges[kv.Key] = FbxSaveChanges.Join(FbxSaveChanges.Channels(written), structureWords);
+                // Kept with no words: the check could not tell which channels (the meshes not read here), not that none change.
+                fileChanges[kv.Key] = FbxSaveChanges.Join(FbxSaveChanges.Channels(written), structureWords) ?? FbxSaveChanges.Unread;
             }
             foreach (string path in unchanged) fbxGroups.Remove(path);
             if (unchanged.Count > 0)
