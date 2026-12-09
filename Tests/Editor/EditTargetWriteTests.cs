@@ -213,9 +213,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 var lodGroup = root.GetComponent<LODGroup>();
                 lodGroup.SetLODs(new[] { new LOD(.5f, new Renderer[] { shown.GetComponent<MeshRenderer>() }) });
 
-                Assert.IsTrue(CleanupTool.UsedBy(lodGroup, shown), "Fix Scene must not delete it from that level.");
-                Assert.IsFalse(CleanupTool.UsedBy(lodGroup, loose));
-                Assert.IsFalse(CleanupTool.UsedBy(null, shown));
+                Assert.IsTrue(CleanupScene.UsedBy(lodGroup, shown), "Fix Scene must not delete it from that level.");
+                Assert.IsFalse(CleanupScene.UsedBy(lodGroup, loose));
+                Assert.IsFalse(CleanupScene.UsedBy(null, shown));
             }
             finally { Object.DestroyImmediate(root); }
         }
@@ -234,10 +234,10 @@ namespace SashaRX.UnityMeshLab.Tests
                     new LOD(.7f, new Renderer[] { lod0.GetComponent<MeshRenderer>() }),
                     new LOD(.1f, new Renderer[] { lod1.GetComponent<MeshRenderer>() }),
                 });
-                Assert.IsTrue(CleanupTool.LodsMatchNames(lodGroup), "Its own levels match: Fix Scene keeps its transitions.");
+                Assert.IsTrue(CleanupScene.LodsMatchNames(lodGroup), "Its own levels match: Fix Scene keeps its transitions.");
 
                 lod1.name = "Body_LOD2";
-                Assert.IsFalse(CleanupTool.LodsMatchNames(lodGroup));
+                Assert.IsFalse(CleanupScene.LodsMatchNames(lodGroup));
             }
             finally { Object.DestroyImmediate(root); }
         }
@@ -253,7 +253,7 @@ namespace SashaRX.UnityMeshLab.Tests
             string kept = null;
             EditTargetWrite.Run(chain.NearestPrefab, instance, "Test", (root, map) =>
             {
-                kept = CleanupTool.OrphanKeptBecause(null, col, map(col));
+                kept = CleanupScene.OrphanKeptBecause(null, col, map(col));
                 return false;
             });
             StringAssert.Contains("collision", kept ?? "", "At the prefab it is still Body_COL: Fix Scene must not delete it.");
@@ -275,12 +275,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 shownGlass.name = "Glass_LOD2";
                 PrefabUtility.RecordPrefabInstancePropertyModifications(shownGlass);
                 var shownLods = shown.AddComponent<LODGroup>();
-                Assert.IsNull(CleanupTool.OrphanKeptBecause(shownLods, shownGlass, shownGlass), "On the instance its overridden name reads as a LOD.");
+                Assert.IsNull(CleanupScene.OrphanKeptBecause(shownLods, shownGlass, shownGlass), "On the instance its overridden name reads as a LOD.");
 
                 string kept = null;
                 EditTargetWrite.Run(EditTargetChain.Resolve(shown).NearestPrefab, shown, "Test", (root, map) =>
                 {
-                    kept = CleanupTool.OrphanKeptBecause(null, shownGlass, map(shownGlass));
+                    kept = CleanupScene.OrphanKeptBecause(null, shownGlass, map(shownGlass));
                     return false;
                 });
                 Assert.IsNotNull(kept, "At the prefab it is Glass, the prefab's own renderer: Fix Scene must not delete it.");
@@ -296,8 +296,8 @@ namespace SashaRX.UnityMeshLab.Tests
             try
             {
                 var lod1 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod1.name = "Body_LOD1"; lod1.transform.SetParent(root.transform, false);
-                Assert.IsNotNull(CleanupTool.OrphanKeptBecause(null, lod1, lod1));
-                Assert.IsNull(CleanupTool.OrphanKeptBecause(root.AddComponent<LODGroup>(), lod1, lod1));
+                Assert.IsNotNull(CleanupScene.OrphanKeptBecause(null, lod1, lod1));
+                Assert.IsNull(CleanupScene.OrphanKeptBecause(root.AddComponent<LODGroup>(), lod1, lod1));
             }
             finally { Object.DestroyImmediate(root); }
         }
@@ -314,7 +314,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var lodGroup = root.GetComponent<LODGroup>();
                 lodGroup.SetLODs(new[] { new LOD(.5f, new Renderer[] { lod0.GetComponent<MeshRenderer>() }) });
 
-                var moved = CleanupTool.MoveRootMeshes(new[] { root }, lodGroup);
+                var moved = CleanupScene.MoveRootMeshes(new[] { root }, lodGroup);
                 Assert.AreEqual(0, moved.Count);
                 Assert.AreEqual(1, root.transform.childCount, "Nothing was added to the root.");
             }
