@@ -123,12 +123,6 @@ namespace SashaRX.UnityMeshLab
             if (Application.isBatchMode) EditorApplication.Exit(code);
         }
 
-        static void Listen(Run run) => EditorApplication.update += run.Tick;
-
-        static void Unlisten(Run run) => EditorApplication.update -= run.Tick;
-
-        static void Ended() => running = null;
-
         static bool Start(List<string> entries, int limit, string output, bool batch)
         {
             if (running != null || UiJob.BusyReason != null)
@@ -170,6 +164,13 @@ namespace SashaRX.UnityMeshLab
             bool stopAsked;
             string stopWhy;
             Func<FbxOverwriteChoice, HashSet<string>> answerBefore;
+
+            // Static: what a run changes of the editor's update and of the one run going on.
+            static void Listen(Run run) => EditorApplication.update += run.Tick;
+
+            static void Unlisten(Run run) => EditorApplication.update -= run.Tick;
+
+            static void Ended() => running = null;
 
             internal Run(List<string> entries, int limit, string output, bool batch)
             {
