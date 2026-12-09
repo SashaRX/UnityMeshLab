@@ -69,7 +69,22 @@ nothing away; the report then names the kinds that hold the level together and
 how many triangles it would have without them ("Held by texture (UV0) seams and
 lightmap (UV2) seams together, where they meet: without them about 140 tris").
 Only the lightmap seams are the user's to let go (*UV2 seams = Free*, then UV2
-Transfer per level); texture seams stay, or the texture would tear.
+Transfer per level).
+
+With *Reach ratio* on (the default), a level still more than 1.5× its ceiling is
+taken nearer before it is asked: one more thing let go a try at a time, in the
+order of what it costs — small parts pruned (a level before LOD2 keeps them
+otherwise), vertex-colour seams, UV2 seams, UV0 seams (the texture may stretch
+across them), then shape edges where *Free shape edges from* allows. What one try
+let go stays let go for the next, since seams of two kinds hold only together where
+they meet; the level takes the last try that made it at least 5% lighter within its
+allowance, and the report lists what it let go and how many triangles it had
+keeping them all ("To come near its target it let go small parts …, lightmap (UV2)
+seams (run UV2 Transfer for this level); keeping them it had 4,362 tris").
+Material borders always stay. A pruned piece counts in the measured error as at
+most its own radius: gone, it changes the picture by its size, not by its distance
+from the rest. Where the surface itself holds the level after that, the report
+says so and that only a larger pixel error or a later transition makes it lighter.
 
 ## Prefab instances
 

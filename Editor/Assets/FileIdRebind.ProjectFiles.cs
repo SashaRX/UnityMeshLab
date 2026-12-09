@@ -1,6 +1,6 @@
-// FileIdRebind.ProjectFiles.cs — the project's text assets read once, on a worker, for the checks and the rebind of
-// one model's change: what FileIdRebind otherwise reads of the whole project on the main thread, holding the editor
-// for as long as the project takes to read (Apply Names froze Unity on a large project).
+// FileIdRebind.ProjectFiles.cs — one model's users among the project's text assets, taken from the reference index
+// on a worker, for the checks and the rebind of one change: what FileIdRebind otherwise reads of the whole project on
+// the main thread, holding the editor for as long as the project takes to read (Apply Names froze Unity on a large project).
 
 using System;
 using System.Collections.Generic;
@@ -13,25 +13,26 @@ namespace SashaRX.UnityMeshLab
     internal static partial class FileIdRebind
     {
         /// <summary>
-        /// The text assets under Assets/ as one model's change needs them: every file's size and time, the files saved as
-        /// binary, and the text of each file that names the model or, through any chain of names, an asset that does (its
-        /// users). Read on a worker by <see cref="Read"/>, brought up to date on the main thread by <see cref="Refresh"/>
-        /// (only the files whose size or time changed are read again), and used by FileIdRebind while <see cref="Use"/>
-        /// holds it.
+        /// The text assets under Assets/ as one model's change needs them: the files saved as binary, and the text of each
+        /// file that names the model or, through any chain of names, an asset that does (its users), as the project's
+        /// <see cref="ReferenceIndex"/> finds them. Read on a worker by <see cref="Read"/>, brought up to date on the main
+        /// thread by <see cref="Refresh"/>, and used by FileIdRebind while <see cref="Use"/> holds it.
         /// </summary>
         internal sealed class ProjectFiles
         {
             internal readonly string guid;
-            readonly Dictionary<string, (long length, long written)> stamps = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
-            // Each text file: the GUIDs it names that are a text asset's or the model's.
-            readonly Dictionary<string, string[]> names = new Dictionary<string, string[]>(StringComparer.Ordinal);
-            readonly Dictionary<string, string> guidOf = new Dictionary<string, string>(StringComparer.Ordinal);
-            readonly Dictionary<string, string> fileOf = new Dictionary<string, string>(StringComparer.Ordinal);
-            readonly HashSet<string> binary = new HashSet<string>(StringComparer.Ordinal);
-            readonly Dictionary<string, string> texts = new Dictionary<string, string>(StringComparer.Ordinal);
-            readonly HashSet<string> users = new HashSet<string>(StringComparer.Ordinal);
+            // Taken from the project's reference index at the last read or refresh.
+            HashSet<string> users = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> binary = new HashSet<string>(StringComparer.Ordinal);
+            Dictionary<string, string> guidOf = new Dictionary<string, string>(StringComparer.Ordinal);
+            readonly HashSet<string> userGuids = new HashSet<string>(StringComparer.Ordinal);
+            // Each user's text, with the size and time it was read at.
+            readonly Dictionary<string, (string text, (long, long) stamp)> texts = new Dictionary<string, (string, (long, long))>(StringComparer.Ordinal);
 
             ProjectFiles(string guid) { this.guid = guid; }
+
+            /// <summary>Counts the changes of what this holds (a user's text read again, one come or gone): a result worked out of it is of the version it was worked at.</summary>
+            internal int Version { get; private set; }
 
             /// <summary>The files saved as binary.</summary>
             internal IReadOnlyCollection<string> Binary => binary;
@@ -40,186 +41,128 @@ namespace SashaRX.UnityMeshLab
             internal List<string> Users => texts.Keys.OrderBy(f => f, StringComparer.Ordinal).ToList();
 
             /// <summary>The text of one of <see cref="Users"/>.</summary>
-            internal string Text(string file) => texts[file];
+            internal string Text(string file) => texts[file].text;
 
             /// <summary>Whether <paramref name="assetGuid"/> is the model or one of its users: every file naming it is among <see cref="Users"/>.</summary>
-            internal bool Covers(string assetGuid) => assetGuid == guid || (fileOf.TryGetValue(assetGuid, out string file) && users.Contains(file));
+            internal bool Covers(string assetGuid) => assetGuid == guid || userGuids.Contains(assetGuid);
 
-            /// <summary>The GUID of a text asset, as its .meta file has it; null when it has none.</summary>
+            /// <summary>The GUID of one of <see cref="Users"/>, as its .meta file has it; null when it has none.</summary>
             internal string GuidOf(string file) => guidOf.TryGetValue(file, out string g) ? g : null;
 
-            /// <summary>Reads the project's text assets for the model of <paramref name="modelGuid"/>. Any thread; touches no Unity object.</summary>
-            internal static ProjectFiles Read(string modelGuid, Action<float> progress, CancellationToken token)
+            /// <summary>
+            /// The model's users read from the project's reference index, brought up to date first (on the first use of a
+            /// session it is loaded from Library/, and only the files changed since are read). Any thread; touches no Unity
+            /// object. <paramref name="progress"/> takes a fraction and a line with the counts.
+            /// </summary>
+            internal static ProjectFiles Read(string modelGuid, Action<float, string> progress, CancellationToken token)
             {
                 var files = new ProjectFiles(modelGuid);
-                var all = Listed().ToList();
-                // The GUIDs first: a file names assets that come later in the listing.
-                for (int i = 0; i < all.Count; i++)
-                {
-                    token.ThrowIfCancellationRequested();
-                    files.stamps[all[i].path] = all[i].stamp;
-                    files.TakeGuid(all[i].path);
-                    progress?.Invoke(0.2f * (i + 1) / all.Count);
-                }
-                for (int i = 0; i < all.Count; i++)
-                {
-                    token.ThrowIfCancellationRequested();
-                    files.TakeNames(all[i].path, keep: false);
-                    progress?.Invoke(0.2f + 0.8f * (i + 1) / all.Count);
-                }
-                files.Close();
+                ReferenceIndex.Update(progress, token);
+                files.Take(token);
                 return files;
             }
 
             /// <summary>
-            /// Reads again the files changed, added or deleted since the last read, by their size and time, and the
-            /// users with them. Main thread or worker; one listing of Assets/ and the changed files read.
+            /// Brings the index up to date (one listing of Assets/, the changed files read) and reads again the users whose
+            /// size or time changed. Main thread or worker.
             /// </summary>
             internal void Refresh()
             {
-                var changed = new List<(string path, (long, long) stamp)>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var (path, stamp) in Listed())
+                ReferenceIndex.Update(null, CancellationToken.None);
+                Take(CancellationToken.None);
+            }
+
+            /// <summary>
+            /// Reads again the users whose size or time changed, without listing the project: what a save between the
+            /// stages of one change wrote. A file that newly names the model is found by the next <see cref="Refresh"/>.
+            /// Main thread or worker.
+            /// </summary>
+            internal void RefreshUsers()
+            {
+                foreach (string file in texts.Keys.ToList())
                 {
-                    seen.Add(path);
-                    if (stamps.TryGetValue(path, out var was) && was == stamp) continue;
-                    changed.Add((path, stamp));
+                    var info = new FileInfo(file);
+                    if (!info.Exists)
+                    {
+                        texts.Remove(file);
+                        Version++;
+                        continue;
+                    }
+                    var stamp = (info.Length, info.LastWriteTimeUtc.Ticks);
+                    if (texts[file].stamp == stamp) continue;
+                    texts[file] = (File.ReadAllText(file), stamp);
+                    Version++;
                 }
-                var gone = stamps.Keys.Where(f => !seen.Contains(f)).ToList();
-                foreach (string file in gone)
+            }
+
+            // The users and the binary files as the index has them; the texts of the users read where they changed.
+            void Take(CancellationToken token)
+            {
+                var stamps = ReferenceIndex.With(index =>
                 {
-                    stamps.Remove(file);
-                    names.Remove(file);
-                    binary.Remove(file);
+                    users = index.Users(guid);
+                    binary = new HashSet<string>(index.BinaryFiles, StringComparer.Ordinal);
+                    guidOf = new Dictionary<string, string>(StringComparer.Ordinal);
+                    var found = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
+                    foreach (string file in users)
+                    {
+                        index.TryGet(file, out var entry);
+                        found[file] = entry.stamp;
+                        if (entry.guid != null) guidOf[file] = entry.guid;
+                    }
+                    return found;
+                });
+                userGuids.Clear();
+                userGuids.UnionWith(guidOf.Values);
+                foreach (string file in texts.Keys.Where(f => !users.Contains(f)).ToList())
+                {
                     texts.Remove(file);
-                    if (guidOf.TryGetValue(file, out string g)) { fileOf.Remove(g); guidOf.Remove(file); }
+                    Version++;
                 }
-                if (changed.Count == 0 && gone.Count == 0) return;
-                foreach (var (file, _) in changed) TakeGuid(file);
-                // A file's time is taken once it is read: one that failed is read again by the next refresh.
-                foreach (var (file, stamp) in changed)
+                foreach (var pair in stamps)
                 {
-                    stamps[file] = stamp;
-                    try { TakeNames(file, keep: true); }
-                    catch
-                    {
-                        stamps.Remove(file);
-                        throw;
-                    }
+                    token.ThrowIfCancellationRequested();
+                    if (texts.TryGetValue(pair.Key, out var had) && had.stamp == pair.Value) continue;
+                    // A user gone since the index read it is left out; one that cannot be read fails the read.
+                    try { texts[pair.Key] = (File.ReadAllText(pair.Key), pair.Value); }
+                    catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { texts.Remove(pair.Key); }
+                    Version++;
                 }
-                Close();
             }
+        }
 
-            void TakeGuid(string file)
+        static string MetaGuid(string file)
+        {
+            try
             {
-                if (guidOf.TryGetValue(file, out string old)) { fileOf.Remove(old); guidOf.Remove(file); }
-                string g = MetaGuid(file);
-                if (g == null) return;
-                guidOf[file] = g;
-                fileOf[g] = file;
+                foreach (string line in File.ReadLines(file + ".meta"))
+                    if (line.StartsWith("guid: ", StringComparison.Ordinal) && line.Length >= 38) return line.Substring(6, 32);
             }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
+                // No .meta: the file has no GUID yet.
+            }
+            return null;
+        }
 
-            // What the file names; its text kept (a refresh: few files) or read again by Close if it is a user.
-            void TakeNames(string file, bool keep)
+        static IEnumerable<string> NamedGuids(string text)
+        {
+            int at = 0;
+            while ((at = text.IndexOf("guid: ", at, StringComparison.Ordinal)) >= 0)
             {
-                texts.Remove(file);
-                string text;
-                try { text = File.ReadAllText(file); }
-                catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
-                {
-                    // Deleted since the listing: as if absent. A file that cannot be read (locked) fails the read, as the
-                    // whole-project read did: a user left out would keep references the rebind did not follow.
-                    stamps.Remove(file);
-                    names.Remove(file);
-                    binary.Remove(file);
-                    return;
-                }
-                if (!IsText(text))
-                {
-                    names.Remove(file);
-                    binary.Add(file);
-                    return;
-                }
-                binary.Remove(file);
-                var named = NamedGuids(text).Where(g => g == guid || fileOf.ContainsKey(g)).Distinct(StringComparer.Ordinal).ToArray();
-                if (named.Length == 0) names.Remove(file);
-                else
-                {
-                    names[file] = named;
-                    if (keep) texts[file] = text;
-                }
+                at += 6;
+                if (at + 32 <= text.Length && IsGuid(text, at)) yield return text.Substring(at, 32);
             }
+        }
 
-            // The users: the files naming the model, then the files naming one of those, until none is added.
-            void Close()
+        static bool IsGuid(string text, int at)
+        {
+            for (int i = at; i < at + 32; i++)
             {
-                var namedBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-                foreach (var pair in names)
-                    foreach (string g in pair.Value)
-                    {
-                        if (!namedBy.TryGetValue(g, out var list)) namedBy[g] = list = new List<string>();
-                        list.Add(pair.Key);
-                    }
-                users.Clear();
-                var pending = new Queue<string>();
-                pending.Enqueue(guid);
-                var reached = new HashSet<string>(StringComparer.Ordinal) { guid };
-                while (pending.Count > 0)
-                {
-                    if (!namedBy.TryGetValue(pending.Dequeue(), out var files)) continue;
-                    foreach (string file in files)
-                        if (users.Add(file) && guidOf.TryGetValue(file, out string g) && reached.Add(g)) pending.Enqueue(g);
-                }
-                foreach (string file in texts.Keys.Where(f => !users.Contains(f)).ToList()) texts.Remove(file);
-                foreach (string file in users)
-                    if (!texts.ContainsKey(file))
-                        texts[file] = File.ReadAllText(file);
+                char c = text[i];
+                if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) return false;
             }
-
-            static IEnumerable<(string path, (long length, long written) stamp)> Listed()
-            {
-                var assets = new DirectoryInfo("Assets");
-                if (!assets.Exists) yield break;
-                int skip = assets.FullName.Length;
-                foreach (var info in assets.EnumerateFiles("*", SearchOption.AllDirectories))
-                {
-                    string name = info.Name;
-                    if (!TextExtensions.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase))) continue;
-                    string path = "Assets" + info.FullName.Substring(skip).Replace('\\', '/');
-                    yield return (path, (info.Length, info.LastWriteTimeUtc.Ticks));
-                }
-            }
-
-            static string MetaGuid(string file)
-            {
-                try
-                {
-                    foreach (string line in File.ReadLines(file + ".meta"))
-                        if (line.StartsWith("guid: ", StringComparison.Ordinal) && line.Length >= 38) return line.Substring(6, 32);
-                }
-                catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { }
-                return null;
-            }
-
-            static IEnumerable<string> NamedGuids(string text)
-            {
-                int at = 0;
-                while ((at = text.IndexOf("guid: ", at, StringComparison.Ordinal)) >= 0)
-                {
-                    at += 6;
-                    if (at + 32 <= text.Length && IsGuid(text, at)) yield return text.Substring(at, 32);
-                }
-            }
-
-            static bool IsGuid(string text, int at)
-            {
-                for (int i = at; i < at + 32; i++)
-                {
-                    char c = text[i];
-                    if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) return false;
-                }
-                return true;
-            }
+            return true;
         }
 
         [ThreadStatic] static ProjectFiles held;

@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab
         internal static Plan Find(Vector2[] uv, int[] triangles, CancellationToken token = default)
         {
             var plan = new Plan { regions = new int[triangles.Length / 3] };
-            var edges = new Dictionary<long, Edge>();
+            var edges = new Dictionary<long, Edge>(PackedKeyComparer.Instance);
             var connected = new DisjointSet(plan.regions.Length);
             for (int f = 0; f < plan.regions.Length; ++f)
             {
@@ -63,7 +63,7 @@ namespace SashaRX.UnityMeshLab
                 var partEdges = byComponent[group.Key];
                 // Bounds on the optional search, not a refusal of the input mesh.
                 // Large or nonmanifold charts retain their original placement.
-                var selected = faces.Length <= 8192 ? Propose(uv, triangles, faces, partEdges, token) : new HashSet<long>();
+                var selected = faces.Length <= 8192 ? Propose(uv, triangles, faces, partEdges, token) : new HashSet<long>(PackedKeyComparer.Instance);
                 var slots = faces.Select((f, i) => (f, i)).ToDictionary(p => p.f, p => p.i);
                 var split = new DisjointSet(faces.Length);
                 foreach (var edge in partEdges)
@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab
 
         static HashSet<long> Propose(Vector2[] uv, int[] triangles, int[] faces, List<Edge> edges, CancellationToken token)
         {
-            var selected = new HashSet<long>();
+            var selected = new HashSet<long>(PackedKeyComparer.Instance);
             int sign = 0;
             foreach (int f in faces)
             {
@@ -138,9 +138,9 @@ namespace SashaRX.UnityMeshLab
                 token.ThrowIfCancellationRequested();
                 if (!internalEdges.ContainsKey(v)) continue;
                 double run = Math.Max(BorderRun(v, next, uv, ref remaining), BorderRun(v, previous, uv, ref remaining));
-                if (remaining < 0) return new HashSet<long>();
+                if (remaining < 0) return new HashSet<long>(PackedKeyComparer.Instance);
                 var path = AcrossJoin(v, uv, internalEdges, next, reflex, run * .5, token, ref remaining);
-                if (remaining < 0) return new HashSet<long>();
+                if (remaining < 0) return new HashSet<long>(PackedKeyComparer.Instance);
                 foreach (long edge in path) selected.Add(edge);
             }
             return selected;

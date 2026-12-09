@@ -47,6 +47,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(options.core.pixelError, Is.EqualTo(1));
             CollectionAssert.AreEqual(new[] {1f,1f,1f,1f}, options.pixelErrors, "each level starts at one pixel");
             Assert.That(options.core.freeShapeEdgesFrom, Is.EqualTo(1));
+            Assert.That(options.core.reachRatio, Is.True);
             Assert.That(options.count, Is.EqualTo(2));
             CollectionAssert.AreEqual(new[] {1f/3,1f/9,1f/27,1f/81}, options.ratios);
             Assert.That(LodGenerationTool.SteppedRatios(.3f,3,2),Is.EqualTo(new[] {.1f,.03333333f}).Within(1e-7f));

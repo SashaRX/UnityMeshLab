@@ -422,7 +422,7 @@ namespace SashaRX.UnityMeshLab
                     RequestRepaint?.Invoke();
                     return;
                 }
-                PrepareTransferInputs();
+                await PrepareTransferInputsAsync();
             }
             var scope = MeshPartScope(ctx.MeshEntries, partKeys, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
             if (!scope.Any(e => e.include && e.lodIndex == ctx.SourceLodIndex))

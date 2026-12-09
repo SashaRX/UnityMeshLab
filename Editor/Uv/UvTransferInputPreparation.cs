@@ -35,7 +35,62 @@ namespace SashaRX.UnityMeshLab
             internal Mesh mesh;
         }
 
-        internal static void Reimport(List<MeshEntry> entries, List<string> paths)
+        /// <summary>
+        /// A reimport of <paramref name="paths"/> in the steps of a job (<see cref="ModelReimport"/>): made with the
+        /// entries bound and the sidecar replay off, <see cref="PrepareImporter"/> in each model's own step before its
+        /// import, <see cref="Finish"/> once every model is imported; dispose it whatever the end.
+        /// </summary>
+        internal sealed class Batch : IDisposable
+        {
+            readonly List<Binding> bindings;
+            readonly List<string> bypassed = new List<string>();
+            readonly HashSet<string> reached = new HashSet<string>(StringComparer.Ordinal);
+
+            internal Batch(List<MeshEntry> entries, List<string> paths)
+            {
+                bindings = Bindings(entries, paths);
+                foreach (string path in paths)
+                    if (Uv2AssetPostprocessor.bypassPaths.Add(path)) bypassed.Add(path);
+            }
+
+            /// <summary>The model's import settings set and written; its import follows in the same step.</summary>
+            internal void PrepareImporter(string path)
+            {
+                // Counted before the import: one that throws may still have replaced the meshes.
+                reached.Add(path);
+                SetImporter(path);
+            }
+
+            /// <summary>The entries bound to the new import, once every model is imported.</summary>
+            internal void Finish() => Rebind(bindings);
+
+            /// <summary>
+            /// After a cancel or a failure: the entries of the models already imported bound to their
+            /// new meshes (the old ones are gone), each that can be; the models not reached keep theirs.
+            /// </summary>
+            internal void FinishReached()
+            {
+                foreach (var binding in bindings)
+                {
+                    if (!reached.Contains(binding.path)) continue;
+                    var mesh = SceneEditRegistry.FindImported(binding.path, binding.id, binding.name);
+                    if (!mesh)
+                    {
+                        UvtLog.Warn($"[UV Input] Cannot rebind '{binding.name}' in '{binding.path}' after the stop. Run Setup again.");
+                        continue;
+                    }
+                    Rebind(binding.entry, mesh);
+                }
+            }
+
+            public void Dispose()
+            {
+                foreach (string path in bypassed) Uv2AssetPostprocessor.bypassPaths.Remove(path);
+                bypassed.Clear();
+            }
+        }
+
+        static List<Binding> Bindings(List<MeshEntry> entries, List<string> paths)
         {
             var changed = new HashSet<string>(paths, StringComparer.Ordinal);
             var bindings = new List<Binding>();
@@ -48,6 +103,25 @@ namespace SashaRX.UnityMeshLab
                     throw new InvalidOperationException($"Cannot identify UV input '{entry.fbxMesh.name}' in '{path}'.");
                 bindings.Add(new Binding { entry = entry, path = path, name = entry.fbxMesh.name, id = id });
             }
+            return bindings;
+        }
+
+        static void SetImporter(string path)
+        {
+            var importer = AssetImporter.GetAtPath(path) as ModelImporter;
+            if (importer == null) throw new InvalidOperationException($"UV input importer disappeared: '{path}'.");
+            UvtLog.Info($"[UV Input] Reimport '{path}': compression {importer.meshCompression} → Off, "
+                + $"optimization {importer.meshOptimizationFlags} → None, weld {importer.weldVertices} → false.");
+            importer.meshCompression = ModelImporterMeshCompression.Off;
+            importer.meshOptimizationFlags = 0;
+            importer.weldVertices = false;
+            AssetDatabase.WriteImportSettingsIfDirty(path);
+        }
+
+        /// <summary>The reimport in the caller's call, every model in one batched import (batch mode, tests, a job already running).</summary>
+        internal static void Reimport(List<MeshEntry> entries, List<string> paths)
+        {
+            var bindings = Bindings(entries, paths);
 
             // Old sidecar topology/UV replay must not replace the fresh file input.
             // Keep the guard until the editing scope has drained its deferred imports.
@@ -62,14 +136,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     foreach (string path in paths)
                     {
-                        var importer = AssetImporter.GetAtPath(path) as ModelImporter;
-                        if (importer == null) throw new InvalidOperationException($"UV input importer disappeared: '{path}'.");
-                        UvtLog.Info($"[UV Input] Reimport '{path}': compression {importer.meshCompression} → Off, "
-                            + $"optimization {importer.meshOptimizationFlags} → None, weld {importer.weldVertices} → false.");
-                        importer.meshCompression = ModelImporterMeshCompression.Off;
-                        importer.meshOptimizationFlags = 0;
-                        importer.weldVertices = false;
-                        AssetDatabase.WriteImportSettingsIfDirty(path);
+                        SetImporter(path);
                         AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
                     }
                 }
@@ -78,7 +145,11 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (string path in bypassed) Uv2AssetPostprocessor.bypassPaths.Remove(path);
             }
+            Rebind(bindings);
+        }
 
+        static void Rebind(List<Binding> bindings)
+        {
             foreach (var binding in bindings)
             {
                 // By local id, else by a name unique in the file: some importers regenerate
