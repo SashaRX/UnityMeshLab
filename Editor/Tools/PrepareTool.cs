@@ -229,7 +229,8 @@ namespace SashaRX.UnityMeshLab
                 .Then((outcome, error) => ShowRun(runs, apply ? "Apply" : "Preview", outcome)));
         }
 
-        // One target a step: the editor has a frame between two, and a cancel stops before the next.
+        // One target after another: a preview a step; an Apply in the runner's steps (PrepareRunner.ApplySteps). The
+        // editor has a frame between two steps, and a cancel stops at the next one.
         IEnumerator<float> RunTargets(List<(PrepareTarget target, PrepareChain chain)> targets, bool apply, List<PrepareResult> runs)
         {
             for (int i = 0; i < targets.Count; i++)
@@ -239,9 +240,19 @@ namespace SashaRX.UnityMeshLab
                 // The model's FBX read on a worker first: the file checks of the step below find it read.
                 using (var read = ModelFileReads.Prefetch(target.ModelPath, run, (float)i / targets.Count))
                     while (read.MoveNext()) yield return read.Current;
-                var result = apply ? PrepareRunner.Apply(target, run) : PrepareRunner.Preview(target, run);
-                result.Log();
-                runs.Add(result);
+                if (apply)
+                {
+                    // In steps: a step that reads or writes the model's file does it with the editor drawing meanwhile.
+                    // Stopped on the way, the target's result is the run as far as it came.
+                    using var steps = PrepareRunner.ApplySteps(target, run, result => { result.Log(); runs.Add(result); });
+                    while (steps.MoveNext()) yield return (i + Mathf.Clamp01(steps.Current)) / targets.Count;
+                }
+                else
+                {
+                    var result = PrepareRunner.Preview(target, run);
+                    result.Log();
+                    runs.Add(result);
+                }
                 yield return (i + 1f) / targets.Count;
             }
         }

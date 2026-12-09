@@ -1725,22 +1725,12 @@ namespace SashaRX.UnityMeshLab
                 && Math.Abs(Dot(0, 1)) <= tolerance && Math.Abs(Dot(0, 2)) <= tolerance && Math.Abs(Dot(1, 2)) <= tolerance;
         }
 
-        static double Determinant(double[] m) =>
-            m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+        static double Determinant(double[] m) => RowMajor3x3.Determinant(m);
 
         static FbxPolygonCopy.Affine Inverse(FbxPolygonCopy.Affine a)
         {
-            var m = a.linear;
-            double det = Determinant(m);
-            if (Math.Abs(det) < 1e-18) return null;
-            var inv = new FbxPolygonCopy.Affine();
-            var l = inv.linear;
-            l[0] = (m[4] * m[8] - m[5] * m[7]) / det; l[1] = (m[2] * m[7] - m[1] * m[8]) / det; l[2] = (m[1] * m[5] - m[2] * m[4]) / det;
-            l[3] = (m[5] * m[6] - m[3] * m[8]) / det; l[4] = (m[0] * m[8] - m[2] * m[6]) / det; l[5] = (m[2] * m[3] - m[0] * m[5]) / det;
-            l[6] = (m[3] * m[7] - m[4] * m[6]) / det; l[7] = (m[1] * m[6] - m[0] * m[7]) / det; l[8] = (m[0] * m[4] - m[1] * m[3]) / det;
-            for (int r = 0; r < 3; r++)
-                inv.translation[r] = -(l[r * 3] * a.translation[0] + l[r * 3 + 1] * a.translation[1] + l[r * 3 + 2] * a.translation[2]);
-            return inv;
+            double det = a.Determinant;
+            return Math.Abs(det) < 1e-18 ? null : a.InvertedBy(det);
         }
 
         static bool Same(FbxPolygonCopy.Affine a, FbxPolygonCopy.Affine b)
@@ -1764,7 +1754,7 @@ namespace SashaRX.UnityMeshLab
             euler = new double[3];
             for (int c = 0; c < 3; c++) scaling[c] = Math.Sqrt(m[c] * m[c] + m[3 + c] * m[3 + c] + m[6 + c] * m[6 + c]);
             if (scaling.Any(v => v < 1e-12)) return false;
-            double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+            double det = RowMajor3x3.Determinant(m);
             if (det < 0) scaling[0] = -scaling[0];
             var r = new double[9];
             for (int row = 0; row < 3; row++)
