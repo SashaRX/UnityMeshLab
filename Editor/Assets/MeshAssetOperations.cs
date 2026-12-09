@@ -412,6 +412,11 @@ namespace SashaRX.UnityMeshLab
                     {
                         output = choosePath(group.Key, intent, overwriteSource);
                         if (output == null) continue;
+                        if (!taken.Add(FullOutputPath(group.Key, output)))
+                        {
+                            UvtLog.Warn($"[FBX Export] '{output}' is already the output of another file of this save; '{group.Key}' is not saved.");
+                            continue;
+                        }
                     }
                     else if (!TryChooseNarrowExportPath(group.Key, intent, overwriteSource, out output, taken)) continue;
                     var copies = group.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
