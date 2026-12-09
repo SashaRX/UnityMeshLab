@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
         internal static List<Part> Group(Vector3[] vertices, int[] indices, float gapRatio, float angle)
         {
             if (indices.Length == 0) return new List<Part>();
-            var slots = MeshGeometry.WeldPositions(vertices, out _);
+            var slots = CollisionWeld.Slots(vertices, CollisionWeld.Tolerance(vertices), out _, out _);
             int faceCount = indices.Length / 3;
             var forest = new DisjointSet(faceCount);
             var edgeFace = new Dictionary<(int, int), int>();

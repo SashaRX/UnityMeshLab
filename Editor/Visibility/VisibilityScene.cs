@@ -23,7 +23,11 @@ namespace SashaRX.UnityMeshLab
         public bool denserAtEdges = true;
         public float edgeSpacing = 1f;
         // The standing eye over the NavMesh; a crouching eye; the standing eye raised by a jump. 0: no crouch, no jump.
-        public float eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = .5f;
+        // The jump as the game's controller makes it: 4 m/s up against gravity 10 m/s² tops at 0.8 m.
+        public float eyeHeight = 1.7f, crouchEyeHeight = 1f, jumpHeight = .8f;
+        // The player's radius in a NavMesh built from the colliders (the controller's capsule, 0.45 m): a passage narrower
+        // than twice it is not walked, a ledge or a box top narrower is not stood on.
+        public float playerRadius = .45f;
         // The furthest an eye sees, 0: no limit.
         public float maxDistance = 300f;
         // Points on each object's surface, spread by area.
@@ -56,6 +60,15 @@ namespace SashaRX.UnityMeshLab
         // A level's own NavMesh (a bots' A* graph, a bake) often stops at a building's door: the rooms past it, walked on a
         // NavMesh built from the colliders with the doors open, are added where they join the level's walking.
         public bool walkIntoRooms = true;
+        // Parkour: the player also gets onto what a NavMesh built from the colliders walks but no walk reaches (a box, a
+        // ledge, a roof, the next roof over a gap): climbing up to climbHeight, jumping across up to jumpGap, dropping down
+        // up to dropHeight from where the player already is, again from each place so reached (VisibilityScene.Climbed).
+        // The level's unwalkable part stays out.
+        public bool parkour = true;
+        // Defaults from the game's controller (FPSControllerSettings_Generic, Player health): warp (mantle) up to 2.1 m; a jump
+        // of 4 m/s against gravity 10 m/s² stays 0.8 s in the air, 4.4 m at a 5.5 m/s sprint; a fall faster than 9 m/s (4 m)
+        // hurts.
+        public float climbHeight = 2.1f, jumpGap = 4f, dropHeight = 4f;
 
         public VisibilitySettings Clone()
         {
@@ -74,10 +87,15 @@ namespace SashaRX.UnityMeshLab
         // The settings it was read for, as Key words them.
         public string key;
 
-        // The settings the walking depends on: the region's objects, the player's lowest pose, the rooms behind doors, the doors.
+        // The settings the walking depends on: the region's objects, the player's lowest pose and radius, the rooms behind doors, the doors,
+        // the parkour reach.
         internal static string Key(VisibilitySettings s) => string.Join("|", s.layers, s.staticOnly, s.walkIntoRooms, s.doorsOpen,
             s.doorWords == null ? "" : string.Join(",", s.doorWords), s.eyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-            s.crouchEyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            s.crouchEyeHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture), s.parkour,
+            s.playerRadius.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            s.climbHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            s.jumpGap.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            s.dropHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>One object judged as a whole: a LODGroup or a renderer.</summary>
@@ -100,7 +118,7 @@ namespace SashaRX.UnityMeshLab
         internal bool seeThrough;
     }
 
-    internal sealed class VisibilityScene
+    internal sealed partial class VisibilityScene
     {
         public Vector3[] vertices;
         // Triangles that block the view, indices into vertices.
@@ -704,7 +722,6 @@ namespace SashaRX.UnityMeshLab
         {
             vertices = null;
             indices = null;
-            captureLevel ??= ProbeNavMeshCapture.CaptureLevel;
             var triangles = new List<ProbeTriangle>();
             // Unity's baked NavMesh of every open scene, read once: an additive scene's own capture leaves it out.
             var baked = new List<ProbeTriangle>();
@@ -719,7 +736,7 @@ namespace SashaRX.UnityMeshLab
             var rules = ProbeSceneRules.Project;
             // The lowest pose the player takes: a passage only crouched through is walked too.
             float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
-            var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose) };
+            var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose), AgentRadius = Mathf.Max(.05f, settings.playerRadius) };
             // A collider the room build kept as a wall, the same test: it stops the player on any layer (Ignore Raycast too),
             // is not in an excluded area, and is not open (a door).
             var references = new Dictionary<Scene, (Transform root, ProbeSceneRules rules)>();
@@ -735,20 +752,32 @@ namespace SashaRX.UnityMeshLab
                     && !(reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
                     && (walls == null || walls(collider));
             }
+            // Every scene's floors a NavMesh built from the colliders walks, and every level's unwalkable part: what parkour
+            // climbs onto, and what it never does.
+            var climbing = new List<ProbeTriangle>();
+            var climbingUnwalkable = new List<ProbeTriangle>();
             for (int s = 0; s < SceneManager.sceneCount; s++)
             {
                 var each = SceneManager.GetSceneAt(s);
                 if (!each.isLoaded) continue;
-                var local = captureLevel(each, out var source);
+                // The level's unwalkable part, read only from its own NavMesh (a capture passed in has none).
+                var unwalkable = new List<ProbeTriangle>();
+                string source;
+                var local = captureLevel != null ? captureLevel(each, out source) : ProbeNavMeshCapture.CaptureLevel(each, out source, unwalkable);
+                // Every level's unwalkable part stays out of parkour, also one from a scene that adds no floors of its own.
+                climbingUnwalkable.AddRange(unwalkable);
                 bool built = false;
+                // Everything a NavMesh built from the colliders walks, reached or not: what parkour climbs onto.
+                List<ProbeTriangle> climbable = null;
                 // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
                 // colliders past where its own bake lets the player walk.
                 if (local.Count == 0 && ProbeNavMeshCapture.Available && !HasOwnBake(each)
                     && NavigationRegion(scene, each, out var region) && !Covers(baked, region))
                 {
-                    local = ProbeNavMeshCapture.KeepGround(
-                        ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls),
-                        walk.GroundShare, out _, walk.MaxRaisedFloor);
+                    climbable = ProbeNavMeshCapture.Build(each, region, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls);
+                    local = ProbeNavMeshCapture.KeepGround(climbable, walk.GroundShare, out _, walk.MaxRaisedFloor);
+                    // A graph whose nodes are all unwalkable gives no places, and the built walking stays off them too.
+                    if (unwalkable.Count > 0) local = OffUnwalkable(local, unwalkable);
                     source = "a NavMesh built for the player from the colliders";
                     built = true;
                 }
@@ -757,22 +786,42 @@ namespace SashaRX.UnityMeshLab
                     triangles.AddRange(local);
                     scene.notes.Add($"Places in {each.name} read from {source}.");
                 }
-                // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
-                // extended into the rooms behind its doors.
-                if (built || !settings.walkIntoRooms || local.Count == 0 && baked.Count == 0 || !ProbeNavMeshCapture.Available
-                    || !NavigationRegion(scene, each, out var rooms))
-                    continue;
-                // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
-                var walked = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded());
                 var reach = new List<ProbeTriangle>(local);
-                reach.AddRange(baked);
+                if (!built) reach.AddRange(baked);
+                // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
+                // extended into the rooms behind its doors, and climbed from.
+                if (!built && (settings.walkIntoRooms || settings.parkour) && (local.Count > 0 || baked.Count > 0)
+                    && ProbeNavMeshCapture.Available && NavigationRegion(scene, each, out var rooms))
+                {
+                    // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
+                    climbable = ProbeNavMeshCapture.Build(each, rooms, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded());
+                    if (settings.walkIntoRooms)
+                    {
+                        Physics.SyncTransforms();
+                        var added = Joined(climbable, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks), unwalkable);
+                        if (added.Count > 0)
+                        {
+                            triangles.AddRange(added);
+                            reach.AddRange(added);
+                            scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {Area(added):0} m².");
+                        }
+                    }
+                }
+                if (!settings.parkour || climbable == null || climbable.Count == 0) continue;
+                // Climbed once for every open scene together: a chain of moves crosses from one scene's floors to another's.
+                climbing.AddRange(climbable);
+            }
+            if (climbing.Count > 0 && triangles.Count > 0)
+            {
                 Physics.SyncTransforms();
-                var added = Joined(walked, reach, RoomReach, (from, to) => Obstructed(from, to, Blocks));
-                if (added.Count == 0) continue;
-                triangles.AddRange(added);
-                float area = 0f;
-                foreach (var t in added) area += t.Area;
-                scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {area:0} m².");
+                var climbed = Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), (from, to) => OverObstructed(from, to, Blocks),
+                    climbingUnwalkable);
+                if (climbed.Count > 0)
+                {
+                    triangles.AddRange(climbed);
+                    scene.notes.Add($"Places added where parkour gets the player (climbing up to {settings.climbHeight:0.##} m, " +
+                        $"jumping {settings.jumpGap:0.##} m, dropping {settings.dropHeight:0.##} m): {Area(climbed):0} m².");
+                }
             }
             if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
             {
@@ -834,50 +883,20 @@ namespace SashaRX.UnityMeshLab
         // nothing that blocks between the two: a sealed room a thin wall away is not reached), less their triangles the level's
         // walking already covers whole: the rooms behind its doors. A piece it never touches (a roof, a closed courtyard) is
         // left out, as the level's own NavMesh left it out.
+        // The level's unwalkable part (its author's: an A* graph's nodes that are not Walkable) is never walked into: a built
+        // triangle near it is dropped before the pieces are found, so no room is reached across it either.
         internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach,
-            Func<Vector3, Vector3, bool> blocked = null)
+            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null)
         {
             var result = new List<ProbeTriangle>();
             if (built.Count == 0 || level.Count == 0)
                 return result;
-            var cells = new Dictionary<Vector2Int, List<int>>();
-            // Triangles wider than 64 cells a side are not put in cells: every point is tested against them.
-            var large = new List<int>();
-            float size = Mathf.Max(2f, reach * 2f);
-            for (int i = 0; i < level.Count; i++)
-            {
-                var box = level[i].Bounds;
-                // Grown by the reach: a point in a cell next to the triangle's still finds it.
-                var lo = Cell(box.min - new Vector3(reach, 0f, reach), size);
-                var hi = Cell(box.max + new Vector3(reach, 0f, reach), size);
-                if (hi.x - lo.x >= 64 || hi.y - lo.y >= 64)
-                {
-                    large.Add(i);
-                    continue;
-                }
-                for (int x = lo.x; x <= hi.x; x++)
-                    for (int z = lo.y; z <= hi.y; z++)
-                    {
-                        var key = new Vector2Int(x, z);
-                        if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
-                        list.Add(i);
-                    }
-            }
+            if (unwalkable != null && unwalkable.Count > 0)
+                built = OffUnwalkable(built, unwalkable);
+            var near = new TriangleCells(level, reach);
             // A point on the same floor (closer than a wall is thick) needs no wall test.
             const float overlap = .05f;
-            bool Within(Vector3 p, List<int> list)
-            {
-                foreach (int i in list)
-                {
-                    var t = level[i];
-                    var q = TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _);
-                    float d = (q - p).sqrMagnitude;
-                    if (d > reach * reach) continue;
-                    if (blocked == null || d <= overlap * overlap || !blocked(p, q)) return true;
-                }
-                return false;
-            }
-            bool Near(Vector3 p) => cells.TryGetValue(Cell(p, size), out var list) && Within(p, list) || Within(p, large);
+            bool Near(Vector3 p) => near.Any(p, (q, d) => blocked == null || d <= overlap * overlap || !blocked(p, q));
 
             var pieces = Pieces(built);
             var labels = pieces.Labels(out int count);
@@ -891,21 +910,116 @@ namespace SashaRX.UnityMeshLab
                 var t = built[i];
                 float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
                 // No cap below a reach a step: the builder's tiles keep a triangle's edges to tens of metres.
-                int n = Mathf.Clamp(Mathf.CeilToInt(edge / reach), 1, 512);
                 bool all = true, any = false;
-                for (int u = 0; u <= n; u++)
-                    for (int v = 0; v <= n - u; v++)
-                    {
-                        var p = t.a + (t.b - t.a) * (u / (float)n) + (t.c - t.a) * (v / (float)n);
-                        if (Near(p)) any = true;
-                        else all = false;
-                    }
+                foreach (var p in Samples(t, reach))
+                {
+                    if (Near(p)) any = true;
+                    else all = false;
+                }
                 known[i] = all;
                 if (any) touches[labels[i]] = true;
             }
             for (int i = 0; i < built.Count; i++)
                 if (touches[labels[i]] && !known[i]) result.Add(built[i]);
             return result;
+        }
+
+        // How near the level's unwalkable part a built point must lie for its triangle to be dropped, metres: more than the
+        // distance from any point of a triangle to its nearest sample a metre apart, so a strip of any width is found.
+        internal const float UnwalkableReach = .75f;
+
+        // The built triangles none of whose points comes near the level's unwalkable part.
+        internal static List<ProbeTriangle> OffUnwalkable(List<ProbeTriangle> built, List<ProbeTriangle> unwalkable)
+        {
+            var near = new TriangleCells(unwalkable, UnwalkableReach);
+            var kept = new List<ProbeTriangle>(built.Count);
+            foreach (var t in built)
+            {
+                bool off = true;
+                foreach (var p in Samples(t, 1f))
+                    if (near.Any(p, null)) { off = false; break; }
+                if (off) kept.Add(t);
+            }
+            return kept;
+        }
+
+        // Points over a triangle's whole face at most a step apart, its corners included.
+        static IEnumerable<Vector3> Samples(ProbeTriangle t, float step)
+        {
+            float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
+            // No cap below a step apart: the builder's tiles keep a triangle's edges to tens of metres.
+            int n = Mathf.Clamp(Mathf.CeilToInt(edge / step), 1, 512);
+            for (int u = 0; u <= n; u++)
+                for (int v = 0; v <= n - u; v++)
+                    yield return t.a + (t.b - t.a) * (u / (float)n) + (t.c - t.a) * (v / (float)n);
+        }
+
+        // Triangles found by the points within reach of them, through cells on the ground.
+        sealed class TriangleCells
+        {
+            readonly List<ProbeTriangle> triangles;
+            readonly float reach, size;
+            readonly Dictionary<Vector2Int, List<int>> cells = new Dictionary<Vector2Int, List<int>>();
+            // Triangles wider than 64 cells a side are not put in cells: every point is tested against them.
+            readonly List<int> large = new List<int>();
+
+            public TriangleCells(List<ProbeTriangle> triangles, float reach)
+            {
+                this.triangles = triangles;
+                this.reach = reach;
+                size = Mathf.Max(2f, reach * 2f);
+                for (int i = 0; i < triangles.Count; i++)
+                {
+                    var box = triangles[i].Bounds;
+                    // Grown by the reach: a point in a cell next to the triangle's still finds it.
+                    var lo = Cell(box.min - new Vector3(reach, 0f, reach), size);
+                    var hi = Cell(box.max + new Vector3(reach, 0f, reach), size);
+                    if (hi.x - lo.x >= 64 || hi.y - lo.y >= 64)
+                    {
+                        large.Add(i);
+                        continue;
+                    }
+                    for (int x = lo.x; x <= hi.x; x++)
+                        for (int z = lo.y; z <= hi.y; z++)
+                        {
+                            var key = new Vector2Int(x, z);
+                            if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                            list.Add(i);
+                        }
+                }
+            }
+
+            // Whether a triangle lies within reach of p whose nearest point q (at squared distance d) accept takes; null
+            // takes any.
+            // Whether a triangle lies within reach of p that accept takes, given the triangle and its point nearest p.
+            public bool AnyTriangle(Vector3 p, Func<ProbeTriangle, Vector3, bool> accept) =>
+                cells.TryGetValue(Cell(p, size), out var list) && Within(p, list, accept) || Within(p, large, accept);
+
+            bool Within(Vector3 p, List<int> list, Func<ProbeTriangle, Vector3, bool> accept)
+            {
+                foreach (int i in list)
+                {
+                    var t = triangles[i];
+                    var q = TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _);
+                    if ((q - p).sqrMagnitude <= reach * reach && accept(t, q)) return true;
+                }
+                return false;
+            }
+
+            public bool Any(Vector3 p, Func<Vector3, float, bool> accept) =>
+                cells.TryGetValue(Cell(p, size), out var list) && Within(p, list, accept) || Within(p, large, accept);
+
+            bool Within(Vector3 p, List<int> list, Func<Vector3, float, bool> accept)
+            {
+                foreach (int i in list)
+                {
+                    var t = triangles[i];
+                    var q = TriangleBvh.ClosestPointOnTriangle(p, t.a, t.b, t.c, out _);
+                    float d = (q - p).sqrMagnitude;
+                    if (d <= reach * reach && (accept == null || accept(q, d))) return true;
+                }
+                return false;
+            }
         }
 
         static Vector2Int Cell(Vector3 p, float size) => new Vector2Int(Mathf.FloorToInt(p.x / size), Mathf.FloorToInt(p.z / size));

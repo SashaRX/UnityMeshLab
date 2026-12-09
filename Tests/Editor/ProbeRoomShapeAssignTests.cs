@@ -1,0 +1,252 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // Rooms given by boxes that overlap (ProbeGeometrySnapshot.AssignAreas): an L-shaped room and the room in its corner, the
+    // wall between them, a floor slab under both, the order the rooms come in, and the rooms as ProbeRoomFinder finds them.
+    public sealed class ProbeRoomShapeAssignTests
+    {
+        // The L over [0, 12] × [0, 6] and [0, 6] × [6, 12]; the corner [6, 12] × [6, 12] another room; walls at x = 6 and z = 6
+        // above z = 6 and right of x = 6. Each box .3 m past its places, as ProbeRoomFinder makes them.
+        static Bounds Box(float x0, float z0, float x1, float z1)
+        {
+            var box = new Bounds();
+            box.SetMinMax(new Vector3(x0 - .3f, -.3f, z0 - .3f), new Vector3(x1 + .3f, 3.3f, z1 + .3f));
+            return box;
+        }
+
+        static readonly (string room, Bounds box)[] LInTwoBoxes = { ("L", Box(0f, 0f, 12f, 6f)), ("L", Box(0f, 6f, 6f, 12f)) };
+        static readonly (string room, Bounds box) Corner = ("Corner", Box(6f, 6f, 12f, 12f));
+
+        static ProbeGeometrySnapshot Mesh(Vector3[] vertices, int[] triangles)
+        {
+            var snapshot = new ProbeGeometrySnapshot();
+            int mesh = snapshot.AddMesh(vertices, new[] { triangles });
+            snapshot.AddInstance(mesh, Matrix4x4.identity, new[] { new ProbeGeometrySource
+            {
+                path = "Level", architecture = true, kind = ProbeGeometryClass.Architecture,
+            } });
+            return snapshot;
+        }
+
+        // Small floor pieces, one around each point.
+        static ProbeGeometrySnapshot Pieces(IEnumerable<Vector3> middles)
+        {
+            var vertices = new List<Vector3>();
+            foreach (var at in middles)
+            {
+                vertices.Add(at + new Vector3(-.1f, 0f, -.1f));
+                vertices.Add(at + new Vector3(0f, 0f, .2f));
+                vertices.Add(at + new Vector3(.1f, 0f, -.1f));
+            }
+            return Mesh(vertices.ToArray(), Enumerable.Range(0, vertices.Count).ToArray());
+        }
+
+        static ProbeTriangle[] Build(ProbeGeometrySnapshot snapshot) => snapshot.BuildTriangles(CancellationToken.None);
+
+        static string AreaOf(ProbeGeometrySnapshot snapshot, ProbeTriangle triangle) => snapshot.Sources[triangle.source].area;
+
+        static string[] Areas(ProbeGeometrySnapshot snapshot) => Build(snapshot).Select(triangle => AreaOf(snapshot, triangle)).ToArray();
+
+        [Test]
+        public void TheLsBoxAroundItGivesItTheCornerRoomsFloorItsShapeDoesNot()
+        {
+            // The defect: one box around the L holds the corner room too, and the room given first took every piece in both.
+            var inCorner = new Vector3(9f, 0f, 9f);
+            var around = Pieces(new[] { inCorner });
+            around.AssignAreas(new List<(string room, Bounds box)> { ("L", Box(0f, 0f, 12f, 12f)), Corner });
+            TestContext.WriteLine($"One box around the L: the corner's floor goes to {Areas(around)[0]}.");
+
+            var shaped = Pieces(new[] { inCorner });
+            shaped.AssignAreas(LInTwoBoxes.Append(Corner).ToList());
+            CollectionAssert.AreEqual(new[] { "Corner" }, Areas(shaped));
+        }
+
+        [Test]
+        public void TheOrderOfTheRoomsChangesNothing()
+        {
+            var points = new List<Vector3>();
+            for (float x = .5f; x < 12f; x += 1f)
+                for (float z = .5f; z < 12f; z += 1f)
+                    points.Add(new Vector3(x, 0f, z));
+            points.Add(new Vector3(6f, 0f, 9f)); // on the wall: as deep in either room
+            var rooms = LInTwoBoxes.Append(Corner).ToList();
+            var forward = Pieces(points);
+            forward.AssignAreas(rooms);
+            var backward = Pieces(points);
+            backward.AssignAreas(Enumerable.Reverse(rooms).ToList());
+            CollectionAssert.AreEqual(Areas(forward), Areas(backward));
+            Assert.AreEqual("Corner", Areas(forward).Last(), "A tie goes to the room whose name comes first.");
+        }
+
+        [Test]
+        public void EachPlaceGoesToTheRoomWhosePlaceItIs()
+        {
+            var points = new List<Vector3>();
+            for (float x = .25f; x < 12f; x += .5f)
+                for (float z = .25f; z < 12f; z += .5f)
+                    points.Add(new Vector3(x, 0f, z));
+            var snapshot = Pieces(points);
+            snapshot.AssignAreas(LInTwoBoxes.Append(Corner).ToList());
+            var areas = Areas(snapshot);
+            int wrong = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                string expected = points[i].x > 6f && points[i].z > 6f ? "Corner" : "L";
+                if (areas[i] != expected) wrong++;
+            }
+            TestContext.WriteLine($"{points.Count} places, {wrong} filed under the wrong room.");
+            Assert.AreEqual(0, wrong);
+        }
+
+        [Test]
+        public void AWallBetweenTheRoomsGoesToOneRoomOnce()
+        {
+            // A wall from z = 6 to 12 at x = 6, from the floor to 3 m.
+            var snapshot = Mesh(new[] { new Vector3(6f, 0f, 6f), new Vector3(6f, 3f, 6f), new Vector3(6f, 0f, 12f), new Vector3(6f, 3f, 12f) },
+                new[] { 0, 1, 2, 2, 1, 3 });
+            snapshot.AssignAreas(LInTwoBoxes.Append(Corner).ToList());
+            var triangles = Build(snapshot);
+            Assert.AreEqual(2, triangles.Length, "The wall is not shared out.");
+            Assert.IsTrue(triangles.All(triangle => AreaOf(snapshot, triangle) != null));
+        }
+
+        [Test]
+        public void AFloorSlabUnderBothRoomsGivesEachItsOwnPart()
+        {
+            // One slab [0, 12] × [0, 12] in two triangles: both middles in the L's arms.
+            var snapshot = Mesh(new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 12f), new Vector3(12f, 0f, 0f), new Vector3(12f, 0f, 12f) },
+                new[] { 0, 1, 2, 2, 1, 3 });
+            snapshot.AssignAreas(LInTwoBoxes.Append(Corner).ToList());
+            var triangles = Build(snapshot);
+            float Area(string room) => triangles.Where(triangle => AreaOf(snapshot, triangle) == room).Sum(triangle => triangle.Area);
+            TestContext.WriteLine($"Slab 144 m²: whole under no room {Area(null):0.0}, L {Area("L"):0.0}, corner {Area("Corner"):0.0} m².");
+            // The half whose middle is in the corner reaches into the L's arms: whole under no room, a part to each room. The
+            // other half lies in the L alone and is the L's.
+            Assert.AreEqual(72f, Area(null), .01f, "The half shared out stays whole: it still blocks.");
+            // The corner's part: the half over its box, [5.65, 12] each way less the sliver below the diagonal.
+            Assert.AreEqual(6.35f * 6.35f - .7f * .7f * .5f, Area("Corner"), .05f);
+            Assert.AreEqual(72f + 6.35f * 6.35f, Area("L"), .05f, "The L gets its floor: its half and the parts in its arms.");
+            foreach (var triangle in triangles.Where(triangle => AreaOf(snapshot, triangle) == "Corner"))
+                Assert.IsTrue(triangle.Center.x > 5.6f && triangle.Center.z > 5.6f, "The corner's part is in the corner's box.");
+            foreach (var triangle in triangles.Where(triangle => AreaOf(snapshot, triangle) == "L"))
+                Assert.IsFalse(triangle.Center.x > 6.2f && triangle.Center.z > 6.2f, "The L's part is not over the corner.");
+        }
+
+        [Test]
+        public void ASlabWhoseMiddlesAreInNoRoomStillGivesTheRoomItsFloor()
+        {
+            // A U: arms [0, 3] and [9, 12] along z [0, 10], a base [0, 12] × [10, 13]; one 12 × 13 slab in two triangles whose
+            // middles fall between the arms, in no room.
+            var u = new List<(string room, Bounds box)> { ("U", Box(0f, 0f, 3f, 10f)), ("U", Box(9f, 0f, 12f, 10f)), ("U", Box(0f, 10f, 12f, 13f)) };
+            var snapshot = Mesh(new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 13f), new Vector3(12f, 0f, 0f), new Vector3(12f, 0f, 13f) },
+                new[] { 0, 1, 2, 2, 1, 3 });
+            snapshot.AssignAreas(u);
+            var triangles = Build(snapshot);
+            float inU = triangles.Where(triangle => AreaOf(snapshot, triangle) == "U").Sum(triangle => triangle.Area);
+            TestContext.WriteLine($"Slab 156 m² under a U of 3 boxes: {inU:0.0} m² filed under the U.");
+            Assert.Greater(inU, 3f * 10f * 2f + 12f * 3f, "Every place of the U has its floor.");
+            Assert.AreEqual(156f, triangles.Where(triangle => AreaOf(snapshot, triangle) == null).Sum(triangle => triangle.Area), .01f);
+        }
+
+        [Test]
+        public void APieceThroughTwoStoreysGivesEachRoomOnlyItsStorey()
+        {
+            // Two rooms side by side downstairs, one over them upstairs; a wall at z = 3 from x = 0 to 12, from the floor to 6 m.
+            Bounds Storey(float x0, float x1, float y0)
+            {
+                var box = new Bounds();
+                box.SetMinMax(new Vector3(x0 - .3f, y0 - .3f, -.3f), new Vector3(x1 + .3f, y0 + 3.3f, 6.3f));
+                return box;
+            }
+            var rooms = new List<(string room, Bounds box)> { ("A", Storey(0f, 6f, 0f)), ("B", Storey(6f, 12f, 0f)), ("Up", Storey(0f, 12f, 3.2f)) };
+            var snapshot = Mesh(new[] { new Vector3(0f, 0f, 3f), new Vector3(0f, 6f, 3f), new Vector3(12f, 0f, 3f), new Vector3(12f, 6f, 3f) },
+                new[] { 0, 1, 2, 2, 1, 3 });
+            snapshot.AssignAreas(rooms);
+            var triangles = Build(snapshot);
+            foreach (var (room, box) in rooms)
+            {
+                var parts = triangles.Where(triangle => AreaOf(snapshot, triangle) == room).ToList();
+                Assert.IsNotEmpty(parts, room);
+                foreach (var triangle in parts)
+                    foreach (var corner in new[] { triangle.a, triangle.b, triangle.c })
+                        Assert.IsTrue(corner.y >= box.min.y - .06f && corner.y <= box.max.y + .06f, $"{room}'s part stays in its storey: {corner}.");
+            }
+        }
+
+        [Test]
+        public void ASmallPieceIsNotSharedOut()
+        {
+            var snapshot = Pieces(new[] { new Vector3(3f, 0f, 3f), new Vector3(9f, 0f, 9f) });
+            snapshot.AssignAreas(LInTwoBoxes.Append(Corner).ToList());
+            Assert.AreEqual(2, Build(snapshot).Length);
+        }
+
+        [Test]
+        public void TheFoundRoomsFileTheirPlaces()
+        {
+            // The same rooms from the geometry: the L and its corner with thin walls between, found by ProbeRoomFinder.
+            const float column = .5f;
+            var cells = new List<ProbeRoomCell>();
+            bool InCorner(int x, int z) => x >= 12 && z >= 12;
+            for (int x = 0; x < 24; x++)
+                for (int z = 0; z < 24; z++)
+                {
+                    byte walled = 0;
+                    if (x + 1 < 24 && InCorner(x + 1, z) != InCorner(x, z)) walled |= ProbeRoomCell.WallPlusX;
+                    if (x > 0 && InCorner(x - 1, z) != InCorner(x, z)) walled |= ProbeRoomCell.WallMinusX;
+                    if (z + 1 < 24 && InCorner(x, z + 1) != InCorner(x, z)) walled |= ProbeRoomCell.WallPlusZ;
+                    if (z > 0 && InCorner(x, z - 1) != InCorner(x, z)) walled |= ProbeRoomCell.WallMinusZ;
+                    cells.Add(new ProbeRoomCell(x, z, 0f, 3f, walled));
+                }
+            var rooms = ProbeRoomFinder.Find(cells, column, Vector3.zero, new ProbeRoomFinderSettings());
+            Assert.AreEqual(2, rooms.Count);
+            var named = rooms.Select((room, i) => (name: $"Found room {i + 1}", room)).ToList();
+            var boxes = named.SelectMany(pair => pair.room.Boxes.Select(box => (pair.name, box))).ToList();
+            var points = cells.Select(cell => new Vector3(cell.x * column, 0f, cell.z * column)).ToList();
+            var snapshot = Pieces(points);
+            snapshot.AssignAreas(boxes);
+            var areas = Areas(snapshot);
+            int wrong = 0;
+            for (int i = 0; i < cells.Count; i++)
+            {
+                string expected = named.Single(pair => pair.room.Cells.Contains(i)).name;
+                if (areas[i] != expected) wrong++;
+            }
+            TestContext.WriteLine($"{cells.Count} places of {rooms.Count} found rooms in {boxes.Count} boxes, {wrong} filed under another room.");
+            Assert.AreEqual(0, wrong);
+        }
+    
+        [Test]
+        public void RecalculatingTheLReplacesItsProbesAndKeepsTheCorners()
+        {
+            // Needs the editor (the draft is a ScriptableObject).
+            var draft = ProbeDraft.Create("Assets/RoomShapes.unity");
+            try
+            {
+                ProbeCandidate In(string room, float x, float z) =>
+                    new ProbeCandidate { position = new Vector3(x, 1f, z), zone = room, purpose = ProbeCandidatePurpose.Corner };
+                var rooms = LInTwoBoxes.Append(Corner).ToList();
+                draft.TakeResult(new[] { In("L", 2f, 2f), In("L", 10f, 2f), In("L", 2f, 10f), In("Corner", 9f, 9f), In("Corner", 7f, 11f) },
+                    resultId: "first", rooms: rooms);
+                Assert.AreEqual(5, draft.probes.Count);
+
+                // The L again, by its two boxes: its probes are replaced, the corner's (inside the box around the L) stay.
+                int taken = draft.TakeResult(new[] { In("L", 3f, 3f), In("L", 11f, 3f), In("L", 3f, 11f) }, resultId: "second", rooms: LInTwoBoxes);
+                Assert.AreEqual(3, taken);
+                CollectionAssert.AreEquivalent(new[] { new Vector3(3f, 1f, 3f), new Vector3(11f, 1f, 3f), new Vector3(3f, 1f, 11f) },
+                    draft.probes.Where(probe => probe.zone == "L").Select(probe => probe.position).ToArray());
+                CollectionAssert.AreEquivalent(new[] { new Vector3(9f, 1f, 9f), new Vector3(7f, 1f, 11f) },
+                    draft.probes.Where(probe => probe.zone == "Corner").Select(probe => probe.position).ToArray());
+            }
+            finally
+            {
+                Object.DestroyImmediate(draft);
+            }
+        }
+    }
+}

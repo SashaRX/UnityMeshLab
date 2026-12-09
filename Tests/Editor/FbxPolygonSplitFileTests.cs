@@ -301,6 +301,94 @@ namespace SashaRX.UnityMeshLab.Tests
             return Binary(geometry);
         }
 
+        // A quad whose corner sits on the point of a neighbour: the cleanup leaves the corner out, and
+        // the side that stays in its place keeps the smoothing of the side it was, not a new edge's.
+        [TestCase(new double[] { 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0 }, new[] { 0, 1, ~3 }, new[] { 0, 2, 1 }, new[] { 10, 13, 12 })]
+        [TestCase(new double[] { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0 }, new[] { 0, 1, ~2 }, new[] { 0, 1, 2 }, new[] { 10, 11, 12 })]
+        public void ADoubledCornerLeavesItsSideWithTheSmoothingOfTheSideItWas(double[] positions, int[] polygon, int[] edges, int[] smoothing)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabCleanupEdges_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                var layer = new Record("LayerElementSmoothing", new[] { Int(0) },
+                    new Record("Version", new[] { Int(102) }),
+                    new Record("Name", new[] { Text("") }),
+                    new Record("MappingInformationType", new[] { Text("ByEdge") }),
+                    new Record("ReferenceInformationType", new[] { Text("Direct") }),
+                    new Record("Smoothing", new[] { ArrayOf('i', 4, new[] { 10, 11, 12, 13 }.SelectMany(BitConverter.GetBytes)) }));
+                File.WriteAllBytes(path, Binary(new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, positions.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, 2, ~3 }.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("Edges", new[] { ArrayOf('i', 4, Enumerable.Range(0, 4).SelectMany(BitConverter.GetBytes)) }),
+                    layer)));
+                var plan = FbxGeometryCleanup.Plan(positions, new[] { 4 }, new[] { 0, 1, 2, 3 }, null, FbxCleanupFaults.DoubledCorners);
+                Assert.AreEqual(1, plan.doubledCorners);
+
+                FbxPolygonSplitFile.ApplyCleanup(path, new Dictionary<string, FbxCleanupPlan> { ["PartMesh"] = plan });
+
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(polygon, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(edges, ReadArray(file, null, "Edges", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(smoothing, ReadArray(file, null, "Smoothing", 4, BitConverter.ToInt32), "no side of the triangle is a new smooth edge");
+            }
+            finally { File.Delete(path); }
+        }
+
+        // A point no polygon uses leaves: the skin's own blend weights and a cluster's weights keep
+        // the entries of the points that stay, renumbered.
+        [Test]
+        public void AnUnusedPointLeavesTheSkinsBlendWeightsAndTheClustersWeights()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabCleanupSkin_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                var positions = new double[] { 5, 5, 5, 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+                var geometry = new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, positions.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 1, 2, ~3 }.SelectMany(BitConverter.GetBytes)) }));
+                var skin = new Record("Deformer", new[] { Long(2), Text("MeshSkin\0\u0001Deformer"), Text("Skin") },
+                    new Record("Indexes", new[] { ArrayOf('i', 4, new[] { 0, 1, 3 }.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("BlendWeights", new[] { ArrayOf('d', 8, new[] { .1, .2, .4 }.SelectMany(BitConverter.GetBytes)) }));
+                var cluster = new Record("Deformer", new[] { Long(3), Text("MeshCluster\0\u0001SubDeformer"), Text("Cluster") },
+                    new Record("Indexes", new[] { ArrayOf('i', 4, new[] { 0, 2 }.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("Weights", new[] { ArrayOf('d', 8, new[] { .5, .6 }.SelectMany(BitConverter.GetBytes)) }));
+                Record Link(long child, long parent) => new Record("C", new[] { Text("OO"), Long(child), Long(parent) });
+                File.WriteAllBytes(path, Binary(new[] { geometry, skin, cluster }, new[] { Link(2, 1), Link(3, 2) }));
+                var plan = FbxGeometryCleanup.Plan(positions, new[] { 3 }, new[] { 1, 2, 3 }, null, FbxCleanupFaults.UnusedPoints);
+                CollectionAssert.AreEqual(new[] { 1, 2, 3 }, plan.keptPoints);
+
+                FbxPolygonSplitFile.ApplyCleanup(path, new Dictionary<string, FbxCleanupPlan> { ["PartMesh"] = plan });
+
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(new[] { 0, 1, ~2 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(new[] { 0, 2 }, ReadArray(file, "MeshSkin", "Indexes", 4, BitConverter.ToInt32), "old points 1 and 3");
+                CollectionAssert.AreEqual(new[] { .2, .4 }, ReadArray(file, "MeshSkin", "BlendWeights", 8, BitConverter.ToDouble));
+                CollectionAssert.AreEqual(new[] { 1 }, ReadArray(file, "MeshCluster", "Indexes", 4, BitConverter.ToInt32), "old point 2");
+                CollectionAssert.AreEqual(new[] { .6 }, ReadArray(file, "MeshCluster", "Weights", 8, BitConverter.ToDouble));
+            }
+            finally { File.Delete(path); }
+        }
+
+        // A side listed once for each polygon along it keeps each entry on its own polygon's corner
+        // when a cleanup reshapes the mesh around it.
+        [Test]
+        public void ACleanupKeepsARepeatedSideOnEachPolygonsOwnCorner()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabCleanupRepeatedSide_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                File.WriteAllBytes(path, RepeatedEdgeDocument());
+                var plan = new FbxCleanupPlan { polygons = new FbxPolygonSplit { sizes = new[] { 4, 3 }, corners = Enumerable.Range(0, 7).ToArray(), polygons = new[] { 0, 1 } } };
+
+                FbxPolygonSplitFile.ApplyCleanup(path, new Dictionary<string, FbxCleanupPlan> { ["PartMesh"] = plan });
+
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(Enumerable.Range(0, 7), ReadArray(file, null, "Edges", 4, BitConverter.ToInt32), "the triangle's entry for side 1-2 stays on the triangle");
+                CollectionAssert.AreEqual(Enumerable.Range(10, 7), ReadArray(file, null, "Smoothing", 4, BitConverter.ToInt32));
+            }
+            finally { File.Delete(path); }
+        }
+
         static byte[] RepeatedEdgeDocument()
         {
             var smoothing = new Record("LayerElementSmoothing", new[] { Int(0) },
@@ -354,13 +442,15 @@ namespace SashaRX.UnityMeshLab.Tests
             return Binary(geometry);
         }
 
-        static byte[] Binary(params Record[] geometry)
+        static byte[] Binary(params Record[] geometry) => Binary(geometry, Array.Empty<Record>());
+
+        static byte[] Binary(Record[] objects, Record[] connections)
         {
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
             writer.Write(Encoding.ASCII.GetBytes("Kaydara FBX Binary  \0\x1a\0")); writer.Write(7400);
-            Write(writer, new Record("Objects", new byte[0][], geometry));
-            Write(writer, new Record("Connections", new byte[0][]));
+            Write(writer, new Record("Objects", new byte[0][], objects));
+            Write(writer, new Record("Connections", new byte[0][], connections));
             writer.Write(new byte[13]); writer.Write(Encoding.ASCII.GetBytes("footer"));
             return stream.ToArray();
         }

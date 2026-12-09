@@ -1,7 +1,8 @@
-// VertexColorBakingTool.cs — the Vertex Color Baking tab, drawn through the shared layer (Editor/Ui).
-// Bake kinds: Vertex AO (GPU or CPU BVH ray tracing), Solid Color (uniform fill), Texture AO.
+// VertexColorBakingTool.cs — the Baking tab, drawn through the shared layer (Editor/Ui).
+// Vertices: AO (GPU or CPU BVH ray tracing) and Colours (a stack of layers; a solid colour is a stack of one
+// solid layer). Textures: AO from a source model into the target's UVs.
 // GPU: the tab's own run, advanced from the editor update; CPU: a UiJob (worker thread).
-// Bake & Export Variants: a UiJob, one variant (FBX, import, prefab) a step.
+// Export Variants: a UiJob, one variant (FBX, import, Prefab Variant) a step.
 // Each goes on behind another tab; progress and Cancel stand in the hub's bottom strip.
 
 using System;
@@ -15,14 +16,14 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("vertex_color_baking", MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
-    internal sealed class VertexColorBakingTool : MeshLabTab, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport
+    internal sealed partial class VertexColorBakingTool : MeshLabTab, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent, IUvToolFbxExport
     {
         UvToolContext ctx;
         UvCanvasView canvas;
         // The tab is the one shown. A bake goes on while it is not; the preview on the model is drawn only while it is.
         bool shown;
 
-        public override string ToolName  => "Vertex Color Baking";
+        public override string ToolName  => "Baking";
         public override string ToolId    => "vertex_color_baking";
         public override int    ToolOrder => 50;
 
@@ -78,29 +79,29 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] bakeModeLabels = { "GPU", "CPU" };
         static readonly string[] bakeTypeLabels = { "Ambient Occlusion", "Thickness" };
         // Hard safety ceilings prevent crafted or accidental LOD meshes from exhausting
-        // editor/GPU memory. Batches are processed separately, but their accumulated size
-        // still bounds the total bake time and retained result arrays. The mesh-count cap
-        // is deliberately generous: SameRootNearby occluder gathering legitimately
-        // collects hundreds of small meshes around a target.
+        // editor/GPU memory. A LOD is baked in parts (see BuildLodBatches), each with the
+        // occluders near its own targets; the per-part ceilings bound one part's tree and
+        // buffers, and parts are split until they fit. The per-bake ceiling bounds the
+        // retained result arrays.
         const long MaxVerticesPerLodBatch = 5_000_000;
         const long MaxIndicesPerLodBatch = 30_000_000;
         const long MaxTargetVerticesPerBake = 10_000_000;
         const int MaxMeshesPerLodBatch = 2048;
+        // A LOD's targets go to parts of at most this many, split in space, so a part's
+        // occluders are those near its own targets and not around a whole scene.
+        const int MaxTargetsPerPart = 128;
         bool applySelectedRendererOnly;
         bool applySelectedSubmeshOnly;
         int selectedSubmeshIndex;
 
-        // ── Bake Kind (AO vs Solid Color) ──
-        internal enum BakeKind { AO = 0, SolidColor = 1, TextureAO = 2 }
+        // ── What is baked: into the vertices (AO, Colours) or into a texture (AO) ──
+        // A solid colour is no kind of its own: it is the Colours stack of one solid layer.
+        internal enum BakeKind { AO = 0, TextureAO = 2, Layers = 3 }
         BakeKind bakeKind = BakeKind.AO;
-        static readonly string[] bakeKindLabels = { "Vertex AO", "Solid Color", "Texture AO" };
+        // The vertex kind shown last, so Vertices comes back to it after Textures.
+        BakeKind vertexKind = BakeKind.AO;
+        bool OnTextures => bakeKind == BakeKind.TextureAO;
         readonly TextureAoBakePanel textureAo = new TextureAoBakePanel();
-
-        // ── Solid Color variants (batch export) ──
-        List<VariantExportPipeline.Variant> variants = new List<VariantExportPipeline.Variant>
-        {
-            new VariantExportPipeline.Variant { color = Color.red, suffix = "Red" }
-        };
 
         // ── Hierarchy mode (no LODGroup, all descendant MeshRenderers as one batch) ──
         bool hierarchyMode;
@@ -120,8 +121,23 @@ namespace SashaRX.UnityMeshLab
         Dictionary<Mesh, float[]> bakedRawAO;       // raw vertex AO (no face-area fix)
         Dictionary<Mesh, float[]> bakedFaceAreaAO;  // face-area corrected AO
         Dictionary<Mesh, float[]> bakedFinalAO;     // after blend + blur + brightness/contrast
-        readonly Dictionary<Mesh, int> bakedSolidMeshes = new Dictionary<Mesh, int>();
-        Color bakedSolidColor;
+
+        // The Prefab Variants the last Bake & Export All saved, offered for the scene instances of their source
+        // prefab that were selected then.
+        sealed class VariantOffer
+        {
+            public string SourceName { get; }
+            public List<(GameObject prefab, string path)> Variants { get; }
+            public List<GameObject> Instances { get; }
+
+            public VariantOffer(string sourceName, List<(GameObject prefab, string path)> variants, List<GameObject> instances)
+            {
+                SourceName = sourceName;
+                Variants = variants;
+                Instances = instances;
+            }
+        }
+        VariantOffer variantOffer;
         float bakeTimeSeconds;
         int   bakedVertexCount;
         int   lastTargetMeshCount;
@@ -156,9 +172,16 @@ namespace SashaRX.UnityMeshLab
         class LodBakeBatch
         {
             public int lodIndex;
+            // Which part of its LOD this batch is, when the LOD's targets were split in space.
+            public int partIndex;
+            public int partCount = 1;
+            // The base of the ground plane every part of the LOD stands on; NaN: under this batch's own targets.
+            public float groundBaseY = float.NaN;
             public List<MeshEntry> targetEntries = new List<MeshEntry>();
             public List<(Mesh mesh, Matrix4x4 transform)> targetMeshes = new List<(Mesh mesh, Matrix4x4 transform)>();
             public List<(Mesh mesh, Matrix4x4 transform)> occluderMeshes = new List<(Mesh mesh, Matrix4x4 transform)>();
+            // Beside occluderMeshes: whether each occluder is collision geometry.
+            public List<bool> occluderIsCollider = new List<bool>();
             public List<Mesh> temporaryMeshesToDestroy = new List<Mesh>();
             public int renderableOccluderCount;
             public int colliderOccluderCount;
@@ -167,7 +190,90 @@ namespace SashaRX.UnityMeshLab
             // (rebake-selected adds hierarchy siblings). CollectAdditionalOccluders
             // skips them to avoid double-add.
             public HashSet<int> preAddedOccluderRendererIds;
+
+            public string Label => partCount > 1 ? $"LOD{lodIndex} part {partIndex + 1}/{partCount}" : $"LOD{lodIndex}";
+
+            public void AddOccluder(Mesh mesh, Matrix4x4 transform, bool collider)
+            {
+                occluderMeshes.Add((mesh, transform));
+                occluderIsCollider.Add(collider);
+                if (collider) colliderOccluderCount++;
+                else renderableOccluderCount++;
+            }
         }
+
+        /// <summary>
+        /// Where a batch's targets reach for occluders: each target its own bounds and radius (its bounds radius times
+        /// the Occluder Radius, never past the rays' Max Radius, which nothing farther can be hit within).
+        /// </summary>
+        internal sealed class OccluderReach
+        {
+            readonly List<Bounds> bounds = new List<Bounds>();
+            readonly List<Vector3> anchors = new List<Vector3>();
+            readonly List<float> radii = new List<float>();
+            Bounds all;
+            float widest;
+
+            internal int Count => bounds.Count;
+
+            internal void Add(Bounds targetBounds, Vector3 anchor, float radius)
+            {
+                if (bounds.Count == 0) all = targetBounds;
+                else all.Encapsulate(targetBounds);
+                bounds.Add(targetBounds);
+                anchors.Add(anchor);
+                radii.Add(radius);
+                widest = Mathf.Max(widest, radius);
+            }
+
+            /// <summary>A reach of one box: what reaches within <paramref name="radius"/> of it.</summary>
+            internal static OccluderReach Around(Bounds targetBounds, float radius)
+            {
+                var reach = new OccluderReach();
+                reach.Add(targetBounds, targetBounds.center, radius);
+                return reach;
+            }
+
+            /// <summary>Whether a candidate with these world bounds and anchor is within some target's radius.</summary>
+            internal bool Reaches(Bounds candidate, Vector3 candidateAnchor)
+            {
+                if (bounds.Count == 0) return false;
+                // The anchors lie inside their bounds: past the widest radius from all the targets nothing reaches.
+                if (MeshGeometry.BoundsDistance(all, candidate) > widest) return false;
+                for (int i = 0; i < bounds.Count; i++)
+                {
+                    if (MeshGeometry.BoundsDistance(bounds[i], candidate) <= radii[i]) return true;
+                    if ((anchors[i] - candidateAnchor).sqrMagnitude <= radii[i] * radii[i]) return true;
+                }
+                return false;
+            }
+
+            /// <summary>The distance from the nearest target's bounds to the candidate's.</summary>
+            internal float Distance(Bounds candidate)
+            {
+                float nearest = float.PositiveInfinity;
+                for (int i = 0; i < bounds.Count; i++)
+                    nearest = Mathf.Min(nearest, MeshGeometry.BoundsDistance(bounds[i], candidate));
+                return nearest;
+            }
+        }
+
+        /// <summary>
+        /// How far a target with these bounds reaches for occluders: its bounds radius times the Occluder Radius (any
+        /// distance in Self Only, where only the other baked meshes occlude), and never past Max Radius, the rays' length.
+        /// </summary>
+        static float OccluderReachOf(Bounds targetBounds, VertexAOSettings settings)
+        {
+            float radius = settings.occluderMode == VertexAOOccluderMode.SelfOnly
+                ? float.PositiveInfinity
+                : Mathf.Max(targetBounds.extents.magnitude * settings.occluderRadiusMultiplier, 0.01f);
+            if (settings.maxRadius > 0f)
+                radius = Mathf.Min(radius, settings.maxRadius * 1.01f + 0.01f);
+            return radius;
+        }
+
+        static VertexAOSettings SettingsFor(LodBakeBatch batch, VertexAOSettings settings)
+            => batch == null || settings == null || float.IsNaN(batch.groundBaseY) ? settings : settings.OnGround(batch.groundBaseY);
 
         protected override void OnActivated()
         {
@@ -181,6 +287,7 @@ namespace SashaRX.UnityMeshLab
             hierarchyEntriesBuilt = false;
             ScheduleHierarchyRefresh();
             if (!BakeInFlight) ActivatePreview();
+            if (bakeKind == BakeKind.Layers) RequestLayers();
         }
 
         public void BeforeAssetWrite() => RestorePreview();
@@ -251,6 +358,7 @@ namespace SashaRX.UnityMeshLab
 
         void Forget()
         {
+            ForgetLayers();
             CancelGpuJob();
             ClearResults();
             hierarchyEntries.Clear();
@@ -263,6 +371,7 @@ namespace SashaRX.UnityMeshLab
 
         public override void OnRefresh()
         {
+            ForgetLayers();
             textureAo.Clear();
             CancelGpuJob();
             RestorePreview();
@@ -323,7 +432,9 @@ namespace SashaRX.UnityMeshLab
             hierarchyRefreshQueued = false;
             // While the preview is on, the MeshFilters hold its clones: the list waits for the model's own meshes.
             if (!shown || !hierarchyMode || previewActive) return;
+            bool layerPreview = HideLayerPreviewForRefresh();
             RefreshHierarchyEntriesIfNeeded();
+            ShowLayerPreviewAfterRefresh(layerPreview);
             Repaint();
         }
 
@@ -445,7 +556,6 @@ namespace SashaRX.UnityMeshLab
 
         void ClearResults()
         {
-            bakedSolidMeshes.Clear();
             bakedRawAO = null;
             bakedFaceAreaAO = null;
             bakedFinalAO = null;
@@ -565,18 +675,28 @@ namespace SashaRX.UnityMeshLab
                 occluderModeIndex = UiFields.Popup("Occluders", "Self Only: only the meshes baked occlude.\nSame Root + Nearby: other meshes of the model's root near them occlude too.",
                     occluderModeIndex, occluderModeLabels);
                 if ((VertexAOOccluderMode)occluderModeIndex == VertexAOOccluderMode.SelfOnly) return;
-                occluderRadiusMultiplier = UiFields.Slider("Occluder Radius", "Nearby meshes occlude when their bounds are within this multiple of the baked meshes' bounds radius.",
+                occluderRadiusMultiplier = UiFields.Slider("Occluder Radius", "Nearby meshes occlude when their bounds are within this multiple of a baked mesh's bounds radius, and never farther than Max Radius, the rays' length. A large selection is baked in parts, each with the occluders near its own meshes.",
                     occluderRadiusMultiplier, 0.25f, 8f);
                 includeCollisionOccluders = UiFields.Check("Collision Occludes", "The root's collision meshes occlude too; without live collision objects, the sidecar's.",
                     includeCollisionOccluders);
             });
         }
 
-        static readonly GUIContent[] BakeKindOptions =
+        static readonly GUIContent[] TargetOptions =
         {
-            new GUIContent("Vertex AO", "Ambient occlusion or thickness into a vertex channel."),
-            new GUIContent("Solid Color", "One colour into the vertex colours, a variant FBX per colour."),
-            new GUIContent("Texture AO", "Ambient occlusion from a source model into a texture in the target's UVs."),
+            new GUIContent("Vertices", "Bake into the meshes' vertices: AO into a vertex channel, colours from a stack of layers."),
+            new GUIContent("Textures", "Bake into a texture in the target's UVs."),
+        };
+
+        static readonly GUIContent[] VertexKindOptions =
+        {
+            new GUIContent("AO", "Ambient occlusion or thickness into a vertex channel."),
+            new GUIContent("Colours", "Vertex colours from a stack of layers: one solid colour, gradients, noise, palettes per piece, masks, blends. Variants are saved as FBX files of their own."),
+        };
+
+        static readonly GUIContent[] TextureKindOptions =
+        {
+            new GUIContent("AO", "Ambient occlusion from a source model into a texture in the target's UVs."),
         };
 
         public override void OnDrawSidebar()
@@ -601,112 +721,62 @@ namespace SashaRX.UnityMeshLab
                 UiSection.Gap();
                 DrawApplyAndExportRow();
             }
-            else if (bakeKind == BakeKind.TextureAO)
+            else if (bakeKind == BakeKind.Layers)
+                DrawLayers();
+            else
             {
                 var targets = ActiveEntries().Where(e => e.include && e.originalMesh && e.renderer &&
                     (hierarchyMode || e.lodIndex == ctx.PreviewLod)).ToList();
                 textureAo.Draw(targets, ResolveOccluderRoot(targets));
             }
-            else
-            {
-                DrawSolidColorSettings();
-                UiSection.Gap();
-                DrawSolidBakeActionsRow();
-            }
         }
 
         public bool GetUvContent(List<MeshEntry> entries)
-            => bakeKind == BakeKind.TextureAO && textureAo.GetUvContent(entries);
+            => OnTextures && textureAo.GetUvContent(entries);
         public bool Get3DContent(List<MeshViewport3D.Item> items)
-            => bakeKind == BakeKind.TextureAO && textureAo.Get3DContent(items);
+            => OnTextures && textureAo.Get3DContent(items);
         public void OnDraw3D(MeshViewport3D view) { }
 
+        // Vertices or Textures, then what is baked there. A row of one choice is not drawn.
         void DrawBakeKindSelector()
         {
-            int newKind;
+            BakeKind kind = bakeKind;
             using (new EditorGUILayout.HorizontalScope())
-                newKind = UiActions.Segments((int)bakeKind, BakeKindOptions);
-            if (newKind == (int)bakeKind) return;
-            bakeKind = (BakeKind)newKind;
+            {
+                int target = UiActions.Segments(OnTextures ? 1 : 0, TargetOptions);
+                if (target != (OnTextures ? 1 : 0))
+                    kind = target == 1 ? BakeKind.TextureAO : vertexKind;
+            }
+            if (kind != BakeKind.TextureAO)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    int index = UiActions.Segments(kind == BakeKind.Layers ? 1 : 0, VertexKindOptions);
+                    kind = index == 1 ? BakeKind.Layers : BakeKind.AO;
+                }
+            else if (TextureKindOptions.Length > 1)
+                using (new EditorGUILayout.HorizontalScope())
+                    UiActions.Segments(0, TextureKindOptions);
+            SetBakeKind(kind);
+        }
+
+        void SetBakeKind(BakeKind kind)
+        {
+            if (kind == bakeKind) return;
+            bakeKind = kind;
+            if (kind != BakeKind.TextureAO) vertexKind = kind;
             if (bakeKind != BakeKind.AO && previewActive)
                 RestorePreview();
+            if (bakeKind != BakeKind.Layers) RestoreLayerPreview();
+            else RequestLayers();
+            if (bakeKind == BakeKind.AO && !BakeInFlight) ActivatePreview();
             Repaint();
         }
 
-        void DrawSolidColorSettings() => UiSection.Draw("Solid Color Variants", () =>
+        void ExecuteBakeAndExportVariants(List<VariantExportPipeline.Variant> toExport)
         {
-            int? removeIndex = null;
-            for (int i = 0; i < variants.Count; i++)
+            if (toExport.Count == 0)
             {
-                var v = variants[i];
-                using (UiList.Row())
-                {
-                    v.color = EditorGUILayout.ColorField(GUIContent.none, v.color, true, true, false, GUILayout.Width(UiTheme.RowWideButtonWidth));
-                    v.suffix = EditorGUILayout.TextField(v.suffix, GUILayout.Width(UiFields.FieldWidth));
-                    if (UiActions.Row("−", "Remove this variant.", UiTheme.RowIconButtonWidth, UiRole.Danger,
-                            variants.Count <= 1 ? "At least one variant stays." : null))
-                        removeIndex = i;
-                    GUILayout.FlexibleSpace();
-                }
-                variants[i] = v; // struct write-back
-            }
-            if (removeIndex.HasValue) variants.RemoveAt(removeIndex.Value);
-
-            if (UiActions.Button("Add Variant", "Another colour, saved as another FBX."))
-                variants.Add(new VariantExportPipeline.Variant { color = Color.white, suffix = $"Variant{variants.Count + 1}" });
-
-            string fbxPath = ctx?.SourceFbxPath;
-            string baseName = !string.IsNullOrEmpty(fbxPath) ? System.IO.Path.GetFileNameWithoutExtension(fbxPath) : "(no FBX)";
-            UiStatus.Note("Writes " + string.Join(", ", variants.Select(v => $"{baseName}_{v.suffix}.fbx")) +
-                ". Collision meshes are skipped; a file there is overwritten.");
-        });
-
-        void DrawSolidBakeActionsRow()
-        {
-            if (UiActions.Primary("Bake & Export All",
-                    "Paint each variant's colour and write its FBX next to the source, and its prefab next to the source prefab. " +
-                    "The window stays live; Cancel in the strip stops between two variants.", UiJob.BusyReason))
-                Later(ExecuteBakeAndExportVariants);
-            if (UiActions.Button("Preview First Variant", "Paint the first variant's colour on the model, to look at it. Nothing is written.", UiRole.Check))
-                ExecuteBakeFirstVariant();
-        }
-
-        void ExecuteBakeFirstVariant()
-        {
-            bakedSolidMeshes.Clear();
-            if (variants.Count == 0)
-            {
-                UvtLog.Warn("[Vertex Colors] No variants defined.");
-                return;
-            }
-            var entries = ActiveEntries()
-                .Where(e => e.include && e.renderer != null)
-                .ToList();
-            if (entries.Count == 0)
-            {
-                UvtLog.Warn("[Vertex Colors] No meshes selected.");
-                return;
-            }
-            var first = variants[0];
-            int painted = VariantExportPipeline.BakeSolidColorOnEntries(entries, first.color);
-            if (painted == 0)
-            {
-                UvtLog.Warn("[Vertex Colors] Nothing painted (all collision, excluded, or empty).");
-                return;
-            }
-            bakedSolidColor = first.color;
-            foreach (var mesh in VariantExportPipeline.PaintableMeshes(entries))
-                bakedSolidMeshes[mesh] = EditorUtility.GetDirtyCount(mesh);
-            string hex = ColorUtility.ToHtmlStringRGBA(first.color);
-            UvtLog.Info($"[Vertex Colors] Preview: '{first.suffix}' #{hex} on {painted} mesh(es).");
-            Repaint();
-        }
-
-        void ExecuteBakeAndExportVariants()
-        {
-            if (variants.Count == 0)
-            {
-                UvtLog.Warn("[Vertex Colors] No variants defined.");
+                UvtLog.Warn("[Vertex Colors] No variants to export.");
                 return;
             }
             // Copies: the job reads them over several frames, and an Include box changed meanwhile must not
@@ -761,22 +831,28 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            var sourcePrefab = ResolveSourcePrefab();
+            var fbxExporter = ctx.Assets;
+
+            var selected = SelectedObject();
+            var sourcePrefab = VariantExportPipeline.SourcePrefabOf(selected);
             if (sourcePrefab == null)
                 UvtLog.Warn("[Vertex Colors] No source prefab on selection — exporting FBX only.");
 
-            // One variant a step, the window live: its FBX, its import and its prefab, whole. Cancel in the strip
-            // stops between two variants; the ones done stay written.
-            var batch = variants.ToList();
+            // One variant a step, the window live: its FBX, its import and its Prefab Variant, whole. Cancel in the
+            // strip stops between two variants; the ones done stay written. The variants' stacks are copied, so an
+            // edit in the list meanwhile does not reach the variants still to come.
+            var batch = toExport.Select(v => { v.stack = v.stack?.Clone(); return v; }).ToList();
             var results = new List<VariantExportPipeline.Result>();
-            var assets = ctx.Assets;
-            var job = new UiJob("Bake & Export Variants")
+            var modelRoot = LayerModelRoot(entries);
+            var stackInput = LayerStackInput();
+            var job = new UiJob("Export Variants")
                 .InSlices("Writing " + batch.Count + " variant(s)", () => VariantExportPipeline.ExportVariantSteps(
-                    assets, sourceFbxPath, sourcePrefab, entries, batch,
-                    VariantExportPipeline.ConflictPolicy.Overwrite, results))
+                    fbxExporter, sourceFbxPath, sourcePrefab, entries, batch,
+                    VariantExportPipeline.ConflictPolicy.Overwrite, results, modelRoot, stackInput))
                 .Then((outcome, error) =>
                 {
                     ReportVariants(results, batch.Count, outcome);
+                    OfferVariants(results, sourcePrefab, selected);
                     Repaint();
                 });
             if (!Run(job))
@@ -793,15 +869,81 @@ namespace SashaRX.UnityMeshLab
                 if (!r.ok) UvtLog.Error($"[Vertex Colors] '{r.suffix}': {r.error}");
         }
 
-        // The prefab the variants are cloned from: the nearest prefab around what the variants are painted from,
-        // the root of Hierarchy mode or the model the context shows. In Hierarchy mode the context may still hold
-        // an earlier selection; its prefab is not the one painted.
-        internal GameObject ResolveSourcePrefab()
+        // The Prefab Variants just saved, offered for the selected instances of their source prefab.
+        void OfferVariants(List<VariantExportPipeline.Result> results, GameObject sourcePrefab, GameObject selected)
         {
-            if (hierarchyMode) return VariantExportPipeline.SourcePrefabOf(hierarchyRoot);
-            if (ctx?.LodGroup != null) return VariantExportPipeline.SourcePrefabOf(ctx.LodGroup.gameObject);
-            var first = ctx?.MeshEntries != null && ctx.MeshEntries.Count > 0 ? ctx.MeshEntries[0].renderer : null;
-            return VariantExportPipeline.SourcePrefabOf(first != null ? first.gameObject : null);
+            variantOffer = null;
+            var saved = results.Where(r => r.ok && !string.IsNullOrEmpty(r.prefabPath))
+                .Select(r => (prefab: AssetDatabase.LoadAssetAtPath<GameObject>(r.prefabPath), path: r.prefabPath))
+                .Where(v => v.prefab != null).ToList();
+            if (sourcePrefab != null && saved.Count > 0)
+            {
+                variantOffer = new VariantOffer(sourcePrefab.transform.root.name, saved,
+                    VariantExportPipeline.InstancesOf(sourcePrefab, Selection.gameObjects.Append(selected)));
+            }
+        }
+
+        // The prefab the variants are made from: the nearest prefab around what they are painted from.
+        internal GameObject ResolveSourcePrefab() => VariantExportPipeline.SourcePrefabOf(SelectedObject());
+
+        // The object the model was selected through: the root of Hierarchy mode, else the LODGroup's, else the
+        // first mesh's. In Hierarchy mode the context may still hold an earlier selection; its prefab is not the
+        // one painted.
+        GameObject SelectedObject()
+        {
+            if (hierarchyMode) return hierarchyRoot;
+            GameObject go = ctx?.LodGroup != null ? ctx.LodGroup.gameObject : null;
+            if (go == null && ctx?.MeshEntries != null && ctx.MeshEntries.Count > 0)
+                go = ctx.MeshEntries[0].renderer != null ? ctx.MeshEntries[0].renderer.gameObject : null;
+            return go;
+        }
+
+        // The variants just saved, each with a button that puts it in place of the selected instances.
+        void DrawVariantOffer()
+        {
+            if (variantOffer == null) return;
+            variantOffer.Instances.RemoveAll(i => i == null);
+            UiSection.Gap();
+            UiSection.Draw("Prefab Variants", () =>
+            {
+                var offer = variantOffer;
+                var prefabs = offer.Variants.Where(v => v.prefab != null).ToList();
+                foreach (var (prefab, path) in prefabs)
+                    UiStatus.Line(UiState.Ok, $"{prefab.name}: a Prefab Variant of {offer.SourceName}", path);
+                foreach (var prefab in prefabs.Select(v => v.prefab))
+                    DrawUseVariantButton(offer, prefab);
+                if (UiActions.Button("Keep the Scene as It Is", "Close this offer; the variants stay in the project."))
+                    variantOffer = null;
+            });
+        }
+
+        void DrawUseVariantButton(VariantOffer offer, GameObject prefab)
+        {
+            int count = offer.Instances.Count;
+            string blockedBy = count == 0
+                ? $"No instance of {offer.SourceName} was selected in the scene. A prefab inside another prefab's instance is changed in that prefab."
+                : UiJob.BusyReason;
+            string instances = count == 1 ? "1 Instance" : $"{count} Instances";
+            if (UiActions.Button($"Use {prefab.name} on {instances}",
+                    $"The selected instance(s) of {offer.SourceName} become instances of {prefab.name}: their place, name and overrides stay. Undo puts them back.",
+                    UiRole.Apply, blockedBy))
+                Later(() => UseVariant(prefab));
+        }
+
+        void UseVariant(GameObject prefab)
+        {
+            if (variantOffer == null || prefab == null) return;
+            // The shown model gives back its preview and working meshes first: a mesh swapped in for a preview
+            // would otherwise stay on the instances as an override of the variant.
+            RestorePreview();
+            ctx?.RefreshShown();
+            int swapped = VariantExportPipeline.UseVariant(variantOffer.Instances, prefab);
+            UvtLog.Info($"[Vertex Colors] {swapped} instance(s) of '{variantOffer.SourceName}' now use '{prefab.name}'.");
+            variantOffer = null;
+            // The instances show the variant FBX's meshes now: the model is read again, with them and that FBX.
+            ctx?.RefreshShown();
+            OnRefresh();
+            Repaint();
         }
 
         // Bake, Load from Mesh and, in Hierarchy mode, Rebake Selected. A bake in flight shows in the strip at the
@@ -912,7 +1054,7 @@ namespace SashaRX.UnityMeshLab
             => FbxSaveSelection.Draw(hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteFoldout, ref fbxOverwriteScroll, listVisibleRows);
 
         bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null && cpuJob == null &&
-            bakeKind != BakeKind.TextureAO && ActiveEntries().Any(IsSaveEntry);
+            !OnTextures && ActiveEntries().Any(IsSaveEntry);
         public bool CanExportFbx => HasSaveEntries && ActiveEntries().Any(e => IsSaveEntry(e) &&
             SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(e.fbxMesh)) &&
             (!hierarchyMode || !fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) || use));
@@ -920,12 +1062,7 @@ namespace SashaRX.UnityMeshLab
         bool IsSaveEntry(MeshEntry entry)
         {
             if (entry == null || !entry.include || entry.originalMesh == null || MeshNaming.IsCollision(entry.originalMesh.name)) return false;
-            if (bakeKind == BakeKind.SolidColor)
-            {
-                var mesh = ctx.Assets.GetResultMesh(entry);
-                return variants.Count > 0 && variants[0].color.Equals(bakedSolidColor) && mesh != null &&
-                    bakedSolidMeshes.TryGetValue(mesh, out int revision) && EditorUtility.GetDirtyCount(mesh) == revision;
-            }
+            if (bakeKind == BakeKind.Layers) return IsLayerSaveEntry(entry);
             if (bakeKind != BakeKind.AO) return false;
             if (applySelectedRendererOnly && entry.renderer != (Selection.activeGameObject != null
                 ? Selection.activeGameObject.GetComponentInParent<Renderer>() : null)) return false;
@@ -949,8 +1086,8 @@ namespace SashaRX.UnityMeshLab
                     int uv = VertexChannels.UvChannel(TargetChannel);
                     copy.writtenChannels = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 }
-                // So is a baked solid colour: a Read/Write-disabled import would otherwise count as unedited.
-                else if (bakeKind == BakeKind.SolidColor)
+                // So are applied colours: a Read/Write-disabled import would otherwise count as unedited.
+                else if (bakeKind == BakeKind.Layers)
                     copy.writtenChannels = FbxExportIntent.VertexColors;
                 entries.Add(copy);
             }
@@ -1118,36 +1255,8 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var batch in batches)
             {
-                int meshCount = batch.targetMeshes.Count + batch.occluderMeshes.Count;
-                if (meshCount > MaxMeshesPerLodBatch)
-                {
-                    error = $"LOD{batch.lodIndex} contains {meshCount:N0} meshes ({batch.targetMeshes.Count:N0} targets, " +
-                            $"{batch.occluderMeshes.Count:N0} occluders nearby); the safety limit is {MaxMeshesPerLodBatch:N0}. " +
-                            (batch.occluderMeshes.Count > batch.targetMeshes.Count
-                                ? "The occluders are gathered around the largest target: lower the occluder radius, set Self Only, or leave the largest target out."
-                                : "Select fewer objects to bake at once.");
+                if (!PartFits(batch, out error))
                     return false;
-                }
-
-                long batchVertices = 0;
-                ulong batchIndices = 0;
-                foreach (var (mesh, _) in batch.targetMeshes.Concat(batch.occluderMeshes))
-                {
-                    if (mesh == null)
-                        continue;
-
-                    batchVertices += mesh.vertexCount;
-                    for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
-                        batchIndices += mesh.GetIndexCount(submesh);
-
-                    if (batchVertices > MaxVerticesPerLodBatch || batchIndices > (ulong)MaxIndicesPerLodBatch)
-                    {
-                        error = $"LOD{batch.lodIndex} requires {batchVertices:N0} vertices and {batchIndices:N0} indices; " +
-                                $"the per-LOD safety limits are {MaxVerticesPerLodBatch:N0} vertices and " +
-                                $"{MaxIndicesPerLodBatch:N0} indices. Exclude or simplify meshes before baking.";
-                        return false;
-                    }
-                }
 
                 foreach (var (mesh, _) in batch.targetMeshes)
                     totalTargetVertices += mesh != null ? mesh.vertexCount : 0;
@@ -1155,7 +1264,7 @@ namespace SashaRX.UnityMeshLab
                 if (totalTargetVertices > MaxTargetVerticesPerBake)
                 {
                     error = $"the selected LODs contain {totalTargetVertices:N0} target vertices " +
-                            $"(reached at LOD{batch.lodIndex}); the per-bake safety limit is " +
+                            $"(reached at {batch.Label}); the per-bake safety limit is " +
                             $"{MaxTargetVerticesPerBake:N0}. Exclude or simplify meshes before baking.";
                     return false;
                 }
@@ -1163,6 +1272,50 @@ namespace SashaRX.UnityMeshLab
 
             error = null;
             return true;
+        }
+
+        /// <summary>Whether one batch's targets and occluders fit the per-part ceilings; the reason when they do not.</summary>
+        static bool PartFits(LodBakeBatch batch, out string error)
+        {
+            int meshCount = batch.targetMeshes.Count + batch.occluderMeshes.Count;
+            if (meshCount > MaxMeshesPerLodBatch)
+            {
+                error = $"{batch.Label} contains {meshCount:N0} meshes ({batch.targetMeshes.Count:N0} targets, " +
+                        $"{batch.occluderMeshes.Count:N0} occluders nearby); the safety limit is {MaxMeshesPerLodBatch:N0}. " +
+                        "Lower the occluder radius or Max Radius.";
+                return false;
+            }
+
+            long vertices = 0;
+            ulong indices = 0;
+            foreach (var (mesh, _) in batch.targetMeshes.Concat(batch.occluderMeshes))
+            {
+                if (mesh == null)
+                    continue;
+                vertices += mesh.vertexCount;
+                indices += IndexCount(mesh);
+                if (vertices > MaxVerticesPerLodBatch || indices > (ulong)MaxIndicesPerLodBatch)
+                {
+                    error = $"{batch.Label} requires {vertices:N0} vertices and {indices:N0} indices with its occluders; " +
+                            $"the per-part safety limits are {MaxVerticesPerLodBatch:N0} vertices and " +
+                            $"{MaxIndicesPerLodBatch:N0} indices. " +
+                            (batch.targetMeshes.Count == 1
+                                ? $"Its target \"{batch.targetMeshes[0].mesh?.name}\" is too large: exclude or simplify it."
+                                : "Exclude or simplify meshes before baking.");
+                    return false;
+                }
+            }
+
+            error = null;
+            return true;
+        }
+
+        static ulong IndexCount(Mesh mesh)
+        {
+            ulong indices = 0;
+            for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
+                indices += mesh.GetIndexCount(submesh);
+            return indices;
         }
 
         MeshEntry FindSelectedHierarchyEntry()
@@ -1193,26 +1346,22 @@ namespace SashaRX.UnityMeshLab
 
             var settings = BuildSettingsFromUI();
 
-            // Single-target batch; other hierarchy targets become occluders so
-            // the context matches a full bake. CollectAdditionalOccluders then
-            // layers in nearby / collision geometry per user's occluder mode
-            // (skipping renderers we pre-added here to avoid double-add).
-            var batch = new LodBakeBatch { lodIndex = 0 };
-            batch.targetEntries.Add(selEntry);
-            batch.targetMeshes.Add((selectedMesh, selEntry.renderer.transform.localToWorldMatrix));
-            batch.preAddedOccluderRendererIds = new HashSet<int>();
-
+            // Single-target batch, as one part of a full bake: the other hierarchy targets within its reach occlude
+            // it, CollectAdditionalOccluders layers in nearby / collision geometry per the occluder mode (skipping
+            // the renderers pre-added), and it stands on the ground of the whole hierarchy.
+            var target = PartTargetOf(selEntry, selectedMesh);
+            var included = new List<PartTarget>();
             foreach (var e in hierarchyEntries)
             {
-                if (e == selEntry || !e.include || e.renderer == null) continue;
-                Mesh m = e.originalMesh ?? e.fbxMesh;
-                if (m == null) continue;
-                batch.occluderMeshes.Add((m, e.renderer.transform.localToWorldMatrix));
-                batch.renderableOccluderCount++;
-                batch.preAddedOccluderRendererIds.Add(e.renderer.GetInstanceID());
+                if (!e.include || e.renderer == null) continue;
+                Mesh m = e == selEntry ? selectedMesh : e.originalMesh ?? e.fbxMesh;
+                if (m != null) included.Add(e == selEntry ? target : PartTargetOf(e, m));
             }
-
-            CollectAdditionalOccluders(batch, hierarchyEntries, settings);
+            if (!included.Contains(target)) included.Add(target);
+            var batch = BuildPart(0, new List<PartTarget> { target }, included,
+                included.Min(t => t.bounds.min.y), hierarchyEntries, settings);
+            if (!PartFits(batch, out _))
+                KeepNearestOccluders(batch);
 
             RunBatches(
                 new List<LodBakeBatch> { batch },
@@ -1221,13 +1370,40 @@ namespace SashaRX.UnityMeshLab
                 seedFromExisting: true);
         }
 
+        // A target of a part: its entry, mesh, placement and world bounds.
+        sealed class PartTarget
+        {
+            public MeshEntry entry;
+            public Mesh mesh;
+            public Matrix4x4 matrix;
+            public Bounds bounds;
+            public Vector3 anchor;
+        }
+
+        static PartTarget PartTargetOf(MeshEntry entry, Mesh mesh)
+        {
+            var matrix = entry.renderer.transform.localToWorldMatrix;
+            return new PartTarget
+            {
+                entry = entry, mesh = mesh, matrix = matrix,
+                bounds = GetRendererWorldBounds(entry.renderer, mesh, matrix),
+                anchor = GetRendererWorldAnchor(entry.renderer, mesh, matrix)
+            };
+        }
+
+        /// <summary>
+        /// The bake's batches: per LOD, its targets in parts split in space, each part with the occluders within reach
+        /// of its own targets (the targets of the other parts among them). A part over the safety limits is split
+        /// again; a single target still over them keeps its nearest occluders. Every part of a LOD stands on the
+        /// LOD's ground.
+        /// </summary>
         List<LodBakeBatch> BuildLodBatches(List<MeshEntry> entries, VertexAOSettings settings)
         {
             var batches = new List<LodBakeBatch>();
 
             foreach (var group in entries.GroupBy(e => e.lodIndex).OrderBy(g => g.Key))
             {
-                var batch = new LodBakeBatch { lodIndex = group.Key };
+                var targets = new List<PartTarget>();
                 foreach (var entry in group)
                 {
                     if (entry?.renderer == null)
@@ -1237,27 +1413,165 @@ namespace SashaRX.UnityMeshLab
                     if (mesh == null)
                         continue;
 
-                    batch.targetEntries.Add(entry);
-                    batch.targetMeshes.Add((mesh, entry.renderer.transform.localToWorldMatrix));
+                    targets.Add(PartTargetOf(entry, mesh));
                 }
 
-                if (batch.targetMeshes.Count == 0)
-                {
-                    DisposeBatchTemporaryMeshes(batch);
+                if (targets.Count == 0)
                     continue;
-                }
 
-                CollectAdditionalOccluders(batch, entries, settings);
-                batches.Add(batch);
+                float groundBaseY = targets.Min(t => t.bounds.min.y);
+                var parts = new List<LodBakeBatch>();
+                BuildParts(group.Key, targets, targets, groundBaseY, entries, settings, parts);
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    parts[i].partIndex = i;
+                    parts[i].partCount = parts.Count;
+                    // One part bakes as the whole LOD did, on its own targets' ground.
+                    if (parts.Count == 1) parts[i].groundBaseY = float.NaN;
+                }
+                if (parts.Count > 1)
+                    UvtLog.Info($"[Vertex AO] LOD{group.Key}: {targets.Count:N0} targets baked in {parts.Count} parts, " +
+                                "each with the occluders near its own targets.");
+                batches.AddRange(parts);
             }
 
             return batches;
         }
 
+        void BuildParts(int lodIndex, List<PartTarget> part, List<PartTarget> lodTargets, float groundBaseY,
+            List<MeshEntry> entries, VertexAOSettings settings, List<LodBakeBatch> parts)
+        {
+            if (part.Count > MaxTargetsPerPart)
+            {
+                SplitPart(lodIndex, part, lodTargets, groundBaseY, entries, settings, parts);
+                return;
+            }
+
+            var batch = BuildPart(lodIndex, part, lodTargets, groundBaseY, entries, settings);
+            if (PartFits(batch, out _))
+            {
+                parts.Add(batch);
+                return;
+            }
+            if (part.Count > 1)
+            {
+                DisposeBatchTemporaryMeshes(batch);
+                SplitPart(lodIndex, part, lodTargets, groundBaseY, entries, settings, parts);
+                return;
+            }
+            KeepNearestOccluders(batch);
+            parts.Add(batch);
+        }
+
+        void SplitPart(int lodIndex, List<PartTarget> part, List<PartTarget> lodTargets, float groundBaseY,
+            List<MeshEntry> entries, VertexAOSettings settings, List<LodBakeBatch> parts)
+        {
+            // Halves at the median along the longest side of the targets' centres.
+            var box = new Bounds(part[0].bounds.center, Vector3.zero);
+            foreach (var t in part) box.Encapsulate(t.bounds.center);
+            var size = box.size;
+            int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+            var sorted = part.OrderBy(t => t.bounds.center[axis]).ToList();
+            int half = sorted.Count / 2;
+            BuildParts(lodIndex, sorted.GetRange(0, half), lodTargets, groundBaseY, entries, settings, parts);
+            BuildParts(lodIndex, sorted.GetRange(half, sorted.Count - half), lodTargets, groundBaseY, entries, settings, parts);
+        }
+
+        LodBakeBatch BuildPart(int lodIndex, List<PartTarget> part, List<PartTarget> lodTargets, float groundBaseY,
+            List<MeshEntry> entries, VertexAOSettings settings)
+        {
+            var batch = new LodBakeBatch { lodIndex = lodIndex, groundBaseY = groundBaseY };
+            var reach = new OccluderReach();
+            var inPart = new HashSet<MeshEntry>();
+            foreach (var t in part)
+            {
+                batch.targetEntries.Add(t.entry);
+                batch.targetMeshes.Add((t.mesh, t.matrix));
+                reach.Add(t.bounds, t.anchor, OccluderReachOf(t.bounds, settings));
+                inPart.Add(t.entry);
+            }
+
+            // The LOD's other targets occlude this part as they did when the LOD was baked whole, in any occluder mode.
+            if (part.Count < lodTargets.Count)
+            {
+                batch.preAddedOccluderRendererIds = new HashSet<int>();
+                foreach (var t in lodTargets)
+                {
+                    if (inPart.Contains(t.entry) || !reach.Reaches(t.bounds, t.anchor))
+                        continue;
+                    batch.AddOccluder(t.mesh, t.matrix, collider: false);
+                    batch.preAddedOccluderRendererIds.Add(t.entry.renderer.GetInstanceID());
+                }
+            }
+
+            CollectAdditionalOccluders(batch, entries, settings, reach);
+            return batch;
+        }
+
+        /// <summary>
+        /// A single target whose occluders still pass the per-part limits keeps the nearest of them, as many as fit:
+        /// the far ones darken it least.
+        /// </summary>
+        static void KeepNearestOccluders(LodBakeBatch batch)
+        {
+            if (batch.targetMeshes.Count == 0 || batch.occluderMeshes.Count == 0)
+                return;
+
+            var reach = new OccluderReach();
+            long vertices = 0;
+            ulong indices = 0;
+            foreach (var (mesh, matrix) in batch.targetMeshes)
+            {
+                if (mesh == null) continue;
+                var bounds = TransformBounds(mesh.bounds, matrix);
+                reach.Add(bounds, bounds.center, 0f);
+                vertices += mesh.vertexCount;
+                indices += IndexCount(mesh);
+            }
+
+            var order = Enumerable.Range(0, batch.occluderMeshes.Count)
+                .OrderBy(i => batch.occluderMeshes[i].mesh == null
+                    ? float.PositiveInfinity
+                    : reach.Distance(TransformBounds(batch.occluderMeshes[i].mesh.bounds, batch.occluderMeshes[i].transform)))
+                .ToList();
+
+            var kept = new List<(Mesh mesh, Matrix4x4 transform)>();
+            var keptIsCollider = new List<bool>();
+            int meshes = batch.targetMeshes.Count;
+            foreach (int i in order)
+            {
+                var mesh = batch.occluderMeshes[i].mesh;
+                if (mesh == null) continue;
+                long nextVertices = vertices + mesh.vertexCount;
+                ulong nextIndices = indices + IndexCount(mesh);
+                if (meshes + 1 > MaxMeshesPerLodBatch)
+                    break;
+                // A large occluder that does not fit is passed over: a smaller one farther on still may.
+                if (nextVertices > MaxVerticesPerLodBatch || nextIndices > (ulong)MaxIndicesPerLodBatch)
+                    continue;
+                meshes++;
+                vertices = nextVertices;
+                indices = nextIndices;
+                kept.Add(batch.occluderMeshes[i]);
+                keptIsCollider.Add(batch.occluderIsCollider[i]);
+            }
+
+            int dropped = batch.occluderMeshes.Count - kept.Count;
+            batch.occluderMeshes = kept;
+            batch.occluderIsCollider = keptIsCollider;
+            batch.colliderOccluderCount = keptIsCollider.Count(c => c);
+            batch.renderableOccluderCount = kept.Count - batch.colliderOccluderCount;
+            if (dropped > 0)
+                UvtLog.Warn($"[Vertex AO] \"{batch.targetMeshes[0].mesh?.name}\": {dropped:N0} of its farthest occluders " +
+                            $"left out to stay within the per-part limits ({MaxMeshesPerLodBatch:N0} meshes, " +
+                            $"{MaxVerticesPerLodBatch:N0} vertices). Lower the occluder radius or Max Radius to bake with fewer.");
+        }
+
         void CollectAdditionalOccluders(
             LodBakeBatch batch,
             List<MeshEntry> allEntries,
-            VertexAOSettings settings)
+            VertexAOSettings settings,
+            OccluderReach reach)
         {
             if (batch == null || batch.targetEntries.Count == 0)
                 return;
@@ -1273,20 +1587,6 @@ namespace SashaRX.UnityMeshLab
             var candidateRenderers = root.GetComponentsInChildren<Renderer>(true);
             if (candidateRenderers == null || candidateRenderers.Length == 0)
                 return;
-
-            var targetAnchors = ComputeTargetAnchors(batch.targetEntries, out Bounds targetBounds, out var perTargetBounds);
-            // Base the radius on the largest single target extent (not the
-            // encapsulated extent), so spread-out target sets don't inflate
-            // the radius into absurd values that pull in irrelevant geometry.
-            float largestTargetExtent = 0f;
-            for (int i = 0; i < perTargetBounds.Count; i++)
-            {
-                float e = perTargetBounds[i].extents.magnitude;
-                if (e > largestTargetExtent) largestTargetExtent = e;
-            }
-            if (largestTargetExtent <= 0f)
-                largestTargetExtent = targetBounds.extents.magnitude;
-            float effectiveRadius = Mathf.Max(largestTargetExtent * settings.occluderRadiusMultiplier, 0.01f);
 
             var targetRendererIds = new HashSet<int>(
                 batch.targetEntries
@@ -1348,21 +1648,20 @@ namespace SashaRX.UnityMeshLab
                 if (collCoveredKeys != null && collCoveredKeys.Count > 0 &&
                     mesh != null && collCoveredKeys.Contains(mesh.name))
                     continue; // replaced by matching "<meshName>_COL" collider below
-                if (!IsWithinOccluderRange(targetBounds, perTargetBounds, targetAnchors, bounds, anchor, effectiveRadius))
+                if (!reach.Reaches(bounds, anchor))
                     continue;
 
-                batch.occluderMeshes.Add((mesh, matrix));
-                batch.renderableOccluderCount++;
+                batch.AddOccluder(mesh, matrix, collider: false);
             }
 
             if (!settings.includeCollisionOccluders)
                 return;
 
-            int liveColliderCount = CollectLiveCollisionOccluders(batch, root, targetBounds, perTargetBounds, targetAnchors, effectiveRadius);
+            int liveColliderCount = CollectLiveCollisionOccluders(batch, root, reach);
             if (liveColliderCount > 0 || string.IsNullOrEmpty(ctx?.SourceFbxPath))
                 return;
 
-            CollectSidecarCollisionOccluders(batch, candidateRenderers, targetBounds, perTargetBounds, targetAnchors, effectiveRadius);
+            CollectSidecarCollisionOccluders(batch, candidateRenderers, reach);
         }
 
         GameObject ResolveOccluderRoot(List<MeshEntry> targetEntries)
@@ -1390,10 +1689,7 @@ namespace SashaRX.UnityMeshLab
         int CollectLiveCollisionOccluders(
             LodBakeBatch batch,
             GameObject root,
-            Bounds targetBounds,
-            List<Bounds> perTargetBounds,
-            List<Vector3> targetAnchors,
-            float effectiveRadius)
+            OccluderReach reach)
         {
             int added = 0;
             var candidates = new List<(GameObject go, Mesh mesh)>();
@@ -1402,6 +1698,10 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!box.gameObject.activeInHierarchy || !EndsWithColSuffix(box.name)) continue;
                 if (candidates.Any(c => c.go == box.gameObject)) continue;
+                // A box out of this part's reach gets no proxy: a scene baked in parts would keep one per part.
+                var boxMatrix = box.transform.localToWorldMatrix;
+                var boxBounds = TransformBounds(new Bounds(box.center, box.size), boxMatrix);
+                if (!reach.Reaches(boxBounds, boxMatrix.MultiplyPoint3x4(box.center))) continue;
                 var data = CollisionElementPreprocessor.Box(new MeshGeometry.OrientedBounds {
                     origin = box.center, axes = new[] { Vector3.right, Vector3.up, Vector3.forward },
                     min = -box.size * .5f, max = box.size * .5f
@@ -1422,11 +1722,10 @@ namespace SashaRX.UnityMeshLab
                 var matrix = c.go.transform.localToWorldMatrix;
                 var bounds = TransformBounds(c.mesh.bounds, matrix);
                 var anchor = GetMeshWorldAnchor(c.mesh, matrix);
-                if (!IsWithinOccluderRange(targetBounds, perTargetBounds, targetAnchors, bounds, anchor, effectiveRadius))
+                if (!reach.Reaches(bounds, anchor))
                     continue;
 
-                batch.occluderMeshes.Add((c.mesh, matrix));
-                batch.colliderOccluderCount++;
+                batch.AddOccluder(c.mesh, matrix, collider: true);
                 added++;
             }
             return added;
@@ -1472,10 +1771,7 @@ namespace SashaRX.UnityMeshLab
         void CollectSidecarCollisionOccluders(
             LodBakeBatch batch,
             Renderer[] candidateRenderers,
-            Bounds targetBounds,
-            List<Bounds> perTargetBounds,
-            List<Vector3> targetAnchors,
-            float effectiveRadius)
+            OccluderReach reach)
         {
             var sidecarEntries = SidecarStore.CollisionMeshes(ctx.SourceFbxPath);
             var collisionSources = SidecarStore.CollisionSources(ctx.SourceFbxPath);
@@ -1515,11 +1811,10 @@ namespace SashaRX.UnityMeshLab
 
                     var bounds = TransformBounds(mesh.bounds, matrix);
                     var anchor = GetMeshWorldAnchor(mesh, matrix);
-                    if (!IsWithinOccluderRange(targetBounds, perTargetBounds, targetAnchors, bounds, anchor, effectiveRadius))
+                    if (!reach.Reaches(bounds, anchor))
                         continue;
 
-                    batch.occluderMeshes.Add((mesh, matrix));
-                    batch.colliderOccluderCount++;
+                    batch.AddOccluder(mesh, matrix, collider: true);
                     addedAny = true;
                 }
             }
@@ -1623,45 +1918,6 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        static List<Vector3> ComputeTargetAnchors(
-            List<MeshEntry> entries,
-            out Bounds bounds,
-            out List<Bounds> perTargetBounds)
-        {
-            bounds = default;
-            bool hasBounds = false;
-            var anchors = new List<Vector3>();
-            perTargetBounds = new List<Bounds>();
-            foreach (var entry in entries)
-            {
-                if (entry?.renderer == null)
-                    continue;
-
-                var mesh = entry.originalMesh ?? entry.fbxMesh;
-                if (mesh == null)
-                    continue;
-
-                var matrix = entry.renderer.transform.localToWorldMatrix;
-                var worldBounds = GetRendererWorldBounds(entry.renderer, mesh, matrix);
-                anchors.Add(GetRendererWorldAnchor(entry.renderer, mesh, matrix));
-                perTargetBounds.Add(worldBounds);
-
-                if (!hasBounds)
-                {
-                    bounds = worldBounds;
-                    hasBounds = true;
-                }
-                else
-                {
-                    bounds.Encapsulate(worldBounds);
-                }
-            }
-
-            if (!hasBounds)
-                bounds = new Bounds(Vector3.zero, Vector3.one * 0.01f);
-            return anchors;
-        }
-
         static Bounds GetRendererWorldBounds(Renderer renderer, Mesh mesh, Matrix4x4 matrix)
         {
             if (renderer is SkinnedMeshRenderer || mesh == null)
@@ -1684,49 +1940,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         static Bounds TransformBounds(Bounds localBounds, Matrix4x4 matrix) => MeshGeometry.TransformBounds(localBounds, matrix);
-
-        static bool IsWithinOccluderRange(
-            Bounds targetBounds,
-            List<Bounds> perTargetBounds,
-            List<Vector3> targetAnchors,
-            Bounds candidateBounds,
-            Vector3 candidateAnchor,
-            float radius)
-        {
-            // Combined bbox vs candidate bbox — fast accept for candidates
-            // close to the overall target region.
-            if (BoundsDistance(targetBounds, candidateBounds) <= radius)
-                return true;
-
-            // Per-target bbox vs candidate bbox — catches candidates that are
-            // near an individual target but far from the combined centroid
-            // (common in spread-out hierarchies). Uses bbox-to-bbox distance
-            // so a large candidate next to a small target is still captured.
-            if (perTargetBounds != null)
-            {
-                for (int i = 0; i < perTargetBounds.Count; i++)
-                {
-                    if (BoundsDistance(perTargetBounds[i], candidateBounds) <= radius)
-                        return true;
-                }
-            }
-
-            // Pivot-to-pivot fallback (cheap, catches edge cases where bounds
-            // are tiny / degenerate).
-            if (targetAnchors != null && targetAnchors.Count > 0)
-            {
-                float sqrRadius = radius * radius;
-                for (int i = 0; i < targetAnchors.Count; i++)
-                {
-                    if ((targetAnchors[i] - candidateAnchor).sqrMagnitude <= sqrRadius)
-                        return true;
-                }
-            }
-
-            return false;
-        }
-
-        static float BoundsDistance(Bounds a, Bounds b) => MeshGeometry.BoundsDistance(a, b);
 
         void StoreBatchStats(List<LodBakeBatch> batches)
         {
@@ -1778,19 +1991,19 @@ namespace SashaRX.UnityMeshLab
 
             var batch = pendingLodBatches[pendingLodBatchIndex];
 
-            activeGpuJob = VertexAOBaker.StartGPUBake(batch.targetMeshes, batch.occluderMeshes, pendingBakeSettings,
+            activeGpuJob = VertexAOBaker.StartGPUBake(batch.targetMeshes, batch.occluderMeshes, SettingsFor(batch, pendingBakeSettings),
                 result => OnGpuLodBakeComplete(result, batch),
                 error => OnGpuLodBakeError(error, batch));
 
             if (activeGpuJob == null)
             {
-                UvtLog.Warn($"[Vertex AO] GPU setup failed on LOD{batch.lodIndex}. Falling back to CPU for remaining LODs.");
+                UvtLog.Warn($"[Vertex AO] GPU setup failed on {batch.Label}. Falling back to CPU for the rest.");
                 ExecuteRemainingCpuBatchesFrom(pendingLodBatchIndex);
                 return;
             }
 
             UvtLog.Info(
-                $"[Vertex AO] GPU bake started for LOD{batch.lodIndex} ({pendingLodBatchIndex + 1}/{pendingLodBatches.Count}) — " +
+                $"[Vertex AO] GPU bake started for {batch.Label} ({pendingLodBatchIndex + 1}/{pendingLodBatches.Count}) — " +
                 $"targets={batch.targetMeshes.Count}, nearby={batch.renderableOccluderCount}, collision={batch.colliderOccluderCount}" +
                 (batch.usedSidecarCollisionFallback ? ", sidecar collision fallback." : "."));
         }
@@ -1808,7 +2021,7 @@ namespace SashaRX.UnityMeshLab
                     result,
                     batch.targetMeshes,
                     batch.occluderMeshes,
-                    pendingBakeSettings);
+                    SettingsFor(batch, pendingBakeSettings));
                 if (pendingFaceAreaAO == null) pendingFaceAreaAO = new Dictionary<Mesh, float[]>();
                 foreach (var kvp in faceArea)
                     pendingFaceAreaAO[kvp.Key] = kvp.Value;
@@ -1824,7 +2037,7 @@ namespace SashaRX.UnityMeshLab
 
         void OnGpuLodBakeError(string error, LodBakeBatch batch)
         {
-            UvtLog.Error($"[Vertex AO] GPU bake failed on LOD{batch.lodIndex}: {error}. Falling back to CPU for remaining LODs.");
+            UvtLog.Error($"[Vertex AO] GPU bake failed on {batch.Label}: {error}. Falling back to CPU for the rest.");
             activeGpuJob = null;
             ExecuteRemainingCpuBatchesFrom(pendingLodBatchIndex);
         }
@@ -1892,8 +2105,9 @@ namespace SashaRX.UnityMeshLab
                     LogCpuBatch(batch);
                     try
                     {
-                        var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, settings);
-                        var face = VertexAOBaker.ApplyFaceAreaCorrection(raw, batch.targetMeshes, batch.occluderMeshes, settings);
+                        var batchSettings = SettingsFor(batch, settings);
+                        var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, batchSettings);
+                        var face = VertexAOBaker.ApplyFaceAreaCorrection(raw, batch.targetMeshes, batch.occluderMeshes, batchSettings);
                         foreach (var kvp in raw)
                             bakedRawAO[kvp.Key] = kvp.Value;
                         foreach (var kvp in face)
@@ -1917,43 +2131,46 @@ namespace SashaRX.UnityMeshLab
         }
 
         static void LogCpuBatch(LodBakeBatch batch) => UvtLog.Info(
-            $"[Vertex AO] CPU bake for LOD{batch.lodIndex} — targets={batch.targetMeshes.Count}, nearby={batch.renderableOccluderCount}, collision={batch.colliderOccluderCount}" +
+            $"[Vertex AO] CPU bake for {batch.Label} — targets={batch.targetMeshes.Count}, nearby={batch.renderableOccluderCount}, collision={batch.colliderOccluderCount}" +
             (batch.usedSidecarCollisionFallback ? ", sidecar collision fallback." : "."));
 
         /// <summary>
-        /// The CPU bake as a job, so the editor stays live: the meshes of a LOD read a step at a time on the main thread
-        /// (the batch's temporary occluder meshes are let go once read), the rays and the face-area correction on a worker,
-        /// the result taken on the main thread. Cancel in the strip stops it; a cancelled bake leaves the earlier result.
+        /// The CPU bake as a job, so the editor stays live: a batch at a time, its meshes read on the main thread (the
+        /// batch's temporary occluder meshes are let go once read), its rays and face-area correction on a worker, then
+        /// its geometry and tree dropped before the next batch reads: only the answers stay. The result is taken on the
+        /// main thread. Cancel in the strip stops it; a cancelled bake leaves the earlier result.
         /// </summary>
         void StartCpuJob(List<LodBakeBatch> batches, VertexAOSettings settings, List<MeshEntry> entries,
             Dictionary<Mesh, float[]> seedRaw, Dictionary<Mesh, float[]> seedFace)
         {
-            var reads = new List<VertexAOBaker.CpuBake>();
+            var reads = new VertexAOBaker.CpuBake[batches.Count];
             UiJob job = null;
-            job = new UiJob("Vertex AO (CPU)")
-                .InSlices("Reading meshes", () => ReadCpuBatches(batches, settings, reads))
-                .OnWorker("Baking", worker =>
-                {
-                    long total = 0, done = 0;
-                    foreach (var read in reads) total += read.VertexCount;
-                    foreach (var read in reads)
+            job = new UiJob("Vertex AO (CPU)");
+            for (int i = 0; i < batches.Count; i++)
+            {
+                int index = i;
+                var batch = batches[i];
+                string which = batches.Count > 1 ? $" ({batch.Label}, {i + 1}/{batches.Count})" : "";
+                job.InSlices("Reading meshes" + which, () => ReadCpuBatch(batch, settings, reads, index))
+                    .OnWorker("Baking" + which, worker =>
                     {
-                        long before = done;
+                        var read = reads[index];
+                        if (read == null) return;
                         if (!read.Bake(() => worker.Cancelled,
-                                (vertices, _) => worker.Report(total > 0 ? (float)(before + vertices) / total : -1f, "rays")))
+                                (vertices, total) => worker.Report(total > 0 ? (float)vertices / total : -1f, "rays")))
                             worker.ThrowIfCancelled();
-                        done += read.VertexCount;
                         if (!read.Correct(() => worker.Cancelled))
                             worker.ThrowIfCancelled();
-                        // One LOD's geometry and tree at a time: the next LOD builds its own.
+                        // One batch's geometry and tree at a time: the next batch builds its own.
                         read.Release();
-                    }
-                })
-                .AtOnce("Taking the result", () =>
+                    });
+            }
+            job.AtOnce("Taking the result", () =>
                 {
                     if (!ReferenceEquals(cpuJob, job)) return;
                     foreach (var read in reads)
                     {
+                        if (read == null) continue;
                         foreach (var kvp in read.Raw()) seedRaw[kvp.Key] = kvp.Value;
                         foreach (var kvp in read.Face()) seedFace[kvp.Key] = kvp.Value;
                     }
@@ -1985,16 +2202,12 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Warn("[Vertex AO] " + (UiJob.BusyReason ?? "The bake could not start."));
         }
 
-        static IEnumerator<float> ReadCpuBatches(List<LodBakeBatch> batches, VertexAOSettings settings, List<VertexAOBaker.CpuBake> reads)
+        static IEnumerator<float> ReadCpuBatch(LodBakeBatch batch, VertexAOSettings settings, VertexAOBaker.CpuBake[] reads, int index)
         {
-            for (int i = 0; i < batches.Count; i++)
-            {
-                var batch = batches[i];
-                LogCpuBatch(batch);
-                try { reads.Add(VertexAOBaker.CpuBake.Read(batch.targetMeshes, batch.occluderMeshes, settings)); }
-                finally { DisposeBatchTemporaryMeshes(batch); }
-                yield return (i + 1f) / batches.Count;
-            }
+            LogCpuBatch(batch);
+            try { reads[index] = VertexAOBaker.CpuBake.Read(batch.targetMeshes, batch.occluderMeshes, SettingsFor(batch, settings)); }
+            finally { DisposeBatchTemporaryMeshes(batch); }
+            yield return 1f;
         }
 
         void FinalizeBake(List<MeshEntry> entries)
@@ -2227,8 +2440,15 @@ namespace SashaRX.UnityMeshLab
 
         void ActivatePreview()
         {
-            if (bakedFinalAO == null || previewActive) return;
+            // The Layers preview owns the model while Layers is chosen; AO's comes back on a switch to AO.
+            if (bakedFinalAO == null || previewActive || bakeKind == BakeKind.Layers) return;
+            PreviewMaterial();
+            ActivateAoPreview();
+        }
 
+        // The unlit material the previews show vertex colours with, made once.
+        Material PreviewMaterial()
+        {
             if (previewMaterial == null)
             {
                 var sh = Shader.Find("Hidden/Internal-Colored");
@@ -2241,7 +2461,11 @@ namespace SashaRX.UnityMeshLab
                 previewMaterial.SetInt("_Cull", (int)CullMode.Back);
                 previewMaterial.SetInt("_ZWrite", 1);
             }
+            return previewMaterial;
+        }
 
+        void ActivateAoPreview()
+        {
             var previewedMeshFilters = new HashSet<MeshFilter>();
             foreach (var e in ActiveEntries())
             {
@@ -2276,6 +2500,7 @@ namespace SashaRX.UnityMeshLab
 
         internal void RestorePreview()
         {
+            RestoreLayerPreview();
             if (!previewActive && previewBackups.Count == 0 && previewMeshes.Count == 0) return;
             foreach (var (mf, originalMesh, originalMats) in previewBackups)
             {

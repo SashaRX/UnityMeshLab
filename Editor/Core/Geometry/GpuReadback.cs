@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -17,6 +18,16 @@ namespace SashaRX.UnityMeshLab
     /// </summary>
     internal static class GpuReadback
     {
+        /// <summary>
+        /// How long an asynchronous readback may go unanswered, in editor time seen running, before its task fails with a
+        /// <see cref="TimeoutException"/>. A readback is answered within a few frames; one that never is (a lost device,
+        /// a request Unity dropped) would leave its awaiting operation waiting for ever, the progress strip taken.
+        /// </summary>
+        internal const double ReadbackSeconds = 60.0;
+
+        // Time the editor did not run (the machine asleep, a modal dialog) is not counted against a readback.
+        const double UnseenSeconds = 10.0;
+
         /// <summary>
         /// A readable copy of <paramref name="source"/> at width × height. hdr selects
         /// RGBAFloat (linear floats) over RGBA32. material (optional) is the blit
@@ -100,6 +111,7 @@ namespace SashaRX.UnityMeshLab
                     catch (Exception exception) { completion.TrySetException(exception); }
                     finally { RenderTexture.ReleaseTemporary(rt); }
                 });
+                FailUnanswered(completion, $"{width}×{height} {pixelFormat}");
             }
             catch {
                 RenderTexture.ReleaseTemporary(rt);
@@ -107,6 +119,29 @@ namespace SashaRX.UnityMeshLab
             }
             finally { RenderTexture.active = previous; }
             return completion.Task;
+        }
+
+        // Fails the readback's task once it has gone unanswered for ReadbackSeconds of editor time. The render texture
+        // stays with the request: a late answer still releases it, and the GPU may still be reading it meanwhile.
+        static void FailUnanswered<T>(TaskCompletionSource<T> completion, string what)
+        {
+            double waited = 0, last = EditorApplication.timeSinceStartup;
+            EditorApplication.CallbackFunction watch = null;
+            watch = () => {
+                double now = EditorApplication.timeSinceStartup, frame = now - last;
+                last = now;
+                if (frame < UnseenSeconds) waited += frame;
+                if (completion.Task.IsCompleted) {
+                    EditorApplication.update -= watch;
+                    return;
+                }
+                if (waited < ReadbackSeconds) return;
+                EditorApplication.update -= watch;
+                if (completion.TrySetException(new TimeoutException(
+                        $"The GPU did not answer a {what} texture readback within {ReadbackSeconds:0} s.")))
+                    UvtLog.Warn($"[GPU readback] A {what} readback went unanswered for {ReadbackSeconds:0} s; the operation waiting for it is told it failed.");
+            };
+            EditorApplication.update += watch;
         }
 
         /// <summary>Linear float pixels of the source (or of its sub-rectangle) at width × height; null when the blit failed.</summary>

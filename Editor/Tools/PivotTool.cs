@@ -1,25 +1,33 @@
 // PivotTool.cs — the Pivot tab: a model's pivot moved in its FBX.
 //
 // The tab works on an instance of an FBX model in a scene (the selection, else the model Mesh Lab
-// shows). The new pivot is a point in the model root's space: dragged with a handle in the Scene
-// view, typed, or snapped to the model's bounds (each axis at its minimum, centre or maximum: the
-// corners, the middles of the edges, the centres of the faces and the centre) or to a vertex of
-// its meshes. Move Pivot writes it into the FBX (PivotMove): every mesh's points move against the
-// root, and the objects that show the model are moved so that nothing moves in the scene.
+// shows). The model, its current pivot, the new one and the points it can take are drawn in Mesh
+// Lab's 3D view and in the Scene view, and picked there: in BBox mode a click on a point of the
+// bounds (each axis at its minimum, centre or maximum: corners, middles of edges, centres of faces,
+// the centre), in Vertex mode a click on a vertex, in every mode a drag of the new pivot (snapped as
+// the mode says). The new pivot is a point in the instance root's space, as the instance shows the
+// meshes. Apply writes it into the FBX (PivotMove): every mesh's points move against the root, and
+// the objects that show the model are moved so that nothing moves in the scene.
+//
+// The model's whole hierarchy is listed in the tab and drawn in both views: every node's pivot, joined
+// to its parent's. A node is picked in the list, by a click on its pivot in either view, or by
+// selecting its object in the Hierarchy; the new pivot is then placed in that node's space, snapped to
+// its meshes and those below it. Only the root's pivot is written into the FBX so far.
 //
 // The target is read on an event (selection, refresh, hierarchy), never on a repaint.
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("pivot", MeshLabLibraries.Assets)]
-    internal sealed class PivotTool : MeshLabTab, IUvToolWindowPreferences
+    internal sealed class PivotTool : MeshLabTab, IUvToolWindowPreferences, IUvTool3D, IUvTool3DInput
     {
-        public override string ToolName => "Pivot";
+        public override string ToolName => "reStruct";
         public override string ToolId => "pivot";
         public override int ToolOrder => 42;
 
@@ -27,9 +35,9 @@ namespace SashaRX.UnityMeshLab
 
         static readonly GUIContent[] SnapOptions =
         {
-            new GUIContent("Free", "The handle moves freely; type a position for an exact one."),
-            new GUIContent("Bounds", "The handle snaps to the model's bounds: corners, middles of edges, centres of faces and the centre. Click a dot to put the pivot there."),
-            new GUIContent("Vertex", "The handle snaps to the vertex nearest the cursor. Click in the Scene view to put the pivot on the vertex under the cursor."),
+            new GUIContent("Free", "Drag the new pivot anywhere; type a position for an exact one."),
+            new GUIContent("BBox", "Click one of the 27 points of the model's bounds: corners, middles of edges, centres of faces, the centre."),
+            new GUIContent("Vertex", "Click a vertex of the model: the one nearest the cursor lights up."),
         };
 
         static readonly GUIContent[] AlongOptions =
@@ -39,7 +47,17 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Max", "The bounds' maximum along this axis."),
         };
 
+        static readonly string[] SnapHints =
+        {
+            "Drag the blue point in the 3D view or the Scene view.",
+            "Click a yellow point of the box in the 3D view or the Scene view.",
+            "Click a vertex in the 3D view or the Scene view.",
+        };
+
         static readonly string[] AxisNames = { "X", "Y", "Z" };
+
+        /// <summary>Vertex mode draws every vertex as a dot up to this many; above it only the one under the cursor.</summary>
+        const int VertexDotsLimit = 20000;
 
         /// <summary>How near the cursor (in points of the Scene view) a point snaps.</summary>
         const float SnapReach = 14f;
@@ -51,13 +69,42 @@ namespace SashaRX.UnityMeshLab
         string noTarget;
         bool stale = true;
         Vector3[] boundsPoints = Array.Empty<Vector3>();
+        readonly List<Vector3> boundsEdges = new List<Vector3>();
+        // The picked node's box of least volume (Find Least Box), in its space; while set, the box points and edges are its.
+        MeshGeometry.OrientedBounds? leastBox;
 
-        /// <summary>The new pivot in the model root's space: zero is where it is now.</summary>
+        /// <summary>The node whose pivot is placed: an index of <see cref="PivotTarget.nodes"/>, 0 the root.</summary>
+        int edited;
+        /// <summary>The nodes' pivots and the lines to their parents', in the instance root's space.</summary>
+        Vector3[] nodePivots = Array.Empty<Vector3>();
+        // The hierarchy as edited (names, parents, new empty nodes) until Apply Names & Hierarchy, and the tree it was built from.
+        PivotHierarchyDraft draft;
+        string draftFor;
+        /// <summary>The draft node picked in the tree; the node in rename, with its text; the row a drag stands on.</summary>
+        int selectedItem, renaming = -1, dropTarget = -1, dragCandidate = -1;
+        // The rows picked with Ctrl / Cmd beside the picked one: their meshes go into its mesh (Merge Meshes).
+        readonly HashSet<int> mergePicked = new HashSet<int>();
+        string renameText;
+        bool renameFocus;
+        Vector2 dragFrom;
+        readonly List<Vector3> nodeLinks = new List<Vector3>();
+        /// <summary>Folded nodes of the tree, by draft id.</summary>
+        readonly HashSet<int> folded = new HashSet<int>();
+        readonly List<(int id, int depth)> treeRows = new List<(int, int)>();
+        Vector2 treeScroll;
+
+        /// <summary>The new pivot in the picked node's space: zero is where it is now.</summary>
         Vector3 pivot;
 
         // ── The Scene view ──
         readonly List<Vector2> screen = new List<Vector2>();
         int hoverVertex = -1;
+        int hoverBounds = -1;
+
+        // ── Mesh Lab's 3D view ──
+        int previewHover = -1;   // a bounds point (BBox) or a vertex (Vertex) under the cursor
+        int previewNode = -1;    // a node's pivot under the cursor
+        bool previewDragging;
         bool toolsHidden;
         bool toolsWereHidden; // Tools.hidden as it was before the tab hid it
 
@@ -137,7 +184,8 @@ namespace SashaRX.UnityMeshLab
         void ReadTarget()
         {
             stale = false;
-            hoverVertex = -1;
+            hoverVertex = hoverBounds = previewHover = previewNode = -1;
+            previewDragging = false;
             var selected = Selection.activeGameObject;
             if (selected == null && Context != null)
                 selected = Context.LodGroup != null ? Context.LodGroup.gameObject : Context.StandaloneRoot;
@@ -145,18 +193,124 @@ namespace SashaRX.UnityMeshLab
             if (instance == null)
             {
                 target = null;
-                boundsPoints = Array.Empty<Vector3>();
+                boundsPoints = nodePivots = Array.Empty<Vector3>();
+                boundsEdges.Clear();
+                nodeLinks.Clear();
                 return;
             }
-            // The same model again (after a write, a refresh) keeps the point being placed; another starts at its pivot.
+            // The same model again (after a write, a refresh) keeps the node and the point being placed; another starts at its root's pivot.
             bool same = target != null && target.instance == instance && target.model == model;
+            string editedPath = same && edited < target.nodes.Count ? target.nodes[edited].path : "";
             target = PivotMove.Read(instance, model, fbxPath);
-            boundsPoints = PivotMove.BoundsPoints(target.bounds);
-            if (!same)
+            ReadHierarchy();
+            if (!same) resultLine = null;
+            ReadDraft();
+            // An object of the instance selected in the Hierarchy picks its node; otherwise the node stays.
+            int picked = selected != null ? target.nodes.FindIndex(n => n.shownAt == selected.transform) : -1;
+            if (picked < 0) picked = Math.Max(0, target.nodes.FindIndex(n => n.path == editedPath));
+            if (!same || picked != edited) pivot = Vector3.zero;
+            Edit(picked);
+        }
+
+        void ReadHierarchy()
+        {
+            nodePivots = new Vector3[target.nodes.Count];
+            nodeLinks.Clear();
+            for (int i = 0; i < target.nodes.Count; i++)
             {
-                pivot = Vector3.zero;
-                resultLine = null;
+                nodePivots[i] = target.nodes[i].shown.MultiplyPoint3x4(Vector3.zero);
+                if (target.nodes[i].parent < 0) continue;
+                nodeLinks.Add(nodePivots[target.nodes[i].parent]);
+                nodeLinks.Add(nodePivots[i]);
             }
+        }
+
+        // The node whose pivot is placed from now on: its meshes and those below it are what the tab snaps to.
+        void Edit(int index)
+        {
+            edited = Mathf.Clamp(index, 0, target.nodes.Count - 1);
+            SelectSource(edited);
+            PivotMove.Shape(target, edited);
+            leastBox = null;
+            UseBox();
+            hoverVertex = hoverBounds = previewHover = previewNode = -1;
+        }
+
+        // The box points and edges a pivot snaps to: the least box when found, else the node's bounds.
+        void UseBox()
+        {
+            if (leastBox is MeshGeometry.OrientedBounds box)
+            {
+                boundsPoints = PivotMove.BoxPoints(box);
+                PivotMove.BoxEdges(box, boundsEdges);
+            }
+            else
+            {
+                boundsPoints = PivotMove.BoundsPoints(Bounds);
+                BoxEdges(Bounds, boundsEdges);
+            }
+            hoverBounds = previewHover = -1;
+        }
+
+        void StartLeastBox()
+        {
+            int node = edited;
+            var source = target;
+            (Vector3[] positions, int[] indices) faces = default;
+            MeshGeometry.OrientedBounds found = default;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Reading the faces of '{Node.name}'", () => faces = PivotMove.Faces(source, node))
+                .OnWorker("Finding the least box", worker => found = MinimalBox.Of(faces.positions, faces.indices, worker.Token), stallSeconds: 0)
+                .Then((outcome, error) =>
+                {
+                    // The selection may have moved to another model (or another node) meanwhile: the box is that target's.
+                    if (target == null || !ReferenceEquals(target, source) || edited != node) return;
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"No least box for '{Node.name}': {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == UiJobOutcome.Done && found.axes != null)
+                    {
+                        leastBox = found;
+                        UseBox();
+                    }
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+        }
+
+        // The least box in words: how far it is turned from the node's axes, its size against the node's box.
+        string LeastBoxWords(MeshGeometry.OrientedBounds box)
+        {
+            float angle = Quaternion.Angle(Quaternion.identity, MinimalBox.Rotation(box));
+            var size = box.Size;
+            return (MinimalBox.IsTurned(box) ? $"Turned {angle:0.##}° from the axes of '{Node.name}'" : $"Along the axes of '{Node.name}'")
+                + $": {size.x:0.###} × {size.y:0.###} × {size.z:0.###} (node box {Bounds.size.x:0.###} × {Bounds.size.y:0.###} × {Bounds.size.z:0.###})";
+        }
+
+        PivotNode Node => target.nodes[edited];
+
+        /// <summary>From the picked node's space to the instance root's.</summary>
+        Matrix4x4 Frame => Node.shown;
+
+        /// <summary>The picked node's meshes and those below it, in its space.</summary>
+        Bounds Bounds => Node.bounds;
+
+        Vector3[] Points => Node.points;
+
+        // A node picked in the list or in a view: the Hierarchy selects its object, which the tab reads back.
+        void PickNode(int index)
+        {
+            if (index == edited || index < 0 || index >= target.nodes.Count) return;
+            pivot = Vector3.zero;
+            resultLine = null;
+            Edit(index);
+            var at = target.nodes[index].shownAt;
+            if (at != null && Selection.activeTransform != at) Selection.activeTransform = at;
+            Repaint();
+            SceneView.RepaintAll();
         }
 
         // ── Drawing ──
@@ -177,9 +331,11 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             DrawModel();
             UiSection.Gap();
+            DrawHierarchy();
+            UiSection.Gap();
             DrawPivot();
             UiSection.Gap();
-            if (UiActions.Primary("Move Pivot in FBX", WriteTooltip, WriteBlockedBy()))
+            if (UiActions.Primary("Apply Pivot to FBX", WriteTooltip, WriteBlockedBy()))
                 Later(StartWrite);
             UiStatus.Message(resultState, resultLine);
         }
@@ -195,47 +351,747 @@ namespace SashaRX.UnityMeshLab
             }, "The model the pivot moves in: the FBX behind the selected instance. Every mesh of the file moves with it.");
         }
 
+        // ── The hierarchy: the model's nodes like the Hierarchy, edited as a draft until Apply ──
+
+        const string DragKey = "SashaRX.UnityMeshLab.PivotNode";
+
+        // The draft for the model's tree as read: kept while the model reads the same, built anew otherwise.
+        void ReadDraft()
+        {
+            string signature = target.fbxPath + "|" + string.Join("|", target.nodes.Select(n => $"{n.parent}:{n.name}"));
+            if (draft != null && draftFor == signature) return;
+            draft = new PivotHierarchyDraft(target.nodes.Select(n => (n.name, n.parent, n.hasMesh)).ToList());
+            draftFor = signature;
+            folded.Clear();
+            mergePicked.Clear();
+            selectedItem = 0;
+            renaming = -1;
+        }
+
+        // The draft's node standing for the picked model node.
+        void SelectSource(int source)
+        {
+            if (draft == null) return;
+            var item = draft.Items.FirstOrDefault(i => i.source == source && (i.parent >= 0 || i.id == 0));
+            if (item != null) selectedItem = item.id;
+        }
+
+        void DrawHierarchy()
+        {
+            ReadDraft();
+            UiSection.Draw("Hierarchy", () =>
+            {
+                treeRows.Clear();
+                int hiddenBelow = int.MaxValue;
+                foreach (var (item, depth) in draft.Walk())
+                {
+                    if (depth > hiddenBelow) continue;
+                    hiddenBelow = int.MaxValue;
+                    treeRows.Add((item.id, depth));
+                    if (item.children.Count > 0 && folded.Contains(item.id)) hiddenBelow = depth;
+                }
+                float height = Mathf.Min(treeRows.Count * UiTheme.RowHeight + UiTheme.RowGap, UiTheme.StackedListHeight);
+                treeScroll = EditorGUILayout.BeginScrollView(treeScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(height));
+                UiList.InView(treeScroll.y, height, treeRows.Count, out int first, out int last);
+                GUILayout.Space(first * UiTheme.RowHeight);
+                for (int r = first; r < last; r++) DrawNodeRow(treeRows[r].id, treeRows[r].depth);
+                GUILayout.Space((treeRows.Count - last) * UiTheme.RowHeight);
+                EditorGUILayout.EndScrollView();
+                if (Event.current.type == EventType.DragExited) dropTarget = -1;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    UiStatus.Swatch(PivotPalette.Node, "Node pivots", "Every node's pivot, joined to its parent's: click one to pick it.", true);
+                    GUILayout.FlexibleSpace();
+                }
+                DrawTreeActions();
+            }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot. " +
+               "Drag a node onto another to put it under it, rename it (F2), add empty nodes (right click for the row's menu): the edits " +
+               "wait for Apply Names & Hierarchy. A double click frames the node's object.");
+        }
+
+        void DrawNodeRow(int id, int depth)
+        {
+            var item = draft.Items[id];
+            var row = GUILayoutUtility.GetRect(0f, UiTheme.RowHeight, GUILayout.ExpandWidth(true));
+            float indent = depth * UiTheme.CheckWidth;
+            if (item.children.Count > 0)
+            {
+                bool open = !folded.Contains(id);
+                bool now = EditorGUI.Foldout(new Rect(row.x + indent, row.y, UiTheme.CheckWidth, row.height), open, GUIContent.none, true);
+                if (now != open)
+                {
+                    if (now) folded.Remove(id);
+                    else folded.Add(id);
+                }
+            }
+            var label = new Rect(row.x + indent + UiTheme.CheckWidth, row.y, Mathf.Max(0f, row.width - indent - UiTheme.CheckWidth), row.height);
+            var e = Event.current;
+
+            if (id == renaming)
+            {
+                DrawRenameField(label);
+                return;
+            }
+
+            if (dropTarget == id && e.type == EventType.Repaint) EditorGUI.DrawRect(row, UiTheme.DropZoneHover);
+            string kind = id == 0 ? "root" : item.source < 0 ? "empty" : item.hasMesh ? "mesh" : "group";
+            string change = PivotHierarchyDraft.IsNew(item) ? "  new"
+                : draft.IsRenamed(item) ? $"  was '{target.nodes[item.source].name}'" + (draft.IsMoved(item) ? ", moved" : "")
+                : draft.IsMoved(item) ? "  moved" : "";
+            bool changed = change.Length > 0;
+            var content = new GUIContent($"{item.name}  ({kind}){change}", id == 0
+                ? "The model's root: its pivot is the model's. Moving it moves every mesh of the file. Drop a node here to put it at the top."
+                : item.source < 0 ? "A new empty node: it is made in the FBX by Apply Names & Hierarchy. Drag nodes onto it to group them."
+                : $"'{target.nodes[item.source].path}': click to place its pivot, F2 to rename, drag onto another node to move it under that one, double click to frame it, right click for its menu.");
+            if (changed && e.type == EventType.Repaint)
+            {
+                UiStatus.Icon(new Rect(label.xMax - UiTheme.RowHeight, label.y, UiTheme.RowHeight, label.height), UiState.Stale);
+                label.width = Mathf.Max(0f, label.width - UiTheme.RowHeight);
+            }
+            if (mergePicked.Contains(id)) content.text += "  + merge";
+            GUI.Label(label, content, id == selectedItem || mergePicked.Contains(id) ? EditorStyles.boldLabel : EditorStyles.label);
+
+            switch (e.type)
+            {
+                case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition) && EditorGUI.actionKey:
+                    // Ctrl / Cmd adds a row to the merge or takes it back; the picked row stays the one kept.
+                    if (id != selectedItem && id > 0 && !mergePicked.Remove(id)) mergePicked.Add(id);
+                    e.Use();
+                    Repaint();
+                    break;
+                case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition):
+                    if (id != selectedItem) mergePicked.Clear();
+                    selectedItem = id;
+                    dragCandidate = id;
+                    dragFrom = e.mousePosition;
+                    if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
+                    // A double click frames the node's object, as on every list's row.
+                    if (e.clickCount == 2) Later(() => FrameItem(id));
+                    e.Use();
+                    Repaint();
+                    break;
+                case EventType.ContextClick when row.Contains(e.mousePosition):
+                    selectedItem = id;
+                    if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
+                    RowMenu(id).ShowAsContext();
+                    e.Use();
+                    break;
+                case EventType.KeyDown when id == selectedItem && (e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace) && id > 0 && renaming < 0 && !EditorGUIUtility.editingTextField:
+                    Later(() => DeleteItem(id, false));
+                    e.Use();
+                    break;
+                case EventType.KeyDown when id == selectedItem && e.keyCode == KeyCode.F2 && id > 0 && !EditorGUIUtility.editingTextField:
+                    StartRenaming(id);
+                    e.Use();
+                    break;
+                case EventType.MouseDrag when dragCandidate == id && id > 0 && (e.mousePosition - dragFrom).magnitude > UiTheme.RowGap * 2:
+                    DragAndDrop.PrepareStartDrag();
+                    DragAndDrop.SetGenericData(DragKey, id);
+                    DragAndDrop.objectReferences = Array.Empty<UnityEngine.Object>();
+                    DragAndDrop.StartDrag(item.name);
+                    dragCandidate = -1;
+                    e.Use();
+                    break;
+                case EventType.MouseUp:
+                    dragCandidate = -1;
+                    break;
+                case EventType.DragUpdated when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is int dragged:
+                    bool fits = draft.MoveProblem(dragged, id) == null && draft.Items[dragged].parent != id;
+                    DragAndDrop.visualMode = fits ? DragAndDropVisualMode.Move : DragAndDropVisualMode.Rejected;
+                    if (dropTarget != (fits ? id : -1)) { dropTarget = fits ? id : -1; Repaint(); }
+                    e.Use();
+                    break;
+                case EventType.DragPerform when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is int moved:
+                    DragAndDrop.AcceptDrag();
+                    dropTarget = -1;
+                    string refusal = draft.Move(moved, id);
+                    resultState = refusal == null ? UiState.Stale : UiState.Error;
+                    resultLine = refusal ?? $"'{draft.Items[moved].name}' goes under '{item.name}' with Apply Names & Hierarchy";
+                    folded.Remove(id);
+                    e.Use();
+                    Repaint();
+                    break;
+            }
+        }
+
+        // The row's menu: what the buttons under the tree do, for this node.
+        GenericMenu RowMenu(int id)
+        {
+            var item = draft.Items[id];
+            var menu = new GenericMenu();
+            if (id > 0) menu.AddItem(new GUIContent("Rename  (F2)"), false, () => StartRenaming(id));
+            else menu.AddDisabledItem(new GUIContent("Rename  (the root takes the file's name)"));
+            menu.AddItem(new GUIContent("Create Empty Under It"), false, () => CreateEmpty(id));
+            if (PivotHierarchyDraft.IsNew(item)) menu.AddItem(new GUIContent("Remove Empty"), false, () => RemoveEmpty(id));
+            if (SplitBlockedBy(item) == null) menu.AddItem(new GUIContent("Split Elements (writes the FBX)"), false, () => { int source = item.source; Later(() => StartSplit(source)); });
+            else menu.AddDisabledItem(new GUIContent("Split Elements"));
+            if (BakeScaleBlockedBy(item) == null) menu.AddItem(new GUIContent("Bake Scale (writes the FBX)"), false, () => { int source = item.source; Later(() => StartBakeScale(source)); });
+            else menu.AddDisabledItem(new GUIContent("Bake Scale"));
+            if (id > 0)
+            {
+                menu.AddItem(new GUIContent("Delete  (Del)"), false, () => DeleteItem(id, false));
+                if (item.children.Count > 0) menu.AddItem(new GUIContent("Delete, Keep Children"), false, () => DeleteItem(id, true));
+            }
+            menu.AddSeparator("");
+            menu.AddItem(new GUIContent("Frame  (double click)"), false, () => FrameItem(id));
+            return menu;
+        }
+
+        // The node's object in the Scene view: a new empty node's parent stands for it.
+        void FrameItem(int id)
+        {
+            for (var item = draft.Items[id]; item != null; item = item.parent >= 0 ? draft.Items[item.parent] : null)
+            {
+                if (item.source < 0) continue;
+                var at = target.nodes[item.source].shownAt;
+                if (at == null) return;
+                Selection.activeTransform = at;
+                SceneView.lastActiveSceneView?.FrameSelected();
+                return;
+            }
+        }
+
+        void CreateEmpty(int parent)
+        {
+            int added = draft.AddEmpty(parent);
+            folded.Remove(parent);
+            selectedItem = added;
+            StartRenaming(added);
+        }
+
+        void DeleteItem(int id, bool keepChildren)
+        {
+            if (draft == null || id <= 0 || id >= draft.Items.Count) return;
+            string name = draft.Items[id].name;
+            string refusal = draft.Delete(id, keepChildren);
+            resultState = refusal == null ? UiState.Stale : UiState.Error;
+            resultLine = refusal ?? $"'{name}'" + (keepChildren ? " (its children kept)" : " and all below it") + " leave the file with Apply Names & Hierarchy";
+            if (refusal == null) selectedItem = 0;
+            Repaint();
+        }
+
+        void RemoveEmpty(int id)
+        {
+            string refusal = draft.Remove(id);
+            if (refusal != null) { resultState = UiState.Error; resultLine = refusal; }
+            else selectedItem = 0;
+            Repaint();
+        }
+
+        void StartRenaming(int id)
+        {
+            renaming = id;
+            renameText = draft.Items[id].name;
+            renameFocus = true;
+            Repaint();
+        }
+
+        // The name typed in place: Enter or a click away keeps it, Escape leaves the name as it was.
+        void DrawRenameField(Rect rect)
+        {
+            const string control = "PivotNodeRename";
+            var e = Event.current;
+            if (e.type == EventType.KeyDown && GUI.GetNameOfFocusedControl() == control)
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { EndRenaming(true); e.Use(); return; }
+                if (e.keyCode == KeyCode.Escape) { EndRenaming(false); e.Use(); return; }
+            }
+            GUI.SetNextControlName(control);
+            renameText = EditorGUI.TextField(rect, renameText);
+            if (renameFocus)
+            {
+                EditorGUI.FocusTextInControl(control);
+                renameFocus = false;
+            }
+            else if (e.rawType == EventType.MouseDown && !rect.Contains(e.mousePosition)) EndRenaming(true);
+        }
+
+        void EndRenaming(bool keep)
+        {
+            int id = renaming;
+            renaming = -1;
+            GUI.FocusControl(null);
+            if (keep && id > 0 && draft.Items[id].name != renameText)
+            {
+                string refusal = draft.Rename(id, renameText);
+                resultState = refusal == null ? UiState.Stale : UiState.Error;
+                resultLine = refusal ?? $"'{renameText}' is written with Apply Names & Hierarchy";
+            }
+            Repaint();
+        }
+
+        // What changes the draft, and the one write that takes it into the FBX.
+        void DrawTreeActions()
+        {
+            var item = selectedItem >= 0 && selectedItem < draft.Items.Count ? draft.Items[selectedItem] : draft.Root;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Create Empty", $"A new empty node under '{item.name}', at its place. Drag nodes onto it to group them; " +
+                    "it is made in the FBX by Apply Names & Hierarchy. Also in the row's menu (right click)."))
+                    CreateEmpty(item.id);
+                if (UiActions.Button("Rename", "Renames the picked node (F2, or the row's menu). Its mesh, where the mesh is the node's own " +
+                    "and named after it, takes the name too.", UiRole.Neutral, item.id == 0 ? "The model's root takes the file's name" : null))
+                    StartRenaming(item.id);
+                if (UiActions.Button("Delete", "Takes the picked node and everything below it out of the tree (Del, or the row's menu, which " +
+                    "also deletes a node keeping its children). A node of the model leaves the FBX with Apply Names & Hierarchy, refused " +
+                    "where a scene or prefab overrides, adds to or refers to it; a new empty node is simply gone.", UiRole.Danger,
+                    item.id == 0 ? "The model's root stands for the file" : null))
+                    DeleteItem(item.id, false);
+                GUILayout.FlexibleSpace();
+            }
+            if (draft.DeletedCount > 0)
+                UiStatus.Line(UiState.Warning, $"{draft.DeletedCount} node(s) of the model deleted: they leave the FBX with Apply Names & Hierarchy");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Split Elements", SplitTooltip, UiRole.Overwrite, SplitBlockedBy(item)))
+                {
+                    int source = item.source;
+                    Later(() => StartSplit(source));
+                }
+                mergePicked.RemoveWhere(id => id >= draft.Items.Count || draft.Items[id].parent < 0 || id == item.id);
+                if (UiActions.Button(mergePicked.Count > 0 ? $"Merge Meshes ({mergePicked.Count + 1})" : "Merge Meshes", MergeTooltip,
+                    UiRole.Overwrite, MergeBlockedBy(item)))
+                {
+                    int kept = item.source;
+                    var others = mergePicked.Select(id => draft.Items[id].source).ToList();
+                    Later(() => StartMerge(kept, others));
+                }
+                if (UiActions.Button("Bake Scale", BakeScaleTooltip, UiRole.Overwrite, BakeScaleBlockedBy(item)))
+                {
+                    int source = item.source;
+                    Later(() => StartBakeScale(source));
+                }
+                GUILayout.FlexibleSpace();
+            }
+            int count = draft.ChangeCount;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button(count > 0 ? $"Apply Names & Hierarchy ({count})" : "Apply Names & Hierarchy",
+                    HierarchyTooltip, UiRole.Overwrite, HierarchyBlockedBy()))
+                    Later(StartHierarchyWrite);
+                if (UiActions.Button("Revert", "Drops every edit of the hierarchy not yet applied.", UiRole.Danger,
+                    draft.Changed ? null : "Nothing edited"))
+                {
+                    draft = null;
+                    ReadDraft();
+                    SelectSource(edited);
+                    resultLine = null;
+                }
+                GUILayout.FlexibleSpace();
+            }
+        }
+
+        const string SplitTooltip =
+            "Splits the picked node's mesh into its elements (the pieces whose polygons share no point) in the FBX: each becomes a mesh of its " +
+            "own on a new child named {name}_Part{N}, at the node's place, with its materials and its polygons, UVs, normals and colours as the " +
+            "file has them. The node stays as the parts' container, without a mesh. What used the node's mesh, renderer or filter in scenes " +
+            "and prefabs is named in the result. The file cannot be undone.";
+
+        string SplitBlockedBy(PivotHierarchyDraft.Item item)
+        {
+            if (item.source < 0 || !item.hasMesh) return "Pick a node that shows a mesh";
+            if (item.source == 0)
+                return "The model's root shows this mesh: with parts below it Unity would take another node as the root. Put the mesh on a child node first";
+            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartSplit(int source)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || draft == null || source < 0 || source >= target.nodes.Count) return;
+            var item = draft.Items.FirstOrDefault(i => i.source == source);
+            if (item == null || SplitBlockedBy(item) != null) return;
+            string modelPath = target.fbxPath;
+            // The file's path of the node (escaped names with their ordinals), as the FBX writes look nodes up.
+            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
+            string name = target.nodes[source].name;
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.SplitElements(modelPath, path))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"'{name}' was not split: {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{name}' was not split: {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"'{name}' split into {outcome.renamed} element(s); {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    draft = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
+        }
+
+        const string AlignTooltip =
+            "Turns the picked node onto the least box of its own mesh, in the FBX: the node's rotation takes the box's turn and the mesh's " +
+            "points, normals and tangents turn back, so the mesh stands square with its node. Nothing moves in the scene: its children " +
+            "keep their places. Refused for a skinned, shared or animated mesh, a node scaled differently along its axes, and where a scene " +
+            "or prefab sets, adds to or places what the turn would move.";
+
+        const string TurnTooltip =
+            "Turns the picked part itself so that it stands square with the model's axes, in the FBX: its mesh is made square with the " +
+            "least box of its own mesh, and its node takes the model's axes, so the part turns in the scene (by the least turn), its " +
+            "children with it. Refused for a LOD level (it would part from its other levels), a mirrored node, and where a scene or " +
+            "prefab places the node itself.";
+
+        string AlignBlockedBy(bool toWorld)
+        {
+            if (edited <= 0) return "Pick a part of the model: its root stands for the file";
+            if (!Node.hasMesh) return $"'{Node.name}' shows no mesh of its own";
+            if (!toWorld && leastBox is MeshGeometry.OrientedBounds box && !MinimalBox.IsTurned(box))
+                return $"The least box is along the axes of '{Node.name}' already: nothing to turn";
+            if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartAlign(bool toWorld)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || edited <= 0 || edited >= target.nodes.Count || AlignBlockedBy(toWorld) != null) return;
+            string modelPath = target.fbxPath, name = Node.name;
+            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, Node.model);
+            string verb = toWorld ? "turned to the model's axes" : "aligned to its least box";
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.AlignToBox(modelPath, path, toWorld))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"'{name}' was not {verb}: {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{name}' was not {verb}: {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"'{name}' {verb}; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    leastBox = null;
+                    draft = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
+        }
+
+        const string BakeScaleTooltip =
+            "Bakes the picked node's scaling into its mesh, in the FBX: the node's scale becomes 1 and its mesh's points, normals and " +
+            "tangents take the size instead, so the part looks as it did; its children keep their places. Refused for the root, a node " +
+            "at scale 1 or mirrored, a skinned, shared or animated mesh, a parent scaled differently along its axes, and where a scene or " +
+            "prefab sets, adds to or places what the bake would change.";
+
+        string BakeScaleBlockedBy(PivotHierarchyDraft.Item item)
+        {
+            if (item.source <= 0) return "Pick a node below the root: the root's scale is the prefab's";
+            var node = target.nodes[item.source].model;
+            if (node == null) return "Pick a node of the model";
+            var scale = node.localScale;
+            if (Mathf.Approximately(scale.x, 1) && Mathf.Approximately(scale.y, 1) && Mathf.Approximately(scale.z, 1))
+                return $"'{node.name}' is at scale 1 already: nothing to bake";
+            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartBakeScale(int source)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || draft == null || source <= 0 || source >= target.nodes.Count) return;
+            var item = draft.Items.FirstOrDefault(i => i.source == source);
+            if (item == null || BakeScaleBlockedBy(item) != null) return;
+            string modelPath = target.fbxPath, name = target.nodes[source].name;
+            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.BakeScale(modelPath, path))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"The scale of '{name}' was not baked: {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"The scale of '{name}' was not baked: {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"The scale of '{name}' baked into its mesh; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    leastBox = null;
+                    draft = null;
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
+        }
+
+        const string MergeTooltip =
+            "Puts the meshes of the rows picked with Ctrl / Cmd + click into the mesh of the picked node, in the FBX: their polygons with " +
+            "their UVs, normals and colours, where the file shows them, each on its own material (the picked node takes the materials it " +
+            "lacks). The picked node and its mesh keep their names and IDs; the other nodes leave the file. Refused for nodes with children " +
+            "(move them out first), skinned or shared meshes, LOD levels mixed, and where a scene or prefab refers to what leaves.";
+
+        string MergeBlockedBy(PivotHierarchyDraft.Item item)
+        {
+            if (item.source <= 0 || !item.hasMesh) return "Pick the node to keep: one below the root that shows a mesh";
+            if (mergePicked.Count == 0) return "Ctrl / Cmd + click the other mesh nodes whose meshes go into the picked one";
+            var notMesh = mergePicked.Select(id => draft.Items[id]).FirstOrDefault(i => i.source < 0 || !i.hasMesh);
+            if (notMesh != null) return $"'{notMesh.name}' shows no mesh of the model";
+            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            return null;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartMerge(int kept, List<int> others)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || draft == null || kept <= 0 || kept >= target.nodes.Count || others.Any(o => o <= 0 || o >= target.nodes.Count)) return;
+            var root = target.nodes[0].model;
+            string modelPath = target.fbxPath, name = target.nodes[kept].name;
+            string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
+            var otherPaths = others.Select(o => CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[o].model)).ToList();
+            FbxNodeRename.Outcome outcome = null;
+            Run(new UiJob("reStruct")
+                .AtOnce($"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                    () => outcome = FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths))
+                .Then((_, error) =>
+                {
+                    if (error != null)
+                    {
+                        resultState = UiState.Error;
+                        resultLine = $"Nothing merged into '{name}': {error.Message}";
+                        UvtLog.Error("[Pivot] " + error);
+                    }
+                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
+                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"Nothing merged into '{name}': {outcome.refusal}"; }
+                    else
+                    {
+                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                        resultLine = $"{otherPaths.Count} mesh(es) merged into '{name}'; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+                        Context?.RefreshShown();
+                    }
+                    draft = null;
+                    mergePicked.Clear();
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+#endif
+        }
+
+        const string HierarchyTooltip =
+            "Writes the edited hierarchy into the FBX: new empty nodes first, then each move, then the removals, then the renames in one go. A moved node keeps its " +
+            "place in the scene (its translation, rotation and scaling are set for its new parent), a renamed node's mesh takes its name where " +
+            "it is the node's own, and the scenes and prefabs that use the model are rebound to the moved and renamed objects. Each step reimports " +
+            "the model; a refused step stops the ones after it (those before it are written). The file cannot be undone.";
+
+        string HierarchyBlockedBy()
+        {
+            if (!draft.Changed) return "Edit the hierarchy first: drag a node, rename one or add an empty node";
+            if (renaming >= 0) return "Finish the name being typed";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (JobBlockedBy != null) return JobBlockedBy;
+            if (target.blockedBy != null) return target.blockedBy;
+            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
+            draft.Steps(out string refusal);
+            return refusal;
+#else
+            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+#endif
+        }
+
+        void StartHierarchyWrite()
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (target == null || draft == null || HierarchyBlockedBy() != null) return;
+            var steps = draft.Steps(out _);
+            if (steps == null || steps.Count == 0) return;
+            string modelPath = target.fbxPath, file = System.IO.Path.GetFileName(modelPath);
+            int done = 0, rebound = 0;
+            string refused = null;
+            var warnings = new List<string>();
+            var job = new UiJob("reStruct");
+            foreach (var step in steps)
+            {
+                var s = step;
+                job.AtOnce($"{Words(s)} in {file} (this holds the editor)", () =>
+                {
+                    if (refused != null) return;
+                    var outcome = s.kind switch
+                    {
+                        PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
+                        PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
+                        PivotHierarchyDraft.StepKind.Remove => FbxNodeRename.RemoveNode(modelPath, s.path),
+                        _ => FbxNodeRename.Apply(modelPath, s.renames.Select(r => new FbxNodeRename.Change(r.path, r.name)).ToList()),
+                    };
+                    if (!outcome.Done) { refused = $"{Words(s)}: {outcome.refusal}"; return; }
+                    done++;
+                    rebound = Math.Max(rebound, outcome.rebound.Count);
+                    warnings.AddRange(outcome.warnings);
+                });
+            }
+            Run(job.Then((_, error) =>
+            {
+                if (error != null)
+                {
+                    resultState = UiState.Error;
+                    resultLine = $"The hierarchy was written in part ({done} of {steps.Count} step(s)): {error.Message}";
+                    UvtLog.Error("[Pivot] " + error);
+                }
+                else if (refused != null)
+                {
+                    resultState = UiState.Error;
+                    resultLine = (done > 0 ? $"{done} of {steps.Count} step(s) written; then " : "Nothing written: ") + refused;
+                }
+                else if (done < steps.Count) { resultState = UiState.NotRun; resultLine = $"Cancelled after {done} of {steps.Count} step(s)"; }
+                else
+                {
+                    resultState = warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                    resultLine = $"Names and hierarchy written ({done} step(s)); scene/prefab files rebound: {rebound}"
+                        + (warnings.Count > 0 ? "; " + string.Join("; ", warnings) : "");
+                }
+                if (done > 0) Context?.RefreshShown();
+                draft = null;
+                stale = true;
+                Repaint();
+                SceneView.RepaintAll();
+            }));
+#endif
+        }
+
+        static string Words(PivotHierarchyDraft.Step step) => step.kind switch
+        {
+            PivotHierarchyDraft.StepKind.AddEmpty => $"Adding '{step.name}' under '{(step.parentPath == "." ? "the root" : CollisionHierarchyAnalyzer.NodeName(step.parentPath))}'",
+            PivotHierarchyDraft.StepKind.Move => $"Moving '{CollisionHierarchyAnalyzer.NodeName(step.path)}' under '{(step.parentPath == "." ? "the root" : CollisionHierarchyAnalyzer.NodeName(step.parentPath))}'",
+            PivotHierarchyDraft.StepKind.Remove => $"Removing '{CollisionHierarchyAnalyzer.NodeName(step.path)}'",
+            _ => $"Renaming {step.renames.Count} node(s)",
+        };
+
         void DrawPivot()
         {
             UiSection.Draw("New pivot", () =>
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    UiFields.Label("Snap", "What the handle in the Scene view snaps to while it is dragged.");
+                    UiFields.Label("Pick", "How the new pivot is picked in the 3D view and the Scene view.");
                     int chosen = UiActions.Segments((int)snap, SnapOptions);
                     if (chosen != (int)snap)
                     {
                         snap = (Snap)chosen;
-                        hoverVertex = -1;
+                        hoverVertex = hoverBounds = previewHover = -1;
+                        Repaint();
                         SceneView.RepaintAll();
                     }
                     GUILayout.FlexibleSpace();
                 }
-
-                var typed = pivot;
-                UiFields.NumberRow("Position", "Where the new pivot stands, in the model root's space (from the pivot it has now). Zero leaves it where it is.", () =>
+                UiStatus.Note(SnapHints[(int)snap]);
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    typed.x = UiFields.Number("X", typed.x);
-                    typed.y = UiFields.Number("Y", typed.y);
-                    typed.z = UiFields.Number("Z", typed.z);
-                });
-                if (typed != pivot) SetPivot(typed);
+                    if (leastBox == null)
+                    {
+                        if (UiActions.Button("Find Least Box", "Finds the box of least volume around the picked node's meshes, along their " +
+                            "faces: a turned or leaning part comes out square with its own sides. Its corners, edge middles and centre " +
+                            "then stand for the box points a pivot snaps to.", UiRole.Neutral, JobBlockedBy))
+                            Later(StartLeastBox);
+                    }
+                    else
+                    {
+                        if (UiActions.Button("Node Box", "Back to the box along the node's own axes.", UiRole.Neutral))
+                        {
+                            leastBox = null;
+                            UseBox();
+                            Repaint();
+                            SceneView.RepaintAll();
+                        }
+                        if (UiActions.Button("Align to Box", AlignTooltip, UiRole.Overwrite, AlignBlockedBy(false)))
+                            Later(() => StartAlign(false));
+                        if (UiActions.Button("Turn to Model Axes", TurnTooltip, UiRole.Overwrite, AlignBlockedBy(true)))
+                            Later(() => StartAlign(true));
+                    }
+                    GUILayout.FlexibleSpace();
+                }
+                if (leastBox is MeshGeometry.OrientedBounds shownBox) UiStatus.Note(LeastBoxWords(shownBox));
 
-                for (int axis = 0; axis < 3; axis++) DrawAlong(axis);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    UiStatus.Swatch(PivotPalette.Current, "Current", $"Where the pivot of '{Node.name}' is now, (0, 0, 0) in its space.", true);
+                    UiStatus.Swatch(PivotPalette.Pending, "New", "Where the pivot moves to.", true);
+                    if (snap != Snap.Free) UiStatus.Swatch(snap == Snap.Vertex ? PivotPalette.Vertex : PivotPalette.BoundsPoint,
+                        snap == Snap.Vertex ? "Vertices" : "Box points", "What a click picks.", true);
+                    GUILayout.FlexibleSpace();
+                }
+                var typed = UiFields.Vector("New pivot", $"Where the new pivot stands, against the current one, in the space of '{Node.name}'. Zero leaves it where it is.", pivot);
+                if (typed != pivot) SetPivot(typed);
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (UiActions.Button("Bottom Centre", "The centre of the bounds' bottom face: where a prop stands on the ground."))
-                        SetPivot(new Vector3(target.bounds.center.x, target.bounds.min.y, target.bounds.center.z));
+                        SetPivot(new Vector3(Bounds.center.x, Bounds.min.y, Bounds.center.z));
                     if (UiActions.Button("Centre", "The centre of the bounds."))
-                        SetPivot(target.bounds.center);
-                    if (UiActions.Button("Current", "Back to the pivot the model has now.", UiRole.Neutral,
-                            PivotMove.IsNoMove(pivot, target.bounds) ? "The pivot is where it is now" : null))
+                        SetPivot(Bounds.center);
+                    if (UiActions.Button("Reset", "Back to the pivot the node has now.", UiRole.Neutral,
+                            PivotMove.IsNoMove(pivot, Bounds) ? "The new pivot is the current one" : null))
                         SetPivot(Vector3.zero);
                 }
-                if (!PivotMove.IsNoMove(pivot, target.bounds))
-                    UiStatus.Note($"Every mesh moves by {PivotMove.Format(-pivot)} against the root; the objects that show the model move by {PivotMove.Format(pivot)}.");
-            }, "The point the model's root will stand on. Drag the handle in the Scene view, type it, or snap it to the bounds or a vertex.");
+                if (!PivotMove.IsNoMove(pivot, Bounds))
+                    UiStatus.Note($"The pivot moves by {PivotMove.Format(pivot)}; nothing moves in the scene.");
+
+                if (UiSection.Fold("Pivot.Axes", "Bounds per axis", false, "min, centre or max along X, Y, Z"))
+                    for (int axis = 0; axis < 3; axis++) DrawAlong(axis);
+            }, "The point the picked node's pivot moves to. Pick it in the 3D view or the Scene view, or type it.");
         }
 
         // One axis of the bounds: its minimum, centre or maximum, the pressed one where the pivot stands.
@@ -243,13 +1099,13 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiFields.Label("Bounds " + AxisNames[axis], $"Put the pivot at the bounds' minimum, centre or maximum along {AxisNames[axis]}; the other axes stay.");
-                int at = PivotMove.AtAlong(target.bounds, axis, pivot[axis]);
+                UiFields.Label(AxisNames[axis], $"Put the pivot at the bounds' minimum, centre or maximum along {AxisNames[axis]}; the other axes stay.");
+                int at = PivotMove.AtAlong(Bounds, axis, pivot[axis]);
                 int pressed = UiActions.SegmentPressed(at, AlongOptions);
                 if (pressed >= 0)
                 {
                     var next = pivot;
-                    next[axis] = PivotMove.Along(target.bounds, axis, pressed);
+                    next[axis] = PivotMove.Along(Bounds, axis, pressed);
                     SetPivot(next);
                 }
                 GUILayout.FlexibleSpace();
@@ -257,7 +1113,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string WriteTooltip =
-            "Writes the new pivot into the FBX: every mesh's points move against the model's root (faces, UVs, normals and nodes kept), " +
+            "Writes the new pivot into the FBX. The root's: every mesh's points move against the model's root (faces, UVs, normals and nodes kept). " +
+            "A part's: its node moves to the pivot, its points and those of its _COL children move back, and its other children stay where they are; " +
             "checked by a trial import before the file is replaced. The model's instances in the open scenes and in prefab assets move so " +
             "that nothing moves on screen. The FBX write and its import hold the editor while they run; the file cannot be undone.";
 
@@ -266,7 +1123,8 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
-            if (PivotMove.IsNoMove(pivot, target.bounds)) return "Move the pivot first: drag the handle in the Scene view, or pick a point of the bounds";
+            if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+            if (PivotMove.IsNoMove(pivot, Bounds)) return "Pick the new pivot first: click a point in the 3D view or the Scene view";
             return null;
 #else
             return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
@@ -275,6 +1133,7 @@ namespace SashaRX.UnityMeshLab
 
         void SetPivot(Vector3 value)
         {
+            if (value == pivot) return;
             pivot = value;
             resultLine = null;
             Repaint();
@@ -287,22 +1146,39 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (target == null || WriteBlockedBy() != null) return;
-            var writing = target;
-            var moved = pivot;
-            string line = null;
-            var state = UiState.Error;
-            bool committed = false;
-            string file = System.IO.Path.GetFileName(writing.fbxPath);
-            Run(new UiJob("Pivot")
-                .AtOnce($"Writing the pivot into {file} (the FBX write and its import hold the editor)",
-                    () => line = PivotMove.Write(writing, moved, out state, out committed))
+            // In steps, so the editor never waits on all of it: the scenes and the project's prefabs are read a
+            // few a frame (with progress and Cancel); the FBX write, its import and the few prefabs and scene
+            // objects that follow it hold the editor, with nothing in between that could change the instances.
+            var writing = new PivotWriting(target, pivot, edited == 0 ? null : Node.model);
+            string file = writing.File;
+            Run(new UiJob("reStruct")
+                .AtOnce("Checking the model", writing.Check)
+                .InSlices("Finding the scenes' and prefabs' instances of the model", writing.Scanning)
+                // The instances follow the file in the same call: nothing may change between the two.
+                .AtOnce($"Writing the pivot into {file} and keeping its instances in place (this holds the editor)", () =>
+                {
+                    writing.WriteFile();
+                    writing.FinishApplying();
+                })
                 .Then((outcome, error) =>
                 {
-                    resultState = error != null ? UiState.Error : outcome == UiJobOutcome.Done ? state : UiState.NotRun;
-                    resultLine = error == null ? outcome == UiJobOutcome.Done ? line : "Cancelled before the write"
-                        : committed ? $"'{file}' holds the moved pivot, but what followed failed: {error.Message}. Do not move it again"
-                        : $"'{file}' was not written: {error.Message}";
+                    bool committed = writing.Committed;
+                    // Cancelled once the file is written: its instances still follow it, at once.
+                    if (committed && error == null && !writing.Over) writing.FinishApplying();
+                    if (error == null)
+                    {
+                        resultState = writing.Over ? writing.State : UiState.NotRun;
+                        resultLine = writing.Line ?? "Cancelled before the write: nothing changed";
+                    }
+                    else
+                    {
+                        resultState = UiState.Error;
+                        resultLine = committed
+                            ? $"'{file}' holds the moved pivot, but what followed failed: {error.Message}. Do not move it again"
+                            : $"'{file}' was not written: {error.Message}";
+                    }
                     if (error != null) UvtLog.Error("[Pivot] " + error);
+                    writing.Dispose();
                     // Once the file is replaced the pivot is where it was asked to go: a second write would move it again.
                     if (committed)
                     {
@@ -316,54 +1192,269 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
+        // ── Mesh Lab's 3D view: the model as the instance shows it, in the instance root's space ──
+
+        bool Ready => target != null && target.instance != null && !stale;
+
+        public bool Get3DContent(List<MeshViewport3D.Item> items)
+        {
+            if (!Ready) return false;
+            foreach (var (mesh, rootFromNode, materials) in target.shown)
+                if (mesh != null) items.Add(new MeshViewport3D.Item(mesh, rootFromNode, materials));
+            return items.Count > 0;
+        }
+
+        public void OnDraw3D(MeshViewport3D view)
+        {
+            if (!Ready) return;
+            var identity = Matrix4x4.identity;
+            var frame = Frame;
+            float size = Mathf.Max(target.bounds.size.magnitude, 1e-3f);
+            // The markers stand inside the model as often as not: drawn through it.
+            bool xray = view.XRay;
+            view.XRay = true;
+            try
+            {
+                // The hierarchy: every node's pivot joined to its parent's, the one under the cursor lit.
+                view.DrawLines(nodeLinks, identity, PivotPalette.Node, 1f);
+                view.DrawPoints(nodePivots, identity, PivotPalette.Node, 7f);
+                if (previewNode >= 0 && previewNode < nodePivots.Length)
+                    view.DrawPoints(new[] { nodePivots[previewNode] }, identity, PivotPalette.Hover, 12f);
+
+                view.DrawLines(boundsEdges, frame, PivotPalette.Bounds, 1.5f);
+                if (snap == Snap.Bounds)
+                {
+                    view.DrawPoints(boundsPoints, frame, PivotPalette.BoundsPoint, 9f);
+                    if (previewHover >= 0 && previewHover < boundsPoints.Length)
+                        view.DrawPoints(new[] { boundsPoints[previewHover] }, frame, PivotPalette.Hover, 16f);
+                }
+                else if (snap == Snap.Vertex)
+                {
+                    if (Points.Length <= VertexDotsLimit) view.DrawPoints(Points, frame, PivotPalette.Vertex, 4f);
+                    if (previewHover >= 0 && previewHover < Points.Length)
+                        view.DrawPoints(new[] { Points[previewHover] }, frame, PivotPalette.Hover, 14f);
+                }
+                view.DrawLines(Cross(Vector3.zero, size * .06f), frame, PivotPalette.Current, 2f);
+                view.DrawPoints(new[] { Vector3.zero }, frame, PivotPalette.Current, 10f);
+                if (!PivotMove.IsNoMove(pivot, Bounds))
+                {
+                    view.DrawLines(new[] { Vector3.zero, pivot }, frame, PivotPalette.Pending, 1.5f);
+                    view.DrawLines(Cross(pivot, size * .1f), frame, PivotPalette.Pending, 3f);
+                }
+                view.DrawPoints(new[] { pivot }, frame, previewDragging ? PivotPalette.Hover : PivotPalette.Pending, 16f);
+            }
+            finally { view.XRay = xray; }
+        }
+
+        // Hover lights the point a click takes; a click takes it; the new pivot drags (snapped as the
+        // mode says). Clicks elsewhere are the viewport's (orbit, selection).
+        void IUvTool3DInput.On3DInput(MeshViewport3D view, Event input)
+        {
+            if (!Ready || input.alt) return;
+            switch (input.type)
+            {
+                case EventType.MouseMove:
+                {
+                    // A move with no button down: a drag released outside the view has ended.
+                    previewDragging = false;
+                    int hover = PreviewPick(view, input.mousePosition, out float snapDistance);
+                    int node = NodePick(view, input.mousePosition, out float nodeDistance);
+                    // The nearer of the two lights up: a click takes it.
+                    if (node >= 0 && (hover < 0 || nodeDistance < snapDistance)) hover = -1;
+                    else node = -1;
+                    if (hover != previewHover || node != previewNode)
+                    {
+                        previewHover = hover;
+                        previewNode = node;
+                        Repaint();
+                    }
+                    break;
+                }
+                case EventType.MouseDown when input.button == 0:
+                {
+                    if (view.TryProject(Frame.MultiplyPoint3x4(pivot), out var at, out _) && (at - input.mousePosition).magnitude <= SnapReach)
+                    {
+                        previewDragging = true;
+                        input.Use();
+                        Repaint();
+                        break;
+                    }
+                    int picked = PreviewPick(view, input.mousePosition, out float snapDistance);
+                    int node = NodePick(view, input.mousePosition, out float nodeDistance);
+                    if (node >= 0 && (picked < 0 || nodeDistance < snapDistance))
+                    {
+                        PickNode(node);
+                        input.Use();
+                        break;
+                    }
+                    if (picked < 0) break;
+                    SetPivot(snap == Snap.Vertex ? Points[picked] : boundsPoints[picked]);
+                    input.Use();
+                    break;
+                }
+                case EventType.MouseDrag when previewDragging:
+                {
+                    int snapped = PreviewPick(view, input.mousePosition, out _);
+                    previewHover = snapped;
+                    if (snapped >= 0) SetPivot(snap == Snap.Vertex ? Points[snapped] : boundsPoints[snapped]);
+                    else if (snap == Snap.Free && DragPoint(view, input.mousePosition, out var free)) SetPivot(free);
+                    input.Use();
+                    break;
+                }
+                case EventType.MouseUp when previewDragging:
+                    previewDragging = false;
+                    input.Use();
+                    Repaint();
+                    break;
+            }
+        }
+
+        // The bounds point (BBox) or vertex (Vertex) nearest the cursor within reach, and how far; -1 for none or in Free mode.
+        int PreviewPick(MeshViewport3D view, Vector2 cursor, out float distance)
+        {
+            distance = float.MaxValue;
+            if (snap == Snap.Free) return -1;
+            return ProjectedNearest(view, snap == Snap.Vertex ? Points : boundsPoints, Frame, cursor, -1, out distance);
+        }
+
+        // The pivot of a node other than the picked one nearest the cursor within reach, and how far; -1 for none.
+        int NodePick(MeshViewport3D view, Vector2 cursor, out float distance)
+            => ProjectedNearest(view, nodePivots, Matrix4x4.identity, cursor, edited, out distance);
+
+        int ProjectedNearest(MeshViewport3D view, Vector3[] points, Matrix4x4 frame, Vector2 cursor, int skip, out float distance)
+        {
+            screen.Clear();
+            for (int i = 0; i < points.Length; i++)
+                screen.Add(i != skip && view.TryProject(frame.MultiplyPoint3x4(points[i]), out var at, out _) ? at : new Vector2(float.MaxValue, float.MaxValue));
+            int nearest = PivotMove.Nearest(screen, cursor, SnapReach);
+            distance = nearest >= 0 ? (screen[nearest] - cursor).magnitude : float.MaxValue;
+            return nearest;
+        }
+
+        // Where the cursor's ray meets the plane through the new pivot facing the camera, in the picked node's space.
+        bool DragPoint(MeshViewport3D view, Vector2 cursor, out Vector3 point)
+        {
+            point = pivot;
+            var frame = Frame;
+            var shown = frame.MultiplyPoint3x4(pivot);
+            if (Mathf.Abs(frame.determinant) < 1e-12f || !view.TryProject(shown, out var at, out _) || !view.TryScreenRay(at, out _, out var facing)
+                || !view.TryScreenRay(cursor, out var origin, out var direction)) return false;
+            var plane = new Plane(-facing, shown);
+            if (!plane.Raycast(new Ray(origin, direction), out float distance)) return false;
+            point = frame.inverse.MultiplyPoint3x4(origin + direction * distance);
+            return true;
+        }
+
+        static Vector3[] Cross(Vector3 at, float half) => new[]
+        {
+            at - Vector3.right * half, at + Vector3.right * half,
+            at - Vector3.up * half, at + Vector3.up * half,
+            at - Vector3.forward * half, at + Vector3.forward * half,
+        };
+
+        // The 12 edges of a box as point pairs.
+        static void BoxEdges(Bounds bounds, List<Vector3> pairs)
+        {
+            pairs.Clear();
+            Vector3 min = bounds.min, max = bounds.max;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                for (int a = 0; a < 2; a++)
+                    for (int b = 0; b < 2; b++)
+                    {
+                        var from = min;
+                        from[u] = a == 0 ? min[u] : max[u];
+                        from[v] = b == 0 ? min[v] : max[v];
+                        var to = from;
+                        to[axis] = max[axis];
+                        pairs.Add(from);
+                        pairs.Add(to);
+                    }
+            }
+        }
+
         // ── Scene view ──
 
         public override void OnSceneGUI(SceneView sv)
         {
-            if (target == null || target.instance == null || stale)
+            if (!Ready)
             {
                 ShowUnityTools();
                 return;
             }
             var root = target.instance;
-            var toWorld = root.localToWorldMatrix;
+            var rootToWorld = root.localToWorldMatrix;
+            var toWorld = rootToWorld * Frame;
             var e = Event.current;
             HideUnityTools();
 
+            DrawNodePivots(rootToWorld, e);
             using (new Handles.DrawingScope(PivotPalette.Bounds, toWorld))
-                Handles.DrawWireCube(target.bounds.center, target.bounds.size);
+                for (int i = 0; i + 1 < boundsEdges.Count; i += 2) Handles.DrawLine(boundsEdges[i], boundsEdges[i + 1]);
 
-            var current = root.position;
+            var current = toWorld.MultiplyPoint3x4(Vector3.zero);
             var world = toWorld.MultiplyPoint3x4(pivot);
             if (e.type == EventType.Repaint)
             {
                 Handles.color = PivotPalette.Current;
-                Handles.SphereHandleCap(0, current, Quaternion.identity, HandleUtility.GetHandleSize(current) * .12f, EventType.Repaint);
-                if (!PivotMove.IsNoMove(pivot, target.bounds))
+                Handles.SphereHandleCap(0, current, Quaternion.identity, HandleUtility.GetHandleSize(current) * .2f, EventType.Repaint);
+                Handles.Label(current, $"  {Node.name}: current pivot", EditorStyles.whiteMiniLabel);
+                if (!PivotMove.IsNoMove(pivot, Bounds))
                 {
                     Handles.color = PivotPalette.Pending;
                     Handles.DrawDottedLine(current, world, 4f);
-                    Handles.SphereHandleCap(0, world, Quaternion.identity, HandleUtility.GetHandleSize(world) * .14f, EventType.Repaint);
+                    Handles.SphereHandleCap(0, world, Quaternion.identity, HandleUtility.GetHandleSize(world) * .24f, EventType.Repaint);
+                    Handles.Label(world, "  New pivot", EditorStyles.whiteBoldLabel);
                 }
             }
 
-            if (snap == Snap.Bounds) DrawBoundsPoints(toWorld);
+            if (snap == Snap.Bounds) DrawBoundsPoints(sv, toWorld, e);
             if (snap == Snap.Vertex) VertexPicking(sv, toWorld, e);
 
             EditorGUI.BeginChangeCheck();
-            var rotation = Tools.pivotRotation == PivotRotation.Local ? root.rotation : Quaternion.identity;
+            var rotation = Tools.pivotRotation == PivotRotation.Local ? toWorld.rotation : Quaternion.identity;
             var dragged = Handles.PositionHandle(world, rotation);
-            if (EditorGUI.EndChangeCheck()) SetPivot(Snapped(root.InverseTransformPoint(dragged), toWorld, e.mousePosition));
+            if (EditorGUI.EndChangeCheck() && Mathf.Abs(toWorld.determinant) > 1e-12f)
+                SetPivot(Snapped(toWorld.inverse.MultiplyPoint3x4(dragged), toWorld, e.mousePosition));
         }
 
-        void DrawBoundsPoints(Matrix4x4 toWorld)
+        // Every node's pivot joined to its parent's; a click on one picks that node.
+        void DrawNodePivots(Matrix4x4 rootToWorld, Event e)
         {
-            Handles.color = PivotPalette.BoundsPoint;
-            foreach (var point in boundsPoints)
+            if (e.type == EventType.Repaint)
+                using (new Handles.DrawingScope(PivotPalette.Node, rootToWorld))
+                    for (int i = 0; i + 1 < nodeLinks.Count; i += 2) Handles.DrawLine(nodeLinks[i], nodeLinks[i + 1]);
+            for (int i = 0; i < nodePivots.Length; i++)
             {
-                var at = toWorld.MultiplyPoint3x4(point);
+                if (i == edited) continue;
+                var at = rootToWorld.MultiplyPoint3x4(nodePivots[i]);
                 float size = HandleUtility.GetHandleSize(at) * .06f;
-                if (Handles.Button(at, Quaternion.identity, size, size * 1.6f, Handles.DotHandleCap)) SetPivot(point);
+                Handles.color = PivotPalette.Node;
+                int node = i;
+                if (Handles.Button(at, Quaternion.identity, size, size * 1.6f, Handles.DotHandleCap)) Later(() => PickNode(node));
+            }
+        }
+
+        // The 27 points of the bounds as buttons, the one under the cursor larger and lit.
+        void DrawBoundsPoints(SceneView sv, Matrix4x4 toWorld, Event e)
+        {
+            if (e.type == EventType.MouseMove)
+            {
+                Project(boundsPoints, toWorld);
+                int hover = PivotMove.Nearest(screen, e.mousePosition, SnapReach);
+                if (hover != hoverBounds)
+                {
+                    hoverBounds = hover;
+                    sv.Repaint();
+                }
+            }
+            for (int i = 0; i < boundsPoints.Length; i++)
+            {
+                var at = toWorld.MultiplyPoint3x4(boundsPoints[i]);
+                float size = HandleUtility.GetHandleSize(at) * (i == hoverBounds ? .14f : .09f);
+                Handles.color = i == hoverBounds ? PivotPalette.Hover : PivotPalette.BoundsPoint;
+                if (Handles.Button(at, Quaternion.identity, size, size * 1.4f, Handles.DotHandleCap)) SetPivot(boundsPoints[i]);
             }
         }
 
@@ -382,16 +1473,16 @@ namespace SashaRX.UnityMeshLab
                     sv.Repaint();
                 }
             }
-            if (hoverVertex >= target.points.Length) hoverVertex = -1;
+            if (hoverVertex >= Points.Length) hoverVertex = -1;
             if (hoverVertex >= 0 && e.type == EventType.Repaint)
             {
-                var at = toWorld.MultiplyPoint3x4(target.points[hoverVertex]);
-                Handles.color = PivotPalette.Vertex;
-                Handles.DotHandleCap(0, at, Quaternion.identity, HandleUtility.GetHandleSize(at) * .05f, EventType.Repaint);
+                var at = toWorld.MultiplyPoint3x4(Points[hoverVertex]);
+                Handles.color = PivotPalette.Hover;
+                Handles.DotHandleCap(0, at, Quaternion.identity, HandleUtility.GetHandleSize(at) * .1f, EventType.Repaint);
             }
             if (e.type == EventType.MouseDown && e.button == 0 && !e.alt && HandleUtility.nearestControl == control && hoverVertex >= 0)
             {
-                SetPivot(target.points[hoverVertex]);
+                SetPivot(Points[hoverVertex]);
                 e.Use();
             }
         }
@@ -411,7 +1502,7 @@ namespace SashaRX.UnityMeshLab
                 case Snap.Vertex:
                 {
                     int nearest = NearestVertex(toWorld, cursor);
-                    return nearest >= 0 ? target.points[nearest] : local;
+                    return nearest >= 0 ? Points[nearest] : local;
                 }
                 default:
                     return local;
@@ -420,7 +1511,7 @@ namespace SashaRX.UnityMeshLab
 
         int NearestVertex(Matrix4x4 toWorld, Vector2 cursor)
         {
-            Project(target.points, toWorld);
+            Project(Points, toWorld);
             return PivotMove.Nearest(screen, cursor, SnapReach);
         }
 

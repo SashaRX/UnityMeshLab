@@ -15,7 +15,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("visibility", MeshLabLibraries.Geometry)]
-    internal sealed class VisibilityTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences
+    internal sealed partial class VisibilityTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences
     {
         // The section the tab's state was kept under before the tab moved to MeshLabTab.
         const string Section = "Visibility";
@@ -49,6 +49,9 @@ namespace SashaRX.UnityMeshLab
             public int minTriangles;
             public float minSize, maxSize, maxNearest;
             public bool underGroundOnly;
+            // The pane shows what the tab turned off (VisibilityTurnedOff.cs) in place of the result, and its list's order.
+            public bool showTurnedOff;
+            public UiSort turnedOffSort;
         }
 
         // Stored as its number in the preferences: keep the order.
@@ -143,6 +146,8 @@ namespace SashaRX.UnityMeshLab
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
             Updates(PreviewStep, true);
+            TurnedOffEvents(true);
+            RefreshTurnedOff();
             SceneView.RepaintAll();
         }
 
@@ -167,6 +172,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Running) Cancel();
             SceneChanges(OnSceneChanged, false);
+            TurnedOffEvents(false);
         }
 
         // The calculation is the tab's own work (the read before it is its job): both show on the tab while another is shown.
@@ -197,7 +203,8 @@ namespace SashaRX.UnityMeshLab
             var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects);
             // A NavMesh is read or built whole: the one call of the read that cannot be split.
             if (walking == null) read.AtOnce("Reading where the player walks", reading.Walking);
-            read.OnWorker("Laying out the places", worker => reading.Places(worker.Token))
+            // The layout reads its token but gives no sign of life yet: no stall limit until it does.
+            read.OnWorker("Laying out the places", worker => reading.Places(worker.Token), stallSeconds: 0)
                 .Then((outcome, error) => Calculate(reading, outcome, error));
             if (Run(read)) SetStatus("Reading the open scenes…", false);
             else SetStatus(JobBlockedBy ?? "The read could not start.", true);
@@ -471,6 +478,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResultPane()
         {
+            if (DrawPaneChoice()) return;
             if (results != null)
             {
                 DrawResults();
@@ -495,6 +503,9 @@ namespace SashaRX.UnityMeshLab
                 s.crouchEyeHeight = Mathf.Max(0f, UiFields.Number("Crouch", s.crouchEyeHeight));
                 s.jumpHeight = Mathf.Max(0f, UiFields.Number("Jump", s.jumpHeight));
             });
+            s.playerRadius = Mathf.Max(.05f, UiFields.Float("Player radius, m", "The player's capsule in a NavMesh built from the colliders " +
+                "(rooms behind doors, parkour, a level without its own NavMesh): a passage narrower than twice it is not walked, a ledge or " +
+                "a box top narrower is not stood on.", s.playerRadius));
             s.maxDistance = Mathf.Max(0f, UiFields.Float("Max view distance, m", "0: no limit.", s.maxDistance));
         }
 
@@ -518,7 +529,20 @@ namespace SashaRX.UnityMeshLab
             s.walkIntoRooms = UiFields.Check("Walk into rooms",
                 "The level's NavMesh (a bots' A* graph, a bake) often stops at a building's door. A NavMesh is also built from the " +
                 "colliders, the doors open, and its pieces that join the level's walking add places: the rooms behind the doors. " +
-                "A piece that never joins it (a roof) is left out.", s.walkIntoRooms);
+                "A piece that never joins it (a roof) is left out, unless Parkour gets the player there.", s.walkIntoRooms);
+            s.parkour = UiFields.Check("Parkour",
+                "The player also climbs, jumps and drops onto what no walk reaches: a box, a ledge, a roof, the next roof over a gap. " +
+                "The floors of a NavMesh built from the colliders within the reach below, with no wall in the way, add places; and " +
+                "again from each floor so reached. The level's unwalkable part stays out.", s.parkour);
+            if (s.parkour)
+                UiFields.NumberRow("Parkour reach, m", "Climb: the highest floor the player gets up onto from where it stands (a mantle, a " +
+                    "climb). Jump: the widest gap between two floors' edges the player jumps across. Drop: the deepest the player drops down " +
+                    "onto a floor. 0 turns that move off (with Jump 0, a climb or a drop still takes the player from one floor's edge onto the next).", () =>
+                {
+                    s.climbHeight = Mathf.Max(0f, UiFields.Number("Climb", s.climbHeight));
+                    s.jumpGap = Mathf.Max(0f, UiFields.Number("Jump", s.jumpGap));
+                    s.dropHeight = Mathf.Max(0f, UiFields.Number("Drop", s.dropHeight));
+                });
             bool show = UiFields.Check("Show in Scene view",
                 "The places a run takes for these settings, drawn as they change: a line from each place up to the standing eye, " +
                 "yellow where the places are denser, blue in the open.", state.showEyes);
@@ -693,6 +717,9 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Button($"Select Listed ({listed.Count})", "Selects the listed objects in the Hierarchy.", UiRole.Neutral, none,
                     GUILayout.ExpandWidth(false)))
                 SelectListed();
+            if (UiActions.Button($"Export ({listed.Count})…", "Writes the listed objects to a file, as listed (states, name, filter, order): " +
+                    "CSV for a spreadsheet or JSON for a script.", UiRole.Neutral, none, GUILayout.ExpandWidth(false)))
+                ExportMenu(false);
             if (UiActions.Button("Turn Off Listed Renderers…", "Turns off the renderers of the listed objects, after a question and with Undo. " +
                     "Their GameObjects and colliders stay on.", UiRole.Apply, none ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
                 TurnOffListed();
@@ -925,9 +952,16 @@ namespace SashaRX.UnityMeshLab
             // unfinished calculation. Hidden results have already exhausted their remaining eyes in VisibilityAnalysis.
             if (!on && (stale || Running)) return;
             var renderers = new List<Renderer>();
+            // Each object's renderers this toggle changes: what the record of the turned off keeps.
+            var changed = new List<(VisibilityResult result, List<Renderer> renderers)>();
+            var taken = new HashSet<Renderer>();
             foreach (var r in which)
+            {
+                var own = new List<Renderer>();
                 foreach (var renderer in r.target.renderers)
-                    if (renderer != null && renderer.enabled != on) renderers.Add(renderer);
+                    if (renderer != null && renderer.enabled != on && taken.Add(renderer)) { renderers.Add(renderer); own.Add(renderer); }
+                changed.Add((r, own));
+            }
             if (renderers.Count == 0) return;
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
@@ -941,6 +975,7 @@ namespace SashaRX.UnityMeshLab
             }
             Undo.CollapseUndoOperations(group);
             UvtLog.Info($"[Visibility] {(on ? "Turned on" : "Turned off")} {renderers.Count} renderer(s).");
+            RecordToggle(changed, on);
             SceneView.RepaintAll();
             Repaint();
         }

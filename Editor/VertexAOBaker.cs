@@ -49,6 +49,23 @@ namespace SashaRX.UnityMeshLab
         public VertexAOOccluderMode occluderMode = VertexAOOccluderMode.SameRootNearby;
         public float occluderRadiusMultiplier = 2.0f;
         public bool includeCollisionOccluders = false;
+
+        // The base of the ground plane when a LOD is baked in parts: every part stands on the ground
+        // of the whole LOD, not on the lowest point of its own targets. NaN: under the targets baked together.
+        [NonSerialized] internal float groundBaseY = float.NaN;
+
+        /// <summary>The ground plane's height under <paramref name="targets"/>; minus infinity without a ground plane.</summary>
+        internal float GroundY(Bounds targets) => !groundPlane
+            ? float.NegativeInfinity
+            : (float.IsNaN(groundBaseY) ? targets.min.y : groundBaseY) - groundOffset;
+
+        /// <summary>A copy of these settings standing on the ground at <paramref name="baseY"/>.</summary>
+        internal VertexAOSettings OnGround(float baseY)
+        {
+            var copy = (VertexAOSettings)MemberwiseClone();
+            copy.groundBaseY = baseY;
+            return copy;
+        }
     }
 
     public static partial class VertexAOBaker
@@ -119,9 +136,7 @@ namespace SashaRX.UnityMeshLab
             float extent = Mathf.Max(combinedBounds.extents.magnitude, 0.0001f);
             float normalOffset = 0.001f * extent;
             float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
-            float groundY = settings.groundPlane
-                ? combinedBounds.min.y - settings.groundOffset
-                : float.NegativeInfinity;
+            float groundY = settings.GroundY(combinedBounds);
 
             var result = new Dictionary<Mesh, float[]>();
             foreach (var (mesh, xform) in targets)

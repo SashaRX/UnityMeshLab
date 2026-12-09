@@ -2195,5 +2195,28 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.DoesNotThrow(() => observer.GetAwaiter().GetResult());
         }
 
+        // Stage 5 of the shared UI: the four stages as UiStageRows, numbered 1-4, not run on a new tab,
+        // and no work of the tab's own in the hub's strip while nothing runs.
+        [Test]
+        public void TheStagesAreRowsOfTheSharedLayer()
+        {
+            var tool = new RemeshBakeTool();
+            try
+            {
+                IUvToolOwnWork work = tool;
+                Assert.IsFalse(work.OwnWorkInFlight);
+                Assert.IsNull(work.OwnWorkPhase);
+                var stages = new[] { RemeshPipeline.Stage.Remesh, RemeshPipeline.Stage.Simplify, RemeshPipeline.Stage.Unwrap, RemeshPipeline.Stage.Bake };
+                for (int i = 0; i < stages.Length; i++)
+                {
+                    var row = tool.StageRow(stages[i]);
+                    Assert.AreEqual(i + 1, row.Number);
+                    Assert.AreEqual(UiState.NotRun, row.State);
+                    Assert.IsNull(row.Progress);
+                    StringAssert.StartsWith((i + 1) + "  ", UiStageRow.HeaderText(row));
+                }
+            }
+            finally { tool.OnWindowClosing(); }
+        }
     }
 }

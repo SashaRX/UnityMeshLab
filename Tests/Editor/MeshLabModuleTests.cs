@@ -49,6 +49,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RemovedTabIdInSettingsIsIgnored()
+        {
+            // UV1 Hierarchy (uv1_hierarchy) was removed with its type; a project that switched it off still names it.
+            Assert.IsNull(typeof(UvToolHub).Assembly.GetType("SashaRX.UnityMeshLab.UvPackHierarchyTool"));
+            var plain = new MeshLabModuleRegistry().CreateTools(ToolTypes, null);
+            var stale = new MeshLabModuleRegistry(disabledTools: new[] { "uv1_hierarchy" }).CreateTools(ToolTypes, null);
+            CollectionAssert.AreEqual(plain.Select(t => t.ToolId).ToList(), stale.Select(t => t.ToolId).ToList());
+            Assert.IsFalse(MeshLabModuleRegistry.ToolTypes().Any(t => MeshLabModuleRegistry.Metadata(t)?.Id == "uv1_hierarchy"));
+        }
+
+        [Test]
         public void MissingSimplificationDisablesOnlyItsConsumers()
         {
             var registry = new MeshLabModuleRegistry(disabledLibraries: new[] { MeshLabLibraries.Simplification });

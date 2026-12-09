@@ -168,6 +168,20 @@ namespace SashaRX.UnityMeshLab
 
             UvProgress.OnChanged -= OnProgressChanged;
             UvProgress.OnChanged += OnProgressChanged;
+            // The Target fold shows the shown model's levels and its overrides: read again after a change of either.
+            ObjectChangeEvents.changesPublished -= OnObjectChanges;
+            ObjectChangeEvents.changesPublished += OnObjectChanges;
+            EditorApplication.projectChanged -= ForgetEditTarget;
+            EditorApplication.projectChanged += ForgetEditTarget;
+        }
+
+        void OnObjectChanges(ref ObjectChangeEventStream stream) => ForgetEditTarget();
+
+        void ForgetEditTarget()
+        {
+            if (ctx == null) return;
+            ctx.ForgetEditTarget();
+            Repaint();
         }
 
         void OnProgressChanged()
@@ -200,6 +214,8 @@ namespace SashaRX.UnityMeshLab
             SceneView.duringSceneGui -= OnSceneGUI;
             Undo.undoRedoPerformed -= OnUndoRedo;
             UvProgress.OnChanged -= OnProgressChanged;
+            ObjectChangeEvents.changesPublished -= OnObjectChanges;
+            EditorApplication.projectChanged -= ForgetEditTarget;
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
             DeactivateTool();
@@ -382,6 +398,7 @@ namespace SashaRX.UnityMeshLab
 
         void OnContextEntriesChanged()
         {
+            ctx.ForgetEditTarget();
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = ctx.LodGroup ? CountValidRenderers(ctx.LodGroup) : ctx.MeshEntries.Count;
             cachedLodRendererKey = LodRendererKey(ctx.LodGroup);
@@ -490,7 +507,11 @@ namespace SashaRX.UnityMeshLab
             sideScroll = EditorGUILayout.BeginScrollView(sideScroll);
             // The sidebar is a settings column as wide as the user dragged it: its fields fit it (UiFields).
             float outerColumn = UiFields.BeginColumn(widths.x);
-            try { ActiveTool?.OnDrawSidebar(); }
+            try
+            {
+                if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget);
+                ActiveTool?.OnDrawSidebar();
+            }
             finally { UiFields.EndColumn(outerColumn); }
             EditorGUILayout.EndScrollView();
             DrawSidebarFooter();
@@ -506,11 +527,14 @@ namespace SashaRX.UnityMeshLab
             DrawInspectionToolbar();
             canvas.InspectionShading = viewport.Mode;
 
+            // Atlas per mesh: the meshes' list stands at the right of the canvas, behind a divider the user drags.
             bool showGroupPanel = ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1;
+            float groupPanelW = showGroupPanel ? MeshGroupPanelWidth(canvasRect.width, MeshGroupPanelWanted) : 0f;
             if (showGroupPanel)
                 EditorGUILayout.BeginHorizontal();
 
-            EditorGUILayout.BeginVertical();
+            if (showGroupPanel) EditorGUILayout.BeginVertical(GUILayout.Width(MeshGroupCanvasWidth(canvasRect.width, groupPanelW)));
+            else EditorGUILayout.BeginVertical();
             if (canvas3D || UseGeometry2D)
             {
                 DrawViewport();
@@ -535,7 +559,8 @@ namespace SashaRX.UnityMeshLab
 
             if (showGroupPanel)
             {
-                DrawMeshGroupPanel();
+                DrawMeshGroupDivider(canvasRect.width, groupPanelW);
+                DrawMeshGroupPanel(groupPanelW);
                 EditorGUILayout.EndHorizontal();
             }
 
@@ -1745,70 +1770,6 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndHorizontal();
         }
 
-        // ════���═════════════════════════════════��═════════════════════
-        //  Mesh Group Panel
-        // ═══════��═══════════��════════════════════════════════════════
-
-        Vector2 meshGroupScroll;
-        const float meshGroupPanelW = 160f;
-
-        void DrawMeshGroupPanel()
-        {
-            var groupKeys = ctx.BuildGroupKeys(ctx.PreviewLod);
-            if (groupKeys.Count <= 1) { ctx.IsolatedMeshGroup = -1; return; }
-
-            // Resolve stored group key → index for current LOD
-            if (!string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey))
-            {
-                int idx = groupKeys.IndexOf(ctx.IsolatedMeshGroupKey);
-                ctx.IsolatedMeshGroup = idx; // -1 if not found → shows "All"
-            }
-
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.MaxWidth(meshGroupPanelW), GUILayout.MinWidth(40));
-
-            var bg = GUI.backgroundColor;
-            if (ctx.IsolatedMeshGroup < 0) GUI.backgroundColor = new Color(.35f, .65f, 1f);
-            if (GUILayout.Button("All", EditorStyles.miniButton))
-            {
-                ctx.IsolatedMeshGroup = -1;
-                ctx.IsolatedMeshGroupKey = null;
-            }
-            GUI.backgroundColor = bg;
-
-            meshGroupScroll = EditorGUILayout.BeginScrollView(meshGroupScroll);
-            for (int i = 0; i < groupKeys.Count; i++)
-            {
-                bool active = ctx.IsolatedMeshGroup == i;
-                // Tint each group button with the same per-group palette
-                // entry the Prefab Builder hierarchy uses, so the user can
-                // visually correlate the chain they see in the hierarchy
-                // with the group they're selecting here. Active selection
-                // overrides with the green highlight; non-selected buttons
-                // get the group's hue at full strength.
-                Color groupColor = MeshGroupColors.GetColor(groupKeys[i]);
-                GUI.backgroundColor = active
-                    ? new Color(.35f, .85f, .4f)
-                    : groupColor;
-                if (GUILayout.Button(groupKeys[i], EditorStyles.miniButton))
-                {
-                    if (active)
-                    {
-                        ctx.IsolatedMeshGroup = -1;
-                        ctx.IsolatedMeshGroupKey = null;
-                    }
-                    else
-                    {
-                        ctx.IsolatedMeshGroup = i;
-                        ctx.IsolatedMeshGroupKey = groupKeys[i];
-                    }
-                }
-                GUI.backgroundColor = bg;
-            }
-            EditorGUILayout.EndScrollView();
-
-            EditorGUILayout.EndVertical();
-        }
-
         // ══════════════════════════════════��═════════════════════════
         //  Tool Switching
         // ══════════════════════════���═════════════════════════���═══════
@@ -2237,6 +2198,7 @@ namespace SashaRX.UnityMeshLab
             var layers = new List<PreviewSafetyGuard.MaterialLayer>();
             CheckerTexturePreview.CollectMaterialLayers(renderer, layers);
             ShellColorModelPreview.CollectMaterialLayers(renderer, layers);
+            PreviewMeshSwaps.CollectMaterialLayers(renderer, layers);
             if (PreviewSafetyGuard.HasLightmapPreviewLayers)
             {
                 foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>()) {
@@ -2271,6 +2233,9 @@ namespace SashaRX.UnityMeshLab
 
         void RestorePreviewOverrides()
         {
+            // A tab's mesh swaps were laid over the viewport previews: they come off first, so each
+            // preview gives back what it found.
+            PreviewMeshSwaps.RestoreAll(false);
             canvas.CheckerEnabled = false;
             if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
             if (ShellColorModelPreview.IsActive)

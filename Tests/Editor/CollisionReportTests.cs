@@ -73,11 +73,15 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var preset = CollisionPresets.All[CollisionPresets.DefaultIndex];
             Assert.IsFalse(preset.convex);
-            Assert.AreEqual(CollisionSimplifier.DefaultMaxError, preset.simplified.maxError);
+            Assert.AreEqual(CollisionSimplifier.DefaultTriangles, preset.simplified.targetTriangles);
+            Assert.AreEqual(CollisionSimplifier.BudgetMaxError, preset.simplified.maxError);
             Assert.AreEqual(CollisionSimplifier.DefaultFeatureAngle, preset.simplified.featureAngle);
             var changed = preset.simplified;
             changed.maxError *= 2;
             Assert.AreEqual(-1, CollisionPresets.Matching(false, changed, preset.hulls));
+            changed = preset.simplified;
+            changed.targetTriangles = 100;
+            Assert.AreEqual(-1, CollisionPresets.Matching(false, changed, preset.hulls), "Another budget is no preset.");
         }
 
         [Test]

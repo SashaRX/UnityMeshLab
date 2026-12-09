@@ -133,6 +133,8 @@ namespace SashaRX.UnityMeshLab
         internal const float SmallLabelWidth = 38f;
         internal const float SmallNumberWidth = 34f;
         internal const float CheckWidth = 16f;
+        /// <summary>One level of a tree of objects, as the Hierarchy indents it.</summary>
+        internal const float TreeIndent = 14f;
         internal const float DefaultsWidth = 70f;
         // A from–to slider with its two numbers is as wide as a field.
         internal const float RangeSliderWidth = 104f;

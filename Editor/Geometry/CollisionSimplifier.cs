@@ -20,12 +20,20 @@ namespace SashaRX.UnityMeshLab
             internal float featureAngle;
             /// <summary>Upper bound on the triangles kept, as a fraction of the source's; 0 = as few as the error allows.</summary>
             internal float targetRatio;
+            /// <summary>Triangles to stop at, per source mesh; 0 = as few as the error allows. Max Error stops it earlier where the shape needs more.</summary>
+            internal int targetTriangles;
+            /// <summary>A piece that is not closed: caps, caps and remesh, or left open (<see cref="CollisionOpenRepair"/>); a sheet stays a sheet.</summary>
+            internal CollisionMeshBuilder.OpenMeshes openMeshes;
 
             internal static Settings Default => new Settings { maxError = DefaultMaxError, featureAngle = DefaultFeatureAngle };
         }
 
         // Half a percent of the diagonal: about 1 cm on a 2 m block.
         internal const float DefaultMaxError = .005f;
+        // The tab's start: a budget the player cannot tell from the model on a prop, with an error cap loose
+        // enough that the budget, not the error, decides on most models.
+        internal const int DefaultTriangles = 256;
+        internal const float BudgetMaxError = .01f;
         // A jersey barrier's kink between its two slopes turns by about 29°; 20° keeps it,
         // and a cylinder of 24 or more sides stays one smooth region.
         internal const float DefaultFeatureAngle = 20f;
@@ -42,37 +50,59 @@ namespace SashaRX.UnityMeshLab
             internal int shapeEdges, regions;
             /// <summary>Flat regions rebuilt, vertices taken out of them, edges flipped.</summary>
             internal CollisionPlanarRegions.Stats flat;
+            /// <summary>The branch each piece took before the simplification.</summary>
+            internal CollisionOpenRepair.Counts repair;
+            /// <summary>The surface simplified: the source welded and repaired. The fit is measured against it.</summary>
+            internal Vector3[] repairedPositions;
+            internal int[] repairedIndices;
         }
 
         internal static bool ValidSettings(Settings settings) =>
             settings.maxError >= 0 && settings.maxError <= 1 &&
             settings.featureAngle >= 0 && settings.featureAngle <= 180 &&
-            settings.targetRatio >= 0 && settings.targetRatio <= 1;
+            settings.targetRatio >= 0 && settings.targetRatio <= 1 && settings.targetTriangles >= 0;
+
+        /// <summary>The ratio meshoptimizer is asked for: the tighter of the ratio and the budget over these triangles.</summary>
+        internal static float TargetRatio(Settings settings, int triangles)
+        {
+            float ratio = settings.targetRatio;
+            if (settings.targetTriangles > 0 && triangles > 0)
+            {
+                float budget = Mathf.Min(1f, settings.targetTriangles / (float)triangles);
+                ratio = ratio > 0 ? Mathf.Min(ratio, budget) : budget;
+            }
+            return ratio;
+        }
 
         internal static Result Simplify(Vector3[] positions, int[] indices, Settings settings)
         {
             var result = new Result { sourceTriangles = indices.Length / 3 };
-            if (!ValidSettings(settings)) { result.error = "Max error must be 0-100% of the size, the shape edge angle 0-180°, the triangle ratio 0-1"; return result; }
-            var slots = MeshGeometry.WeldPositions(positions, out int count);
-            var welded = new Vector3[count];
-            for (int v = 0; v < positions.Length; v++) welded[slots[v]] = positions[v];
-            var mapped = new int[indices.Length - indices.Length % 3];
-            for (int i = 0; i < mapped.Length; i++) mapped[i] = slots[indices[i]];
-            // A degenerate or repeated face would only weigh on the regions and the simplification.
-            var faces = CollisionFaceFilter.Filter(welded, mapped);
+            if (!ValidSettings(settings)) { result.error = "Max error must be 0-100% of the size, the shape edge angle 0-180°, the triangle ratio 0-1, the triangles 0 or more"; return result; }
+            // A collider has no use for UVs or normals: corners are joined by position alone, degenerate and
+            // repeated faces dropped, and a piece that is not closed closed first, so the simplification
+            // works on a solid (a cap joins its flat neighbours; a border no longer pins its vertices).
+            // One error budget for both: a remesh takes at most half of it, the simplification what is left.
+            float diagonal = Diagonal(positions);
+            float budget = settings.maxError * diagonal;
+            var repair = CollisionOpenRepair.Repair(positions, indices, settings.openMeshes, 0, budget * .5f);
+            var welded = repair.positions;
+            var faces = repair.indices;
+            result.repair = repair.pieces;
+            result.repairedPositions = welded;
+            result.repairedIndices = faces;
             var regions = CollisionSurfaceRegions.Build(welded, faces, settings.featureAngle);
             result.shapeEdges = regions.shapeEdgeCount;
             result.regions = regions.regionCount;
             if (regions.indices.Length == 0) { result.error = "Mesh has no faces with area"; return result; }
 
-            float error = settings.maxError * Diagonal(welded);
+            float error = Mathf.Max(0, budget - repair.pieces.moved);
             var output = new uint[regions.indices.Length];
             int code = MeshoptNative.meshoptSimplifyConstrained(
                 PositionBytes(regions.positions), (uint)regions.positions.Length, 12,
                 Array.ConvertAll(regions.indices, i => (uint)i), (uint)regions.indices.Length,
                 null, 0, null, 0,
                 regions.locks, (uint)regions.locks.Length,
-                settings.targetRatio, error, MeshoptNative.SimplifyErrorAbsolute,
+                TargetRatio(settings, regions.indices.Length / 3), error, MeshoptNative.SimplifyErrorAbsolute,
                 output, out uint outCount, out float outError);
             if (code != 0) { result.error = $"meshoptimizer refused the mesh (code {code})"; return result; }
             Compact(welded, regions.weldedOf, output, (int)outCount, out var positionsOut, out var indicesOut);
@@ -88,7 +118,8 @@ namespace SashaRX.UnityMeshLab
                 result.indices = indicesOut;
             }
             if (result.indices.Length == 0) { result.error = "Simplification removed all triangles; lower Max Error"; return result; }
-            result.resultError = FinalError(outError, flat, result.flat);
+            // Measured against the repaired surface, the fit misses what a remesh moved: the error says it.
+            result.resultError = FinalError(outError, flat, result.flat) + repair.pieces.moved;
             result.ok = true;
             return result;
         }

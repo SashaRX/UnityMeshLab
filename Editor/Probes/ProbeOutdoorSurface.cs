@@ -526,6 +526,74 @@ namespace SashaRX.UnityMeshLab
         // Whether probes can go on a place: reachable and outside the rooms.
         public static bool Open(ProbeOutdoorSpan span) => span.reachable && !span.interior;
 
+        // Per span, the sides (ProbeRoomCell.walled) where a wall thinner than a column stands between it and the next column's
+        // floors (MarkRoomWalls); null until marked.
+        private byte[] _roomWalls;
+
+        // For each open place Classify read as inside a room, the sides a wall closes towards the next column, as Reach reads a
+        // wall: two rooms on either side of a thin wall stand in neighbouring columns at one height. The colliders that stop the
+        // player.
+        public void MarkRoomWalls(ProbeGeometryIndex colliders, ProbeOutdoorSettings settings, CancellationToken cancel)
+        {
+            var walls = new byte[Spans.Length];
+            var columnOf = ColumnOfSpans();
+            for (int i = 0; i < Spans.Length; i++)
+            {
+                if ((i & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                if (!Open(Spans[i]) || Spans[i].kind != ProbePlaceKind.Room)
+                    continue;
+                int column = columnOf[i], x = column % SizeX, z = column / SizeX;
+                byte closed = 0;
+                if (x < SizeX - 1 && WalledTowards(colliders, i, column, column + 1, settings)) closed |= ProbeRoomCell.WallPlusX;
+                if (x > 0 && WalledTowards(colliders, i, column, column - 1, settings)) closed |= ProbeRoomCell.WallMinusX;
+                if (z < SizeZ - 1 && WalledTowards(colliders, i, column, column + SizeX, settings)) closed |= ProbeRoomCell.WallPlusZ;
+                if (z > 0 && WalledTowards(colliders, i, column, column - SizeX, settings)) closed |= ProbeRoomCell.WallMinusZ;
+                walls[i] = closed;
+            }
+            _roomWalls = walls;
+        }
+
+        // Whether every room floor of the next column a step from this one has a wall between (none: nothing is closed).
+        private bool WalledTowards(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings)
+        {
+            Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
+            start.y = Spans[from].floor;
+            bool any = false;
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+            {
+                var b = Spans[i];
+                if (!Open(b) || b.kind != ProbePlaceKind.Room || !IsStep(Spans[from], b, end.x - start.x, end.z - start.z, settings))
+                    continue;
+                any = true;
+                end.y = b.floor;
+                if (!Walled(colliders, start, end, settings))
+                    return false;
+            }
+            return any;
+        }
+
+        // The open places Classify read as inside a room, for ProbeRoomFinder: origin is the centre of the column (0, 0).
+        public List<ProbeRoomCell> RoomCells(out Vector3 origin)
+        {
+            var cells = new List<ProbeRoomCell>();
+            origin = default;
+            if (SizeX == 0 || SizeZ == 0)
+                return cells;
+            origin = ColumnCenter(0);
+            var columnOf = ColumnOfSpans();
+            for (int i = 0; i < Spans.Length; i++)
+            {
+                if (!Open(Spans[i]) || Spans[i].kind != ProbePlaceKind.Room) continue;
+                int column = columnOf[i];
+                var normal = Spans[i].normal;
+                float riseX = normal.y > 1e-4f ? -normal.x / normal.y * ColumnSize : 0f, riseZ = normal.y > 1e-4f ? -normal.z / normal.y * ColumnSize : 0f;
+                cells.Add(new ProbeRoomCell(column % SizeX, column / SizeX, Spans[i].floor, Spans[i].ceiling, _roomWalls != null ? _roomWalls[i] : (byte)0,
+                    riseX, riseZ));
+            }
+            return cells;
+        }
+
         // The light a place is in: under cover, in the sun's shadow, or in the open sun (or under an open sky the sun is not
         // looked at for). Two places of different sides have different light.
         public static int Side(ProbeOutdoorSpan span) => span.covered ? 1 : span.shaded ? 2 : 0;

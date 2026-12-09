@@ -1,0 +1,189 @@
+// VisibilityHiddenRecord.cs — what the Visibility tab turned off in a scene, kept so it can be shown back later: after a
+// restart, a reload of the scene, long after Undo has forgotten it. One file per scene under Library/ (editor data, not an
+// asset: nothing in the project changes by it), an entry per object the tab judged (a LODGroup or a renderer) with its
+// renderers, all by GlobalObjectId. The tab adds an entry when it turns an object's renderers off; a renderer leaves it
+// once the scene is saved with it on or without it, so an Undo or a scene closed unsaved never loses one; Forget drops at once.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class VisibilityHiddenRecord
+    {
+        /// <summary>One object the tab turned off: its renderers, and what the list shows of it.</summary>
+        [Serializable]
+        internal sealed class Entry
+        {
+            // The object's GlobalObjectId (a LODGroup's GameObject, a renderer's), the key of the entry.
+            public string id;
+            // The renderers turned off with it, by GlobalObjectId.
+            public List<string> renderers = new List<string>();
+            // Its name and Hierarchy path when it was turned off.
+            public string name, path;
+            // What the run found ("Never seen", "Mostly hidden", ...), and when it was turned off (UTC, ISO 8601).
+            public string state, when;
+        }
+
+        [Serializable]
+        sealed class Saved
+        {
+            public List<Entry> entries = new List<Entry>();
+        }
+
+        public readonly string scenePath;
+        public readonly List<Entry> entries = new List<Entry>();
+        // The file could not be read (held by another program): it is set aside by the first save, not overwritten.
+        bool keepOldFile;
+
+        VisibilityHiddenRecord(string scenePath) { this.scenePath = scenePath ?? ""; }
+
+        /// <summary>Records are editor data, not assets: under Library/, one file per scene.</summary>
+        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/VisibilityHidden"));
+
+        internal static string PathFor(string folder, string scenePath) => ProbeDraft.PathFor(folder, scenePath);
+
+        /// <summary>
+        /// The scene's record, empty when there is none, it is damaged (set aside, not deleted) or it could not be read. An
+        /// unsaved scene has none: its objects have no lasting id.
+        /// </summary>
+        internal static VisibilityHiddenRecord Load(string folder, string scenePath)
+        {
+            var record = new VisibilityHiddenRecord(scenePath);
+            if (string.IsNullOrEmpty(scenePath)) return record;
+            var read = ProbeJsonFile.Read(PathFor(folder, scenePath), json =>
+            {
+                ProbeJsonFile.RequireArray(json, "entries");
+                var saved = JsonUtility.FromJson<Saved>(json);
+                if (saved?.entries == null || saved.entries.Exists(e => e == null || string.IsNullOrEmpty(e.id)))
+                    throw new InvalidDataException("Invalid Visibility record entries.");
+                foreach (var entry in saved.entries)
+                    if (entry.renderers == null) entry.renderers = new List<string>();
+                record.entries.AddRange(saved.entries);
+            });
+            record.keepOldFile = read == ProbeJsonRead.Unreadable;
+            return record;
+        }
+
+        /// <summary>Writes the record whole, or deletes its file when it holds nothing. An unsaved scene's is not written.</summary>
+        internal void Save(string folder)
+        {
+            if (string.IsNullOrEmpty(scenePath)) return;
+            string path = PathFor(folder, scenePath);
+            if (keepOldFile)
+            {
+                ProbeJsonFile.KeepAside(path);
+                keepOldFile = false;
+            }
+            if (entries.Count == 0)
+            {
+                try { File.Delete(path); }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                return;
+            }
+            var saved = new Saved();
+            saved.entries.AddRange(entries);
+            ProbeJsonFile.Write(path, JsonUtility.ToJson(saved, true));
+        }
+
+        /// <summary>
+        /// Adds the entry. One of the same object (turned off again) takes its state, name and time, and keeps the renderers
+        /// it held besides the new ones: each was turned off by the tab.
+        /// </summary>
+        internal void Add(Entry entry)
+        {
+            if (entry == null || string.IsNullOrEmpty(entry.id)) return;
+            int at = entries.FindIndex(e => e.id == entry.id);
+            if (at < 0) { entries.Add(entry); return; }
+            foreach (var rid in entries[at].renderers)
+                if (!entry.renderers.Contains(rid)) entry.renderers.Add(rid);
+            entries[at] = entry;
+        }
+
+        /// <summary>Drops the object's entry; true when there was one.</summary>
+        internal bool Remove(string id) => entries.RemoveAll(e => e.id == id) > 0;
+
+        /// <summary>
+        /// Drops the renderers from the object's entry (they are on again), and the entry once it holds none; true when the
+        /// record changed. An object with two results (a LODGroup and a root renderer outside its LODs) keeps the other's.
+        /// </summary>
+        internal bool RemoveRenderers(string id, IEnumerable<string> rendererIds)
+        {
+            int at = entries.FindIndex(e => e.id == id);
+            if (at < 0) return false;
+            var entry = entries[at];
+            int before = entry.renderers.Count;
+            foreach (var rid in rendererIds) entry.renderers.Remove(rid);
+            if (entry.renderers.Count == 0) { entries.RemoveAt(at); return true; }
+            return entry.renderers.Count != before;
+        }
+
+        /// <summary>
+        /// The other scene's entries, for this scene saved from it under another path (Save As): each id rebound from the
+        /// old scene asset's GUID to the new one, the objects' own parts of the id unchanged. An entry already here stays.
+        /// </summary>
+        internal void TakeFrom(VisibilityHiddenRecord other, string oldGuid, string newGuid)
+        {
+            foreach (var e in other.entries)
+            {
+                var entry = new Entry { id = Rebind(e.id, oldGuid, newGuid), name = e.name, path = e.path, state = e.state, when = e.when };
+                foreach (var rid in e.renderers) entry.renderers.Add(Rebind(rid, oldGuid, newGuid));
+                if (entries.FindIndex(x => x.id == entry.id) < 0) entries.Add(entry);
+            }
+        }
+
+        /// <summary>A GlobalObjectId's text with its scene asset's GUID changed (GlobalObjectId_V1-type-guid-object-prefab).</summary>
+        internal static string Rebind(string id, string oldGuid, string newGuid)
+        {
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(oldGuid)) return id;
+            string mark = "-" + oldGuid + "-";
+            int at = id.IndexOf(mark, StringComparison.Ordinal);
+            return at < 0 ? id : id.Substring(0, at) + "-" + newGuid + "-" + id.Substring(at + mark.Length);
+        }
+
+        // ── Unity objects, main thread ──
+
+        /// <summary>The object's lasting id; null when it has none (an unsaved scene, an object not in a scene).</summary>
+        internal static string IdOf(UnityEngine.Object target)
+        {
+            if (target == null) return null;
+            if (target is Component c && string.IsNullOrEmpty(c.gameObject.scene.path)) return null;
+            if (target is GameObject g && string.IsNullOrEmpty(g.scene.path)) return null;
+            var id = GlobalObjectId.GetGlobalObjectIdSlow(target);
+            return id.identifierType == 0 || id.targetObjectId == 0 ? null : id.ToString();
+        }
+
+        /// <summary>The objects of the ids, in their order; null for one that is not loaded or gone.</summary>
+        internal static UnityEngine.Object[] Resolve(IReadOnlyList<string> ids)
+        {
+            var parsed = new GlobalObjectId[ids.Count];
+            var valid = new bool[ids.Count];
+            for (int i = 0; i < ids.Count; i++) valid[i] = GlobalObjectId.TryParse(ids[i], out parsed[i]);
+            var objects = new UnityEngine.Object[ids.Count];
+            GlobalObjectId.GlobalObjectIdentifiersToObjectsSlow(parsed, objects);
+            for (int i = 0; i < ids.Count; i++)
+                if (!valid[i]) objects[i] = null;
+            return objects;
+        }
+
+        /// <summary>
+        /// The entry for an object the tab turns off: its id and its renderers' ids, its name and path now. Null when the
+        /// object has no lasting id (its scene was never saved).
+        /// </summary>
+        internal static Entry EntryFor(GameObject gameObject, IEnumerable<Renderer> renderers, string path, string state)
+        {
+            string id = IdOf(gameObject);
+            if (id == null) return null;
+            var entry = new Entry { id = id, name = gameObject.name, path = path, state = state, when = DateTime.UtcNow.ToString("o") };
+            foreach (var r in renderers)
+            {
+                string rid = IdOf(r);
+                if (rid != null && !entry.renderers.Contains(rid)) entry.renderers.Add(rid);
+            }
+            return entry;
+        }
+    }
+}

@@ -1,0 +1,262 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class ProbeRoomFinderTests
+    {
+        const float Column = .5f;
+
+        // Room places over columns [x0, x1) × [z0, z1), a floor at y and a ceiling 3 m over it.
+        static IEnumerable<ProbeRoomCell> Rect(int x0, int z0, int x1, int z1, float y = 0f)
+        {
+            for (int x = x0; x < x1; x++)
+                for (int z = z0; z < z1; z++)
+                    yield return new ProbeRoomCell(x, z, y, y + 3f);
+        }
+
+        static List<ProbeFoundRoom> Find(IEnumerable<ProbeRoomCell> cells, ProbeRoomFinderSettings settings = null) =>
+            ProbeRoomFinder.Find(cells.ToList(), Column, Vector3.zero, settings ?? new ProbeRoomFinderSettings());
+
+        [Test]
+        public void OneRoomIsOneRoomWithItsBox()
+        {
+            var rooms = Find(Rect(0, 0, 12, 8)); // 6 × 4 m
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(24f, rooms[0].Area, 1e-3f);
+            var box = rooms[0].Box;
+            Assert.AreEqual(6f + 2 * .3f, box.size.x, 1e-3f, "The box reaches past the places to the walls.");
+            Assert.AreEqual(3f + 2 * .3f, box.size.y, 1e-3f, "From the floor up to the ceiling.");
+        }
+
+        [Test]
+        public void TwoRoomsJoinedByADoorwayAreTwoRooms()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 12, 12));   // a room 6 × 6 m
+            cells.AddRange(Rect(12, 5, 14, 7));   // a doorway 1 m wide, 1 m long
+            cells.AddRange(Rect(14, 0, 26, 12));  // the next room
+            var rooms = Find(cells);
+            Assert.AreEqual(2, rooms.Count);
+            Assert.AreEqual(cells.Count, rooms.Sum(room => room.Cells.Count), "The doorway's places are shared out between the two rooms.");
+            Assert.IsTrue(rooms.Any(room => room.Box.center.x < 3.5f) && rooms.Any(room => room.Box.center.x > 9f));
+        }
+
+        [Test]
+        public void AWideOpeningKeepsOneRoom()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 12, 12));
+            cells.AddRange(Rect(12, 0, 24, 12)); // the same width all through: no doorway
+            Assert.AreEqual(1, Find(cells).Count);
+        }
+
+        [Test]
+        public void APassageJustWiderThanADoorwayKeepsOneRoom()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 12, 12));
+            cells.AddRange(Rect(12, 4, 14, 8));   // 2 m wide: wider than the 1.8 m doorway
+            cells.AddRange(Rect(14, 0, 26, 12));
+            Assert.AreEqual(1, Find(cells).Count);
+        }
+
+        [Test]
+        public void AThinWallBetweenNeighbouringColumnsSplitsTheRooms()
+        {
+            // Two rooms side by side, one floor, a wall thinner than a column between x = 11 and x = 12.
+            var cells = Rect(0, 0, 24, 12).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling,
+                cell.x == 11 ? ProbeRoomCell.WallPlusX : cell.x == 12 ? ProbeRoomCell.WallMinusX : (byte)0)).ToList();
+            Assert.AreEqual(2, Find(cells).Count);
+            Assert.AreEqual(1, Find(Rect(0, 0, 24, 12)).Count, "Without the wall it is one room.");
+        }
+
+        [Test]
+        public void AWallMarkedOnOneSideStillSplits()
+        {
+            var cells = Rect(0, 0, 24, 12).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling,
+                cell.x == 11 ? ProbeRoomCell.WallPlusX : (byte)0)).ToList();
+            Assert.AreEqual(2, Find(cells).Count);
+        }
+
+        [Test]
+        public void AThinWallWithANarrowDoorwaySplitsTheRooms()
+        {
+            // The wall between x = 11 and x = 12 is open at z = 5, 6: a 1 m doorway.
+            Assert.AreEqual(2, Find(WallWithOpening(5, 6)).Count);
+            // 1.5 m: the places either side of it are deep enough in, the doorway between them is not.
+            Assert.AreEqual(2, Find(WallWithOpening(5, 7)).Count);
+        }
+
+        [Test]
+        public void AThinWallWithAWideOpeningKeepsOneRoom()
+        {
+            // Open at z = 4 .. 7: 2 m, wider than a doorway.
+            Assert.AreEqual(1, Find(WallWithOpening(4, 7)).Count);
+        }
+
+        static List<ProbeRoomCell> WallWithOpening(int fromZ, int toZ)
+        {
+            return Rect(0, 0, 24, 12).Select(cell =>
+            {
+                bool open = cell.z >= fromZ && cell.z <= toZ;
+                byte walled = open ? (byte)0 : cell.x == 11 ? ProbeRoomCell.WallPlusX : cell.x == 12 ? ProbeRoomCell.WallMinusX : (byte)0;
+                return new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling, walled);
+            }).ToList();
+        }
+
+        [Test]
+        public void ARampSteeperThanAStepPerColumnIsOneRoom()
+        {
+            // A covered ramp rising .45 m a column along x: more than StepHeight between columns, but along the floor's slope.
+            var ramp = Rect(0, 0, 20, 8).Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.x * .45f, cell.x * .45f + 3f, 0, .45f, 0f)).ToList();
+            var rooms = Find(ramp);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(ramp.Count, rooms[0].Cells.Count);
+        }
+
+        [Test]
+        public void StoreysAreSeparateRooms()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 10, 10, 0f));
+            cells.AddRange(Rect(0, 0, 10, 10, 3.2f)); // the floor above, over the same columns
+            var rooms = Find(cells);
+            Assert.AreEqual(2, rooms.Count);
+            Assert.IsTrue(rooms.Any(room => room.Box.min.y < 0f) && rooms.Any(room => room.Box.min.y > 2.5f));
+        }
+
+        [Test]
+        public void NarrowCorridorWithNoCoreIsARoomOfItsOwn()
+        {
+            var corridor = Rect(0, 0, 40, 2).ToList(); // 20 m long, 1 m wide: narrower than a doorway
+            var rooms = Find(corridor);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(corridor.Count, rooms[0].Cells.Count);
+        }
+
+        [Test]
+        public void SmallPiecesAreLeftOut()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 12, 12));
+            cells.AddRange(Rect(30, 30, 32, 32)); // 1 m², apart
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(144, rooms[0].Cells.Count);
+        }
+
+        [Test]
+        public void NoCellsNoRooms()
+        {
+            Assert.IsEmpty(Find(new ProbeRoomCell[0]));
+        }
+    
+        // Rooms of any shape: an L, U or T shaped room, or one turned off the grid, is given by boxes over its own places.
+
+        // The places of rooms told apart by a function, with a thin wall wherever two neighbouring places are of two rooms.
+        static List<ProbeRoomCell> Walled(IEnumerable<ProbeRoomCell> cells, System.Func<int, int, int> roomOf)
+        {
+            var list = cells.ToList();
+            var at = new HashSet<(int, int)>(list.Select(cell => (cell.x, cell.z)));
+            byte Wall(int x, int z, int dx, int dz, byte side) =>
+                at.Contains((x + dx, z + dz)) && roomOf(x + dx, z + dz) != roomOf(x, z) ? side : (byte)0;
+            return list.Select(cell => new ProbeRoomCell(cell.x, cell.z, cell.floor, cell.ceiling, (byte)(
+                Wall(cell.x, cell.z, 1, 0, ProbeRoomCell.WallPlusX) | Wall(cell.x, cell.z, -1, 0, ProbeRoomCell.WallMinusX)
+                | Wall(cell.x, cell.z, 0, 1, ProbeRoomCell.WallPlusZ) | Wall(cell.x, cell.z, 0, -1, ProbeRoomCell.WallMinusZ)))).ToList();
+        }
+
+        static Vector3 Middle(ProbeRoomCell cell) => new Vector3(cell.x * Column, cell.floor + 1.5f, cell.z * Column);
+
+        static void AssertHoldsItsPlaces(ProbeFoundRoom room, IReadOnlyList<ProbeRoomCell> cells)
+        {
+            foreach (int i in room.Cells)
+                Assert.IsTrue(room.Contains(Middle(cells[i])), $"The room's shape holds its place ({cells[i].x}, {cells[i].z}).");
+            Assert.Greater(room.Outline.Length, 0);
+            Assert.AreEqual(0, room.Outline.Length % 2, "The outline is in pairs.");
+        }
+
+        [Test]
+        public void AnLShapedRoomDoesNotReachOverTheRoomInItsCorner()
+        {
+            // An L: 12 × 6 m along x, and 6 × 6 m up z from its left half. The corner it leaves is another room, a thin wall between.
+            var cells = Walled(Rect(0, 0, 24, 24), (x, z) => x >= 12 && z >= 12 ? 1 : 0);
+            var rooms = Find(cells);
+            Assert.AreEqual(2, rooms.Count);
+            var corner = rooms.Single(room => room.Cells.All(i => cells[i].x >= 12 && cells[i].z >= 12));
+            var l = rooms.Single(room => room != corner);
+            Assert.AreEqual(3 * 144, l.Cells.Count);
+            Assert.GreaterOrEqual(l.Boxes.Count, 2, "An L takes more than one box.");
+            AssertHoldsItsPlaces(l, cells);
+            AssertHoldsItsPlaces(corner, cells);
+            var middle = new Vector3(9f, 1.5f, 9f);
+            Assert.IsTrue(l.Box.Contains(middle), "The box around the L reaches over the corner room...");
+            Assert.IsFalse(l.Contains(middle), "...its shape does not.");
+            // Past the walls' margin, none of the corner room's places is in the L.
+            foreach (int i in corner.Cells.Where(i => cells[i].x >= 14 && cells[i].z >= 14))
+                Assert.IsFalse(l.Contains(Middle(cells[i])));
+        }
+
+        [Test]
+        public void AUShapedRoomIsOneRoomInThreeBoxes()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 6, 20));    // the left arm, 3 m wide
+            cells.AddRange(Rect(18, 0, 24, 20));  // the right arm
+            cells.AddRange(Rect(0, 20, 24, 26));  // the base joining them
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(3, rooms[0].Boxes.Count);
+            AssertHoldsItsPlaces(rooms[0], cells);
+            Assert.IsFalse(rooms[0].Contains(new Vector3(6f, 1.5f, 4f)), "The space between the arms is not the room's.");
+        }
+
+        [Test]
+        public void ATShapedRoomIsOneRoomInTwoBoxes()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(8, 0, 16, 16));   // the stem, 4 m wide
+            cells.AddRange(Rect(0, 16, 24, 24));  // the bar
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(2, rooms[0].Boxes.Count);
+            AssertHoldsItsPlaces(rooms[0], cells);
+            Assert.IsFalse(rooms[0].Contains(new Vector3(1f, 1.5f, 2f)), "Beside the stem is not the room's.");
+            Assert.IsFalse(rooms[0].Contains(new Vector3(11f, 1.5f, 2f)));
+        }
+
+        [Test]
+        public void ARoomTurnedOffTheGridKeepsToItsShape()
+        {
+            // An 8 × 5 m room turned 30°: the columns whose middle is in it.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            for (int x = -24; x <= 24; x++)
+                for (int z = -24; z <= 24; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    float along = wx * cos + wz * sin, across = -wx * sin + wz * cos;
+                    if (Mathf.Abs(along) <= 4f && Mathf.Abs(across) <= 2.5f)
+                        cells.Add(new ProbeRoomCell(x, z, 0f, 3f));
+                }
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            var room = rooms[0];
+            AssertHoldsItsPlaces(room, cells);
+            // The corners of the box around it are outside the room.
+            var box = room.Box;
+            Assert.IsFalse(room.Contains(new Vector3(box.min.x + .5f, 1.5f, box.max.z - .5f)));
+            Assert.IsFalse(room.Contains(new Vector3(box.max.x - .5f, 1.5f, box.min.z + .5f)));
+            int inBox = 0, inShape = 0;
+            for (float x = box.min.x; x < box.max.x; x += .1f)
+                for (float z = box.min.z; z < box.max.z; z += .1f)
+                {
+                    inBox++;
+                    if (room.Contains(new Vector3(x, 1.5f, z))) inShape++;
+                }
+            Assert.Less(inShape, inBox * .8f, "Its shape is well inside the box around it.");
+        }
+    }
+}
