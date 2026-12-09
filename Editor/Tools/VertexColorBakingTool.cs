@@ -2212,6 +2212,10 @@ namespace SashaRX.UnityMeshLab
                     if (owner.repackedMesh != null) targetMeshes.Add(owner.repackedMesh);
                     if (owner.transferredMesh != null) targetMeshes.Add(owner.transferredMesh);
                     if (owner.fbxMesh != null) targetMeshes.Add(owner.fbxMesh);
+                    // The imported mesh takes the channel too, and a Save Project clears its dirty mark: the entry
+                    // names the channel, so any save of it (the hub's too) takes it as an edit.
+                    int uv = VertexChannels.UvChannel(channel);
+                    owner.writtenChannels |= uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 }
 
                 if (applySelectedRendererOnly)

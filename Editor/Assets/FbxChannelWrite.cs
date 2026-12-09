@@ -277,6 +277,7 @@ namespace SashaRX.UnityMeshLab
                 fileNormals = shadingSelection != null || fileNormals,
                 fileTangents = shadingSelection != null || (fileNormals && importer.importTangents == ModelImporterTangents.Import),
                 shadingSelection = shadingSelection,
+                replayed = ReplayedNames(sourceFbxPath),
             };
             // The meshes are read first without the lightmap UV baseline, which only takes edits away (a UV the
             // import already holds): with nothing to write the file is left before any import, and the baseline,
@@ -880,9 +881,19 @@ namespace SashaRX.UnityMeshLab
 
             public FbxExport.ShadingSelection shadingSelection;
             public Dictionary<string, Uv1Baseline> uv1Baseline;
+            /// <summary>The meshes the model's sidecar replays onto on import: their asset mesh is not what the file holds.</summary>
+            public HashSet<string> replayed;
             public Capture WithBake(bool bake) => new Capture
                 { intent = intent, generatedUv1 = generatedUv1, bakeUv1 = bake, fileNormals = fileNormals, fileTangents = fileTangents,
-                    shadingSelection = shadingSelection, uv1Baseline = uv1Baseline };
+                    shadingSelection = shadingSelection, uv1Baseline = uv1Baseline, replayed = replayed };
+        }
+
+        // The mesh names a model's sidecar replays onto its import (UV2, welds), or null with no sidecar.
+        static HashSet<string> ReplayedNames(string fbxPath)
+        {
+            var sidecar = SidecarStore.Load(fbxPath);
+            if (sidecar?.entries == null || sidecar.entries.Count == 0) return null;
+            return new HashSet<string>(sidecar.entries.Where(e => e != null && e.meshName != null).Select(e => e.meshName), StringComparer.Ordinal);
         }
 
         sealed class Uv1Baseline
@@ -1118,6 +1129,7 @@ namespace SashaRX.UnityMeshLab
                 intent = intent, generatedUv1 = importer != null && importer.generateSecondaryUV,
                 fileNormals = fileNormals,
                 fileTangents = fileNormals && importer.importTangents == ModelImporterTangents.Import,
+                replayed = ReplayedNames(sourceFbxPath),
             };
             List<Donor> donors = null;
             using (var read = DonorsBeforeBaselineSteps(entries, capture, skip, (d, _) => donors = d))
@@ -1165,6 +1177,12 @@ namespace SashaRX.UnityMeshLab
             // mesh a baseline once it was edited in memory (Vertex AO's Apply writes the
             // channel into it): it then holds the edit, not what the file has.
             bool inPlace = working == entry.fbxMesh;
+            // The asset mesh itself, as the import left it: never written in memory (a tool that writes it marks it
+            // dirty or names the channel), no sidecar replaying onto it, no lightmap UV to bake. It holds what the
+            // file gives, so none of its channels is an edit, and no import is needed to find that out.
+            if (inPlace && !capture.bakeUv1 && capture.shadingSelection == null && (entry.writtenChannels & intent) == 0
+                && AssetDatabase.Contains(working) && !EditorUtility.IsDirty(working) && (capture.replayed == null || !capture.replayed.Contains(name)))
+                return null;
             var imported = entry.fbxMesh != null && !inPlace && entry.fbxMesh.isReadable
                 && !EditorUtility.IsDirty(entry.fbxMesh)
                 && entry.fbxMesh.vertexCount == mesh.vertexCount ? entry.fbxMesh : null;

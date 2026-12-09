@@ -733,6 +733,9 @@ namespace SashaRX.UnityMeshLab
             {
                 var e = layerTargets[i];
                 var colors = layerColors[i];
+                // The imported mesh takes the colours too, and a Save Project clears its dirty mark: the entry names
+                // the channel, so any save of it takes it as an edit.
+                if (colors != null) e.writtenChannels |= FbxExportIntent.VertexColors;
                 // Every mesh the entry shows or saves through, where it has the source's vertices.
                 foreach (var mesh in new[] { LayerSourceMesh(e), e.originalMesh, e.repackedMesh, e.transferredMesh, e.fbxMesh }.Distinct())
                 {
