@@ -1,9 +1,11 @@
 // ColliderStep.cs — the Colliders step. Every collision node (MeshNaming.IsCollision: _COL,
 // _COL_Hull{N}, _Collider, _Collision; found by MeshHygieneUtility.FindCollisionObjects) that
-// carries a mesh gets a collider over it. A hull of a convex decomposition (_COL_Hull{N}) is a
-// convex MeshCollider, and a BoxCollider when its mesh is a box along its node's axes
-// (CollisionHullShape) and the node sits at the root's placement: off it the node's offset may
-// yet be baked into the mesh, which a mesh collider follows and a box would not. A hull without
+// carries a mesh gets a collider over it. A hull (_COL_Hull{N}) is a convex MeshCollider, and
+// a primitive when its mesh is one (CollisionHullShape): a BoxCollider for a box along its
+// node's axes, a SphereCollider for a mesh around a sphere, a CapsuleCollider for a mesh around
+// a capsule along one of the axes (the round ones only under a scale equal along the axes, which
+// is how such a collider is scaled). A primitive needs the node at the root's placement: off it the node's offset may
+// yet be baked into the mesh, which a mesh collider follows and a primitive would not. A hull without
 // volume cannot be cooked convex and is reported. Any other collision mesh is a non-convex
 // MeshCollider; all with Unity's default cooking options.
 // The main collider, the one of greatest volume in the root's space (a closed mesh's own, else
@@ -12,7 +14,7 @@
 // on their nodes. Collision nodes lose their MeshRenderer and MeshFilter, and the main one,
 // its collider on the root, is removed whole when nothing else is on it or under it. A model without
 // collision nodes collides with one LOD level (the coarsest by default), whose renderers stay.
-// A model whose root already has a MeshCollider or a solid BoxCollider (a second run, or one set
+// A model whose root already has a MeshCollider or a solid primitive collider (a second run, or one set
 // up by hand) keeps it as its main collider, with its surface read from its mesh's name as a
 // part's; no node is moved onto the root. The collision nodes it does not stand for (a node added to the model since)
 // get their colliders and surfaces on their nodes, as the ones that are not the main do.
@@ -21,7 +23,7 @@
 // from the part's name, else its materials (a collision node's own, read before its renderer
 // goes, then those of its part's render nodes), else the model's name. A collider that already
 // has its mesh keeps it (a hull's made convex when it is not), a hull that already collides as a
-// box, its mesh gone, is read as one, and a binding that already has a surface keeps it, so a
+// primitive, its mesh gone, is read as one, and a binding that already has a surface keeps it, so a
 // second run changes nothing.
 
 using System;
@@ -59,7 +61,7 @@ namespace SashaRX.UnityMeshLab
 
         public string Name => StepName;
 
-        public string Purpose => "Every _COL node gets a collider (a hull a convex one, a box-shaped hull a BoxCollider), the largest on the root, and loses its renderer; each collider gets its surface.";
+        public string Purpose => "Every _COL node gets a collider (a hull a convex one, a hull that is a box, a sphere or a capsule that primitive), the largest on the root, and loses its renderer; each collider gets its surface.";
 
         public string SkipReason(PrepareContext context) => context.Root == null ? context.NoRoot ?? "there is no hierarchy to change" : null;
 
@@ -77,22 +79,29 @@ namespace SashaRX.UnityMeshLab
             internal double volume;
             /// <summary>A hull of a convex decomposition (<c>_COL_Hull{N}</c>): it collides as a convex shape.</summary>
             internal bool hull;
-            /// <summary>A hull that already collides as this box, its mesh gone; <see cref="mesh"/> is null then.</summary>
-            internal BoxCollider box;
+            /// <summary>A hull that already collides as this box, sphere or capsule, its mesh gone; <see cref="mesh"/> is null then.</summary>
+            internal Collider primitive;
         }
 
         // What a source collides as.
-        enum ColliderKind { Mesh, Convex, Box, Flat }
+        enum ColliderKind { Mesh, Convex, Box, Sphere, Capsule, Flat }
 
         readonly struct Shape
         {
             internal readonly ColliderKind kind;
             internal readonly Vector3 center, size;
+            /// <summary>A sphere's and a capsule's radius; a capsule's height from tip to tip and its axis (0 x, 1 y, 2 z).</summary>
+            internal readonly float radius, height;
+            internal readonly int direction;
 
-            internal Shape(ColliderKind kind, Vector3 center = default, Vector3 size = default)
+            internal Shape(ColliderKind kind, Vector3 center = default, Vector3 size = default, float radius = 0, float height = 0, int direction = 0)
             {
                 this.kind = kind; this.center = center; this.size = size;
+                this.radius = radius; this.height = height; this.direction = direction;
             }
+
+            /// <summary>A convex shape: a hull's mesh or a primitive.</summary>
+            internal bool Convex => kind == ColliderKind.Convex || kind == ColliderKind.Box || kind == ColliderKind.Sphere || kind == ColliderKind.Capsule;
         }
 
         void Run(PrepareContext context, PrepareReport report, bool apply)
@@ -111,9 +120,13 @@ namespace SashaRX.UnityMeshLab
             foreach (var source in sources) Prepare(context, report, apply, source, source == main);
         }
 
-        // A MeshCollider, or a BoxCollider that stops things (a trigger is no collider of the model's).
+        // A MeshCollider, or a primitive that stops things (a trigger is no collider of the model's).
         static bool HasMainCollider(Transform root)
-            => root.TryGetComponent(out MeshCollider _) || root.GetComponents<BoxCollider>().Any(b => !b.isTrigger);
+            => root.TryGetComponent(out MeshCollider _) || Primitive(root) != null;
+
+        // The node's box, sphere or capsule that stops things.
+        static Collider Primitive(Transform node)
+            => node.GetComponents<Collider>().FirstOrDefault(c => !c.isTrigger && (c is BoxCollider || c is SphereCollider || c is CapsuleCollider));
 
         // A root with a collider: it is the main collider, whoever set it up, and gets its
         // surface, its mesh's name read as the part's. The collision nodes it does not stand for
@@ -124,7 +137,7 @@ namespace SashaRX.UnityMeshLab
             var colliders = root.GetComponents<MeshCollider>();
             var owned = colliders.Select(c => c.sharedMesh).Where(m => m != null).ToList();
             string mesh = owned.Count > 0 ? $" ('{owned[0].name}')" : "";
-            string kind = colliders.Length > 0 ? "MeshCollider" : "BoxCollider";
+            string kind = colliders.Length > 0 ? "MeshCollider" : Primitive(root).GetType().Name;
             report.Add(PrepareLevel.Unchanged, Subject(root, root), Check, $"the root already has a {kind}{mesh}: it stays the main collider");
             // A hull that went onto the root before hulls were made convex.
             foreach (var collider in colliders)
@@ -159,7 +172,7 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Unchanged, Subject(root, root), Check, $"no collision node: it collides with {level}");
             }
             foreach (var source in sources)
-                source.volume = source.box != null ? BoxVolume(root, source.node, source.box) : Volume(root, source.node, source.mesh);
+                source.volume = source.primitive != null ? PrimitiveVolume(root, source.node, source.primitive) : Volume(root, source.node, source.mesh);
             return sources;
         }
 
@@ -167,15 +180,15 @@ namespace SashaRX.UnityMeshLab
         {
             var root = context.Root.transform;
             string offset = main ? LodHierarchy.OffsetFromRoot(root, source.node) : null;
-            // A hull that already collides as a box stays where it is: its mesh is gone.
-            var host = main && offset == null && source.box == null ? root : source.node;
+            // A hull that already collides as a primitive stays where it is: its mesh is gone.
+            var host = main && offset == null && source.primitive == null ? root : source.node;
             string subject = Subject(root, source.node);
             // Read before the node or its renderer goes: the surface is its name's, its own materials' or its part's.
             bool bind = binding != null && binding.Unavailable == null;
             var (surface, origin) = bind
                 ? SurfaceBinding.Resolve(source.node.name, MaterialNames(root, source).ToList(), context.Target.Name, vocabulary)
                 : (null, null);
-            string where = source.box != null ? "on its node" : Placement(main, offset, host == root);
+            string where = source.primitive != null ? "on its node" : Placement(main, offset, host == root);
             GiveCollider(context, report, apply, source, host, subject, where);
             if (host != source.node && source.collisionNode && OnlyCollides(source))
                 RemoveNode(context, report, apply, source.node, subject);
@@ -196,16 +209,16 @@ namespace SashaRX.UnityMeshLab
 
         static void GiveCollider(PrepareContext context, PrepareReport report, bool apply, Source source, Transform host, string subject, string where)
         {
-            if (source.box != null)
+            if (source.primitive != null)
             {
-                ReportKept(report, subject, source.box.enabled, $"BoxCollider ({where})");
+                ReportKept(report, subject, source.primitive.enabled, $"{source.primitive.GetType().Name} ({where})");
                 return;
             }
             var shape = ShapeOf(context.Root.transform, source);
             string mesh = source.mesh.name;
             if (shape.kind == ColliderKind.Flat)
                 report.Add(PrepareLevel.Warning, subject, Check, $"'{mesh}' is named a hull and has no volume: no convex collider can be made of it, so it collides as a non-convex MeshCollider");
-            bool convex = shape.kind == ColliderKind.Convex || shape.kind == ColliderKind.Box;
+            bool convex = shape.Convex;
             var existing = host.GetComponents<MeshCollider>().FirstOrDefault(c => c.sharedMesh == source.mesh);
             if (existing != null)
             {
@@ -216,6 +229,16 @@ namespace SashaRX.UnityMeshLab
             if (shape.kind == ColliderKind.Box)
             {
                 GiveBox(context, report, apply, shape, host, subject, $"for '{mesh}' ({where})");
+                return;
+            }
+            if (shape.kind == ColliderKind.Sphere)
+            {
+                GiveSphere(context, report, apply, shape, host, subject, $"for '{mesh}' ({where})");
+                return;
+            }
+            if (shape.kind == ColliderKind.Capsule)
+            {
+                GiveCapsule(context, report, apply, shape, host, subject, $"for '{mesh}' ({where})");
                 return;
             }
             report.Add(PrepareLevel.Changed, subject, Check, $"{(convex ? "convex " : "")}MeshCollider with '{mesh}' ({where})");
@@ -253,6 +276,44 @@ namespace SashaRX.UnityMeshLab
             return (box.center - shape.center).magnitude <= tolerance && (box.size - shape.size).magnitude <= tolerance;
         }
 
+        static void GiveSphere(PrepareContext context, PrepareReport report, bool apply, Shape shape, Transform host, string subject, string what)
+        {
+            float tolerance = Mathf.Max(shape.radius * 1e-4f, 1e-6f);
+            var same = host.GetComponents<SphereCollider>().FirstOrDefault(c => !c.isTrigger
+                && (c.center - shape.center).magnitude <= tolerance && Mathf.Abs(c.radius - shape.radius) <= tolerance);
+            if (same != null)
+            {
+                ReportKept(report, subject, same.enabled, $"SphereCollider {what}");
+                return;
+            }
+            report.Add(PrepareLevel.Changed, subject, Check, $"SphereCollider of radius {shape.radius:0.###} {what}");
+            if (!apply) return;
+            var sphere = context.AddComponent<SphereCollider>(host.gameObject);
+            sphere.center = shape.center;
+            sphere.radius = shape.radius;
+        }
+
+        static void GiveCapsule(PrepareContext context, PrepareReport report, bool apply, Shape shape, Transform host, string subject, string what)
+        {
+            float tolerance = Mathf.Max(shape.height * 1e-4f, 1e-6f);
+            var same = host.GetComponents<CapsuleCollider>().FirstOrDefault(c => !c.isTrigger && c.direction == shape.direction
+                && (c.center - shape.center).magnitude <= tolerance && Mathf.Abs(c.radius - shape.radius) <= tolerance
+                && Mathf.Abs(c.height - shape.height) <= tolerance);
+            if (same != null)
+            {
+                ReportKept(report, subject, same.enabled, $"CapsuleCollider {what}");
+                return;
+            }
+            report.Add(PrepareLevel.Changed, subject, Check,
+                $"CapsuleCollider of radius {shape.radius:0.###} and height {shape.height:0.###} along {"XYZ"[shape.direction]} {what}");
+            if (!apply) return;
+            var capsule = context.AddComponent<CapsuleCollider>(host.gameObject);
+            capsule.center = shape.center;
+            capsule.radius = shape.radius;
+            capsule.height = shape.height;
+            capsule.direction = shape.direction;
+        }
+
         static void MakeConvex(PrepareContext context, PrepareReport report, bool apply, MeshCollider collider, string subject)
         {
             report.Add(PrepareLevel.Changed, subject, Check, $"its MeshCollider ('{collider.sharedMesh.name}') made convex: a hull collides as a convex shape");
@@ -266,26 +327,44 @@ namespace SashaRX.UnityMeshLab
 
         static bool IsHull(string name) => MeshNaming.ParseTags(name).Hull >= 0;
 
-        // A hull is a convex shape: a box where its mesh is one along its node's axes and the
-        // node sits at the root's placement (off it the offset may yet be baked into the mesh,
-        // which a mesh collider follows and a box would not), a convex mesh otherwise, and
-        // neither when its points enclose nothing. A mesh that cannot be read is taken as a hull.
+        // A hull is a convex shape: a primitive where its mesh is one (a box along its node's axes,
+        // a mesh around a sphere, a mesh around a capsule along an axis) and the node sits at the
+        // root's placement (off it the offset may yet be baked into the mesh, which a mesh collider
+        // follows and a primitive would not), a convex mesh otherwise, and neither when its points
+        // enclose nothing. A round primitive is scaled by the largest of its object's axes, so it is
+        // taken only under a scale equal along them. A mesh that cannot be read is taken as a hull.
         static Shape ShapeOf(Transform root, Source source)
         {
             if (!source.hull) return new Shape(ColliderKind.Mesh);
-            if (!TryPoints(source.mesh, out var points)) return new Shape(ColliderKind.Convex);
+            if (!TryGeometry(source.mesh, out var points, out var triangles)) return new Shape(ColliderKind.Convex);
             if (!CollisionHullShape.HasVolume(points)) return new Shape(ColliderKind.Flat);
-            if (LodHierarchy.OffsetFromRoot(root, source.node) == null && CollisionHullShape.TryAxisBox(points, out var center, out var size))
+            if (LodHierarchy.OffsetFromRoot(root, source.node) != null) return new Shape(ColliderKind.Convex);
+            if (CollisionHullShape.TryAxisBox(points, out var center, out var size))
                 return new Shape(ColliderKind.Box, center, size);
+            if (!EvenScale(source.node)) return new Shape(ColliderKind.Convex);
+            if (CollisionHullShape.TrySphere(points, triangles, out center, out float radius))
+                return new Shape(ColliderKind.Sphere, center, radius: radius);
+            if (CollisionHullShape.TryAxisCapsule(points, triangles, out center, out radius, out float height, out int direction))
+                return new Shape(ColliderKind.Capsule, center, radius: radius, height: height, direction: direction);
             return new Shape(ColliderKind.Convex);
         }
 
-        static bool IsFlat(Mesh mesh) => TryPoints(mesh, out var points) && !CollisionHullShape.HasVolume(points);
+        // The object's scale in the world, the same along its three axes within a thousandth.
+        static bool EvenScale(Transform node)
+        {
+            var scale = node.lossyScale;
+            float x = Mathf.Abs(scale.x), y = Mathf.Abs(scale.y), z = Mathf.Abs(scale.z);
+            float largest = Mathf.Max(x, Mathf.Max(y, z));
+            return largest > 0 && largest - Mathf.Min(x, Mathf.Min(y, z)) <= largest * 1e-3f;
+        }
 
-        /// <summary>The mesh's vertices; false when it cannot be read.</summary>
-        static bool TryPoints(Mesh mesh, out Vector3[] points)
+        static bool IsFlat(Mesh mesh) => TryGeometry(mesh, out var points, out _) && !CollisionHullShape.HasVolume(points);
+
+        /// <summary>The mesh's vertices and triangles; false when it cannot be read.</summary>
+        static bool TryGeometry(Mesh mesh, out Vector3[] points, out int[] triangles)
         {
             points = Array.Empty<Vector3>();
+            triangles = Array.Empty<int>();
             Mesh readable;
             bool copy;
             try { readable = MeshAccess.Readable(mesh, out copy); }
@@ -293,6 +372,7 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 points = readable.vertices;
+                triangles = MeshValidation.Triangles(readable);
                 return true;
             }
             finally { if (copy) Object.DestroyImmediate(readable); }
@@ -357,8 +437,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Each collision node with a mesh: its own MeshCollider's, else its MeshFilter's (a
-        /// container of hulls has none); and each hull without one that collides as a box, as
-        /// an earlier run left it.
+        /// container of hulls has none); and each hull without one that collides as a box, a
+        /// sphere or a capsule, as an earlier run left it.
         /// </summary>
         static List<Source> CollisionSources(GameObject root)
         {
@@ -368,9 +448,9 @@ namespace SashaRX.UnityMeshLab
                 bool hull = IsHull(node.name);
                 var mesh = node.GetComponents<MeshCollider>().Select(c => c.sharedMesh).FirstOrDefault(m => m != null);
                 if (mesh == null && node.TryGetComponent(out MeshFilter filter)) mesh = filter.sharedMesh;
-                var box = mesh == null && hull ? node.GetComponents<BoxCollider>().FirstOrDefault(b => !b.isTrigger) : null;
-                if (mesh != null || box != null)
-                    sources.Add(new Source { node = node.transform, mesh = mesh, box = box, collisionNode = true, hull = hull });
+                var primitive = mesh == null && hull ? Primitive(node.transform) : null;
+                if (mesh != null || primitive != null)
+                    sources.Add(new Source { node = node.transform, mesh = mesh, primitive = primitive, collisionNode = true, hull = hull });
             }
             return sources;
         }
@@ -454,8 +534,18 @@ namespace SashaRX.UnityMeshLab
 
         static double BoundsVolume(Bounds bounds) => (double)bounds.size.x * bounds.size.y * bounds.size.z;
 
-        static double BoxVolume(Transform root, Transform node, BoxCollider box)
-            => Math.Abs((double)box.size.x * box.size.y * box.size.z * (root.worldToLocalMatrix * node.localToWorldMatrix).determinant);
+        static double PrimitiveVolume(Transform root, Transform node, Collider primitive)
+        {
+            double volume = 0;
+            if (primitive is BoxCollider box) volume = (double)box.size.x * box.size.y * box.size.z;
+            else if (primitive is SphereCollider sphere) volume = 4.0 / 3.0 * Math.PI * sphere.radius * sphere.radius * sphere.radius;
+            else if (primitive is CapsuleCollider capsule)
+            {
+                double radius = capsule.radius, straight = Math.Max(0, capsule.height - radius * 2);
+                volume = Math.PI * radius * radius * straight + 4.0 / 3.0 * Math.PI * radius * radius * radius;
+            }
+            return Math.Abs(volume * (root.worldToLocalMatrix * node.localToWorldMatrix).determinant);
+        }
 
         static string Subject(Transform root, Transform node)
             => node == root ? $"'{root.name}'" : $"'{AnimationUtility.CalculateTransformPath(node, root)}'";
