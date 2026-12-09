@@ -470,6 +470,8 @@ namespace SashaRX.UnityMeshLab
         void DrawResult() => UiSection.Draw("Result", () =>
         {
             foreach (var node in lastReport) DrawReportNode(node);
+            if (CollisionReport.Says(modelBudget))
+                UiStatus.Line(modelBudget.Over ? UiState.Warning : UiState.Ok, CollisionReport.Line(modelBudget));
             foreach (var made in handMadeReport) UiStatus.Line(UiState.Warning, CollisionReport.Line(made), made.name);
             if (lastResults.Any(r => r.elementReports != null && r.elementReports.Count > 0 || r.shapeReports != null)
                 && UiSection.Fold("Collision.Details", "Shape analysis", false, "boxes, profiles, hulls per group"))
@@ -477,7 +479,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Copy Report", "Copy the result of every source node as text."))
-                    EditorGUIUtility.systemCopyBuffer = CollisionReport.Text(lastReport, handMadeReport);
+                    EditorGUIUtility.systemCopyBuffer = CollisionReport.Text(lastReport, handMadeReport, modelBudget);
                 if (UiActions.Button("Clear Result", "Drop the generated meshes. The scene and the FBX are not touched.", UiRole.Danger))
                 {
                     DestroyGeneratedMeshes();
@@ -661,15 +663,18 @@ namespace SashaRX.UnityMeshLab
                 // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
                 var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
                 bool wrap = WrapAvailable;
+                CollisionBudget.Result budget = null;
                 job.InSlices("Reading meshes", () => ReadParts(sources))
                    // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
-                   .OnWorker("Building the parts", worker => BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0)
+                   .OnWorker("Building the parts", worker => budget = BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0)
                    .InSlices("Making meshes", () => MakeParts(sources, made, infos))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker), stallSeconds: 0);
                 job.Then((outcome, error) =>
                 {
                     Finish(outcome, error, keptAs, made, infos, sources);
-                    if (outcome == UiJobOutcome.Done) RememberParts(sources, planned, modelSize);
+                    if (outcome != UiJobOutcome.Done) return;
+                    RememberParts(sources, planned, modelSize);
+                    modelBudget = budget;
                 });
                 return job;
             }
