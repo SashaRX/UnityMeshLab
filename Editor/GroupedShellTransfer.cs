@@ -5929,20 +5929,17 @@ namespace SashaRX.UnityMeshLab
             // tiling geometry — target shells inside it may belong to DIFFERENT
             // physical sides and must NOT be merged into one virtual shell.
             var srcHasUv0Overlap = new bool[srcCount];
-            for (int si = 0; si < srcCount; si++)
+            IntervalSweep.Pairs(srcCount, i => srcShells[i].boundsMin.x, i => srcShells[i].boundsMax.x, bboxPad, (si, sj) =>
             {
-                for (int sj = si + 1; sj < srcCount; sj++)
+                if (srcShells[si].boundsMin.x < srcShells[sj].boundsMax.x + bboxPad &&
+                    srcShells[si].boundsMax.x > srcShells[sj].boundsMin.x - bboxPad &&
+                    srcShells[si].boundsMin.y < srcShells[sj].boundsMax.y + bboxPad &&
+                    srcShells[si].boundsMax.y > srcShells[sj].boundsMin.y - bboxPad)
                 {
-                    if (srcShells[si].boundsMin.x < srcShells[sj].boundsMax.x + bboxPad &&
-                        srcShells[si].boundsMax.x > srcShells[sj].boundsMin.x - bboxPad &&
-                        srcShells[si].boundsMin.y < srcShells[sj].boundsMax.y + bboxPad &&
-                        srcShells[si].boundsMax.y > srcShells[sj].boundsMin.y - bboxPad)
-                    {
-                        srcHasUv0Overlap[si] = true;
-                        srcHasUv0Overlap[sj] = true;
-                    }
+                    srcHasUv0Overlap[si] = true;
+                    srcHasUv0Overlap[sj] = true;
                 }
-            }
+            });
 
             const float kMaxFragSpreadFactor = 2.0f;
             var mergeGroups = new List<(int srcIdx, List<int> fragments)>();
