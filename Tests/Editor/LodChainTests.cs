@@ -157,7 +157,8 @@ namespace SashaRX.UnityMeshLab.Tests
             // Six runs a level, three more for a level tried again without its shape edges, and for a
             // level above its ceiling one run per kind of hold let go, per pair and for all (3 kinds: 7).
             foreach (var level in levels)
-                Assert.That(level.runs, Is.LessThanOrEqualTo(9 + (level.triangles > level.ceiling ? 7 : 0)), $"LOD{level.lod}");
+                Assert.That(level.runs, Is.LessThanOrEqualTo(9 + (level.triangles > level.ceiling ? 7 : 0) +
+                    (level.trianglesKeepingAll > 0 || level.triangles > level.ceiling * LodChain.Near ? 15 : 0)), $"LOD{level.lod}");
             Assert.That(clock.ElapsedMilliseconds, Is.LessThan(200), "1.5k triangles, two levels");
         }
 
@@ -244,6 +245,44 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(levels[1].shapeEdgesFreed, Is.False);
             Assert.That(levels[1].limit, Is.EqualTo(LodLimit.Uv0Seam));
             Assert.That(LodReport.Note(levels[1]), Does.Contain("texture (UV0) seams"));
+        }
+
+        /// <summary>LOD1 of the sphere with small loose pieces at a ratio of 1/30: the pieces hold it far above until pruned.</summary>
+        static LodLevel SmallPiecesLod1(bool reach)
+        {
+            var surface = LodTestShapes.SphereWithSmallPieces();
+            var settings = LodChainSettings.Default(1);
+            settings.ratios[0] = 1f / 30;
+            settings.reachRatio = reach;
+            return LodChain.Run(surface, settings)[0];
+        }
+
+        [Test]
+        public void LevelFarAboveItsRatioLetsSmallPiecesGoAndSaysSo()
+        {
+            var kept = SmallPiecesLod1(false);
+            Assert.That(kept.triangles, Is.GreaterThan(kept.ceiling * LodChain.Near), "keeping everything, LOD1 stands far above its ratio");
+            Assert.That(kept.pruned, Is.False);
+            Assert.That(kept.trianglesKeepingAll, Is.EqualTo(0));
+
+            var reached = SmallPiecesLod1(true);
+            Assert.That(reached.pruned, Is.True, "the small pieces went");
+            Assert.That(reached.triangles, Is.LessThan(kept.triangles * .5f));
+            Assert.That(reached.trianglesKeepingAll, Is.EqualTo(kept.triangles));
+            Assert.That(reached.error, Is.LessThanOrEqualTo(Allowed(reached)));
+            string note = LodReport.Note(reached);
+            Assert.That(note, Does.Contain("small parts"));
+            Assert.That(note, Does.Contain("keeping them it had"));
+        }
+
+        [Test]
+        public void ReportSaysHowFarAboveItsTargetALevelStands()
+        {
+            var level = new LodLevel { triangles = 4362, ceiling = 263, error = .00858f, tolerance = .0194f, pixel = .00374f };
+            string note = LodReport.Note(level);
+            Assert.That(note, Does.StartWith("4"));
+            Assert.That(note, Does.Contain("its target of"));
+            Assert.That(note, Does.Not.Contain(" of 263 tris"));
         }
 
         [Test]

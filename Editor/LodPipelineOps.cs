@@ -54,12 +54,14 @@ namespace SashaRX.UnityMeshLab
             public LodUv2Seams uv2Seams;
             /// <summary>The first LOD whose shape edges may go when they alone hold it above its ceiling (0: never).</summary>
             public int freeShapeEdgesFrom;
+            /// <summary>A level far above its ratio lets go what holds it, one thing at a time, and says what (<see cref="LodChainSettings.reachRatio"/>).</summary>
+            public bool reachRatio;
 
             internal static CoreOptions Default => new CoreOptions
             {
                 shapeAngle = LodFeatures.Settings.Default.shapeAngle,
                 pixelError = 1, screenHeight = 1080, allowance = 2, uv2Seams = LodUv2Seams.Keep,
-                freeShapeEdgesFrom = 1
+                freeShapeEdgesFrom = 1, reachRatio = true
             };
 
             internal bool IsValid => shapeAngle > 0 && shapeAngle < 180 && allowance >= 1 && freeShapeEdgesFrom >= 0 &&
@@ -79,6 +81,7 @@ namespace SashaRX.UnityMeshLab
                 settings.features.shapeAngle = shapeAngle;
                 settings.features.uv2Seams = uv2Seams;
                 settings.freeShapeEdgesFrom = freeShapeEdgesFrom;
+                settings.reachRatio = reachRatio;
                 return settings;
             }
         }
