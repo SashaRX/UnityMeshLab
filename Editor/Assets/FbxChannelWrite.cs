@@ -1064,6 +1064,8 @@ namespace SashaRX.UnityMeshLab
                 var working = entry.repackedMesh ?? entry.transferredMesh ?? source;
                 hash.Append(entry.fbxMesh != null ? entry.fbxMesh.name : "-");
                 hash.Append((int)entry.writtenChannels);
+                // An entry left out (Include off) writes nothing: a flip of it changes what the save writes.
+                hash.Append(entry.include ? 1 : 0);
                 if (working == null) { hash.Append(-1); continue; }
                 hash.Append(working.vertexCount);
                 if (!working.isReadable)

@@ -28,11 +28,11 @@ namespace SashaRX.UnityMeshLab.Tests
             DrainLeftBehind();
         }
 
-        static void DrainLeftBehind() => SpinWait.SpinUntil(() =>
+        static void DrainLeftBehind() => Assert.IsTrue(SpinWait.SpinUntil(() =>
         {
             UiJob.WatchLeftBehind();
             return UiJob.LeftBehind == 0;
-        }, TimeoutMs);
+        }, TimeoutMs), $"{UiJob.LeftBehind} worker(s) left behind by an earlier test had not ended");
 
         [TearDown]
         public void TearDown()
