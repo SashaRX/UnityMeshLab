@@ -213,6 +213,59 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertClosedOutwards(result);
         }
 
+        // An outline in XY as a sheet without thickness: one element, not closed.
+        static Model Plate(Vector2[] outline, Quaternion? turn = null)
+        {
+            var model = new Model();
+            foreach (var p in outline) model.points.Add((turn ?? Quaternion.identity) * new Vector3(p.x, p.y, 0));
+            model.indices.AddRange(Triangulate(outline));
+            return model;
+        }
+
+        static float[] Sorted(Vector3 size)
+        {
+            var sides = new[] { size.x, size.y, size.z };
+            System.Array.Sort(sides);
+            return sides;
+        }
+
+        [Test]
+        public void LShapedSheet_IsTwoThinBoxes_WithNothingInItsCorner()
+        {
+            var outline = new[] { new Vector2(0, 0), new Vector2(2, 0), new Vector2(2, 1), new Vector2(1, 1), new Vector2(1, 2), new Vector2(0, 2) };
+            var result = Plate(outline).Build();
+            Assert.That(result.ok, Is.True, result.error);
+            Assert.That(result.shapes.Count, Is.EqualTo(2));
+            float area = 0;
+            foreach (var shape in result.shapes)
+            {
+                var sides = Sorted(shape.size);
+                Assert.That(sides[0], Is.LessThan(.05f).And.GreaterThan(0));
+                area += sides[1] * sides[2];
+            }
+            // The plate's own area, not its square's of 4.
+            Assert.That(area, Is.EqualTo(3).Within(.05f));
+            AssertClosedOutwards(result);
+        }
+
+        [Test]
+        public void TurnedSheet_IsAThinBoxOfItsOwnSides()
+        {
+            var outline = new[] { new Vector2(0, 0), new Vector2(2, 0), new Vector2(2, 1), new Vector2(0, 1) };
+            var inPlane = Quaternion.AngleAxis(30, Vector3.forward);
+            foreach (var turn in new[] { inPlane, Quaternion.AngleAxis(40, Vector3.up) * Quaternion.AngleAxis(25, Vector3.right) * inPlane })
+            {
+                var result = Plate(outline, turn).Build();
+                Assert.That(result.ok, Is.True, result.error);
+                Assert.That(result.shapes.Count, Is.EqualTo(1));
+                var sides = Sorted(result.shapes[0].size);
+                Assert.That(sides[0], Is.LessThan(.05f).And.GreaterThan(0));
+                Assert.That(sides[1], Is.EqualTo(1).Within(.01f), "A box along the sheet's diagonal is wider than the sheet.");
+                Assert.That(sides[2], Is.EqualTo(2).Within(.01f));
+                AssertClosedOutwards(result);
+            }
+        }
+
         [Test]
         public void BoltOnAPlate_GetsNoShapeOfItsOwn_AndThePlateStaysABox()
         {
@@ -259,6 +312,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(result.shapes.Count, Is.EqualTo(1));
             Assert.That(result.shapes[0].kind, Is.EqualTo(CollisionShapes.Kind.Hull));
             Assert.That(result.shapes[0].positions.Length, Is.LessThanOrEqualTo(settings.maxVertices));
+            AssertClosedOutwards(result);
+        }
+
+        [TestCase(4)]
+        [TestCase(5)]
+        [TestCase(7)]
+        public void FewCorners_AreNeverExceeded(int corners)
+        {
+            var outline = new Vector2[24];
+            for (int i = 0; i < 24; i++) outline[i] = new Vector2(Mathf.Cos(2 * Mathf.PI * i / 24), Mathf.Sin(2 * Mathf.PI * i / 24)) * .5f;
+            var settings = CollisionShapes.Settings.Default;
+            settings.maxVertices = corners;
+            var result = Prism(outline, 2).Build(settings);
+            Assert.That(result.ok, Is.True, result.error);
+            foreach (var shape in result.shapes)
+                Assert.That(shape.positions.Length, Is.LessThanOrEqualTo(shape.kind == CollisionShapes.Kind.Box ? 8 : corners));
+            Assert.That(result.shapes.Exists(shape => shape.kind == CollisionShapes.Kind.Hull), Is.True);
             AssertClosedOutwards(result);
         }
 

@@ -139,14 +139,25 @@ namespace SashaRX.UnityMeshLab
 
         static bool Follows(CollisionPiece piece, CollisionAir air, float tolerance)
         {
-            if (piece.Flat || piece.Diagonal <= tolerance * 2) return true;
-            if (piece.air < 0) piece.air = air.Measure(piece.hullPoints, piece.hullTriangles, tolerance, tolerance);
+            if (piece.Diagonal <= tolerance * 2) return true;
+            if (piece.air < 0) piece.air = Air(piece, air, tolerance, tolerance, tolerance);
             return piece.air <= tolerance;
         }
 
         static bool FollowsQuick(CollisionPiece piece, CollisionAir air, float tolerance) =>
-            piece.Flat || piece.Diagonal <= tolerance * 2 ||
-            air.Measure(piece.hullPoints, piece.hullTriangles, tolerance, tolerance, false, true) <= tolerance;
+            piece.Diagonal <= tolerance * 2 || Air(piece, air, tolerance, tolerance, tolerance, false, true) <= tolerance;
+
+        /// <summary>
+        /// The air under the shape a piece takes: its hull, or for a piece without volume (a card, an
+        /// L-shaped plate without thickness) the thin box it becomes, which stands in the air over
+        /// whatever the plate leaves open.
+        /// </summary>
+        static float Air(CollisionPiece piece, CollisionAir air, float tolerance, float spacing, float limit, bool whole = false, bool quick = false)
+        {
+            if (!piece.Flat) return air.Measure(piece.hullPoints, piece.hullTriangles, spacing, limit, whole, quick);
+            var sheet = Sheet(piece, tolerance);
+            return sheet == null ? 0 : air.Measure(sheet.positions, sheet.indices, spacing, limit, whole, quick);
+        }
 
         // Every index on the pool's threads. A cancel ends it as one OperationCanceledException, whichever
         // body saw it first: the loop wraps what its bodies throw.
@@ -249,8 +260,8 @@ namespace SashaRX.UnityMeshLab
                 if (nearest > size[axis] * .25f) at = middle;
                 piece.Cut(axis, at, epsilon, out var a, out var b);
                 if (a == null || b == null) continue;
-                float left = a.Flat ? 0 : air.Measure(a.hullPoints, a.hullTriangles, tolerance * 2, tolerance, true);
-                float right = b.Flat ? 0 : air.Measure(b.hullPoints, b.hullTriangles, tolerance * 2, tolerance, true);
+                float left = Air(a, air, tolerance, tolerance * 2, tolerance, true);
+                float right = Air(b, air, tolerance, tolerance * 2, tolerance, true);
                 // The longer side first among equals: a cut across the length halves the piece.
                 float score = Mathf.Max(left, right) - size[axis] * 1e-3f;
                 if (score < best) { best = score; low = a; high = b; }
@@ -367,7 +378,7 @@ namespace SashaRX.UnityMeshLab
                 var points = new List<Vector3>(a.Flat ? a.points : a.hullPoints);
                 points.AddRange(b.Flat ? b.points : b.hullPoints);
                 var joined = new CollisionPiece(points.ToArray(), Array.Empty<int>());
-                float measured = joined.Flat ? 0 : air.Measure(joined.hullPoints, joined.hullTriangles, spacing, limit);
+                float measured = Air(joined, air, spacing, spacing, limit);
                 if (measured > limit) return null;
                 joined.air = measured;
                 return new Pair { a = i, b = j, air = measured, added = joined.volume - a.volume - b.volume, joined = joined };
@@ -422,7 +433,10 @@ namespace SashaRX.UnityMeshLab
             return Hull(piece, tolerance, maxVertices);
         }
 
-        /// <summary>A piece without volume (a card, a plane) as a thin box in its own plane.</summary>
+        /// <summary>
+        /// A piece without volume (a card, a plane) as a thin box in its own plane: along the model's
+        /// axes when its outline lies along them, else the rectangle of least area around the outline.
+        /// </summary>
         static Shape Sheet(CollisionPiece piece, float tolerance)
         {
             var points = piece.points;
@@ -430,21 +444,33 @@ namespace SashaRX.UnityMeshLab
             var size = piece.max - piece.min;
             int thin = size.x <= size.y ? 0 : 1;
             if (size.z < size[thin]) thin = 2;
-            if (size[thin] <= tolerance * .1f) return Box(points, Frame, tolerance * .5f);
-            // Not along an axis: its plane from the two points farthest apart and the one farthest from their line.
+            Vector3 normal;
+            if (size[thin] <= tolerance * .1f)
+            {
+                normal = Frame[thin];
+                var along = Box(points, Frame, tolerance * .5f);
+                var least = MinimalBox.AlongSide(points, normal);
+                if (least.axes == null) return along;
+                // The model's axes unless a turned rectangle is clearly smaller.
+                var turned = least.Size;
+                float area = size[(thin + 1) % 3] * size[(thin + 2) % 3];
+                return turned.x * turned.z < area * .99f ? Box(points, least.axes, tolerance * .5f) : along;
+            }
+            // Not across an axis: its plane from the two points farthest apart and the one farthest from their line.
             Vector3 a = points[0], b = points[0];
             foreach (var p in points) if ((p - a).sqrMagnitude > (b - a).sqrMagnitude) b = p;
             foreach (var p in points) if ((p - b).sqrMagnitude > (a - b).sqrMagnitude) a = p;
-            var along = MeshGeometry.UnitDirection(b - a);
-            var normal = Vector3.zero;
+            var line = MeshGeometry.UnitDirection(b - a);
+            normal = Vector3.zero;
             foreach (var p in points)
             {
-                var n = Vector3.Cross(along, p - a);
+                var n = Vector3.Cross(line, p - a);
                 if (n.sqrMagnitude > normal.sqrMagnitude) normal = n;
             }
             normal = MeshGeometry.UnitDirection(normal);
-            if (along == Vector3.zero || normal == Vector3.zero) return null;
-            return Box(points, new[] { along, MeshGeometry.UnitDirection(Vector3.Cross(normal, along)), normal }, tolerance * .5f);
+            if (line == Vector3.zero || normal == Vector3.zero) return null;
+            var box = MinimalBox.AlongSide(points, normal);
+            return box.axes == null ? null : Box(points, box.axes, tolerance * .5f);
         }
 
         /// <summary>The points' box along the axes, no side thinner than <paramref name="thickness"/>.</summary>
@@ -471,24 +497,69 @@ namespace SashaRX.UnityMeshLab
         };
 
         /// <summary>
-        /// The piece's hull on as few of its corners as keep the others within half the tolerance:
-        /// from the corners farthest along the axes, the corner left farthest outside is added.
+        /// Four corners of the piece's hull that span a volume: the two farthest apart along its longest
+        /// side, the corner farthest from their line, the corner farthest from the plane of the three.
+        /// </summary>
+        static List<int> Spanning(CollisionPiece piece)
+        {
+            var all = piece.hullPoints;
+            var extent = piece.max - piece.min;
+            int axis = extent.x >= extent.y ? 0 : 1;
+            if (extent.z > extent[axis]) axis = 2;
+            int first = 0, second = 0;
+            for (int v = 1; v < all.Length; v++)
+            {
+                if (all[v][axis] < all[first][axis]) first = v;
+                if (all[v][axis] > all[second][axis]) second = v;
+            }
+            var four = new List<int> { first };
+            if (second != first) four.Add(second);
+            var line = MeshGeometry.UnitDirection(all[second] - all[first]);
+            int third = -1, fourth = -1;
+            float farthest = 0;
+            for (int v = 0; v < all.Length; v++)
+            {
+                float off = Vector3.Cross(line, all[v] - all[first]).sqrMagnitude;
+                if (off > farthest) { farthest = off; third = v; }
+            }
+            if (third < 0) return four;
+            four.Add(third);
+            var normal = MeshGeometry.UnitDirection(Vector3.Cross(line, all[third] - all[first]));
+            farthest = 0;
+            for (int v = 0; v < all.Length; v++)
+            {
+                float off = Mathf.Abs(Vector3.Dot(normal, all[v] - all[first]));
+                if (off > farthest) { farthest = off; fourth = v; }
+            }
+            if (fourth >= 0) four.Add(fourth);
+            return four;
+        }
+
+        /// <summary>
+        /// The piece's hull on as few of its corners as keep the others within half the tolerance, and
+        /// never more than <paramref name="maxVertices"/>: from the corners farthest along the model's
+        /// axes (the hull then reaches as far as the piece along each), the corner left farthest
+        /// outside is added.
         /// </summary>
         static Shape Hull(CollisionPiece piece, float tolerance, int maxVertices)
         {
             var all = piece.hullPoints;
-            var chosen = new List<Vector3>();
-            var taken = new bool[all.Length];
+            var seed = new List<int>();
             for (int axis = 0; axis < 3; axis++)
                 for (int end = 0; end < 2; end++)
                 {
                     int pick = 0;
                     for (int v = 1; v < all.Length; v++)
                         if (end == 0 ? all[v][axis] < all[pick][axis] : all[v][axis] > all[pick][axis]) pick = v;
-                    if (!taken[pick]) { taken[pick] = true; chosen.Add(all[pick]); }
+                    if (!seed.Contains(pick)) seed.Add(pick);
                 }
-            Vector3[] points = all;
-            int[] triangles = piece.hullTriangles;
+            // Fewer corners allowed than the axes have ends: four that span a volume.
+            if (seed.Count > maxVertices) seed = Spanning(piece);
+            var chosen = new List<Vector3>();
+            var taken = new bool[all.Length];
+            foreach (int pick in seed) { taken[pick] = true; chosen.Add(all[pick]); }
+            Vector3[] points;
+            int[] triangles;
             while (true)
             {
                 bool built = ConvexHull.Build(chosen, out var hullPoints, out var hullTriangles);
@@ -507,9 +578,10 @@ namespace SashaRX.UnityMeshLab
                 }
                 else
                 {
-                    // The corners so far span no volume: any corner off them.
+                    // The corners so far span no volume a hull can be built on: any corner off them, and
+                    // where the corners allowed give no hull at all (a piece a hair thick), the piece's box.
                     for (int v = 0; v < all.Length && far < 0; v++) if (!taken[v]) far = v;
-                    if (far < 0) break;
+                    if (far < 0 || chosen.Count >= maxVertices) return Box(all, Frame, 0);
                 }
                 taken[far] = true;
                 chosen.Add(all[far]);
