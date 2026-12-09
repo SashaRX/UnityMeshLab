@@ -96,12 +96,11 @@ Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved coll
 Editor/Mesh/CollisionConsumers.cs | project-scan | 2 | DependentPrefabs: FindAssets of the prefabs once, then the dependency graph a prefab a step.
 Editor/Mesh/CollisionRootPlacement.cs | import | 1 | The model's import after its collision placement changed: Unity's import cannot be split.
 Editor/Mesh/MeshAccess.cs | import | 2 | DEBT: a mesh whose data Unity will not hand out is read by switching Read/Write on and back, two imports of the user's model.
-Editor/Prepare/MaterialStep.cs | import | 1 | The model's import after its material remaps change (Prepare Apply).
 Editor/Prepare/MaterialStep.cs | project-scan | 1 | FindAssets of a material by its slot's name.
 Editor/Prepare/PrefabStep.cs | import | 2 | The variant opened and saved once (Prepare Apply).
 Editor/Prepare/PrepareBatch.cs | project-scan | 1 | Batch mode (-executeMethod): the models of the folders given.
 Editor/Prepare/PrepareRunner.cs | import | 2 | A prefab asset opened and saved once (Prepare Apply on a prefab).
-Editor/Prepare/PresetStep.cs | import | 1 | The model's import after its preset settings change (Prepare Apply).
+Editor/Prepare/PrepareStep.cs | import | 1 | PrepareContext.ImportPending: the model's one import after the importer steps of a pass (Preset and Materials together; was one import each).
 Editor/Prepare/SurfaceBinding.cs | project-scan | 1 | FindAssets of a surface asset by type and name.
 Editor/RemeshExporter.cs | import | 3 | The remesh export's prefabs saved and its written files imported.
 Editor/RemeshExporter.cs | save-assets | 1 | After the remesh export's assets are written.

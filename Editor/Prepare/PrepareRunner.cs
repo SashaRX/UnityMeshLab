@@ -346,6 +346,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 results.Add(new PrepareStepResult(step, skipped, report));
             }
+            // Preset and Materials both change the importer: one import for the two.
+            if (apply) context.ImportPending();
             return results;
         }
 
