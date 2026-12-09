@@ -804,6 +804,10 @@ namespace SashaRX.UnityMeshLab
             return done.Task;
         }
 
+        /// <summary>The inputs prepared as a job when <paramref name="useAsync"/>, else in the call.</summary>
+        Task<bool> PrepareTransferInputs(bool useAsync) =>
+            useAsync ? PrepareTransferInputsAsync() : Task.FromResult(PrepareTransferInputs());
+
         void RequirePreparedTransferInputs()
         {
             if (PrepareTransferInputs()) ThrowInputsPrepared();
