@@ -23,6 +23,7 @@
     <Compile Include="../../../Tests/Editor/CollisionConvexTests.cs" LinkBase="Tests" />
     <Compile Include="../../../Tests/Editor/CollisionWrapTests.cs" LinkBase="Tests" />
     <Compile Include="../../../Tests/Editor/CollisionHullShapeTests.cs" LinkBase="Tests" />
+    <Compile Include="../../../Tests/Editor/CollisionPlanTests.cs" LinkBase="Tests" />
     <Compile Include="../../../Tests/Editor/CollisionTestShapes.cs" LinkBase="Tests" />
     <Compile Include="../../../Tests/Editor/CollisionReportTests.cs" LinkBase="Tests" />
     <PackageReference Include="NUnit" Version="3.13.3" />

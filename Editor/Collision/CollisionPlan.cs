@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using static System.FormattableString;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>
+    /// A model's collision as a plan over its parts: the rows of its hierarchy (the model, its
+    /// groups, its meshes, each named by its node path), what each row asks for, and what that
+    /// comes to. A row sets only what it wants different: the rest it takes from the row above,
+    /// and the model's row from the defaults. Auto decides a part's method from what the part
+    /// is; a part set to Join gives its geometry to the nearest row above that is not joined,
+    /// so several parts make one collider. Pure data, kept in the sidecar by node path; the
+    /// generators themselves are <see cref="CollisionProxy"/>, <see cref="CollisionWrap"/> and
+    /// <see cref="CollisionConvex"/>.
+    /// </summary>
+    internal static class CollisionPlan
+    {
+        /// <summary>How a part's collider is made. Stored: never renumbered.</summary>
+        internal enum Method
+        {
+            /// <summary>As the row above.</summary>
+            Inherit = 0,
+            /// <summary>By the rule (<see cref="Decide"/>).</summary>
+            Auto = 1,
+            /// <summary>One mesh of the part's own elements, none cut.</summary>
+            Proxy = 2,
+            /// <summary>A voxel shell around the part, simplified.</summary>
+            Wrap = 3,
+            /// <summary>One convex hull, a box where a box follows the part.</summary>
+            Hull = 4,
+            /// <summary>A box, a capsule or a sphere.</summary>
+            Primitive = 5,
+            /// <summary>One of the part's LOD meshes as it is.</summary>
+            Lod = 6,
+            /// <summary>The collision mesh made by hand stays.</summary>
+            Keep = 7,
+            /// <summary>No collider.</summary>
+            None = 8,
+            /// <summary>Its geometry goes into the collider of the nearest row above that is not joined.</summary>
+            Join = 9,
+        }
+
+        /// <summary>Whether the model stands still (a mesh collider that is not convex may be used) or moves (convex shapes only).</summary>
+        internal enum Target { Static = 0, Dynamic = 1 }
+
+        /// <summary>
+        /// What one row sets. A number below zero, and <see cref="Method.Inherit"/>, is not set:
+        /// the row above decides. The path is the node's as
+        /// <c>CollisionHierarchyAnalyzer.RelativePath</c> writes it (<see cref="Row"/>), and empty
+        /// for the model itself.
+        /// </summary>
+        [Serializable]
+        internal sealed class Choice
+        {
+            public string path = "";
+            public Method method = Method.Inherit;
+            /// <summary>How far the collider may stand from the part, as a fraction of the part's size.</summary>
+            public float tolerance = -1;
+            /// <summary>Under this fraction of the model's size a part gets no collider (Auto), and of the part's an element is left out.</summary>
+            public float minDetail = -1;
+            /// <summary>Most corners of a hull.</summary>
+            public int maxVertices = -1;
+            /// <summary>Wrap: cells of the grid along the part's longest side.</summary>
+            public int resolution = -1;
+            /// <summary>Primitive: which (<see cref="CollisionConvex.Want"/>: Primitive for the closest, Box, Capsule, Sphere).</summary>
+            public int primitive = -1;
+            /// <summary>Lod: which level.</summary>
+            public int lod = -1;
+
+            internal bool SetsNothing => method == Method.Inherit && tolerance < 0 && minDetail < 0 && maxVertices < 0 && resolution < 0 && primitive < 0 && lod < 0;
+        }
+
+        /// <summary>The plan as it is stored: the model's target and the rows that set something.</summary>
+        [Serializable]
+        internal sealed class Model
+        {
+            public Target target = Target.Static;
+            public List<Choice> rows = new List<Choice>();
+        }
+
+        /// <summary>Which settings a row sets itself.</summary>
+        [Flags]
+        internal enum Sets { Nothing = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64 }
+
+        /// <summary>A row's settings with everything it takes from above filled in.</summary>
+        internal struct Resolved
+        {
+            /// <summary>Never <see cref="Method.Inherit"/>.</summary>
+            internal Method method;
+            internal float tolerance, minDetail;
+            internal int maxVertices, resolution, lod;
+            internal CollisionConvex.Want primitive;
+            /// <summary>What the row itself sets; the rest came from above.</summary>
+            internal Sets own;
+        }
+
+        /// <summary>What a model's row comes to when nothing is set: Auto, at the generators' own defaults.</summary>
+        internal static Resolved Defaults => new Resolved
+        {
+            method = Method.Auto,
+            tolerance = CollisionProxy.Settings.Default.tolerance,
+            minDetail = CollisionProxy.Settings.Default.minDetail,
+            maxVertices = CollisionProxy.Settings.Default.maxVertices,
+            resolution = CollisionWrap.Settings.Default.resolution,
+            primitive = CollisionConvex.Want.Primitive,
+            lod = 1,
+        };
+
+        // ── Rows ──
+
+        /// <summary>A node's row: its path below the model's root as <c>CollisionHierarchyAnalyzer.RelativePath</c> writes it, the root itself ("." there) as the model's row.</summary>
+        internal static string Row(string relativePath) => string.IsNullOrEmpty(relativePath) || relativePath == "." ? "" : relativePath;
+
+        /// <summary>The row's own choice, or null when it sets nothing.</summary>
+        internal static Choice Find(Model plan, string path)
+        {
+            path = path ?? "";
+            foreach (var row in plan.rows)
+                if (row.path == path) return row;
+            return null;
+        }
+
+        /// <summary>The row's choice to change, added when the row had none. Call <see cref="Tidy"/> after the change.</summary>
+        internal static Choice Edit(Model plan, string path)
+        {
+            var row = Find(plan, path);
+            if (row != null) return row;
+            row = new Choice { path = path ?? "" };
+            plan.rows.Add(row);
+            return row;
+        }
+
+        /// <summary>Everything the row set is dropped: it is as the row above again.</summary>
+        internal static void Reset(Model plan, string path)
+        {
+            path = path ?? "";
+            plan.rows.RemoveAll(row => row.path == path);
+        }
+
+        /// <summary>Rows that set nothing are dropped, so the plan holds only what was chosen.</summary>
+        internal static void Tidy(Model plan) => plan.rows.RemoveAll(row => row.SetsNothing);
+
+        /// <summary>
+        /// The rows a row takes its settings from, the model first and the row itself last:
+        /// "A/B[0]/C[1]" is under "", "A" and "A/B[0]".
+        /// </summary>
+        internal static List<string> Lineage(string path)
+        {
+            var lineage = new List<string> { "" };
+            if (string.IsNullOrEmpty(path)) return lineage;
+            for (int at = path.IndexOf('/'); at >= 0; at = path.IndexOf('/', at + 1)) lineage.Add(path.Substring(0, at));
+            lineage.Add(path);
+            return lineage;
+        }
+
+        /// <summary>The row above, or null for the model's own.</summary>
+        internal static string Above(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            int at = path.LastIndexOf('/');
+            return at < 0 ? "" : path.Substring(0, at);
+        }
+
+        /// <summary>The row's settings: the defaults, then what each row from the model down to it sets.</summary>
+        internal static Resolved Resolve(Model plan, string path)
+        {
+            var resolved = Defaults;
+            var lineage = Lineage(path);
+            for (int i = 0; i < lineage.Count; i++)
+            {
+                var row = Find(plan, lineage[i]);
+                resolved.own = Sets.Nothing;
+                if (row == null) continue;
+                if (row.method != Method.Inherit) { resolved.method = row.method; resolved.own |= Sets.Method; }
+                if (row.tolerance >= 0) { resolved.tolerance = row.tolerance; resolved.own |= Sets.Tolerance; }
+                if (row.minDetail >= 0) { resolved.minDetail = row.minDetail; resolved.own |= Sets.MinDetail; }
+                if (row.maxVertices >= 0) { resolved.maxVertices = row.maxVertices; resolved.own |= Sets.MaxVertices; }
+                if (row.resolution >= 0) { resolved.resolution = row.resolution; resolved.own |= Sets.Resolution; }
+                if (row.primitive >= 0) { resolved.primitive = (CollisionConvex.Want)row.primitive; resolved.own |= Sets.Primitive; }
+                if (row.lod >= 0) { resolved.lod = row.lod; resolved.own |= Sets.Lod; }
+            }
+            return resolved;
+        }
+
+        // ── What a part comes to ──
+
+        /// <summary>What is known of a part before its collider is made.</summary>
+        internal struct Facts
+        {
+            /// <summary>The model has a collision mesh made by hand for this part.</summary>
+            internal bool handMade;
+            /// <summary>The part's size (its bounds diagonal) as a fraction of the model's.</summary>
+            internal float sizeShare;
+            /// <summary>How far the part's convex hull stands from it at most, as a fraction of the part's size; below zero when not measured.</summary>
+            internal float hullAir;
+            /// <summary>How many LOD levels the part has a mesh on.</summary>
+            internal int lods;
+        }
+
+        /// <summary>The method a part is made by, why (where the rule chose it), or why it cannot be.</summary>
+        internal struct Decision
+        {
+            /// <summary>Never Inherit or Auto.</summary>
+            internal Method method;
+            /// <summary>For a method the rule chose: the reason in words; null where the row named the method.</summary>
+            internal string why;
+            /// <summary>Why the method cannot be used on this part, or null.</summary>
+            internal string blocked;
+        }
+
+        /// <summary>A mesh collider that is not convex: what a body that moves cannot collide with.</summary>
+        internal static bool IsMesh(Method method) => method == Method.Proxy || method == Method.Wrap || method == Method.Lod;
+
+        /// <summary>
+        /// What the row's method comes to on this part. Auto: a part with a collision mesh made by
+        /// hand keeps it; one smaller than the detail gets none; one its hull follows within the
+        /// tolerance is that hull; of the rest, what stands still is a proxy of its own elements
+        /// and what moves one hull. A method named on the row stays, with what stands against it.
+        /// </summary>
+        internal static Decision Decide(Resolved row, Target target, Facts facts)
+        {
+            if (row.method == Method.Auto)
+            {
+                if (facts.handMade) return new Decision { method = Method.Keep, why = "a collision mesh made by hand is in the model" };
+                if (facts.sizeShare < row.minDetail)
+                    return new Decision { method = Method.None, why = Invariant($"smaller than {row.minDetail:0.#%} of the model") };
+                if (facts.hullAir >= 0 && facts.hullAir <= row.tolerance)
+                    return new Decision { method = Method.Hull, why = "a convex shape follows it" };
+                return target == Target.Dynamic
+                    ? new Decision { method = Method.Hull, why = "the model moves: one convex shape" }
+                    : new Decision { method = Method.Proxy, why = "the model stands still: its own elements" };
+            }
+            var decision = new Decision { method = row.method };
+            if (target == Target.Dynamic && IsMesh(row.method))
+                decision.blocked = "A mesh collider that is not convex does not collide on a body that moves: choose Hull or Primitive, or set the model to Static";
+            else if (row.method == Method.Lod && row.lod >= facts.lods)
+                decision.blocked = facts.lods <= 1 ? "The part has no other LOD level" : $"The part has no LOD{row.lod}: its last is LOD{facts.lods - 1}";
+            else if (row.method == Method.Keep && !facts.handMade)
+                decision.blocked = "The model has no collision mesh made by hand for this part";
+            return decision;
+        }
+
+        // ── Parts ──
+
+        /// <summary>A collider to make: the row it is made on and the meshes that go into it.</summary>
+        internal sealed class Part
+        {
+            /// <summary>The row whose settings make it; empty for the model's own.</summary>
+            internal string host;
+            /// <summary>The mesh rows whose geometry it takes: the host itself where it has a mesh, and the rows joined into it.</summary>
+            internal List<string> members = new List<string>();
+        }
+
+        /// <summary>
+        /// The colliders the plan makes of the model's meshes: a mesh row is a part of its own,
+        /// unless it is set to Join, when its geometry goes to the nearest row above that is not
+        /// (a group, another mesh, or the model). Parts come in the order of their first mesh.
+        /// </summary>
+        internal static List<Part> Parts(Model plan, IReadOnlyList<string> meshRows)
+        {
+            var parts = new List<Part>();
+            var byHost = new Dictionary<string, Part>();
+            foreach (string path in meshRows)
+            {
+                string host = Host(plan, path);
+                if (!byHost.TryGetValue(host, out var part))
+                {
+                    byHost[host] = part = new Part { host = host };
+                    parts.Add(part);
+                }
+                part.members.Add(path);
+            }
+            return parts;
+        }
+
+        /// <summary>The row a mesh row's geometry goes to: itself, or the nearest row above that is not set to Join (the model's at the last, whatever it is set to).</summary>
+        internal static string Host(Model plan, string path)
+        {
+            path = path ?? "";
+            while (path.Length > 0 && Resolve(plan, path).method == Method.Join) path = Above(path);
+            return path;
+        }
+
+        /// <summary>
+        /// The method of a part's host: a host that is itself set to Join (only the model's row
+        /// can be) decides by the rule.
+        /// </summary>
+        internal static Resolved HostSettings(Model plan, string host)
+        {
+            var resolved = Resolve(plan, host);
+            if (resolved.method == Method.Join) resolved.method = Method.Auto;
+            return resolved;
+        }
+    }
+}

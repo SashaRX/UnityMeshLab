@@ -250,13 +250,45 @@ truck well; a fence of thin bars comes out thickened and wavy (miss max 6%), a c
 tubes as a tangle. So the proxy stays the default for what stands still, and the wrap is the
 method for what the proxy cannot read: geometry with no clean parts.
 
+## A plan over the model's parts
+
+One method for a whole model is rarely right: a cart is a body a proxy follows, four wheels a
+capsule each follows, bolts that need nothing and a handle that is a tube. `CollisionPlan` is
+the model's collision as a table over its hierarchy: a row per node (the model, its groups,
+its meshes), named by the node's path below the root, and on a row only what it wants
+different.
+
+- **A row sets, the rest it takes from above.** Method, tolerance, detail, corners of a hull,
+  cells of a wrap, which primitive, which LOD: each is either set on the row or taken from the
+  nearest row above that sets it, and the model's row takes the generators' defaults. What a
+  row sets itself is known (`Resolved.own`), so the tab can mark it and give it back
+  (`Reset`). The plan stores only the rows that set something.
+- **Methods.** Auto, Proxy, Wrap, Hull, Primitive, a LOD of the part as it is, the collision
+  mesh made by hand kept, None, and Join.
+- **Auto** decides from what the part is, in this order: a part with a collision mesh made by
+  hand keeps it; a part smaller than the detail (4% of the model) gets none; a part its convex
+  hull follows within the tolerance is that hull; of the rest, a model that stands still gets
+  a proxy and one that moves a hull. The decision carries its reason in words.
+- **Static or Dynamic** is set once for the model. On a model that moves a mesh method (Proxy,
+  Wrap, a LOD) named on a row is not replaced behind the user's back: the row is marked with
+  why it cannot be made (PhysX does not collide a non-convex mesh on a body that moves), as is
+  a LOD the part does not have or a hand-made mesh that is not there.
+- **Join** gives a part's geometry to the nearest row above that is not joined: a bolt into
+  its wheel, the wheels into their group, a group into the model. A group set to Join takes
+  everything below it along, and a row below it that names a method is a part of its own
+  again. `Parts` lists the colliders the plan comes to: each with the row whose settings make
+  it and the meshes that go into it.
+
+The plan is pure data: nothing in it reads a mesh. The facts Auto needs (the part's share of
+the model's size, how far its hull stands from it, its LOD levels, a hand-made mesh) are
+measured by the tab on a worker and handed in.
+
 ## What follows
 
-- The Collision tab as a tree of the model's parts, a method per row (Auto, Proxy, Wrap,
-  Convex, Primitive, a LOD, the hand-made `_COL` kept, none, joined with its neighbours),
-  settings inherited and overridden per row, a triangle limit for the whole model, presets and
-  a live preview.
-- Wrap as a method in the tab, with its cells and tolerance, per model and per row of the tree.
+- The Collision tab as that tree: a row per part with its method and what it came to,
+  settings inherited and overridden per row, the plan kept in the sidecar by node path.
+- A triangle limit for the whole model split between its parts, presets (static prop, dynamic
+  prop, architecture, rubble) and a live preview.
 
 ## Measuring again
 
