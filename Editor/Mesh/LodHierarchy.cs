@@ -363,15 +363,19 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Whether the model has a collider that can collide: a MeshCollider with a mesh or a
-        /// solid BoxCollider on the root, or an enabled one on an active collision node (a
-        /// hull that is a box collides as a BoxCollider).
+        /// solid primitive (box, sphere, capsule) on the root, or an enabled one on an active
+        /// collision node (a hull that is a box, a ball or a pill collides as that primitive).
         /// </summary>
         internal static bool HasCollisionCollider(GameObject root)
             => root != null && ((root.TryGetComponent(out MeshCollider own) && own.sharedMesh != null)
-                || root.GetComponents<BoxCollider>().Any(b => !b.isTrigger)
+                || root.GetComponents<Collider>().Any(c => IsSolidPrimitive(c))
                 || MeshHygieneUtility.FindCollisionObjects(root.transform).Any(o => o.activeInHierarchy
                     && ((o.TryGetComponent(out MeshCollider c) && c.enabled && c.sharedMesh != null)
-                        || o.GetComponents<BoxCollider>().Any(b => b.enabled && !b.isTrigger))));
+                        || o.GetComponents<Collider>().Any(p => p.enabled && IsSolidPrimitive(p)))));
+
+        /// <summary>A box, sphere or capsule collider that stops things (no trigger).</summary>
+        static bool IsSolidPrimitive(Collider collider)
+            => (collider is BoxCollider || collider is SphereCollider || collider is CapsuleCollider) && !collider.isTrigger;
 
         /// <summary>
         /// Gives the first collision child that carries a mesh a MeshCollider over it and
