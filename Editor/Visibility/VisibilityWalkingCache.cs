@@ -4,9 +4,11 @@
 //
 // Kept in memory by the settings the walking depends on (VisibilityWalking.Key) and, for saved scenes, under Library/ by
 // the open scenes as they stand (their paths, saved files, baked NavMesh folders and whether they hold unsaved changes) and
-// the same settings. Any change to the objects of the open scenes (ObjectChangeEvents, watched here always, also with the
-// window closed), a scene opened, closed or created drops what was kept for the scenes as they were: the walking is read
-// again only when something it is read from has changed. A save keeps it: the scene's content is the same, under its new
+// the same settings. A change to the objects of the open scenes that touches where the player walks (ObjectChangeEvents,
+// watched here always, also with the window closed; VisibilityWalkingChanges says which do: a collider, a NavMesh, a
+// renderer reaching past the region built over, not a working mesh swapped in or a light), a scene opened, closed or
+// created drops what was kept for the scenes as they were: the walking is read again only when something it is read from
+// has changed, and the read then makes again only the tests near what changed (VisibilityWalkingMemo). A save keeps it: the scene's content is the same, under its new
 // file. The files are read and written on a worker.
 
 using System;
@@ -29,7 +31,7 @@ namespace SashaRX.UnityMeshLab
         // The most files kept: the oldest go first.
         const int MaxFiles = 12;
         const int Magic = 0x4B4C5756; // "VWLK"
-        const int Version = 1;
+        const int Version = 2;
 
         static readonly Dictionary<string, VisibilityWalking> Memory = new Dictionary<string, VisibilityWalking>();
         static string folder;
@@ -78,7 +80,7 @@ namespace SashaRX.UnityMeshLab
 
         static void Changed(ref ObjectChangeEventStream stream)
         {
-            if (stream.length == 0 || !VisibilityScene.Outdated(ref stream, OwnToggles)) return;
+            if (stream.length == 0 || !VisibilityWalkingChanges.Touch(ref stream, OwnToggles, Memory.Values)) return;
             // What is on disk was kept for the scenes as they stood: with unsaved changes it would be taken back after a
             // reload, so it goes too.
             Drop(forgetFiles: true);
@@ -279,6 +281,7 @@ namespace SashaRX.UnityMeshLab
             if (!paths.Any(p => !string.IsNullOrEmpty(p) && ColliderAssetKinds.Contains(Path.GetExtension(p)))) return false;
             long now = AssetChanges + 1;
             assetChanges = now;
+            VisibilityWalls.ForgetMeshes();
             Generation++;
             Memory.Clear();
             string path = Path.Combine(Folder, "asset-changes.txt");
@@ -398,6 +401,15 @@ namespace SashaRX.UnityMeshLab
             writer.Write(walking.key);
             writer.Write(walking.notes.Count);
             foreach (var note in walking.notes) writer.Write(note ?? "");
+            writer.Write(walking.regions.Count);
+            foreach (var region in walking.regions)
+            {
+                writer.Write(region.scene ?? "");
+                var center = region.bounds.center;
+                var size = region.bounds.size;
+                writer.Write(center.x); writer.Write(center.y); writer.Write(center.z);
+                writer.Write(size.x); writer.Write(size.y); writer.Write(size.z);
+            }
             writer.Write(walking.vertices.Length);
             foreach (var v in walking.vertices)
             {
@@ -417,6 +429,15 @@ namespace SashaRX.UnityMeshLab
             var walking = new VisibilityWalking { key = key };
             int notes = reader.ReadInt32();
             for (int i = 0; i < notes; i++) walking.notes.Add(reader.ReadString());
+            int regions = reader.ReadInt32();
+            if (regions < 0) return null;
+            for (int i = 0; i < regions; i++)
+            {
+                string scene = reader.ReadString();
+                var center = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                var size = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                walking.regions.Add(new VisibilityWalking.Region { scene = scene, bounds = new Bounds(center, size) });
+            }
             int vertices = reader.ReadInt32();
             if (vertices < 0) return null;
             walking.vertices = new Vector3[vertices];

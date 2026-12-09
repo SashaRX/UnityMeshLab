@@ -319,7 +319,11 @@ namespace SashaRX.UnityMeshLab
         {
             bool watched = Running || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
             if (!watched || !VisibilityScene.Outdated(ref stream, ownToggles)) return;
-            preview.SceneChanged();
+            // The places shown stand while the change does not touch where the player walks (a working mesh swapped in, a
+            // light); a read under way has no region yet to tell by, and a failed one is tried again.
+            if (preview.Reading || preview.Failed || preview.Walking == null
+                || VisibilityWalkingChanges.Touch(ref stream, ownToggles, new[] { preview.Walking }))
+                preview.SceneChanged();
             if (!Running && (results == null || stale)) { Repaint(); return; }
             // The result shown goes stale either way; a run in flight gives a stale one too.
             if (results != null) stale = true;

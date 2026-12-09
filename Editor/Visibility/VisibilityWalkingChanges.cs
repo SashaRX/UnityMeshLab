@@ -1,0 +1,183 @@
+// VisibilityWalkingChanges.cs — whether an edit in the open scenes touches where the player walks (the walking the places
+// lie on), so the walking read for them is kept across edits that do not: a tab that swaps a model's meshes for its
+// working copies and back, a light, a script's field, a probe group, a renamed object with nothing under it that stops the
+// player. What the walking is read from: the colliders (what the NavMeshes are built from, the walls), the NavMesh and
+// A* Pathfinding components, terrains, and the build region of each scene (VisibilityScene.WalkingRead.NavigationRegionSteps:
+// the objects judged and the colliders, padded) — a renderer touches the walking only when it now reaches past the region
+// the walking was built over (a region that would shrink leaves walking the objects no longer stand over: places where
+// nothing is judged, no harm to a run). What cannot be told after the fact (an object destroyed, a component added or
+// removed, a scene changed whole, prefab instances updated) touches it, unless the object was created since and touched
+// nothing then. Reads Unity objects: main thread.
+
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class VisibilityWalkingChanges
+    {
+        // A subtree with more renderers than this is not looked through: the change touches the walking.
+        const int MostRenderers = 4096;
+
+        // Objects created since that touched nothing (no collider, no NavMesh, every renderer inside the region): their
+        // destruction touches nothing either. Kept small: an id seen once and dropped when the set grows.
+        static readonly HashSet<int> CreatedApart = new HashSet<int>();
+        const int MostCreated = 4096;
+
+        /// <summary>
+        /// Whether a batch of changes touches the walkings read (their regions say where a renderer may stand); toggled: the
+        /// renderers the Visibility tab turned on or off itself, with what of them bears on the view (no change then).
+        /// </summary>
+        internal static bool Touch(ref ObjectChangeEventStream stream, Dictionary<int, string> toggled, IEnumerable<VisibilityWalking> walkings)
+        {
+            List<VisibilityWalking> read = null;
+            for (int i = 0; i < stream.length; i++)
+            {
+                switch (stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
+                    {
+                        stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e);
+                        var changed = EditorUtility.InstanceIDToObject(e.instanceId);
+                        if (toggled != null && toggled.TryGetValue(e.instanceId, out var signature)
+                            && changed is Renderer renderer && VisibilityScene.ViewSignature(renderer) == signature)
+                            continue;
+                        if (Changed(changed, read ?? (read = List(walkings)))) return true;
+                        break;
+                    }
+                    case ObjectChangeKind.CreateGameObjectHierarchy:
+                    {
+                        stream.GetCreateGameObjectHierarchyEvent(i, out var e);
+                        var created = EditorUtility.InstanceIDToObject(e.instanceId) as GameObject;
+                        if (created == null || Subtree(created, read ?? (read = List(walkings)))) return true;
+                        if (CreatedApart.Count >= MostCreated) CreatedApart.Clear();
+                        CreatedApart.Add(e.instanceId);
+                        break;
+                    }
+                    case ObjectChangeKind.ChangeGameObjectParent:
+                    {
+                        stream.GetChangeGameObjectParentEvent(i, out var e);
+                        var moved = EditorUtility.InstanceIDToObject(e.instanceId) as GameObject;
+                        if (moved == null || Subtree(moved, read ?? (read = List(walkings)))) return true;
+                        break;
+                    }
+                    case ObjectChangeKind.DestroyGameObjectHierarchy:
+                    {
+                        stream.GetDestroyGameObjectHierarchyEvent(i, out var e);
+                        if (!CreatedApart.Remove(e.instanceId)) return true;
+                        break;
+                    }
+                    case ObjectChangeKind.ChangeAssetObjectProperties:
+                    {
+                        stream.GetChangeAssetObjectPropertiesEvent(i, out var e);
+                        if (AssetTouches(EditorUtility.InstanceIDToObject(e.instanceId))) return true;
+                        break;
+                    }
+                    case ObjectChangeKind.CreateAssetObject:
+                    case ObjectChangeKind.DestroyAssetObject:
+                        // An asset made or removed is used by no collider yet, or its collider's own change says so.
+                        break;
+                    default:
+                        // A component added or removed (what was removed cannot be asked), a scene changed whole, prefab
+                        // instances updated, children reordered: read again.
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        static List<VisibilityWalking> List(IEnumerable<VisibilityWalking> walkings)
+        {
+            var list = new List<VisibilityWalking>();
+            if (walkings != null)
+                foreach (var walking in walkings)
+                    if (walking != null) list.Add(walking);
+            return list;
+        }
+
+        // One object whose properties changed: a game object (name, layer, active, static), or one of its components.
+        internal static bool Changed(Object changed, List<VisibilityWalking> walkings)
+        {
+            var component = changed as Component;
+            var gameObject = component != null ? component.gameObject : changed as GameObject;
+            // Gone, or an object of no scene: what it was cannot be told.
+            if (gameObject == null) return true;
+            if (component == null || component is Transform)
+                // Its name, layer or activity, or a move: everything under it.
+                return Subtree(gameObject, walkings);
+            if (Walked(component)) return true;
+            if (component is Renderer || component is MeshFilter || component is LODGroup)
+                return Renderers(gameObject, walkings, children: component is LODGroup);
+            // A light, a script, a probe group, an audio source: no part of the walking.
+            return false;
+        }
+
+        // A component the walking is read from, whatever of it changed.
+        internal static bool Walked(Component component)
+        {
+            if (component is Collider || component is Terrain) return true;
+            var type = component.GetType();
+            string name = type.Name, space = type.Namespace ?? "";
+            // Unity's NavMesh components (NavMeshSurface, NavMeshModifier, NavMeshLink, NavMeshObstacle, OffMeshLink) and
+            // A* Pathfinding's (its graphs, AstarPath), by name: neither assembly is referenced.
+            return name.IndexOf("NavMesh", StringComparison.Ordinal) >= 0 || name.IndexOf("OffMeshLink", StringComparison.Ordinal) >= 0
+                || name == "AstarPath" || space == "Pathfinding" || space.StartsWith("Pathfinding.", StringComparison.Ordinal);
+        }
+
+        // An object and everything under it: a collider, a terrain or a NavMesh component touches the walking (on or off: a
+        // change of activity turns it on or off), a renderer when it reaches past its scene's region.
+        static bool Subtree(GameObject gameObject, List<VisibilityWalking> walkings)
+        {
+            if (gameObject.GetComponentInChildren<Collider>(true) != null || gameObject.GetComponentInChildren<Terrain>(true) != null)
+                return true;
+            foreach (var behaviour in gameObject.GetComponentsInChildren<Behaviour>(true))
+                if (behaviour != null && Walked(behaviour)) return true;
+            return Renderers(gameObject, walkings, children: true);
+        }
+
+        // Whether a renderer on the object (or under it) that is on now reaches past every region read for its scene.
+        static bool Renderers(GameObject gameObject, List<VisibilityWalking> walkings, bool children)
+        {
+            var renderers = children ? gameObject.GetComponentsInChildren<Renderer>(false) : gameObject.GetComponents<Renderer>();
+            if (renderers.Length == 0) return false;
+            if (renderers.Length > MostRenderers) return true;
+            string scene = SceneKey(gameObject.scene);
+            foreach (var renderer in renderers)
+            {
+                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                if (Outside(renderer.bounds, scene, walkings)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Whether bounds of an object of the scene reach past the region a walking read for it was built over: no walking
+        /// built one for the scene (its own NavMesh was read whole), and the objects play no part.
+        /// </summary>
+        internal static bool Outside(Bounds bounds, string scene, List<VisibilityWalking> walkings)
+        {
+            foreach (var walking in walkings)
+                foreach (var region in walking.regions)
+                    if (region.scene == scene && !(region.bounds.Contains(bounds.min) && region.bounds.Contains(bounds.max)))
+                        return true;
+            return false;
+        }
+
+        // An asset a collider or a NavMesh is made of, edited in memory (an import counts on its own: AssetChanges).
+        static bool AssetTouches(Object asset)
+        {
+            if (asset == null) return false;
+            if (asset is TerrainData) return true;
+            if (asset is Mesh mesh) return VisibilityWalls.ReadColliderMesh(mesh);
+            return asset.GetType().Name == "NavMeshData";
+        }
+
+        /// <summary>A scene as a walking's region names it: its path, or for an unsaved one its handle.</summary>
+        internal static string SceneKey(Scene scene) =>
+            string.IsNullOrEmpty(scene.path) ? "#" + scene.handle.ToString(System.Globalization.CultureInfo.InvariantCulture) : scene.path;
+    }
+}
