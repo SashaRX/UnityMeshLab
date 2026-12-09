@@ -572,6 +572,162 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, Generated.Count);
         }
 
+        GameObject HandMade(string name, Transform parent)
+        {
+            var hand = new GameObject(name);
+            owned.Add(hand);
+            hand.transform.SetParent(parent, false);
+            return hand;
+        }
+
+        [Test]
+        public void ANamedMethodOnAPartWithAHandMadeMesh_TakesTheHandMadeOneOutWithTheSave()
+        {
+            Model(2);
+            SetMode(2);
+            HandMade("Block0_COL", Ctx.LodGroup.transform);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(CollisionReport.Built.Kept, Report[0].built);
+            Assert.IsEmpty(tool.ReplacedHandMade, "Auto keeps it: nothing leaves the file");
+            Assert.IsEmpty(tool.HandMadeReport);
+
+            CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.Proxy;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(CollisionReport.Built.Proxy, Report[0].built, Report[0].error);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade);
+            Assert.AreEqual(1, tool.HandMadeReport.Count);
+            Assert.IsFalse(tool.HandMadeReport[0].stays);
+            StringAssert.Contains("'Block0_COL', made by hand, leaves the FBX", CollisionReport.Text(Report, tool.HandMadeReport));
+
+            CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.None;
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ReplacedHandMade, "None makes nothing in its place: the one made by hand stays");
+            Assert.IsEmpty(tool.HandMadeReport);
+        }
+
+        [Test]
+        public void AHandMadeMeshOfTheWholeModel_LeavesOnlyWhenEveryPartHasAColliderMade()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            // Named after no part: the whole model's.
+            HandMade("Blocks_COL", Ctx.LodGroup.transform);
+            RunToEnd(tool.GenerateJob());
+            CollectionAssert.AreEqual(new[] { "Blocks_COL" }, tool.ReplacedHandMade);
+
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.None;
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.IsTrue(tool.HandMadeReport[0].stays);
+            Assert.AreEqual("has no collider", tool.HandMadeReport[0].why);
+            StringAssert.Contains("Block1", tool.HandMadeReport[0].part);
+
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Keep;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(CollisionReport.Built.Kept, Report[1].built, Report[1].error);
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.AreEqual("keeps it", tool.HandMadeReport[0].why);
+        }
+
+        [Test]
+        public void AHandMadeMeshThatHoldsAnotherNode_Stays_AndSaysWhatItHolds()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Proxy);
+            var hand = HandMade("Block0_COL", Ctx.LodGroup.transform);
+            HandMade("Block0_COL_Hull0", hand.transform);
+            RunToEnd(tool.GenerateJob());
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade, "hulls under it are collision too and leave with it");
+
+            HandMade("Socket", hand.transform);
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.IsTrue(tool.HandMadeReport[0].stays);
+            Assert.AreEqual("Socket", tool.HandMadeReport[0].holds);
+        }
+
+        [Test]
+        public void AHandMadeMeshThatHoldsAnotherPartsCollision_Stays()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.None;
+            // The second block's collision mesh stands under the first one's: taking the first out would take it too.
+            var hand = HandMade("Block0_COL", Ctx.LodGroup.transform);
+            HandMade("Block1_COL", hand.transform);
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.AreEqual(1, tool.HandMadeReport.Count);
+            var words = tool.HandMadeReport[0];
+            Assert.AreEqual("Block0_COL", words.name);
+            Assert.IsTrue(words.stays);
+            Assert.AreEqual("Block1_COL", words.holds);
+            Assert.IsTrue(words.holdsCollision);
+        }
+
+        [Test]
+        public void AHandMadeMeshOfAPartLeftOutOfTheGeneration_Stays()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            Ctx.MeshEntries[1].include = false;
+            // The left-out block's own: nothing is made in its place, and it is not the whole model's.
+            HandMade("Block1_COL", Ctx.LodGroup.transform);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.IsEmpty(tool.HandMadeReport, "no part it is of was made: there is nothing to say");
+
+            // The whole model's: the block that was made is not all it is the collision of.
+            HandMade("Blocks_COL", Ctx.LodGroup.transform);
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.AreEqual(1, tool.HandMadeReport.Count);
+            Assert.AreEqual("Blocks_COL", tool.HandMadeReport[0].name);
+            Assert.IsTrue(tool.HandMadeReport[0].stays);
+            Assert.AreEqual("is left out of the generation", tool.HandMadeReport[0].why);
+            StringAssert.Contains("Block1", tool.HandMadeReport[0].part);
+        }
+
+        [Test]
+        public void AHandMadeMeshOfAMeshWithAnElementNamedNone_Stays()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Proxy);
+            HandMade("Block0_COL", Ctx.LodGroup.transform);
+            RunToEnd(tool.GenerateJob());
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade);
+
+            // A piece of the mesh with nothing made in its place: the mesh is not replaced whole.
+            CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 1)).method = CollisionPlan.Method.None;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.IsTrue(tool.HandMadeReport[0].stays);
+            Assert.AreEqual("has an element with no collider", tool.HandMadeReport[0].why);
+
+            // Every element a part of its own, each made: the mesh is replaced.
+            CollisionPlan.Reset(tool.plan, CollisionPlan.Element(Block(0), 1));
+            var model = CollisionPlan.Edit(tool.plan, "");
+            model.method = CollisionPlan.Method.Hull;
+            model.elements = 2;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(CollisionReport.Built.Apart, tool.MadeOn(Block(0)).built);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade);
+        }
+
+        [Test]
+        public void AResultThatOnlyTakesCollisionAway_CanBeSaved()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.None);
+            Assert.IsFalse(tool.CanExportFbx, "nothing was generated yet");
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(Generated);
+            Assert.AreEqual(1, tool.ClearedSources);
+            Assert.IsTrue(tool.CanExportFbx, "what was saved for the part goes with the save, though no mesh was made");
+        }
+
         [Test]
         public void KeepWithNoHandMadeMesh_IsNotBuilt_AndSaysWhy()
         {

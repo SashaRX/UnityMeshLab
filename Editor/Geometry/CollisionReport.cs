@@ -253,8 +253,35 @@ namespace SashaRX.UnityMeshLab
             return (parts == 1 ? "proxy of 1 part" : $"proxy of {parts} parts") + $" ({string.Join(", ", kinds)})";
         }
 
-        /// <summary>The whole report as text, a node a block.</summary>
-        internal static string Text(IReadOnlyList<Node> nodes)
+        /// <summary>
+        /// A collision mesh made by hand a part of which was given a method: the save takes it out of the file when
+        /// a collider was made for every part it is of, and else it stays, with the reason.
+        /// </summary>
+        internal sealed class HandMade
+        {
+            internal string name;
+            internal bool stays;
+            // Why it stays: the part it is also the collision of and what that part came to ("keeps it", "has no
+            // collider", "was not built"), or what stands under it that is not its to take: a node that is no
+            // collision node, or (holdsCollision) the collision of another name.
+            internal string part, why, holds;
+            internal bool holdsCollision;
+        }
+
+        /// <summary>What the save does with a collision mesh made by hand, as one line.</summary>
+        internal static string Line(HandMade made)
+        {
+            if (!made.stays)
+                return $"'{made.name}', made by hand, leaves the FBX with the save: the collision made here takes its place. " +
+                       "A collider that uses its mesh is left without one until it is made again (Prepare)";
+            if (made.holds != null)
+                return $"'{made.name}', made by hand, stays in the FBX beside the collision made here: it holds '{made.holds}', " +
+                       (made.holdsCollision ? "which is the collision of another part" : "which is no collision node");
+            return $"'{made.name}', made by hand, stays in the FBX beside the collision made here: it is also the collision of {made.part}, which {made.why}";
+        }
+
+        /// <summary>The whole report as text, a node a block, then a line for each collision mesh made by hand.</summary>
+        internal static string Text(IReadOnlyList<Node> nodes, IReadOnlyList<HandMade> handMade = null)
         {
             var text = new StringBuilder();
             int failed = 0, triangles = 0;
@@ -271,6 +298,8 @@ namespace SashaRX.UnityMeshLab
                 text.AppendLine(Headline(node));
                 foreach (var line in Remarks(node)) text.Append("  ").AppendLine(line);
             }
+            if (handMade != null)
+                foreach (var made in handMade) text.AppendLine(Line(made));
             return text.ToString();
         }
     }

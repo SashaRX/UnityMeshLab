@@ -143,6 +143,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>From the sidecar; the meshes are owned by the plan.</summary>
         internal readonly List<(string key, List<Mesh> meshes, bool convex)> collisions = new List<(string, List<Mesh>, bool)>();
         internal readonly Dictionary<string, CollisionMeshEntry> collisionSources = new Dictionary<string, CollisionMeshEntry>(StringComparer.Ordinal);
+        /// <summary>Keys of generated collision whose nodes leave the file though no entry written names them as replaced (a save that only removes).</summary>
+        internal readonly List<string> removedCollisionKeys = new List<string>();
+        /// <summary>
+        /// Collision nodes made by hand that leave the file, the collision written taking their place: each one's
+        /// path below the imported root (CollisionHierarchyAnalyzer.RelativePath). One that holds a node that is
+        /// no collision node refuses the save; one the file does not have at that path is left out with a warning.
+        /// </summary>
+        internal readonly List<string> removedHandMade = new List<string>();
         internal readonly List<MaterialEdit> materials = new List<MaterialEdit>();
         internal readonly List<Merge> merges = new List<Merge>();
         /// <summary>
@@ -167,7 +175,8 @@ namespace SashaRX.UnityMeshLab
         internal bool wholeMeshUv1Edited;
 
         public bool IsEmpty => lods.Count == 0 && reshaped.Count == 0 && joins.Count == 0 && collisions.Count == 0 && materials.Count == 0 && refusals.Count == 0
-            && rootPlacements.Count == 0 && merges.Count == 0 && splits.Count == 0 && pointShifts.Count == 0 && nodeMoves.Count == 0;
+            && rootPlacements.Count == 0 && merges.Count == 0 && splits.Count == 0 && pointShifts.Count == 0 && nodeMoves.Count == 0
+            && removedCollisionKeys.Count == 0 && removedHandMade.Count == 0;
 
         /// <summary>Meshes written whole by the structure step; the channel step leaves them out.</summary>
         internal ICollection<string> WholeMeshNames() => new HashSet<string>(lods.Select(l => l.name).Concat(reshaped.Select(r => r.name))
@@ -194,6 +203,11 @@ namespace SashaRX.UnityMeshLab
             foreach (var entry in data.collisionEntries)
                 if (entry != null && !string.IsNullOrEmpty(entry.meshGroupKey))
                     plan.collisionSources[entry.meshGroupKey] = entry;
+            if (data.collisionRemovals != null)
+            {
+                plan.removedCollisionKeys.AddRange(data.collisionRemovals.keys);
+                plan.removedHandMade.AddRange(data.collisionRemovals.handMade);
+            }
             return plan;
         }
 
@@ -1058,11 +1072,21 @@ namespace SashaRX.UnityMeshLab
             }
 
             var obsoleteNodes = ObsoleteCollisionNodes(scene, plan);
-            int changes = obsoleteNodes.Count;
+            // The meshes made by hand are found while the document is as the import saw it; one under a node that
+            // leaves anyway, or that is such a node, goes with it.
+            var handMadeNodes = new List<FbxNode>();
+            foreach (var node in HandMadeCollisionNodes(document, plan))
+                if (!Under(node, obsoleteNodes) && !Under(node, handMadeNodes)) handMadeNodes.Add(node);
+            int changes = obsoleteNodes.Count + handMadeNodes.Count;
             foreach (var obsolete in obsoleteNodes)
             {
                 log.Add($"'{obsolete.GetName()}': removed superseded managed collision node");
                 FbxStructureEdit.RemoveSubtree(obsolete);
+            }
+            foreach (var handMade in handMadeNodes)
+            {
+                log.Add($"'{handMade.GetName()}': removed the collision mesh made by hand; the collision written takes its place");
+                FbxStructureEdit.RemoveSubtree(handMade);
             }
             // Material edits first: a generated LOD starts with its source node's materials,
             // which must already be the ones the source renderer was given.
@@ -2630,6 +2654,8 @@ namespace SashaRX.UnityMeshLab
         {
             var active = new HashSet<string>(plan.collisions.Select(c => c.key), StringComparer.Ordinal);
             var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string removed in plan.removedCollisionKeys)
+                if (!string.IsNullOrEmpty(removed) && !active.Contains(removed)) keys.Add(removed);
             foreach (string key in active)
                 if (plan.collisionSources.TryGetValue(key, out var entry) && entry.replacedMeshGroupKeys != null)
                     foreach (string oldKey in entry.replacedMeshGroupKeys)
@@ -2648,6 +2674,75 @@ namespace SashaRX.UnityMeshLab
             }
             for (int i = 0; i < node.GetChildCount(); i++)
                 CollectObsoleteCollisionNodes(node.GetChild(i), keys, output);
+        }
+
+        // The nodes of the collision meshes made by hand the plan takes out of the file.
+        static List<FbxNode> HandMadeCollisionNodes(FbxSourceDocument document, FbxStructurePlan plan)
+        {
+            var nodes = new List<FbxNode>();
+            foreach (string path in plan.removedHandMade)
+            {
+                var node = NodeAtImportedPath(document, path);
+                string name = CollisionHierarchyAnalyzer.NodeName(path);
+                if (node == null)
+                {
+                    UvtLog.Warn($"[FBX Export] '{name}', the collision mesh made by hand, is not in the file at its place in the import; it was not removed.");
+                    continue;
+                }
+                if (!MeshNaming.IsCollision(node.GetName()))
+                    throw new FbxStructureRefusalException($"'{node.GetName()}' is no collision node; it cannot be removed as a collision mesh made by hand");
+                // One that has the name of a collision the plan holds is that collision's node: the write replaces
+                // it, or it already is what the plan asks for and stays.
+                if (plan.collisions.Any(collision => MeshNaming.IsCollisionOf(node.GetName(), collision.key))) continue;
+                RequireCollisionSubtree(node, node.GetName());
+                nodes.Add(node);
+            }
+            return nodes;
+        }
+
+        // The node at a path below the imported root: the file's own path, or the one behind the wrapper node
+        // Unity's import leaves out (as ImportedCollisionDocumentPath reads a source's), whatever the node holds.
+        static FbxNode NodeAtImportedPath(FbxSourceDocument document, string importedPath)
+        {
+            if (string.IsNullOrEmpty(importedPath) || importedPath == ".") return null;
+            var root = document.Scene.GetRootNode();
+            var wrapper = root.GetChildCount() == 1 ? root.GetChild(0) : null;
+            string wrappedPath = wrapper != null ? CollisionHierarchyAnalyzer.PathPart(wrapper.GetName(), 0) + "/" + importedPath : null;
+            FbxNode found = null;
+            var pending = new Stack<FbxNode>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                var node = pending.Pop();
+                for (int i = 0; i < node.GetChildCount(); i++) pending.Push(node.GetChild(i));
+                if (node == root) continue;
+                string candidate = CollisionNodePath(node);
+                if (candidate != importedPath && candidate != wrappedPath) continue;
+                if (found != null)
+                    throw new FbxStructureRefusalException($"collision import path '{importedPath}' matches multiple FBX nodes");
+                found = node;
+            }
+            return found;
+        }
+
+        // Whether a node is one of the nodes, or stands under one.
+        static bool Under(FbxNode node, List<FbxNode> nodes)
+        {
+            for (var at = node; at != null; at = at.GetParent())
+                if (nodes.Contains(at)) return true;
+            return false;
+        }
+
+        // A collision mesh made by hand leaves with everything under it: what stands there must be collision too.
+        static void RequireCollisionSubtree(FbxNode node, string name)
+        {
+            for (int i = 0; i < node.GetChildCount(); i++)
+            {
+                var child = node.GetChild(i);
+                if (!MeshNaming.IsCollision(child.GetName()))
+                    throw new FbxStructureRefusalException($"'{name}', the collision mesh made by hand, holds '{child.GetName()}', which is no collision node; it cannot be removed safely");
+                RequireCollisionSubtree(child, name);
+            }
         }
 
         static void RequireOwnedCollisionSubtree(FbxNode node, string key)
