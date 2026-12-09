@@ -96,7 +96,7 @@ namespace SashaRX.UnityMeshLab
             PivotElements found = null;
             elementsWorking = true;
             Run(new UiJob("reStruct")
-                .AtOnce($"Reading the meshes of '{Node.name}' and its LODs", () => found = PivotElements.Read(source, node))
+                .InSlices($"Reading the meshes of '{Node.name}' and its LODs", () => PivotElements.Reading(source, node, read => found = read))
                 .OnWorker("Finding the elements and matching them across the LODs", worker => found?.Work(worker.Token))
                 .Then((outcome, error) =>
                 {

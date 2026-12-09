@@ -57,16 +57,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Main thread: the node's mesh and the meshes of its other LODs (its siblings of the same name but for the
-        /// LOD suffix), as the instance shows them. Null when the node shows no mesh.
+        /// Main thread, a mesh a step (a UiJob's InSlices): the node's mesh and the meshes of its other LODs (its
+        /// siblings of the same name but for the LOD suffix), as the instance shows them, then every other mesh the
+        /// tab draws as an occluder. `found` gets the result at the end: null when the node shows no mesh.
         /// </summary>
-        internal static PivotElements Read(PivotTarget target, int node)
+        internal static IEnumerator<float> Reading(PivotTarget target, int node, System.Action<PivotElements> found)
         {
-            if (target == null || node < 0 || node >= target.nodes.Count || !target.nodes[node].hasMesh) return null;
+            found(null);
+            if (target == null || node < 0 || node >= target.nodes.Count || !target.nodes[node].hasMesh) yield break;
             var picked = target.nodes[node];
             string key = MeshNaming.GroupKey(picked.name);
             bool lodded = MeshNaming.LodIndex(picked.name) >= 0;
             var elements = new PivotElements(target, node);
+            int steps = target.nodes.Count + target.shown.Count;
             for (int i = 0; i < target.nodes.Count; i++)
             {
                 var n = target.nodes[i];
@@ -84,17 +87,14 @@ namespace SashaRX.UnityMeshLab
                     lodIndex = lod,
                     mesh = VertexPaintMesh.Read(mesh, rootFromNode, Mathf.Max(0, lod), elements.lods.Count),
                 });
+                yield return (float)i / steps;
             }
+            if (elements.lods.Count == 0) yield break;
             elements.lods.Sort((a, b) => a.lodIndex.CompareTo(b.lodIndex));
-            if (elements.lods.Count > 0) elements.ReadOccluders();
-            return elements.lods.Count > 0 ? elements : null;
-        }
 
-        // Main thread: every other mesh the tab may draw, its LODs' siblings left out (the tab draws one LOD of them).
-        void ReadOccluders()
-        {
+            // Every other mesh the tab may draw, its LODs' siblings left out (the tab draws one LOD of them).
             var members = new HashSet<Transform>();
-            foreach (var lod in lods) members.Add(target.nodes[lod.node].model);
+            foreach (var lod in elements.lods) members.Add(target.nodes[lod.node].model);
             for (int k = 0; k < target.shown.Count && k < target.shownSource.Count; k++)
             {
                 var source = target.shownSource[k];
@@ -103,13 +103,17 @@ namespace SashaRX.UnityMeshLab
                 var readable = MeshAccess.Readable(mesh, out bool isCopy);
                 try
                 {
-                    if (readable == null) continue;
-                    var positions = readable.vertices;
-                    for (int i = 0; i < positions.Length; i++) positions[i] = rootFromNode.MultiplyPoint3x4(positions[i]);
-                    occluders.Add(new Occluder { source = source, positions = positions, triangles = readable.triangles });
+                    if (readable != null)
+                    {
+                        var positions = readable.vertices;
+                        for (int i = 0; i < positions.Length; i++) positions[i] = rootFromNode.MultiplyPoint3x4(positions[i]);
+                        elements.occluders.Add(new Occluder { source = source, positions = positions, triangles = readable.triangles });
+                    }
                 }
                 finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
+                yield return (float)(target.nodes.Count + k) / steps;
             }
+            found(elements);
         }
 
         /// <summary>Worker: every LOD's elements, their keys and a tree for the rays of a click.</summary>
