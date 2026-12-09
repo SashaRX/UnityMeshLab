@@ -522,6 +522,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ctx.SourceLodIndex = EditorGUILayout.IntSlider("Source LOD", ctx.SourceLodIndex, 0, ctx.LodCount - 1);
                 EditorGUILayout.Space(2);
+                DrawMeshPartsSection();
                 DrawSetupLods();
             }
             else if (ctx.StandaloneMesh) DrawWithoutLodGroupSetup();
@@ -691,6 +692,8 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 if (!UiSection.Fold(StandaloneMeshesFold, "Meshes", count <= 8, count.ToString())) return;
+                var parts = MeshParts(ctx.MeshEntries.Where(e => e.renderer != null && e.originalMesh != null));
+                if (parts.Count > 1) { DrawMeshPartRows(parts); return; }
                 foreach (var e in ctx.MeshEntries)
                     if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
             });
@@ -770,6 +773,7 @@ namespace SashaRX.UnityMeshLab
                 lodFoldouts[li] = EditorGUILayout.Foldout(lodFoldouts[li], header, true);
                 GUI.contentColor = c;
                 if (!lodFoldouts[li]) continue;
+                if (ee.Count > 1) DrawLodIncludeRow(li, ee);
                 foreach (var e in ee)
                 {
                     DrawSetupMeshRow(e);
@@ -1916,7 +1920,7 @@ namespace SashaRX.UnityMeshLab
             using var previewChange = PreservePreviewDuringMeshChange();
             // Renderers release owned meshes before the reset destroys them. Keep
             // MeshEntry identity, inclusion and viewport state across the reimport.
-            ResetWorkingMeshesToFbx();
+            ResetWorkingMeshesToFbx(everything: true);
             uv0Reports.Clear();
             uv0Analyzed = false;
             lastSymmetrySplitLods.Clear();
@@ -1938,14 +1942,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Rewind all owned working/derived meshes to their imported
         /// baseline so full-pipeline reruns cannot accumulate previous edits.</summary>
-        void ResetWorkingMeshesToFbx()
+        void ResetWorkingMeshesToFbx(bool everything = false)
         {
             ClearReverseSummary();
             lastForwardRun = null;
             if (ctx?.MeshEntries == null) return;
             foreach (var e in ctx.MeshEntries)
             {
-                if (e == null) continue;
+                // A run over one mesh (RegenerateMeshGroup) keeps the other meshes' results.
+                if (e == null || (!everything && !InPipelineScope(e))) continue;
 
                 e.forwardUvReference=null;
                 // Drop derived meshes produced by an earlier run.
@@ -2002,6 +2007,8 @@ namespace SashaRX.UnityMeshLab
         async Task<bool> ExecFullPipelineCoreImpl(bool useAsync)
         {
             var copies = MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex);
+            if (pipelineScope != null)
+                copies = copies.Where(kv => InPipelineScope(kv.Key) && InPipelineScope(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value);
             foreach (var group in copies.GroupBy(kv => kv.Value))
             {
                 var copied = group.Key;
@@ -2120,7 +2127,7 @@ namespace SashaRX.UnityMeshLab
             var savedMeshes = new Dictionary<MeshEntry, Mesh>();
             using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming))
                 foreach (var e in ctx.MeshEntries)
-                    if (e.originalMesh != null)
+                    if (e.originalMesh != null && InPipelineScope(e))
                         savedMeshes[e] = UnityEngine.Object.Instantiate(e.originalMesh);
 
             float[] separationConfigs = { 0.10f, 0.05f, 0.20f };
@@ -2445,7 +2452,7 @@ namespace SashaRX.UnityMeshLab
             // Judge the attempt by the defects its targets actually carry: collapsed
             // and invalid UV faces and overlap area from each target's final
             // quality, before the shell-level counters and vertex coverage.
-            var totals = GetTransferTotals(ctx.MeshEntries);
+            var totals = GetTransferTotals(ctx.MeshEntries.Where(InPipelineScope));
             float coverage = totals.vertices > 0 ? (float)totals.transferred / totals.vertices : 0f;
             var score = attemptScore;
             score.rejectedShells = totals.rejected; score.overlapsFixed = totals.overlaps; score.coverage = coverage;
@@ -2471,6 +2478,7 @@ namespace SashaRX.UnityMeshLab
             best.Dispose();
             foreach (var e in ctx.MeshEntries)
             {
+                if (!InPipelineScope(e)) continue;
                 if (e.originalMesh != null)
                     best.Meshes[e] = UnityEngine.Object.Instantiate(e.originalMesh);
                 if (e.repackedMesh != null)
