@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -576,7 +577,6 @@ namespace SashaRX.UnityMeshLab
                 return true;
             }
 
-            static bool Finite(Vector2 p) => !float.IsNaN(p.x) && !float.IsNaN(p.y) && !float.IsInfinity(p.x) && !float.IsInfinity(p.y);
 
             /// <summary>The unit normal of a face; zero when its float cross product underflows.</summary>
             static Vector3 Normal(Vector3 a, Vector3 b, Vector3 c)

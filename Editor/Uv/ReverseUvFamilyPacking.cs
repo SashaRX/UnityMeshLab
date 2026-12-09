@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -162,7 +163,6 @@ namespace SashaRX.UnityMeshLab
         static bool Within(Vector2[] points,int side,int padding)
             => points.All(p=>p.x>=padding && p.y>=padding && p.x<=side-padding && p.y<=side-padding);
 
-        static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
         static double BoundsArea(Box[] boxes,Placement[] placements,double scale)
         {

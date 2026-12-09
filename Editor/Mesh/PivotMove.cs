@@ -1030,5 +1030,16 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Pending = new Color(.35f, .75f, 1f, 1f);
         /// <summary>The point a click takes, under the cursor, and the new pivot while it is dragged.</summary>
         internal static readonly Color Hover = new Color(1f, .35f, .25f, 1f);
+        /// <summary>A picked element of the mesh (Elements): lit, the others keep their own colours.</summary>
+        internal static readonly Color ElementPicked = new Color(1f, .85f, .15f, 1f);
+        /// <summary>The tint the element overlay is drawn with: its vertices carry the colours.</summary>
+        internal static readonly Color ElementTint = new Color(1f, 1f, 1f, .85f);
+
+        /// <summary>An element's own colour, the same for its key on every LOD: hues spread by the golden angle, never yellow-bright.</summary>
+        internal static Color Element(int key)
+        {
+            float hue = Mathf.Repeat(key * .618034f, 1f);
+            return Color.HSVToRGB(hue, .55f, .62f);
+        }
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -330,9 +331,6 @@ namespace SashaRX.UnityMeshLab
         }
         static int Score(double value) => double.IsNaN(value) ? 0 : (int)Math.Round(Math.Clamp(value, 0, 100));
         static bool Index(int i, Part p) => (uint)i < (uint)p.positions.Length;
-        static bool Finite(Vector2 p) => Finite(p.x) && Finite(p.y);
-        static bool Finite(Vector3 p) => Finite(p.x) && Finite(p.y) && Finite(p.z);
-        static bool Finite(float x) => !float.IsNaN(x) && !float.IsInfinity(x);
         static (double length, double x, double y) MetricFrame(Part part, int a, int b, int c)
         {
             var positions = part.metricPositions ?? part.positions;

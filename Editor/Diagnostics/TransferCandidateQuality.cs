@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -75,7 +76,5 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal bool NeedsRecovery => invalidFaces > 0 || issues > 0 || worstAnisotropy > 4;
-        static bool Finite(Vector2 value) => !float.IsNaN(value.x) && !float.IsInfinity(value.x)
-            && !float.IsNaN(value.y) && !float.IsInfinity(value.y);
     }
 }

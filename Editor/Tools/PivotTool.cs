@@ -25,7 +25,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("pivot", MeshLabLibraries.Assets)]
-    internal sealed class PivotTool : MeshLabTab, IUvToolWindowPreferences, IUvTool3D, IUvTool3DInput
+    internal sealed partial class PivotTool : MeshLabTab, IUvToolWindowPreferences, IUvTool3D, IUvTool3DInput
     {
         public override string ToolName => "reStruct";
         public override string ToolId => "pivot";
@@ -140,6 +140,7 @@ namespace SashaRX.UnityMeshLab
 
         protected override void OnClosing()
         {
+            DropElements();
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
             SceneVisibilityManager.visibilityChanged -= Repaint;
@@ -339,6 +340,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             DrawHierarchy();
             UiSection.Gap();
+            DrawElements();
             DrawPivot();
             UiSection.Gap();
             if (UiActions.Primary("Apply Pivot to FBX", WriteTooltip, WriteBlockedBy()))
@@ -1269,6 +1271,7 @@ namespace SashaRX.UnityMeshLab
                 if (mesh == null) continue;
                 var source = k < target.shownSource.Count ? target.shownSource[k] : null;
                 if (source != null && shownObjects.TryGetValue(source, out var go) && go != null && scene.IsHidden(go)) continue;
+                if (HiddenForElements(source)) continue;
                 items.Add(new MeshViewport3D.Item(mesh, rootFromNode, materials));
             }
             // The view stays the tab's even with every mesh hidden: false would bring back the context's meshes, the hidden ones among them.
@@ -1278,6 +1281,7 @@ namespace SashaRX.UnityMeshLab
         public void OnDraw3D(MeshViewport3D view)
         {
             if (!Ready) return;
+            DrawElementsIn3D(view);
             var identity = Matrix4x4.identity;
             var frame = Frame;
             float size = Mathf.Max(target.bounds.size.magnitude, 1e-3f);
@@ -1322,6 +1326,10 @@ namespace SashaRX.UnityMeshLab
         void IUvTool3DInput.On3DInput(MeshViewport3D view, Event input)
         {
             if (!Ready || input.alt) return;
+            // The pivot and the node pivots under the cursor take the click before an element behind them.
+            bool onHandle = previewHover >= 0 || previewNode >= 0
+                || view.TryProject(Frame.MultiplyPoint3x4(pivot), out var handle, out _) && (handle - input.mousePosition).magnitude <= SnapReach;
+            if (!onHandle && ElementClick(view, input)) { Repaint(); return; }
             switch (input.type)
             {
                 case EventType.MouseMove:
