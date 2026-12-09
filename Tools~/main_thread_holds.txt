@@ -27,8 +27,7 @@ Editor/Assets/FbxExport.cs | refresh | 1 | After an FBX write: Unity imports the
 Editor/Assets/FbxNodeRename.cs | at-once | 1 | Stages: save of the edited document, SaveAndReimport of the model and ImportAsset of the rebound files in one call, which must not stop half way; Unity's import cannot be split. The FBX SDK edit before it runs on a worker.
 Editor/Assets/MeshAssetOperations.cs | refresh | 1 | One refresh after a batch of FBX writes, so the files import once together.
 Editor/RemeshExporter.cs | refresh | 1 | Only when the export folder was just created and is unknown to the AssetDatabase.
-Editor/Framework/UvToolHub.cs | refresh | 3 | DEBT: after saves and sidecar writes; to become ImportAsset of the written paths only.
-Editor/Uv/UvTransferWorkflow.cs | refresh | 4 | DEBT: around sidecar and texture writes; to become ImportAsset of the written paths only.
+Editor/Framework/UvToolHub.cs | import | 1 | Backup from main: the one backup file written, imported.
 
 # --- Debug UI only (Diagnostics tab, Show Debug UI) ---------------------------------------
 Editor/Bench/BenchmarkRunner.cs | sync-run | 1 | DEBT (debug UI): benchmark suite run in one call.
@@ -88,7 +87,6 @@ Editor/Diagnostics/VisibilityWalkingBench.cs | project-scan | 1 | Debug UI (benc
 Editor/Diagnostics/VisibilityWalkingBench.cs | save-assets | 1 | Debug UI (bench): opens the scenes it measures.
 Editor/Framework/EditTargetWrite.cs | import | 2 | A prefab opened and saved once to take an operation's result at the prefab level.
 Editor/Framework/PreviewMaterials.cs | project-scan | 1 | FindObjectsOfTypeAll<UvToolHub>: the open hub windows.
-Editor/Framework/UvToolHub.cs | import | 1 | DEBT: the legacy apply reimports the selected FBX in the button's call.
 Editor/Framework/UvToolHub.cs | project-scan | 1 | FindAssets of the sidecars, behind the Delete All Sidecars confirmation.
 Editor/LodGroupUtility.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users to relink them after a rebuild: grows with the loaded objects.
 Editor/LodPipelineOps.cs | save-assets | 1 | After the generated LOD meshes are written as assets.
@@ -96,12 +94,11 @@ Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved coll
 Editor/Mesh/CollisionConsumers.cs | project-scan | 2 | DependentPrefabs: FindAssets of the prefabs once, then the dependency graph a prefab a step.
 Editor/Mesh/CollisionRootPlacement.cs | import | 1 | The model's import after its collision placement changed: Unity's import cannot be split.
 Editor/Mesh/MeshAccess.cs | import | 2 | DEBT: a mesh whose data Unity will not hand out is read by switching Read/Write on and back, two imports of the user's model.
-Editor/Prepare/MaterialStep.cs | import | 1 | The model's import after its material remaps change (Prepare Apply).
 Editor/Prepare/MaterialStep.cs | project-scan | 1 | FindAssets of a material by its slot's name.
 Editor/Prepare/PrefabStep.cs | import | 2 | The variant opened and saved once (Prepare Apply).
 Editor/Prepare/PrepareBatch.cs | project-scan | 1 | Batch mode (-executeMethod): the models of the folders given.
 Editor/Prepare/PrepareRunner.cs | import | 2 | A prefab asset opened and saved once (Prepare Apply on a prefab).
-Editor/Prepare/PresetStep.cs | import | 1 | The model's import after its preset settings change (Prepare Apply).
+Editor/Prepare/PrepareStep.cs | import | 1 | PrepareContext.ImportPending: the model's one import after the importer steps of a pass (Preset and Materials together; was one import each).
 Editor/Prepare/SurfaceBinding.cs | project-scan | 1 | FindAssets of a surface asset by type and name.
 Editor/RemeshExporter.cs | import | 3 | The remesh export's prefabs saved and its written files imported.
 Editor/RemeshExporter.cs | save-assets | 1 | After the remesh export's assets are written.
@@ -109,6 +106,9 @@ Editor/TextureChannelPackerPanel.cs | import | 1 | The packed texture's import a
 Editor/TexturePackingImports.cs | import | 2 | Texture imports and importer settings of a packing, one per texture.
 Editor/Tools/CollisionMeshTool.cs | fbx-load | 1 | DEBT: the sidecar save loads the FBX on the main thread to match node paths.
 Editor/Tools/TextureAoBakePanel.cs | import | 1 | The baked texture's import after its write on a worker.
-Editor/Uv/UvTransferInputPreparation.cs | import | 1 | DEBT: a UV transfer input's model reimported with compression off, in the button's call.
-Editor/Uv/UvTransferWorkflow.cs | import | 2 | DEBT: Reset / sidecar removal reimports every FBX of the model in the button's call.
+Editor/Uv/UvTransferInputPreparation.cs | import | 1 | DEBT: once per model, the first UV stage reimports its compressed or optimized inputs with compression off, every input in one AssetEditingScope (one batched import), from 11 synchronous callers; never again once the importer is set.
 Editor/Uv2AssetPostprocessor.cs | import | 1 | PrepareImportSettings: the model reimported once when its import settings had to change before a UV2 apply.
+Editor/Assets/ModelReimport.cs | import | 1 | One model's import a step of a reimport job (Reset UV2, Reset Pipeline State): Unity's import of one model cannot be split.
+Editor/Bench/BenchmarkSweep.cs | block-wait | 2 | DEBT (debug UI): git probes for a sweep's manifest wait for git, 2 s at most each.
+Editor/Bench/TransferPerformanceProfile.cs | block-wait | 1 | DEBT (debug UI): a native profiling process waited for, 180 s at most.
+Editor/Framework/UvToolHub.cs | block-wait | 2 | Backup from main: git waited for on the job's worker (ExtractFromMain, RunGit), never on the main thread.

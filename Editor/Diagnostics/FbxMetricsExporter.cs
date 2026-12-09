@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
 
             if (fbxPaths.Count == 0)
             {
-                EditorUtility.DisplayDialog("Export FBX Metrics",
+                UiDialogs.Ask("Export FBX Metrics",
                     "No .fbx assets selected in the Project window.", "OK");
                 return;
             }
@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
                 : null;
             if (lod == null)
             {
-                EditorUtility.DisplayDialog("Export FBX Metrics",
+                UiDialogs.Ask("Export FBX Metrics",
                     "Select a GameObject under a LODGroup in the Hierarchy.", "OK");
                 return;
             }

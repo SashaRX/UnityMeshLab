@@ -36,7 +36,7 @@ namespace SashaRX.UnityMeshLab
             var scene = SceneManager.GetActiveScene();
             if (!scene.IsValid() || string.IsNullOrEmpty(scene.path))
             {
-                EditorUtility.DisplayDialog("Export Light Debug", "Open a saved scene first.", "OK");
+                UiDialogs.Ask("Export Light Debug", "Open a saved scene first.", "OK");
                 return;
             }
             string folder = Path.Combine("Logs", "MeshLabLightDebug", $"{scene.name}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}");

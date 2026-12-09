@@ -208,5 +208,25 @@ namespace SashaRX.UnityMeshLab
             if (UsesUndo) Undo.DestroyObjectImmediate(target);
             else Object.DestroyImmediate(target);
         }
+
+        readonly List<AssetImporter> pendingImports = new List<AssetImporter>();
+
+        /// <summary>
+        /// An importer step changed <paramref name="importer"/>: the model is reimported once when the steps of the
+        /// pass are over (<see cref="ImportPending"/>), not once per step, since each import holds the editor.
+        /// </summary>
+        internal void Reimport(AssetImporter importer)
+        {
+            if (importer != null && !pendingImports.Contains(importer)) pendingImports.Add(importer);
+        }
+
+        /// <summary>Saves and reimports every importer the pass's steps changed, each once. The runner calls it after a pass.</summary>
+        internal void ImportPending()
+        {
+            var importers = pendingImports.ToArray();
+            pendingImports.Clear();
+            foreach (var importer in importers)
+                if (importer != null) importer.SaveAndReimport();
+        }
     }
 }

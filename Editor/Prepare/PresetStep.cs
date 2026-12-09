@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Warning, $"'{path}'", Check, $"'{preset.name}' could not be applied; the importer is as it was");
                 return;
             }
-            importer.SaveAndReimport();
+            context.Reimport(importer);
         }
 
         /// <summary>

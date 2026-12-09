@@ -78,7 +78,14 @@ namespace SashaRX.UnityMeshLab
         /// Runs <paramref name="call"/> after the current GUI event: what a button starts
         /// when it must not run inside the layout pass (a dialog, a scene change, a job).
         /// </summary>
-        protected static void Later(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
+        protected void Later(EditorApplication.CallbackFunction call)
+        {
+            string where = ToolName + ": an action";
+            EditorApplication.delayCall += () =>
+            {
+                using (UiHoldMeter.Measure(where)) call();
+            };
+        }
 
         // ── Window preferences ──
 

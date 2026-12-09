@@ -474,6 +474,8 @@ namespace SashaRX.UnityMeshLab
         void OnGUI()
         {
             if (ctx == null || canvas == null) return;
+            // A draw (or a button's handler inside it) that holds the editor is named in the log.
+            using var hold = UiHoldMeter.Measure("Mesh Lab window", ActiveTool?.ToolName, Event.current?.type);
             if (reloadModules) { reloadModules = false; ConfigureModules(); }
             if (tools == null || tools.Count == 0)
                 EditorGUILayout.HelpBox("No tools enabled. Mesh inspection remains available; enable tools and their required libraries in Project Settings > Mesh Lab.", MessageType.Info);
@@ -696,7 +698,8 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneGUI(SceneView sv)
         {
-            ActiveTool?.OnSceneGUI(sv);
+            using (UiHoldMeter.Measure("Mesh Lab Scene view", ActiveTool?.ToolName, Event.current?.type))
+                ActiveTool?.OnSceneGUI(sv);
         }
 
         // ════════════════════════════════════════════════════════════
@@ -2026,79 +2029,115 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Backup from main as a job: git reads the file from the branch on a worker (an LFS file may be fetched, which
+        // takes as long as the network does), Cancel clickable all along; the one file written is imported in a step.
         internal static void BackupFbxFromGitMain(string assetPath)
         {
+            string repoRoot = System.IO.Path.GetDirectoryName(Application.dataPath);
+            string relativePath = assetPath.Replace('\\', '/');
+            // Validate before the path becomes part of a git revision: the
+            // backup only ever reads repo-relative Assets/ paths. A
+            // validated "main:<path>" operand can never be parsed by git
+            // as an option, so nothing user-controlled can alter the
+            // command's meaning.
+            if (!relativePath.StartsWith("Assets/", StringComparison.Ordinal) || relativePath.Contains(".."))
+            {
+                UvtLog.Error($"[Backup] '{relativePath}' is not a repo-relative Assets path.");
+                return;
+            }
+            string fullPath = System.IO.Path.GetFullPath(assetPath);
+            string name = System.IO.Path.GetFileNameWithoutExtension(fullPath);
+            string ext = System.IO.Path.GetExtension(fullPath);
+            string backupPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(fullPath), name + "_main" + ext);
+            int slash = relativePath.LastIndexOf('/');
+            string backupAssetPath = relativePath.Substring(0, slash + 1) + name + "_main" + ext;
+            string stagedPath = backupPath + ".tmp";
+            string error = null;
+            var job = new UiJob("Backup from main")
+                .OnWorker("Reading '" + relativePath + "' from main", worker =>
+                    error = ExtractFromMain(repoRoot, relativePath, stagedPath, worker.Token), stallSeconds: 0)
+                .InSlices("Importing the backup", () => ImportBackup(stagedPath, backupPath, backupAssetPath, () => error))
+                .Then((outcome, failure) =>
+                {
+                    if (failure != null) UvtLog.Error($"[Backup] Failed: {failure.Message}");
+                    // Cancelled or failed before the import stage: the file read stays staged, the backup untouched.
+                    DeleteStaged(stagedPath);
+                });
+            if (!job.Start()) UvtLog.Warn($"[Backup] not started: {UiJob.BusyReason ?? "another operation holds the editor"}");
+        }
+
+        // The staged file becomes the backup and is imported in the same step on the main thread: a cancel before
+        // this step leaves the existing backup as it was, and Unity never sees a file it has not imported.
+        static IEnumerator<float> ImportBackup(string stagedPath, string backupPath, string backupAssetPath, Func<string> error)
+        {
+            string failed = error();
+            if (failed != null)
+            {
+                UvtLog.Error(failed);
+                yield break;
+            }
+            if (System.IO.File.Exists(backupPath)) System.IO.File.Delete(backupPath);
+            System.IO.File.Move(stagedPath, backupPath);
+            // The one file written: imported alone, not the whole project refreshed.
+            AssetDatabase.ImportAsset(backupAssetPath);
+            UvtLog.Info($"[Backup] Saved main branch version → {backupAssetPath}");
+            yield return 1f;
+        }
+
+        static void DeleteStaged(string stagedPath)
+        {
+            try { if (System.IO.File.Exists(stagedPath)) System.IO.File.Delete(stagedPath); }
+            catch (Exception cleanup) when (cleanup is System.IO.IOException || cleanup is UnauthorizedAccessException)
+            {
+                // A file still held by the dying git: left beside the backup, harmless, and replaced next time.
+                UvtLog.Verbose($"[Backup] '{stagedPath}' was not removed: {cleanup.Message}");
+            }
+        }
+
+        // The file at relativePath on branch main written to stagedPath; null when written, else the error to log (the
+        // staged file then removed). No Unity object: runs on a worker. A cancel kills git; the backup is never touched here.
+        static string ExtractFromMain(string repoRoot, string relativePath, string stagedPath, System.Threading.CancellationToken token)
+        {
+            bool staged = false;
             try
             {
-                string repoRoot = System.IO.Path.GetDirectoryName(Application.dataPath);
-                string fullPath = System.IO.Path.GetFullPath(assetPath);
-                string relativePath = assetPath.Replace('\\', '/');
-                // Validate before the path becomes part of a git revision: the
-                // backup only ever reads repo-relative Assets/ paths. A
-                // validated "main:<path>" operand can never be parsed by git
-                // as an option, so nothing user-controlled can alter the
-                // command's meaning.
-                if (!relativePath.StartsWith("Assets/", StringComparison.Ordinal) || relativePath.Contains(".."))
-                {
-                    UvtLog.Error($"[Backup] '{relativePath}' is not a repo-relative Assets path.");
-                    return;
-                }
-
-                string dir = System.IO.Path.GetDirectoryName(fullPath);
-                string name = System.IO.Path.GetFileNameWithoutExtension(fullPath);
-                string ext = System.IO.Path.GetExtension(fullPath);
-                string backupPath = System.IO.Path.Combine(dir, name + "_main" + ext);
-                string backupAssetPath = (System.IO.Path.GetDirectoryName(assetPath) + "/" + name + "_main" + ext)
-                    .Replace('\\', '/');
-                string tempBackupPath = backupPath + ".tmp";
-
                 if (!RunGit(repoRoot, new[] { "cat-file", "-e", "main:" + relativePath }, out _, out string existsErr))
-                {
-                    UvtLog.Error($"[Backup] '{relativePath}' does not exist on branch 'main'. {existsErr.Trim()}");
-                    return;
-                }
-
+                    return $"[Backup] '{relativePath}' does not exist on branch 'main'. {existsErr.Trim()}";
+                token.ThrowIfCancellationRequested();
                 using (var proc = StartGitBinary(repoRoot, "cat-file", "--filters", "main:" + relativePath))
+                using (token.Register(() => StopGit(proc)))
                 {
                     var stderrBuf = new System.Text.StringBuilder();
                     proc.ErrorDataReceived += (s, e) => { if (e.Data != null) stderrBuf.AppendLine(e.Data); };
                     proc.BeginErrorReadLine();
-                    using (var fs = new System.IO.FileStream(tempBackupPath,
-                        System.IO.FileMode.Create, System.IO.FileAccess.Write))
-                    {
+                    using (var fs = new System.IO.FileStream(stagedPath, System.IO.FileMode.Create, System.IO.FileAccess.Write))
                         proc.StandardOutput.BaseStream.CopyTo(fs);
-                    }
                     proc.WaitForExit();
-                    string err = stderrBuf.ToString();
-
+                    token.ThrowIfCancellationRequested();
                     if (proc.ExitCode != 0)
-                    {
-                        UvtLog.Error($"[Backup] Failed to extract '{relativePath}' from main: {err.Trim()}");
-                        if (System.IO.File.Exists(tempBackupPath))
-                            System.IO.File.Delete(tempBackupPath);
-                        return;
-                    }
+                        return $"[Backup] Failed to extract '{relativePath}' from main: {stderrBuf.ToString().Trim()}";
                 }
-
-                var tempInfo = new System.IO.FileInfo(tempBackupPath);
-                if (!tempInfo.Exists || tempInfo.Length == 0)
-                {
-                    if (System.IO.File.Exists(tempBackupPath))
-                        System.IO.File.Delete(tempBackupPath);
-                    UvtLog.Error($"[Backup] Extracted '{relativePath}' from main, but the result is empty.");
-                    return;
-                }
-
-                if (System.IO.File.Exists(backupPath))
-                    System.IO.File.Delete(backupPath);
-                System.IO.File.Move(tempBackupPath, backupPath);
-
-                AssetDatabase.Refresh();
-                UvtLog.Info($"[Backup] Saved main branch version → {backupAssetPath}");
+                var stagedInfo = new System.IO.FileInfo(stagedPath);
+                if (!stagedInfo.Exists || stagedInfo.Length == 0)
+                    return $"[Backup] Extracted '{relativePath}' from main, but the result is empty.";
+                staged = true;
+                return null;
             }
-            catch (System.Exception ex)
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { return $"[Backup] Failed: {ex.Message}"; }
+            finally
             {
-                UvtLog.Error($"[Backup] Failed: {ex.Message}");
+                if (!staged) DeleteStaged(stagedPath);
+            }
+        }
+
+        // A cancel: git is stopped. One that has ended meanwhile (or cannot be stopped any more) is left as it is.
+        static void StopGit(System.Diagnostics.Process proc)
+        {
+            try { if (!proc.HasExited) proc.Kill(); }
+            catch (Exception ended) when (ended is InvalidOperationException || ended is System.ComponentModel.Win32Exception)
+            {
+                UvtLog.Verbose($"[Backup] git had ended already: {ended.Message}");
             }
         }
 
@@ -2164,12 +2203,12 @@ namespace SashaRX.UnityMeshLab
 
             if (sidecarPaths.Count == 0)
             {
-                EditorUtility.DisplayDialog("Nothing to clean",
+                UiDialogs.Ask("Nothing to clean",
                     "No sidecar assets found in the project.", "OK");
                 return;
             }
 
-            if (!EditorUtility.DisplayDialog("Delete All Sidecars",
+            if (!UiDialogs.Ask("Delete All Sidecars",
                 $"This will delete {sidecarPaths.Count} sidecar asset(s).\n\n" +
                 "Import settings (weldVertices etc.) are left as-is —\n" +
                 "they do not break meshes.\n\nThis cannot be undone.",
@@ -2186,7 +2225,7 @@ namespace SashaRX.UnityMeshLab
             // Offer to disable persistent sidecar mode if active
             if (PostprocessorDefineManager.IsEnabled())
             {
-                if (EditorUtility.DisplayDialog("Disable Sidecar Mode?",
+                if (UiDialogs.Ask("Disable Sidecar Mode?",
                     "Sidecar UV2 Mode is currently enabled.\n" +
                     "Disable it to stop persistent UV replay on future reimports?\n" +
                     "One-shot replay during overwrite/apply will still work.",
@@ -2195,7 +2234,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"[Cleanup] Deleted {deleted} sidecar(s).");
-            EditorUtility.DisplayDialog("Done", $"Deleted {deleted} sidecar(s).", "OK");
+            UiDialogs.Ask("Done", $"Deleted {deleted} sidecar(s).", "OK");
         }
 
         void SetPreviewLod(int lodIndex)
@@ -2496,41 +2535,49 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(selectedSidecarPath) || string.IsNullOrEmpty(selectedFbxPath))
                 return;
 
-            if (!EditorUtility.DisplayDialog("Reset UV2",
+            if (!UiDialogs.Ask("Reset UV2",
                 $"Delete UV2 sidecar for '{selectedResetLabel}'?\nFBX will be reimported without UV2.",
                 "Delete", "Cancel"))
                 return;
 
-            using var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
-            BeforeAssetWrite();
-            SidecarStore.DeleteKeepingCollisionPlacement(new[] { selectedFbxPath });
-            AssetDatabase.Refresh();
-
-            {
-                var imp = AssetImporter.GetAtPath(selectedFbxPath) as ModelImporter;
-                if (imp != null)
+            // The sidecar deleted and the FBX reimported without it as a job (ModelReimport): the editor draws around
+            // the import. DeleteAsset needs no project-wide Refresh.
+            var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
+            string fbxPath = selectedFbxPath, label = selectedResetLabel;
+            bool started = ModelReimport.Start("Reset UV2", new[] { fbxPath }, BeforeAssetWrite,
+                outcome =>
                 {
-                    if (imp.generateSecondaryUV) imp.generateSecondaryUV = false;
-                    if (imp.isReadable) imp.isReadable = false;
-                }
-            }
-
-            AssetDatabase.ImportAsset(selectedFbxPath, ImportAssetOptions.ForceUpdate);
-            AssetDatabase.Refresh();
-            UvtLog.Info($"[Reset] Deleted sidecar for '{selectedResetLabel}', reimported FBX");
-
-            if (ctx?.LodGroup != null)
-            {
-                ctx.Refresh(ctx.LodGroup);
-                ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-            }
-
-            ctx.PostResetColoring = true;
-            ctx.ShellColorKeyCache.Clear();
-            ctx.ShellColorKeyCacheDirty = true;
-
-            UpdateSelectedSidecar();
-            Repaint();
+                    try
+                    {
+                        if (outcome == UiJobOutcome.Done) UvtLog.Info($"[Reset] Deleted sidecar for '{label}', reimported FBX");
+                        if (ctx?.LodGroup != null)
+                        {
+                            ctx.Refresh(ctx.LodGroup);
+                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+                        }
+                        if (ctx != null)
+                        {
+                            ctx.PostResetColoring = true;
+                            ctx.ShellColorKeyCache.Clear();
+                            ctx.ShellColorKeyCacheDirty = true;
+                        }
+                        UpdateSelectedSidecar();
+                        Repaint();
+                    }
+                    finally { previewWrite?.Dispose(); }
+                },
+                // The sidecar deleted and the importer set in the import's own step: a Cancel before it changes nothing.
+                fbx =>
+                {
+                    SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx });
+                    var imp = AssetImporter.GetAtPath(fbx) as ModelImporter;
+                    if (imp != null)
+                    {
+                        if (imp.generateSecondaryUV) imp.generateSecondaryUV = false;
+                        if (imp.isReadable) imp.isReadable = false;
+                    }
+                });
+            if (!started) previewWrite?.Dispose();
         }
     }
 }

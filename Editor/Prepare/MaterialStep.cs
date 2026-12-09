@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab
             if (!apply || remaps.Count == 0) return;
             foreach (var (slot, material) in remaps)
                 importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), slot), material);
-            importer.SaveAndReimport();
+            context.Reimport(importer);
         }
 
         // The model's material slots by the names its importer remaps them by (the list its

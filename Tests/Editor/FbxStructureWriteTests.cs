@@ -840,6 +840,97 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void Structure_ASaveThatOnlyRemoves_TakesTheNodesOfItsKeysOutOfTheFile()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            var scene = document.Scene;
+            Assert.AreEqual(1, FbxStructureEdit.FindNodes(scene, "Rock_LOD0_COL").Count);
+            using var plan = new FbxStructurePlan();
+            Assert.IsTrue(plan.IsEmpty);
+            plan.removedCollisionKeys.Add("Rock_LOD0");
+            Assert.IsFalse(plan.IsEmpty, "a plan that only removes is still something to write");
+            Assert.AreEqual(1, FbxStructureWrite.Apply(document, new Dictionary<string, FbxChannelWrite.Tagged>(), plan,
+                new FbxStructureWrite.Options { preserveHierarchy = true }, new List<string>()));
+            Assert.IsEmpty(FbxStructureEdit.FindNodes(scene, "Rock_LOD0_COL"));
+            Assert.AreEqual(1, FbxStructureEdit.FindNodes(scene, "Rock_LOD0").Count, "the source stays");
+        }
+
+        // The path below the imported root: the file's own, or the one behind the top node Unity's import leaves out.
+        [TestCase("Group[0]/Rock_Collider[0]")]
+        [TestCase("Rock_Collider[0]")]
+        public void Structure_ACollisionMeshMadeByHand_LeavesTheFileWithWhatIsUnderIt(string path)
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            var scene = document.Scene;
+            var group = FbxStructureEdit.FindNodes(scene, "Group").Single();
+            var hand = FbxNode.Create(scene, "Rock_Collider");
+            group.AddChild(hand);
+            hand.AddChild(FbxNode.Create(scene, "Rock_Collider_01"));
+            using var plan = new FbxStructurePlan();
+            plan.removedHandMade.Add(path);
+            var log = new List<string>();
+            Assert.AreEqual(1, FbxStructureWrite.Apply(document, new Dictionary<string, FbxChannelWrite.Tagged>(), plan,
+                new FbxStructureWrite.Options { preserveHierarchy = true }, log));
+            Assert.IsEmpty(FbxStructureEdit.FindNodes(scene, "Rock_Collider"));
+            Assert.IsEmpty(FbxStructureEdit.FindNodes(scene, "Rock_Collider_01"));
+            Assert.AreEqual(1, FbxStructureEdit.FindNodes(scene, "Rock_LOD0_COL").Count, "a collision node the plan does not name stays");
+            StringAssert.Contains("made by hand", log.Single());
+        }
+
+        [Test]
+        public void Structure_ANodeNamedAsACollisionThePlanHolds_IsNotRemovedAsMadeByHand()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            var scene = document.Scene;
+            var (positions, triangles) = SimulatedImport(document.Meshes[0]);
+            using var plan = new FbxStructurePlan();
+            var mesh = new UnityEngine.Mesh();
+            var vertices = new UnityEngine.Vector3[positions.Length / 3];
+            for (int i = 0; i < vertices.Length; i++)
+                vertices[i] = new UnityEngine.Vector3(positions[i*3], positions[i*3+1], positions[i*3+2]);
+            mesh.vertices = vertices; mesh.triangles = triangles.Take(3).ToArray();
+            plan.collisions.Add(("Rock_LOD0", new List<UnityEngine.Mesh> { mesh }, false));
+            plan.collisionSources["Rock_LOD0"] = new CollisionMeshEntry { sourceMeshName = "Rock_LOD0", sourceHierarchyPath = "Group[0]/Rock_LOD0[0]" };
+            // The tab took the file's own collision node for one made by hand (no sidecar tells it apart).
+            plan.removedHandMade.Add("Rock_LOD0_COL[0]");
+            var tagged = new Dictionary<string, FbxChannelWrite.Tagged> {
+                ["Rock_LOD0"] = new FbxChannelWrite.Tagged {
+                    ordinal = 0, cornerPositions = positions, submeshCorners = new[] { triangles }, submeshFaceSizes = new[] { 3 }
+                }
+            };
+            FbxStructureWrite.Apply(document, tagged, plan, new FbxStructureWrite.Options { preserveHierarchy = true }, new List<string>());
+            Assert.AreEqual(1, FbxStructureEdit.FindNodes(scene, "Rock_LOD0_COL").Count, "the collision written has the node of its name, once");
+        }
+
+        [Test]
+        public void Structure_ACollisionMeshMadeByHandThatHoldsAnotherNode_RefusesTheSave()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            var scene = document.Scene;
+            var hand = FbxNode.Create(scene, "Rock_Collider");
+            FbxStructureEdit.FindNodes(scene, "Group").Single().AddChild(hand);
+            hand.AddChild(FbxNode.Create(scene, "Socket"));
+            using var plan = new FbxStructurePlan();
+            plan.removedHandMade.Add("Rock_Collider[0]");
+            var error = Assert.Throws<FbxStructureRefusalException>(() => FbxStructureWrite.Apply(document,
+                new Dictionary<string, FbxChannelWrite.Tagged>(), plan, new FbxStructureWrite.Options { preserveHierarchy = true }, new List<string>()));
+            StringAssert.Contains("Socket", error.Message);
+            Assert.AreEqual(1, FbxStructureEdit.FindNodes(scene, "Rock_Collider").Count);
+            Assert.AreEqual(1, FbxStructureEdit.FindNodes(scene, "Socket").Count);
+        }
+
+        [Test]
+        public void Structure_ACollisionMeshMadeByHandTheFileDoesNotHave_ChangesNothing()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            using var plan = new FbxStructurePlan();
+            plan.removedHandMade.Add("Gone_Collider[0]");
+            Assert.AreEqual(0, FbxStructureWrite.Apply(document, new Dictionary<string, FbxChannelWrite.Tagged>(), plan,
+                new FbxStructureWrite.Options { preserveHierarchy = true }, new List<string>()));
+            Assert.AreEqual(1, FbxStructureEdit.FindNodes(document.Scene, "Rock_LOD0_COL").Count);
+        }
+
+        [Test]
         public void Structure_ANewLodReimportsAsTheUnityMeshItWasMadeFrom()
         {
             string source = WriteSource(), edited = Path.Combine(folder, "edited.fbx");

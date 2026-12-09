@@ -233,7 +233,7 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.FlexibleSpace();
                 if (UiActions.Row("Browse…", "Choose the output folder.", UiTheme.RowWideButtonWidth))
                 {
-                    string folder = EditorUtility.OpenFolderPanel("Output folder", outputFolder, "");
+                    string folder = UiDialogs.OpenFolder("Output folder", outputFolder, "");
                     if (!string.IsNullOrEmpty(folder)) outputFolder = folder;
                 }
             }
@@ -350,7 +350,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (UiActions.Row("…", "Choose a source file (PNG / JPG / TGA / PSD / TIFF).", UiTheme.RowIconButtonWidth))
                 {
-                    string path = EditorUtility.OpenFilePanel("Source texture (PNG / JPG / TGA / PSD / TIFF)", "", "");
+                    string path = UiDialogs.OpenFile("Source texture (PNG / JPG / TGA / PSD / TIFF)", "", "");
                     if (!string.IsNullOrEmpty(path)) Assign(output, slot, path);
                 }
                 if (UiActions.Row("×", "Empty the slot.", UiTheme.RowIconButtonWidth, UiRole.Neutral, has ? null : "The slot is empty."))
@@ -682,7 +682,7 @@ namespace SashaRX.UnityMeshLab
                         var overwrite = new List<string>();
                         foreach (var request in requests)
                             if (request.existed) overwrite.Add(Path.GetFileName(request.path));
-                        if (overwrite.Count > 0 && !EditorUtility.DisplayDialog("Overwrite textures?",
+                        if (overwrite.Count > 0 && !UiDialogs.Ask("Overwrite textures?",
                             string.Join("\n", overwrite), "Overwrite", "Cancel"))
                             throw new OperationCanceledException();
                         snapshotPending = false;

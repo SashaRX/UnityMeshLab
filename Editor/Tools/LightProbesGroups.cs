@@ -184,7 +184,7 @@ namespace SashaRX.UnityMeshLab
         // Asked once the frame is drawn: a dialog never opens in the middle of a row.
         void RemoveDuplicates(int count, int inGroups)
         {
-            if (!EditorUtility.DisplayDialog("Remove duplicate probes", $"{MeshValidation.Plural(count, Probe, Probes)} are taken out of "
+            if (!UiDialogs.Ask("Remove duplicate probes", $"{MeshValidation.Plural(count, Probe, Probes)} are taken out of "
                     + $"{inGroups} groups; the first probe of each place stays. Undo puts them back.", "Remove", "Cancel"))
                 return;
             // Read afresh: the cached list may be a second and a half old (a group just switched off).
@@ -306,7 +306,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (UiActions.Row("Edit", "Open the group in the draft (it replaces the draft's probes) and edit it in the Scene view; "
                     + "Write puts the probes back into this group", UiTheme.RowButtonWidth, UiRole.Neutral, EditBlockedBy(info, running)))
-                Later(() => EditGroup(info, EditorUtility.DisplayDialog));
+                Later(() => EditGroup(info, UiDialogs.Ask));
         }
 
         // Why the group cannot be opened in the draft now; null when it can.
