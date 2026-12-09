@@ -647,6 +647,46 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void OverTheModelsTriangleLimit_AProxyIsLoosened_AndTheResultSaysSo()
+        {
+            Model(2);
+            // The first block's mesh as six blocks in a row: a box each, and one box for them all at one and a half of the tolerance.
+            var points = new List<Vector3>();
+            var faces = new List<int>();
+            for (int i = 0; i < 6; i++)
+                CollisionTestShapes.AddBox(points, faces, new Vector3(i * 1.4f, 0, 0), new Vector3(i * 1.4f + 1, 1, 1));
+            var mesh = Ctx.MeshEntries[0].originalMesh;
+            mesh.Clear();
+            mesh.SetVertices(points);
+            mesh.SetTriangles(faces, 0);
+            Parts(CollisionPlan.Method.Proxy);
+            CollisionReport.Node Row() => Report.Find(node => node.mesh.StartsWith("Block0", StringComparison.Ordinal));
+            CollisionReport.Node Box() => Report.Find(node => node.mesh.StartsWith("Block1", StringComparison.Ordinal));
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(72, Row().resultTriangles);
+            Assert.AreEqual(12, Box().resultTriangles);
+            Assert.IsNull(tool.ModelBudget, "no limit, nothing to say");
+
+            tool.plan.maxTriangles = 40;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(12, Row().resultTriangles);
+            Assert.AreEqual(40, Row().modelLimit);
+            Assert.Greater(Row().raisedTo, Row().tolerance * 1.1f);
+            Assert.AreEqual(0, Box().modelLimit);
+            Assert.AreEqual(84, tool.ModelBudget.before);
+            Assert.AreEqual(24, tool.ModelBudget.after);
+            Assert.AreEqual(1, tool.ModelBudget.loosened);
+            Assert.IsFalse(tool.ModelBudget.Over);
+            foreach (var kept in Generated) Assert.AreEqual(36, kept.triangles.Length, "the mesh kept is the loosened one");
+
+            // Two boxes are 24 triangles whatever the tolerance: the limit is said not to be met.
+            tool.plan.maxTriangles = 20;
+            RunToEnd(tool.GenerateJob());
+            Assert.IsTrue(tool.ModelBudget.Over);
+            Assert.AreEqual(24, tool.ModelBudget.after);
+        }
+
+        [Test]
         public void AHandMadeMeshThatHoldsAnotherPartsCollision_Stays()
         {
             Model(2);
