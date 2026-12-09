@@ -24,8 +24,7 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             var result = new Result { faces = t.Length / 3 };
             var slots = MeshGeometry.WeldPositions(p, out int count);
-            var parent = new int[count];
-            for (int i = 0; i < count; i++) { parent[i] = i; }
+            var parent = new DisjointSet(count);
             var areas = new double[t.Length / 3];
             var bounds = CaptureAreas(p, t, slots, parent, areas, result, token);
             result.spacing = s.sampleByCount ? 1 : s.relativeSpacing ? s.sampleSpacing * bounds.size.magnitude : s.sampleSpacing;
@@ -111,7 +110,7 @@ namespace SashaRX.UnityMeshLab
             return result;
         }
 
-        static Bounds CaptureAreas(Vector3[] p, int[] t, int[] slots, int[] parent, double[] areas, Result result, CancellationToken token)
+        static Bounds CaptureAreas(Vector3[] p, int[] t, int[] slots, DisjointSet parent, double[] areas, Result result, CancellationToken token)
         {
             var bounds = new Bounds();
             bool haveBounds = false;
@@ -146,7 +145,7 @@ namespace SashaRX.UnityMeshLab
             return bounds;
         }
 
-        static void CaptureFace(Vector3[] p, int[] t, int f, int[] slots, int[] parent, double[] areas, Result result)
+        static void CaptureFace(Vector3[] p, int[] t, int f, int[] slots, DisjointSet parent, double[] areas, Result result)
         {
             int a = t[f * 3], b = t[f * 3 + 1], c = t[f * 3 + 2];
             if (a < 0 || b < 0 || c < 0 || a >= p.Length || b >= p.Length || c >= p.Length)
@@ -167,11 +166,11 @@ namespace SashaRX.UnityMeshLab
             }
             areas[f] = area;
             result.area += area;
-            Union(parent, slots[a], slots[b]);
-            Union(parent, slots[a], slots[c]);
+            parent.Union(slots[a], slots[b]);
+            parent.Union(slots[a], slots[c]);
         }
 
-        static List<List<int>> GroupFaces(int[] t, int[] slots, int[] parent, double[] areas)
+        static List<List<int>> GroupFaces(int[] t, int[] slots, DisjointSet parent, double[] areas)
         {
             var groups = new List<List<int>>();
             var lookup = new Dictionary<int, int>();
@@ -179,7 +178,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (areas[f] > 0)
                 {
-                    int root = Root(parent, slots[t[f * 3]]);
+                    int root = parent.Find(slots[t[f * 3]]);
                     if (!lookup.TryGetValue(root, out int g))
                     {
                         g = groups.Count;
@@ -338,24 +337,6 @@ namespace SashaRX.UnityMeshLab
                 f /= radix;
             }
             return Math.Min((float)v, .99999994f);
-        }
-        static int Root(int[] p, int a)
-        {
-            while (p[a] != a)
-            {
-                p[a] = p[p[a]];
-                a = p[a];
-            }
-            return a;
-        }
-        static void Union(int[] p, int a, int b)
-        {
-            a = Root(p, a);
-            b = Root(p, b);
-            if (a != b)
-            {
-                p[b] = a;
-            }
         }
 
         static (long, long, long) Cell(Vector3 p, float cell) => ((long)Math.Floor(p.x / cell), (long)Math.Floor(p.y / cell), (long)Math.Floor(p.z / cell));

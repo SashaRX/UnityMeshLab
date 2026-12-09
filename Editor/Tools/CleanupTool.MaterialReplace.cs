@@ -85,7 +85,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var e in entries)
             {
                 if (e == null || !e.include || e.renderer == null) continue;
-                foreach (var material in UvToolHub.OriginalPreviewMaterials(e.renderer))
+                foreach (var material in PreviewMaterials.Original(e.renderer))
                     if (material != null && !result.Contains(material)) result.Add(material);
             }
             return result;

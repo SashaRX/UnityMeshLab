@@ -270,8 +270,8 @@ namespace SashaRX.UnityMeshLab
         static void CaptureGeneratedLodMaterials(FbxStructurePlan.NewLod lod, MeshEntry entry, MeshEntry source, string fbxPath)
         {
             if (entry.renderer == null || source?.renderer == null || !ImportsMaterials(fbxPath)) return;
-            var sourceMaterials = UvToolHub.OriginalPreviewMaterials(source.renderer, forAssetWrite: true);
-            var materials = WithoutStrayPreviews(UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true),
+            var sourceMaterials = PreviewMaterials.Original(source.renderer, forAssetWrite: true);
+            var materials = WithoutStrayPreviews(PreviewMaterials.Original(entry.renderer, forAssetWrite: true),
                 sourceMaterials, entry.renderer.name);
             if (materials.SequenceEqual(sourceMaterials)) return;
             lod.materials = (Material[])materials.Clone();
@@ -319,7 +319,7 @@ namespace SashaRX.UnityMeshLab
             if (!ImportsMaterials(path)) return null;
             // A save can run without a hub callback, or while a preview is
             // active. Read its captured authored slots without touching the scene.
-            var materials = UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true);
+            var materials = PreviewMaterials.Original(entry.renderer, forAssetWrite: true);
             Material[] model;
             var source = PrefabUtility.GetCorrespondingObjectFromSource(entry.renderer);
             if (source != null) model = source.sharedMaterials;
@@ -522,7 +522,7 @@ namespace SashaRX.UnityMeshLab
                 // Against the model's own material of the submesh: one given the renderer before
                 // the split is as much the renderer's as one given its part after it.
                 var original = ModelSubmeshMaterial(record) ?? record.material;
-                var materials = UvToolHub.OriginalPreviewMaterials(entry.renderer, forAssetWrite: true);
+                var materials = PreviewMaterials.Original(entry.renderer, forAssetWrite: true);
                 var now = WithoutStrayPreviews(materials, new[] { original }, entry.renderer.name);
                 if (now.Length > 0 && now[0] != original) { part.material = now[0]; part.replaced = original; }
                 // A cleared material has no slot to write: the part would keep the source's.

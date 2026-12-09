@@ -147,7 +147,7 @@ namespace SashaRX.UnityMeshLab
                 // World-space mesh diagonal first so canonicalization (used
                 // by ExtractShells to dedup seam-split verts) and per-fine
                 // probing share the same scale reference.
-                float meshDiag = ComputeMeshDiagonal(deepMesh, arr[deepestIdx].transform);
+                float meshDiag = HierarchicalRepack.ComputeMeshDiagonal(deepMesh, arr[deepestIdx].transform);
                 if (meshDiag < 1e-6f) meshDiag = 1f; // safety: avoid div-by-zero
 
                 var deepFaces  = BuildFaceData(deepMesh, arr[deepestIdx].transform);
@@ -210,25 +210,6 @@ namespace SashaRX.UnityMeshLab
             // with normal parallel to the wall but offset 30cm into space).
             public float  shellPerpDistanceNorm;
             public float  fineArea;
-        }
-
-        /// <summary>
-        /// World-space AABB diagonal of <paramref name="mesh"/>. Used as the
-        /// scale reference for normalizing perpendicular fine→shell distances.
-        /// </summary>
-        static float ComputeMeshDiagonal(Mesh mesh, Transform xform)
-        {
-            var verts = mesh.vertices;
-            if (verts == null || verts.Length == 0) return 0f;
-            var p0 = xform.TransformPoint(verts[0]);
-            Vector3 lo = p0, hi = p0;
-            for (int i = 1; i < verts.Length; i++)
-            {
-                var p = xform.TransformPoint(verts[i]);
-                lo = Vector3.Min(lo, p);
-                hi = Vector3.Max(hi, p);
-            }
-            return (hi - lo).magnitude;
         }
 
         /// <summary>Quantize world-space vertex positions onto a grid
