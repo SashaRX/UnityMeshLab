@@ -78,7 +78,7 @@ namespace SashaRX.UnityMeshLab
 
             // ── 2. Build edge → face adjacency ──
             // EdgeKey = sorted pair of position group IDs
-            edges = new Dictionary<long, EdgeInfo>();
+            edges = new Dictionary<long, EdgeInfo>(PackedKeyComparer.Instance);
 
             for (int f = 0; f < triCount; f++)
             {

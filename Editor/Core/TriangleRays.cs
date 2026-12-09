@@ -110,9 +110,12 @@ namespace SashaRX.UnityMeshLab
         internal TriangleBvh.HitResult FindNearest(Vector3 point, float maxDist)
         {
             if (owner == null) return maxDist >= float.MaxValue ? bvh.FindNearest(point) : bvh.FindNearest(point, maxDist);
+            // Nothing lies within no reach (the plugin reads 0 as no limit).
+            if (!(maxDist > 0f)) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist * maxDist };
             var near = NativeRays.Nearest(scene, point, maxDist >= float.MaxValue ? 0f : maxDist);
             GC.KeepAlive(owner);
-            if (near.triangle < 0) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = float.MaxValue };
+            // None found: the bound searched, as TriangleBvh answers it.
+            if (near.triangle < 0) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist >= float.MaxValue ? float.MaxValue : maxDist * maxDist };
             int f = near.triangle * 3;
             // The point and its weights as TriangleBvh works them out, on the triangle the plugin found.
             var closest = TriangleBvh.ClosestPointOnTriangle(point, vertices[triangles[f]], vertices[triangles[f + 1]], vertices[triangles[f + 2]], out var bary);

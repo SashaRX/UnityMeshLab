@@ -427,6 +427,9 @@ namespace SashaRX.UnityMeshLab
                 solY[fi] = vLocal[i];
             }
 
+            // The global step's matrix, factored once (null: not positive definite or too large; CG instead).
+            var factor = SparseCholesky.TryFactor(csrRowPtr, csrCol, csrVal, csrDiag, token: token);
+
             int convergedRuns = 0;
             bool converged = false;
             int itersDone = 0;
@@ -467,9 +470,16 @@ namespace SashaRX.UnityMeshLab
                     // Closed-form SO(2) closest rotation. R minimises
                     // ||J - R||² over R ∈ SO(2); R = (cos α, -sin α; sin α, cos α)
                     // with α = atan2(J10 - J01, J00 + J11).
-                    double alpha = Math.Atan2(j10 - j01, j00 + j11);
-                    rotC[t] = Math.Cos(alpha);
-                    rotS[t] = Math.Sin(alpha);
+                    // cos α and sin α straight from the two sides of the angle (atan2(0, 0) = 0: no turn).
+                    double along = j00 + j11, across = j10 - j01;
+                    double length = Math.Sqrt(along * along + across * across);
+                    if (length > 0.0 && !double.IsInfinity(length)) { rotC[t] = along / length; rotS[t] = across / length; }
+                    else
+                    {
+                        double alpha = Math.Atan2(across, along);
+                        rotC[t] = Math.Cos(alpha);
+                        rotS[t] = Math.Sin(alpha);
+                    }
                 }
 
                 // Global step: assemble RHS, solve L_FF · u_free = b_free.
@@ -512,8 +522,13 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 // Solve L_FF · x = bX (and same for Y) — Jacobi-preconditioned CG.
-                ConjugateGradientSolve(csrRowPtr, csrCol, csrVal, csrDiag, bX, solX, kCgMaxIter, kCgRelTol, token);
-                ConjugateGradientSolve(csrRowPtr, csrCol, csrVal, csrDiag, bY, solY, kCgMaxIter, kCgRelTol, token);
+                // L_FF is the same in every iteration: factored once, it is two passes over the factor.
+                if (factor != null) { factor.Solve(bX, solX); factor.Solve(bY, solY); }
+                else
+                {
+                    ConjugateGradientSolve(csrRowPtr, csrCol, csrVal, csrDiag, bX, solX, kCgMaxIter, kCgRelTol, token);
+                    ConjugateGradientSolve(csrRowPtr, csrCol, csrVal, csrDiag, bY, solY, kCgMaxIter, kCgRelTol, token);
+                }
 
                 // Write back into uLocal/vLocal; pinned vertex stays at 0.
                 for (int i = 0; i < n; i++)
@@ -727,7 +742,7 @@ namespace SashaRX.UnityMeshLab
         {
             hasBoundary = false;
             // Half-edge count per directed pair (a,b) with a<b.
-            var edgeCount = new Dictionary<long, int>();
+            var edgeCount = new Dictionary<long, int>(PackedKeyComparer.Instance);
             // Directed half-edges for boundary traversal: from each vertex
             // we store the next vertex in the half-edge that has no twin.
             for (int t = 0; t < triCount; t++)
@@ -915,8 +930,13 @@ namespace SashaRX.UnityMeshLab
 
             var solU = new double[nInner];
             var solV = new double[nInner];
-            ConjugateGradientSolve(rowPtr, col, val, diagFree, rhsU, solU, kCgMaxIter, kCgRelTol, token);
-            ConjugateGradientSolve(rowPtr, col, val, diagFree, rhsV, solV, kCgMaxIter, kCgRelTol, token);
+            var factor = SparseCholesky.TryFactor(rowPtr, col, val, diagFree, token: token);
+            if (factor != null) { factor.Solve(rhsU, solU); factor.Solve(rhsV, solV); }
+            else
+            {
+                ConjugateGradientSolve(rowPtr, col, val, diagFree, rhsU, solU, kCgMaxIter, kCgRelTol, token);
+                ConjugateGradientSolve(rowPtr, col, val, diagFree, rhsV, solV, kCgMaxIter, kCgRelTol, token);
+            }
 
             for (int i = 0; i < n; i++)
             {

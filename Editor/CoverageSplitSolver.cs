@@ -299,7 +299,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         static List<int>[] BuildFaceAdjacency(TargetTransferState target)
         {
-            var edgeToFaces = new Dictionary<long, List<int>>();
+            var edgeToFaces = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
 
             for (int f = 0; f < target.faceCount; f++)
             {

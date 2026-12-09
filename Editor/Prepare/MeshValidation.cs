@@ -56,8 +56,8 @@ namespace SashaRX.UnityMeshLab
         internal static List<(int a, int b)> NonManifoldEdgeList(Vector3[] positions, int[] triangles)
         {
             var slots = MeshGeometry.WeldPositions(positions, out _);
-            var faces = new Dictionary<long, int>();
-            var first = new Dictionary<long, (int a, int b)>();
+            var faces = new Dictionary<long, int>(PackedKeyComparer.Instance);
+            var first = new Dictionary<long, (int a, int b)>(PackedKeyComparer.Instance);
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
                 int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
@@ -242,7 +242,7 @@ namespace SashaRX.UnityMeshLab
         internal static (int edges, int zero, bool[] vertices) ShortEdges(Vector3[] positions, int[] triangles, double maxLength)
         {
             var slots = MeshGeometry.WeldPositions(positions, out _);
-            var seen = new HashSet<long>();
+            var seen = new HashSet<long>(PackedKeyComparer.Instance);
             var on = new bool[positions.Length];
             int edges = 0, zero = 0;
             double max2 = maxLength * maxLength;

@@ -23,7 +23,7 @@ namespace SashaRX.UnityMeshLab
         // Append-only: a moved face is added again at its new place, and every
         // candidate is measured at its current coordinates, so a stale entry
         // only costs a comparison.
-        readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
+        readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
         readonly float cellSize;
         // movedIndex: a moved face's place in the current move; wholeStamp: every corner moves.
         readonly int[] movedStamp, wholeStamp, movedIndex, seenStamp;
