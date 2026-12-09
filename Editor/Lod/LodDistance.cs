@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -80,18 +82,51 @@ namespace SashaRX.UnityMeshLab
             float worstSq = 0;
             if (piecesMayGo)
             {
+                var nearest = NearestSq(tree, sourcePoints);
                 var pieceSq = new float[pieceRadius.Length];
                 for (int i = 0; i < sourcePoints.Length; i++)
-                    pieceSq[pointPiece[i]] = Mathf.Max(pieceSq[pointPiece[i]], tree.FindNearest(sourcePoints[i]).distSq);
+                    pieceSq[pointPiece[i]] = Mathf.Max(pieceSq[pointPiece[i]], nearest[i]);
                 for (int p = 0; p < pieceSq.Length; p++)
                     worstSq = Mathf.Max(worstSq, Mathf.Min(pieceSq[p], pieceRadius[p] * pieceRadius[p]));
             }
             else
-                foreach (var point in sourcePoints) worstSq = Mathf.Max(worstSq, tree.FindNearest(point).distSq);
+                worstSq = WorstSq(tree, sourcePoints);
             var levelPoints = new List<Vector3>();
             AddSamples(levelPositions, level, levelPoints);
-            foreach (var point in levelPoints) worstSq = Mathf.Max(worstSq, source.FindNearest(point).distSq);
+            worstSq = Mathf.Max(worstSq, WorstSq(source, levelPoints.ToArray()));
             return Mathf.Sqrt(worstSq);
+        }
+
+        /// <summary>Points to a query a worker thread takes at a time.</summary>
+        const int Chunk = 2048;
+
+        /// <summary>
+        /// Each point's squared distance to the tree, on the cores (the tree is only read). The
+        /// same numbers as one point after another: each is its own query.
+        /// </summary>
+        static float[] NearestSq(TriangleBvh tree, Vector3[] points)
+        {
+            var distances = new float[points.Length];
+            Parallel.ForEach(Partitioner.Create(0, points.Length, Chunk), range =>
+            {
+                for (int i = range.Item1; i < range.Item2; i++) distances[i] = tree.FindNearest(points[i]).distSq;
+            });
+            return distances;
+        }
+
+        /// <summary>The largest squared distance of the points to the tree, on the cores: a maximum, so the
+        /// same as one point after another, whatever the order the ranges end in.</summary>
+        internal static float WorstSq(TriangleBvh tree, Vector3[] points)
+        {
+            float worst = 0;
+            var gate = new object();
+            Parallel.ForEach(Partitioner.Create(0, points.Length, Chunk), range =>
+            {
+                float local = 0;
+                for (int i = range.Item1; i < range.Item2; i++) local = Mathf.Max(local, tree.FindNearest(points[i]).distSq);
+                lock (gate) worst = Mathf.Max(worst, local);
+            });
+            return worst;
         }
     }
 }
