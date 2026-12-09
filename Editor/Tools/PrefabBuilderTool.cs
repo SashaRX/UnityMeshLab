@@ -812,7 +812,7 @@ namespace SashaRX.UnityMeshLab
                 string msg = "Fix blocking issues first:\n\n" +
                     string.Join("\n", blockers.Take(6).Select(b => $"• [{b.group}] {b.meshName}: {b.detail}"));
                 if (blockers.Count > 6) msg += $"\n… +{blockers.Count - 6} more";
-                EditorUtility.DisplayDialog("Build blocked", msg, "OK");
+                UiDialogs.Ask("Build blocked", msg, "OK");
                 return;
             }
 

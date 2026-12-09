@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab
         [MenuItem(Menu + "Benchmark Transfer - Config File")]
         public static void ConfigFile()
         {
-            string path = EditorUtility.OpenFilePanel("UV transfer benchmark config", SweepRunner.ReportsRoot(), "json");
+            string path = UiDialogs.OpenFile("UV transfer benchmark config", SweepRunner.ReportsRoot(), "json");
             if (!string.IsNullOrEmpty(path)) _ = RunFile(path, false);
         }
 
