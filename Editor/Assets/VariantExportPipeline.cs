@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
         // the mesh's own: after the tab applied a stack, the colours from before, so an Existing source, Start
         // from Existing or a channel mask reads what the preview read, never the stack's own result.
         internal static List<MeshEntry> PaintedCopies(IEnumerable<MeshEntry> entries, Variant variant, Transform modelRoot,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput, List<Mesh> owned)
+            IReadOnlyDictionary<Mesh, Color[]> stackInput, List<Mesh> owned, BatchLighting batch = null)
         {
             var copies = new List<MeshEntry>();
             var seeds = new List<Mesh>();
@@ -111,13 +111,16 @@ namespace SashaRX.UnityMeshLab
                 copies.Add(copy);
                 seeds.Add(seed);
             }
-            if (variant.stack != null) PaintStack(copies, seeds, variant.stack, modelRoot, stackInput);
+            if (variant.stack != null) PaintStack(copies, seeds, variant.stack, modelRoot, stackInput, batch);
             return copies;
         }
 
         // The copies read as one model, the stack worked out over it and each copy given its colours.
+        // The scene's light read once for an export batch and given to each variant's copies (null: none read yet).
+        internal sealed class BatchLighting { public VertexSceneLighting captured; }
+
         static void PaintStack(List<MeshEntry> copies, List<Mesh> seeds, VertexColorStack stack, Transform modelRoot,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput)
+            IReadOnlyDictionary<Mesh, Color[]> stackInput, BatchLighting batch)
         {
             var worldToModel = modelRoot != null ? modelRoot.worldToLocalMatrix : Matrix4x4.identity;
             var meshes = new List<VertexPaintMesh>(copies.Count);
@@ -133,8 +136,16 @@ namespace SashaRX.UnityMeshLab
             }
             var model = new VertexPaintModel(meshes);
             if (stack.NeedsLighting && copies.Count > 0)
-                model.lighting = VertexSceneLighting.Capture(modelRoot != null ? modelRoot : copies[0].renderer.transform.root,
-                    worldToModel.inverse, copies.Select(c => c.renderer).ToList(), model);
+            {
+                var lighting = batch?.captured?.For(model);
+                if (lighting == null)
+                {
+                    lighting = VertexSceneLighting.Capture(modelRoot != null ? modelRoot : copies[0].renderer.transform.root,
+                        worldToModel.inverse, copies.Select(c => c.renderer).ToList(), model);
+                    if (batch != null) batch.captured = lighting;
+                }
+                model.lighting = lighting;
+            }
             var colors = VertexColorStackEval.Evaluate(stack, model);
             for (int i = 0; i < copies.Count; i++)
                 if (colors[i] != null && colors[i].Length == copies[i].originalMesh.vertexCount)
@@ -194,6 +205,9 @@ namespace SashaRX.UnityMeshLab
             // And their placement in the model's frame: a stack's gradients and fields read the meshes there, so
             // an object moved, turned or scaled between two variants would paint the later ones differently.
             var placements = Placements(entries, modelRoot);
+            // And the scene's light, read by the first variant that needs it and kept for the rest: a light
+            // changed between two variants would bake the later ones differently.
+            var lighting = new BatchLighting();
             // Each variant paints copies of the meshes (PaintedCopies), never the
             // scene or asset meshes, so nothing is left to restore afterwards.
             for (int i = 0; i < variants.Count; i++)
@@ -215,7 +229,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants[i], conflictPolicy,
-                    modelRoot, stackInput));
+                    modelRoot, stackInput, lighting));
                 yield return (i + 1f) / variants.Count;
             }
         }
@@ -339,7 +353,8 @@ namespace SashaRX.UnityMeshLab
             Variant variant,
             ConflictPolicy policy,
             Transform modelRoot,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput)
+            IReadOnlyDictionary<Mesh, Color[]> stackInput,
+            BatchLighting batch)
         {
             if (!ResolveOutputPaths(sourceFbxPath, sourcePrefab, variant.suffix, policy,
                                     out string outFbxPath, out string outPrefabPath, out string err))
@@ -356,7 +371,7 @@ namespace SashaRX.UnityMeshLab
             var owned = new List<Mesh>();
             try
             {
-                var painted = PaintedCopies(entries, variant, modelRoot, stackInput, owned);
+                var painted = PaintedCopies(entries, variant, modelRoot, stackInput, owned, batch);
                 if (painted.Count == 0)
                     return Fail(variant.suffix, variant.color, "No paintable meshes (all collision, excluded, or empty).");
                 if (!fbxExporter.ExportVertexColorsToFbxAs(sourceFbxPath, outFbxPath, painted))
