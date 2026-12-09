@@ -728,7 +728,7 @@ namespace SashaRX.UnityMeshLab
                 if (row.mesh) DrawElementsButton(row);
                 DrawRowState(row, model, resolved);
             }, model ? "What the model sets, every part takes unless the part sets its own."
-                : "What this row sets, it and the rows below it take; the rest comes from the row above.");
+                : "What this row sets, it and the rows below it take; the rest comes from the row above.", "Collision.PickedRow");
         }
 
         // Find the mesh's elements, or list and fold them once they were found.
@@ -787,7 +787,7 @@ namespace SashaRX.UnityMeshLab
                 bool apart = CollisionPlan.IsApart(plan, row.meshRow, row.element);
                 if (apart) DrawSettings(row, resolved, CollisionPlan.Uses(resolved.method, plan.target));
                 DrawElementState(row, meshRow, resolved, apart);
-            }, "An element of the mesh: with its mesh unless it names a method, or the mesh's row takes its elements apart.");
+            }, "An element of the mesh: with its mesh unless it names a method, or the mesh's row takes its elements apart.", "Collision.PickedElement");
         }
 
         void DrawElementState(PartRow row, PartRow meshRow, CollisionPlan.Resolved resolved, bool apart)
