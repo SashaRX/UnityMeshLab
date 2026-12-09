@@ -256,20 +256,22 @@ its meshes), named by the node's path below the root, and on a row only what it 
 different.
 
 - **A row sets, the rest it takes from above.** Method, tolerance, detail, corners of a hull,
-  cells of a wrap, which primitive, which LOD: each is either set on the row or taken from the
+  cells of a wrap, shapes of a compound, which primitive, which LOD: each is either set on the row or taken from the
   nearest row above that sets it, and the model's row takes the generators' defaults. What a
   row sets itself is known (`Resolved.own`), so the tab can mark it and give it back
   (`Reset`). The plan stores only the rows that set something.
-- **Methods.** Auto, Proxy, Wrap, Hull, Primitive, a LOD of the part as it is, the collision
-  mesh made by hand kept, None, and Join.
+- **Methods.** Auto, Proxy, Wrap, Compound, Hull, Primitive, a LOD of the part as it is, the
+  collision mesh made by hand kept, None, and Join.
 - **Auto** decides from what the part is, in this order: a part with a collision mesh made by
   hand keeps it; a part smaller than the detail (4% of the model) gets none; a part its convex
   hull follows within the tolerance is that hull; of the rest, a model that stands still gets
-  a proxy and one that moves a hull. The decision carries its reason in words.
+  a proxy and one that moves a compound, a few convex shapes of its own elements. The decision
+  carries its reason in words.
 - **Static or Dynamic** is set once for the model. On a model that moves a mesh method (Proxy,
   Wrap, a LOD) named on a row is not replaced behind the user's back: the row is marked with
   why it cannot be made (PhysX does not collide a non-convex mesh on a body that moves), as is
-  a LOD the part does not have or a hand-made mesh that is not there.
+  a LOD the part does not have or a hand-made mesh that is not there. Compound, Hull and
+  Primitive are what a body that moves collides with.
 - **Join** gives a part's geometry to the nearest row above that is not joined: a bolt into
   its wheel, the wheels into their group, a group into the model. A group set to Join takes
   everything below it along, and a row below it that names a method is a part of its own
@@ -287,6 +289,8 @@ Auto on the 23 models, each source mesh a part and no hand-made mesh counted (be
 `auto`): 329 triangles a model against the proxy's 330, miss p95 0.71, air p95 0.83. On props
 like these Auto is the proxy: one part in one model is a hull instead. It differs where a
 model has convex parts of its own (crates, slabs, posts) and where the artist's mesh is there.
+With the models set to Dynamic (`TARGET=dynamic`) Auto is the compound of the section below:
+125 triangles, miss p95 1.95, air p95 3.87.
 
 ### The tab's tree
 
@@ -322,9 +326,11 @@ as the mesh's triangles are in the same order.
   out of its mesh's).
 - **Elements** on a row (Together / Each on Its Own, taken from the row above like every
   setting) takes every element of the meshes below apart: each is made by the row's method.
-  Hull gives a hull per element, the compound collider of a prop that moves; Auto gives a
-  small element none, an element a convex shape follows that shape, another a proxy (or a
-  hull on a body that moves). An element's row can put it back with its mesh.
+  Hull gives a hull per element; Auto gives a small element none, an element a convex shape
+  follows that shape, another a proxy (or its hull on a body that moves). An element's row can
+  put it back with its mesh. A hull for every element is many shapes on a prop of many pieces
+  (23 a model on the reference set): the method that keeps their number down is Compound,
+  below.
 - The colliders made of one source mesh, of the mesh itself and of the elements taken out of
   it, are kept together as that mesh's collision: as hulls when every one is convex, else as
   one mesh that is not, which a model that stands still collides with as well (the result
@@ -344,13 +350,55 @@ Measured on the 23 models, every mesh's elements apart under Auto (`run.sh bench
 | Auto, a mesh one part (Static) | 329 | 0.70 | 1.71 | 0.83 | 1.78 |
 | Auto, elements apart (Static) | 627 | 0.45 | 1.31 | 0.50 | 1.44 |
 | one hull per mesh (Dynamic) | 42 | 5.32 | 8.02 | 8.67 | 11.13 |
-| Auto, elements apart (Dynamic: a hull per element) | 409 | 1.44 | 3.03 | 3.39 | 6.26 |
+| Auto, elements apart (Dynamic: a hull per element) | 413 | 1.41 | 3.10 | 3.48 | 6.24 |
 
 On a model that stands still, taking the elements apart follows the model closer for twice the
 triangles: each element is fitted by itself, where a proxy of the whole mesh joins neighbours
 and leaves out what is small against the whole. On a model that moves it is the difference
 between a box around a bench and the bench: a hull per plank and per side. An element that is
 itself not convex (a table top in one piece with its legs) still gets one hull: nothing is cut.
+
+### A compound for what moves
+
+A body that moves collides with convex shapes only, and each one costs: a hull per element is
+23 shapes a model on the reference set (60 on the worst), where an artist gives a prop that
+moves a handful. `CollisionCompound.Build` makes a part a few convex shapes of its own
+elements, none of them cut:
+
+1. Each element (`CollisionElements`, the same ones the tree lists) starts as its convex hull.
+2. An element inside another's hull is left to it: a bolt in a plate.
+3. Neighbours one shape follows within the tolerance are joined: the planks of a seat.
+4. An element smaller than the detail is left out, unless every one is.
+5. While there are more shapes than **Max Shapes** (8), the two that one shape follows closest
+   are joined, the distance allowed growing by half each round; the result says how far it
+   went (`joinedAt`).
+6. Each shape is a box where a box follows it within the tolerance, else a hull on at most
+   Corners per Hull (16); a corner nearer than half the tolerance to a hull on fewer is left
+   to it.
+
+The joins, the boxes and the hulls are `CollisionShapes`' (the generator before the proxy, of
+which only the cutting was turned down); the measure is `CollisionAir`. The shapes are kept as
+the hulls of the part's source mesh, and Prepare's Collider step makes a BoxCollider of each
+that is a box along its node's axes and a convex MeshCollider of the rest. Max Shapes is per
+part: a model of several meshes has that many for each, unless they are joined into one row.
+
+Measured on the 23 models as bodies that move (`TARGET=dynamic run.sh bench … hull,compound,apart`,
+`MAX_SHAPES` for the limit), shapes counted per model:
+
+| | shapes (median, most) | triangles | miss p95 | miss max | air p95 | air max |
+|---|---|---|---|---|---|---|
+| one hull per mesh | 1 | 42 | 5.33 | 7.99 | 8.63 | 11.16 |
+| compound, Max Shapes 4 | 4, 17 | 93 | 2.58 | 4.59 | 4.37 | 7.13 |
+| compound, Max Shapes 8 (default) | 8, 28 | 126 | 1.94 | 3.77 | 3.86 | 6.58 |
+| compound, Max Shapes 16 | 9, 28 | 144 | 1.80 | 3.45 | 3.77 | 6.29 |
+| a hull per element | 20, 60 | 413 | 1.41 | 3.10 | 3.48 | 6.24 |
+
+Eight shapes halve what one hull leaves in the air on a third of the triangles a hull per
+element takes; past eight little is gained, because what is left is not between elements but
+inside them: a table top in one piece with its legs (LongPCTable: air p95 13%), a gate's frame,
+a stair's flight are one element each, and one element is one convex shape here. Such a part
+needs a collider made by hand, or to stand still. A pallet truck comes out as its body, its two
+forks, the pole and the handle; a bench as its seat, its back and two sides.
 
 ## What follows
 
@@ -363,7 +411,7 @@ itself not convex (a table top in one piece with its legs) still gets one hull: 
 
 ```
 Tools~/CollisionBench/run.sh test
-Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,auto,apart,wrap,hull,primitive
+Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,auto,apart,compound,wrap,hull,primitive
 python3 Tools~/CollisionBench/render.py <out dir> <model,model> source,hand,proxy <picture.png>
 ```
 

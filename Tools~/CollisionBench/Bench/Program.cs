@@ -70,7 +70,7 @@ namespace Bench
         }
 
         // Every file a run writes for a model: its source, its hand-made collider, a result per method.
-        static readonly string[] Kinds = { "source", "hand", "auto", "apart", "proxy", "wrap", "hull", "primitive", "shapes", "simplified", "convex" };
+        static readonly string[] Kinds = { "source", "hand", "auto", "apart", "compound", "proxy", "wrap", "hull", "primitive", "shapes", "simplified", "convex" };
 
         // The size of the model whose sources are being run: a part's share of it is what Auto reads.
         static float modelSize;
@@ -96,6 +96,7 @@ namespace Bench
             var row = CollisionPlan.Defaults;
             row.tolerance = Setting("TOLERANCE", row.tolerance);
             row.minDetail = Setting("MIN_DETAIL", row.minDetail);
+            row.maxShapes = (int)Setting("MAX_SHAPES", row.maxShapes);
             var target = Environment.GetEnvironmentVariable("TARGET") == "dynamic" ? CollisionPlan.Target.Dynamic : CollisionPlan.Target.Static;
             var facts = new CollisionPlan.Facts { lods = 1, hullAir = -1, sizeShare = modelSize > 0 ? Size(positions) / modelSize : 1 };
             CollisionConvex.Result hull = null;
@@ -113,6 +114,15 @@ namespace Bench
                 made.Add(new Group { name = name + "_" + hull.kind.ToString().ToLowerInvariant(), positions = hull.positions, indices = hull.indices });
                 return said;
             }
+            if (decision.method == CollisionPlan.Method.Compound)
+            {
+                var compound = CollisionCompound.Build(positions, indices, CollisionPlan.Compound(row));
+                if (!compound.ok) return "ERROR " + compound.error;
+                int n = 0;
+                foreach (var shape in compound.shapes)
+                    made.Add(new Group { name = name + (shape.kind == CollisionShapes.Kind.Box ? "_box" : "_hull") + n++, positions = shape.positions, indices = shape.indices });
+                return said + $"[shapes={compound.shapes.Count} of {compound.elements} elements joinedAt={compound.joinedAt / compound.tolerance:F1}x]";
+            }
             var proxy = CollisionProxy.Build(positions, indices, CollisionPlan.Proxy(row));
             if (!proxy.ok) return "ERROR " + proxy.error;
             made.Add(new Group { name = name + "_proxy", positions = proxy.positions, indices = proxy.indices });
@@ -126,7 +136,7 @@ namespace Bench
                 case "auto":
                     // The plan's Auto on each source mesh as a part of its own, with no hand-made mesh counted:
                     // none for a part under the detail, its hull where a convex shape follows it, else a proxy
-                    // (TARGET=dynamic: a hull).
+                    // (TARGET=dynamic: a compound, at most MAX_SHAPES convex shapes of its elements).
                     return Auto(source.name, source.positions, source.indices, made);
                 case "apart":
                 {
@@ -143,6 +153,21 @@ namespace Bench
                         else if (said.StartsWith("[None", StringComparison.Ordinal)) none++;
                     }
                     return $"[elements={found.count} made={made.Count - before} none={none} noArea={flat}{(failed > 0 ? " FAILED=" + failed : "")}]";
+                }
+                case "compound":
+                {
+                    // Convex shapes of the mesh's whole elements, joined down to a limit: nothing cut.
+                    var settings = CollisionCompound.Settings.Default;
+                    settings.tolerance = Setting("TOLERANCE", settings.tolerance);
+                    settings.maxShapes = (int)Setting("MAX_SHAPES", settings.maxShapes);
+                    settings.minDetail = Setting("MIN_DETAIL", settings.minDetail);
+                    settings.maxVertices = (int)Setting("MAX_VERTICES", settings.maxVertices);
+                    var result = CollisionCompound.Build(source.positions, source.indices, settings);
+                    if (!result.ok) return "ERROR " + result.error;
+                    int n = 0;
+                    foreach (var shape in result.shapes)
+                        made.Add(new Group { name = source.name + (shape.kind == CollisionShapes.Kind.Box ? "_box" : "_hull") + n++, positions = shape.positions, indices = shape.indices });
+                    return $"[elements={result.elements} absorbed={result.absorbed} leftOut={result.leftOut} boxes={result.boxes} hulls={result.hulls} joinedAt={result.joinedAt / result.tolerance:F1}x]";
                 }
                 case "shapes":
                 {

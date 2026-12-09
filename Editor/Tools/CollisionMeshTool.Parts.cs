@@ -108,16 +108,18 @@ namespace SashaRX.UnityMeshLab
         // The methods a row can name, the model's row first: it has no row above to be as, or to join.
         static readonly CollisionPlan.Method[] ModelMethods =
         {
-            CollisionPlan.Method.Auto, CollisionPlan.Method.Proxy, CollisionPlan.Method.Wrap, CollisionPlan.Method.Hull,
-            CollisionPlan.Method.Primitive, CollisionPlan.Method.Lod, CollisionPlan.Method.Keep, CollisionPlan.Method.None,
+            CollisionPlan.Method.Auto, CollisionPlan.Method.Proxy, CollisionPlan.Method.Wrap, CollisionPlan.Method.Compound,
+            CollisionPlan.Method.Hull, CollisionPlan.Method.Primitive, CollisionPlan.Method.Lod, CollisionPlan.Method.Keep, CollisionPlan.Method.None,
         };
         static readonly CollisionPlan.Method[] RowMethods =
         {
-            CollisionPlan.Method.Inherit, CollisionPlan.Method.Auto, CollisionPlan.Method.Proxy, CollisionPlan.Method.Wrap, CollisionPlan.Method.Hull,
-            CollisionPlan.Method.Primitive, CollisionPlan.Method.Lod, CollisionPlan.Method.Keep, CollisionPlan.Method.None, CollisionPlan.Method.Join,
+            CollisionPlan.Method.Inherit, CollisionPlan.Method.Auto, CollisionPlan.Method.Proxy, CollisionPlan.Method.Wrap, CollisionPlan.Method.Compound,
+            CollisionPlan.Method.Hull, CollisionPlan.Method.Primitive, CollisionPlan.Method.Lod, CollisionPlan.Method.Keep, CollisionPlan.Method.None,
+            CollisionPlan.Method.Join,
         };
         static readonly string[] ModelMethodNames = Array.ConvertAll(ModelMethods, CollisionReport.Method);
-        // An element has no LOD and no hand-made mesh of its own; Join is to go with its mesh, offered where the mesh takes its elements apart.
+        // An element has no LOD and no hand-made mesh of its own, and is one piece, which a compound makes one shape of
+        // as a hull does; Join is to go with its mesh, offered where the mesh takes its elements apart.
         static readonly CollisionPlan.Method[] ElementMethods =
         {
             CollisionPlan.Method.Inherit, CollisionPlan.Method.Auto, CollisionPlan.Method.Proxy, CollisionPlan.Method.Wrap, CollisionPlan.Method.Hull,
@@ -130,9 +132,10 @@ namespace SashaRX.UnityMeshLab
 
         const string MethodTooltip =
             "How the part's collider is made. Auto: by what the part is (a hand-made collision mesh is kept, a part under Ignore Parts Under gets none, " +
-            "a part a convex shape follows is that shape, the rest a proxy on a Static model and one hull on a Dynamic one). " +
+            "a part a convex shape follows is that shape, the rest a proxy on a Static model and a compound on a Dynamic one). " +
             "Proxy: one mesh of the part's own elements, none cut: boxes and convex shapes where they follow, simplified surfaces where not. " +
             "Wrap: a shell wrapped around the part on a grid, for geometry with no clean parts: rubble, a ruin, parts that pass through each other. " +
+            "Compound: a few convex shapes of the part's own elements, none cut, the nearest joined down to Max Shapes: what moves and is more than one lump. " +
             "Hull: one convex shape on a few corners, a box where a box follows. Primitive: a box, a capsule or a sphere. " +
             "LOD: one of the part's LOD meshes as it is. Keep Hand-made: the collision mesh that is in the model stays. None: no collider. " +
             "Join: the part's geometry goes into the collider of the row above.";
@@ -550,6 +553,7 @@ namespace SashaRX.UnityMeshLab
                 case CollisionReport.Built.Apart: return $"{node.apart} elements as parts";
                 case CollisionReport.Built.Proxy: return $"proxy, {node.resultTriangles} tris";
                 case CollisionReport.Built.Wrap: return $"wrap, {node.resultTriangles} tris";
+                case CollisionReport.Built.Compound: return $"{node.boxes + node.hulls} convex shapes, {node.resultTriangles} tris";
                 case CollisionReport.Built.Lod: return $"LOD{node.lod}, {node.resultTriangles} tris";
                 case CollisionReport.Built.Shape: return $"{node.shape}, {node.resultTriangles} tris";
                 default: return $"{node.resultTriangles} tris";
@@ -585,7 +589,7 @@ namespace SashaRX.UnityMeshLab
                 var resolved = CollisionPlan.Resolve(plan, row.path);
                 DrawMethod(row, model, resolved);
                 // The settings of the method the row comes to; Join's and None's rows have none.
-                var uses = CollisionPlan.Uses(resolved.method);
+                var uses = CollisionPlan.Uses(resolved.method, plan.target);
                 DrawSettings(row, resolved, uses);
                 if ((uses & CollisionPlan.Sets.Elements) != 0)
                     Setting(row, resolved.apart ? 1 : 0, value => UiFields.Popup("Elements",
@@ -654,7 +658,7 @@ namespace SashaRX.UnityMeshLab
                     Change(() => CollisionPlan.Edit(plan, row.path).method = method);
                 }
                 bool apart = CollisionPlan.IsApart(plan, row.meshRow, row.element);
-                if (apart) DrawSettings(row, resolved, CollisionPlan.Uses(resolved.method));
+                if (apart) DrawSettings(row, resolved, CollisionPlan.Uses(resolved.method, plan.target));
                 DrawElementState(row, meshRow, resolved, apart);
             }, "An element of the mesh: with its mesh unless it names a method, or the mesh's row takes its elements apart.");
         }
@@ -711,8 +715,12 @@ namespace SashaRX.UnityMeshLab
                     value, .25f, 10f), (choice, value) => choice.tolerance = value / 100f);
             if ((uses & CollisionPlan.Sets.MinDetail) != 0)
                 Setting(row, resolved.minDetail * 100f, value => UiFields.Slider("Ignore Parts Under (%)",
-                    "Auto: a part smaller than this percentage of the model's size gets no collider. Proxy and Wrap: a separate piece of the part smaller than this percentage of the part's size is left out: a bolt, a handle, a wire. 0 keeps everything.",
+                    "Auto: a part smaller than this percentage of the model's size gets no collider. Proxy, Wrap and Compound: a separate piece of the part smaller than this percentage of the part's size is left out: a bolt, a handle, a wire. 0 keeps everything.",
                     value, 0f, 25f), (choice, value) => choice.minDetail = value / 100f);
+            if ((uses & CollisionPlan.Sets.MaxShapes) != 0)
+                Setting(row, resolved.maxShapes, value => UiFields.IntSlider("Max Shapes",
+                    "Compound: most convex shapes of the part. Each element starts as a shape of its own; while there are more, the two that one shape follows closest are joined, beyond the tolerance where it takes that, and the result says how far. 1 is one hull of the whole part.",
+                    value, 1, 32), (choice, value) => choice.maxShapes = value);
             if ((uses & CollisionPlan.Sets.Resolution) != 0)
                 Setting(row, resolved.resolution, value => UiFields.IntSlider("Wrap Cells",
                     "Cells of the grid along the part's longest side. A gap narrower than a cell is closed and a piece thinner than one is thickened or lost; more cells follow the part closer and take longer (64: seconds, 128: several times that).",
@@ -826,6 +834,7 @@ namespace SashaRX.UnityMeshLab
             if ((own & CollisionPlan.Sets.MaxVertices) != 0) words.Add("corners per hull");
             if ((own & CollisionPlan.Sets.MaxTriangles) != 0) words.Add("max triangles");
             if ((own & CollisionPlan.Sets.Elements) != 0) words.Add("elements");
+            if ((own & CollisionPlan.Sets.MaxShapes) != 0) words.Add("max shapes");
             return string.Join(", ", words);
         }
 
@@ -1144,6 +1153,11 @@ namespace SashaRX.UnityMeshLab
                     part.madePositions = part.wrap.positions;
                     part.madeIndices = part.wrap.indices;
                     break;
+                case CollisionPlan.Method.Compound:
+                    part.compound = CollisionCompound.Build(part.positions, part.indices, CollisionPlan.Compound(part.row), worker.Token, progress);
+                    if (!part.compound.ok) break;
+                    Together(part.compound.shapes, out part.madePositions, out part.madeIndices);
+                    break;
                 case CollisionPlan.Method.Hull:
                     part.shape = hull ?? CollisionConvex.Build(part.positions, part.indices, CollisionPlan.Shape(part.row, CollisionPlan.Method.Hull), worker.Token);
                     break;
@@ -1151,6 +1165,21 @@ namespace SashaRX.UnityMeshLab
                     part.shape = CollisionConvex.Build(part.positions, part.indices, CollisionPlan.Shape(part.row, CollisionPlan.Method.Primitive), worker.Token);
                     break;
             }
+        }
+
+        // A compound's shapes as one mesh, for the fit.
+        static void Together(List<CollisionShapes.Shape> shapes, out Vector3[] positions, out int[] indices)
+        {
+            var points = new List<Vector3>();
+            var faces = new List<int>();
+            foreach (var shape in shapes)
+            {
+                int offset = points.Count;
+                points.AddRange(shape.positions);
+                foreach (int index in shape.indices) faces.Add(index + offset);
+            }
+            positions = points.ToArray();
+            indices = faces.ToArray();
         }
 
         /// <summary>A collider made: the source it was made as, its geometry in the frame of the mesh it is kept on, and whether it is convex.</summary>
@@ -1184,8 +1213,7 @@ namespace SashaRX.UnityMeshLab
                 else if (part.apartWhole) node.built = CollisionReport.Built.Apart;
                 else
                 {
-                    var piece = MakePart(part);
-                    if (piece != null) pieces.Add(piece);
+                    MakePart(part, pieces);
                 }
                 yield return (i + 1f) / (parts.Count + 1);
             }
@@ -1237,8 +1265,9 @@ namespace SashaRX.UnityMeshLab
                 infos.Add(new GeneratedCollisionInfo
                 {
                     meshName = first.meshName,
-                    sourceTriCount = list.Sum(piece => piece.part.node.sourceTriangles),
-                    resultTriCount = list.Sum(piece => piece.part.node.resultTriangles),
+                    // A compound is several pieces of one part: a part is counted once.
+                    sourceTriCount = list.Select(piece => piece.part).Distinct().Sum(part => part.node.sourceTriangles),
+                    resultTriCount = list.Sum(piece => piece.indices.Length / 3),
                     hullCount = hulls ? list.Count : 1,
                     hierarchyPath = first.element ? owner.path : first.path,
                     sourceTransform = first.entry.renderer != null ? first.entry.renderer.transform : null,
@@ -1254,6 +1283,7 @@ namespace SashaRX.UnityMeshLab
             {
                 case CollisionPlan.Method.Proxy: return part.proxy == null ? "The proxy was not built" : part.proxy.ok ? null : part.proxy.error ?? "No result";
                 case CollisionPlan.Method.Wrap: return part.wrap == null ? "The wrap was not built" : part.wrap.ok ? null : part.wrap.error ?? "No result";
+                case CollisionPlan.Method.Compound: return part.compound == null ? "The compound was not built" : part.compound.ok ? null : part.compound.error ?? "No result";
                 case CollisionPlan.Method.Hull:
                 case CollisionPlan.Method.Primitive: return part.shape == null ? "The shape was not fitted" : part.shape.ok ? null : part.shape.error ?? "No result";
                 case CollisionPlan.Method.Lod: return part.positions == null ? "The LOD was not read" : null;
@@ -1261,8 +1291,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // A part's collider and what the report says of it; null for a part that has none.
-        static Piece MakePart(Source part)
+        // A part's collider, added to the pieces (a compound's shapes each a piece, nothing for a part that has
+        // none), and what the report says of it.
+        static void MakePart(Source part, List<Piece> pieces)
         {
             var node = part.node;
             var piece = new Piece { part = part };
@@ -1270,10 +1301,30 @@ namespace SashaRX.UnityMeshLab
             {
                 case CollisionPlan.Method.Keep:
                     node.built = CollisionReport.Built.Kept;
-                    return null;
+                    return;
                 case CollisionPlan.Method.None:
                     node.built = CollisionReport.Built.None;
-                    return null;
+                    return;
+                case CollisionPlan.Method.Compound:
+                {
+                    var result = part.compound;
+                    var settings = CollisionPlan.Compound(part.row);
+                    node.built = CollisionReport.Built.Compound;
+                    node.boxes = result.boxes;
+                    node.hulls = result.hulls;
+                    node.leftOutParts = result.leftOut;
+                    node.hiddenParts = result.absorbed;
+                    node.tolerance = result.tolerance;
+                    node.joinedAt = result.joinedAt;
+                    node.shapeLimit = settings.maxShapes;
+                    node.ignoredUnder = result.diagonal * settings.minDetail;
+                    node.resultTriangles = result.triangles;
+                    foreach (var shape in result.shapes)
+                        pieces.Add(new Piece { part = part, positions = shape.positions, indices = shape.indices, convex = true });
+                    UvtLog.Info($"Collision compound for {part.path}: {result.boxes} boxes, {result.hulls} hulls from {result.elements} elements; " +
+                                $"{result.absorbed} inside another, {result.leftOut} small ones left out.");
+                    return;
+                }
                 case CollisionPlan.Method.Proxy:
                 {
                     var result = part.proxy;
@@ -1334,7 +1385,7 @@ namespace SashaRX.UnityMeshLab
                     break;
                 }
             }
-            return piece;
+            pieces.Add(piece);
         }
 
         // The generation is done and its result taken: what each row came to, the plan it was made by, the

@@ -16,10 +16,11 @@ per mesh, `CollisionConvex.Build`: its hull, or the closest of box, capsule and 
 `TOLERANCE`, `MAX_VERTICES`), `wrap` (a voxel shell around the model and its simplification,
 `CollisionWrap.Build`: `RESOLUTION`, `TOLERANCE`, `MIN_DETAIL`), `auto` (the plan's Auto rule on
 each source mesh as a part of its own, `CollisionPlan.Decide`: none under the detail, its hull
-where one follows it, else a proxy, or a hull with `TARGET=dynamic`; `TOLERANCE`, `MIN_DETAIL`;
+where one follows it, else a proxy, or a compound with `TARGET=dynamic`; `TOLERANCE`, `MIN_DETAIL`, `MAX_SHAPES`;
 the line of a model says what each part came to), `apart` (the same rule on each element of
 each mesh, `CollisionElements.Find`: the plan's Elements ▸ Each on Its Own; with
-`TARGET=dynamic` a hull per element), `shapes` (the collision shapes
+`TARGET=dynamic` a hull per element), `compound` (a mesh as a few convex shapes of its whole
+elements, `CollisionCompound.Build`: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`, `MAX_VERTICES`), `shapes` (the collision shapes
 pipeline, `CollisionShapes.Build`: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`), `simplified`
 (`CollisionSimplifier.Simplify`: `TRIANGLES`, `MAX_ERROR`, `FEATURE_ANGLE`) and `convex` (the
 convex decomposition, through `CollisionMeshBuilder`). Several are given comma separated.

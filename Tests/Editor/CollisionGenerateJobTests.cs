@@ -404,6 +404,49 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACompound_IsAConvexShapePerElement_KeptAsHullsOfItsMesh()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Compound);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(3, Generated.Count, "a shape per element");
+            CollectionAssert.AreEqual(new[] { true }, tool.ResultsKeptAsHulls, "one result for the mesh, kept as hulls");
+            var node = tool.MadeOn(Block(0));
+            Assert.AreEqual(CollisionReport.Built.Compound, node.built, node.error);
+            Assert.AreEqual(3, node.boxes);
+            Assert.AreEqual(36, node.resultTriangles);
+            Assert.IsFalse(CollisionReport.Joined(node));
+            foreach (var mesh in Generated) Assert.AreEqual(2f, mesh.bounds.size.x, .01f, "no element is cut or joined");
+        }
+
+        [Test]
+        public void ACompoundOverMaxShapes_JoinsTheNearest_AndSaysHowFar()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Compound).maxShapes = 2;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(2, Generated.Count);
+            var node = tool.MadeOn(Block(0));
+            Assert.AreEqual(CollisionReport.Built.Compound, node.built, node.error);
+            Assert.AreEqual(2, node.shapeLimit);
+            Assert.IsTrue(CollisionReport.Joined(node));
+        }
+
+        [Test]
+        public void AutoOnAModelThatMoves_MakesACompoundOfWhatNoOneShapeFollows()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Auto);
+            tool.plan.target = CollisionPlan.Target.Dynamic;
+            RunToEnd(tool.GenerateJob());
+            var node = tool.MadeOn(Block(0));
+            Assert.AreEqual(CollisionReport.Built.Compound, node.built, node.error);
+            StringAssert.Contains("moves", node.why);
+            Assert.AreEqual(3, Generated.Count);
+            CollectionAssert.AreEqual(new[] { true }, tool.ResultsKeptAsHulls);
+        }
+
+        [Test]
         public void AnElementNamedWrap_IsNotBuiltWhereTheRemeshLibraryIsOff()
         {
             ModelOfElements();

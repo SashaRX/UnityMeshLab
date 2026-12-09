@@ -25,6 +25,8 @@ namespace SashaRX.UnityMeshLab
             None,
             /// <summary>Nothing made of the mesh as one: each of its elements is a part of its own.</summary>
             Apart,
+            /// <summary>A few convex shapes of the part's own elements.</summary>
+            Compound,
         }
 
         internal sealed class Node
@@ -73,6 +75,9 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Wrap: closed pieces of the shell, and a cell's side in model units. LOD: the level taken.</summary>
             internal int pieces, lod;
             internal float cell;
+            /// <summary>Compound: Max Shapes, and how far a shape may stand from the part after the joins it asked for, model units (the tolerance when it asked for none).</summary>
+            internal int shapeLimit;
+            internal float joinedAt;
             /// <summary>A mesh's elements made as parts of their own, beside what was made of the rest of it.</summary>
             internal int apart;
             /// <summary>A convex shape kept in one mesh with the other colliders of its source mesh, which are not all convex.</summary>
@@ -94,6 +99,10 @@ namespace SashaRX.UnityMeshLab
         internal static bool Raised(Node node) =>
             node.built == Built.Proxy && node.tolerance > 0 && node.raisedTo > node.tolerance * 1.001f;
 
+        /// <summary>A compound's elements were joined beyond the tolerance to fit Max Shapes.</summary>
+        internal static bool Joined(Node node) =>
+            node.built == Built.Compound && node.tolerance > 0 && node.joinedAt > node.tolerance * 1.001f;
+
         /// <summary>The node's one line: its name, what was built and its triangles.</summary>
         internal static string Headline(Node node)
         {
@@ -103,6 +112,7 @@ namespace SashaRX.UnityMeshLab
             if (node.built == Built.Apart) return $"{node.Name}: its {node.apart} elements are parts of their own";
             string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Proxy ? Proxy(node)
                 : node.built == Built.Shape ? Shape(node) : node.built == Built.Wrap ? Wrap(node)
+                : node.built == Built.Compound ? Compound(node)
                 : node.built == Built.Lod ? $"LOD{node.lod} as it is" : Hulls(node);
             return Invariant($"{node.Name}: {what}, {node.sourceTriangles:N0} → {node.resultTriangles:N0} tris");
         }
@@ -125,7 +135,7 @@ namespace SashaRX.UnityMeshLab
             if (node.fit.Measured)
                 lines.Add(Invariant($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average") +
                           (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}")
-                              : node.built == Built.Proxy || node.built == Built.Wrap ? Invariant($"; tolerance {node.tolerance:0.####}") : ""));
+                              : node.built == Built.Proxy || node.built == Built.Wrap || node.built == Built.Compound ? Invariant($"; tolerance {node.tolerance:0.####}") : ""));
             if (node.built == Built.Wrap)
                 lines.Add(Invariant($"Cells of {node.cell:0.####} units: a gap narrower than a cell is closed, a part thinner than one is thickened or lost") +
                           (node.leftOutParts > 0 ? $"; {Pieces(node.leftOutParts)} smaller than the detail left out" : ""));
@@ -139,6 +149,16 @@ namespace SashaRX.UnityMeshLab
                     lines.Add(Invariant($"{Parts(node.leftOutParts)} smaller than {node.ignoredUnder:0.####} units left out"));
                 if (node.hiddenParts > 0)
                     lines.Add($"{Parts(node.hiddenParts)} inside another part's shape left out");
+            }
+            if (node.built == Built.Compound)
+            {
+                if (Joined(node))
+                    lines.Add(Invariant($"Elements joined to fit Max Shapes of {node.shapeLimit}: a shape stands up to {node.joinedAt:0.####} units from the part, {node.joinedAt / node.tolerance:0.#}× the tolerance"));
+                if (node.leftOutParts > 0)
+                    lines.Add(Invariant($"{Elements(node.leftOutParts)} smaller than {node.ignoredUnder:0.####} units left out"));
+                if (node.hiddenParts > 0)
+                    lines.Add($"{Elements(node.hiddenParts)} inside another's shape left to it");
+                lines.Add("Each shape is the hull of whole elements: what is hollow or bent in one element is closed");
             }
             if (node.built == Built.Shape)
                 lines.Add(Invariant($"Stands up to {node.air:0.####} units from the model") +
@@ -184,6 +204,8 @@ namespace SashaRX.UnityMeshLab
 
         static string Parts(int count) => count == 1 ? "1 part" : $"{count} parts";
 
+        static string Elements(int count) => count == 1 ? "1 element" : $"{count} elements";
+
         static string Pieces(int count) => count == 1 ? "1 piece" : $"{count} pieces";
 
         static string Hulls(Node node)
@@ -210,6 +232,15 @@ namespace SashaRX.UnityMeshLab
                 case CollisionPlan.Method.Keep: return "Keep Hand-made";
                 default: return method.ToString();
             }
+        }
+
+        static string Compound(Node node)
+        {
+            int shapes = node.boxes + node.hulls;
+            var kinds = new List<string>();
+            if (node.boxes > 0) kinds.Add(node.boxes == 1 ? "1 box" : $"{node.boxes} boxes");
+            if (node.hulls > 0) kinds.Add(node.hulls == 1 ? "1 hull" : $"{node.hulls} hulls");
+            return (shapes == 1 ? "compound of 1 convex shape" : $"compound of {shapes} convex shapes") + $" ({string.Join(", ", kinds)})";
         }
 
         static string Proxy(Node node)
