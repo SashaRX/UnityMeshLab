@@ -727,7 +727,7 @@ namespace SashaRX.UnityMeshLab
         {
             hasBoundary = false;
             // Half-edge count per directed pair (a,b) with a<b.
-            var edgeCount = new Dictionary<long, int>();
+            var edgeCount = new Dictionary<long, int>(PackedKeyComparer.Instance);
             // Directed half-edges for boundary traversal: from each vertex
             // we store the next vertex in the half-edge that has no twin.
             for (int t = 0; t < triCount; t++)

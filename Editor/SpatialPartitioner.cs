@@ -291,7 +291,7 @@ namespace SashaRX.UnityMeshLab
             List<int> faceIndices, int[] triangles)
         {
             var adjacency = new Dictionary<int, List<int>>(faceIndices.Count);
-            var edgeToFace = new Dictionary<long, int>(faceIndices.Count * 3);
+            var edgeToFace = new Dictionary<long, int>(faceIndices.Count * 3, PackedKeyComparer.Instance);
 
             foreach (int f in faceIndices)
             {
