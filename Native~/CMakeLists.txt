@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
+# meshlab-rays on Linux links Embree's archives as a group: $<LINK_GROUP> needs CMake 3.24 there.
 project(xatlas-unity-bridge LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -158,6 +159,63 @@ else()
 endif()
 
 option(MESHLAB_COPY_PLUGINS "Copy built libraries into package Plugins (CI publication)" ON)
+# ── meshlab-rays: triangle ray queries through Intel Embree (Apache-2.0), Editor/Core/TriangleRays.cs ──
+# A library of its own beside xatlas-unity: without it the editor walks TriangleBvh in C#. Embree is built from its
+# pinned sources and linked in statically with its own task scheduler, so the library needs no TBB or other runtime.
+# Triangles only, no packets, SSE2 / SSE4.2 / AVX / AVX2 kernels picked at run time. macOS stays on the managed path
+# until a universal (x86_64 + arm64) Embree build is set up.
+if(APPLE)
+    set(MESHLAB_RAYS_DEFAULT OFF)
+else()
+    set(MESHLAB_RAYS_DEFAULT ON)
+endif()
+option(MESHLAB_RAYS "Build meshlab-rays (Embree ray queries)" ${MESHLAB_RAYS_DEFAULT})
+if(MESHLAB_RAYS)
+    if(MESHLAB_EMBREE_QUERIES)
+        message(FATAL_ERROR "MESHLAB_RAYS builds Embree from source; turn it off for the MESHLAB_EMBREE_QUERIES experiment")
+    endif()
+    enable_language(C)
+    FetchContent_Declare(
+        embree
+        GIT_REPOSITORY https://github.com/RenderKit/embree.git
+        GIT_TAG        5730b150471602d6dc02d9b7d8a4a6ce9ceffe16 # v4.3.3
+        GIT_SHALLOW    FALSE
+    )
+    foreach(off EMBREE_ISPC_SUPPORT EMBREE_TUTORIALS EMBREE_TUTORIALS_GLFW EMBREE_STAT_COUNTERS EMBREE_RAY_PACKETS
+            EMBREE_GEOMETRY_GRID EMBREE_GEOMETRY_POINT EMBREE_GEOMETRY_QUAD EMBREE_GEOMETRY_SUBDIVISION
+            EMBREE_GEOMETRY_USER EMBREE_GEOMETRY_INSTANCE EMBREE_GEOMETRY_INSTANCE_ARRAY EMBREE_ISA_AVX512
+            EMBREE_INSTALL_DEPENDENCIES EMBREE_ZIP_MODE EMBREE_BACKFACE_CULLING)
+        set(${off} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    # Curves stay on: the static library's BVH factories reference them whatever else is off.
+    foreach(on EMBREE_STATIC_LIB EMBREE_GEOMETRY_TRIANGLE EMBREE_GEOMETRY_CURVE EMBREE_FILTER_FUNCTION
+            EMBREE_ISA_SSE2 EMBREE_ISA_SSE42 EMBREE_ISA_AVX EMBREE_ISA_AVX2)
+        set(${on} ON CACHE BOOL "" FORCE)
+    endforeach()
+    set(EMBREE_MAX_ISA NONE CACHE STRING "" FORCE)
+    set(EMBREE_TASKING_SYSTEM INTERNAL CACHE STRING "" FORCE)
+    FetchContent_MakeAvailable(embree)
+    add_library(meshlab-rays SHARED src/meshlab_rays.cpp)
+    # Embree's static archives call one another both ways (the ISA kernels call back into libembree4's BVH code, the
+    # BVH factories into the kernels): on GNU ld they go into one group the linker reads until nothing new resolves.
+    set(MESHLAB_EMBREE_ARCHIVES embree embree_sse42 embree_avx embree_avx2 simd lexers sys math tasking)
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(meshlab-rays PRIVATE "$<LINK_GROUP:RESCAN,${MESHLAB_EMBREE_ARCHIVES}>" ${CMAKE_DL_LIBS})
+    else()
+        target_link_libraries(meshlab-rays PRIVATE embree)
+    endif()
+    set_target_properties(meshlab-rays PROPERTIES OUTPUT_NAME "meshlab-rays" CXX_VISIBILITY_PRESET hidden)
+    if(WIN32)
+        set_target_properties(meshlab-rays PROPERTIES PREFIX "")
+    endif()
+    target_compile_options(meshlab-rays PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/O2 /DNDEBUG>
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2 -DNDEBUG>)
+    if(UNIX AND NOT APPLE)
+        target_link_options(meshlab-rays PRIVATE -Wl,--no-undefined -s)
+    endif()
+endif()
+
 option(MESHLAB_EMBREE_QUERIES "Build optional compatible Embree discovery backend" OFF)
 set(MESHLAB_EMBREE_ROOT "" CACHE PATH "Pinned Embree 4.3.3 CPU distribution")
 if(MESHLAB_EMBREE_QUERIES)
@@ -182,6 +240,14 @@ if(MESHLAB_ISPC_PACKING AND MESHLAB_COPY_PLUGINS)
 endif()
 if(MESHLAB_TBB_PACKING AND MESHLAB_COPY_PLUGINS)
     message(FATAL_ERROR "Experimental oneTBB builds require MESHLAB_COPY_PLUGINS=OFF; runtime publication is not integrated")
+endif()
+if(MESHLAB_COPY_PLUGINS AND MESHLAB_RAYS)
+    add_custom_command(TARGET meshlab-rays POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${UNITY_PLUGINS_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:meshlab-rays>"
+            "${UNITY_PLUGINS_DIR}/$<TARGET_FILE_NAME:meshlab-rays>"
+        COMMENT "Copying meshlab-rays to ${UNITY_PLUGINS_DIR}")
 endif()
 if(MESHLAB_COPY_PLUGINS)
 add_custom_command(TARGET xatlas-unity POST_BUILD
@@ -234,6 +300,11 @@ if(MESHLAB_BUILD_TESTS)
         target_compile_definitions(meshlab-parallel-packing-test PRIVATE MESHLAB_TBB_PACKING=1)
         target_link_libraries(meshlab-parallel-packing-test PRIVATE TBB::tbb)
         add_test(NAME parallel-packing COMMAND meshlab-parallel-packing-test)
+    endif()
+    if(MESHLAB_RAYS)
+        add_executable(meshlab-rays-test tests/rays_test.cpp)
+        target_link_libraries(meshlab-rays-test PRIVATE meshlab-rays)
+        add_test(NAME rays COMMAND meshlab-rays-test)
     endif()
     add_executable(meshlab-packing-replay tests/packing_replay.cpp)
     target_link_libraries(meshlab-packing-replay PRIVATE xatlas-unity)

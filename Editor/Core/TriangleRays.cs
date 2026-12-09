@@ -1,0 +1,226 @@
+// TriangleRays.cs — ray and nearest-point queries over one static triangle mesh, through the meshlab-rays plugin (Intel
+// Embree 4, Native~/src/meshlab_rays.cpp) when it is in the package and loads, else through TriangleBvh in C#. Both answer
+// the same questions on the same triangles, hit from either side: whether anything stands on a segment (Occluded), the
+// closest hit (Raycast), the nearest point (FindNearest). Built once on any thread, then queried from any number of
+// threads at once. Answers agree with TriangleBvh's up to ties (a ray through a shared edge may name the other
+// triangle) and the last bits of a distance; a caller that needs TriangleBvh's own answer bit for bit keeps a TriangleBvh.
+// Why and how fast: Documentation~/EMBREE_RAYS.md.
+
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class TriangleRays : IDisposable
+    {
+        readonly TriangleBvh bvh;
+        readonly NativeRays.SceneHandle owner;
+        // The owner's pointer, read once: the queries pass it as it is, as a handle counted on every call would make threads
+        // fight over its count (a third of the speed lost on four threads). Freed only by Dispose or with this object.
+        readonly IntPtr scene;
+        readonly Vector3[] vertices;
+        readonly int[] triangles;
+
+        TriangleRays(TriangleBvh bvh, NativeRays.SceneHandle owner, Vector3[] vertices, int[] triangles)
+        {
+            this.bvh = bvh;
+            this.owner = owner;
+            scene = owner != null ? owner.Pointer : IntPtr.Zero;
+            this.vertices = vertices;
+            this.triangles = triangles;
+        }
+
+        /// <summary>Whether the queries run in the native plugin (false: TriangleBvh in C#).</summary>
+        internal bool Native => owner != null;
+
+        internal int TriangleCount => triangles.Length / 3;
+
+        /// <summary>
+        /// The triangles' tree: native when the plugin loads and nativeAllowed (and TriangleRays.UseNative) say so, else a
+        /// TriangleBvh. Any thread; the arrays are read, not kept by the native scene (the managed one keeps them). Throws
+        /// OperationCanceledException once cancel is requested (the native build itself, a fraction of the managed one, runs
+        /// to its end).
+        /// </summary>
+        internal static TriangleRays Build(Vector3[] vertices, int[] triangles, CancellationToken cancel = default, bool nativeAllowed = true)
+        {
+            if (vertices == null) throw new ArgumentNullException(nameof(vertices));
+            if (triangles == null) throw new ArgumentNullException(nameof(triangles));
+            cancel.ThrowIfCancellationRequested();
+            if (nativeAllowed && UseNative && triangles.Length >= 3 && Valid(vertices, triangles))
+            {
+                var handle = NativeRays.Create(vertices, triangles);
+                if (handle != null)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    return new TriangleRays(null, handle, vertices, triangles);
+                }
+            }
+            return new TriangleRays(new TriangleBvh(vertices, triangles, cancel), null, vertices, triangles);
+        }
+
+        /// <summary>Off: every new tree is a TriangleBvh (tests, benchmarks, a comparison by hand).</summary>
+        internal static bool UseNative { get; set; } = true;
+
+        /// <summary>Whether the plugin is in the package and answers the version this side speaks.</summary>
+        internal static bool NativeAvailable => NativeRays.Available;
+
+        // The native scene takes only whole triangles on existing vertices; anything else goes to the managed tree, which
+        // answers it as before.
+        static bool Valid(Vector3[] vertices, int[] triangles)
+        {
+            if (triangles.Length % 3 != 0) return false;
+            int n = vertices.Length;
+            foreach (int index in triangles)
+                if ((uint)index >= (uint)n) return false;
+            return true;
+        }
+
+        /// <summary>Whether anything stands on the ray before maxDist (direction of unit length).</summary>
+        internal bool Occluded(Vector3 origin, Vector3 direction, float maxDist)
+        {
+            if (owner == null) return bvh.Occluded(origin, direction, maxDist);
+            bool blocked = NativeRays.Occluded(scene, origin, direction, maxDist);
+            // The scene is freed with its owner: this object stays reachable until the call is over.
+            GC.KeepAlive(owner);
+            return blocked;
+        }
+
+        /// <summary>The closest hit before maxDist; triangleIndex -1 for none. barycentric: (1-v-w, v, w) of the corners.</summary>
+        internal TriangleBvh.RayHit Raycast(Vector3 origin, Vector3 direction, float maxDist)
+        {
+            if (owner == null) return bvh.Raycast(origin, direction, maxDist);
+            var hit = NativeRays.Intersect(scene, origin, direction, maxDist);
+            GC.KeepAlive(owner);
+            if (hit.triangle < 0) return new TriangleBvh.RayHit { triangleIndex = -1, t = maxDist };
+            return new TriangleBvh.RayHit { triangleIndex = hit.triangle, t = hit.distance, barycentric = new Vector3(1f - hit.u - hit.v, hit.u, hit.v) };
+        }
+
+        /// <summary>The nearest point of any triangle within maxDist (no limit: float.MaxValue); triangleIndex -1 for none.</summary>
+        internal TriangleBvh.HitResult FindNearest(Vector3 point, float maxDist)
+        {
+            if (owner == null) return maxDist >= float.MaxValue ? bvh.FindNearest(point) : bvh.FindNearest(point, maxDist);
+            // Nothing lies within no reach (the plugin reads 0 as no limit).
+            if (!(maxDist > 0f)) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist * maxDist };
+            var near = NativeRays.Nearest(scene, point, maxDist >= float.MaxValue ? 0f : maxDist);
+            GC.KeepAlive(owner);
+            // None found: the bound searched, as TriangleBvh answers it.
+            if (near.triangle < 0) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist >= float.MaxValue ? float.MaxValue : maxDist * maxDist };
+            int f = near.triangle * 3;
+            // The point and its weights as TriangleBvh works them out, on the triangle the plugin found.
+            var closest = TriangleBvh.ClosestPointOnTriangle(point, vertices[triangles[f]], vertices[triangles[f + 1]], vertices[triangles[f + 2]], out var bary);
+            return new TriangleBvh.HitResult { triangleIndex = near.triangle, point = closest, barycentric = bary, distSq = (closest - point).sqrMagnitude };
+        }
+
+        /// <summary>
+        /// Frees the native scene at once (it is freed with the object otherwise). Only once the last query is over: a query
+        /// in flight on another thread, or one after it, would read freed memory.
+        /// </summary>
+        public void Dispose() => owner?.Dispose();
+    }
+
+    // The plugin's entry points. A missing library, a missing entry or another ABI version leaves it unavailable, once and for
+    // all in the domain: the managed tree answers instead.
+    internal static class NativeRays
+    {
+        const string Library = "meshlab-rays";
+        const int Version = 1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Ray
+        {
+            public Vector3 origin, direction;
+            public float maxDistance;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Hit
+        {
+            public int triangle;
+            public float distance, u, v;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Near
+        {
+            public int triangle;
+            public float distSq;
+            public Vector3 point;
+        }
+
+        // The scene's pointer, released once: by Dispose or, once nothing holds it, by the finalizer.
+        internal sealed class SceneHandle : IDisposable
+        {
+            IntPtr pointer;
+
+            internal SceneHandle(IntPtr pointer) => this.pointer = pointer;
+
+            internal IntPtr Pointer => pointer;
+
+            public void Dispose()
+            {
+                Release();
+                GC.SuppressFinalize(this);
+            }
+
+            ~SceneHandle() => Release();
+
+            void Release()
+            {
+                var released = Interlocked.Exchange(ref pointer, IntPtr.Zero);
+                if (released != IntPtr.Zero) meshLabRaysDestroy(released);
+            }
+
+            [DllImport(Library)] static extern void meshLabRaysDestroy(IntPtr scene);
+        }
+
+        [DllImport(Library)] static extern int meshLabRaysVersion();
+        [DllImport(Library)] static extern IntPtr meshLabRaysCreate(Vector3[] vertices, int vertexCount, int[] indices, int triangleCount);
+        [DllImport(Library)] static extern int meshLabRaysOccluded1(IntPtr scene, ref Ray ray);
+        [DllImport(Library)] static extern int meshLabRaysIntersect1(IntPtr scene, ref Ray ray, out Hit hit);
+        [DllImport(Library)] static extern int meshLabRaysNearest1(IntPtr scene, ref Vector3 point, float maxDistance, out Near nearest);
+
+        static int state; // 0 not tried, 1 available, -1 not
+
+        internal static bool Available
+        {
+            get
+            {
+                if (state == 0)
+                {
+                    int found;
+                    try { found = meshLabRaysVersion() == Version ? 1 : -1; }
+                    catch (DllNotFoundException) { found = -1; }
+                    catch (EntryPointNotFoundException) { found = -1; }
+                    catch (BadImageFormatException) { found = -1; }
+                    if (Interlocked.CompareExchange(ref state, found, 0) == 0)
+                        UvtLog.Info(found > 0 ? "Rays: Embree (meshlab-rays plugin)." : "Rays: managed TriangleBvh (meshlab-rays plugin not found).");
+                }
+                return state > 0;
+            }
+        }
+
+        internal static SceneHandle Create(Vector3[] vertices, int[] triangles)
+        {
+            if (!Available) return null;
+            var pointer = meshLabRaysCreate(vertices, vertices.Length, triangles, triangles.Length / 3);
+            return pointer != IntPtr.Zero ? new SceneHandle(pointer) : null;
+        }
+
+        internal static bool Occluded(IntPtr scene, Vector3 origin, Vector3 direction, float maxDistance)
+        {
+            var ray = new Ray { origin = origin, direction = direction, maxDistance = maxDistance };
+            return meshLabRaysOccluded1(scene, ref ray) != 0;
+        }
+
+        internal static Hit Intersect(IntPtr scene, Vector3 origin, Vector3 direction, float maxDistance)
+        {
+            var ray = new Ray { origin = origin, direction = direction, maxDistance = maxDistance };
+            return meshLabRaysIntersect1(scene, ref ray, out var hit) != 0 ? hit : new Hit { triangle = -1 };
+        }
+
+        internal static Near Nearest(IntPtr scene, Vector3 point, float maxDistance)
+            => meshLabRaysNearest1(scene, ref point, maxDistance, out var near) != 0 ? near : new Near { triangle = -1 };
+    }
+}
