@@ -2,9 +2,11 @@
 // the editor is not held: the colliders are gathered a few objects a step, the build runs as Unity's own asynchronous
 // NavMesh update (NavMeshBuilder.UpdateNavMeshDataAsync, on Unity's job threads) watched from the editor update, and the
 // NavMesh is read before and after the data is added. Read whole in one call (inSteps off) it builds with
-// NavMeshBuilder.BuildNavMeshData, which is the same data made in one call. The built data is the build's own: Dispose
-// cancels a build in flight, takes the data off the NavMesh and destroys it, also after an error, and every build still
-// alive when scripts reload or the editor quits is disposed then.
+// NavMeshBuilder.UpdateNavMeshData, the same update made in one call. A build that ended well keeps its data (Kept, by its
+// scene, region and agent) for the next build of the same: Unity's update then rebuilds only the tiles whose colliders
+// changed, so a read after a small edit builds a few tiles and not the scene. Dispose cancels a build in flight and takes
+// the data off the NavMesh; data of a build given up or failed is destroyed, never kept. Kept data goes when its scene
+// closes, when scripts reload or the editor quits.
 
 using System;
 using System.Collections.Generic;
@@ -45,18 +47,110 @@ namespace SashaRX.UnityMeshLab
 
         static readonly HashSet<ProbeNavMeshBuild> alive = new HashSet<ProbeNavMeshBuild>();
 
+#if MESHLAB_AI_MODULE
+        // Data of builds that ended well, by KeyOf, the oldest first: taken by the next build of the same key.
+        static readonly List<(string key, string scene, NavMeshData data)> kept = new List<(string key, string scene, NavMeshData data)>();
+        // How many builds' data is kept at most: a level and its additive scenes, each with its rooms build.
+        const int KeptMost = 8;
+#endif
+
         [InitializeOnLoadMethod]
         static void WatchReloads()
         {
             AssemblyReloadEvents.beforeAssemblyReload += DisposeAlive;
             EditorApplication.quitting += DisposeAlive;
+#if MESHLAB_AI_MODULE
+            UnityEditor.SceneManagement.EditorSceneManager.sceneClosed -= SceneClosed;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneClosed += SceneClosed;
+#endif
         }
 
-        // Builds a reload or the editor's end left behind: their data goes with them.
+        // Builds a reload or the editor's end left behind: their data goes with them, and so does the data kept.
         static void DisposeAlive()
         {
             foreach (var build in new List<ProbeNavMeshBuild>(alive)) build.Dispose();
+            ForgetKept();
         }
+
+        /// <summary>How many builds' data is kept for the next build of the same scene, region and agent.</summary>
+        internal static int Kept
+        {
+            get
+            {
+#if MESHLAB_AI_MODULE
+                return kept.Count;
+#else
+                return 0;
+#endif
+            }
+        }
+
+        /// <summary>Destroys the data kept: the next build of any scene builds every tile.</summary>
+        internal static void ForgetKept()
+        {
+#if MESHLAB_AI_MODULE
+            foreach (var entry in kept)
+                if (entry.data != null) UnityEngine.Object.DestroyImmediate(entry.data);
+            kept.Clear();
+#endif
+        }
+
+#if MESHLAB_AI_MODULE
+        static void SceneClosed(Scene closed)
+        {
+            for (int i = kept.Count - 1; i >= 0; i--)
+            {
+                if (kept[i].scene != closed.path) continue;
+                if (kept[i].data != null) UnityEngine.Object.DestroyImmediate(kept[i].data);
+                kept.RemoveAt(i);
+            }
+        }
+
+        // The build's identity for keeping its data: its scene (and the scenes whose colliders it also takes), its region
+        // and the agent's settings. A NavMeshData is built for one agent in one region; its colliders may change freely.
+        static string KeyOf(Scene scene, IReadOnlyList<Scene> also, Bounds region, NavMeshBuildSettings settings)
+        {
+            var key = new System.Text.StringBuilder();
+            key.Append(scene.path).Append('#').Append(scene.handle);
+            if (also != null)
+                foreach (var other in also)
+                    if (other != scene) key.Append('+').Append(other.path);
+            string F(float v) => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            key.Append('|').Append(F(region.center.x)).Append(',').Append(F(region.center.y)).Append(',').Append(F(region.center.z))
+               .Append('|').Append(F(region.size.x)).Append(',').Append(F(region.size.y)).Append(',').Append(F(region.size.z))
+               .Append('|').Append(settings.agentTypeID).Append(',').Append(F(settings.agentRadius)).Append(',').Append(F(settings.agentHeight))
+               .Append(',').Append(F(settings.agentClimb)).Append(',').Append(F(settings.agentSlope));
+            return key.ToString();
+        }
+
+        // The data kept for the key, taken out of the pool (the build owns it now); null when none is kept.
+        static NavMeshData TakeKept(string key)
+        {
+            for (int i = 0; i < kept.Count; i++)
+            {
+                if (kept[i].key != key) continue;
+                var data = kept[i].data;
+                kept.RemoveAt(i);
+                if (data != null) return data;
+                return null;
+            }
+            return null;
+        }
+
+        // A build's data, after it ended well, kept for the next build of its key; the oldest go past KeptMost.
+        static void Keep(string key, string scene, NavMeshData data)
+        {
+            kept.Add((key, scene, data));
+            while (kept.Count > KeptMost)
+            {
+                if (kept[0].data != null) UnityEngine.Object.DestroyImmediate(kept[0].data);
+                kept.RemoveAt(0);
+            }
+        }
+
+        string key;
+        bool keep;
+#endif
 
         /// <summary>How many builds hold data now (tests: none after a read, cancelled or not).</summary>
         internal static int Alive => alive.Count;
@@ -141,12 +235,16 @@ namespace SashaRX.UnityMeshLab
             settings.agentHeight = agent.Height;
             settings.agentClimb = agent.Climb;
             settings.agentSlope = agent.Slope;
-            Doing = $"building a NavMesh from {colliders.Count} colliders";
+            key = KeyOf(scene, also, region, settings);
+            // The last build of the same scene, region and agent: Unity rebuilds only the tiles whose colliders changed.
+            data = TakeKept(key);
+            bool again = data != null;
+            Doing = again ? $"updating the NavMesh from {colliders.Count} colliders (changed tiles only)" : $"building a NavMesh from {colliders.Count} colliders";
             alive.Add(this);
+            if (data == null)
+                data = new NavMeshData(settings.agentTypeID) { position = Vector3.zero, rotation = Quaternion.identity, hideFlags = HideFlags.HideAndDontSave };
             if (inSteps)
             {
-                // BuildNavMeshData is this data and this update made in one call.
-                data = new NavMeshData(settings.agentTypeID) { position = Vector3.zero, rotation = Quaternion.identity, hideFlags = HideFlags.HideAndDontSave };
                 building = NavMeshBuilder.UpdateNavMeshDataAsync(data, settings, colliders, region);
                 if (building == null)
                     yield break;
@@ -154,13 +252,8 @@ namespace SashaRX.UnityMeshLab
                     yield return building.progress;
                 building = null;
             }
-            else
-            {
-                data = NavMeshBuilder.BuildNavMeshData(settings, colliders, region, Vector3.zero, Quaternion.identity);
-                if (data == null)
-                    yield break;
-                data.hideFlags = HideFlags.HideAndDontSave;
-            }
+            else if (!NavMeshBuilder.UpdateNavMeshData(data, settings, colliders, region))
+                yield break;
 
             // Unity exposes only a global triangulation: what the build added is what is there with its data less what was
             // there before. Both are read in one step, so no other NavMesh data can come between them, and the data is on
@@ -169,7 +262,12 @@ namespace SashaRX.UnityMeshLab
             if (inSteps) yield return 1f;
             Before = ProbeNavMeshCapture.Triangulate();
             instance = NavMesh.AddNavMeshData(data);
-            try { After = ProbeNavMeshCapture.Triangulate(); }
+            try
+            {
+                After = ProbeNavMeshCapture.Triangulate();
+                // Read well: the data is kept for the next build of the same.
+                keep = true;
+            }
             finally { Free(); }
             Built = true;
 #else
@@ -195,7 +293,13 @@ namespace SashaRX.UnityMeshLab
                 building = null;
                 if (instance.valid) instance.Remove();
                 instance = default;
-                if (data != null) UnityEngine.Object.DestroyImmediate(data);
+                // A build that ended well leaves its data for the next one; one given up or failed may hold half an update.
+                if (data != null)
+                {
+                    if (keep && key != null) Keep(key, scene.path, data);
+                    else UnityEngine.Object.DestroyImmediate(data);
+                }
+                keep = false;
                 data = null;
                 alive.Remove(this);
             }
