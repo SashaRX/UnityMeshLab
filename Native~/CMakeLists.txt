@@ -195,7 +195,9 @@ if(MESHLAB_RAYS)
     set(EMBREE_TASKING_SYSTEM INTERNAL CACHE STRING "" FORCE)
     FetchContent_MakeAvailable(embree)
     add_library(meshlab-rays SHARED src/meshlab_rays.cpp)
-    target_link_libraries(meshlab-rays PRIVATE embree)
+    # Embree's static archives call one another both ways (the ISA kernels call back into libembree4's BVH code): the core
+    # archive is named again after the kernels, or a linker that reads each archive once leaves those calls unresolved.
+    target_link_libraries(meshlab-rays PRIVATE embree embree_sse42 embree_avx embree_avx2 embree)
     set_target_properties(meshlab-rays PROPERTIES OUTPUT_NAME "meshlab-rays" CXX_VISIBILITY_PRESET hidden)
     if(WIN32)
         set_target_properties(meshlab-rays PROPERTIES PREFIX "")
