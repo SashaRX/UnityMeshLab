@@ -1005,8 +1005,9 @@ namespace SashaRX.UnityMeshLab
 
         // Worker: plain arrays only. First each part is put together of its meshes, the elements the plan makes
         // parts of their own taken out of them as sources of their own, after their part; then every one is
-        // built. A part is one piece of work; its build looks at the cancel between its steps.
-        static void BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, UiJobWorker worker)
+        // built. A part is one piece of work; its build looks at the cancel between its steps. wrap: whether
+        // the Remesh library is on, read on the main thread.
+        static void BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
         {
             var all = new List<Source>();
             var numbered = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1014,7 +1015,7 @@ namespace SashaRX.UnityMeshLab
             {
                 worker.ThrowIfCancelled();
                 all.Add(part);
-                if (part.error == null) PutTogether(part, plan, target, modelSize, numbered, all);
+                if (part.error == null) PutTogether(part, plan, target, modelSize, wrap, numbered, all);
                 worker.Alive();
             }
             for (int i = 0; i < all.Count; i++)
@@ -1032,7 +1033,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A part's geometry in its frame: its meshes, without the elements that are parts of their own.
-        static void PutTogether(Source part, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize,
+        static void PutTogether(Source part, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap,
             Dictionary<string, int> numbered, List<Source> all)
         {
             bool built = IsBuilt(part);
@@ -1061,7 +1062,7 @@ namespace SashaRX.UnityMeshLab
                         if (!surface) apart[e] = false;
                         else if (!apart[e]) rest = true;
                         if (!apart[e]) continue;
-                        all.Add(ElementSource(member, e, plan, target, modelSize));
+                        all.Add(ElementSource(member, e, plan, target, modelSize, wrap));
                         apartCount++;
                     }
                 }
@@ -1077,7 +1078,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One element of a mesh as a source of its own, in its mesh's frame, where its collider is kept.
-        static Source ElementSource(PartMember member, int element, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize)
+        static Source ElementSource(PartMember member, int element, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap)
         {
             int number = member.firstElement + element;
             string row = CollisionPlan.Element(member.row, number);
@@ -1095,6 +1096,9 @@ namespace SashaRX.UnityMeshLab
                 decision = CollisionPlan.Decide(settings, target, facts),
                 node = new CollisionReport.Node { path = path, mesh = member.name },
             };
+            // As on a mesh's row: a wrap is not built where the project turned its library off (read on the main thread).
+            if (source.decision.method == CollisionPlan.Method.Wrap && source.decision.blocked == null && !wrap)
+                source.decision.blocked = WrapUnavailable;
             if (IsBuilt(source))
                 CollisionElements.Take(member.positions, member.indices, member.found, element, out source.positions, out source.indices);
             return source;

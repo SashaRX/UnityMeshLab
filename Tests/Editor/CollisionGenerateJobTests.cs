@@ -404,6 +404,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnElementNamedWrap_IsNotBuiltWhereTheRemeshLibraryIsOff()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Proxy);
+            CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 1)).method = CollisionPlan.Method.Wrap;
+            var off = MeshLabProjectSettings.Instance.disabledLibraryIds;
+            bool wasOff = off.Contains(MeshLabLibraries.Remesh);
+            if (!wasOff) off.Add(MeshLabLibraries.Remesh);
+            try
+            {
+                RunToEnd(tool.GenerateJob());
+                var node = tool.MadeOn(CollisionPlan.Element(Block(0), 1));
+                Assert.AreEqual(CollisionReport.Built.Failed, node.built, "no wrap is started without its library");
+                StringAssert.Contains("Remesh", node.error);
+                Assert.AreEqual(CollisionReport.Built.Proxy, tool.MadeOn(Block(0)).built, "the rest of the mesh is built");
+            }
+            finally
+            {
+                if (!wasOff) off.Remove(MeshLabLibraries.Remesh);
+            }
+        }
+
+        [Test]
         public void FindElements_ListsAMeshsElements_WithoutGenerating()
         {
             ModelOfElements();
