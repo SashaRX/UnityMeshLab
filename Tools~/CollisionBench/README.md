@@ -22,7 +22,9 @@ are left out too; a mesh without a LOD suffix is always part of the source.
 ## What comes out
 
 Per model in the out dir: `<model>.source.obj`, `<model>.hand.obj` when the model has one,
-`<model>.<method>.obj` (a group per shape), and `metrics.json`. The table `metrics.py` prints:
+`<model>.<method>.obj` (a group per shape), `models.txt` (the models of the last run, the ones
+`metrics.py` measures) and `metrics.json`. A run first removes what an
+earlier run left of each model it takes, the results of methods it does not run too. The table `metrics.py` prints:
 
 | column | meaning |
 |---|---|

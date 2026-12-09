@@ -2,7 +2,8 @@
 
     python3 metrics.py <out dir> <methods, comma separated>
 
-Reads <model>.source.obj and <model>.<method>.obj from the out dir. For each pair:
+Reads <model>.source.obj and <model>.<method>.obj from the out dir, for the models the last
+bench run took (models.txt; every source in the folder when the file is not there). For each pair:
 miss = from points on the model to the collider (what the collider does not cover),
 air  = from points on the collider to the model (where the collider stands in the air),
 both as a percentage of the model's diagonal: mean, 95th percentile, maximum over 4000 points.
@@ -31,8 +32,11 @@ def row(src,col):
     return dict(tris=len(col.faces),miss_mean=a.mean(),miss_p95=np.percentile(a,95),miss_max=a.max(),air_mean=b.mean(),air_p95=np.percentile(b,95),air_max=b.max())
 out=sys.argv[1]; methods=sys.argv[2].split(',')
 res={}
-for sp in sorted(glob.glob(out+'/*.source.obj')):
-    model=os.path.basename(sp)[:-11]; src=load(sp)
+listed=os.path.join(out,'models.txt')
+if os.path.exists(listed): sources=[f'{out}/{name}.source.obj' for name in open(listed).read().split('\n') if name]
+else: sources=sorted(glob.glob(out+'/*.source.obj'))
+for sp in sources:
+    model=os.path.basename(sp)[:-11]; src=load(sp) if os.path.exists(sp) else None
     if src is None: continue
     for m in methods:
         p=f'{out}/{model}.{m}.obj'

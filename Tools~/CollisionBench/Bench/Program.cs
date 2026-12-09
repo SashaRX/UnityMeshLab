@@ -25,10 +25,15 @@ namespace Bench
             var methods = args[2].Split(',');
             string only = args.Length > 3 ? args[3] : null;
             Directory.CreateDirectory(output);
+            // The models of this run, for metrics.py: what other runs left in the folder is not measured with them.
+            var taken = new List<string>();
             foreach (var file in Directory.GetFiles(models, "*.obj").OrderBy(f => f, StringComparer.Ordinal))
             {
                 string model = Path.GetFileNameWithoutExtension(file);
                 if (only != null && !model.Contains(only)) continue;
+                // What an earlier run into this folder left of the model is not this run's: a model that is
+                // not read, has no source or makes nothing is then measured as nothing.
+                foreach (var kind in Kinds) File.Delete(Path.Combine(output, model + "." + kind + ".obj"));
                 List<Group> all;
                 // A file that cannot be read is named and the run goes on.
                 try { all = Obj.Load(file); }
@@ -40,8 +45,8 @@ namespace Bench
                 var sources = Obj.Sources(all);
                 if (sources.Count == 0) continue;
                 Obj.Save(Path.Combine(output, model + ".source.obj"), sources);
+                taken.Add(model);
                 var hand = all.Where(g => Obj.IsCollision(g.name)).ToList();
-                File.Delete(Path.Combine(output, model + ".hand.obj"));
                 if (hand.Count > 0) Obj.Save(Path.Combine(output, model + ".hand.obj"), hand);
                 foreach (var method in methods)
                 {
@@ -54,15 +59,16 @@ namespace Bench
                         catch (Exception e) { notes.Add("EXCEPTION " + e.GetType().Name + ": " + e.Message.Split('\n')[0]); }
                     }
                     watch.Stop();
-                    // A result left by an earlier run into this folder is not this run's: nothing made, no file.
-                    string result = Path.Combine(output, model + "." + method + ".obj");
-                    File.Delete(result);
-                    if (made.Count > 0) Obj.Save(result, made);
+                    if (made.Count > 0) Obj.Save(Path.Combine(output, model + "." + method + ".obj"), made);
                     Console.WriteLine($"{model}\t{method}\t{watch.ElapsedMilliseconds} ms\tpieces={made.Count}\ttriangles={made.Sum(g => g.indices.Length / 3)}\t{string.Join(" ", notes.Where(n => n.Length > 0))}");
                 }
             }
+            File.WriteAllLines(Path.Combine(output, "models.txt"), taken);
             return 0;
         }
+
+        // Every file a run writes for a model: its source, its hand-made collider, a result per method.
+        static readonly string[] Kinds = { "source", "hand", "shapes", "simplified", "convex" };
 
         static float Setting(string name, float fallback) =>
             Environment.GetEnvironmentVariable(name) is string text ? float.Parse(text, CultureInfo.InvariantCulture) : fallback;
