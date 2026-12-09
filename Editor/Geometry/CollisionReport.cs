@@ -1,6 +1,6 @@
 // CollisionReport.cs — what a generation made of each source node, as the Collision tab words it:
-// what was built, its triangles, how well it fits, the part groups joined for Max Hulls, the opening
-// left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
+// what was built, its triangles, how well it fits, the shapes joined for Max Shapes and the small parts
+// left out, the part groups joined for Max Hulls, the opening left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
 
 using System.Collections.Generic;
 using System.Text;
@@ -10,7 +10,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CollisionReport
     {
-        internal enum Built { Simplified, Hulls, Failed }
+        internal enum Built { Simplified, Hulls, Failed, Shapes }
 
         internal sealed class Node
         {
@@ -37,6 +37,14 @@ namespace SashaRX.UnityMeshLab
             internal bool coacdUnavailable;
             /// <summary>Simplified: the error asked for, model units.</summary>
             internal float requestedError;
+            /// <summary>Shapes: how many, as one mesh or a hull each, and the small parts that got none.</summary>
+            internal int shapes, leftOutParts;
+            internal bool shapesAsHulls;
+            /// <summary>
+            /// Shapes, model units: how far a shape may stand from the model, how far the shapes joined to fit
+            /// Max Shapes stand (the tolerance when none had to), and the size under which a part got no shape.
+            /// </summary>
+            internal float shapeTolerance, joinedAt, ignoredUnder;
             internal CollisionFit.Fit fit = CollisionFit.None;
 
             internal string Name => string.IsNullOrEmpty(path) ? mesh : path;
@@ -44,13 +52,17 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Not built, or built with an opening closed that should stay open.</summary>
         internal static bool Failed(Node node) => node.built == Built.Failed;
-        internal static bool HasWarning(Node node) => node.built != Built.Failed && node.closedOpening > 0;
+        internal static bool HasWarning(Node node) => node.built != Built.Failed && (node.closedOpening > 0 || JoinedBeyond(node));
+
+        /// <summary>Shapes were joined farther from the model than the tolerance, to fit Max Shapes.</summary>
+        internal static bool JoinedBeyond(Node node) =>
+            node.built == Built.Shapes && node.shapeTolerance > 0 && node.joinedAt > node.shapeTolerance * 1.001f;
 
         /// <summary>The node's one line: its name, what was built and its triangles.</summary>
         internal static string Headline(Node node)
         {
             if (node.built == Built.Failed) return $"{node.Name}: not built";
-            string what = node.built == Built.Simplified ? "simplified mesh" : Hulls(node);
+            string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Shapes ? Shapes(node) : Hulls(node);
             return Invariant($"{node.Name}: {what}, {node.sourceTriangles:N0} → {node.resultTriangles:N0} tris");
         }
 
@@ -66,6 +78,15 @@ namespace SashaRX.UnityMeshLab
             if (node.fit.Measured)
                 lines.Add(Invariant($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average") +
                           (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}") : ""));
+            if (node.built == Built.Shapes)
+            {
+                if (JoinedBeyond(node))
+                    lines.Add(Invariant($"Joined to fit Max Shapes: a shape stands up to {node.joinedAt:0.####} units from the model, {node.joinedAt / node.shapeTolerance:0.#}× the tolerance of {node.shapeTolerance:0.####}"));
+                else
+                    lines.Add(Invariant($"Every shape within the tolerance of {node.shapeTolerance:0.####} units"));
+                if (node.leftOutParts > 0)
+                    lines.Add(Invariant($"{Parts(node.leftOutParts)} smaller than {node.ignoredUnder:0.####} units left without a shape"));
+            }
             if (node.mergedGroups > 0)
                 lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
             string repaired = Repaired(node);
@@ -115,6 +136,14 @@ namespace SashaRX.UnityMeshLab
             if (node.boxes > 0) shapes.Add(node.boxes == 1 ? "1 box" : $"{node.boxes} boxes");
             if (node.profiles > 0) shapes.Add(node.profiles == 1 ? "1 profile" : $"{node.profiles} profiles");
             return shapes.Count == 0 ? hulls : $"{hulls} ({string.Join(", ", shapes)})";
+        }
+
+        static string Shapes(Node node)
+        {
+            string boxes = node.boxes == 0 ? "" : node.boxes == node.shapes ? (node.shapes == 1 ? " (a box)" : " (boxes)")
+                : node.boxes == 1 ? " (1 box)" : $" ({node.boxes} boxes)";
+            if (node.shapesAsHulls) return (node.shapes == 1 ? "1 convex hull" : $"{node.shapes} convex hulls") + boxes;
+            return (node.shapes == 1 ? "one mesh of 1 shape" : $"one mesh of {node.shapes} shapes") + boxes;
         }
 
         /// <summary>The whole report as text, a node a block.</summary>

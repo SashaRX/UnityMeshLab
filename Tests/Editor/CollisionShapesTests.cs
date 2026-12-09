@@ -111,6 +111,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void DenseBox_IsOneBoxOfTwelveTriangles()
+        {
+            // The box the Collision tab's job tests generate from: 432 triangles on a grid.
+            CollisionTestShapes.GridBox(new Vector3(2, 1, 1), 6, out var positions, out var indices);
+            var result = CollisionShapes.Build(positions, indices, CollisionShapes.Settings.Default);
+            Assert.That(result.ok, Is.True, result.error);
+            Assert.That(result.shapes.Count, Is.EqualTo(1));
+            Assert.That(result.shapes[0].kind, Is.EqualTo(CollisionShapes.Kind.Box));
+            Assert.That(result.shapes[0].positions.Length, Is.EqualTo(8));
+            Assert.That(result.triangles, Is.EqualTo(12));
+            Assert.That(Sorted(result.shapes[0].size), Is.EqualTo(new[] { 1f, 1f, 2f }).Within(1e-4f));
+        }
+
+        [Test]
         public void TurnedBox_IsABoxAlongItsOwnFaces()
         {
             var turn = Quaternion.AngleAxis(30, Vector3.up);

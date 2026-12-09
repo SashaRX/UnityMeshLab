@@ -103,7 +103,13 @@ Select a foliage root in the **Foliage Normals** tab, filter triangle submeshes 
 
 ## Collision Mesh Generation
 
-Two modes for generating physics collision meshes from any LOD:
+Three modes for generating physics collision meshes from any LOD:
+
+### Shapes (boxes and convex shapes)
+* The default. Builds a collider the way it is built by hand: a box or a simple convex shape per part of the model. An element a convex shape follows is one shape; another is cut along the model's own axes and joined again wherever one shape follows both.
+* One setting decides the result: **Tolerance**, how far a shape may stand from the model (1.5% of its size by default). **Max Shapes** is always kept, and parts under **Ignore Parts Under** (bolts, handles) get no shape.
+* Kept as **One Mesh** (`MeshCollider(convex=false)`, static objects) or as **Convex Hulls** (a convex collider per shape, moving objects).
+* Managed code, no native library. Measured against hand-made colliders: [design and numbers](Documentation~/COLLISION_SHAPES.md).
 
 ### Simplified (non-convex)
 * Aggressively simplifies the source mesh via meshoptimizer
