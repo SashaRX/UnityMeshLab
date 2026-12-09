@@ -2,8 +2,9 @@
 //
 // A save that overwrites files asks once, with every file it would write in one list:
 // Cancel writes none, Save All writes every one, and the boxes pick the files Save
-// Selected writes. Each row says how many meshes the save changes in the file and how
-// many objects in the open scenes show the model: a model placed several times changes
+// Selected writes. Each row says, in a few words, what the save changes in the file
+// ("UV2, colours · LOD1–2 added", FbxSaveChanges), how many of its meshes, and how many
+// objects in the open scenes show the model: a model placed several times changes
 // everywhere it stands, and the row says so before the write.
 //
 // The answer is read before the save begins, so the save itself never waits on a dialog.
@@ -25,6 +26,8 @@ namespace SashaRX.UnityMeshLab
         internal string path;
         /// <summary>The meshes of the file the save changes; below 0 when the caller does not count them.</summary>
         internal int meshes;
+        /// <summary>What the save changes in the file, in a few words; null when the caller does not say.</summary>
+        internal string changes;
         /// <summary>The objects of the open scenes that show the model (its instances), as "Name (Scene)".</summary>
         internal List<string> instances = new List<string>();
         internal bool save = true;
@@ -58,6 +61,7 @@ namespace SashaRX.UnityMeshLab
             {
                 path = first.path,
                 meshes = list.Any(r => r.meshes < 0) ? -1 : list.Sum(r => r.meshes),
+                changes = FbxSaveChanges.Join(list.Select(r => r.changes).Distinct()),
                 instances = list.Select(r => r.instances).Where(i => i != null).Distinct().SelectMany(i => i).ToList(),
                 save = list.Any(r => r.save),
             };
@@ -102,18 +106,28 @@ namespace SashaRX.UnityMeshLab
         internal const string Title = "Overwrite FBX";
 
         /// <summary>
-        /// Asks once which of <paramref name="files"/> (path, meshes the save changes) to overwrite. The files picked,
-        /// empty when the user cancelled. <paramref name="what"/> names what the save writes ("UV2 and vertex colours").
+        /// Asks once which of <paramref name="files"/> (path, meshes the save changes) to overwrite, every row saying
+        /// <paramref name="changes"/> of its file. The files picked, empty when the user cancelled.
         /// </summary>
         internal static HashSet<string> Ask(string title, string what, IEnumerable<(string path, int meshes)> files, bool partial = true,
-            bool rewrites = false)
+            bool rewrites = false, string changes = null)
+            => Ask(title, what, (files ?? Enumerable.Empty<(string, int)>()).Select(f => (f.path, f.meshes, changes)), partial, rewrites);
+
+        /// <summary>
+        /// Asks once which of <paramref name="files"/> (path, meshes the save changes, what it changes there in a few words)
+        /// to overwrite. The files picked, empty when the user cancelled. <paramref name="what"/> names what the save writes
+        /// ("UV2 and vertex colours").
+        /// </summary>
+        internal static HashSet<string> Ask(string title, string what, IEnumerable<(string path, int meshes, string changes)> files,
+            bool partial = true, bool rewrites = false)
         {
-            var listed = (files ?? Enumerable.Empty<(string, int)>()).Where(f => !string.IsNullOrEmpty(f.path)).ToList();
+            var listed = (files ?? Enumerable.Empty<(string, int, string)>()).Where(f => !string.IsNullOrEmpty(f.path)).ToList();
             var placed = InstancesInOpenScenes(listed.Select(f => f.path));
             var choice = new FbxOverwriteChoice(listed.Select(f => new FbxOverwriteRow
             {
                 path = f.path,
                 meshes = f.meshes,
+                changes = f.changes,
                 instances = placed.TryGetValue(f.path, out var names) ? names : new List<string>(),
             })) { Partial = partial, Rewrites = rewrites };
             var empty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -183,6 +197,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class FbxOverwriteWindow : EditorWindow
     {
         const float CheckColumn = UiTheme.CheckWidth + UiTheme.RowGap * 2f;
+        const float FileColumn = UiTheme.FieldWidth;
         const float MeshesColumn = UiTheme.NumberWidth;
         const float PlacedColumn = UiTheme.RowLabelWidth;
         const float PingColumn = UiTheme.RowButtonWidth;
@@ -201,7 +216,7 @@ namespace SashaRX.UnityMeshLab
             window.choice = choice;
             window.what = what;
             float listHeight = Mathf.Clamp(choice.rows.Count, 3, 12) * UiTheme.RowHeight;
-            window.minSize = new Vector2(UiTheme.ResultMinWidth + UiTheme.SettingsWidth * .5f, listHeight + UiTheme.StackedListHeight * .5f);
+            window.minSize = new Vector2(UiTheme.ResultMinWidth + UiTheme.SettingsWidth, listHeight + UiTheme.StackedListHeight * .5f);
             // The list hears the keys while the window is up (it takes every key: nothing else of the editor does meanwhile).
             UiKeys.Claim(ListKeys);
             try { UiDialogs.ShowModal(window); }
@@ -231,7 +246,7 @@ namespace SashaRX.UnityMeshLab
 
             if (choice.Partial) DrawPickAll();
             else UiStatus.Note("These files are saved together: all of them or none.");
-            UiList.Header((null, CheckColumn), ("FBX", 0f), ("Meshes", MeshesColumn), ("In scenes", PlacedColumn), (null, PingColumn));
+            UiList.Header((null, CheckColumn), ("FBX", FileColumn), ("Changes", 0f), ("Meshes", MeshesColumn), ("In scenes", PlacedColumn), (null, PingColumn));
             UiList.Rows(ref scroll, ref viewHeight, choice.rows, DrawRow);
             RowKeys();
 
@@ -304,7 +319,10 @@ namespace SashaRX.UnityMeshLab
                 if (UiList.Pressed(ListKeys, scope.rect)) focus = index;
                 using (new EditorGUI.DisabledScope(!choice.Partial))
                     row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
-                GUILayout.Label(new GUIContent(row.FileName, row.path), GUILayout.ExpandWidth(true));
+                GUILayout.Label(new GUIContent(row.FileName, row.path), GUILayout.Width(FileColumn));
+                // The words take what the row leaves them and are cut there; the tooltip holds them whole.
+                var changes = GUILayoutUtility.GetRect(GUIContent.none, EditorStyles.label, GUILayout.ExpandWidth(true));
+                GUI.Label(changes, new GUIContent(row.changes ?? "—", row.changes), EditorStyles.label);
                 GUILayout.Label(row.meshes < 0 ? "—" : row.meshes.ToString(), GUILayout.Width(MeshesColumn));
                 UiStatus.Text(row.SeveralInstances ? UiState.Warning : UiState.NotRun, Placements(row.instances.Count), PlacedColumn,
                     PlacementNames(row.instances));
