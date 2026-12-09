@@ -1102,6 +1102,8 @@ namespace SashaRX.UnityMeshLab
                 if (mr == null) return;
                 Undo.RecordObject(mr, "Toggle COL Visibility");
                 mr.enabled = !mr.enabled;
+                // A prefab instance keeps the change as an override.
+                if (PrefabUtility.IsPartOfPrefabInstance(mr)) PrefabUtility.RecordPrefabInstancePropertyModifications(mr);
             }
             else
             {
@@ -1140,6 +1142,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         Undo.RecordObject(mr, "Toggle COL Visibility");
                         mr.enabled = newVis;
+                        if (PrefabUtility.IsPartOfPrefabInstance(mr)) PrefabUtility.RecordPrefabInstancePropertyModifications(mr);
                     }
                 }
 
