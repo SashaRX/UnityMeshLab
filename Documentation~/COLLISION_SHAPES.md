@@ -17,12 +17,12 @@ size, mean over the models):
 | collider | models | triangles | miss p95 | miss max | air p95 | air max |
 |---|---:|---:|---:|---:|---:|---:|
 | made by hand | 15 | 356 | 0.89 | 2.01 | 1.03 | 2.94 |
-| **shapes** (new) | 23 | 389 | 0.68 | 1.99 | 1.03 | 2.18 |
+| **shapes** (new) | 23 | 389 | 0.69 | 2.00 | 1.02 | 1.75 |
 | Simplified (before) | 23 | 1170 | 0.13 | 0.42 | 0.17 | 0.88 |
 | Convex Decomposition (before) | 23 | 258 | 5.00 | 7.09 | 5.17 | 7.46 |
 
 - The convex decomposition stands five times farther from the model than a hand-made
-  collider, fills openings, took up to 164 s for one model (438 s for all of them, against 86 s for
+  collider, fills openings, took up to 164 s for one model (438 s for all of them, against 89 s for
   the new generator) and made nothing for a mesh of two of them.
 - The simplified mesh is close to the model, but with three times the triangles of a
   hand-made collider on average and ten times on some: its budget of 256 is not kept on a
@@ -75,6 +75,10 @@ worker, managed code only:
 8. **Finish.** A piece becomes a box along the model's axes when that box follows it, else a
    box along its own flat faces, else its hull reduced to a few corners (16 by default).
 
+A piece without volume (a card, a plate without thickness) is a thin box in its own plane,
+the least rectangle around its outline, and is measured and cut as that box: an L-shaped
+plate becomes two.
+
 The answer is a list of shapes (box or hull, each a closed mesh) with the counts the tab's
 report words: elements, pieces, parts left out, the tolerance the shapes were joined at.
 
@@ -85,30 +89,30 @@ hand-made collider of the same model where there is one:
 
 | model | hand: tris | miss p95 | air p95 | air max | shapes: tris | shapes | miss p95 | air p95 | air max | s |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| BabyCarriage | 322 | 3.31 | 3.95 | 9.37 | 654 | 32 | 1.36 | 2.02 | 3.07 | 10.7 |
-| Bench_Metal_A | – | – | – | – | 722 | 58 | 0.41 | 0.76 | 1.45 | 2.8 |
-| Carousel | 142 | 1.30 | 0.42 | 1.03 | 410 | 32 | 0.85 | 1.05 | 2.04 | 4.3 |
-| CourtyardBench_A | 60 | 0.63 | 0.84 | 2.35 | 60 | 5 | 0.62 | 0.83 | 2.22 | 0.2 |
-| Dumpster | 462 | 1.74 | 1.91 | 3.95 | 672 | 42 | 1.26 | 1.41 | 2.32 | 7.7 |
-| Fence | – | – | – | – | 256 | 20 | 0.23 | 0.25 | 1.26 | 0.5 |
-| Fence_Green | – | – | – | – | 256 | 20 | 0.31 | 0.22 | 1.27 | 0.5 |
-| Generic_Chair_Office_A_01 | 104 | 1.66 | 1.74 | 3.90 | 402 | 27 | 1.31 | 1.89 | 2.63 | 0.5 |
-| GunShelf_01_Short | 400 | 1.02 | 1.20 | 2.88 | 510 | 40 | 0.90 | 1.48 | 1.96 | 8.8 |
-| Ladder_Handrails | – | – | – | – | 120 | 10 | 0.16 | 0.27 | 0.58 | 1.2 |
-| Lamp_A | 98 | 0.32 | 0.22 | 1.32 | 154 | 8 | 0.42 | 0.86 | 1.35 | 0.9 |
-| LongPCTable | 420 | 0.04 | 0.42 | 2.95 | 600 | 48 | 0.61 | 1.26 | 3.33 | 5.4 |
-| OfficeBookcase | 154 | 0.61 | 1.01 | 2.13 | 240 | 20 | 0.52 | 0.75 | 1.07 | 1.2 |
-| Park_Bench_A | 248 | 1.02 | 1.80 | 6.21 | 404 | 32 | 1.17 | 1.19 | 1.46 | 4.6 |
-| Park_Gates | 752 | 0.22 | 0.34 | 2.13 | 1204 | 97 | 0.83 | 1.34 | 1.84 | 17.2 |
-| ParkingBarrierSystem | 84 | 0.81 | 0.88 | 4.19 | 92 | 5 | 0.36 | 0.85 | 4.19 | 0.3 |
-| RoofFence.001 | – | – | – | – | 156 | 13 | 0.12 | 0.59 | 0.65 | 5.0 |
-| Roof_Pipe_A | – | – | – | – | 238 | 20 | 0.44 | 1.16 | 1.27 | 0.8 |
-| SM_Staircase_Middle | 335 | 0.21 | 0.21 | 0.40 | 470 | 43 | 1.08 | 1.45 | 9.46 | 2.1 |
-| SportFence_Fence_A_Short | – | – | – | – | 276 | 23 | 0.31 | 0.91 | 1.48 | 0.6 |
-| Staircase_Railings_Middle | 160 | 0.32 | 0.27 | 0.54 | 188 | 17 | 0.24 | 0.62 | 1.46 | 0.6 |
-| Storage_Pallete_Truck | 1594 | 0.19 | 0.19 | 0.72 | 320 | 20 | 1.19 | 1.00 | 1.58 | 2.0 |
-| brick_wall_vertical | – | – | – | – | 542 | 32 | 1.06 | 1.47 | 2.24 | 8.1 |
-| **mean** | **356** | **0.89** | **1.03** | **2.94** | **389** | | **0.68** | **1.03** | **2.18** | 3.7 |
+| BabyCarriage | 322 | 3.31 | 3.95 | 9.37 | 654 | 32 | 1.38 | 1.99 | 3.07 | 9.1 |
+| Bench_Metal_A | – | – | – | – | 722 | 58 | 0.41 | 0.75 | 1.55 | 2.2 |
+| Carousel | 142 | 1.30 | 0.42 | 1.03 | 410 | 32 | 1.01 | 1.01 | 2.09 | 4.9 |
+| CourtyardBench_A | 60 | 0.63 | 0.84 | 2.35 | 60 | 5 | 0.62 | 0.81 | 1.81 | 0.2 |
+| Dumpster | 462 | 1.74 | 1.91 | 3.95 | 672 | 42 | 1.30 | 1.37 | 2.30 | 8.2 |
+| Fence | – | – | – | – | 256 | 20 | 0.27 | 0.27 | 1.17 | 0.7 |
+| Fence_Green | – | – | – | – | 256 | 20 | 0.31 | 0.25 | 1.35 | 0.5 |
+| Generic_Chair_Office_A_01 | 104 | 1.66 | 1.74 | 3.90 | 402 | 27 | 1.26 | 1.89 | 2.64 | 0.5 |
+| GunShelf_01_Short | 400 | 1.02 | 1.20 | 2.88 | 510 | 40 | 0.88 | 1.49 | 1.94 | 9.0 |
+| Ladder_Handrails | – | – | – | – | 120 | 10 | 0.16 | 0.26 | 0.47 | 1.4 |
+| Lamp_A | 98 | 0.32 | 0.22 | 1.32 | 154 | 8 | 0.41 | 0.83 | 1.30 | 0.9 |
+| LongPCTable | 420 | 0.04 | 0.42 | 2.95 | 596 | 48 | 0.61 | 1.26 | 1.66 | 6.0 |
+| OfficeBookcase | 154 | 0.61 | 1.01 | 2.13 | 240 | 20 | 0.51 | 0.75 | 1.07 | 1.8 |
+| Park_Bench_A | 248 | 1.02 | 1.80 | 6.21 | 404 | 32 | 1.18 | 1.18 | 1.47 | 5.3 |
+| Park_Gates | 752 | 0.22 | 0.34 | 2.13 | 1204 | 97 | 0.85 | 1.35 | 1.89 | 17.6 |
+| ParkingBarrierSystem | 84 | 0.81 | 0.88 | 4.19 | 92 | 5 | 0.35 | 0.78 | 4.19 | 0.4 |
+| RoofFence.001 | – | – | – | – | 156 | 13 | 0.12 | 0.58 | 0.65 | 4.6 |
+| Roof_Pipe_A | – | – | – | – | 238 | 20 | 0.47 | 1.13 | 1.27 | 0.8 |
+| SM_Staircase_Middle | 335 | 0.21 | 0.21 | 0.40 | 480 | 43 | 1.08 | 1.43 | 1.56 | 2.7 |
+| SportFence_Fence_A_Short | – | – | – | – | 276 | 23 | 0.31 | 0.88 | 1.49 | 0.8 |
+| Staircase_Railings_Middle | 160 | 0.32 | 0.27 | 0.54 | 188 | 17 | 0.24 | 0.65 | 1.44 | 0.5 |
+| Storage_Pallete_Truck | 1594 | 0.19 | 0.19 | 0.72 | 320 | 20 | 1.18 | 1.08 | 1.57 | 2.0 |
+| brick_wall_vertical | – | – | – | – | 542 | 32 | 1.02 | 1.48 | 2.33 | 8.8 |
+| **mean** | **356** | **0.89** | **1.03** | **2.94** | **389** | | **0.69** | **1.02** | **1.75** | 3.9 |
 
 `miss` is what the collider does not cover (from the model to the collider), `air` where it
 stands away from the model (from the collider to the model); the 95th percentile and the
@@ -119,10 +123,10 @@ With the settings of the tab's presets, mean over the models:
 
 | preset | tolerance | Max Shapes | parts left out under | triangles | miss p95 | air p95 | air max |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Static | 1.5% | 32 | 4% | 389 | 0.68 | 1.03 | 2.18 |
-| Static Rough | 3% | 12 | 6% | 161 | 1.49 | 1.99 | 3.37 |
-| Dynamic | 2% | 8 | 5% | 172 | 1.64 | 2.24 | 4.04 |
-| Dynamic Light | 3% | 4 | 8% | 95 | 2.49 | 3.41 | 6.38 |
+| Static | 1.5% | 32 | 4% | 389 | 0.69 | 1.02 | 1.75 |
+| Static Rough | 3% | 12 | 6% | 161 | 1.46 | 2.00 | 3.23 |
+| Dynamic | 2% | 8 | 5% | 172 | 1.64 | 2.22 | 4.00 |
+| Dynamic Light | 3% | 4 | 8% | 95 | 2.50 | 3.42 | 6.37 |
 | Convex Decomposition before, 8 hulls | | | | 258 | 5.00 | 5.17 | 7.46 |
 
 Max Shapes is per mesh of the model, so a model of several meshes has more.
@@ -133,9 +137,9 @@ Max Shapes is per mesh of the model, so a model of several meshes has more.
   The generator answers with its Max Shapes of hulls, joined beyond the tolerance, and says
   so. A wrapped and simplified surface suits them better (planned, below).
 - **A building's shell, stairs, ground**: thin walls around rooms are a surface, not a set of
-  solids, and a flight of stairs is a ramp to a hull (the staircase above: a shape stands
-  9% of the size away at its worst point). The Simplified mode is for them.
-- **Time** grows with the number of elements: 17 s for the slowest of these models (six meshes), 0.2 to 11 s for the others.
+  solids, and every step of a staircase is a shape of its own (43 shapes for the staircase
+  above). The Simplified mode is for them.
+- **Time** grows with the number of elements: 18 s for the slowest of these models (six meshes), 0.2 to 9 s for the others.
   The work runs on a worker and can be cancelled.
 - Nothing here was run inside Unity: the numbers are from the package's code built and run
   outside the editor.
