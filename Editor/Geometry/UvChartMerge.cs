@@ -255,7 +255,7 @@ namespace SashaRX.UnityMeshLab
 
             // Welded edge incidences. Non-manifold edges (>2 faces) never merge and
             // count toward no chart's boundary.
-            var edgeFaces = new Dictionary<long, List<int>>();
+            var edgeFaces = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
             for (int f = 0; f < faceCount; ++f)
                 for (int k = 0; k < 3; ++k)
                 {

@@ -84,7 +84,7 @@ namespace SashaRX.UnityMeshLab
             if (nx * points[p3].x + ny * points[p3].y + nz * points[p3].z - offset > 0) { int t = p1; p1 = p2; p2 = t; }
 
             var faces = new List<Face>(64);
-            var edges = new Dictionary<long, int>(256);
+            var edges = new Dictionary<long, int>(256, PackedKeyComparer.Instance);
             AddFace(points, faces, edges, p0, p1, p2);
             AddFace(points, faces, edges, p0, p3, p1);
             AddFace(points, faces, edges, p1, p3, p2);

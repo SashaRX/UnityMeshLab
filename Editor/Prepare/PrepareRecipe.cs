@@ -1,12 +1,12 @@
 // PrepareRecipe.cs — which prepare steps a target takes, and with what settings. A recipe
 // (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes) names the targets it is for by a name
 // pattern and a folder pattern, and turns each step of the chain (Validate → Fix → Preset →
-// Materials → Collision → Colliders → Prefab) on or off with the step's settings, Validate's being the
+// Materials → LOD → UV2 → Collision → Colliders → Prefab) on or off with the step's settings, Validate's being the
 // requirements an error of which blocks Apply. A target takes the first recipe of the list
 // that matches it: by its own name and folder, or, for a prefab or a scene object made from a
 // model, by the model's. The default list holds one recipe, for SM_ models.
 //
-// PrepareChain is a target's chain: the recipe it matched and why, and the seven steps, a step
+// PrepareChain is a target's chain: the recipe it matched and why, and its steps, a step
 // the recipe turns off (or every step, when no recipe matches) skipped with the reason, so the
 // report says why each step did not act.
 
@@ -64,6 +64,21 @@ namespace SashaRX.UnityMeshLab
         public bool materials = true;
 
         /// <summary>
+        /// Whether a model with no LOD levels gets them made by LOD Gen and written into its FBX (the LOD step). Off until
+        /// it is turned on: it changes the model's file.
+        /// </summary>
+        public bool lods;
+
+        /// <summary>The levels the LOD step makes after LOD0, 1 to 4.</summary>
+        public int lodCount = ModelLods.DefaultCount;
+
+        /// <summary>
+        /// Whether a model whose lightmap UV UV2 Transfer has not made gets it made by the Full Pipeline and applied (the UV2
+        /// step). Off until it is turned on: it changes what the model imports.
+        /// </summary>
+        public bool uv2;
+
+        /// <summary>
         /// Whether a model with no collision gets it made and written into its FBX (the Collision step). Off until
         /// it is turned on: it changes the model's file.
         /// </summary>
@@ -104,6 +119,8 @@ namespace SashaRX.UnityMeshLab
                 fix ? new FixStep(fixLightmapClamp) : (IPrepareStep)new SkippedStep(new FixStep(), off),
                 preset ? new PresetStep(importerPreset, presetLodScreenPercentages) : (IPrepareStep)new SkippedStep(new PresetStep(null), off),
                 materials ? new MaterialStep() : (IPrepareStep)new SkippedStep(new MaterialStep(), off),
+                lods ? new LodStep(lodCount) : (IPrepareStep)new SkippedStep(new LodStep(), off),
+                uv2 ? new Uv2Step(importedAfter: collision ? CollisionStep.Makes : null) : (IPrepareStep)new SkippedStep(new Uv2Step(), off),
                 collision ? new CollisionStep(collisionKind) : (IPrepareStep)new SkippedStep(new CollisionStep(), off),
                 colliders ? Colliders() : (IPrepareStep)new SkippedStep(new ColliderStep(), off),
                 prefab ? new PrefabStep(prefabStatic, prefabLodComponents ? MeshLabProjectSettings.Instance.lodGroupComponents : null) : (IPrepareStep)new SkippedStep(new PrefabStep(), off),

@@ -2,8 +2,8 @@
 // the editor is not held: WalkingRead. What needs Unity runs on the main thread in short steps (the hierarchy walked a few
 // objects a step, Unity's NavMesh read, the A* graph read a few nodes a step, a NavMesh built from the colliders by Unity's
 // own asynchronous build); what is plain data runs on a worker over copies taken before (the triangles filtered, the ground
-// kept, the rooms behind doors joined, the parkour climbed), and a wall test the joining asks for (a physics ray) is
-// answered on the main thread between frames (MainCalls). Read whole (inSteps off) the same steps run one after the other
+// kept, the rooms behind doors joined, the parkour climbed), and a wall test the joining asks for runs on the workers
+// against the walls read once into a tree (VisibilityWalls): no physics ray on the main thread. Read whole (inSteps off) the same steps run one after the other
 // in one call, as before: ReadWalking and ReadNavMesh do that, and give the same walking.
 // A read that is given up (Cancel, a script reload, an error) cancels its worker, cancels and destroys the NavMesh data it
 // built; a read during which a scene was opened, closed or created gives no walking.
@@ -223,6 +223,21 @@ namespace SashaRX.UnityMeshLab
                 take(task.GetAwaiter().GetResult());
             }
 
+            // How many workers test walls at once: the tests ask nothing of the main thread, read whole as in steps.
+            static int Workers => Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
+
+            // The colliders that stop the player read a root's at a time on the main thread, then built into a tree on a worker.
+            IEnumerator<float> Walls(Func<Collider, bool> blocks, Action<VisibilityWalls> take)
+            {
+                Begin("", "Walls: the colliders that stop the player");
+                var capture = new VisibilityWalls.Capture(blocks);
+                float from = progress;
+                var reading = capture.Run(Due);
+                while (reading.MoveNext()) yield return progress = from;
+                var build = Pure("", "Walls: their triangles in a tree", token => VisibilityWalls.Build(capture, token), take);
+                while (build.MoveNext()) yield return progress;
+            }
+
             IEnumerator<float> Steps()
             {
                 Watch(true);
@@ -290,7 +305,7 @@ namespace SashaRX.UnityMeshLab
                 float pose = settings.crouchEyeHeight > .05f ? Mathf.Min(settings.eyeHeight, settings.crouchEyeHeight) : settings.eyeHeight;
                 var walk = new ProbeOutdoorSettings { PoseHeight = Mathf.Max(.5f, pose), AgentRadius = Mathf.Max(.05f, settings.playerRadius) };
                 // A collider the room build kept as a wall, the same test: it stops the player on any layer (Ignore Raycast too),
-                // is not in an excluded area, and is not open (a door). Main thread: the worker asks for it through calls.
+                // is not in an excluded area, and is not open (a door). Main thread: asked once per collider when the walls are read.
                 var references = new Dictionary<Scene, (Transform root, ProbeSceneRules rules)>();
                 bool Blocks(Collider collider)
                 {
@@ -303,8 +318,11 @@ namespace SashaRX.UnityMeshLab
                         && !(reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
                         && (walls == null || walls(collider));
                 }
-                bool Walled(Vector3 from, Vector3 to) => calls.Call(() => Obstructed(from, to, Blocks));
-                bool OverWalled(Vector3 from, Vector3 to) => calls.Call(() => OverObstructed(from, to, Blocks));
+                // The walls as triangles in a tree, read once when a wall test is first needed: the tests run on the workers,
+                // never a physics ray on the main thread.
+                VisibilityWalls wallTree = null;
+                bool Walled(Vector3 from, Vector3 to) => Obstructed(from, to, wallTree.Crossed);
+                bool OverWalled(Vector3 from, Vector3 to) => OverObstructed(from, to, wallTree.Crossed);
 
                 // Every scene's floors a NavMesh built from the colliders walks, and every level's unwalkable part: what parkour
                 // climbs onto, and what it never does.
@@ -424,12 +442,15 @@ namespace SashaRX.UnityMeshLab
                             }
                             if (settings.walkIntoRooms)
                             {
-                                Begin(name, "Rooms behind doors: physics synced");
-                                Physics.SyncTransforms();
+                                if (wallTree == null)
+                                {
+                                    var reading = Walls(Blocks, read => wallTree = read);
+                                    while (reading.MoveNext()) yield return progress;
+                                }
                                 List<ProbeTriangle> joined = null;
                                 var built2 = climbable;
-                                var join = Pure(name, "Rooms behind doors: pieces joined (wall rays on the main thread)",
-                                    token => Joined(built2, reach, RoomReach, Walled, unwalkable, token), result => joined = result);
+                                var join = Pure(name, "Rooms behind doors: pieces joined (wall rays on workers)",
+                                    token => Joined(built2, reach, RoomReach, Walled, unwalkable, token, Workers), result => joined = result);
                                 while (join.MoveNext()) yield return progress;
                                 if (joined.Count > 0)
                                 {
@@ -447,11 +468,14 @@ namespace SashaRX.UnityMeshLab
                 progress = .85f;
                 if (climbing.Count > 0 && triangles.Count > 0)
                 {
-                    Begin("", "Parkour: physics synced");
-                    Physics.SyncTransforms();
+                    if (wallTree == null)
+                    {
+                        var reading = Walls(Blocks, read => wallTree = read);
+                        while (reading.MoveNext()) yield return progress;
+                    }
                     List<ProbeTriangle> climbed = null;
-                    var climb = Pure("", "Parkour: floors climbed (wall rays on the main thread)",
-                        token => Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), OverWalled, climbingUnwalkable, token),
+                    var climb = Pure("", "Parkour: floors climbed (wall rays on workers)",
+                        token => Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), OverWalled, climbingUnwalkable, token, Workers),
                         result => climbed = result);
                     while (climb.MoveNext()) yield return progress;
                     if (climbed.Count > 0)
@@ -610,20 +634,27 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Calls a worker needs made on the main thread (a physics ray): the worker asks and waits, the main thread answers
-        /// in its steps, a short share of a frame each (Pump). Read whole (inline) a call is made where it is asked.
+        /// Calls workers need made on the main thread (a physics ray): a worker asks and waits, the main thread answers
+        /// in its steps, a short share of a frame each (Pump), every call asked meanwhile, from any number of workers at once.
+        /// Read whole (inline) a call is made where it is asked.
         /// </summary>
         internal sealed class MainCalls
         {
-            // How long Pump waits for the worker's next call before it gives the frame back, ms.
+            // How long Pump waits for the workers' next call before it gives the frame back, ms.
             const double WaitMs = .1;
+
+            sealed class Asked
+            {
+                internal Func<bool> made;
+                internal bool answer;
+                internal Exception failure;
+                internal readonly SemaphoreSlim done = new SemaphoreSlim(0);
+            }
 
             readonly CancellationToken token;
             readonly bool inline;
-            readonly SemaphoreSlim asked = new SemaphoreSlim(0), answered = new SemaphoreSlim(0);
-            Func<bool> call;
-            bool answer;
-            Exception failure;
+            readonly System.Collections.Concurrent.ConcurrentQueue<Asked> queue = new System.Collections.Concurrent.ConcurrentQueue<Asked>();
+            long answered;
 
             internal MainCalls(CancellationToken token, bool inline)
             {
@@ -632,48 +663,55 @@ namespace SashaRX.UnityMeshLab
             }
 
             /// <summary>How many calls were answered.</summary>
-            internal long Answered { get; private set; }
+            internal long Answered => Interlocked.Read(ref answered);
 
-            /// <summary>On the worker: the call made on the main thread, its answer once it is made. Throws when cancelled.</summary>
+            /// <summary>
+            /// How many workers may ask at once: one here when the calls are made where they are asked (they are on the main
+            /// thread then), else as many as the machine has cores to spare.
+            /// </summary>
+            internal int Workers => inline ? 1 : Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
+
+            /// <summary>On a worker: the call made on the main thread, its answer once it is made. Throws when cancelled.</summary>
             internal bool Call(Func<bool> made)
             {
                 if (inline) return made();
                 token.ThrowIfCancellationRequested();
-                call = made;
-                asked.Release();
-                answered.Wait(token);
-                var failed = failure;
-                failure = null;
-                if (failed != null) ExceptionDispatchInfo.Capture(failed).Throw();
-                return answer;
+                var asked = new Asked { made = made };
+                queue.Enqueue(asked);
+                // A call asked but never answered (the read is cancelled) is let go by the token; Pump answers none after.
+                asked.done.Wait(token);
+                asked.done.Dispose();
+                if (asked.failure != null) ExceptionDispatchInfo.Capture(asked.failure).Throw();
+                return asked.answer;
             }
 
             /// <summary>
-            /// On the main thread: makes the calls the worker asks for, for up to budget ms; true when it made any. Gives
-            /// the frame back as soon as the worker has asked for none for a moment (it is at its own work) or has ended.
+            /// On the main thread: makes the calls the workers ask for, for up to budget ms; true when it made any. Gives
+            /// the frame back as soon as no worker has asked for a moment (they are at their own work) or the work has ended.
             /// </summary>
             internal bool Pump(double budget, Task worker)
             {
                 var clock = Stopwatch.StartNew();
                 bool any = false;
-                while (clock.Elapsed.TotalMilliseconds < budget)
+                while (clock.Elapsed.TotalMilliseconds < budget && !token.IsCancellationRequested)
                 {
-                    if (!asked.Wait(0, CancellationToken.None))
+                    if (!queue.TryDequeue(out var asked))
                     {
                         double from = clock.Elapsed.TotalMilliseconds;
                         bool got = false;
                         while (!worker.IsCompleted && clock.Elapsed.TotalMilliseconds - from < WaitMs)
                         {
-                            if (asked.Wait(0, CancellationToken.None)) { got = true; break; }
+                            if (queue.TryDequeue(out asked)) { got = true; break; }
                             Thread.SpinWait(20);
                         }
                         if (!got) break;
                     }
-                    try { answer = call(); }
-                    catch (Exception error) { failure = error; answer = false; }
-                    Answered++;
+                    try { asked.answer = asked.made(); }
+                    catch (Exception error) { asked.failure = error; asked.answer = false; }
+                    Interlocked.Increment(ref answered);
                     any = true;
-                    answered.Release();
+                    try { asked.done.Release(); }
+                    catch (ObjectDisposedException) { /* the worker stopped waiting: the read was cancelled */ }
                 }
                 return any;
             }

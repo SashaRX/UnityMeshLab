@@ -279,7 +279,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool IsClosed(Vector3[] positions, int[] indices)
         {
             var slots = WeldPositions(positions, out _);
-            var faces = new Dictionary<long, int>();
+            var faces = new Dictionary<long, int>(PackedKeyComparer.Instance);
             for (int t = 0; t + 2 < indices.Length; t += 3)
             {
                 int i0 = indices[t], i1 = indices[t + 1], i2 = indices[t + 2];

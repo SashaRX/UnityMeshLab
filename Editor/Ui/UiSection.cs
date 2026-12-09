@@ -49,6 +49,21 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// A titled box of settings that folds: the header is a fold kept between sessions under
+        /// <paramref name="key"/> ("Tab.Section"), closed it carries the summary of what is inside.
+        /// </summary>
+        internal static bool FoldBox(string key, string title, Func<string> summary, Action body, bool openByDefault = true)
+        {
+            bool open = UiFolds.Get(key, openByDefault);
+            if (Fold(key, title, openByDefault, open ? null : summary?.Invoke()))
+            {
+                Draw(null, body);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// The fold for what rarely changes. Its header says "(changed)" while a value
         /// differs from the defaults, and Defaults puts them back.
         /// </summary>

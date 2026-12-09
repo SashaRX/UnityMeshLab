@@ -3219,6 +3219,54 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         /// <summary>
+        /// An entry whose working mesh is the asset mesh as imported (the UV tabs' unedited entry) has nothing to write,
+        /// known without an import; written in memory (dirty) or named by the tool, its channels go to the file.
+        /// </summary>
+        [Test]
+        public void Save_AnUntouchedAssetMeshHasNothingToWrite()
+        {
+            string folder = "Assets/MeshLabUntouched_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring(7));
+            try
+            {
+                var mesh = new Mesh { name = "Part" };
+                mesh.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.up });
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.SetUVs(0, new[] { Vector2.zero, Vector2.right, Vector2.up });
+                mesh.SetUVs(2, new[] { new Vector2(.2f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                AssetDatabase.CreateAsset(mesh, folder + "/Part.asset");
+                AssetDatabase.SaveAssets();
+                EditorUtility.ClearDirty(mesh);
+                var entry = new MeshEntry { fbxMesh = mesh, originalMesh = mesh };
+                Assert.IsFalse(FbxChannelWrite.HasEdits(entry, FbxExportIntent.UV2), "the asset mesh as imported: nothing to write");
+                Assert.IsFalse(FbxChannelWrite.MayWriteChannels(folder + "/Part.asset", new[] { entry }, FbxExportIntent.UV2));
+                EditorUtility.SetDirty(mesh);
+                Assert.IsTrue(FbxChannelWrite.HasEdits(entry, FbxExportIntent.UV2), "written in memory: its channels are edits");
+                EditorUtility.ClearDirty(mesh);
+                entry.writtenChannels = FbxExportIntent.UV2;
+                Assert.IsTrue(FbxChannelWrite.HasEdits(entry, FbxExportIntent.UV2), "named by the tool: an edit with the dirty mark gone");
+                // Written in place through VertexChannels from any tab (another entry of the same mesh), then a Save Project.
+                var other = new MeshEntry { fbxMesh = mesh, originalMesh = mesh };
+                VertexChannels.SetUvs(mesh, 2, new[] { new Vector2(.3f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                EditorUtility.ClearDirty(mesh);
+                Assert.IsTrue(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "written into the asset mesh in memory: an edit for every entry");
+                // An Undo of the write puts the import's values back: no longer an edit.
+                mesh.SetUVs(2, new[] { new Vector2(.2f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                EditorUtility.ClearDirty(mesh);
+                Assert.IsFalse(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "the write undone: nothing to write");
+                // Two writes, the second undone: the first is still an edit.
+                VertexChannels.SetUvs(mesh, 2, new[] { new Vector2(.3f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                VertexChannels.SetUvs(mesh, 2, new[] { new Vector2(.4f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                mesh.SetUVs(2, new[] { new Vector2(.3f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                EditorUtility.ClearDirty(mesh);
+                Assert.IsTrue(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "the later write undone: the earlier one stays an edit");
+                VertexChannels.ForgetWritten(mesh);
+                Assert.IsFalse(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "once its file was written and imported, nothing again");
+            }
+            finally { AssetDatabase.DeleteAsset(folder); }
+        }
+
+        /// <summary>
         /// Vertex AO's Apply writes its channel into the imported mesh in memory, and a Save Project
         /// takes its dirty mark: compared with that mesh the channel looks unchanged. A channel the
         /// tool says it wrote goes to the file whatever the imported mesh holds.

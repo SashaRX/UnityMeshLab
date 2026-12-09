@@ -12,6 +12,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEditor;
 
@@ -1237,22 +1238,27 @@ namespace SashaRX.UnityMeshLab
                 if (part.error == null) PutTogether(part, plan, target, modelSize, wrap, numbered, all);
                 worker.Alive();
             }
+            // In the parts' order: each part's key, and the parts built before taken from the cache. A part with the
+            // same key as one earlier in this run waits for it (the cache gives it that part's build, as it did when
+            // the parts were built one after another).
+            var toBuild = new List<int>();
+            var waiting = new List<int>();
+            var firstOfKey = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < all.Count; i++)
             {
                 worker.ThrowIfCancelled();
                 var part = all[i];
-                int index = i;
-                worker.Report((float)i / all.Count, part.path);
                 if (part.error != null || part.positions == null || part.apartWhole || !IsBuilt(part)) continue;
                 part.key = CollisionPartKey.Of(part.positions, part.indices, part.row, target, part.facts, part.decision.method);
-                if (BuiltParts.TryGet(part.key, out var before))
-                {
-                    before.GiveTo(part);
-                    continue;
-                }
-                BuildPart(part, target, worker, done => worker.Report((index + done) / all.Count, part.path));
-                BuiltParts.Put(part.key, BuiltPart.Of(part));
+                if (!firstOfKey.Add(part.key)) { waiting.Add(i); continue; }
+                if (BuiltParts.TryGet(part.key, out var before)) before.GiveTo(part);
+                else toBuild.Add(i);
             }
+            BuildAll(all, toBuild, target, worker);
+            // In order again: what was built goes into the cache, then the parts that wait for it take it.
+            foreach (int i in toBuild) BuiltParts.Put(all[i].key, BuiltPart.Of(all[i]));
+            foreach (int i in waiting)
+                if (BuiltParts.TryGet(all[i].key, out var built)) built.GiveTo(all[i]);
             var budget = plan.maxTriangles > 0 ? FitModel(all, plan.maxTriangles, worker) : null;
             BuiltParts.EndRun();
             FittedModels.EndRun();
@@ -1260,6 +1266,58 @@ namespace SashaRX.UnityMeshLab
             parts.AddRange(all);
             worker.Report(1f);
             return budget;
+        }
+
+        /// <summary>
+        /// The parts at <paramref name="indices"/> built on the cores, each on its own: every generator is pure data
+        /// over its part, so a part comes out as it would one after another. A wrap goes through the native voxel
+        /// remesh, which is not known to be safe from two threads and holds a large grid, so the wraps are built one
+        /// at a time after the rest. A core is left to the editor. Progress is the parts done and the share of each in flight.
+        /// </summary>
+        static void BuildAll(List<Source> all, List<int> indices, CollisionPlan.Target target, UiJobWorker worker)
+        {
+            if (indices.Count == 0) { worker.Report(1f); return; }
+            var shares = new float[indices.Count];
+            var gate = new object();
+            void Progress(int slot, float done)
+            {
+                float sum = 0;
+                lock (gate)
+                {
+                    shares[slot] = Mathf.Clamp01(done);
+                    foreach (float share in shares) sum += share;
+                }
+                worker.Report(sum / shares.Length, all[indices[slot]].path);
+            }
+            void Build(int slot)
+            {
+                worker.ThrowIfCancelled();
+                BuildPart(all[indices[slot]], target, worker, done => Progress(slot, done));
+                Progress(slot, 1f);
+            }
+            var together = new List<int>();
+            var alone = new List<int>();
+            for (int slot = 0; slot < indices.Count; slot++)
+                (all[indices[slot]].decision.method == CollisionPlan.Method.Wrap ? alone : together).Add(slot);
+            var options = new ParallelOptions
+            {
+                CancellationToken = worker.Token,
+                MaxDegreeOfParallelism = Mathf.Max(1, Environment.ProcessorCount - 1),
+            };
+            try
+            {
+                if (together.Count == 1) Build(together[0]);
+                else if (together.Count > 1) Parallel.ForEach(together, options, Build);
+            }
+            catch (AggregateException failed)
+            {
+                // The first cause as it was thrown: a cancel stays a cancel, a stall a stall.
+                var inner = failed.Flatten().InnerExceptions;
+                Exception cause = null;
+                foreach (var e in inner) if (e is OperationCanceledException) { cause = e; break; }
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cause ?? inner[0]).Throw();
+            }
+            foreach (int slot in alone) Build(slot);
         }
 
         // The model's triangle limit over the parts as they were built: the proxies loosened for it are the parts' now.

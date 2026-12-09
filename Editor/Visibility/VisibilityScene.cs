@@ -813,19 +813,10 @@ namespace SashaRX.UnityMeshLab
         // over a kerb or a step, through a wall.
         const float ConnectHeight = .5f;
 
-        // Whether a wall (a collider the blocks test keeps: an open door is none) stands between two floor points. Every
-        // layer is queried: a wall on Ignore Raycast still stops the player.
-        static bool Obstructed(Vector3 from, Vector3 to, Func<Collider, bool> blocks)
-        {
-            var a = from + Vector3.up * ConnectHeight;
-            var b = to + Vector3.up * ConnectHeight;
-            var d = b - a;
-            float length = d.magnitude;
-            if (length < 1e-4f) return false;
-            foreach (var hit in Physics.RaycastAll(a, d / length, length, Physics.AllLayers, QueryTriggerInteraction.Ignore))
-                if (blocks(hit.collider)) return true;
-            return false;
-        }
+        // Whether a wall stands between two floor points: crossed says whether one stands on a segment (VisibilityWalls, on
+        // any thread).
+        internal static bool Obstructed(Vector3 from, Vector3 to, Func<Vector3, Vector3, bool> crossed) =>
+            crossed(from + Vector3.up * ConnectHeight, to + Vector3.up * ConnectHeight);
 
         // The pieces of the built walking that touch the level's walking (come within reach of one of its triangles, with
         // nothing that blocks between the two: a sealed room a thin wall away is not reached), less their triangles the level's
@@ -833,8 +824,11 @@ namespace SashaRX.UnityMeshLab
         // left out, as the level's own NavMesh left it out.
         // The level's unwalkable part (its author's: an A* graph's nodes that are not Walkable) is never walked into: a built
         // triangle near it is dropped before the pieces are found, so no room is reached across it either.
+        // workers: how many threads test the triangles at once (1: this one alone). Over 1 only when blocked may be asked from
+        // any thread (a wall test answered on the main thread through MainCalls): the result is the same either way.
         internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach,
-            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default)
+            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default,
+            int workers = 1)
         {
             var result = new List<ProbeTriangle>();
             if (built.Count == 0 || level.Count == 0)
@@ -853,24 +847,55 @@ namespace SashaRX.UnityMeshLab
             // Each built triangle is tested at points a reach apart over its whole face: it touches the level's walking when
             // one is near it (an overlap anywhere inside, whatever the two triangulations), and the level has it already only
             // when every one is.
-            for (int i = 0; i < built.Count; i++)
+            // Each triangle on its own: what one finds never changes another's test, so the order they run in does not matter.
+            var anyNear = new bool[built.Count];
+            ForEach(built.Count, workers, cancel, i =>
             {
-                cancel.ThrowIfCancellationRequested();
-                var t = built[i];
-                float edge = Mathf.Max((t.b - t.a).magnitude, Mathf.Max((t.c - t.b).magnitude, (t.a - t.c).magnitude));
                 // No cap below a reach a step: the builder's tiles keep a triangle's edges to tens of metres.
                 bool all = true, any = false;
-                foreach (var p in Samples(t, reach))
+                foreach (var p in Samples(built[i], reach))
                 {
                     if (Near(p)) any = true;
                     else all = false;
                 }
                 known[i] = all;
-                if (any) touches[labels[i]] = true;
-            }
+                anyNear[i] = any;
+            });
+            for (int i = 0; i < built.Count; i++)
+                if (anyNear[i]) touches[labels[i]] = true;
             for (int i = 0; i < built.Count; i++)
                 if (touches[labels[i]] && !known[i]) result.Add(built[i]);
             return result;
+        }
+
+        // Runs body for 0..count-1, on up to workers threads at once (1: here, in order); throws when cancelled.
+        static void ForEach(int count, int workers, System.Threading.CancellationToken cancel, Action<int> body)
+        {
+            if (workers <= 1 || count < 2)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    body(i);
+                }
+                return;
+            }
+            var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = cancel };
+            try
+            {
+                System.Threading.Tasks.Parallel.For(0, count, options, i =>
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    body(i);
+                });
+            }
+            catch (AggregateException error)
+            {
+                // A cancel stays a cancel; a failure is thrown as itself.
+                cancel.ThrowIfCancellationRequested();
+                var first = error.Flatten().InnerExceptions[0];
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
+            }
         }
 
         // How near the level's unwalkable part a built point must lie for its triangle to be dropped, metres: more than the

@@ -608,15 +608,11 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AFileWithNothingToWriteIsLeftBeforeAnyImport()
         {
             var source = Source("Unedited_LOD0");
-            // A working copy as the import gave it: the asset mesh itself (an entry edited in place) cannot be told
-            // apart from an edit without reading the file, and is read as one.
-            var working = Object.Instantiate(source.entry.fbxMesh); owned.Add(working);
-            var unedited = source.entry.PreviewCopy(working);
             FbxImportCache.Clear();
-            Assert.IsFalse(FbxChannelWrite.MayWriteChannels(source.path, new[] { unedited }, FbxChannelWrite.Supported));
+            Assert.IsFalse(FbxChannelWrite.MayWriteChannels(source.path, new[] { source.entry }, FbxChannelWrite.Supported));
             var before = File.ReadAllBytes(source.path);
             var run = new FbxChannelWrite.WriteRun();
-            using (var steps = FbxChannelWrite.WriteSteps(source.path, new[] { unedited }, FbxExportIntent.UV1, null, null, null, null,
+            using (var steps = FbxChannelWrite.WriteSteps(source.path, new[] { source.entry }, FbxExportIntent.UV1, null, null, null, null,
                 false, null, run, false))
                 while (steps.MoveNext()) { }
             Assert.AreEqual(FbxWriteOutcome.NotWritten, run.outcome);

@@ -158,7 +158,7 @@ namespace SashaRX.UnityMeshLab
             var c = opts.core;
             key.Append('|').Append(c.shapeAngle.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.screenHeight)
                .Append('|').Append(c.diagonalError.ToString("R", CultureInfo.InvariantCulture)).Append('|')
-               .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom);
+               .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom).Append('|').Append(c.reachRatio);
             if (opts.reduceSource)
                 key.Append("|source ").Append(opts.sourceRatio.ToString("R", CultureInfo.InvariantCulture))
                    .Append('/').Append(opts.sourcePixelError.ToString("R", CultureInfo.InvariantCulture));
@@ -227,7 +227,13 @@ namespace SashaRX.UnityMeshLab
             options[0] = new GUIContent("Source", "The 3D view shows the source LOD: reduced, when Reduce is on.");
             for (int i = 0; i < count; i++)
                 options[i + 1] = new GUIContent($"LOD{baselineStartLod + i}", $"The 3D view shows LOD{baselineStartLod + i} as the preview made it.");
-            int shown = UiActions.Segments(Mathf.Clamp(previewShown + 1, 0, count), options) - 1;
+            int shown;
+            using (new UnityEditor.EditorGUILayout.HorizontalScope())
+            {
+                UiFields.Label("Show", "Which level the 3D view shows.");
+                shown = UiActions.Segments(Mathf.Clamp(previewShown + 1, 0, count), options) - 1;
+                GUILayout.FlexibleSpace();
+            }
             if (shown != previewShown) { previewShown = shown; Repaint(); }
             if (!string.IsNullOrEmpty(previewError)) UiStatus.Message(UiState.Warning, previewError);
         }

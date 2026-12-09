@@ -13,7 +13,11 @@ namespace SashaRX.UnityMeshLab
             string error = level.pixel > 0
                 ? $"error {level.error * 1000:0.##} mm ({level.ErrorPixels:0.##} px, allowed {level.tolerance / level.pixel:0.##} px)"
                 : $"error {level.error * 1000:0.##} mm (allowed {level.tolerance * 1000:0.##} mm)";
-            string note = $"{level.triangles:N0} of {level.ceiling:N0} tris, {error}.";
+            string note = level.triangles > level.ceiling
+                ? $"{level.triangles:N0} tris, {(float)level.triangles / level.ceiling:0.#}× its target of {level.ceiling:N0}, {error}."
+                : $"{level.triangles:N0} tris (target {level.ceiling:N0}), {error}.";
+            string letGo = LetGo(level);
+            if (letGo != null) note += $" To come near its target it let go {letGo}; keeping them it had {level.trianglesKeepingAll:N0} tris.";
             if (level.triangles > level.ceiling || level.noLighter)
             {
                 note += $" Held by {HeldBy(level)}";
@@ -21,7 +25,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (level.unreduced) note += " No reduction stayed within the error as measured: the level keeps the source's surface.";
             else if (level.overTolerance) note += " Went past its error to reach the ceiling.";
-            if (level.shapeEdgesFreed) note += " Shape edges let go at this distance: kept, they held the level above its ceiling; the error still bounds its shape.";
+            if (level.shapeEdgesFreed && letGo == null) note += " Shape edges let go at this distance: kept, they held the level above its ceiling; the error still bounds its shape.";
             if (level.noLighter) note += " No lighter than the level before: that one stands at the shape's minimum for this error.";
             if (level.triangles > level.ceiling && !level.unreduced)
             {
@@ -31,6 +35,19 @@ namespace SashaRX.UnityMeshLab
             }
             if (level.shapeEdges > 0) note += $" Shape edges kept: {level.shapeEdgesKept}/{level.shapeEdges}.";
             return note;
+        }
+
+        /// <summary>What a level let go to come near its ceiling, in words with what each costs; null when nothing.</summary>
+        internal static string LetGo(LodLevel level)
+        {
+            if (level.trianglesKeepingAll <= 0) return null;
+            var parts = new System.Collections.Generic.List<string>();
+            if (level.pruned) parts.Add("small parts (pruned: thin or detached pieces vanish)");
+            if ((level.released & LodFeatures.Holds.ColorSeam) != 0) parts.Add("vertex colour seams (colours may blend across them)");
+            if ((level.released & LodFeatures.Holds.Uv2Seam) != 0) parts.Add("lightmap (UV2) seams (run UV2 Transfer for this level)");
+            if ((level.released & LodFeatures.Holds.Uv0Seam) != 0) parts.Add("texture (UV0) seams (the texture may stretch across them)");
+            if (level.shapeEdgesFreed) parts.Add("shape edges (corners soften within the error)");
+            return parts.Count == 0 ? null : string.Join(", ", parts);
         }
 
         /// <summary>What holds a level, in words: one kind, or the kinds that hold it only together (where their seams meet).</summary>

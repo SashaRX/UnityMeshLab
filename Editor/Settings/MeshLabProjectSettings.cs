@@ -369,7 +369,16 @@ namespace SashaRX.UnityMeshLab
                     "Also apply the preset's LOD screen percentages (off: each model keeps its own)."), recipe.presetLodScreenPercentages);
             }
             recipe.materials = EditorGUILayout.ToggleLeft(new GUIContent("4  " + MaterialStep.StepName, new MaterialStep().Purpose), recipe.materials);
-            recipe.collision = EditorGUILayout.ToggleLeft(new GUIContent("5  " + CollisionStep.StepName,
+            recipe.lods = EditorGUILayout.ToggleLeft(new GUIContent("5  " + LodStep.StepName,
+                new LodStep().Purpose + " Off until you turn it on: it writes the model's FBX."), recipe.lods);
+            using (new EditorGUI.DisabledScope(!recipe.lods))
+            using (new EditorGUI.IndentLevelScope())
+                recipe.lodCount = EditorGUILayout.IntSlider(new GUIContent("Levels",
+                    "The levels made after LOD0, each from LOD0 by LOD Gen's core with its ceilings (1/3, 1/9, 1/27, 1/81 of the triangles) and an error of 1 pixel where it starts to show."),
+                    Mathf.Clamp(recipe.lodCount, 1, 4), 1, 4);
+            recipe.uv2 = EditorGUILayout.ToggleLeft(new GUIContent("6  " + Uv2Step.StepName,
+                new Uv2Step().Purpose + " Settings: those saved with the model in UV2 Transfer, else its defaults. Off until you turn it on: it changes what the model imports."), recipe.uv2);
+            recipe.collision = EditorGUILayout.ToggleLeft(new GUIContent("7  " + CollisionStep.StepName,
                 new CollisionStep().Purpose + " Off until you turn it on: it writes the model's FBX."), recipe.collision);
             using (new EditorGUI.DisabledScope(!recipe.collision))
             using (new EditorGUI.IndentLevelScope())
@@ -381,7 +390,7 @@ namespace SashaRX.UnityMeshLab
                     kind, kinds);
                 recipe.collisionKind = kinds[kind];
             }
-            recipe.colliders = EditorGUILayout.ToggleLeft(new GUIContent("6  " + ColliderStep.StepName, new ColliderStep().Purpose), recipe.colliders);
+            recipe.colliders = EditorGUILayout.ToggleLeft(new GUIContent("8  " + ColliderStep.StepName, new ColliderStep().Purpose), recipe.colliders);
             using (new EditorGUI.DisabledScope(!recipe.colliders))
             using (new EditorGUI.IndentLevelScope())
             {
@@ -390,7 +399,7 @@ namespace SashaRX.UnityMeshLab
                 recipe.colliderFallbackLod = EditorGUILayout.IntField(new GUIContent("Fallback LOD",
                     "The LOD level a model without _COL nodes collides with; -1: its coarsest."), recipe.colliderFallbackLod);
             }
-            recipe.prefab = EditorGUILayout.ToggleLeft(new GUIContent("7  " + PrefabStep.StepName,
+            recipe.prefab = EditorGUILayout.ToggleLeft(new GUIContent("9  " + PrefabStep.StepName,
                 new PrefabStep().Purpose + " Off: a model's own hierarchy is left as it is, so its Colliders step is skipped."), recipe.prefab);
             using (new EditorGUI.DisabledScope(!recipe.prefab))
             using (new EditorGUI.IndentLevelScope())

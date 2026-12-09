@@ -161,7 +161,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < allFaces.Length; ++i) allFaces[i] = i;
             for (int i = 0; i < allVertices.Length; ++i) allVertices[i] = i;
             token.ThrowIfCancellationRequested();
-            if (!ArapParameterization.Reparameterize(geometry.positions, geometry.indices, allFaces, allVertices, flat, iterations, out _)) return false;
+            if (!ArapParameterization.Reparameterize(geometry.positions, geometry.indices, allFaces, allVertices, flat, iterations, out _, token)) return false;
             token.ThrowIfCancellationRequested();
             proposal = new Vector2[geometry.uv.Length];
             for (int i = 0; i < proposal.Length; ++i)

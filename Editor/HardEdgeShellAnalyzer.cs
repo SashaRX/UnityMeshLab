@@ -97,7 +97,7 @@ namespace SashaRX.UnityMeshLab
             int withHardEdges = 0;
             int splittableCount = 0;
             var splittable = new List<ShellSplitInfo>();
-            var edgeFaces = new Dictionary<long, List<int>>(64);
+            var edgeFaces = new Dictionary<long, List<int>>(64, PackedKeyComparer.Instance);
             var faceIdx = new Dictionary<int, int>(64);
 
             foreach (var shell in shells)

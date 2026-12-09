@@ -965,7 +965,8 @@ namespace SashaRX.UnityMeshLab
             var instance = target.instance;
             FbxNodeRename.Outcome outcome = null;
             Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)}",
-                    () => source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path), took => outcome = took)
+                    () => source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path), took => outcome = took,
+                    source == 0 ? FbxNodeRename.BakeModelScaleAhead(modelPath, instance) : null)
                 .Then((_, error) =>
                 {
                     if (error != null)

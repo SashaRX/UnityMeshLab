@@ -66,11 +66,10 @@ Editor/Assets/FbxExternalMedia.cs | import | 2 | The import of media files a sav
 Editor/Assets/FbxGeometryCleanup.cs | fbx-load | 2 | Both on a worker (ScanFile and EditFile run under UiJob.Wait).
 Editor/Assets/FbxGeometryCleanup.cs | import | 1 | The import of the cleaned FBX in Commit: Unity's import cannot be split.
 Editor/Assets/FbxModelScale.cs | import | 2 | A holder prefab opened and saved once to take the new scale (reStruct Bake Scale).
-Editor/Assets/FbxModelScale.cs | save-assets | 1 | Before a Bake Scale write, so the rebind's reimport keeps unsaved asset edits.
 Editor/Assets/FbxNodeAlign.cs | save-assets | 1 | Before an align write, so the rebind's reimport keeps unsaved asset edits.
 Editor/Assets/FbxNodeRename.cs | fbx-load | 1 | On a worker (EditFile in the Edit stage).
 Editor/Assets/FbxNodeRename.cs | import | 3 | Commit: the model's reimport and the rebound files' imports, in one call that must not stop half way.
-Editor/Assets/FbxNodeRename.cs | project-scan | 3 | DEBT (reStruct thread): HoldsModel / OpenWorkRefusal walk a dirty scene's dependencies and each prefab's in one step (Apply Names froze on Level_Plan).
+Editor/Assets/FbxNodeRename.cs | project-scan | 2 | DEBT (reStruct thread): Uses asks a binary asset's dependencies (one asset, cached per change); OpenWorkRefusal asks the open Prefab Mode asset's. Scenes are walked a few ms a step (SceneWalk).
 Editor/Assets/FbxNodeRename.cs | save-assets | 3 | SaveAssets before a write, so the rebind's reimport keeps unsaved asset edits; OpenScene to rebind a scene that is not open.
 Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | Prepare's concave-polygon read runs on a worker in a job's run (the tab, the menu, Run on Import: ModelFileReads.Prefetch), inline only in batch mode; DEBT: a save's quad count (LargePolygons) loads the file on the main thread.
 Editor/Assets/FbxStructureWrite.cs | fbx-load | 1 | DEBT: the deformed-mesh names, read once per file version (cached by write time) on the main thread.
@@ -106,7 +105,7 @@ Editor/Textures/TextureChannelPackerPanel.cs | import | 1 | The packed texture's
 Editor/Textures/TexturePackingImports.cs | import | 2 | Texture imports and importer settings of a packing, one per texture.
 Editor/Tools/CollisionMeshTool.cs | fbx-load | 1 | On a worker (the save's Reading the FBX stage); inline only where the save itself runs in the call (batch mode, a tool that chooses the paths, tests) and in PrepareSidecars.
 Editor/Tools/TextureAoBakePanel.cs | import | 1 | The baked texture's import after its write on a worker.
-Editor/Uv/UvTransferInputPreparation.cs | import | 1 | DEBT: once per model, the first UV stage reimports its compressed or optimized inputs with compression off, every input in one AssetEditingScope (one batched import), from 11 synchronous callers; never again once the importer is set.
+Editor/Uv/UvTransferInputPreparation.cs | import | 1 | the in-call fallback (batch mode, inside another job, a stage reached without a click); a click prepares the inputs as a ModelReimport job first (UvTransferWorkflow.PrepareTransferInputsAsync), one model a step.
 Editor/Uv2AssetPostprocessor.cs | import | 1 | PrepareImportSettings: the model reimported once when its import settings had to change before a UV2 apply.
 Editor/Assets/ModelReimport.cs | import | 1 | One model's import a step of a reimport job (Reset UV2, Reset Pipeline State): Unity's import of one model cannot be split.
 Editor/Bench/BenchmarkSweep.cs | block-wait | 2 | DEBT (debug UI): git probes for a sweep's manifest wait for git, 2 s at most each.
