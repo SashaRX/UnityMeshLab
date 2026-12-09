@@ -159,6 +159,9 @@ namespace SashaRX.UnityMeshLab
             key.Append('|').Append(c.shapeAngle.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.screenHeight)
                .Append('|').Append(c.diagonalError.ToString("R", CultureInfo.InvariantCulture)).Append('|')
                .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom);
+            if (opts.reduceSource)
+                key.Append("|source ").Append(opts.sourceRatio.ToString("R", CultureInfo.InvariantCulture))
+                   .Append('/').Append(opts.sourcePixelError.ToString("R", CultureInfo.InvariantCulture));
             // The group's transition heights: a level's error is set at the height it starts to show, and Commit
             // refuses a run planned for other heights, so a height changed in the Inspector makes another run.
             var group = Context?.LodGroup;
@@ -175,7 +178,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (!livePreview) return;
             var run = CurrentPreview;
-            if (run == null || level >= run.Count)
+            if (run == null || level >= run.Count || (level < 0 && !run.ReducesSource))
             {
                 UiStatus.Line(UiState.NotRun, PreviewPending ? "making the level…" : "not made yet",
                     "The level is made in the background a moment after its settings change.");
@@ -187,9 +190,8 @@ namespace SashaRX.UnityMeshLab
             LodLevel worst = null;
             for (int s = 0; s < run.SourceCount; s++)
             {
-                var chain = run.ChainOf(s);
                 // A source shared by several renderers is counted once a renderer: the level shows that many times.
-                var made = chain.levels[level];
+                var made = run.LevelOf(s, level);
                 triangles += made.triangles;
                 worstPixels = Mathf.Max(worstPixels, made.ErrorPixels);
                 var madeState = CoreState(made);
@@ -213,7 +215,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (!livePreview) return;
             var options = new GUIContent[count + 1];
-            options[0] = new GUIContent("Source", "The 3D view shows the source LOD.");
+            options[0] = new GUIContent("Source", "The 3D view shows the source LOD: reduced, when Reduce is on.");
             for (int i = 0; i < count; i++)
                 options[i + 1] = new GUIContent($"LOD{baselineStartLod + i}", $"The 3D view shows LOD{baselineStartLod + i} as the preview made it.");
             int shown = UiActions.Segments(Mathf.Clamp(previewShown + 1, 0, count), options) - 1;
@@ -224,6 +226,9 @@ namespace SashaRX.UnityMeshLab
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
             if (!livePreview || Context == null) return false;
+            var run = CurrentPreview;
+            // The reduced source level, when the preview made one.
+            if (previewShown < 0 && run != null && run.ReducesSource) return AddPreviewLevel(items, run, -1);
             if (previewShown < 0)
             {
                 // The source LOD itself, whatever LOD the hub's own switch shows: the levels are compared with it.
@@ -236,12 +241,17 @@ namespace SashaRX.UnityMeshLab
                 }
                 return items.Count > 0;
             }
-            var run = CurrentPreview;
             if (run == null || previewShown >= run.Count) return false;
+            return AddPreviewLevel(items, run, previewShown);
+        }
+
+        // A level of every source, where its renderer stands; -1 the reduced source level.
+        bool AddPreviewLevel(List<MeshViewport3D.Item> items, LodPipelineOps.Run run, int level)
+        {
             for (int s = 0; s < run.SourceCount; s++)
             {
                 var entry = run.SourceEntry(s);
-                var mesh = PreviewMesh(run, s, previewShown);
+                var mesh = PreviewMesh(run, s, level);
                 if (mesh == null || entry.renderer == null) continue;
                 items.Add(new MeshViewport3D.Item(mesh, Context.PreviewMatrix(entry.renderer.transform), entry.renderer.sharedMaterials));
             }
@@ -255,8 +265,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (previewMeshes.TryGetValue((source, level), out var mesh) && mesh) return mesh;
             var chain = run.ChainOf(source);
-            if (chain.source == null || chain.levels == null) return null;
-            mesh = chain.source.Build(chain.levels[level].mesh, $"{chain.mesh.name} LOD{run.StartLod + level} preview");
+            var made = chain.source != null ? run.LevelOf(source, level) : null;
+            if (made == null) return null;
+            mesh = chain.source.Build(made.mesh, $"{chain.mesh.name} LOD{run.StartLod + level} preview");
             mesh.hideFlags = HideFlags.HideAndDontSave;
             previewMeshes[(source, level)] = mesh;
             return mesh;

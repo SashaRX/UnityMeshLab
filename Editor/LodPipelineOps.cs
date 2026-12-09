@@ -4,6 +4,7 @@
 // registration, so both tools run identical logic.
 
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEditor;
 
@@ -23,6 +24,16 @@ namespace SashaRX.UnityMeshLab
             public CoreOptions core;
             /// <summary>Each level's error in pixels in place of the core's; null, or a value of zero or less, takes the core's.</summary>
             public float[] pixelErrors;
+            /// <summary>
+            /// The source level is reduced too, as the first level of the chain: its renderers take the reduced
+            /// mesh as a scene edit (the FBX save writes its faces), and the levels are still made from the full mesh.
+            /// Off, a source level a run reduced before gets its full mesh back.
+            /// </summary>
+            public bool reduceSource;
+            /// <summary>The reduced source level's ceiling as a share of the full mesh's triangles.</summary>
+            public float sourceRatio;
+            /// <summary>The reduced source level's error in pixels, at the object filling the screen's height; zero or less takes the core's.</summary>
+            public float sourcePixelError;
         }
 
         /// <summary>
@@ -352,6 +363,8 @@ namespace SashaRX.UnityMeshLab
             public float size;
             public LodMeshSource source;
             public LodLevel[] levels;
+            /// <summary>The source level reduced (<see cref="Options.reduceSource"/>); null when it stays as it is.</summary>
+            public LodLevel sourceLevel;
         }
 
         /// <summary>
@@ -418,6 +431,10 @@ namespace SashaRX.UnityMeshLab
             internal MeshEntry SourceEntry(int index) => sourceMeshes[index].entry;
             /// <summary>The levels of a source, with the source read; null levels before <see cref="Reduce"/>.</summary>
             internal CoreChain ChainOf(int index) => chains[index];
+            /// <summary>The run reduces the source level too (<see cref="Options.reduceSource"/>).</summary>
+            internal bool ReducesSource => opts.reduceSource;
+            /// <summary>A source's level <paramref name="level"/>; -1 is the reduced source level, null when the run keeps it.</summary>
+            internal LodLevel LevelOf(int source, int level) => level < 0 ? chains[source].sourceLevel : chains[source].levels?[level];
             /// <summary>Every source's levels are made: <see cref="Commit"/> writes them without making them again.</summary>
             internal bool Reduced
             {
@@ -441,12 +458,19 @@ namespace SashaRX.UnityMeshLab
                 // and the levels it writes are worded by the ratios they were made with.
                 opts.ratios = (float[])opts.ratios.Clone();
                 if (opts.pixelErrors != null) opts.pixelErrors = (float[])opts.pixelErrors.Clone();
+                if (opts.reduceSource && !(opts.sourceRatio > 0 && opts.sourceRatio <= 1)) { error = "The source level's ratio must be above 0 and at most 1"; return null; }
                 var sources = new List<(MeshEntry entry, Mesh mesh)>();
                 foreach (var e in ctx.MeshEntries)
                 {
                     if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
-                    Mesh src = e.repackedMesh ?? e.originalMesh;
+                    // A source level a run reduced before: the levels are made from the full mesh it stands for.
+                    Mesh src = e.repackedMesh ?? LodSourceReductions.FullOf(e.originalMesh) ?? e.originalMesh;
                     if (src == null) continue;
+                    if (opts.reduceSource && e.repackedMesh != null)
+                    {
+                        error = $"'{src.name}' holds UV work not saved yet: save or reset it before its level is reduced";
+                        return null;
+                    }
                     // A source with no faces has no levels to make: refused, not written as empty levels.
                     if (TriangleIndexCount(src) == 0) { error = $"Source mesh '{src.name}' has no faces"; return null; }
                     sources.Add((e, src));
@@ -500,6 +524,99 @@ namespace SashaRX.UnityMeshLab
                     }
             }
 
+            /// <summary>A source renderer's mesh changed by <see cref="Commit"/>: reduced, or its full mesh put back.</summary>
+            struct SourceSwap
+            {
+                public MeshEntry entry;
+                public Mesh shown;
+                public Mesh full;
+                public bool reduced;
+            }
+
+            /// <summary>
+            /// In Commit's Undo step: each source renderer takes its reduced level (one mesh per source mesh,
+            /// owned through <paramref name="pending"/> until the run commits), or, with the reduction off,
+            /// the full mesh back in place of a reduction an earlier run made. The context learns of it in
+            /// <see cref="FinishSourceSwaps"/>, once the run has committed.
+            /// </summary>
+            List<SourceSwap> SwapSourceMeshes(List<Mesh> pending, Result result)
+            {
+                const string undoName = "Reduce Source Level";
+                var swaps = new List<SourceSwap>();
+                var reducedByChain = new Dictionary<CoreChain, Mesh>();
+                for (int sourceIdx = 0; sourceIdx < sourceMeshes.Count; sourceIdx++)
+                {
+                    var (entry, full) = sourceMeshes[sourceIdx];
+                    var filter = entry.meshFilter;
+                    if (filter == null) continue;
+                    Mesh shown;
+                    if (opts.reduceSource)
+                    {
+                        var chain = chains[sourceIdx];
+                        var level = chain.sourceLevel ?? throw new System.InvalidOperationException("The source level was not reduced.");
+                        if (!reducedByChain.TryGetValue(chain, out shown))
+                        {
+                            // The FBX mesh's name: the save finds the faces to write by it.
+                            shown = chain.source.Build(level.mesh, entry.fbxMesh != null ? entry.fbxMesh.name : full.name);
+                            pending.Add(shown);
+                            Undo.RegisterCreatedObjectUndo(shown, undoName);
+                            reducedByChain[chain] = shown;
+                        }
+                        result.perLod.Add(SourceInfo(entry, full, level));
+                    }
+                    else
+                    {
+                        if (entry.repackedMesh != null) continue;
+                        shown = LodSourceReductions.FullOf(filter.sharedMesh);
+                        if (shown == null) continue;
+                    }
+                    Undo.RecordObject(filter, undoName);
+                    filter.sharedMesh = shown;
+                    if (PrefabUtility.IsPartOfPrefabInstance(filter)) PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
+                    swaps.Add(new SourceSwap { entry = entry, shown = shown, full = full, reduced = opts.reduceSource });
+                }
+                return swaps;
+            }
+
+            LodInfo SourceInfo(MeshEntry entry, Mesh full, LodLevel level)
+            {
+                int sourceTris = level.sourceTriangles;
+                int target = Mathf.Max(1, Mathf.CeilToInt(sourceTris * opts.sourceRatio));
+                return new LodInfo
+                {
+                    meshName = entry.fbxMesh != null ? entry.fbxMesh.name : full.name,
+                    simplifiedTris = level.triangles,
+                    lodLevel = startLod - 1,
+                    targetRatio = opts.sourceRatio,
+                    actualRatio = sourceTris > 0 ? (float)level.triangles / sourceTris : 1f,
+                    targetTris = target,
+                    targetNotReached = level.triangles > target,
+                    reductionNote = LodReport.Note(level),
+                    core = level
+                };
+            }
+
+            /// <summary>
+            /// After the commit: the entries show the swapped meshes. A reduced level is a scene edit of the
+            /// FBX mesh (the save writes its faces) and remembers the full mesh the next run makes its levels from.
+            /// </summary>
+            static void FinishSourceSwaps(List<SourceSwap> swaps)
+            {
+                if (swaps == null) return;
+                foreach (var swap in swaps)
+                {
+                    var entry = swap.entry;
+                    entry.originalMesh = swap.shown;
+                    if (swap.reduced)
+                    {
+                        entry.sceneEditMesh = swap.shown;
+                        SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh != null ? entry.fbxMesh : swap.full, swap.shown);
+                        LodSourceReductions.Remember(swap.shown, swap.full);
+                    }
+                    else entry.sceneEditMesh = swap.shown == entry.fbxMesh ? null : swap.shown;
+                }
+            }
+
             /// <summary>Destroys the built meshes Commit did not take.</summary>
             internal void DropBuilt()
             {
@@ -511,12 +628,25 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Any thread: the levels of every source read. Throws when <paramref name="token"/> is cancelled.</summary>
             internal void Reduce(System.Threading.CancellationToken token, System.Action<float, string> report)
             {
-                var ratios = new float[opts.count];
-                var heights = new float[opts.count];
+                // The reduced source level, when there is one, leads the chain: its error stands below the levels'
+                // and each level stays lighter than it.
+                int lead = opts.reduceSource ? 1 : 0;
+                var ratios = new float[opts.count + lead];
+                var heights = new float[opts.count + lead];
+                float[] pixelErrors = opts.pixelErrors;
+                if (lead > 0)
+                {
+                    ratios[0] = opts.sourceRatio;
+                    heights[0] = EntryHeight(plannedHeights, startLod - 1);
+                    pixelErrors = new float[opts.count + 1];
+                    pixelErrors[0] = opts.sourcePixelError;
+                    for (int i = 0; opts.pixelErrors != null && i < opts.count && i < opts.pixelErrors.Length; i++)
+                        pixelErrors[i + 1] = opts.pixelErrors[i];
+                }
                 for (int i = 0; i < opts.count; i++)
                 {
-                    ratios[i] = opts.ratios[i];
-                    heights[i] = EntryHeight(plannedHeights, startLod + i);
+                    ratios[i + lead] = opts.ratios[i];
+                    heights[i + lead] = EntryHeight(plannedHeights, startLod + i);
                 }
                 for (int i = 0; i < unique.Count; i++)
                 {
@@ -524,14 +654,16 @@ namespace SashaRX.UnityMeshLab
                     var chain = unique[i];
                     if (chain.source == null) throw new System.InvalidOperationException("Reduce before Read.");
                     report?.Invoke((float)i / unique.Count, $"LOD core: {chain.source.Surface.TriangleCount:N0} tris, source {i + 1} of {unique.Count}");
-                    var settings = opts.core.Chain(ratios, heights, startLod, chain.size, opts.pixelErrors);
+                    var settings = opts.core.Chain(ratios, heights, startLod - lead, chain.size, pixelErrors);
                     var clock = System.Diagnostics.Stopwatch.StartNew();
-                    chain.levels = Cache != null
+                    var made = Cache != null
                         ? LodChain.Run(Cache.Features(chain.meshId, chain.source.Surface, settings.features, token),
                             Cache.Distance(chain.meshId, chain.source.Surface), settings, token)
                         : LodChain.Run(chain.source.Surface, settings, token);
+                    chain.sourceLevel = lead > 0 ? made[0] : null;
+                    chain.levels = lead > 0 ? made.Skip(1).ToArray() : made;
                     if (!Quiet) UvtLog.Info($"[LodPipelineOps] LOD core: source {i + 1} ({chain.source.Surface.TriangleCount:N0} tris) → " +
-                        string.Join(" / ", System.Array.ConvertAll(chain.levels, l => l.triangles.ToString("N0"))) + $" in {clock.ElapsedMilliseconds} ms");
+                        string.Join(" / ", System.Array.ConvertAll(made, l => l.triangles.ToString("N0"))) + $" in {clock.ElapsedMilliseconds} ms");
                 }
                 report?.Invoke(1, null);
             }
@@ -559,6 +691,7 @@ namespace SashaRX.UnityMeshLab
             Undo.SetCurrentGroupName("Generate LODs");
             bool committed = false;
             var pendingMeshes = new List<Mesh>();
+            List<SourceSwap> sourceSwaps = null;
             try
             {
                 CheckGenerationCancellation(cancelled);
@@ -575,6 +708,8 @@ namespace SashaRX.UnityMeshLab
                 var heightsNow = PlannedTransitions(newLods, cullHeight, startLod, opts.count);
                 if (!SameHeights(heightsNow, plannedHeights))
                     throw new System.InvalidOperationException("The LODGroup changed while its levels were made: generate again.");
+                // The source level: reduced, its renderers show the reduced mesh; kept, a reduction made before goes.
+                sourceSwaps = SwapSourceMeshes(pendingMeshes, result);
                 for (int lodIdx = 0; lodIdx < opts.count; lodIdx++)
                 {
                     CheckGenerationCancellation(cancelled);
@@ -744,6 +879,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            FinishSourceSwaps(sourceSwaps);
             RegisterNewLodEntries(ctx);
             ctx.GeneratedLodObjects.RemoveAll(go => go == null);
             ctx.GeneratedLodObjects.AddRange(result.generatedObjects);
