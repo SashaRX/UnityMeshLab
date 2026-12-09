@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
-- Vertex paint's match across LODs (each vertex of a LOD finds the nearest place on LOD0) and Foliage Normals' query on the CPU (where no GPU takes it) ask the tree for every vertex on the cores, a core left to the editor, instead of one vertex after another. Each vertex's query stands alone and writes only its own answer, so the results are the same. Not run in Unity yet.
+- Vertex paint's match across LODs (each vertex of a LOD finds the nearest place on LOD0) Foliage Normals' query on the CPU (where no GPU takes it) and the remeshed proxy's distance check both ways ask the tree for every vertex on the cores, a core left to the editor, instead of one vertex after another. Each vertex's query stands alone and writes only its own answer, so the results are the same. Not run in Unity yet.
 
 ### Changed
 - Light Probes ▸ Scene view: the links between the probes (a result's or the draft's) are drawn as one batch of segments instead of a line at a time, the line material set up once instead of for each of a level's tens of thousands of tetrahedra edges; the probes outside the Scene view's camera are left out of drawing and of the mouse test; the draft's selection is looked up through a set while it is drawn. What shows on screen is the same. Not run in Unity yet.
