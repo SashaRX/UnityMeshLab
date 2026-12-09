@@ -8,11 +8,13 @@
 //             its progress after each piece. Steps run until SliceSeconds of a frame
 //             are spent: the budget is checked between steps, so a step must be
 //             short (one mesh, one object), and a long one holds the frame for as
-//             long as it takes.
+//             long as it takes. A step over StepBudgetSeconds is named in the log.
 //   OnWorker  on a worker thread: the calculation, over plain arrays. No Unity
 //             objects there. It reports progress and watches the cancel token.
 //   AtOnce    on the main thread in one call: what Unity does not let us split
-//             (an asset import, an FBX write). Keep it for those.
+//             (an asset import, a Tetrahedralize). Each use is listed with its reason
+//             in Tools~/main_thread_holds.txt; CI (Tools~/check_main_thread.py)
+//             fails on a new one. Pure work never goes here: it is a worker stage.
 //
 // Progress, the phase and Cancel go through UvProgress: the strip at the bottom of
 // the window and Unity's Background Tasks. One job runs at a time; a button that
@@ -155,7 +157,23 @@ namespace SashaRX.UnityMeshLab
         /// The time a sliced stage's steps may take of one editor frame before the rest wait for the next. Checked
         /// between steps: one step longer than this still runs whole.
         /// </summary>
-        internal const double SliceSeconds = 0.016;
+        internal const double SliceSeconds = 0.008;
+
+        /// <summary>
+        /// The longest a single main-thread step (a sliced step or an AtOnce call) should hold the editor. A step over it is
+        /// named in the log when its stage ends, with its longest time: that step is to be split or moved to a worker.
+        /// </summary>
+        internal const double StepBudgetSeconds = 0.05;
+
+        /// <summary>
+        /// The stages whose main-thread steps went over <see cref="StepBudgetSeconds"/> since the editor started (or
+        /// <see cref="ClearOverBudget"/>): "job / stage" and its longest step in seconds. For tests and Diagnostics.
+        /// </summary>
+        internal static IReadOnlyList<KeyValuePair<string, double>> OverBudget => overBudget;
+
+        static readonly List<KeyValuePair<string, double>> overBudget = new List<KeyValuePair<string, double>>();
+
+        internal static void ClearOverBudget() => overBudget.Clear();
 
         /// <summary>
         /// How long a worker stage has to stop after Cancel. One still running then is left behind: the job ends as
@@ -221,6 +239,10 @@ namespace SashaRX.UnityMeshLab
         long seenBeats;
         double quietSince, lastFrame;
         bool stallWarned;
+
+        // The stage's main-thread steps over StepBudgetSeconds: how many, and the longest.
+        int stepsOver;
+        double longestStep;
 
         // A step on the main thread in flight: since when (Stopwatch ticks, 0 when none), which stage, how often the
         // watch thread has named it. Read by the watch thread.
@@ -577,7 +599,14 @@ namespace SashaRX.UnityMeshLab
         void Release()
         {
             long started = Interlocked.Exchange(ref holdStarted, 0);
-            if (started == 0 || Volatile.Read(ref holdWarnings) == 0) return;
+            if (started == 0) return;
+            double held = Ticks(Stopwatch.GetTimestamp() - started);
+            if (held > StepBudgetSeconds)
+            {
+                stepsOver++;
+                if (held > longestStep) longestStep = held;
+            }
+            if (Volatile.Read(ref holdWarnings) == 0) return;
             UvtLog.Info("[" + Title + "] The step of \"" + holdPhase + "\" that held the editor ended after "
                 + Seconds(Ticks(Stopwatch.GetTimestamp() - started)) + " s.");
         }
@@ -689,6 +718,22 @@ namespace SashaRX.UnityMeshLab
             if (late.Count == 0) Unsubscribe(WatchLeftBehind);
         }
 
+        // A stage is over: one whose main-thread steps went over the budget is named, so what holds the editor is found
+        // and fixed before anybody feels it.
+        void ReportOverBudget()
+        {
+            if (stepsOver == 0 || index < 0 || index >= stages.Count) return;
+            string phase = stages[index].phase;
+            overBudget.Add(new KeyValuePair<string, double>(Title + " / " + phase, longestStep));
+            UvtLog.Warn("[" + Title + "] \"" + phase + "\" held the editor " + Millis(longestStep) + " ms in one main-thread step"
+                + (stepsOver > 1 ? " (" + stepsOver + " steps over " + Millis(StepBudgetSeconds) + " ms)" : "")
+                + ". A step must stay under " + Millis(StepBudgetSeconds) + " ms: this stage is to be split into slices or moved to a worker.");
+            stepsOver = 0;
+            longestStep = 0;
+        }
+
+        static string Millis(double seconds) => Math.Round(seconds * 1000).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
         // The stage in flight is over: the next one begins, or the job ends. An AtOnce
         // stage has nothing to wait for, so it runs here, in the frame after its phase
         // was shown.
@@ -713,6 +758,7 @@ namespace SashaRX.UnityMeshLab
                 Finish(UiJobOutcome.Cancelled, null);
                 return;
             }
+            ReportOverBudget();
             index++;
             if (index >= stages.Count) Finish(UiJobOutcome.Done, null);
             else Begin(stages[index]);
@@ -725,6 +771,8 @@ namespace SashaRX.UnityMeshLab
         {
             var unfinished = steps;
             steps = null;
+            try { ReportOverBudget(); }
+            catch (Exception) { /* the log is shut: nothing to tell it */ }
             if (pumping) Unsubscribe(Advance);
             pumping = false;
             Interlocked.Exchange(ref holdStarted, 0);
