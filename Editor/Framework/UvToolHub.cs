@@ -314,6 +314,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         bool ToolBusy()
         {
+            // A save in flight writes the model's files one by one: the model stays until it is over.
+            if (ctx?.Assets != null && ctx.Assets.Saving) return true;
             if (tools == null) return false;
             foreach (var tool in tools)
                 if (tool is IUvToolBusy busy && busy.Busy) return true;
