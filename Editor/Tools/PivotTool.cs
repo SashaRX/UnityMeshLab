@@ -729,7 +729,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string SplitTooltip =
-            "Splits the picked node's mesh into its elements (the pieces whose polygons share no point) in the FBX: each becomes a mesh of its " +
+            "Splits the picked node's mesh into its elements (the pieces whose polygons share no point) in the FBX, up to 64 of them: each becomes a mesh of its " +
             "own on a new child named {name}_Part{N}, at the node's place, with its materials and its polygons, UVs, normals and colours as the " +
             "file has them. The node stays as the parts' container, without a mesh. What used the node's mesh, renderer or filter in scenes " +
             "and prefabs is named in the result. The file cannot be undone.";
@@ -762,11 +762,12 @@ namespace SashaRX.UnityMeshLab
             string name = target.nodes[source].name;
             FbxNodeRename.Outcome outcome = null;
             Run(new UiJob("reStruct")
-                .AtOnce($"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
+                .AtOnce($"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)} (this holds the editor; hold Escape to stop)",
                     () => outcome = FbxNodeRename.SplitElements(modelPath, path))
                 .Then((_, error) =>
                 {
-                    if (error != null)
+                    if (error is OperationCanceledException) { resultState = UiState.NotRun; resultLine = "Stopped: the file was not changed"; }
+                    else if (error != null)
                     {
                         resultState = UiState.Error;
                         resultLine = $"'{name}' was not split: {error.Message}";

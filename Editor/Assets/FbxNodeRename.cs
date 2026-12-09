@@ -878,6 +878,9 @@ namespace SashaRX.UnityMeshLab
             return chain;
         }
 
+        /// <summary>The most parts Split Elements makes of one mesh.</summary>
+        internal const int MaxSplitParts = 64;
+
         // The split node's mesh as one mesh per element on new children; the node keeps no mesh.
         static void SplitNode(FbxSourceDocument document, FbxNode root, Plan plan)
         {
@@ -902,12 +905,24 @@ namespace SashaRX.UnityMeshLab
             }
             var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
             if (count < 2) throw new FbxStructureRefusalException($"'{name}' is one element: there is nothing to split");
+            // A detailed model (bolts, rivets, handles) has hundreds of elements: as many nodes and meshes would hold the
+            // editor for minutes and leave a hierarchy no one can work in.
+            if (count > MaxSplitParts)
+                throw new FbxStructureRefusalException($"'{name}' has {count} elements: more than {MaxSplitParts} parts are not made by Split Elements. " +
+                    "Split a mesh with fewer elements");
+            var byGroup = new List<int>[count];
+            for (int g = 0; g < count; g++) byGroup[g] = new List<int>();
+            for (int p = 0; p < polygonCount; p++) byGroup[groups[p]].Add(p);
             string baseName = MeshNaming.SplitLodSuffix(name, out string lodSuffix);
             var taken = new HashSet<string>(Enumerable.Range(0, node.GetChildCount()).Select(i => node.GetChild(i).GetName()), StringComparer.Ordinal);
             var materials = Enumerable.Range(0, node.GetMaterialCount()).ToList();
             var made = new List<FbxMesh>();
+            // The source mesh's topology and layers are read once for all its parts, not once a part.
+            using var reads = FbxPolygonCopy.ShareReads();
             for (int g = 0; g < count; g++)
             {
+                // Escape held (or Cancel) stops here, the file untouched.
+                UiJob.Checkpoint((float)g / count, $"part {g + 1} of {count}");
                 string partName = $"{baseName}_Part{g + 1}{lodSuffix}";
                 int n = 1;
                 while (taken.Contains(partName))
@@ -916,7 +931,7 @@ namespace SashaRX.UnityMeshLab
                     partName = $"{baseName}_Part{g + 1}_{n}{lodSuffix}";
                 }
                 taken.Add(partName);
-                var polygons = Enumerable.Range(0, polygonCount).Where(p => groups[p] == g).ToList();
+                var polygons = byGroup[g];
                 FbxMesh part;
                 try
                 {
