@@ -1607,10 +1607,15 @@ namespace SashaRX.UnityMeshLab
                     MarkUnsaved(kv.Value);
                 }
             }
-            if (failure is FbxStructureRefusalException refusal)
+            // A working mesh whose faces are not the file's is refused like a structure the document cannot take: the
+            // rebuild is offered for it, as for any refusal, instead of an error.
+            string refusalMessage = null;
+            if (failure is FbxStructureRefusalException refusal) refusalMessage = refusal.Message;
+            else if (failure is FbxChannelWrite.CornerPairingException pairing && pairing.geometryDiffers) refusalMessage = pairing.Message;
+            if (refusalMessage != null)
             {
                 UnmarkSceneEditsSaved(sourceFbxPath);
-                written = ExportAfterRefusal(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusal.Message, rebuilds);
+                written = ExportAfterRefusal(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusalMessage, rebuilds);
                 if (!written) MarkUnsaved(kv.Value);
                 done(written);
                 yield break;
