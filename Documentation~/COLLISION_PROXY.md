@@ -498,9 +498,46 @@ it gives, it gives in jumps: a fence of posts and rails becomes one thin box at 
 (558 → 299). The limit is a way to say what a model may cost and to see which models are over
 it, not a way to make any model fit.
 
+### The live preview
+
+With **Live Preview** on (over Generate, the default), the tab makes the model's parts again a
+moment after the plan stops changing (0.3 s) and draws them on the model, in the Scene view and
+the 3D view, each collider in its method's colour; after each row's name stands what the row
+came to, and a line over Generate says how many colliders and triangles the plan makes and what
+the model's limit came to. Generate is then the step that keeps a result for the save: when the
+preview built the parts for the plan as it stands, Generate takes them and only makes their
+meshes and measures their fit; when not, it reads and builds as before.
+
+How it runs (`Editor/Tools/CollisionMeshTool.Preview.cs`):
+
+- The editor's update drives it, as it drives the Simplified estimate; a pass of drawing only
+  draws. Ten times a second the plan, the model's source meshes and its hierarchy are compared,
+  as one key, with the key of the preview shown and of the run under way.
+- A run reads the meshes on the main thread for at most 4 ms a step, then builds on a worker
+  (the same `BuildParts` Generate's job runs). A plan that changes meanwhile cancels the run;
+  the strip at the bottom shows its progress and its Cancel, and a preview cancelled there does
+  not start again before the plan changes.
+- One build at a time: a run given up may still be inside a part when the next starts (the
+  shell's native call does not look at the cancel), so the next waits its turn, looking at its
+  own cancel meanwhile.
+- A part is not built twice (`CollisionPartCache`). Its result is kept by what it was made of
+  (`CollisionPartKey`): its geometry by its contents, every coordinate and index hashed (0.2 ms
+  for 20,000 triangles, 2.4 ms for 200,000, 11 ms for 600,000), the row's settings, the body,
+  the method and what Auto reads of the part. So a change of one row builds one part, a row set
+  back builds none, two meshes with the same triangles under one row are built once, and a
+  mesh edited in place is another part without the tab being told. A result no run asked for in
+  the last four runs is let go. The model's triangle limit, the longest step of a generation,
+  is fitted once for the same parts under the same limit.
+- While the result is of the plan before, the rows and the views show the preview and the
+  result says it is of the plan before; back on the plan the result was made by, they show the
+  result.
+
+What the preview does not do: it does not measure the fit (the miss and the air of each part
+are measured by Generate), and it keeps nothing for the save. It stops when the tab is left and
+is dropped with the model.
+
 ## What follows
 
-- A live preview: each row's result made in the background as its settings change.
 - The plan's rules run in batch through Prepare.
 
 ## Measuring again

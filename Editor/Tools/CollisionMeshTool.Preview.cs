@@ -1,0 +1,372 @@
+// CollisionMeshTool.Preview.cs — the Parts mode's live preview: a moment after the plan stops changing, the
+// model's parts are made again in the background and drawn on the model, each in its method's colour, with
+// what each row came to after its name. The editor's update drives it, as it drives the Simplified estimate:
+// the meshes read a few milliseconds a step, the parts built on a worker (a part whose geometry and settings
+// stand as they were is taken as built before: CollisionPartCache), a run for an older plan cancelled.
+// Nothing is kept for the save before Generate, which then only makes the meshes of the parts already built
+// when the plan is the one they were built by.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed partial class CollisionMeshTool
+    {
+        /// <summary>How long the plan stays unchanged before the parts are made again, in seconds.</summary>
+        internal const double PreviewSettleSeconds = .3;
+        // Seconds between two looks at the plan, and the most a step spends reading meshes.
+        const double PreviewLookSeconds = .1;
+        const double PreviewReadSeconds = .004;
+
+        bool livePreview = true;
+        /// <summary>The quiet spell before a run, in seconds: a test sets none.</summary>
+        internal double PreviewQuiet { get; set; } = PreviewSettleSeconds;
+
+        /// <summary>The model's parts as a run of the preview made them.</summary>
+        sealed class PartsPreview
+        {
+            // What it was made of: the model's meshes and the plan, as one key, and the plan as text.
+            internal string key, planned;
+            internal CollisionPlan.Model plan;
+            internal CollisionPlan.Target target;
+            internal float modelSize;
+            internal bool wrap;
+            // The parts as built, until Generate takes them for its result.
+            internal List<Source> parts;
+            internal CollisionBudget.Result budget;
+            // Worker: each piece's part and edges. Main thread, once the run is over: the pieces as the views draw them.
+            internal readonly List<(Source part, Vector3[] lines)> edges = new List<(Source part, Vector3[] lines)>();
+            internal readonly List<Shown> shown = new List<Shown>();
+            internal readonly Dictionary<string, CollisionReport.Node> byRow = new Dictionary<string, CollisionReport.Node>(StringComparer.Ordinal);
+            internal int colliders, triangles, failed;
+        }
+
+        // The preview shown, and the run under way: its meshes being read, then its parts built on a worker.
+        PartsPreview preview;
+        PartsPreview previewReading;
+        IEnumerator<float> previewRead;
+        Task<PartsPreview> previewTask;
+        CancellationTokenSource previewCancel;
+        UiJobWorker previewWorker;
+        string previewPendingKey, previewRunningKey, previewStoppedKey, previewFailure;
+        double previewSettleAt, previewNextLook;
+        // Raised when the model's hierarchy changes: a part's frame may be another.
+        int previewHierarchy;
+
+        /// <summary>A run of the preview is reading or building.</summary>
+        internal bool PreviewBusy => previewRead != null || previewTask != null;
+
+        /// <summary>The preview was made for the plan and the meshes as they are now.</summary>
+        internal bool PreviewCurrent => preview != null && ctx?.LodGroup != null && preview.key == PreviewKey();
+
+        // The views and the rows show the preview, not the result: there is one, and the result is none of the plan as it stands.
+        bool PreviewShown => livePreview && preview != null && mode == CollisionMode.Parts && (madePlan == null || madeOutOfDate);
+
+        // The pieces the views draw: the preview's while the result is of another plan or there is none, else the result's.
+        List<Shown> PiecesShown => PreviewShown ? preview.shown : shownPieces;
+
+        protected override bool OwnWork => PreviewBusy;
+        protected override string OwnWorkWords => "Previewing collision";
+        protected override float OwnWorkProgress
+        {
+            get
+            {
+                if (previewWorker == null) return -1f;
+                previewWorker.Read(out float fraction, out _);
+                return fraction;
+            }
+        }
+
+        // The strip's Cancel: the run stops, and no other starts before the plan changes again.
+        protected override void CancelOwnWork()
+        {
+            previewStoppedKey = previewRunningKey ?? previewPendingKey;
+            StopPreview();
+            Repaint();
+        }
+
+        /// <summary>
+        /// What a preview is made of, as a key: the model, its source meshes and its hierarchy as read, whether
+        /// a shell can be made, and the plan. Two equal keys make the same parts.
+        /// </summary>
+        string PreviewKey() => EstimateSourceKey() + "/" + previewHierarchy.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                               (WrapAvailable ? "|w|" : "|-|") + JsonUtility.ToJson(plan);
+
+        /// <summary>
+        /// A step of the preview, from the editor's update: takes a finished run, reads a run's meshes for a few
+        /// milliseconds, and looks ten times a second whether the plan is another than the one shown or under
+        /// way; one that has stood for the quiet spell is made.
+        /// </summary>
+        internal void PreviewStep()
+        {
+            if (CollectPreview())
+            {
+                Repaint();
+                SceneView.RepaintAll();
+            }
+            if (!IsActive || !livePreview || mode != CollisionMode.Parts || ctx?.LodGroup == null)
+            {
+                if (PreviewBusy) StopPreview();
+                return;
+            }
+            if (previewRead != null)
+            {
+                ReadPreview();
+                return;
+            }
+            double now = EditorApplication.timeSinceStartup;
+            if (now < previewNextLook) return;
+            previewNextLook = now + Math.Min(PreviewLookSeconds, PreviewQuiet);
+            // The rows are read first (the plan is the shown model's from then on), and a job has the editor's attention.
+            if (partRowsStale || JobBlockedBy != null) return;
+            string key = PreviewKey();
+            if (key == previewStoppedKey) return;
+            previewStoppedKey = null;
+            if (key == preview?.key || key == previewRunningKey)
+            {
+                // Back to the plan shown: what was waiting or running for another is not wanted any more.
+                previewPendingKey = null;
+                if (key != previewRunningKey && PreviewBusy) StopPreview();
+                return;
+            }
+            if (PreviewBusy) StopPreview();
+            if (previewPendingKey != key)
+            {
+                previewPendingKey = key;
+                previewSettleAt = now + PreviewQuiet;
+                Repaint();
+                if (PreviewQuiet > 0) return;
+            }
+            if (now < previewSettleAt) return;
+            previewPendingKey = null;
+            StartPreview(key);
+        }
+
+        // Main thread: the parts the plan makes (the hierarchy, no mesh data), their meshes to be read in the steps after.
+        void StartPreview(string key)
+        {
+            previewFailure = null;
+            var sources = PartSources(out float modelSize);
+            if (sources.Count == 0)
+            {
+                DropPreview();
+                return;
+            }
+            string planned = JsonUtility.ToJson(plan);
+            previewReading = new PartsPreview
+            {
+                key = key, planned = planned, modelSize = modelSize, parts = sources, target = plan.target, wrap = WrapAvailable,
+                // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
+                plan = JsonUtility.FromJson<CollisionPlan.Model>(planned),
+            };
+            previewRead = ReadParts(sources);
+            previewRunningKey = key;
+            Repaint();
+        }
+
+        // Main thread, a few milliseconds a step: the run's meshes into plain arrays; then its parts on a worker.
+        void ReadPreview()
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                while (previewRead.MoveNext())
+                    if (clock.Elapsed.TotalSeconds >= PreviewReadSeconds) return;
+            }
+            catch (Exception error)
+            {
+                FailPreview(error);
+                return;
+            }
+            previewRead.Dispose();
+            previewRead = null;
+            var making = previewReading;
+            previewReading = null;
+            previewCancel = new CancellationTokenSource();
+            var token = previewCancel.Token;
+            var worker = previewWorker = new UiJobWorker(token);
+            previewTask = Task.Run(() => MakePreview(making, worker), token);
+        }
+
+        // Worker: the parts built (each as built before where nothing of it changed), what each came to, and the
+        // edges of every piece. Plain data only; nothing to the log.
+        static PartsPreview MakePreview(PartsPreview making, UiJobWorker worker)
+        {
+            making.budget = BuildParts(making.parts, making.plan, making.target, making.modelSize, making.wrap, worker);
+            var pieces = new List<Piece>();
+            foreach (var part in making.parts)
+            {
+                worker.ThrowIfCancelled();
+                ReportPart(part, pieces, true);
+            }
+            foreach (var piece in pieces)
+            {
+                worker.ThrowIfCancelled();
+                making.edges.Add((piece.part, EdgesOf(piece)));
+            }
+            return making;
+        }
+
+        // Main thread: a run that is over becomes the preview shown. True when what is shown changed.
+        bool CollectPreview()
+        {
+            if (previewTask == null || !previewTask.IsCompleted) return false;
+            var task = previewTask;
+            previewTask = null;
+            previewRunningKey = null;
+            previewWorker = null;
+            previewCancel?.Dispose();
+            previewCancel = null;
+            if (task.IsCanceled) return false;
+            if (task.IsFaulted)
+            {
+                var error = task.Exception.GetBaseException();
+                if (error is OperationCanceledException) return false;
+                FailPreview(error);
+                return true;
+            }
+            var made = task.Result;
+            foreach (var (part, lines) in made.edges)
+                made.shown.Add(new Shown { source = PlaceOf(part), method = part.decision.method, lines = lines });
+            made.edges.Clear();
+            foreach (var part in made.parts)
+            {
+                made.byRow[part.host] = part.node;
+                // The elements the run found on a mesh the plan looks into: the tree lists them from now on, as after Generate.
+                if (!part.element)
+                    foreach (string row in part.members.Where(member => member.found != null).Select(member => member.row).Distinct())
+                    {
+                        RememberElements(row, part.members.FindAll(member => member.row == row && member.found != null), made.modelSize);
+                        partRowsStale = true;
+                    }
+                if (CollisionReport.Failed(part.node)) made.failed++;
+                else if (!CollisionReport.Empty(part.node))
+                {
+                    made.colliders++;
+                    made.triangles += part.node.resultTriangles;
+                }
+            }
+            DropPreview();
+            preview = made;
+            return true;
+        }
+
+        void FailPreview(Exception error)
+        {
+            StopPreview();
+            DropPreview();
+            previewFailure = error.Message;
+            // Not again for the same plan: the failure would only repeat.
+            previewStoppedKey = PreviewKey();
+            UvtLog.Warn("[Collision] The preview of the parts failed: " + error.Message);
+        }
+
+        /// <summary>The run under way stops: its worker at its next look at the cancel. What is shown stays.</summary>
+        void StopPreview()
+        {
+            previewRead?.Dispose();
+            previewRead = null;
+            previewReading = null;
+            if (previewTask != null)
+            {
+                var source = previewCancel;
+                source.Cancel();
+                // The fault is looked at and the token released once the worker has stopped; nothing of the window in it.
+                _ = previewTask.ContinueWith(task => { _ = task.Exception; source.Dispose(); }, TaskScheduler.Default);
+            }
+            else previewCancel?.Dispose();
+            previewTask = null;
+            previewCancel = null;
+            previewWorker = null;
+            previewRunningKey = null;
+            previewPendingKey = null;
+        }
+
+        /// <summary>What the preview shows goes: another model, the preview turned off, the window closed.</summary>
+        void DropPreview()
+        {
+            if (preview != null)
+                foreach (var piece in preview.shown) DestroyCachedMesh(piece.wire);
+            preview = null;
+        }
+
+        // The tab is left: the 3D view's copies go, as the result's do; what was made stays for the Scene view.
+        void DropPreviewWires()
+        {
+            if (preview == null) return;
+            foreach (var piece in preview.shown)
+            {
+                DestroyCachedMesh(piece.wire);
+                piece.wire = null;
+            }
+        }
+
+        /// <summary>
+        /// For Generate: the parts the preview built, when it built them for the plan and the meshes as they
+        /// are now; else null, and Generate reads and builds them itself. They are the result's from then on.
+        /// </summary>
+        bool TakePreview(out List<Source> parts, out string planned, out float modelSize, out CollisionBudget.Result budget)
+        {
+            parts = null;
+            planned = null;
+            modelSize = 0;
+            budget = null;
+            if (!livePreview || preview?.parts == null || !PreviewCurrent) return false;
+            parts = preview.parts;
+            planned = preview.planned;
+            modelSize = preview.modelSize;
+            budget = preview.budget;
+            preview.parts = null;
+            return true;
+        }
+
+        /// <summary>The switch and what the preview holds, over Generate.</summary>
+        void DrawPreviewLine()
+        {
+            bool live = UiFields.Check("Live Preview",
+                "Make the parts in the background a moment after each change of the plan and draw them on the model, each in its method's colour, " +
+                "with what each row came to after its name. Generate then only keeps what was made, for the save. Off: nothing is made before Generate.",
+                livePreview);
+            if (live != livePreview)
+                Later(() =>
+                {
+                    livePreview = live;
+                    previewStoppedKey = null;
+                    if (!live)
+                    {
+                        StopPreview();
+                        DropPreview();
+                    }
+                    Repaint();
+                    SceneView.RepaintAll();
+                });
+            if (!livePreview) return;
+            const string tooltip = "What the plan makes as it stands, made in the background. Nothing is kept for the save before Generate.";
+            if (previewFailure != null) UiStatus.Line(UiState.Warning, "The preview failed: " + previewFailure, tooltip);
+            else if (PreviewBusy || previewPendingKey != null)
+                UiStatus.Line(UiState.Running, preview != null ? PreviewWords(preview) + "; making it again…" : "Making the parts…", tooltip);
+            else if (preview != null)
+                UiStatus.Line(preview.failed > 0 || preview.budget != null && preview.budget.Over ? UiState.Warning : UiState.Ok, PreviewWords(preview), tooltip);
+            else UiStatus.Line(UiState.NotRun, "Not made yet", tooltip);
+            if (PreviewShown) DrawMethodKey();
+        }
+
+        static string PreviewWords(PartsPreview made)
+        {
+            string words = FormattableString.Invariant($"Preview: {made.colliders} {(made.colliders == 1 ? "collider" : "colliders")}, {made.triangles:N0} triangles");
+            if (made.failed > 0) words += FormattableString.Invariant($", {made.failed} not built");
+            if (CollisionReport.Says(made.budget)) words += ". " + CollisionReport.Line(made.budget);
+            return words;
+        }
+
+        /// <summary>What the preview made of a row, or null: what a test reads.</summary>
+        internal CollisionReport.Node PreviewOn(string row) =>
+            preview != null && preview.byRow.TryGetValue(row ?? "", out var node) ? node : null;
+    }
+}

@@ -131,6 +131,7 @@ namespace SashaRX.UnityMeshLab
             ForgetElements();
             EditorApplication.hierarchyChanged += MarkExistingStale;
             Updates(EstimateStep, true);
+            Updates(PreviewStep, true);
         }
 
         // The editor's update is static: the tab joins and leaves it here, never twice.
@@ -146,7 +147,10 @@ namespace SashaRX.UnityMeshLab
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
             Updates(EstimateStep, false);
+            Updates(PreviewStep, false);
             estimate.Stop();
+            StopPreview();
+            DropPreviewWires();
             DestroyPreviewMeshes();
         }
 
@@ -154,7 +158,12 @@ namespace SashaRX.UnityMeshLab
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
             Updates(EstimateStep, false);
+            Updates(PreviewStep, false);
             estimate.Stop();
+            StopPreview();
+            DropPreview();
+            // The parts kept for the window's models go with it.
+            ForgetBuiltParts();
             DestroyGeneratedMeshes();
         }
 
@@ -165,6 +174,9 @@ namespace SashaRX.UnityMeshLab
             estimateSourceKey = null;
             refreshCount++;
             CancelJob();
+            StopPreview();
+            DropPreview();
+            previewStoppedKey = null;
             DestroyGeneratedMeshes();
             existingStale = true;
             partRowsStale = true;
@@ -211,6 +223,7 @@ namespace SashaRX.UnityMeshLab
         {
             existingStale = true;
             partRowsStale = true;
+            previewHierarchy++;
             Repaint();
         }
 
@@ -265,6 +278,7 @@ namespace SashaRX.UnityMeshLab
             else DrawConvexSettings();
 
             UiSection.Gap();
+            if (mode == CollisionMode.Parts) DrawPreviewLine();
             if (UiActions.Primary("Generate", GenerateTooltip, JobBlockedBy))
                 Later(StartGenerate);
 
@@ -320,7 +334,7 @@ namespace SashaRX.UnityMeshLab
             new CollisionSimplifier.Settings { targetTriangles = simplifyTriangles, maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle, openMeshes = openMeshes };
 
         string GenerateTooltip => mode == CollisionMode.Parts
-            ? "Make each part's collider as its row says. Runs in the background; Cancel in the strip below."
+            ? "Make each part's collider as its row says, and keep it for the save. With Live Preview on and the parts already made for the plan as it stands, only their meshes are made. Runs in the background; Cancel in the strip below."
             : mode == CollisionMode.Simplified
             ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
             : "Make convex hulls per source mesh of the source LOD. Each mesh is decomposed in turn; Cancel stops between two meshes.";
@@ -470,7 +484,8 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResult() => UiSection.Draw("Result", () =>
         {
-            DrawMethodKey();
+            // The key of the views' colours stands with what they show: here for the result, over Generate for the preview.
+            if (!PreviewShown) DrawMethodKey();
             foreach (var node in lastReport) DrawReportNode(node);
             if (CollisionReport.Says(modelBudget))
                 UiStatus.Line(modelBudget.Over ? UiState.Warning : UiState.Ok, CollisionReport.Line(modelBudget));
@@ -628,6 +643,8 @@ namespace SashaRX.UnityMeshLab
             // Convex and Proxy: the hulls as one mesh or the proxy, for the fit.
             internal Vector3[] madePositions;
             internal int[] madeIndices;
+            // What the part was built of, as the key its result is kept by; null for a part that is not built.
+            internal string key;
         }
 
         void StartGenerate()
@@ -659,18 +676,25 @@ namespace SashaRX.UnityMeshLab
             var job = new UiJob("Generate collision");
             if (startedMode == CollisionMode.Parts)
             {
-                sources = PartSources(out float modelSize);
-                var target = plan.target;
-                string planned = JsonUtility.ToJson(plan);
-                // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
-                var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
-                bool wrap = WrapAvailable;
-                CollisionBudget.Result budget = null;
                 var shown = new List<Shown>();
-                job.InSlices("Reading meshes", () => ReadParts(sources))
-                   // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
-                   .OnWorker("Building the parts", worker => budget = BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0)
-                   .InSlices("Making meshes", () => MakeParts(sources, made, infos, shown))
+                // The parts the preview built for this very plan are taken as they are: only their meshes are made.
+                if (TakePreview(out var built, out string planned, out float modelSize, out var budget))
+                    sources = built;
+                else
+                {
+                    // A preview under way is for an older plan, or not over: it is given up, and the build below takes its turn.
+                    StopPreview();
+                    sources = PartSources(out modelSize);
+                    var target = plan.target;
+                    planned = JsonUtility.ToJson(plan);
+                    // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
+                    var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
+                    bool wrap = WrapAvailable;
+                    job.InSlices("Reading meshes", () => ReadParts(sources))
+                       // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
+                       .OnWorker("Building the parts", worker => budget = BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0);
+                }
+                job.InSlices("Making meshes", () => MakeParts(sources, made, infos, shown))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker), stallSeconds: 0);
                 job.Then((outcome, error) =>
                 {
@@ -1498,7 +1522,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (ctx?.LodGroup == null || generatedMeshes.Count == 0) return false;
             EnsurePreviewMeshes();
-            if (previewSource)
+            // Under the preview's lines stands the model: the result's surfaces are of the plan before.
+            if (previewSource || PreviewShown)
             {
                 foreach (var entry in ctx.MeshEntries)
                     if (entry.include && entry.lodIndex == ctx.SourceLodIndex)
@@ -1534,8 +1559,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (ctx?.LodGroup == null || Event.current.type != EventType.Repaint) return;
             DrawPickedElementInScene();
-            if (generatedMeshes.Count == 0) return;
             if (DrawPiecesInScene()) return;
+            if (generatedMeshes.Count == 0) return;
             EnsurePreviewMeshes();
             int i = 0;
             foreach (var result in lastResults)
