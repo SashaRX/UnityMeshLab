@@ -215,6 +215,106 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(root.transform.childCount, Is.EqualTo(1));
         }
 
+        // The mesh on the object that holds the LODGroup, no child node: an FBX's only node, imported
+        // as the root and named after the file ("SM_Barrier"), its mesh after the node ("Barrier").
+        UvToolContext CreateBarrierOnTheGroupObject()
+        {
+            root.name = "SM_Barrier";
+            var mesh = ToMesh(LodTestShapes.Barrier());
+            mesh.name = "Barrier";
+            owned.Add(mesh);
+            root.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = root.AddComponent<MeshRenderer>();
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { renderer }) });
+            group.RecalculateBounds();
+            var context = new UvToolContext();
+            context.Refresh(group);
+            return context;
+        }
+
+        [Test]
+        public void TheObjectHoldingTheGroupKeepsItsNameAndNamesItsLevels()
+        {
+            var context = CreateBarrierOnTheGroupObject();
+            root.transform.position = new Vector3(3, 0, 1);
+            root.transform.rotation = Quaternion.Euler(0, 30, 0);
+
+            var result = LodPipelineOps.Generate(context, 1, CoreOptions(2));
+            foreach (var go in result.generatedObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
+
+            Assert.That(result.ok, Is.True, result.error);
+            Assert.That(root.name, Is.EqualTo("SM_Barrier"), "the model is not renamed as one of its levels");
+            var lods = context.LodGroup.GetLODs();
+            Assert.That(lods, Has.Length.EqualTo(3));
+            Assert.That(lods[0].renderers[0].gameObject, Is.SameAs(root));
+            for (int i = 1; i < lods.Length; i++)
+            {
+                var level = lods[i].renderers[0];
+                Assert.That(level.name, Is.EqualTo("SM_Barrier_LOD" + i), "a level shares the group's name key");
+                Assert.That(MeshNaming.GroupKey(level.name), Is.EqualTo(MeshNaming.GroupKey(root.name)));
+                Assert.That(level.GetComponent<MeshFilter>().sharedMesh.name, Is.EqualTo("Barrier_LOD" + i), "the mesh keeps its mesh's name for the FBX");
+                Assert.That(level.transform.parent, Is.SameAs(root.transform));
+                Assert.That(level.transform.localPosition, Is.EqualTo(Vector3.zero), "the level stands where the root's mesh stands");
+                Assert.That(Quaternion.Angle(level.transform.localRotation, Quaternion.identity), Is.LessThan(1e-3f));
+            }
+            Assert.That(result.perLod[0].meshName, Is.EqualTo("Barrier_LOD1"));
+            foreach (var entry in context.MeshEntries)
+                Assert.That(entry.meshGroupKey, Is.EqualTo("SM_Barrier"), $"'{entry.renderer.name}' pairs with its LOD0 by the key");
+        }
+
+        [Test]
+        public void ALevelOfTheObjectHoldingTheGroupIsMadeAgainFromIt()
+        {
+            var context = CreateBarrierOnTheGroupObject();
+            var result = LodPipelineOps.Generate(context, 1, CoreOptions(2));
+            foreach (var go in result.generatedObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
+            Assert.That(result.ok, Is.True, result.error);
+
+            var job = LodPipelineOps.RegenerateLevelJob(context.LodGroup, 2, .1f, LodPipelineOps.CoreOptions.Default, null, out string error);
+            Assert.That(error, Is.Null, "LOD2 finds its LOD0 by the group object's name");
+            Assert.That(job, Is.Not.Null);
+            Assert.That(RunToEnd(job), Is.EqualTo(UiJobOutcome.Done));
+            var mesh = context.LodGroup.GetLODs()[2].renderers[0].GetComponent<MeshFilter>().sharedMesh;
+            owned.Add(mesh);
+            Assert.That(mesh.name, Is.EqualTo("Barrier_LOD2"));
+        }
+
+        [Test]
+        public void GeneratingAgainKeepsTheNamesOfTheObjectHoldingTheGroup()
+        {
+            var context = CreateBarrierOnTheGroupObject();
+            var first = LodPipelineOps.Generate(context, 1, CoreOptions(2));
+            foreach (var go in first.generatedObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
+            Assert.That(first.ok, Is.True, first.error);
+
+            var second = LodPipelineOps.Generate(context, 1, CoreOptions(2), replaceGenerated: true);
+            foreach (var go in second.generatedObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
+
+            Assert.That(second.ok, Is.True, second.error);
+            Assert.That(root.name, Is.EqualTo("SM_Barrier"));
+            Assert.That(root.transform.childCount, Is.EqualTo(2), "the first run's levels were replaced, not added to");
+            Assert.That(root.transform.GetChild(0).name, Is.EqualTo("SM_Barrier_LOD1"));
+            Assert.That(root.transform.GetChild(1).name, Is.EqualTo("SM_Barrier_LOD2"));
+        }
+
+        [Test]
+        public void AChildSourceIsStillRenamedLod0AndItsLevelsTakeTheMeshName()
+        {
+            var context = CreateBarrier();
+            context.MeshEntries[0].renderer.gameObject.name = "Barrier";
+            context.Refresh(context.LodGroup);
+
+            var result = LodPipelineOps.Generate(context, 1, CoreOptions(1));
+            foreach (var go in result.generatedObjects) owned.Add(go.GetComponent<MeshFilter>().sharedMesh);
+
+            Assert.That(result.ok, Is.True, result.error);
+            Assert.That(root.name, Is.EqualTo("Barrier"));
+            var lods = context.LodGroup.GetLODs();
+            Assert.That(lods[0].renderers[0].name, Is.EqualTo("Barrier_LOD0"));
+            Assert.That(lods[1].renderers[0].name, Is.EqualTo("Barrier_LOD1"));
+        }
+
         internal static Mesh ToMesh(LodSurface surface)
         {
             var mesh = new Mesh { indexFormat = surface.positions.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
