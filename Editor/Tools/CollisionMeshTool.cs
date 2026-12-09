@@ -1103,8 +1103,9 @@ namespace SashaRX.UnityMeshLab
             if (!CanExportFbx) return;
             var staged = PrepareSidecars();
             if (staged == null) return;
-            try { ctx.Assets.ExportCollisionEntries(ctx.MeshEntries, staged, overwriteSource); }
-            finally { foreach (var data in staged.Values) UnityEngine.Object.DestroyImmediate(data); }
+            // The save takes the staged sidecars over: they are destroyed when its last file is written.
+            ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, overwriteSource,
+                () => { foreach (var data in staged.Values.Where(d => d != null)) UnityEngine.Object.DestroyImmediate(data); });
         }
 
         // Caller owns the staged assets; preparation never persists an unconfirmed result.
