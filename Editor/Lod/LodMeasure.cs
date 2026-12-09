@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -30,21 +32,29 @@ namespace SashaRX.UnityMeshLab
             float area = 0;
             for (int t = 0; t + 2 < from.Length; t += 3) area += Area(positions[from[t]], positions[from[t + 1]], positions[from[t + 2]]);
             float worst = 0;
-            for (int t = 0; t + 2 < from.Length; t += 3)
+            var gate = new object();
+            // Triangle after triangle on the cores: the tree is only read, and the answer is a maximum,
+            // the same whatever order the ranges end in.
+            Parallel.ForEach(Partitioner.Create(0, from.Length / 3, 256), range =>
             {
-                Vector3 a = positions[from[t]], b = positions[from[t + 1]], c = positions[from[t + 2]];
-                int n = area > 0 ? Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(samples * Area(a, b, c) / area)), 1, 64) : 1;
-                for (int i = 0; i <= n; i++)
-                    for (int j = 0; i + j <= n; j++)
-                    {
-                        float u = (float)i / n, v = (float)j / n;
-                        var point = a + (b - a) * u + (c - a) * v;
-                        float distance = Mathf.Sqrt(tree.FindNearest(point).distSq);
-                        if (distance > worst) worst = distance;
-                    }
-                // However small the triangle, its edges' midpoints and its centre are measured.
-                worst = Mathf.Max(worst, Nearest((a + b) * .5f), Nearest((b + c) * .5f), Nearest((c + a) * .5f), Nearest((a + b + c) / 3));
-            }
+                float local = 0;
+                for (int t = range.Item1 * 3; t < range.Item2 * 3; t += 3)
+                {
+                    Vector3 a = positions[from[t]], b = positions[from[t + 1]], c = positions[from[t + 2]];
+                    int n = area > 0 ? Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(samples * Area(a, b, c) / area)), 1, 64) : 1;
+                    for (int i = 0; i <= n; i++)
+                        for (int j = 0; i + j <= n; j++)
+                        {
+                            float u = (float)i / n, v = (float)j / n;
+                            var point = a + (b - a) * u + (c - a) * v;
+                            float distance = Mathf.Sqrt(tree.FindNearest(point).distSq);
+                            if (distance > local) local = distance;
+                        }
+                    // However small the triangle, its edges' midpoints and its centre are measured.
+                    local = Mathf.Max(local, Nearest((a + b) * .5f), Nearest((b + c) * .5f), Nearest((c + a) * .5f), Nearest((a + b + c) / 3));
+                }
+                lock (gate) worst = Mathf.Max(worst, local);
+            });
             return worst;
 
             float Nearest(Vector3 point) => Mathf.Sqrt(tree.FindNearest(point).distSq);

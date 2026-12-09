@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+- LOD Generator: the measure every level is held to (`LodDistance.Measure`, the two-sided distance between a level and its source) and the report's Hausdorff distance (`LodMeasure.Hausdorff`) query the surfaces on all cores instead of one. The answer is a maximum of independent queries, so the numbers are the same bit for bit. Outside Unity on 4 cores, a 200,000-triangle source: 1.3 s → 0.42 s a measure (a chain measures every try of every level), Hausdorff 4.0 s → 1.7 s. Not run in Unity yet.
+
 ### Fixed
 - LOD Generator: Reduction per LOD and its Set button fit a field's width together (`UiFields.Slider` with a row action), so the settings column no longer scrolls sideways and Fine-tuning's Defaults is no longer cut. The preview's Source / LOD buttons stand in one row after a Show label instead of one under the other.
 
