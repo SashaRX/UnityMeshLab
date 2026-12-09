@@ -286,7 +286,7 @@ namespace SashaRX.UnityMeshLab
                 var newMr = lod0Child.AddComponent<MeshRenderer>();
                 // A visible preview's material is not the root's own: the child would keep it
                 // after the preview restores the root, which this move destroys.
-                newMr.sharedMaterials = UvToolHub.OriginalPreviewMaterials(rootMr, forAssetWrite: true);
+                newMr.sharedMaterials = PreviewMaterials.Original(rootMr, forAssetWrite: true);
                 RendererSettings.Copy(rootMr, newMr, includeMaterials: false);
                 GameObjectUtility.SetStaticEditorFlags(lod0Child, GameObjectUtility.GetStaticEditorFlags(root));
                 Undo.DestroyObjectImmediate(rootMr);

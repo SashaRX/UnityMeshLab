@@ -805,7 +805,11 @@ namespace SashaRX.UnityMeshLab
             return rewritten;
         }
 
-        static float ComputeMeshDiagonal(Mesh mesh, Transform xform)
+        /// <summary>
+        /// World-space AABB diagonal of <paramref name="mesh"/>: the scale reference for
+        /// normalizing perpendicular fine→shell distances (also used by HierarchicalDiag).
+        /// </summary>
+        internal static float ComputeMeshDiagonal(Mesh mesh, Transform xform)
         {
             var verts = mesh.vertices;
             if (verts == null || verts.Length == 0) return 0f;

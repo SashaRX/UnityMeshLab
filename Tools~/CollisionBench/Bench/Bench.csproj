@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Named as the package's test assembly: its internals are open to that name. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <AssemblyName>SashaRX.UnityMeshLab.Tests.Editor</AssemblyName>
+    <RootNamespace>Bench</RootNamespace>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);NU1701;CS0618</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(MeshLabBin)/SashaRX.UnityMeshLab.Editor.dll" />
+    <Reference Include="$(MeshLabBin)/SashaRX.UnityMeshLab.Core.dll" />
+    <Reference Include="$(MeshLabBin)/SashaRX.UnityMeshLab.Probes.dll" />
+    <Reference Include="$(MeshLabBin)/SashaRX.UnityMeshLab.Visibility.dll" />
+    <Reference Include="$(UnityPatched)/UnityEngine.dll" />
+    <Reference Include="$(UnityPatched)/UnityEditor.dll" />
+    <Reference Include="$(UnityPatched)/UnityShim.dll" />
+    <Compile Include="../../../Tests/Editor/ConvexHullTests.cs" LinkBase="Tests" />
+    <Compile Include="../../../Tests/Editor/CollisionShapesTests.cs" LinkBase="Tests" />
+    <Compile Include="../../../Tests/Editor/CollisionTestShapes.cs" LinkBase="Tests" />
+    <Compile Include="../../../Tests/Editor/CollisionReportTests.cs" LinkBase="Tests" />
+    <PackageReference Include="NUnit" Version="3.13.3" />
+    <PackageReference Include="NUnitLite" Version="3.13.3" />
+  </ItemGroup>
+</Project>

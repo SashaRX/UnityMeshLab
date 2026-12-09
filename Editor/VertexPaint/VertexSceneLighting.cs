@@ -165,6 +165,18 @@ namespace SashaRX.UnityMeshLab
             return result;
         }
 
+        /// <summary>
+        /// The same capture for another reading of the same model (its meshes in the same order, as each variant of
+        /// an export batch reads its own copies): the scene is read once for the batch, so a light changed while the
+        /// batch runs does not reach the variants still to come. Null when the model has a different mesh count.
+        /// </summary>
+        public VertexSceneLighting For(VertexPaintModel model)
+        {
+            if (model == null || model.meshes.Count != meshes.Count) return null;
+            return new VertexSceneLighting(beauty, modelToWorld, diagonal, layers, lightmaps, probeGrids, model.meshes,
+                meshLods, casters, Summary);
+        }
+
         public Color[] Light(VertexPaintMesh mesh, VertexLightParts parts)
         {
             if (mesh == null) return null;

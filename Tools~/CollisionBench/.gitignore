@@ -1,0 +1,4 @@
+# The repository ignores *.csproj (Unity writes its own); these three are the bench's sources.
+!*.csproj
+bin/
+obj/
