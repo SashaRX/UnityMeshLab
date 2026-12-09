@@ -289,18 +289,16 @@ namespace SashaRX.UnityMeshLab
         // where an overwrite asks for its own file.
         HashSet<string> approvedOverwrites;
 
-        // What the full save found it would change in each file (LeaveOutUnchangedFiles), worded for the overwrite question.
-        readonly Dictionary<string, string> fileChanges = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
         // Asks once which of the groups' files to overwrite. Null when a tool chooses the paths itself. Each row says what
-        // the save changes in its file: what the full save found, else the channels asked and the sidecar's collision.
+        // the save changes in its file: what the full save found (fileChanges, from LeaveOutUnchangedFiles), else the
+        // channels asked and the sidecar's collision.
         HashSet<string> AskOverwrites(IEnumerable<KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>> groups, FbxExportIntent intent,
-            IReadOnlyDictionary<string, Uv2DataAsset> collisions = null)
+            IReadOnlyDictionary<string, Uv2DataAsset> collisions = null, IReadOnlyDictionary<string, string> fileChanges = null)
         {
             if (ToolExportPathChooser != null) return null;
             string Changes(string path)
             {
-                if (fileChanges.TryGetValue(path, out string found)) return found;
+                if (fileChanges != null && fileChanges.TryGetValue(path, out string found)) return found;
                 Uv2DataAsset data = null;
                 if ((intent & FbxExportIntent.Collision) != 0) collisions?.TryGetValue(path, out data);
                 return FbxSaveChanges.Join(FbxSaveChanges.OfIntent(intent), FbxSaveChanges.OfCollision(data));
@@ -1433,8 +1431,9 @@ namespace SashaRX.UnityMeshLab
             var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
             if (fbxGroups.Count == 0) { UvtLog.Error("[FBX Export] No processed meshes to export."); return false; }
             // The full save takes only the files it would change: one with nothing to write is neither asked about nor queued.
-            fileChanges.Clear();
-            if (intent == FbxExportIntent.All && LeaveOutUnchangedFiles(fbxGroups) == 0)
+            // What the full save found it would change in each file, worded for this save's overwrite question only.
+            var fileChanges = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (intent == FbxExportIntent.All && LeaveOutUnchangedFiles(fbxGroups, fileChanges) == 0)
             {
                 UvtLog.Info("[FBX Export] Nothing to save: no file of the model holds an edit.");
                 return false;
@@ -1443,8 +1442,7 @@ namespace SashaRX.UnityMeshLab
             // One question for every file this save would overwrite, before anything is written.
             if (overwriteSource)
             {
-                try { approvedOverwrites = AskOverwrites(fbxGroups, intent); }
-                finally { fileChanges.Clear(); }
+                approvedOverwrites = AskOverwrites(fbxGroups, intent, fileChanges: fileChanges);
                 if (approvedOverwrites != null && approvedOverwrites.Count == 0)
                 {
                     approvedOverwrites = null;
@@ -1496,7 +1494,7 @@ namespace SashaRX.UnityMeshLab
         // lightmap UV baseline, which only takes edits away), no structure change, no weld import to retry. Each is named
         // in the log. What each file left would change is noted in fileChanges for the overwrite question. Answers the
         // files left.
-        int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups)
+        int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, Dictionary<string, string> fileChanges)
         {
             var unchanged = new List<string>();
             foreach (var kv in fbxGroups)
