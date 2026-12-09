@@ -91,6 +91,11 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Model
         {
             public Target target = Target.Static;
+            /// <summary>
+            /// Triangles of the model's collider at most, over all the parts made, 0 for no limit: over it the
+            /// parts made as a proxy are loosened (<see cref="CollisionBudget"/>).
+            /// </summary>
+            public int maxTriangles;
             public List<Choice> rows = new List<Choice>();
         }
 

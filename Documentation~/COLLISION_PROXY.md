@@ -448,10 +448,56 @@ a stair's flight are one element each, and one element is one convex shape here.
 needs a collider made by hand, or to stand still. A pallet truck comes out as its body, its two
 forks, the pole and the handle; a bench as its seat, its back and two sides.
 
+### A triangle limit for the model
+
+**Model Max Triangles** (beside Body, 0 for none) is a limit on the model's collider over all
+the parts made: `CollisionBudget.Fit`. The parts are made as their rows say; where they come to
+more than the limit, the ones made as a proxy give triangles, and nothing else does (a hull, a
+compound, a wrap and a LOD count as they are; a collision mesh kept as made by hand is not
+counted):
+
+1. Each proxy is tried with its tolerance one step looser: four even steps up to 1.75× the
+   tolerance (×1.15, ×1.32, ×1.52, ×1.75).
+2. The step taken is the one that gives the most triangles for the distance it adds between
+   the collider and the model (triangles saved / units of tolerance added): a small part with
+   many triangles gives before a large one.
+3. This goes on until the model fits or no proxy has a step left. A part loosened further than
+   the limit needed in the end is taken back.
+
+A part's row says in the result how far it was loosened ("Tolerance raised to fit the model's
+limit of N triangles … 1.5× the tolerance"), and the result has a line for the model: within
+the limit, with how many parts were loosened, or over it. **A limit the model cannot meet is
+said, never forced**: the tolerance decides what a proxy is, and past 1.75× it stops being the
+part's collider. Measured: at 2.25× (as far as a row's own Max Triangles may raise it) the loop
+of a pallet truck's handle and of a pram's closes into a plate; at 1.75× both are still tubes.
+What to do over the limit is the user's choice the result names: a higher limit, or a lighter
+method for a part (a hull, a compound, None for what the player never reaches).
+
+A part with several tries is read once (`CollisionProxy.Read`) but each try costs a build of
+the part: a model over its limit takes up to four more builds per proxy, on the job's worker.
+
+Measured on the 23 models, each source mesh a part by Auto (`run.sh bench … budget`), with the
+limit at a share of what the model comes to without one (`MODEL_SHARE`):
+
+| | triangles | miss p95 | miss max | air p95 | air max | models within the limit |
+|---|---|---|---|---|---|---|
+| no limit | 329 | 0.72 | 1.69 | 0.83 | 1.78 | |
+| limit at 70% | 238 | 1.04 | 2.54 | 1.40 | 2.59 | 12 of 23 |
+| limit at 50% | 231 | 1.12 | 2.50 | 1.52 | 2.70 | 6 of 23 |
+
+So the limit takes about a quarter of the triangles where the model allows it, at one and a
+half times the miss, and half of the models do not come down to 70%: tube models hardly give
+(Bench_Metal_A 872 → 868, Generic_Chair_Office_A_01 231 → 229: a tube keeps its section at any
+tolerance), and what is boxes and hulls already has nothing to give (Ladder_Handrails). Where
+it gives, it gives in jumps: a fence of posts and rails becomes one thin box at the first step
+(RoofFence.001 156 → 12, SportFence_Fence_A_Short 120 → 48), a dumpster's wheels become boxes
+(558 → 299). The limit is a way to say what a model may cost and to see which models are over
+it, not a way to make any model fit.
+
 ## What follows
 
-- A triangle limit for the whole model split between its parts, and a live preview: each
-  row's result made in the background and the Scene view coloured by method.
+- A live preview: each row's result made in the background and the Scene view coloured by
+  method.
 - The plan's rules run in batch through Prepare.
 
 ## Measuring again

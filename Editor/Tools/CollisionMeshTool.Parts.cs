@@ -29,6 +29,9 @@ namespace SashaRX.UnityMeshLab
         // The plan the last generation was made by, as text: saved with its collision, and what the rows'
         // results are compared against. Null with no result of this mode.
         string madePlan;
+        // What the model's triangle limit came to in the last generation, null with no limit.
+        CollisionBudget.Result modelBudget;
+        internal CollisionBudget.Result ModelBudget => modelBudget;
         bool madeOutOfDate;
         // What the last generation made of each part, by its row, and the meshes it joined into each.
         readonly Dictionary<string, CollisionReport.Node> madeByRow = new Dictionary<string, CollisionReport.Node>(StringComparer.Ordinal);
@@ -440,6 +443,7 @@ namespace SashaRX.UnityMeshLab
             replacedHandMade.Clear();
             handMadeReport.Clear();
             madePlan = null;
+            modelBudget = null;
             madeOutOfDate = false;
         }
 
@@ -462,6 +466,13 @@ namespace SashaRX.UnityMeshLab
                 "Dynamic: the model moves (a Rigidbody), and physics collides only convex shapes on it: a hull or a primitive per part.",
                 (int)plan.target, TargetOptions);
             if (EditorGUI.EndChangeCheck()) Change(() => plan.target = (CollisionPlan.Target)target);
+            EditorGUI.BeginChangeCheck();
+            int limit = UiFields.IntSlider("Model Max Triangles",
+                "Most triangles of the model's collider over all the parts made here, 0 for no limit. Over it the parts made as a proxy are loosened, " +
+                "a small step of tolerance at a time and up to 1.75×, the part that gives the most triangles for the distance it adds first; the result says which and how far. " +
+                "A hull, a compound, a wrap and a LOD count as they are, a collision mesh kept as made by hand is not counted. A limit the model cannot meet is said, never forced.",
+                plan.maxTriangles, 0, 8192);
+            if (EditorGUI.EndChangeCheck()) Change(() => plan.maxTriangles = limit);
 
             shownRows.Clear();
             int hiddenBelow = int.MaxValue;
@@ -1057,7 +1068,8 @@ namespace SashaRX.UnityMeshLab
         // parts of their own taken out of them as sources of their own, after their part; then every one is
         // built. A part is one piece of work; its build looks at the cancel between its steps. wrap: whether
         // the Remesh library is on, read on the main thread.
-        static void BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
+        // Returns what the model's triangle limit came to, null with no limit.
+        static CollisionBudget.Result BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
         {
             var all = new List<Source>();
             var numbered = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1077,9 +1089,57 @@ namespace SashaRX.UnityMeshLab
                 if (part.error != null || part.positions == null || !IsBuilt(part)) continue;
                 BuildPart(part, target, worker, done => worker.Report((index + done) / all.Count, part.path));
             }
+            var budget = plan.maxTriangles > 0 ? FitModel(all, plan.maxTriangles, worker) : null;
             parts.Clear();
             parts.AddRange(all);
             worker.Report(1f);
+            return budget;
+        }
+
+        // The model's triangle limit over the parts as they were built: the proxies loosened for it are the parts' now.
+        static CollisionBudget.Result FitModel(List<Source> all, int limit, UiJobWorker worker)
+        {
+            var counted = new List<CollisionBudget.Part>();
+            var of = new List<Source>();
+            foreach (var part in all)
+            {
+                if (part.error != null || part.positions == null || part.apartWhole || !IsBuilt(part)) continue;
+                var one = new CollisionBudget.Part();
+                switch (part.decision.method)
+                {
+                    case CollisionPlan.Method.Proxy:
+                        if (part.proxy == null || !part.proxy.ok) continue;
+                        one.positions = part.positions;
+                        one.indices = part.indices;
+                        one.settings = CollisionPlan.Proxy(part.row);
+                        one.proxy = part.proxy;
+                        break;
+                    case CollisionPlan.Method.Lod:
+                        one.triangles = part.indices.Length / 3;
+                        break;
+                    case CollisionPlan.Method.Wrap:
+                    case CollisionPlan.Method.Compound:
+                        if (part.madeIndices == null) continue;
+                        one.triangles = part.madeIndices.Length / 3;
+                        break;
+                    default:
+                        if (part.shape == null || !part.shape.ok) continue;
+                        one.triangles = part.shape.triangles;
+                        break;
+                }
+                counted.Add(one);
+                of.Add(part);
+            }
+            var budget = CollisionBudget.Fit(limit, counted, worker.Token, done => worker.Report(done, "the model's triangle limit"));
+            for (int i = 0; i < counted.Count; i++)
+            {
+                if (!counted[i].loosened) continue;
+                of[i].proxy = counted[i].proxy;
+                of[i].madePositions = counted[i].proxy.positions;
+                of[i].madeIndices = counted[i].proxy.indices;
+                of[i].node.modelLimit = limit;
+            }
+            return budget;
         }
 
         // A part's geometry in its frame: its meshes, without the elements that are parts of their own.
