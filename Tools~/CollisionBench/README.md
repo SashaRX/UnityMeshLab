@@ -11,7 +11,9 @@ Tools~/CollisionBench/run.sh bench <models dir> <out dir> [methods] [name filter
 ```
 
 Methods: `proxy` (the default: the model's parts whole, `CollisionProxy.Build`; settings from the
-environment: `TOLERANCE`, `MAX_TRIANGLES`, `MIN_DETAIL`), `shapes` (the collision shapes
+environment: `TOLERANCE`, `MAX_TRIANGLES`, `MIN_DETAIL`), `hull` and `primitive` (one convex shape
+per mesh, `CollisionConvex.Build`: its hull, or the closest of box, capsule and sphere;
+`TOLERANCE`, `MAX_VERTICES`), `shapes` (the collision shapes
 pipeline, `CollisionShapes.Build`: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`), `simplified`
 (`CollisionSimplifier.Simplify`: `TRIANGLES`, `MAX_ERROR`, `FEATURE_ANGLE`) and `convex` (the
 convex decomposition, through `CollisionMeshBuilder`). Several are given comma separated.

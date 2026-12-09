@@ -18,7 +18,7 @@ namespace Bench
                 return new NUnitLite.AutoRun(typeof(Program).Assembly).Execute(args.Skip(1).ToArray());
             if (args.Length < 3)
             {
-                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: proxy, shapes, simplified, convex");
+                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: proxy, hull, primitive, shapes, simplified, convex");
                 return 2;
             }
             string models = args[0], output = args[1];
@@ -68,7 +68,7 @@ namespace Bench
         }
 
         // Every file a run writes for a model: its source, its hand-made collider, a result per method.
-        static readonly string[] Kinds = { "source", "hand", "proxy", "shapes", "simplified", "convex" };
+        static readonly string[] Kinds = { "source", "hand", "proxy", "hull", "primitive", "shapes", "simplified", "convex" };
 
         static float Setting(string name, float fallback) =>
             Environment.GetEnvironmentVariable(name) is string text ? float.Parse(text, CultureInfo.InvariantCulture) : fallback;
@@ -100,6 +100,19 @@ namespace Bench
                     if (!result.ok) return "ERROR " + result.error;
                     made.Add(new Group { name = source.name + "_proxy", positions = result.positions, indices = result.indices });
                     return $"[elements={result.elements} boxes={result.boxes} hulls={result.hulls} surfaces={result.surfaces} absorbed={result.absorbed} leftOut={result.leftOut} raised={result.raisedTo / result.tolerance:F1}x{(result.overLimit ? " OVER" : "")}]";
+                }
+                case "hull":
+                case "primitive":
+                {
+                    // One convex shape per source mesh: its hull (a box where one follows it), or the closest primitive.
+                    var settings = CollisionConvex.Settings.Default;
+                    settings.want = method == "hull" ? CollisionConvex.Want.Hull : CollisionConvex.Want.Primitive;
+                    settings.tolerance = Setting("TOLERANCE", settings.tolerance);
+                    settings.maxVertices = (int)Setting("MAX_VERTICES", settings.maxVertices);
+                    var result = CollisionConvex.Build(source.positions, source.indices, settings);
+                    if (!result.ok) return "ERROR " + result.error;
+                    made.Add(new Group { name = source.name + "_" + result.kind.ToString().ToLowerInvariant(), positions = result.positions, indices = result.indices });
+                    return $"[{result.kind} air={result.air / result.diagonal:P1}]";
                 }
                 case "simplified":
                 {
