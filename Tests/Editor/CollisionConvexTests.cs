@@ -170,12 +170,17 @@ namespace SashaRX.UnityMeshLab.Tests
             var axis = Quaternion.AngleAxis(40, Vector3.up) * Vector3.right;
             Turn(Quaternion.AngleAxis(40, Vector3.up));
 
+            // The mesh stands around its capsule, so the rod is as much thicker and longer as its corners stand out.
+            float thick = 0;
+            foreach (var p in rod.positions) thick = Mathf.Max(thick, new Vector2(p.y, p.z).magnitude);
+            Assert.That(thick, Is.InRange(.2f, .2f * 1.08f));
             var result = Build(CollisionConvex.Want.Primitive);
             Assert.That(result.kind, Is.EqualTo(CollisionConvex.Kind.Capsule));
-            Assert.That(result.radius, Is.EqualTo(.2f).Within(.005f));
-            Assert.That(result.height, Is.EqualTo(3.4f).Within(.02f));
+            Assert.That(result.radius, Is.EqualTo(thick).Within(.005f));
+            Assert.That(result.height, Is.EqualTo(3f + thick * 2).Within(.02f));
             Assert.That(Mathf.Abs(Vector3.Dot(result.axes[0], axis)), Is.EqualTo(1).Within(.01f));
-            Assert.That(result.air, Is.LessThan(.02f));
+            // Its mesh stands around it again, by its corners over its sides.
+            Assert.That(result.air, Is.LessThan(thick * .15f));
         }
 
         [Test]
@@ -188,6 +193,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(Outside(box), Is.LessThan(1e-3f));
             var sphere = Build(CollisionConvex.Want.Sphere);
             var capsule = Build(CollisionConvex.Want.Capsule);
+            // Their meshes too: the faces between a round shape's corners stand outside it.
+            Assert.That(Outside(sphere), Is.LessThan(1e-3f));
+            Assert.That(Outside(capsule), Is.LessThan(1e-3f));
             float half = capsule.height * .5f - capsule.radius;
             foreach (var p in points)
             {
@@ -195,6 +203,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 float along = Mathf.Clamp(Vector3.Dot(p - capsule.center, capsule.axes[0]), -half, half);
                 Assert.That((p - capsule.center - capsule.axes[0] * along).magnitude, Is.LessThanOrEqualTo(capsule.radius * 1.0001f));
             }
+        }
+
+        [Test]
+        public void SphereAroundABox_ItsMeshHoldsTheCornersBetweenItsOwn()
+        {
+            Box(-1, -1, -1, 1, 1, 1);
+            var sphere = Build(CollisionConvex.Want.Sphere);
+            Assert.That(sphere.radius, Is.EqualTo(Mathf.Sqrt(3)).Within(1e-4f));
+            Assert.That(Outside(sphere), Is.LessThan(1e-4f));
+            // No farther out than the faces need: a twelve-sided ring's corners stand a few hundredths over its sides.
+            foreach (var p in sphere.positions) Assert.That(p.magnitude, Is.InRange(sphere.radius, sphere.radius * 1.08f));
         }
 
         [Test]

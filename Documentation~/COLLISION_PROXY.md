@@ -196,8 +196,10 @@ space under the seat. That is the price of one cheap collider, and the answer to
 per part of the model (the tree of parts below), not a cut through the parts. On these models
 every primitive came out a box: none of them is a ball or a rod.
 
-A sphere and a capsule are also given as a mesh (12 sides, 62 and 74 points), so that they
-travel as `_COL_Hull{N}` like any hull; reading such a mesh back as a SphereCollider or a
+A sphere and a capsule are also given as a mesh (12 sides, 62 and 74 points) that stands
+around the shape, its faces on it and its corners a few hundredths of the radius out, so that
+the mesh holds every point of the model as the shape does and travels as `_COL_Hull{N}` like
+any hull; which primitive is closest is measured on the shapes themselves; reading such a mesh back as a SphereCollider or a
 CapsuleCollider in Prepare comes with the tab.
 
 ## What follows
