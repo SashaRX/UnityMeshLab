@@ -1214,7 +1214,7 @@ namespace SashaRX.UnityMeshLab
             // into its node and mesh; refused, it stays pending for this group's next save.
             if (ctx?.LodGroup != null && lod0RenameGroup == ctx.LodGroup)
             {
-                ctx.LodGroup = LodSourceRename.Apply(ctx.LodGroup);
+                ctx.LodGroup = LodSourceRename.Apply(ctx.LodGroup, askToSaveScenes: !asksNothing);
                 lod0RenameGroup = ctx.LodGroup != null && LodSourceRename.Find(ctx.LodGroup).Count > 0 ? ctx.LodGroup : null;
             }
 #endif
@@ -1657,6 +1657,70 @@ namespace SashaRX.UnityMeshLab
                 }, scope, (i, done) => SaveFile(i, done, sliced: true));
         }
 
+        /// <summary>
+        /// The hub's full save (Overwrite FBX: channels, generated LODs, sidecar collision, edited faces) of every file of
+        /// the context's model, in steps of the caller's job: no question is asked and no job of its own is started, the
+        /// files are written where <see cref="ToolExportPathChooser"/> puts them (a batch puts them over their sources).
+        /// <paramref name="sliced"/>: the steps are a job's (the FBX read on a worker, the editor drawing meanwhile); else they
+        /// run in the call that drains them. A file the document edit refuses is not rebuilt: it is left as it was, the
+        /// reason in the Console. <paramref name="done"/> hears the files written; it is not called when the steps are
+        /// stopped first, and a file not reached is then as it was.
+        /// </summary>
+        internal IEnumerator<float> SaveModelSteps(bool sliced, Action<IReadOnlyList<string>> done)
+        {
+            var written = new List<string>();
+            if (ctx?.MeshEntries == null || ctx.MeshEntries.Count == 0 || ToolExportPathChooser == null)
+            {
+                if (ToolExportPathChooser == null) UvtLog.Warn("[FBX Export] A save in steps needs the paths chosen by the caller; nothing was written.");
+                done(written);
+                yield break;
+            }
+            RestoreAllPreviews();
+            foreach (var entry in ctx.MeshEntries)
+                if (entry != null) ImportOf(entry);
+            string sourceFbxFile = FbxExport.ResolveSourceFbxPath(ctx.MeshEntries, ctx.LodGroup, ctx.SourceFbxPath);
+            var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
+            using (var check = LeaveOutUnchangedFilesSteps(fbxGroups))
+                while (check.MoveNext())
+                    if (sliced) yield return .2f * check.Current;
+            if (fbxGroups.Count == 0)
+            {
+                UvtLog.Info("[FBX Export] Nothing to save: no file of the model holds an edit.");
+                done(written);
+                yield break;
+            }
+            var chosen = new List<(string source, string output, List<(MeshEntry entry, Mesh resultMesh)> group)>();
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in fbxGroups)
+                if (TryChooseNarrowExportPath(kv.Key, FbxExportIntent.All, true, out string output, taken)) chosen.Add((kv.Key, output, kv.Value));
+            var rebuilds = new HierarchyExportBatch();
+            int reached = 0;
+            asksNothing = true;
+            BeginSourceSaves();
+            try
+            {
+                for (; reached < chosen.Count; reached++)
+                {
+                    var (source, output, group) = chosen[reached];
+                    if (InputsGone(source, group)) break;
+                    using var steps = SaveDocumentGroup(source, group, output, true, rebuilds, ok => { if (ok) written.Add(source); }, sliced);
+                    while (steps.MoveNext())
+                        if (sliced) yield return .2f + .8f * (reached + Mathf.Clamp01(steps.Current)) / chosen.Count;
+                }
+            }
+            finally
+            {
+                for (int i = reached; i < chosen.Count; i++) MarkUnsaved(chosen[i].group);
+                try { EndSourceSaves(); }
+                finally { asksNothing = false; }
+            }
+            done(written);
+        }
+
+        // A save in a caller's steps (SaveModelSteps) asks nothing: a file the document edit refuses is left as it was, and
+        // LOD0's name is written only when no open scene with unsaved changes holds the model (no prompt to save them).
+        bool asksNothing;
+
         // One file of the hub's full save, in steps (FbxChannelWrite.WriteSteps); done hears whether it was written, and
         // is not called when the steps are stopped before their end (the file untouched, its edits left unsaved). Each
         // phase's seconds go to the log when the file is done (the write's own phases come in under it), the line saying
@@ -1948,6 +2012,11 @@ namespace SashaRX.UnityMeshLab
             string outputFbxPath, bool overwriteSource, string reason, HierarchyExportBatch rebuilds)
         {
             UvtLog.Warn($"[FBX Export] '{sourceFbxPath}': {reason}.");
+            if (asksNothing)
+            {
+                UvtLog.Warn($"[FBX Export] '{sourceFbxPath}' is left as it was: a save that asks nothing does not rebuild a file. Save it from its tab to choose.");
+                return false;
+            }
             int choice = UiDialogs.Choose("Rebuild FBX?",
                 $"'{System.IO.Path.GetFileName(sourceFbxPath)}' cannot take this save as an edit of the file:\n\n{reason}.\n\n" +
                 "A rebuild re-exports every mesh from Unity's data through the FBX Exporter: polygons become triangles, " +

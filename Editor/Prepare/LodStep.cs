@@ -1,0 +1,155 @@
+// LodStep.cs — the LOD step, after Materials and before UV2: a model with no LOD levels gets them made by LOD Gen's
+// core and written into its FBX, so the UV2 step after it transfers the lightmap UV to them and the Collision step
+// finds the model whole. Off in a recipe until it is turned on.
+//
+// The levels are LOD Gen's (ModelLods.Make: the same core, its ceilings and pixel errors, the hub's save as Overwrite
+// FBX writes it), on an instance of the model in a preview scene. A model that has levels, made by hand or by an
+// earlier run, is left as it is: the step only fills what is missing, and a second run changes nothing. To make a
+// model's levels again, use LOD Gen.
+//
+// It takes seconds, so it runs in steps (ISlicedImporterStep): in a job's run (the Prepare tab, the Prepare menu
+// items, a recipe's Run on Import: PrepareJob) the levels are made and the FBX is read on workers, the editor drawing
+// meanwhile, and only the write with its import is one step. In batch mode the same runs in the call. One call in
+// the editor itself (PrepareRunner.Apply from code) would hold it for those seconds: there the step makes nothing
+// and says where to run it.
+//
+// It changes the model's file, whichever target the run prepares (a model, or a prefab or a scene object made from
+// one: every object made from the model follows; the file's change has no Undo).
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class LodStep : ISlicedImporterStep
+    {
+        internal const string StepName = "LOD";
+        const string Check = "LOD";
+
+        /// <summary>Makes a model's levels by its settings, in steps; <see cref="ModelLods.Make"/> unless a test gives another.</summary>
+        internal delegate IEnumerator<float> Maker(string modelPath, LodPipelineOps.Options options, bool sliced, Action<ModelLods> over);
+
+        readonly int count;
+        readonly Maker make;
+        readonly Func<string, int> levelsOf;
+
+        /// <param name="count">The levels made after LOD0, 1 to 4.</param>
+        /// <param name="make">The making; LOD Gen's when null. One given (a test's) also runs in one call in the editor.</param>
+        /// <param name="levelsOf">The levels a model has (1 with none); read from the model asset when null.</param>
+        internal LodStep(int count = ModelLods.DefaultCount, Maker make = null, Func<string, int> levelsOf = null)
+        {
+            this.count = Mathf.Clamp(count, 1, 4);
+            this.make = make;
+            this.levelsOf = levelsOf ?? (model => { ModelLods.Has(model, out int levels); return levels; });
+        }
+
+        public string Name => StepName;
+
+        public string Purpose => "A model with no LOD levels gets them made by LOD Gen and written into its FBX. A model that has levels is left as it is.";
+
+        public string SkipReason(PrepareContext context)
+        {
+            string model = context.Target.ModelPath;
+            if (model == null) return "it is not made from a model: there is no file to give levels";
+            if (!model.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return "only an FBX file can take levels";
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            return null;
+#else
+            return "the FBX Exporter package is not installed: the file cannot be written";
+#endif
+        }
+
+        public void Plan(PrepareContext context, PrepareReport report) => Needed(context.Target.ModelPath, report, true);
+
+        public void Apply(PrepareContext context, PrepareReport report)
+        {
+            // One call in the editor would hold it while the levels are made: seconds a model.
+            if (make == null && !Application.isBatchMode)
+            {
+                string model = context.Target.ModelPath;
+                if (Needed(model, report, false))
+                    report.Add(PrepareLevel.Warning, Subject(model), Check,
+                        "not made here: making the levels takes seconds, and this run is one call that would hold the editor for them. "
+                        + "Apply from the Prepare tab or Tools ▸ Mesh Lab ▸ Prepare ▸ Apply, which make them in the background, or in a batch run");
+                return;
+            }
+            using var steps = Run(context, report, false);
+            while (steps.MoveNext()) { /* one call: nothing draws between the steps */ }
+        }
+
+        public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => Run(context, report, true);
+
+        // Whether the model takes levels, or false with the line that says why not. planned: also the line that says what will be made.
+        bool Needed(string model, PrepareReport report, bool planned)
+        {
+            int has = levelsOf(model);
+            if (has > 1)
+            {
+                report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has {has} LOD levels: it is left as it is");
+                return false;
+            }
+            if (planned)
+                report.Add(PrepareLevel.Changed, Subject(model), Check,
+                    $"no LOD levels: {MeshValidation.Plural(count, "level is", "levels are")} made by LOD Gen and written into the FBX");
+            return true;
+        }
+
+        IEnumerator<float> Run(PrepareContext context, PrepareReport report, bool sliced)
+        {
+            string model = context.Target.ModelPath;
+            if (!Needed(model, report, false)) yield break;
+            // What the steps before changed in the importer is imported first: the levels are made of the model as it is then.
+            context.ImportPending();
+            var maker = make ?? ModelLods.Make;
+            ModelLods made = null;
+            bool over = false;
+            try
+            {
+                using (var steps = maker(model, ModelLods.Options(count), sliced, result => made = result))
+                    while (steps.MoveNext())
+                        if (sliced) yield return steps.Current;
+                over = true;
+            }
+            finally
+            {
+                if (!over)
+                    report.Add(PrepareLevel.Warning, Subject(model), Check,
+                        "the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
+            }
+            Report(model, made, report);
+        }
+
+        static void Report(string model, ModelLods made, PrepareReport report)
+        {
+            if (made == null)
+            {
+                report.Add(PrepareLevel.Warning, Subject(model), Check, "no levels were made (see the Console); the model is as it was");
+                return;
+            }
+            var lines = made.levels.Select(Line).ToList();
+            int levels = made.levels.Select(level => level.lodLevel).Distinct().Count();
+            if (made.written)
+                report.Add(PrepareLevel.Changed, Subject(model), Check,
+                    $"{MeshValidation.Plural(levels, "LOD level", "LOD levels")} made by LOD Gen and written into the FBX", lines);
+            else
+                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no levels were written: {made.refusal ?? "see the Console"}; the model is as it was", lines);
+            if (made.written && made.ungrouped)
+                report.Add(PrepareLevel.Warning, Subject(model), Check,
+                    "the FBX holds the levels, but LOD0's node has not taken its _LOD0 name yet (see the Console: an open scene that uses the model "
+                    + "has unsaved changes), so the import makes no LOD group and every level shows. Save the scene, then save the model from LOD Gen");
+            foreach (var level in made.levels.Where(level => level.targetNotReached && !string.IsNullOrEmpty(level.reductionNote)))
+                report.Add(PrepareLevel.Warning, $"'{level.meshName}'", Check, level.reductionNote);
+        }
+
+        // "SM_Bench_LOD1: 1 200 → 380 triangles (32%)".
+        static string Line(LodPipelineOps.LodInfo level)
+        {
+            int source = level.actualRatio > 0 ? Mathf.RoundToInt(level.simplifiedTris / level.actualRatio) : level.simplifiedTris;
+            return $"{level.meshName}: {source} → {MeshValidation.Plural(level.simplifiedTris, "triangle", "triangles")} ({level.actualRatio:P0})";
+        }
+
+        static string Subject(string model) => $"'{model}'";
+    }
+}
