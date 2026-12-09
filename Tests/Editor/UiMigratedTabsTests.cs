@@ -37,6 +37,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/VertexColorBakingTool.Layers.cs",
             "Editor/Tools/TextureAoBakePanel.cs",
             "Editor/Tools/LodGenerationTool.cs",
+            "Editor/Tools/LodGenerationTool.Preview.cs",
             "Editor/Tools/PivotTool.cs",
             "Editor/Tools/PivotTool.Elements.cs",
             "Editor/Tools/FoliageNormalsTool.cs",
