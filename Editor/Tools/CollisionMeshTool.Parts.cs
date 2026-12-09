@@ -274,11 +274,13 @@ namespace SashaRX.UnityMeshLab
                     yield return entry;
         }
 
+        // One past the last level the part has a mesh on: with LOD0 and LOD2 (LOD1 left out in Setup) LOD2 can be
+        // chosen, and LOD1 says at the read that the part has no mesh there.
         int LodLevels(Source source)
         {
-            var levels = new HashSet<int>();
-            foreach (var entry in LodEntries(source)) levels.Add(entry.lodIndex);
-            return Mathf.Max(1, levels.Count);
+            int last = 0;
+            foreach (var entry in LodEntries(source)) last = Mathf.Max(last, entry.lodIndex);
+            return last + 1;
         }
 
         // The colliders the plan comes to, as the tree words them: the row each mesh row goes to, and how many go to each.
