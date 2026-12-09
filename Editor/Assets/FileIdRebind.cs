@@ -97,20 +97,28 @@ namespace SashaRX.UnityMeshLab
         {
             var found = new List<string>();
             var read = For(AssetDatabase.AssetPathToGUID(modelPath));
-            foreach (string file in read != null ? read.Binary.OrderBy(f => f, StringComparer.Ordinal).ToList() : TextAssets())
+            // The project read for the model knows its binary users from the index; only a binary file the index has
+            // not read the dependencies of (none after ReadBinaryNames) is asked about by itself.
+            if (read != null) found.AddRange(read.BinaryUsers);
+            foreach (string file in read != null ? read.BinaryUnread.ToList() : TextAssets())
             {
                 if (read == null && StartsAsText(file)) continue;
                 if (AssetDatabase.GetDependencies(file, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase)) found.Add(file);
             }
-            return found;
+            found.Sort(StringComparer.Ordinal);
+            return found.Distinct(StringComparer.Ordinal).ToList();
         }
 
         static bool StartsAsText(string file)
         {
-            var head = new byte[5];
+            // A UTF-8 byte order mark before the header is text too (ReadAllText drops it).
+            var head = new byte[8];
+            int count;
             using (var stream = File.OpenRead(file))
-                if (stream.Read(head, 0, head.Length) < head.Length) return true;
-            return System.Text.Encoding.ASCII.GetString(head) == "%YAML";
+                count = stream.Read(head, 0, head.Length);
+            int at = count >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF ? 3 : 0;
+            if (count - at < 5) return true;
+            return System.Text.Encoding.ASCII.GetString(head, at, 5) == "%YAML";
         }
 
         /// <summary>
