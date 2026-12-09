@@ -253,7 +253,7 @@ namespace SashaRX.UnityMeshLab.Tests
             while (job.IsRunning && clock.ElapsedMilliseconds < 60000)
             {
                 job.Advance();
-                if (job.IsRunning) System.Threading.Thread.Sleep(1);
+                if (job.IsRunning) System.Threading.Thread.Yield();
             }
             Assert.IsFalse(job.IsRunning, "The job ended");
         }
@@ -293,7 +293,7 @@ namespace SashaRX.UnityMeshLab.Tests
             job.Advance(); // the model read and the plan made, in slices
             job.Cancel();
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Sleep(1); }
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
             Assert.AreEqual(UiJobOutcome.Cancelled, ended);
             Assert.IsNull(outcome, "A cancelled change is not told as made");
             CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)), "The file is as it was");
