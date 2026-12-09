@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
+- Light Probes ▸ Scene view: the links between the probes (a result's or the draft's) are drawn as one batch of segments instead of a line at a time, the line material set up once instead of for each of a level's tens of thousands of tetrahedra edges; the probes outside the Scene view's camera are left out of drawing and of the mouse test; the draft's selection is looked up through a set while it is drawn. What shows on screen is the same. Not run in Unity yet.
 - UV shells: the pairs of shells whose UV boxes overlap are found by sorting the shells along U and sweeping (`IntervalSweep` in `Editor/Core/Geometry/`) instead of comparing every pair: the overlap groups every repack and transfer reads, the overlapping pairs the repack logs, the transfer's source shells that overlap another, and the count of the UV0 weld's instance pairs in its verbose log. The weld kept its instance pairs in a table of every pair of shells, 400 MB for a leafy model of 20,000 shells; it now tests the two shells a weld would join when it asks. Each pair is still tested in full, so the results are the same. Outside Unity, 20,000 shells: 402 ms → 24 ms a pass. Not run in Unity yet.
 
 ### Changed
