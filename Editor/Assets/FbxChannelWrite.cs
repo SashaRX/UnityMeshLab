@@ -1055,6 +1055,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent,
             out FbxExportIntent channels, ICollection<string> skip = null)
         {
+            channels = FbxExportIntent.None;
             if (SavedAsIs(sourceFbxPath, sourceFbxPath, SavedContent(sourceFbxPath, entries, intent))) return false;
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             bool fileNormals = importer != null && importer.importNormals == ModelImporterNormals.Import;
