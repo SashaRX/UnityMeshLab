@@ -150,7 +150,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (mesh == null) return null;
             lock (gate)
+            {
                 if (kept.TryGetValue((mesh, parts), out var done)) return done;
+            }
 
             int index = IndexOf(mesh);
             var lit = (parts & VertexLightParts.Direct) != 0 ? ShadowedFor(index >= 0 ? meshLods[index] : mesh.lodIndex) : beauty;
