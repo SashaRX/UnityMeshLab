@@ -2645,7 +2645,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     workflow.OnDeactivate();
                     typeof(UvTransferWorkflow).GetMethod("ResetWorkingMeshesToFbx",
-                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(workflow, null);
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(workflow, new object[] { false });
                 }
                 canvas.Cleanup();
                 if (root) UnityEngine.Object.DestroyImmediate(root);

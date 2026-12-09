@@ -133,18 +133,18 @@ namespace SashaRX.UnityMeshLab.Tests
             record.Save(folder);
             Assert.IsFalse(Directory.Exists(folder) && Directory.GetFiles(folder).Length > 0);
 
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            // A scene of its own, never saved (an additive one is refused while the runner's untitled scene is unsaved).
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var go = new GameObject("Unsaved");
             try
             {
-                var go = new GameObject("Unsaved");
-                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
                 var renderer = go.AddComponent<MeshRenderer>();
                 Assert.IsNull(VisibilityHiddenRecord.IdOf(go));
                 Assert.IsNull(VisibilityHiddenRecord.EntryFor(go, new List<Renderer> { renderer }, "Unsaved", "Never seen"));
             }
             finally
             {
-                EditorSceneManager.CloseScene(scene, true);
+                Object.DestroyImmediate(go);
             }
         }
     }
