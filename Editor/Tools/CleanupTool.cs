@@ -649,12 +649,14 @@ namespace SashaRX.UnityMeshLab
         {
             if (meshReport == null || meshReport.weldCandidates.Count == 0) yield break;
 
-            using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Batch Weld");
+            using var _undo = MeshHygieneUtility.BeginSlicedUndo("Cleanup: Batch Weld");
             int welded = 0;
 
             foreach (var e in meshReport.weldCandidates)
             {
+                _undo.Pause();
                 yield return 0f;
+                _undo.Resume();
                 if (!MeshHygieneUtility.PrepareWritable(e, "Batch Weld", out var mesh))
                     continue;
 
@@ -677,13 +679,15 @@ namespace SashaRX.UnityMeshLab
         {
             if (meshReport == null || meshReport.degenerateEntries.Count == 0) yield break;
 
-            using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Remove Degenerate Triangles");
+            using var _undo = MeshHygieneUtility.BeginSlicedUndo("Cleanup: Remove Degenerate Triangles");
             int totalRemoved = 0;
             int affected = 0;
 
             foreach (var entry in meshReport.degenerateEntries)
             {
+                _undo.Pause();
                 yield return 0f;
+                _undo.Resume();
                 if (entry.keepsFaces) continue;
                 if (!MeshHygieneUtility.PrepareWritable(entry.entry, "Remove Degenerate Triangles", out var mesh))
                     continue;
@@ -716,13 +720,15 @@ namespace SashaRX.UnityMeshLab
         {
             if (meshReport == null || meshReport.duplicateEntries.Count == 0) yield break;
 
-            using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Remove Duplicate Faces");
+            using var _undo = MeshHygieneUtility.BeginSlicedUndo("Cleanup: Remove Duplicate Faces");
             int totalRemoved = 0;
             int affected = 0;
 
             foreach (var entry in meshReport.duplicateEntries)
             {
+                _undo.Pause();
                 yield return 0f;
+                _undo.Resume();
                 if (entry.keepsFaces) continue;
                 if (!MeshHygieneUtility.PrepareWritable(entry.entry, "Remove Duplicate Faces", out var mesh))
                     continue;
@@ -743,13 +749,15 @@ namespace SashaRX.UnityMeshLab
         {
             if (meshReport == null || meshReport.unusedVertEntries.Count == 0) yield break;
 
-            using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Remove Unused Vertices");
+            using var _undo = MeshHygieneUtility.BeginSlicedUndo("Cleanup: Remove Unused Vertices");
             int totalRemoved = 0;
             int affected = 0;
 
             foreach (var entry in meshReport.unusedVertEntries)
             {
+                _undo.Pause();
                 yield return 0f;
+                _undo.Resume();
                 if (entry.hasBlendShapes)
                 {
                     UvtLog.Warn($"[Cleanup] Skipped '{entry.entry.originalMesh?.name}' — blend shapes present.");
@@ -857,12 +865,14 @@ namespace SashaRX.UnityMeshLab
         {
             if (meshReport == null || meshReport.emptyUvEntries.Count == 0) yield break;
 
-            using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Strip Empty Channels");
+            using var _undo = MeshHygieneUtility.BeginSlicedUndo("Cleanup: Strip Empty Channels");
             int stripped = 0;
 
             foreach (var uvEntry in meshReport.emptyUvEntries)
             {
+                _undo.Pause();
                 yield return 0f;
+                _undo.Resume();
                 var entry = uvEntry.entry;
                 var channels = uvEntry.channels;
                 if (!MeshHygieneUtility.PrepareWritable(entry, "Strip Empty Channels", out var mesh))

@@ -295,11 +295,13 @@ namespace SashaRX.UnityMeshLab
         // A mesh a step: the job gives the editor its frame between two meshes.
         IEnumerator<float> FixMeshNormals()
         {
-            using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Fix Normals");
+            using var _undo = MeshHygieneUtility.BeginSlicedUndo("Cleanup: Fix Normals");
             int meshes = 0, vertices = 0;
             foreach (var d in Defects(MeshCheck.Normals))
             {
+                _undo.Pause();
                 yield return 0f;
+                _undo.Resume();
                 if (!d.fixable || !MeshHygieneUtility.PrepareWritable(d.entry, "Fix Normals", out var mesh)) continue;
                 var positions = mesh.vertices;
                 var triangles = MeshValidation.Triangles(mesh);
@@ -319,11 +321,13 @@ namespace SashaRX.UnityMeshLab
         // A mesh a step: the job gives the editor its frame between two meshes.
         IEnumerator<float> FixMeshEmptySubmeshes()
         {
-            using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Remove Empty Submeshes");
+            using var _undo = MeshHygieneUtility.BeginSlicedUndo("Cleanup: Remove Empty Submeshes");
             int removed = 0;
             foreach (var d in Defects(MeshCheck.EmptySubmeshes))
             {
+                _undo.Pause();
                 yield return 0f;
+                _undo.Resume();
                 if (!d.fixable || !MeshHygieneUtility.PrepareWritable(d.entry, "Remove Empty Submeshes", out var mesh)) continue;
                 int n = RemoveEmptySubmeshes(mesh, d.entry.renderer);
                 if (n == 0) continue;
