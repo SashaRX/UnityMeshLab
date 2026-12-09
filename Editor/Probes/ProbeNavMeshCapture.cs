@@ -245,7 +245,7 @@ namespace SashaRX.UnityMeshLab
             dropped = 0;
             if (share <= 0f && maxRaise <= 0f || triangles.Count == 0)
                 return triangles;
-            var corners = new Dictionary<Vector3Int, int>();
+            var corners = new Dictionary<Vector3Int, int>(GridKeyComparer.Cell3);
             var pieces = new DisjointSet(triangles.Count);
             for (int i = 0; i < triangles.Count; i++)
             {

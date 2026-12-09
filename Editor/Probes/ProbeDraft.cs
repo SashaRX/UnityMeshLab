@@ -475,7 +475,7 @@ namespace SashaRX.UnityMeshLab
         // For each point (a baked probe's place) the draft's probe within SameSpot of it, the nearest; -1 where none is.
         public int[] IndicesAt(IReadOnlyList<Vector3> points)
         {
-            var cells = new Dictionary<Vector3Int, List<int>>();
+            var cells = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int i = 0; i < probes.Count; i++)
             {
                 var key = Vector3Int.FloorToInt(probes[i].position / SameSpot);
