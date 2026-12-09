@@ -627,6 +627,8 @@ namespace SashaRX.UnityMeshLab
                         entry.sceneEditMesh = swap.shown;
                         SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh != null ? entry.fbxMesh : swap.full, swap.shown);
                         LodSourceReductions.Remember(swap.shown, swap.full);
+                        // A reduced merge (Merge Same-Material, unsaved) is still that merge: the save drops the merged-away nodes.
+                        MeshMergeRecords.Carry(swap.full, swap.shown);
                     }
                     else entry.sceneEditMesh = swap.shown == entry.fbxMesh ? null : swap.shown;
                 }
