@@ -44,21 +44,23 @@ it moves.
 ### F1. Prefab Builder repeats four other tabs (product level)
 
 `PrefabBuilderTool` (1,840 lines, the last legacy `IUvTool` with its own sections)
-has sections that other tabs own now:
+has sections that other tabs also have:
 
-| Prefab Builder section | Owner now | Shared code | Duplicated |
+| Prefab Builder section | Elsewhere | Shared code | Really duplicated |
 |---|---|---|---|
-| LOD Levels → Generate LODs / Regenerate | LOD Gen | `LodPipelineOps` | UI only |
-| Collision | Collision | `CollisionMeshBuilder` | UI + offset bake rows |
-| Split / Merge | Cleanup (identical rows) | `MeshSplitMerge` | ~120 lines of UI, twice |
+| Build Pipeline → Generate LODs | LOD Gen | `LodPipelineOps` | yes: the same generation |
+| Split / Merge | Cleanup (identical rows) | `MeshSplitMerge` | yes: ~120 lines of UI, twice |
+| LOD Levels (transitions, move a renderer, add / remove a level, ↻ Regenerate) | nowhere | `LodGroupUtility`, `LodPipelineOps` | no |
+| Collision (assign to the root collider, hide `_COL` renderers, bake offsets, sidecar placement) | nowhere (Collision makes colliders) | `LodHierarchy`, `FbxCollisionPlacement` | no |
 | Hierarchy → Normalize | Cleanup Fix Scene, `LodHierarchy` | partly | `NormalizeHierarchy` (154 lines) |
-| Build Pipeline → Validate | Prepare (`ModelValidation`) | no | `BuildValidator` (own 4 checks) |
+| Build Pipeline → Validate | Prepare (`ModelValidation`) | no | its own 4 checks, and they gate the save |
 
-The same model can get different answers in two tabs: `BuildValidator` checks null
-references, materials, UV2 readability and topology on its own terms, Prepare checks
-the recipe's requirements. **Decision for the owner:** retire Prefab Builder, or keep
-only what no other tab does (the mesh entries list, edge analysis, problem areas,
-export). Nothing in this audit removes a tab without that decision.
+A first reading counted LOD Levels and Collision as copies of LOD Gen and Collision;
+read row by row they are not, and they stay.
+
+**Decided (2026-12-09):** Prefab Builder keeps only what no other tab does:
+Generate LODs and Split / Merge leave it; LOD Levels, Collision, Validate, the mesh
+entries, edge analysis, problem areas and the save stay.
 
 ### F2. Logic that lives in tabs
 
@@ -184,5 +186,5 @@ In order; each line is one PR. "Waits" names the open work it would conflict wit
 | 7 | F2: `EncodeTgaRle` → `TextureAssets` | low | — |
 | 8 | F2: Cleanup's materials / colliders / scene scan-and-fix → `Editor/Cleanup/` library with tests | medium | — |
 | 9 | F2: occluder collection out of `VertexColorBakingTool`; collider reports into the collision library | medium | Baking PR 627 / 691, Collision PR 693 |
-| 10 | F1: Prefab Builder: retire or trim (owner's decision), Split / Merge UI kept once | product | decision |
+| 10 | F1: Prefab Builder trimmed: Generate LODs and Split / Merge out | product | decided |
 | 11 | F6: root files into folders, one folder per PR; large files into partials | low, wide | a quiet window |
