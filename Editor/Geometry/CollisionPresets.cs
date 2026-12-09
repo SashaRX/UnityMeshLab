@@ -2,6 +2,8 @@
 // method of its row in the plan of parts and that method's settings. Pure data; the tab applies one and marks
 // the one its settings match.
 
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -60,6 +62,42 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The tab's default: Static Prop.</summary>
         internal const int DefaultIndex = 0;
+
+        /// <summary>The kinds of object a plan of parts can start from, by name: every preset but the Simplified mode's.</summary>
+        internal static IReadOnlyList<string> Kinds
+        {
+            get
+            {
+                var names = new List<string>();
+                foreach (var preset in All)
+                    if (preset.OfPlan) names.Add(preset.name);
+                return names;
+            }
+        }
+
+        /// <summary>The preset of the plan of parts named <paramref name="kind"/> (case ignored), or null.</summary>
+        internal static Preset Kind(string kind)
+        {
+            foreach (var preset in All)
+                if (preset.OfPlan && string.Equals(preset.name, (kind ?? "").Trim(), StringComparison.OrdinalIgnoreCase)) return preset;
+            return null;
+        }
+
+        /// <summary>
+        /// The plan a model is made by where nobody sets one by hand (a batch): the plan saved with the model when
+        /// it sets anything (<paramref name="fromSaved"/>), else a new plan of the kind of object named. Null when
+        /// neither is there: no plan saved and no such kind.
+        /// </summary>
+        internal static CollisionPlan.Model PlanFor(CollisionPlan.Model saved, string kind, out bool fromSaved)
+        {
+            fromSaved = saved != null && CollisionPlan.SetsAnything(saved);
+            if (fromSaved) return saved;
+            var preset = Kind(kind);
+            if (preset == null) return null;
+            var plan = new CollisionPlan.Model();
+            Apply(preset, plan);
+            return plan;
+        }
 
         static CollisionSimplifier.Settings DefaultSimplified => new CollisionSimplifier.Settings
         {
