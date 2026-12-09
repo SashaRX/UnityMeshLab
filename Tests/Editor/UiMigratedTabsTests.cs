@@ -37,7 +37,9 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/VertexColorBakingTool.Layers.cs",
             "Editor/Tools/TextureAoBakePanel.cs",
             "Editor/Tools/LodGenerationTool.cs",
+            "Editor/Tools/LodGenerationTool.Preview.cs",
             "Editor/Tools/PivotTool.cs",
+            "Editor/Tools/PivotTool.Elements.cs",
             "Editor/Tools/FoliageNormalsTool.cs",
             "Editor/Tools/RemeshBakeTool.cs",
             // Texture Packer: the tab and the panel it shows.

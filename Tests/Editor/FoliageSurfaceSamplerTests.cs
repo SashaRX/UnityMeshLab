@@ -97,7 +97,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var surface = new TriangleBvh(positions, indices);
             foreach (var point in result.samples)
             {
-                Assert.IsTrue(FoliageTargetSnapshot.Finite(point));
+                Assert.IsTrue(FiniteValues.Finite(point));
                 Assert.Less(surface.FindNearest(point).distSq, 1e-10);
             }
         }
@@ -165,7 +165,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var p = new[] { Vector3.zero, Vector3.right, Vector3.up };
             var r = FoliageSurfaceSampler.Sample(p, new[] { 0,1,2, 0,0,1 }, s, CancellationToken.None);
             Assert.AreEqual(1, r.skippedDegenerate);
-            foreach (var q in r.samples) Assert.IsTrue(FoliageTargetSnapshot.Finite(q));
+            foreach (var q in r.samples) Assert.IsTrue(FiniteValues.Finite(q));
             for (int i = 0; i < r.samples.Length; i++) for (int j = i + 1; j < r.samples.Length; j++)
                 Assert.GreaterOrEqual(Vector3.Distance(r.samples[i], r.samples[j]) + 1e-6f, s.sampleSpacing * s.dedupSpacingFraction);
             Assert.Throws<InvalidOperationException>(() => FoliageSurfaceSampler.Sample(p, new[] { 0,0,1 }, s, CancellationToken.None));

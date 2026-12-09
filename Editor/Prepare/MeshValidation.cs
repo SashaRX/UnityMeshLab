@@ -9,6 +9,7 @@ using System.Globalization;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -440,9 +441,6 @@ namespace SashaRX.UnityMeshLab
             return System.Math.Sqrt(x * x + y * y + z * z);
         }
 
-        static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
-        static bool Finite(Vector3 v) => Finite(v.x) && Finite(v.y) && Finite(v.z);
-        static bool Finite(Vector4 v) => Finite(v.x) && Finite(v.y) && Finite(v.z) && Finite(v.w);
 
         internal static string Plural(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
 

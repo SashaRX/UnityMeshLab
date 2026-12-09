@@ -1149,6 +1149,8 @@ namespace SashaRX.UnityMeshLab
         public void ExportFbx(bool overwriteSource)
         {
             var owned = new List<Mesh>();
+            void Release() { foreach (var mesh in owned.Where(m => m != null)) UnityEngine.Object.DestroyImmediate(mesh); }
+            bool handedOff = false;
             try
             {
                 var entries = SaveEntries(owned);
@@ -1159,9 +1161,11 @@ namespace SashaRX.UnityMeshLab
                 }
                 int uv = bakeKind == BakeKind.AO ? VertexChannels.UvChannel(TargetChannel) : -1;
                 var intent = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
-                ctx.Assets.ExportToolEntries(entries, intent, overwriteSource);
+                // The save takes the copies over: they are destroyed when its last file is written.
+                handedOff = true;
+                ctx.Assets.SaveToolEntries(entries, intent, overwriteSource, Release);
             }
-            finally { foreach (var mesh in owned) UnityEngine.Object.DestroyImmediate(mesh); }
+            finally { if (!handedOff) Release(); }
         }
 
         // ── Bake ──
@@ -2195,16 +2199,7 @@ namespace SashaRX.UnityMeshLab
                         read.Release();
                     });
             }
-            job.AtOnce("Taking the result", () =>
-                {
-                    if (!ReferenceEquals(cpuJob, job)) return;
-                    foreach (var read in reads)
-                    {
-                        if (read == null) continue;
-                        foreach (var kvp in read.Raw()) seedRaw[kvp.Key] = kvp.Value;
-                        foreach (var kvp in read.Face()) seedFace[kvp.Key] = kvp.Value;
-                    }
-                })
+            job.InSlices("Taking the result", () => TakeCpuResult(reads, seedRaw, seedFace, () => ReferenceEquals(cpuJob, job)))
                 .Then((outcome, error) =>
                 {
                     foreach (var batch in batches)
@@ -2230,6 +2225,21 @@ namespace SashaRX.UnityMeshLab
             foreach (var batch in batches)
                 DisposeBatchTemporaryMeshes(batch);
             UvtLog.Warn("[Vertex AO] " + (UiJob.BusyReason ?? "The bake could not start."));
+        }
+
+        /// <summary>The baked answers moved into the seed maps, a batch a step.</summary>
+        static IEnumerator<float> TakeCpuResult(VertexAOBaker.CpuBake[] reads, Dictionary<Mesh, float[]> seedRaw,
+            Dictionary<Mesh, float[]> seedFace, Func<bool> current)
+        {
+            for (int i = 0; i < reads.Length; i++)
+            {
+                if (!current()) yield break;
+                var read = reads[i];
+                if (read == null) continue;
+                foreach (var kvp in read.Raw()) seedRaw[kvp.Key] = kvp.Value;
+                foreach (var kvp in read.Face()) seedFace[kvp.Key] = kvp.Value;
+                yield return (i + 1f) / reads.Length;
+            }
         }
 
         static IEnumerator<float> ReadCpuBatch(LodBakeBatch batch, VertexAOSettings settings, VertexAOBaker.CpuBake[] reads, int index)

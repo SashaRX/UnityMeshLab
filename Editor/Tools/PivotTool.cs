@@ -25,7 +25,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("pivot", MeshLabLibraries.Assets)]
-    internal sealed class PivotTool : MeshLabTab, IUvToolWindowPreferences, IUvTool3D, IUvTool3DInput
+    internal sealed partial class PivotTool : MeshLabTab, IUvToolWindowPreferences, IUvTool3D, IUvTool3DInput
     {
         public override string ToolName => "reStruct";
         public override string ToolId => "pivot";
@@ -140,6 +140,7 @@ namespace SashaRX.UnityMeshLab
 
         protected override void OnClosing()
         {
+            DropElements();
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
             SceneVisibilityManager.visibilityChanged -= Repaint;
@@ -339,6 +340,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             DrawHierarchy();
             UiSection.Gap();
+            DrawElements();
             DrawPivot();
             UiSection.Gap();
             if (UiActions.Primary("Apply Pivot to FBX", WriteTooltip, WriteBlockedBy()))
@@ -761,9 +763,8 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
             string name = target.nodes[source].name;
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)} (this holds the editor; hold Escape to stop)",
-                    () => outcome = FbxNodeRename.SplitElements(modelPath, path))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)}",
+                    () => FbxNodeRename.SplitElements(modelPath, path), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error is OperationCanceledException) { resultState = UiState.NotRun; resultLine = "Stopped: the file was not changed"; }
@@ -827,9 +828,8 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, Node.model);
             string verb = toWorld ? "turned to the model's axes" : "aligned to its least box";
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = FbxNodeRename.AlignToBox(modelPath, path, toWorld))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+                    () => FbxNodeRename.AlignToBox(modelPath, path, toWorld), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error != null)
@@ -897,9 +897,8 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
             var instance = target.instance;
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+                    () => source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error != null)
@@ -959,9 +958,8 @@ namespace SashaRX.UnityMeshLab
             string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
             var otherPaths = others.Select(o => CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[o].model)).ToList();
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)} (this holds the editor)",
-                    () => outcome = FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+                    () => FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error != null)
@@ -1023,16 +1021,16 @@ namespace SashaRX.UnityMeshLab
             foreach (var step in steps)
             {
                 var s = step;
-                job.AtOnce($"{Words(s)} in {file} (this holds the editor)", () =>
+                // Each step planned once the steps before it are written and imported; one refused stops the ones after it.
+                FbxNodeRename.Stages(job, $"{Words(s)} in {file}", () => refused != null ? null : s.kind switch
                 {
-                    if (refused != null) return;
-                    var outcome = s.kind switch
-                    {
-                        PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
-                        PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
-                        PivotHierarchyDraft.StepKind.Remove => FbxNodeRename.RemoveNode(modelPath, s.path),
-                        _ => FbxNodeRename.Apply(modelPath, s.renames.Select(r => new FbxNodeRename.Change(r.path, r.name)).ToList()),
-                    };
+                    PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
+                    PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
+                    PivotHierarchyDraft.StepKind.Remove => FbxNodeRename.RemoveNode(modelPath, s.path),
+                    _ => FbxNodeRename.Apply(modelPath, s.renames.Select(r => new FbxNodeRename.Change(r.path, r.name)).ToList()),
+                }, outcome =>
+                {
+                    if (outcome == null) return;
                     if (!outcome.Done) { refused = $"{Words(s)}: {outcome.refusal}"; return; }
                     done++;
                     rebound = Math.Max(rebound, outcome.rebound.Count);
@@ -1273,6 +1271,7 @@ namespace SashaRX.UnityMeshLab
                 if (mesh == null) continue;
                 var source = k < target.shownSource.Count ? target.shownSource[k] : null;
                 if (source != null && shownObjects.TryGetValue(source, out var go) && go != null && scene.IsHidden(go)) continue;
+                if (HiddenForElements(source)) continue;
                 items.Add(new MeshViewport3D.Item(mesh, rootFromNode, materials));
             }
             // The view stays the tab's even with every mesh hidden: false would bring back the context's meshes, the hidden ones among them.
@@ -1282,6 +1281,7 @@ namespace SashaRX.UnityMeshLab
         public void OnDraw3D(MeshViewport3D view)
         {
             if (!Ready) return;
+            DrawElementsIn3D(view);
             var identity = Matrix4x4.identity;
             var frame = Frame;
             float size = Mathf.Max(target.bounds.size.magnitude, 1e-3f);
@@ -1326,6 +1326,10 @@ namespace SashaRX.UnityMeshLab
         void IUvTool3DInput.On3DInput(MeshViewport3D view, Event input)
         {
             if (!Ready || input.alt) return;
+            // The pivot and the node pivots under the cursor take the click before an element behind them.
+            bool onHandle = previewHover >= 0 || previewNode >= 0
+                || view.TryProject(Frame.MultiplyPoint3x4(pivot), out var handle, out _) && (handle - input.mousePosition).magnitude <= SnapReach;
+            if (!onHandle && ElementClick(view, input)) { Repaint(); return; }
             switch (input.type)
             {
                 case EventType.MouseMove:

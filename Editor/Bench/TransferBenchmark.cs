@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -360,7 +361,6 @@ namespace SashaRX.UnityMeshLab
         }
         static void CheckUv(Vector2[] uv)
         { if (Array.Exists(uv, value => !Finite(value.x) || !Finite(value.y))) throw new InvalidDataException("Non-finite UV."); }
-        static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         static async Task StoreMesh(string folder, string hash, byte[] bytes)
         {

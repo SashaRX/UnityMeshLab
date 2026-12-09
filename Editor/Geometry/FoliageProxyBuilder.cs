@@ -78,7 +78,7 @@ namespace SashaRX.UnityMeshLab
                 throw new InvalidOperationException("Empty or malformed foliage proxy.");
             }
 
-            if (mesh.positions.Any(p => !FoliageTargetSnapshot.Finite(p)))
+            if (mesh.positions.Any(p => !FiniteValues.Finite(p)))
             {
                 throw new InvalidOperationException("Proxy has non-finite positions.");
             }

@@ -62,13 +62,13 @@ namespace SashaRX.UnityMeshLab
                     {
                         int nativeFace = faceStarts[chart] + face;
                         normals[nativeFace] = source.normals[face];
-                        if (!ReverseUvQueryBackend.Finite(normals[nativeFace]))
+                        if (!FiniteValues.Finite(normals[nativeFace]))
                             return false;
                         for (int k = 0; k < 3; ++k)
                         {
                             int index = nativeFace * 3 + k;
                             var point = source.positions[source.indices[face * 3 + k]];
-                            if (!ReverseUvQueryBackend.Finite(point))
+                            if (!FiniteValues.Finite(point))
                                 return false;
                             positions[index] = point;
                             indices[index] = index;

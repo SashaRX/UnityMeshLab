@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -214,7 +215,6 @@ namespace SashaRX.UnityMeshLab
         }
         static void CheckUv(Vector2[] uv)
         { if (Array.Exists(uv, value => !Finite(value.x) || !Finite(value.y))) throw new InvalidDataException("Non-finite UV."); }
-        static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         internal static bool SameUvBits(Vector2 a, Vector2 b)
             => BitConverter.SingleToInt32Bits(a.x) == BitConverter.SingleToInt32Bits(b.x)

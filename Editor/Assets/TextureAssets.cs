@@ -1,12 +1,15 @@
 // TextureAssets.cs — pixels in and out of textures and texture files: a Texture2D from
-// a pixel buffer (previews, encodes), PNG/EXR encoding through a transient texture, a
+// a pixel buffer (previews, encodes), PNG/EXR/RLE TGA encoding through a transient texture, a
 // file written with its directory, a PNG read back to pixels, and the importer
 // configuration of a written map (colour, linear data or normal map). The remesh
 // exporter, the remesh previews, the hierarchical repack diagnostics and the UV PNG
 // writer each created their transient textures and wrote their files by hand.
+using System;
 using System.IO;
+using System.Threading;
 using UnityEditor;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -63,6 +66,45 @@ namespace SashaRX.UnityMeshLab
                 return texture.EncodeToEXR(Texture2D.EXRFlags.OutputAsFloat);
             }
             finally { Object.DestroyImmediate(texture); }
+        }
+
+        /// <summary>
+        /// The pixels as a run-length encoded true-colour TGA: image type 10, 24-bit BGR, bottom-left origin.
+        /// Packets stay within scanlines and hold at most 128 pixels; no gamma conversion and no alpha. Pure
+        /// data, safe on a worker; <paramref name="token"/> is looked at once per scanline.
+        /// </summary>
+        internal static byte[] EncodeTgaRle(Color32[] pixels, int width, int height, CancellationToken token = default)
+        {
+            if (pixels == null || width < 1 || width > ushort.MaxValue || height < 1 || height > ushort.MaxValue ||
+                pixels.Length != checked(width * height)) throw new ArgumentException("Invalid TGA dimensions or pixels.");
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream)) {
+                var header = new byte[18]; header[2] = 10; header[16] = 24;
+                header[12] = (byte)width; header[13] = (byte)(width >> 8);
+                header[14] = (byte)height; header[15] = (byte)(height >> 8);
+                writer.Write(header);
+                bool Same(int a, int b) => pixels[a].r == pixels[b].r && pixels[a].g == pixels[b].g && pixels[a].b == pixels[b].b;
+                void Pixel(int i) { var p = pixels[i]; writer.Write(p.b); writer.Write(p.g); writer.Write(p.r); }
+                for (int y = 0; y < height; ++y) {
+                    token.ThrowIfCancellationRequested();
+                    int i = y * width, end = i + width;
+                    while (i < end) {
+                        int count = 1;
+                        while (count < 128 && i + count < end && Same(i, i + count)) ++count;
+                        if (count > 1) { writer.Write((byte)(0x80 | (count - 1))); Pixel(i); }
+                        else {
+                            while (count < 128 && i + count < end) {
+                                if (i + count + 1 < end && Same(i + count, i + count + 1)) break;
+                                ++count;
+                            }
+                            writer.Write((byte)(count - 1));
+                            for (int j = 0; j < count; ++j) Pixel(i + j);
+                        }
+                        i += count;
+                    }
+                }
+                return stream.ToArray();
+            }
         }
 
         // ── files ──

@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab
                     throw new InvalidOperationException("Proxy component grew more than half its volume. Reduce smoothing strength/iterations.");
             }
             result.normals = MeshGeometry.AveragedNormals(p, t, token);
-            if (result.normals.Any(n => !FoliageTargetSnapshot.Finite(n) || Math.Abs(n.magnitude - 1) > .001f))
+            if (result.normals.Any(n => !FiniteValues.Finite(n) || Math.Abs(n.magnitude - 1) > .001f))
                 throw new InvalidOperationException("Invalid proxy normals.");
             return result;
         }

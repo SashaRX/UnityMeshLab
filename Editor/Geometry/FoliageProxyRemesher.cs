@@ -45,7 +45,7 @@ namespace SashaRX.UnityMeshLab
             var beforeVolumes = FoliageProxyBuilder.ComponentVolumes(input, topology);
             var before = Measure(input, token);
             float length = settings.remeshEdgeLength > 0 ? settings.remeshEdgeLength : (float)before.edgeMean;
-            if (!FoliageTargetSnapshot.Finite(length) || length <= 0)
+            if (!FiniteValues.Finite(length) || length <= 0)
             {
                 throw new InvalidOperationException("No finite proxy target edge length.");
             }
@@ -82,7 +82,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             result.normals = MeshGeometry.AveragedNormals(result.positions, result.indices, token);
-            if (result.normals.Any(n => !FoliageTargetSnapshot.Finite(n) || Math.Abs(n.magnitude - 1) > .001f))
+            if (result.normals.Any(n => !FiniteValues.Finite(n) || Math.Abs(n.magnitude - 1) > .001f))
             {
                 throw new InvalidOperationException("Proxy remeshing produced invalid normals.");
             }
@@ -288,7 +288,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var hit = reference.FindNearest(position);
                 projected = hit.point;
-                return hit.triangleIndex >= 0 && referenceComponents[hit.triangleIndex] == component && FoliageTargetSnapshot.Finite(projected);
+                return hit.triangleIndex >= 0 && referenceComponents[hit.triangleIndex] == component && FiniteValues.Finite(projected);
             }
             Vector3 Normal(Face f) => Vector3.Cross(vertices[f.b].position - vertices[f.a].position, vertices[f.c].position - vertices[f.a].position);
             Vector3 Point(int v, int moved, Vector3 position) => v == moved ? position : vertices[v].position;
@@ -304,7 +304,7 @@ namespace SashaRX.UnityMeshLab
                 var c = Point(replacement.c, moved, position);
                 var normal = Vector3.Cross(b - a, c - a);
                 var prior = Normal(old);
-                return FoliageTargetSnapshot.Finite(normal) && normal.sqrMagnitude > 0 && Vector3.Dot(normal, prior) > .1f * normal.magnitude * prior.magnitude;
+                return FiniteValues.Finite(normal) && normal.sqrMagnitude > 0 && Vector3.Dot(normal, prior) > .1f * normal.magnitude * prior.magnitude;
             }
             void AddEdge(int a, int b, int f)
             {

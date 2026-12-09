@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -15,7 +16,6 @@ namespace SashaRX.UnityMeshLab
             s.elementRemeshResolution >= 16 && s.elementRemeshResolution <= 256 &&
             s.elementTargetTriangles >= 12 && s.elementTargetTriangles <= 4096;
 
-        static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         internal static RemeshNative.IndexedMesh Prepare(Vector3[] positions, List<int> indices,
             CollisionMeshBuilder.ConvexDecompSettings settings, out CollisionMeshBuilder.ElementReport report) =>

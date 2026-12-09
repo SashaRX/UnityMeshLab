@@ -602,6 +602,35 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var file in before) CollectionAssert.AreEqual(file.Value, File.ReadAllBytes(file.Key), file.Key);
         }
 
+        // A tab hands its save the objects its entries are made of: the save frees them once, when it is over, whether
+        // it wrote, chose no path or had nothing to save.
+        [Test]
+        public void ATabSaveReleasesWhatItWasHandedOnceWhenItEnds()
+        {
+            var source = Source("Release_LOD0"); var clone = Object.Instantiate(source.entry.originalMesh); owned.Add(clone);
+            clone.uv2 = Enumerable.Repeat(Vector2.one, clone.vertexCount).ToArray();
+            var edited = source.entry.PreviewCopy(clone);
+            var context = new UvToolContext();
+            int released = 0, chosen = 0;
+            IReadOnlyList<string> written = null;
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => { chosen++; return null; };
+            Assert.IsFalse(context.Assets.SaveToolEntries(new[] { edited }, FbxExportIntent.UV1, true,
+                () => released++, w => written = w), "With the paths chosen by a tool the save runs in the call.");
+            Assert.AreEqual(1, chosen);
+            Assert.AreEqual(1, released);
+            CollectionAssert.IsEmpty(written);
+
+            written = null;
+            Assert.IsFalse(context.Assets.SaveToolEntries(new[] { edited }, FbxExportIntent.None, true,
+                () => released++, w => written = w));
+            Assert.AreEqual(1, chosen, "Nothing to save asks no path.");
+            Assert.AreEqual(2, released);
+            CollectionAssert.IsEmpty(written);
+
+            Assert.IsFalse(context.Assets.SaveToolEntries(null, FbxExportIntent.UV1, true, () => released++));
+            Assert.AreEqual(3, released);
+        }
+
         [Test]
         public void CollisionExportRequiresGeneratedResultsAndDisablesAfterClear()
         {
