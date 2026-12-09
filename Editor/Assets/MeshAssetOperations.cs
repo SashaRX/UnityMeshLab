@@ -1710,7 +1710,7 @@ namespace SashaRX.UnityMeshLab
                 if (entry != null) ImportOf(entry);
             string sourceFbxFile = FbxExport.ResolveSourceFbxPath(ctx.MeshEntries, ctx.LodGroup, ctx.SourceFbxPath);
             var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
-            using (var check = LeaveOutUnchangedFilesSteps(fbxGroups))
+            using (var check = LeaveOutUnchangedFilesSteps(fbxGroups, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)))
                 while (check.MoveNext())
                     if (sliced) yield return .2f * check.Current;
             if (fbxGroups.Count == 0)
