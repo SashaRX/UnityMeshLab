@@ -41,7 +41,7 @@ namespace SashaRX.UnityMeshLab
         All = LightmapUv | CollisionFaces,
     }
 
-    internal sealed class FixStep : IImporterStep
+    internal sealed class FixStep : ISlicedImporterStep
     {
         internal const string StepName = "Fix";
         const string Check = "Lightmap UV";
@@ -92,7 +92,7 @@ namespace SashaRX.UnityMeshLab
         /// (<see cref="FbxExport.WriteRepairsSteps"/>: the file loaded on a worker, the save and its import the last step).
         /// Stopped before the end (Cancel), the file is as it was and the report says nothing was written.
         /// </summary>
-        internal IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => RunSteps(context, report, true, true);
+        public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => RunSteps(context, report, true, true);
 
         void Run(PrepareContext context, PrepareReport report, bool apply)
         {

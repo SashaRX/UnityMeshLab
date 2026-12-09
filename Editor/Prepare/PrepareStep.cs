@@ -44,6 +44,18 @@ namespace SashaRX.UnityMeshLab
     internal interface IImporterStep : IPrepareStep { }
 
     /// <summary>
+    /// An importer step whose change can be made in the steps of a job's sliced stage: what would hold the editor
+    /// in <see cref="IPrepareStep.Apply"/> (a file read, a build) runs on a worker meanwhile, and only what Unity
+    /// cannot split (the import of the written file) is one step. A run that is not a job's (batch mode, the menu,
+    /// a test) calls <see cref="IPrepareStep.Apply"/>. Stopped before its end, the step's report says what stands.
+    /// </summary>
+    internal interface ISlicedImporterStep : IImporterStep
+    {
+        /// <summary><see cref="IPrepareStep.Apply"/> in steps, each yielding its progress from 0 to 1.</summary>
+        IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report);
+    }
+
+    /// <summary>
     /// A step that only checks the target and changes nothing. On a model an importer step
     /// changes first, its plan's errors wait: it checks again once the model is
     /// reimported, and an error then stops the steps after it.
