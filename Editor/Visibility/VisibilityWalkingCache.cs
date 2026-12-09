@@ -191,8 +191,63 @@ namespace SashaRX.UnityMeshLab
                 string baked = Path.Combine(Path.GetDirectoryName(file) ?? "", Path.GetFileNameWithoutExtension(file));
                 parts.Add(string.Join(",", scene.path, scene.isDirty ? "dirty" : "saved", Time(file), FolderTime(baked)));
             }
-            return parts.Count == 0 ? null : string.Join(";", parts);
+            if (parts.Count == 0) return null;
+            // The assets the scenes' colliders are made of (meshes, terrain data, prefabs) change outside the scenes: any
+            // import of such an asset counts, and a walking kept before it is not taken.
+            parts.Add("assets," + AssetChanges.ToString(CultureInfo.InvariantCulture));
+            return string.Join(";", parts);
         }
+
+        // Asset kinds a collider can be made of, or placed by: an import of one may change where the player walks in a scene
+        // whose file did not change.
+        static readonly HashSet<string> ColliderAssetKinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".fbx", ".obj", ".blend", ".dae", ".3ds", ".max", ".ma", ".mb", ".asset", ".prefab", ".mesh",
+        };
+
+        static long assetChanges = -1;
+
+        /// <summary>How many times an asset a collider can be made of was imported, moved or deleted, kept in Library/.</summary>
+        internal static long AssetChanges
+        {
+            get
+            {
+                if (assetChanges < 0)
+                {
+                    assetChanges = 0;
+                    try
+                    {
+                        string path = Path.Combine(Folder, "asset-changes.txt");
+                        if (File.Exists(path)) long.TryParse(File.ReadAllText(path).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out assetChanges);
+                    }
+                    catch (IOException) { assetChanges = 0; }
+                }
+                return assetChanges;
+            }
+        }
+
+        /// <summary>Counts an import, move or deletion among these paths of an asset a collider can be made of.</summary>
+        internal static bool CountAssetChanges(IEnumerable<string> paths)
+        {
+            if (!paths.Any(p => !string.IsNullOrEmpty(p) && ColliderAssetKinds.Contains(Path.GetExtension(p)))) return false;
+            long now = AssetChanges + 1;
+            assetChanges = now;
+            Generation++;
+            Memory.Clear();
+            string path = Path.Combine(Folder, "asset-changes.txt");
+            string folderNow = Folder;
+            InLine(() =>
+            {
+                try
+                {
+                    Directory.CreateDirectory(folderNow);
+                    WholeFile.WriteAllText(path, now.ToString(CultureInfo.InvariantCulture));
+                }
+                catch (Exception error) { UvtLog.Warn($"Visibility: the asset change count could not be kept in {path} ({error.Message})."); }
+            });
+            return true;
+        }
+
 
         static string Time(string file) =>
             File.Exists(file) ? File.GetLastWriteTimeUtc(file).Ticks.ToString(CultureInfo.InvariantCulture) : "-";
@@ -338,5 +393,12 @@ namespace SashaRX.UnityMeshLab
             using (var reader = new BinaryReader(stream, Encoding.UTF8))
                 return ReadFrom(reader, stamp, key);
         }
+    }
+
+    // Tells the walking cache of every import (no importer is changed: this is the all-assets callback, not a model's).
+    internal sealed class VisibilityWalkingAssetWatch : AssetPostprocessor
+    {
+        static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths) =>
+            VisibilityWalkingCache.CountAssetChanges(importedAssets.Concat(deletedAssets).Concat(movedAssets).Concat(movedFromAssetPaths));
     }
 }

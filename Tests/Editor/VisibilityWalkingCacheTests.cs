@@ -67,6 +67,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AColliderAssetImportDropsWhatIsKeptButAnotherAssetDoesNot()
+        {
+            var walking = Walking("cache-test-assets");
+            VisibilityWalkingCache.Put(walking);
+            long before = VisibilityWalkingCache.AssetChanges;
+            Assert.IsFalse(VisibilityWalkingCache.CountAssetChanges(new[] { "Assets/Textures/Wall.png", "Assets/Scripts/A.cs" }));
+            Assert.AreSame(walking, VisibilityWalkingCache.Find("cache-test-assets"), "A texture or a script is no collider.");
+            Assert.IsTrue(VisibilityWalkingCache.CountAssetChanges(new[] { "Assets/Models/House.fbx" }));
+            Assert.AreEqual(before + 1, VisibilityWalkingCache.AssetChanges);
+            Assert.IsNull(VisibilityWalkingCache.Find("cache-test-assets"), "A model a collider may be made of changed.");
+        }
+
+        [Test]
         public void OneFilePerSceneSetAndSettings()
         {
             string a = VisibilityWalkingCache.FileOf("scenes-1", "k1");
