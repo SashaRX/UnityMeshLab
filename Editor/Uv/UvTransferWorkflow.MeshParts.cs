@@ -199,8 +199,15 @@ namespace SashaRX.UnityMeshLab
             TakeModelChanges();
             if (!HasModel) return;
             using var previewChange = PreservePreviewDuringMeshChange();
-            // A reimport now invalidates every mesh, before the scope is set.
-            PrepareTransferInputs();
+            // A reimport drops every mesh's results (their inputs changed): then the whole model is
+            // run, as Run Full Pipeline would, rather than one mesh with the others left empty.
+            if (PrepareTransferInputs())
+            {
+                UvtLog.Warn($"[Pipeline] '{key}' alone: the model's meshes were reimported without lossy import settings, "
+                    + "which drops every mesh's results; the full pipeline runs for all meshes instead.");
+                await ExecFullPipelineCoreImpl(useAsync: true);
+                return;
+            }
             var scope = MeshPartScope(ctx.MeshEntries, key, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
             if (!scope.Any(e => e.lodIndex == ctx.SourceLodIndex)) return;
             var included = ctx.MeshEntries.Where(e => e != null).ToDictionary(e => e, e => e.include);
