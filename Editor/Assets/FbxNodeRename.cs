@@ -619,15 +619,26 @@ namespace SashaRX.UnityMeshLab
         /// rebound in one main-thread call, which cannot be split: Unity's import holds the editor while it runs.
         /// <paramref name="took"/> gets the outcome once the change is over or refused; not after a Cancel before the write.
         /// </summary>
-        internal static UiJob Stages(UiJob job, string what, Func<Outcome> change, Action<Outcome> took)
+        internal static UiJob Stages(UiJob job, string modelPath, string what, Func<Outcome> change, Action<Outcome> took)
         {
             Running running = null;
+            var project = new Project(modelPath);
+            IEnumerator<float> Saving()
+            {
+                // The files are read as saved: an asset's unsaved edits go to its file first.
+                AssetDatabase.SaveAssets();
+                project.guid = AssetDatabase.AssetPathToGUID(modelPath);
+                yield return 1f;
+            }
             IEnumerator<float> Reading()
             {
                 var at = new Running(null, null);
                 planning = at;
                 Outcome outcome;
-                try { outcome = change(); }
+                try
+                {
+                    using (project.Use()) outcome = change();
+                }
                 finally { planning = null; }
                 // Refused, or nothing to write: told now, the stages after it have nothing to do.
                 if (at.plan == null)
@@ -638,9 +649,22 @@ namespace SashaRX.UnityMeshLab
                 running = at;
                 yield return 0.25f;
                 using (var read = running.Read())
-                    while (read.MoveNext()) yield return 0.25f + 0.75f * read.Current;
+                    while (true)
+                    {
+                        bool more;
+                        using (project.Use()) more = read.MoveNext();
+                        if (!more) break;
+                        yield return 0.25f + 0.75f * read.Current;
+                    }
             }
             return job
+                .InSlices(what + ": saving the project", Saving)
+                // Every scene, prefab and asset file that may use the model, read on a worker: the checks and the rebind
+                // read these instead of the whole project on the main thread.
+                .OnWorker(what + ": reading the project's files", worker =>
+                    project.files = string.IsNullOrEmpty(project.guid) ? null
+                        : FileIdRebind.ProjectFiles.Read(project.guid, f => worker.Report(f), worker.Token))
+                .InSlices(what + ": checking the open scenes", project.CheckScenes)
                 .InSlices(what + ": reading the model", Reading)
                 // One FBX SDK edit gives no sign of life while it runs (a split of a large mesh takes minutes): no stall
                 // limit. Cancel ends the job at once; the edit is left behind, its document disposed and nothing written.
@@ -648,29 +672,101 @@ namespace SashaRX.UnityMeshLab
                 .AtOnce(what + ": writing the FBX and importing it", () =>
                 {
                     if (running == null) return;
-                    // The editor was the user's while the worker edited: what the plan's checks refused (a reference to a
-                    // node that leaves, an override, unsaved work, a holder gone) may have come since. The change is planned
-                    // again, its checks with it, against the project as it is now; refused, the file is left as it was.
-                    var again = new Running(null, null);
-                    planning = again;
-                    Outcome now;
-                    try { now = change(); }
-                    catch (Exception ex) when (!(ex is OutOfMemoryException))
-                    {
-                        // What the plan read is gone (a scene closed with the instance it holds): no write over it.
-                        now = new Outcome { refusal = ex.Message };
-                    }
-                    finally { planning = null; }
-                    if (now != null && !now.Done) running.Refuse(now.refusal + "; the FBX is left as it was");
-                    // The same change planned on what is there now: the edit made on the worker is of an earlier plan (a holder's
-                    // scale saved meanwhile, a node renamed): it is not written, the user runs it again.
-                    else if (again.plan == null || again.plan.Signature() != running.signature)
-                        running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
-                    running.Commit();
-                    took(running.outcome);
+                    using (project.Use())
+                        Commit();
                 })
                 .Then((_, __) => running?.Dispose());
+
+            void Commit()
+            {
+                // Saved first, and the files changed since they were read read again (one listing of Assets/).
+                AssetDatabase.SaveAssets();
+                project.files?.Refresh();
+                // The editor was the user's while the worker edited: what the plan's checks refused (a reference to a
+                // node that leaves, an override, unsaved work, a holder gone) may have come since. The change is planned
+                // again, its checks with it, against the project as it is now; refused, the file is left as it was.
+                var again = new Running(null, null);
+                planning = again;
+                Outcome now;
+                try { now = change(); }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    // What the plan read is gone (a scene closed with the instance it holds): no write over it.
+                    now = new Outcome { refusal = ex.Message };
+                }
+                finally { planning = null; }
+                if (now != null && !now.Done) running.Refuse(now.refusal + "; the FBX is left as it was");
+                // The same change planned on what is there now: the edit made on the worker is of an earlier plan (a holder's
+                // scale saved meanwhile, a node renamed): it is not written, the user runs it again.
+                else if (again.plan == null || again.plan.Signature() != running.signature)
+                    running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
+                running.Commit();
+                took(running.outcome);
+            }
         }
+
+        // What one staged change read of the project ahead of its plan, on a worker and in slices: the files that may use
+        // the model, and which open scenes with unsaved changes hold it. The plan's checks and the rebind take these
+        // through Use() instead of reading the whole project and the scenes in one call.
+        sealed class Project
+        {
+            internal readonly string modelPath;
+            internal string guid;
+            internal FileIdRebind.ProjectFiles files;
+            // Each open scene with unsaved changes checked ahead, by its handle: whether it held the model then.
+            internal readonly Dictionary<int, bool> scenes = new Dictionary<int, bool>();
+
+            internal Project(string modelPath) { this.modelPath = modelPath; }
+
+            internal IDisposable Use() => new Scope(this);
+
+            sealed class Scope : IDisposable
+            {
+                readonly Project before;
+                readonly IDisposable read;
+                internal Scope(Project project)
+                {
+                    before = current;
+                    current = project;
+                    read = project.files != null ? FileIdRebind.Use(project.files) : null;
+                }
+                public void Dispose()
+                {
+                    read?.Dispose();
+                    current = before;
+                }
+            }
+
+            // Each open scene with unsaved changes: its instances (one step), then what its roots refer to, a root a step.
+            internal IEnumerator<float> CheckScenes()
+            {
+                int count = SceneManager.sceneCount;
+                for (int i = 0; i < count && i < SceneManager.sceneCount; i++)
+                {
+                    var scene = SceneManager.GetSceneAt(i);
+                    if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path))) continue;
+                    var check = CheckScene(scene);
+                    while (check.MoveNext()) yield return (i + check.Current) / count;
+                }
+                yield return 1f;
+            }
+
+            IEnumerator<float> CheckScene(Scene scene)
+            {
+                bool holds;
+                using (Use()) holds = InstancesHold(scene, modelPath);
+                yield return 0.1f;
+                var roots = holds ? Array.Empty<GameObject>() : scene.GetRootGameObjects();
+                for (int r = 0; r < roots.Length && !holds; r++)
+                {
+                    using (Use()) holds = roots[r] != null && ReferencesHold(new UnityEngine.Object[] { roots[r] }, modelPath);
+                    yield return 0.1f + 0.9f * (r + 1) / roots.Length;
+                }
+                if (scene.IsValid()) scenes[scene.handle] = holds;
+            }
+        }
+
+        [ThreadStatic] static Project current;
 
         // One change of the file in its three parts: Read (main thread, in steps), Edit (any thread, no Unity object)
         // and Commit (main thread: the save, the imports and the rebind, which must not stop half way).
@@ -994,7 +1090,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
-                if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path)) || !HoldsModel(scene, modelPath)) continue;
+                if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path)) || !Holds(scene, modelPath)) continue;
                 return string.IsNullOrEmpty(scene.path)
                     ? "an unsaved scene holds the model; save it first"
                     : $"the scene '{scene.name}' holds the model and has unsaved changes; save it first";
@@ -1005,26 +1101,50 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        // Whether the scene uses the model: an object of it referenced from the scene, or an
-        // instance of it or of a prefab built on it.
-        static bool HoldsModel(Scene scene, string modelPath)
+        // Whether the scene uses the model. A staged change checked the scene's references ahead, a root a slice: here
+        // its instances are looked at again (one dragged in since), its references only when it was not checked then.
+        static bool Holds(Scene scene, string modelPath)
         {
-            var prefabs = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            bool Uses(string asset)
-            {
-                if (string.IsNullOrEmpty(asset)) return false;
-                if (string.Equals(asset, modelPath, StringComparison.OrdinalIgnoreCase)) return true;
-                if (!prefabs.TryGetValue(asset, out bool uses))
-                    prefabs[asset] = uses = AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
-                return uses;
-            }
-            var roots = scene.GetRootGameObjects();
-            if (roots.SelectMany(r => r.GetComponentsInChildren<Transform>(true)).Select(t => t.gameObject)
+            var project = current;
+            if (project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase)
+                && project.scenes.TryGetValue(scene.handle, out bool held))
+                return held || InstancesHold(scene, modelPath);
+            return InstancesHold(scene, modelPath) || ReferencesHold(scene.GetRootGameObjects(), modelPath);
+        }
+
+        // Whether an asset uses the model: is it, or a file that names it, or names one that does. The project's files
+        // as a staged change read them when it has them, else the asset's dependencies.
+        static bool Uses(string asset, string modelPath, Dictionary<string, bool> known)
+        {
+            if (string.IsNullOrEmpty(asset)) return false;
+            if (string.Equals(asset, modelPath, StringComparison.OrdinalIgnoreCase)) return true;
+            if (known.TryGetValue(asset, out bool uses)) return uses;
+            var project = current;
+            var files = project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase) ? project.files : null;
+            string g = files != null ? AssetDatabase.AssetPathToGUID(asset) : null;
+            // A binary asset is not among the files read: its dependencies are asked.
+            uses = files != null && !files.Binary.Contains(asset) && !string.IsNullOrEmpty(g)
+                ? files.Covers(g)
+                : AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
+            known[asset] = uses;
+            return uses;
+        }
+
+        // An instance of the model, or of a prefab built on it, in the scene.
+        static bool InstancesHold(Scene scene, string modelPath)
+        {
+            var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            return scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<Transform>(true)).Select(t => t.gameObject)
                 .Where(PrefabUtility.IsAnyPrefabInstanceRoot)
-                .Any(g => Uses(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(g)))))
-                return true;
+                .Any(g => Uses(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(g)), modelPath, known));
+        }
+
+        // An object of the model, or of an asset using it, referred to from these objects.
+        static bool ReferencesHold(UnityEngine.Object[] roots, string modelPath)
+        {
+            var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             return EditorUtility.CollectDependencies(roots).Where(o => o != null && EditorUtility.IsPersistent(o))
-                .Any(o => Uses(AssetDatabase.GetAssetPath(o)));
+                .Any(o => Uses(AssetDatabase.GetAssetPath(o), modelPath, known));
         }
 
         // ── IDs ──

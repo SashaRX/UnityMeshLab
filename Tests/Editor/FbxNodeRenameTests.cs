@@ -265,7 +265,7 @@ namespace SashaRX.UnityMeshLab.Tests
             FbxNodeRename.Outcome outcome = null;
             UiJobOutcome? ended = null;
             int main = System.Threading.Thread.CurrentThread.ManagedThreadId;
-            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took)
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), model, "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took)
                 .Then((o, _) => ended = o);
             Assert.IsNull(outcome, "Nothing runs before the job does");
             PumpJob(job);
@@ -287,7 +287,7 @@ namespace SashaRX.UnityMeshLab.Tests
             byte[] before = File.ReadAllBytes(Path.GetFullPath(model));
             FbxNodeRename.Outcome outcome = null;
             UiJobOutcome? ended = null;
-            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took)
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), model, "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took)
                 .Then((o, _) => ended = o);
             Assert.IsTrue(job.Start(pump: false));
             job.Advance(); // the model read and the plan made, in slices
@@ -309,7 +309,7 @@ namespace SashaRX.UnityMeshLab.Tests
             EditorSceneManager.SaveScene(scene, scenePath);
             byte[] before = File.ReadAllBytes(Path.GetFullPath(model));
             FbxNodeRename.Outcome outcome = null;
-            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took);
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), model, "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took);
             Assert.IsTrue(job.Start(pump: false));
             var clock = System.Diagnostics.Stopwatch.StartNew();
             // The read and the plan in slices, until the worker stage begins; then the user edits the scene.
@@ -333,7 +333,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assume.That(UiJob.BusyReason, Is.Null);
             string file = Path.GetFullPath(model);
             FbxNodeRename.Outcome outcome = null;
-            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took);
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), model, "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took);
             Assert.IsTrue(job.Start(pump: false));
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (job.IsRunning && UvProgress.IsActive && !(UvProgress.Current.phase ?? "").Contains("editing") && clock.ElapsedMilliseconds < 60000)
@@ -356,12 +356,95 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assume.That(UiJob.BusyReason, Is.Null);
             FbxNodeRename.Outcome outcome = null;
-            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming",
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), model, "Renaming",
                 () => FbxNodeRename.Apply(model, new[] { new FbxNodeRename.Change("Nope[0]", "X") }), took => outcome = took);
             PumpJob(job);
             Assert.IsNotNull(outcome);
             Assert.IsFalse(outcome.Done);
             StringAssert.Contains("not a node", outcome.refusal);
+        }
+
+        // A prefab holding the model, a variant of it overriding a node below, both as files.
+        string OuterVariant()
+        {
+            var outer = new GameObject("Outer");
+            var inner = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            inner.transform.SetParent(outer.transform, false);
+            string outerPath = folder + "/Outer.prefab";
+            PrefabUtility.SaveAsPrefabAsset(outer, outerPath);
+            UnityEngine.Object.DestroyImmediate(outer);
+            var outerInstance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(outerPath));
+            Deep(outerInstance.transform, "Pin").localPosition = new Vector3(8, 8, 8);
+            string outerVariantPath = folder + "/OuterVariant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(outerInstance, outerVariantPath);
+            UnityEngine.Object.DestroyImmediate(outerInstance);
+            return outerVariantPath;
+        }
+
+        [Test]
+        public void TheProjectReadOnAWorkerFindsWhatTheWholeProjectReadFinds()
+        {
+            string variantPath = OuterVariant();
+            string guid = AssetDatabase.AssetPathToGUID(model);
+            var files = FileIdRebind.ProjectFiles.Read(guid, null, default);
+            CollectionAssert.Contains(files.Users, folder + "/Outer.prefab");
+            CollectionAssert.Contains(files.Users, variantPath, "a prefab built on one that holds the model");
+            Assert.IsTrue(files.Covers(AssetDatabase.AssetPathToGUID(folder + "/Outer.prefab")));
+            var ids = Model.GetComponentsInChildren<Transform>(true)
+                .Select(t => AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id) ? id : 0).ToList();
+            var whole = FileIdRebind.PlacementOverrides(guid, ids);
+            var referenced = FileIdRebind.References(guid, ids);
+            using (FileIdRebind.Use(files))
+            {
+                CollectionAssert.AreEqual(whole, FileIdRebind.PlacementOverrides(guid, ids));
+                CollectionAssert.AreEqual(referenced, FileIdRebind.References(guid, ids));
+            }
+            CollectionAssert.Contains(whole, variantPath);
+        }
+
+        [Test]
+        public void TheProjectReadTakesAFileSavedAfterItOnRefresh()
+        {
+            string guid = AssetDatabase.AssetPathToGUID(model);
+            var files = FileIdRebind.ProjectFiles.Read(guid, null, default);
+            string variantPath = OuterVariant();
+            CollectionAssert.DoesNotContain(files.Users, variantPath);
+            files.Refresh();
+            CollectionAssert.Contains(files.Users, variantPath);
+            AssetDatabase.DeleteAsset(variantPath);
+            files.Refresh();
+            CollectionAssert.DoesNotContain(files.Users, variantPath);
+        }
+
+        [Test]
+        public void AStagedWriteRebindsAPrefabBuiltOnAPrefabThatHoldsTheModel()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            string variantPath = OuterVariant();
+            FbxNodeRename.Outcome outcome = null;
+            PumpJob(FbxNodeRename.Stages(new UiJob("Rename test"), model, "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took));
+            Assert.IsNotNull(outcome);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            CollectionAssert.Contains(outcome.rebound, variantPath);
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform;
+            Assert.IsNotNull(Deep(variant, "Mount"));
+            Assert.AreEqual(new Vector3(8, 8, 8), Deep(variant, "Pin").localPosition);
+        }
+
+        [Test]
+        public void AStagedWriteRefusesWhenASceneWithUnsavedChangesUsesAMeshOfTheModel()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Scene.unity"));
+            var user = new GameObject("User");
+            user.AddComponent<MeshFilter>().sharedMesh = AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().First(m => m.name == "Crate");
+            EditorSceneManager.MarkSceneDirty(scene);
+            FbxNodeRename.Outcome outcome = null;
+            PumpJob(FbxNodeRename.Stages(new UiJob("Rename test"), model, "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took));
+            Assert.IsNotNull(outcome);
+            StringAssert.Contains("unsaved changes", outcome.refusal);
+            Assert.IsNotNull(Deep(Model.transform, "Crate"));
         }
 
         [Test]

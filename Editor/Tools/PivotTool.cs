@@ -763,7 +763,7 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
             string name = target.nodes[source].name;
             FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)}",
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)}",
                     () => FbxNodeRename.SplitElements(modelPath, path), took => outcome = took)
                 .Then((_, error) =>
                 {
@@ -828,7 +828,7 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, Node.model);
             string verb = toWorld ? "turned to the model's axes" : "aligned to its least box";
             FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)}",
                     () => FbxNodeRename.AlignToBox(modelPath, path, toWorld), took => outcome = took)
                 .Then((_, error) =>
                 {
@@ -897,7 +897,7 @@ namespace SashaRX.UnityMeshLab
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
             var instance = target.instance;
             FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)}",
                     () => source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path), took => outcome = took)
                 .Then((_, error) =>
                 {
@@ -958,7 +958,7 @@ namespace SashaRX.UnityMeshLab
             string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
             var otherPaths = others.Select(o => CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[o].model)).ToList();
             FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)}",
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)}",
                     () => FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths), took => outcome = took)
                 .Then((_, error) =>
                 {
@@ -1022,7 +1022,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var s = step;
                 // Each step planned once the steps before it are written and imported; one refused stops the ones after it.
-                FbxNodeRename.Stages(job, $"{Words(s)} in {file}", () => refused != null ? null : s.kind switch
+                FbxNodeRename.Stages(job, modelPath, $"{Words(s)} in {file}", () => refused != null ? null : s.kind switch
                 {
                     PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
                     PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
