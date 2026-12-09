@@ -41,6 +41,8 @@ namespace SashaRX.UnityMeshLab
             var scene = EditorSceneManager.NewPreviewScene();
             GameObject root = null;
             UvToolContext context = null;
+            // The entries a refresh replaces (Apply's own does, to show the model as imported): their meshes go with the instance.
+            var replaced = new List<MeshEntry>();
             bool locked = false;
             System.Threading.Tasks.Task<bool> run = null;
             try
@@ -54,6 +56,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 context = new UvToolContext();
                 context.Refresh(group);
+                var held = context;
+                context.BeforeRefresh += () => replaced.AddRange(held.MeshEntries);
                 var workflow = new UvTransferWorkflow { ctx = context };
                 workflow.UpdateSelectedSidecar();
                 workflow.TryLoadSettingsFromSidecar();
@@ -105,7 +109,7 @@ namespace SashaRX.UnityMeshLab
                 void Release()
                 {
                     if (locked) EditorApplication.UnlockReloadAssemblies();
-                    ReleaseInstance(context, root, scene);
+                    ReleaseInstance(context, replaced, root, scene);
                 }
                 if (run != null && !run.IsCompleted)
                 {
@@ -117,17 +121,18 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The instance's working meshes, its Undo records and its preview scene.
-        static void ReleaseInstance(UvToolContext context, GameObject root, UnityEngine.SceneManagement.Scene scene)
+        // The instance's working meshes (of its entries now and of those a refresh replaced), its Undo records and its
+        // preview scene.
+        static void ReleaseInstance(UvToolContext context, List<MeshEntry> replaced, GameObject root, UnityEngine.SceneManagement.Scene scene)
         {
-            if (context != null)
-                foreach (var entry in context.MeshEntries.Where(entry => entry != null))
-                {
-                    Destroy(entry.repackedMesh);
-                    Destroy(entry.transferredMesh);
-                    if (entry.originalMesh != null && entry.originalMesh != entry.fbxMesh && entry.originalMesh != entry.sceneEditMesh)
-                        Destroy(entry.originalMesh);
-                }
+            var entries = context != null ? replaced.Concat(context.MeshEntries) : replaced;
+            foreach (var entry in entries.Where(entry => entry != null).Distinct())
+            {
+                Destroy(entry.repackedMesh);
+                Destroy(entry.transferredMesh);
+                if (entry.originalMesh != null && entry.originalMesh != entry.fbxMesh && entry.originalMesh != entry.sceneEditMesh)
+                    Destroy(entry.originalMesh);
+            }
             if (root != null)
                 foreach (var part in root.GetComponentsInChildren<Transform>(true))
                 {

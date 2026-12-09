@@ -181,6 +181,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assume.That(ModelUv2.Kept, Is.True, "with sidecars off the UV2 is kept for one import only");
             int scenes = UnityEngine.SceneManagement.SceneManager.sceneCount;
             Assert.IsFalse(ModelUv2.Has(Model));
+            int meshes = WorkingMeshes();
 
             ModelUv2 made = null;
             using (var steps = UvTransferWorkflow.MakeForModel(Model, false, result => made = result))
@@ -193,9 +194,14 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, made.transferred, "LOD1 transferred");
             Assert.IsTrue(ModelUv2.Has(Model), "the sidecar holds the UV2");
             Assert.AreEqual(scenes, UnityEngine.SceneManagement.SceneManager.sceneCount, "the preview scene is closed");
+            Assert.LessOrEqual(WorkingMeshes(), meshes,
+                "the pipeline's meshes go with the instance, also those of the entries Apply's refresh replaced");
             Assert.IsFalse(PrepareRunner.Preview(PrepareTarget.ForAsset(Model), new IPrepareStep[] { new Uv2Step(UvTransferWorkflow.MakeForModel) }).Changes,
                 "a second run changes nothing");
         }
+
+        // Meshes in memory that are no asset's: the working meshes a run leaves behind.
+        static int WorkingMeshes() => Resources.FindObjectsOfTypeAll<Mesh>().Count(mesh => !EditorUtility.IsPersistent(mesh));
 #endif
     }
 }
