@@ -371,15 +371,23 @@ namespace SashaRX.UnityMeshLab
             if (!HasNodes(data) && Member(data, "file_cachedStartup") is UnityEngine.Object cache && cache != null)
                 data.GetType().GetMethod("LoadFromCache", Members, null, Type.EmptyTypes, null)?.Invoke(data, null);
             var tiles = Tiles(data).ToList();
+            // A graph with no walkable node at all (one switched off by making every node unwalkable, a graph left over beside
+            // the bots' own) says nothing of where anyone walks: its nodes are not taken as the author's unwalkable part, which
+            // would close the floors another graph walks.
+            var walking = new HashSet<object>(tiles.Where(tile => AnyWalkable(tile.tile)).Select(tile => tile.graph));
+            int silent = tiles.Select(tile => tile.graph).Distinct().Count(graph => !walking.Contains(graph));
             for (int t = 0; t < tiles.Count; t++)
             {
-                var nodes = Nodes(tiles[t]);
+                var nodes = Nodes(tiles[t].tile);
+                var into = walking.Contains(tiles[t].graph) ? unwalkable : null;
                 for (int n = 0; n < nodes.Length; n++)
                 {
-                    Add(nodes.GetValue(n), result, unwalkable);
+                    Add(nodes.GetValue(n), result, into);
                     if (due != null && due()) yield return (t + n / (float)Math.Max(1, nodes.Length)) / tiles.Count;
                 }
             }
+            if (silent > 0 && unwalkable != null)
+                named += silent == 1 ? " (a graph with no walkable node left out)" : $" ({silent} graphs with no walkable node left out)";
             source?.Invoke(named);
         }
 
@@ -417,7 +425,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The tiles of every navmesh graph: NavmeshBase.GetTiles().
-        private static IEnumerable<object> Tiles(object data)
+        private static IEnumerable<(object graph, object tile)> Tiles(object data)
         {
             if (!(Member(data, "graphs") is Array graphs))
                 yield break;
@@ -427,11 +435,19 @@ namespace SashaRX.UnityMeshLab
                 if (getTiles?.Invoke(graph, null) is Array tiles)
                     foreach (var tile in tiles)
                         if (tile != null)
-                            yield return tile;
+                            yield return (graph, tile);
             }
         }
 
         private static Array Nodes(object tile) => Member(tile, "nodes") as Array ?? Array.Empty<object>();
+
+        private static bool AnyWalkable(object tile)
+        {
+            foreach (var node in Nodes(tile))
+                if (node != null && (!(Member(node, "Walkable") is bool flag) || flag))
+                    return true;
+            return false;
+        }
 
         // A node type's GetVertex(int), and an Int3 type's conversion to Vector3: looked up once per type, not per node.
         private static readonly Dictionary<Type, MethodInfo> vertexGetters = new Dictionary<Type, MethodInfo>();

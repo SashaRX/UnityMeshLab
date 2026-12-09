@@ -532,6 +532,28 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(unwalkable[0].normal.y, .99f);
         }
 
+        // Level_Plan: a second Recast graph with every node unwalkable lay over the bots' graph and closed every room's floor.
+        [Test]
+        public void AGraphWithNoWalkableNodeDoesNotCloseAnotherGraphsFloor()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var holder = Track(new GameObject("Switched off graph fixture"));
+            var graph = holder.AddComponent<VisibilityAstarFixture>();
+            Vector3 a = new Vector3(6000f, 0f, 6000f), b = new Vector3(6000f, 0f, 6010f), c = new Vector3(6010f, 0f, 6010f), d = new Vector3(6010f, 0f, 6000f);
+            var off = new VisibilityAstarFixture.Graph(new VisibilityAstarFixture.Tile(new VisibilityAstarFixture.Node(a, b, c) { Walkable = false },
+                new VisibilityAstarFixture.Node(a, c, d) { Walkable = false }));
+            var bots = new VisibilityAstarFixture.Graph(new VisibilityAstarFixture.Tile(new VisibilityAstarFixture.Node(a, b, c),
+                new VisibilityAstarFixture.Node(a, c, d) { Walkable = false }));
+            graph.data.graphs = new[] { off, bots };
+
+            var unwalkable = new List<ProbeTriangle>();
+            var walkable = ProbeAstarCapture.Capture(scene, typeof(VisibilityAstarFixture), out string source, unwalkable);
+
+            Assert.AreEqual(1, walkable.Count);
+            Assert.AreEqual(1, unwalkable.Count, "only the walked graph's own unwalkable node");
+            StringAssert.Contains("no walkable node left out", source);
+        }
+
         [Test]
         public void OpenSpaceOfTheSelectedObjectsTakesARoomAsOpen()
         {

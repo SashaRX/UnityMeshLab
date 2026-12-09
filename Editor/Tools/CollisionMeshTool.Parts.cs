@@ -1396,8 +1396,13 @@ namespace SashaRX.UnityMeshLab
             madeOutOfDate = JsonUtility.ToJson(plan) != planned;
             // The meshes a collider is kept on: a part's first, and each one an element of was made a part.
             var owners = new HashSet<PartMember>();
+            // The meshes something of which was not built: what was saved for them stays, a failure is no None.
+            var failed = new HashSet<PartMember>();
             foreach (var part in parts)
-                if (!CollisionReport.Failed(part.node) && !CollisionReport.Empty(part.node)) owners.Add(Owner(part));
+            {
+                if (CollisionReport.Failed(part.node)) failed.Add(Owner(part));
+                else if (!CollisionReport.Empty(part.node)) owners.Add(Owner(part));
+            }
             foreach (var part in parts)
             {
                 madeByRow[part.host] = part.node;
@@ -1409,7 +1414,7 @@ namespace SashaRX.UnityMeshLab
                 // The other meshes joined into a part have no collider of their own any more, and a part with no
                 // collider has none on any, unless one was made of a mesh's own elements.
                 foreach (var member in part.members)
-                    if (member.node != null && !owners.Contains(member)) clearedSources.Add((member.node, member.name));
+                    if (member.node != null && !owners.Contains(member) && !failed.Contains(member)) clearedSources.Add((member.node, member.name));
             }
             partRowsStale = true;
         }
@@ -1539,6 +1544,9 @@ namespace SashaRX.UnityMeshLab
         internal int ElementsFound(string row) => elementsOf.TryGetValue(row ?? "", out var list) ? list.count : 0;
 
         // The sources of this file the plan gives no collider of their own, by their place in the file.
+        /// <summary>How many sources the last generation leaves with no collider of their own: their saved collision goes with the next save.</summary>
+        internal int ClearedSources => clearedSources.Count;
+
         void CollectCleared(PreparedCollisionSidecar prepared)
         {
             foreach (var (node, meshName) in clearedSources)
