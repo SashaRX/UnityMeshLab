@@ -106,7 +106,9 @@ namespace SashaRX.UnityMeshLab
                     .Append("|aligned ").Append(At(aligned)).Append(alignToWorld ? " world" : "")
                     .Append("|scaled ").Append(At(scaled))
                     .Append("|model ").Append(modelScale.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
-                    .Append("|").Append(inputs);
+                    .Append("|").Append(inputs)
+                    // How the import reads the file's top: a node's place in the file depends on it (ImportRoot).
+                    .Append("|preserve ").Append((AssetImporter.GetAtPath(modelPath) as ModelImporter)?.preserveHierarchy);
                 return text.ToString();
             }
 
