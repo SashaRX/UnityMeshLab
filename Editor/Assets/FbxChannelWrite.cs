@@ -247,7 +247,16 @@ namespace SashaRX.UnityMeshLab
             // showing them are noted now, by name, so a node whose name differs from its mesh's
             // (Wheel_LOD0 showing Wheel) takes the recreated mesh after the import.
             // Written by this session from these very meshes and untouched since: nothing to write, known before any import.
-            Hash128? savedContent = validationOnly || hasStructure || shadingSelection != null ? null : SavedContent(sourceFbxPath, entries, intent);
+            // The meshes are read one a step when sliced: a model of many meshes is read while the editor draws.
+            var entryList = entries as IList<MeshEntry> ?? entries.ToList();
+            Hash128? savedContent = null;
+            if (!validationOnly && !hasStructure && shadingSelection == null)
+            {
+                var content = new Hash128();
+                using (var read = SavedContentSteps(sourceFbxPath, entryList, intent, h => content = h))
+                    while (read.MoveNext()) if (sliced) yield return 0.01f;
+                savedContent = content;
+            }
             if (savedContent.HasValue && SavedAsIs(sourceFbxPath, targetFbxPath, savedContent.Value))
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': nothing changed since its last save; file left as is.");
@@ -272,7 +281,10 @@ namespace SashaRX.UnityMeshLab
             // The meshes are read first without the lightmap UV baseline, which only takes edits away (a UV the
             // import already holds): with nothing to write the file is left before any import, and the baseline,
             // an import of the whole file, is made only when a UV is read as edited and it may say otherwise.
-            var donors = DonorsBeforeBaseline(entries, capture, skip, out bool needsBaseline);
+            List<Donor> donors = null;
+            bool needsBaseline = false;
+            using (var read = DonorsBeforeBaselineSteps(entryList, capture, skip, (d, n) => { donors = d; needsBaseline = n; }))
+                while (read.MoveNext()) if (sliced) yield return 0.02f;
             FbxSavePhases.Mark("read meshes");
             if (donors != null && donors.Count == 0 && !hasStructure)
             {
@@ -291,7 +303,12 @@ namespace SashaRX.UnityMeshLab
                 if (sliced) yield return 0.1f;
                 donors = null;
             }
-            donors ??= CaptureDonors(entries, capture, skip);
+            if (donors == null)
+            {
+                donors = new List<Donor>();
+                using (var read = CaptureDonorsSteps(entryList, capture, skip, donors))
+                    while (read.MoveNext()) if (sliced) yield return 0.12f;
+            }
             // Writing UV1 switches 'Generate Lightmap UVs' off for the whole model, so every
             // mesh's generated UV1 goes into the file with it, edited or not.
             bool bakeUv1 = generatedUv1 && intent.IncludesUv(1)
@@ -299,7 +316,9 @@ namespace SashaRX.UnityMeshLab
             var unloaded = new HashSet<string>(StringComparer.Ordinal);
             if (bakeUv1)
             {
-                donors = CaptureDonors(entries, capture.WithBake(true), skip);
+                donors = new List<Donor>();
+                using (var read = CaptureDonorsSteps(entryList, capture.WithBake(true), skip, donors))
+                    while (read.MoveNext()) if (sliced) yield return 0.13f;
                 var captured = CaptureUnloadedUv1(sourceFbxPath, donors, skip);
                 unloaded.UnionWith(captured.Select(d => d.name));
                 donors.AddRange(captured);
@@ -914,9 +933,25 @@ namespace SashaRX.UnityMeshLab
         static List<Donor> CaptureDonors(IEnumerable<MeshEntry> entries, Capture capture, ICollection<string> skip)
         {
             var donors = new List<Donor>();
+            Drain(CaptureDonorsSteps(entries as IList<MeshEntry> ?? entries.ToList(), capture, skip, donors));
+            return donors;
+        }
+
+        static void Drain(IEnumerator<float> steps)
+        {
+            using (steps) while (steps.MoveNext()) { }
+        }
+
+        // The donors into donors, one mesh a step (a step's answer: the share of the meshes read), so a save in steps
+        // reads a model of many meshes while the editor draws.
+        static IEnumerator<float> CaptureDonorsSteps(IList<MeshEntry> entries, Capture capture, ICollection<string> skip, List<Donor> donors)
+        {
             var byName = new Dictionary<string, (Donor donor, MeshEntry entry)>(StringComparer.Ordinal);
-            foreach (var entry in entries.Where(e => e != null && e.include))
+            for (int i = 0; i < entries.Count; i++)
             {
+                var entry = entries[i];
+                if (entry == null || !entry.include) continue;
+                if (i > 0) yield return (float)i / entries.Count;
                 var donor = CaptureDonor(entry, capture);
                 if (donor == null || (skip != null && skip.Contains(donor.name))) continue;
                 // Instances of one FBX mesh share its data: the same edit twice is one edit,
@@ -933,7 +968,6 @@ namespace SashaRX.UnityMeshLab
                 byName[donor.name] = (donor, entry);
                 donors.Add(donor);
             }
-            return donors;
         }
 
         // The entry's working mesh with the intent's channels it edited, or null when it edited
@@ -952,13 +986,20 @@ namespace SashaRX.UnityMeshLab
         /// a donor carries a UV, which the baseline may find the import already holds (null donors need it too). The baseline
         /// only takes donors and UVs away, never adds one: no donor here means none with it.
         /// </summary>
-        static List<Donor> DonorsBeforeBaseline(IEnumerable<MeshEntry> entries, Capture capture, ICollection<string> skip, out bool needsBaseline)
+        static IEnumerator<float> DonorsBeforeBaselineSteps(IList<MeshEntry> entries, Capture capture, ICollection<string> skip,
+            Action<List<Donor>, bool> answer)
         {
-            List<Donor> donors;
-            try { donors = CaptureDonors(entries, capture, skip); }
-            catch (InvalidOperationException) { needsBaseline = true; return null; }
-            needsBaseline = donors.Any(d => d.uvs.Any(uv => uv != null));
-            return donors;
+            var donors = new List<Donor>();
+            using (var read = CaptureDonorsSteps(entries, capture, skip, donors))
+            {
+                while (true)
+                {
+                    try { if (!read.MoveNext()) break; }
+                    catch (InvalidOperationException) { answer(null, true); yield break; }
+                    yield return read.Current;
+                }
+            }
+            answer(donors, donors.Any(d => d.uvs.Any(uv => uv != null)));
         }
 
         // What each file was last written with by a save of this session: the working meshes' content and the file's and
@@ -980,11 +1021,21 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The content of the working meshes a save of <paramref name="entries"/> reads, for <paramref name="intent"/>.</summary>
         internal static Hash128 SavedContent(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent)
         {
+            var content = new Hash128();
+            Drain(SavedContentSteps(sourceFbxPath, entries as IList<MeshEntry> ?? entries.ToList(), intent, h => content = h));
+            return content;
+        }
+
+        /// <summary><see cref="SavedContent"/> one mesh a step.</summary>
+        static IEnumerator<float> SavedContentSteps(string sourceFbxPath, IList<MeshEntry> entries, FbxExportIntent intent, Action<Hash128> answer)
+        {
             var hash = new Hash128();
             hash.Append(sourceFbxPath);
             hash.Append((int)intent);
-            foreach (var entry in entries)
+            for (int i = 0; i < entries.Count; i++)
             {
+                var entry = entries[i];
+                if (i > 0) yield return (float)i / entries.Count;
                 var source = entry.originalMesh ?? entry.fbxMesh;
                 var working = entry.repackedMesh ?? entry.transferredMesh ?? source;
                 hash.Append(entry.fbxMesh != null ? entry.fbxMesh.name : "-");
@@ -1015,7 +1066,7 @@ namespace SashaRX.UnityMeshLab
                 if (working.HasVertexAttribute(VertexAttribute.Normal)) hash.Append(working.normals);
                 if (working.HasVertexAttribute(VertexAttribute.Tangent)) hash.Append(working.tangents);
             }
-            return hash;
+            answer(hash);
         }
 
         /// <summary>Whether <paramref name="targetFbxPath"/> was written by this session from <paramref name="content"/> and is as it was left.</summary>
@@ -1045,18 +1096,25 @@ namespace SashaRX.UnityMeshLab
         /// nothing once the baseline is read, false is final. No import is made.
         /// </summary>
         internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, ICollection<string> skip = null)
-            => MayWriteChannels(sourceFbxPath, entries, intent, out _, skip);
+        {
+            bool may = true;
+            Drain(MayWriteChannelsSteps(sourceFbxPath, entries as IList<MeshEntry> ?? entries.ToList(), intent, m => may = m, skip));
+            return may;
+        }
 
         /// <summary>
-        /// <see cref="MayWriteChannels(string, IEnumerable{MeshEntry}, FbxExportIntent, ICollection{string})"/>, with the
-        /// channels the write would take (before the lightmap UV baseline, which may still find one unchanged); None when
-        /// the meshes could not be read here.
+        /// <see cref="MayWriteChannels"/> one mesh a step, the answer given at the end; <paramref name="written"/>, when
+        /// given, hears the channels the write would take (before the lightmap UV baseline, which may still find one
+        /// unchanged), None when there are none or the meshes could not be read here.
         /// </summary>
-        internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent,
-            out FbxExportIntent channels, ICollection<string> skip = null)
+        internal static IEnumerator<float> MayWriteChannelsSteps(string sourceFbxPath, IList<MeshEntry> entries, FbxExportIntent intent,
+            Action<bool> answer, ICollection<string> skip = null, Action<FbxExportIntent> written = null)
         {
-            channels = FbxExportIntent.None;
-            if (SavedAsIs(sourceFbxPath, sourceFbxPath, SavedContent(sourceFbxPath, entries, intent))) return false;
+            var content = new Hash128();
+            using (var read = SavedContentSteps(sourceFbxPath, entries, intent, h => content = h))
+                while (read.MoveNext()) yield return 0.5f * read.Current;
+            if (SavedAsIs(sourceFbxPath, sourceFbxPath, content)) { answer(false); yield break; }
+            yield return 0.5f;
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             bool fileNormals = importer != null && importer.importNormals == ModelImporterNormals.Import;
             var capture = new Capture
@@ -1065,9 +1123,11 @@ namespace SashaRX.UnityMeshLab
                 fileNormals = fileNormals,
                 fileTangents = fileNormals && importer.importTangents == ModelImporterTangents.Import,
             };
-            var donors = DonorsBeforeBaseline(entries, capture, skip, out _);
-            channels = donors == null ? FbxExportIntent.None : Channels(donors);
-            return donors == null || donors.Count > 0;
+            List<Donor> donors = null;
+            using (var read = DonorsBeforeBaselineSteps(entries, capture, skip, (d, _) => donors = d))
+                while (read.MoveNext()) yield return 0.5f + 0.5f * read.Current;
+            written?.Invoke(donors == null ? FbxExportIntent.None : Channels(donors));
+            answer(donors == null || donors.Count > 0);
         }
 
         // The channels the donors carry: a value to write or one to take out.
