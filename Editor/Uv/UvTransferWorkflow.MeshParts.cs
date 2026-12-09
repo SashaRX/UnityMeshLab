@@ -353,12 +353,15 @@ namespace SashaRX.UnityMeshLab
             if (UvTransferInputPreparation.FindPaths(ctx.MeshEntries).Count > 0)
             {
                 var keys = new HashSet<string>(partKeys);
+                // A UV2 saved in the sidecar counts too: the reimport skips its replay, so the saved UV2 of every
+                // mesh would leave the imported model.
                 bool othersHaveResults = ctx.MeshEntries.Any(e => e != null && !keys.Contains(PartKey(e))
-                    && (e.repackedMesh != null || e.transferredMesh != null));
+                    && (e.repackedMesh != null || e.transferredMesh != null))
+                    || SidecarStore.TryFindFirst(SidecarStore.FbxPaths(ctx.MeshEntries), out _, out _, withUv2: true);
                 if (othersHaveResults)
                 {
                     partialRunRefused = "Not run: the model's import must be prepared first (mesh compression, optimisation and "
-                        + "welding off). That reimports it and drops every mesh's UV2 result. Run every mesh once "
+                        + "welding off). That reimports it and drops every mesh's UV2 result, the UV2 saved in its sidecar too. Run every mesh once "
                         + "(All meshes, every mesh ticked), then meshes alone.";
                     UvtLog.Warn($"[Pipeline] {what}: " + partialRunRefused);
                     RequestRepaint?.Invoke();
