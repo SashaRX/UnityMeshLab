@@ -43,6 +43,10 @@ namespace SashaRX.UnityMeshLab.Tests
             // Texture Packer: the tab and the panel it shows.
             "Editor/Tools/TextureChannelPackerTool.cs",
             "Editor/TextureChannelPackerPanel.cs",
+            // UV2 Transfer: the sidebar of the shared UV workflow (its canvas and Scene view drawing stay in UvTransferWorkflow.cs).
+            "Editor/Uv/UvTransferWorkflow.Panel.cs",
+            // UV2 Transfer: the Setup list of a model's meshes (switches, All / None, one mesh again).
+            "Editor/Uv/UvTransferWorkflow.MeshParts.cs",
             // Cleanup, every file of the tab.
             "Editor/Tools/CleanupTool.cs",
             "Editor/Tools/CleanupTool.Levels.cs",
@@ -52,6 +56,9 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/CleanupTool.WithoutLodGroup.cs",
             // The question before a save overwrites FBX files.
             "Editor/Assets/FbxOverwritePrompt.cs",
+            // Prefab Builder.
+            "Editor/Tools/PrefabBuilderTool.cs",
+            "Editor/Tools/PrefabBuilderTool.Levels.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =

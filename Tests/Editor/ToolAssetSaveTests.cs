@@ -408,38 +408,51 @@ namespace SashaRX.UnityMeshLab.Tests
                 meshFilter = filter, renderer = filter.GetComponent<MeshRenderer>() });
         }
 
+        // A solid colour is the Colours stack of one solid layer: it saves what Apply wrote, while the mesh is as
+        // Apply left it.
         [TestCase(false)]
         [TestCase(true)]
-        public void SolidColorSaveRequiresCurrentBake(bool hierarchy)
+        public void SolidColorSaveRequiresAppliedStack(bool hierarchy)
         {
             var source = Source("SolidColor");
             var context = new UvToolContext(); context.MeshEntries.Add(source.entry);
             var tool = new VertexColorBakingTool(); Set(tool, "ctx", context);
-            Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.SolidColor);
+            Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.Layers);
             Set(tool, "hierarchyMode", hierarchy);
             if (hierarchy) Set(tool, "hierarchyEntries", new List<MeshEntry> { source.entry });
             Assert.IsFalse(tool.CanExportFbx);
             var clones = new List<Mesh>();
+            void Apply(Color color)
+            {
+                var stack = VertexColorStack.Solid(color);
+                Set(tool, "layerStack", stack);
+                tool.GetType().GetMethod("SyncLayerTargets", Fields).Invoke(tool, null);
+                var model = (VertexPaintModel)tool.GetType().GetMethod("ReadLayerModel", Fields).Invoke(tool, null);
+                Set(tool, "layerModel", model);
+                Set(tool, "layerColors", VertexColorStackEval.Evaluate(stack, model));
+                Set(tool, "layerDirty", false);
+                tool.GetType().GetMethod("ApplyLayers", Fields).Invoke(tool, null);
+            }
             try
             {
                 Assert.IsEmpty(tool.SaveEntries(clones));
-                tool.GetType().GetMethod("ExecuteBakeFirstVariant", Fields).Invoke(tool, null);
+                Apply(Color.red);
                 Assert.IsTrue(tool.CanExportFbx);
                 var red = tool.SaveEntries(clones).Single().originalMesh;
                 Assert.That(red.colors32, Is.All.EqualTo(new Color32(255, 0, 0, 255)));
-                var variants = Get<List<VariantExportPipeline.Variant>>(tool, "variants");
-                variants[0] = new VariantExportPipeline.Variant { color = Color.green, suffix = "Green" };
-                Assert.IsFalse(tool.CanExportFbx);
-                Assert.IsEmpty(tool.SaveEntries(clones), "Direct save also refuses a changed swatch.");
-                tool.GetType().GetMethod("ExecuteBakeFirstVariant", Fields).Invoke(tool, null);
+                Apply(Color.green);
                 Assert.IsTrue(tool.CanExportFbx);
                 var green = tool.SaveEntries(clones).Single().originalMesh;
                 Assert.That(green.colors32, Is.All.EqualTo(new Color32(0, 255, 0, 255)));
                 VertexChannels.FillColors(source.entry.originalMesh, Color.blue, "External color edit");
                 Assert.IsFalse(tool.CanExportFbx);
-                Assert.IsEmpty(tool.SaveEntries(clones), "A changed mesh invalidates the solid bake.");
+                Assert.IsEmpty(tool.SaveEntries(clones), "A changed mesh invalidates the applied colours.");
             }
-            finally { foreach (var clone in clones) Object.DestroyImmediate(clone); }
+            finally
+            {
+                tool.GetType().GetMethod("ForgetLayers", Fields).Invoke(tool, null);
+                foreach (var clone in clones) Object.DestroyImmediate(clone);
+            }
         }
 
         [Test]
