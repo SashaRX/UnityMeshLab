@@ -670,6 +670,94 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(tool.ShownMethods);
         }
 
+        // The preview's steps, as the editor's update runs them, until it is of the plan as it stands.
+        void PreviewToEnd()
+        {
+            // The rows were read and the plan is the shown model's: what a pass of drawing does first.
+            typeof(CollisionMeshTool).GetField("partRowsStale", Private).SetValue(tool, false);
+            typeof(CollisionMeshTool).GetMethod("PlanChanged", Private).Invoke(tool, null);
+            tool.PreviewQuiet = 0;
+            var clock = Stopwatch.StartNew();
+            while (!tool.PreviewCurrent && clock.ElapsedMilliseconds < TimeoutMs)
+            {
+                tool.PreviewStep();
+                if (!tool.PreviewCurrent) Thread.Sleep(1);
+            }
+            Assert.IsTrue(tool.PreviewCurrent, "The preview was made for the plan");
+            Assert.IsFalse(tool.PreviewBusy);
+        }
+
+        [Test]
+        public void ThePreviewMakesThePlansParts_AndGenerateBuildsNoneOfThemAgain()
+        {
+            CollisionMeshTool.ForgetBuiltParts();
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            int built = CollisionMeshTool.PartsBuilt;
+            PreviewToEnd();
+            Assert.Greater(CollisionMeshTool.PartsBuilt, built, "the preview builds the parts");
+            CollectionAssert.AreEqual(new[] { CollisionPlan.Method.Proxy, CollisionPlan.Method.Proxy }, tool.ShownMethods);
+            Assert.AreEqual(CollisionReport.Built.Proxy, tool.PreviewOn(Block(0)).built);
+            Assert.AreEqual(CollisionReport.Built.Proxy, tool.PreviewOn(Block(1)).built);
+            Assert.IsEmpty(Generated, "nothing is kept for the save before Generate");
+            Assert.IsNull(tool.MadeOn(Block(0)));
+
+            built = CollisionMeshTool.PartsBuilt;
+            int reused = CollisionMeshTool.PartsReused;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(built, CollisionMeshTool.PartsBuilt, "Generate builds nothing the preview built");
+            Assert.AreEqual(reused + 2, CollisionMeshTool.PartsReused, "it reads the meshes again and finds both parts as built");
+            Assert.AreEqual(2, Generated.Count);
+            Assert.AreEqual(tool.PreviewOn(Block(0)).resultTriangles, tool.MadeOn(Block(0)).resultTriangles, "the result is what the preview showed");
+
+            // A mesh edited in place, with no word to the tab: Generate reads it and builds its part of what it is now.
+            var edited = Ctx.MeshEntries[0].originalMesh;
+            var moved = edited.vertices;
+            for (int i = 0; i < moved.Length; i++) moved[i] = Vector3.Scale(moved[i], new Vector3(1, 2, 1));
+            edited.vertices = moved;
+            built = CollisionMeshTool.PartsBuilt;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(built + 1, CollisionMeshTool.PartsBuilt, "the edited mesh is another part; the other is taken as built");
+            edited.vertices = System.Array.ConvertAll(moved, point => Vector3.Scale(point, new Vector3(1, .5f, 1)));
+            RunToEnd(tool.GenerateJob());
+
+            // A row changes: its part alone is built again, and the views show the preview while the result is of the plan before.
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Hull;
+            built = CollisionMeshTool.PartsBuilt;
+            PreviewToEnd();
+            Assert.AreEqual(built + 1, CollisionMeshTool.PartsBuilt);
+            CollectionAssert.AreEquivalent(new[] { CollisionPlan.Method.Proxy, CollisionPlan.Method.Hull }, tool.ShownMethods);
+            Assert.AreEqual(CollisionReport.Built.Shape, tool.PreviewOn(Block(1)).built);
+            Assert.AreEqual(CollisionReport.Built.Proxy, tool.MadeOn(Block(1)).built, "the result stays as it was until Generate");
+            Assert.AreEqual(2, Generated.Count);
+
+            // Back to the plan the result was made by: the views show the result again.
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Inherit;
+            built = CollisionMeshTool.PartsBuilt;
+            PreviewToEnd();
+            Assert.AreEqual(built, CollisionMeshTool.PartsBuilt, "nothing of it is built again");
+            CollectionAssert.AreEqual(new[] { CollisionPlan.Method.Proxy, CollisionPlan.Method.Proxy }, tool.ShownMethods);
+        }
+
+        [Test]
+        public void WithoutAPreviewForThePlan_GenerateBuildsTheParts_AndAModelLeftGivesThePreviewUp()
+        {
+            CollisionMeshTool.ForgetBuiltParts();
+            Model(2);
+            Parts(CollisionPlan.Method.Hull);
+            int built = CollisionMeshTool.PartsBuilt;
+            RunToEnd(tool.GenerateJob());
+            Assert.Greater(CollisionMeshTool.PartsBuilt, built, "no preview was made: Generate builds");
+            Assert.AreEqual(2, Generated.Count);
+
+            PreviewToEnd();
+            Assert.IsNotNull(tool.PreviewOn(Block(0)));
+            tool.OnRefresh();
+            Assert.IsNull(tool.PreviewOn(Block(0)), "another model: what was made for the old one goes");
+            Assert.IsFalse(tool.PreviewBusy);
+            Assert.IsEmpty(tool.ShownMethods);
+        }
+
         [Test]
         public void OverTheModelsTriangleLimit_AProxyIsLoosened_AndTheResultSaysSo()
         {
