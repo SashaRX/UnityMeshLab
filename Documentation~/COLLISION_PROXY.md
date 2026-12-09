@@ -303,6 +303,11 @@ model has convex parts of its own (crates, slabs, posts) and where the artist's 
 - The plan is saved in the model's sidecar with the collision it made and read back when the
   model is shown again; until a save it lives in the window, per model.
 
+Not there yet: a row is a node of the hierarchy, so a model that is one mesh has one part (rows
+for a mesh's own elements follow); a model whose every part is None writes nothing, so a
+collider saved for it earlier stays until one part is made; a row's path is the node's below
+the LODGroup's root, so a plan made on a model nested in another prefab is that nesting's.
+
 ## What follows
 
 - Rows for a mesh's own elements, so a model that is one mesh can be planned part by part too.
