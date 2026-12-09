@@ -31,6 +31,7 @@ triangles and queries. Unity's editor runs C# on Mono, slower than .NET 8, so th
 | level 0.4M | occluded (1,000k) | 2793 ms | 203 ms | 13.7 | 781 ms | 55 ms | 14.3 | all alike |
 | level 0.4M | closest hit (1,000k) | 3713 ms | 335 ms | 11.1 | 1010 ms | 109 ms | 9.2 | all alike |
 | level 0.4M | nearest point (1,000k) | 4346 ms | 2358 ms | 1.8 | 1176 ms | 779 ms | 1.5 | all alike |
+| level 0.4M, props alpha-tested | occluded (1,000k) | 3211 ms | 234 ms | 13.7 | 812 ms | 61 ms | 13.4 | 2 differ |
 | level 1.2M (1,165,664 tris) | build | 1061 ms | 159 ms | 6.7 | | | | |
 | level 1.2M | occluded (1,000k) | 3713 ms | 235 ms | 15.8 | 1043 ms | 70 ms | 15.0 | 1 differs |
 | level 1.2M | closest hit (1,000k) | 4941 ms | 428 ms | 11.5 | 1312 ms | 106 ms | 12.4 | 5 differ |
@@ -57,7 +58,7 @@ discovery fast in isolation and no faster for Reverse UV as a whole: packing dom
 | Tool | Queries | Today | Moved |
 |---|---|---|---|
 | Visibility, walking read | wall segments (rooms behind doors, parkour) | `TriangleBvh.Occluded` on workers | **yes** (`VisibilityWalls`) |
-| Visibility, analysis | point-to-eye lines, alpha-tested cutouts | Burst kernel over `TriangleBvh` (`VisibilityBurstRays`), GPU views first | next |
+| Visibility, analysis | point-to-eye lines, alpha-tested cutouts | Burst kernel over `TriangleBvh` (`VisibilityBurstRays`), GPU views first | **yes**: each line one occlusion query, holes in the plugin (`meshLabRaysCreateClipped`); Burst stays the path without the plugin |
 | Light Probes | rays and nearest surface for candidates, spaces | Burst kernel over `TriangleBvh` (`ProbeBurstRays`), bit-for-bit rule | after |
 | Vertex AO | hemisphere rays; the face-area correction after every bake (GPU too) | GPU by default; CPU bake and the correction on `TriangleBvh` | **yes**: the CPU bake's rays and the correction (now an occlusion query: only whether something is in the way counts) |
 | Remesh & Bake | texel rays (facing filters, closest to a target) | `TriangleBvh.Raycast*Filtered` | after (needs Embree filter callbacks) |

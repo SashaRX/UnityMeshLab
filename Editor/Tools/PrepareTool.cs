@@ -4,7 +4,9 @@
 // whether it runs this time: a run's choice, the recipes stay as they are, Edit Recipes opens
 // them in Project Settings), and Preview and Apply. Preview plans the chain and changes nothing.
 // Apply makes the changes, an Error in a plan blocking it. Both are the tab's job, a target a
-// step. The result pane shows a block per target and a row per step, its report's lines under it.
+// step. The result pane shows a run over one target as its block, a row per step with its report's lines under
+// it; a run over several as one table, a row per target and a column per step (PrepareSummary), ordered by any
+// column, the picked row's block under it, and the table saved as CSV.
 
 using System;
 using System.Collections.Generic;
@@ -31,6 +33,15 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<string, bool> openRows = new Dictionary<string, bool>(StringComparer.Ordinal);
         List<(PrepareTarget target, PrepareChain chain)> selection = new List<(PrepareTarget, PrepareChain)>();
         List<PrepareResult> results = new List<PrepareResult>();
+        // The run as one table, its rows as the user ordered them, and the row whose block is shown under it.
+        PrepareSummary summary = PrepareSummary.Of(Array.Empty<PrepareResult>());
+        readonly List<PrepareSummary.Row> listed = new List<PrepareSummary.Row>();
+        UiSort tableSort;
+        PrepareSummary.Row pickedRow;
+        Vector2 tableScroll, pickedScroll;
+        float tableViewHeight;
+        const string TableKey = "Prepare.Table", TableKeys = "Prepare.Table";
+        const string TargetTitle = "Target", ResultTitle = "Result";
         IReadOnlyList<IPrepareStep> chainSteps;
         string resultTitle;
         Vector2 settingsScroll, resultScroll;
@@ -240,6 +251,12 @@ namespace SashaRX.UnityMeshLab
         void ShowRun(List<PrepareResult> runs, string what, UiJobOutcome outcome)
         {
             results = runs;
+            summary = PrepareSummary.Of(runs);
+            // The first target that asks for a look: an error, then a warning; else the first.
+            pickedRow = summary.rows.FirstOrDefault(r => r.overall == PrepareSummary.Cell.Error)
+                ?? summary.rows.FirstOrDefault(r => r.overall == PrepareSummary.Cell.Warning)
+                ?? summary.rows.FirstOrDefault();
+            OrderTable();
             openRows.Clear();
             HideFinding();   // the run may have changed the mesh it was drawn from
             resultTitle = $"{what} at {DateTime.Now:HH:mm:ss}" + (outcome == UiJobOutcome.Done ? "" : outcome == UiJobOutcome.Cancelled ? ", cancelled" : ", failed");
@@ -257,13 +274,142 @@ namespace SashaRX.UnityMeshLab
                 else UiEmptyState.Draw("No result yet", "Preview the chain to see what it finds and would change, or Apply it.");
                 return;
             }
-            // Stacked under the settings the whole tab scrolls; beside them the result scrolls on its own, up and down only.
-            if (!UiColumns.ResultStacked)
-                resultScroll = EditorGUILayout.BeginScrollView(resultScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
             UiStatus.Line(ResultState(), $"{resultTitle}: {ResultCounts()}");
-            for (int r = 0; r < results.Count; r++) DrawResult(r, results[r]);
-            if (!UiColumns.ResultStacked)
-                EditorGUILayout.EndScrollView();
+            if (results.Count == 1)
+            {
+                DrawScrolled(ref resultScroll, () => DrawResult(0, results[0]));
+                return;
+            }
+            // Stacked under the settings the whole tab scrolls: the table, then the picked target's block.
+            if (UiColumns.ResultStacked)
+            {
+                DrawTable();
+                DrawPicked();
+            }
+            else UiSplit.Stack(TableKey, UiTheme.StackedListHeight, DrawTable, () => DrawScrolled(ref pickedScroll, DrawPicked));
+        }
+
+        // Beside the settings a pane scrolls on its own, up and down only; stacked under them the whole tab scrolls.
+        static void DrawScrolled(ref Vector2 scroll, Action body)
+        {
+            if (UiColumns.ResultStacked)
+            {
+                body();
+                return;
+            }
+            scroll = EditorGUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
+            body();
+            EditorGUILayout.EndScrollView();
+        }
+
+        // ── The table of a run over several targets: a row per target, a column per step it took ──
+
+        float cellWidth = UiTheme.NumberWidth;
+
+        void DrawTable()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Note($"{MeshValidation.Plural(summary.rows.Count, "target", "targets")}: {summary.Count(PrepareSummary.Cell.Changed)} changed, "
+                    + $"{summary.Count(PrepareSummary.Cell.Warning)} with warnings, {summary.Count(PrepareSummary.Cell.Error)} with errors. Pick a row for its report.");
+                GUILayout.FlexibleSpace();
+                if (UiActions.Row("Save CSV…", "Save the table as a CSV file: a row per target, each step's state and what its report says.",
+                        UiTheme.RowWideButtonWidth))
+                    Later(SaveTable);
+            }
+            cellWidth = CellWidth(summary.steps.Count + 1);
+            var columns = new List<(string title, float width, bool sorts)> { (TargetTitle, 0f, true), (ResultTitle, cellWidth, true) };
+            columns.AddRange(summary.steps.Select(step => (step, cellWidth, true)));
+            if (UiList.Header(ref tableSort, columns.ToArray()))
+            {
+                OrderTable();
+                Repaint();
+            }
+            UiList.Rows(ref tableScroll, ref tableViewHeight, listed, DrawTableRow);
+            var key = UiList.Keys(TableKeys, ref tableScroll, tableViewHeight, listed.Count, () => pickedRow != null ? listed.IndexOf(pickedRow) : -1, out int at);
+            if (UiKeys.Moves(key) && at >= 0)
+            {
+                pickedRow = listed[at];
+                Repaint();
+            }
+        }
+
+        void DrawTableRow(PrepareSummary.Row row)
+        {
+            using (var scope = UiList.Row(row == pickedRow, EditorWindow.focusedWindow is UvToolHub))
+            {
+                if (UiList.Pressed(TableKeys, scope.rect)) pickedRow = row;
+                if (GUILayout.Button(new GUIContent(row.Name, row.result.Target.Display), EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)))
+                {
+                    UiKeys.Claim(TableKeys);
+                    pickedRow = row;
+                }
+                DrawCell(row.overall, row.result.State());
+                for (int c = 0; c < row.cells.Length; c++) DrawCell(row.cells[c], row.words[c]);
+            }
+        }
+
+        // The width of a state column: a word's where the pane holds every column at it, else narrower down to the state's
+        // icon, so that every step's column and its header stay in the pane (a name keeps a word's width at least).
+        static float CellWidth(int count)
+        {
+            float room = UiColumns.ResultWidth - UiTheme.NumberWidth - GUI.skin.verticalScrollbar.fixedWidth;
+            return Mathf.Clamp(room / Mathf.Max(1, count), UiTheme.StateIconWidth, UiTheme.NumberWidth);
+        }
+
+        // A cell in its word, or as its icon (the word first in the tooltip) where the column is narrower than a word.
+        void DrawCell(PrepareSummary.Cell cell, string words)
+        {
+            var state = CellState(cell);
+            if (cellWidth >= UiTheme.NumberWidth) UiStatus.Text(state, PrepareSummary.Word(cell), cellWidth, words);
+            else UiStatus.Text(state, UiTheme.Glyph(state), cellWidth, PrepareSummary.Word(cell) + "\n" + words);
+        }
+
+        // The picked row's block: its steps, their lines and hints, as a run over one target shows it.
+        void DrawPicked()
+        {
+            int index = pickedRow == null ? -1 : results.IndexOf(pickedRow.result);
+            if (index < 0) UiStatus.Note("Pick a row of the table for its report.");
+            else DrawResult(index, results[index]);
+        }
+
+        // The rows as the table is ordered: by a column the user clicked, rows equal in it in the run's order.
+        void OrderTable()
+        {
+            listed.Clear();
+            listed.AddRange(summary.rows);
+            if (!tableSort.Active) return;
+            int column;
+            if (tableSort.by == TargetTitle) column = PrepareSummary.NameColumn;
+            else if (tableSort.by == ResultTitle) column = PrepareSummary.ResultColumn;
+            else column = summary.steps.IndexOf(tableSort.by);
+            // A step this run has no column for (the table was ordered by it in an earlier run): the run's order.
+            if (column == -1 && tableSort.by != TargetTitle) return;
+            var order = summary.rows.Select((row, i) => (row, i)).ToDictionary(p => p.row, p => p.i);
+            listed.Sort((a, b) =>
+            {
+                int by = tableSort.Order(PrepareSummary.Compare(a, b, column));
+                return by != 0 ? by : order[a].CompareTo(order[b]);
+            });
+        }
+
+        static UiState CellState(PrepareSummary.Cell cell)
+        {
+            switch (cell)
+            {
+                case PrepareSummary.Cell.Changed: return UiState.Ok;
+                case PrepareSummary.Cell.Warning: return UiState.Warning;
+                case PrepareSummary.Cell.Error: return UiState.Error;
+                default: return UiState.Skipped;
+            }
+        }
+
+        void SaveTable()
+        {
+            string path = UiDialogs.SaveFile("Save the Prepare table", "", "Prepare " + DateTime.Now.ToString("yyyy-MM-dd HH-mm"), "csv");
+            if (string.IsNullOrEmpty(path)) return;
+            WholeFile.WriteAllText(path, summary.Csv());
+            UvtLog.Info($"[{PrepareRunner.Tag}] table of {MeshValidation.Plural(summary.rows.Count, "target", "targets")} saved: {path}");
         }
 
         UiState ResultState() => results.Select(r => r.Refused != null ? UiState.Error : LevelState(r.Level)).Aggregate(UiState.Skipped, UiStatus.Worst);
