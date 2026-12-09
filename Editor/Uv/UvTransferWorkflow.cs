@@ -676,11 +676,13 @@ namespace SashaRX.UnityMeshLab
         // Async entry — button-click path; editor main thread stays responsive.
         Task ExecFullPipelineAsync() => ExecFullPipelineImpl("FullPipeline", useAsync: true);
 
-        async Task ExecFullPipelineImpl(string runLabel, bool useAsync)
+        // The full pipeline with its diagnostics (an armed capture, the benchmark session, the forward run kept
+        // for Reverse UV); a run over some meshes (pipelineScope) takes the same path. True when it completed.
+        async Task<bool> ExecFullPipelineImpl(string runLabel, bool useAsync)
         {
-            if (!HasModel) return;
+            if (!HasModel) return false;
             TakeModelChanges();
-            if (!HasModel) return;
+            if (!HasModel) return false;
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
             var capture = TransferCaseCapture.Begin(ctx, this, runLabel);
@@ -688,7 +690,8 @@ namespace SashaRX.UnityMeshLab
                 splitTargetsInSymmetryStep, SymmetrySplitMode);
             BenchmarkRecorder.Current?.StageBegin("pipeline");
             bool completedSuccessfully = false;
-            var start = reuseForwardRunForReverse ? TryCaptureForwardRunStart() : null;
+            // A run over some meshes is no forward run of the whole model for Reverse UV to reuse.
+            var start = reuseForwardRunForReverse && pipelineScope == null ? TryCaptureForwardRunStart() : null;
             try
             {
                 completedSuccessfully = await ExecFullPipelineCoreImpl(useAsync);
@@ -715,6 +718,7 @@ namespace SashaRX.UnityMeshLab
                         BenchmarkRecorder.Current.RecordMesh(e);
                     }
             }
+            return completedSuccessfully;
         }
 
         /// <summary>

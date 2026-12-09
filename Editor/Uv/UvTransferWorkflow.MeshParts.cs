@@ -303,10 +303,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UvtLog.Warn($"[Pipeline] {what}: the model's meshes were reimported without lossy import settings, "
                     + "which drops every mesh's results; the full pipeline runs for all meshes instead.");
-                var fullCapture = TransferCaseCapture.Begin(ctx, this, "FullPipeline");
-                bool fullDone = false;
-                try { fullDone = await ExecFullPipelineCoreImpl(useAsync: true); }
-                finally { fullCapture?.Finish(fullDone); }
+                await ExecFullPipelineImpl("FullPipeline", useAsync: true);
                 return;
             }
             var scope = MeshPartScope(ctx.MeshEntries, partKeys, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
@@ -320,16 +317,11 @@ namespace SashaRX.UnityMeshLab
             foreach (var e in included.Keys) e.include = e.include && scope.Contains(e);
             pipelineScope = scope;
             bool completed = false;
-            // An armed "capture next run" records this run, over the meshes it takes.
-            TransferCaseCapture capture = null;
-            try
-            {
-                capture = TransferCaseCapture.Begin(ctx, this, "TickedOnly");
-                completed = await ExecFullPipelineCoreImpl(useAsync: true);
-            }
+            // The full pipeline's own path: an armed capture and the benchmark session record this run,
+            // over the meshes it takes.
+            try { completed = await ExecFullPipelineImpl("TickedOnly", useAsync: true); }
             finally
             {
-                capture?.Finish(completed);
                 pipelineScope = null;
                 foreach (var kv in included) kv.Key.include = kv.Value;
                 // The run's flags spoke of these meshes only.
