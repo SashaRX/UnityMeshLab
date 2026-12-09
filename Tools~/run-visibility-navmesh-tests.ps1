@@ -43,6 +43,7 @@ $navExpectedCases = [ordered]@{
     'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkPhysicsTests' = 12
     'SashaRX.UnityMeshLab.Tests.VisibilityParkourTests' = 12
     'SashaRX.UnityMeshLab.Tests.VisibilityWalkingReadTests' = 10
+    'SashaRX.UnityMeshLab.Tests.VisibilityWallsTests' = 3
 }
 foreach ($navFixture in $navExpectedCases.Keys) {
     $navName = $navFixture.Split('.')[-1]

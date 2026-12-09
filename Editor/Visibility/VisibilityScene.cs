@@ -813,19 +813,10 @@ namespace SashaRX.UnityMeshLab
         // over a kerb or a step, through a wall.
         const float ConnectHeight = .5f;
 
-        // Whether a wall (a collider the blocks test keeps: an open door is none) stands between two floor points. Every
-        // layer is queried: a wall on Ignore Raycast still stops the player.
-        static bool Obstructed(Vector3 from, Vector3 to, Func<Collider, bool> blocks)
-        {
-            var a = from + Vector3.up * ConnectHeight;
-            var b = to + Vector3.up * ConnectHeight;
-            var d = b - a;
-            float length = d.magnitude;
-            if (length < 1e-4f) return false;
-            foreach (var hit in Physics.RaycastAll(a, d / length, length, Physics.AllLayers, QueryTriggerInteraction.Ignore))
-                if (blocks(hit.collider)) return true;
-            return false;
-        }
+        // Whether a wall stands between two floor points: crossed says whether one stands on a segment (VisibilityWalls, on
+        // any thread).
+        internal static bool Obstructed(Vector3 from, Vector3 to, Func<Vector3, Vector3, bool> crossed) =>
+            crossed(from + Vector3.up * ConnectHeight, to + Vector3.up * ConnectHeight);
 
         // The pieces of the built walking that touch the level's walking (come within reach of one of its triangles, with
         // nothing that blocks between the two: a sealed room a thin wall away is not reached), less their triangles the level's
