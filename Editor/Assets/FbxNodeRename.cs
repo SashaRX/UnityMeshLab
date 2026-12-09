@@ -723,12 +723,16 @@ namespace SashaRX.UnityMeshLab
             internal Project(string modelPath) { this.modelPath = modelPath; }
 
             bool watching;
+            // Counts the object changes seen: a scene's check that saw one while it ran keeps no answer.
+            int changes;
 
             // An object changed in a scene after its check (a mesh of the model put on a MeshFilter meanwhile): the checks
             // ahead no longer hold, and every scene's references are read again where the plan asks.
             void Changed(ref ObjectChangeEventStream stream)
             {
-                if (stream.length > 0) scenes.Clear();
+                if (stream.length == 0) return;
+                changes++;
+                scenes.Clear();
             }
 
             public void Dispose()
@@ -778,6 +782,7 @@ namespace SashaRX.UnityMeshLab
 
             IEnumerator<float> CheckScene(Scene scene)
             {
+                int before = changes;
                 bool holds;
                 using (Use()) holds = InstancesHold(scene, modelPath);
                 yield return 0.1f;
@@ -787,7 +792,7 @@ namespace SashaRX.UnityMeshLab
                     using (Use()) holds = roots[r] != null && ReferencesHold(new UnityEngine.Object[] { roots[r] }, modelPath);
                     yield return 0.1f + 0.9f * (r + 1) / roots.Length;
                 }
-                if (scene.IsValid()) scenes[scene.handle] = holds;
+                if (scene.IsValid() && changes == before) scenes[scene.handle] = holds;
             }
         }
 
