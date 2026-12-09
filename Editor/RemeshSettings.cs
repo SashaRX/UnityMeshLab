@@ -1,4 +1,5 @@
 using System;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -282,7 +283,6 @@ namespace SashaRX.UnityMeshLab
                 throw new ArgumentException("Invalid remesh settings.");
         }
 
-        static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
         static bool NonNegative(float value) => Finite(value) && value >= 0;
     }
 }

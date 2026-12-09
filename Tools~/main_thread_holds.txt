@@ -1,0 +1,55 @@
+# Places that still hold Unity's main thread, checked by Tools~/check_main_thread.py.
+#
+#   path | kind | count | reason
+#
+# Mesh Lab never holds the editor: long work is a UiJob worker stage (no Unity objects) or
+# slices of a few milliseconds (InSlices), with Cancel clickable all along. A line here is
+# either a hold that is no hold (a task read after it completed) or debt that is being paid:
+# "DEBT" lines are to be moved to a worker or to slices, and their count only goes down.
+# A new line is accepted only for a Unity call that cannot be split (an asset import, a
+# Tetrahedralize), named in the reason.
+
+# --- No hold: the task is read after IsCompleted, or the wait is on a worker -------------
+Editor/Framework/PreviewWork.cs | block-wait | 1 | Read after IsCompleted: the preview task has ended.
+Editor/Framework/UvCanvasView.cs | block-wait | 1 | Read after IsCompleted: the preview task has ended.
+Editor/Probes/ProbeOutdoorOptimizer.cs | block-wait | 4 | Each read after a sliced loop of `while (!task.IsCompleted) yield`.
+Editor/Probes/ProbeRun.cs | block-wait | 4 | Each read after a sliced loop of `while (!work.IsCompleted) yield`.
+Editor/TextureChannelPackerPanel.cs | block-wait | 2 | Read in TickSave after IsCompleted of the save and import tasks.
+Editor/TexturePackingLoad.cs | block-wait | 4 | Each read after IsCompleted.
+Editor/TexturePackingImports.cs | block-wait | 2 | FinishTransaction reads a completed verification; Drain runs on domain reload/quit, already blocking.
+Editor/Visibility/VisibilityScene.Walking.cs | block-wait | 1 | Read after the sliced pump loop saw the task complete.
+Editor/Tools/VisibilityTool.cs | block-wait | 1 | Waits on a WORKER for the main thread's render of its eyes (RenderOnMainThread); the main thread is free meanwhile.
+Editor/Core/Assets/WholeFile.cs | sleep | 1 | A few ms between retries of a file swap the OS refused (antivirus, indexer); at most SwapRetries times.
+
+# --- Unity calls that cannot be split ------------------------------------------------------
+Editor/Assets/FbxExport.cs | refresh | 1 | After an FBX write: Unity imports the written file; AssetDatabase has no asynchronous import.
+Editor/Assets/FbxNodeRename.cs | at-once | 1 | Stages: save of the edited document, SaveAndReimport of the model and ImportAsset of the rebound files in one call, which must not stop half way; Unity's import cannot be split. The FBX SDK edit before it runs on a worker.
+Editor/Assets/MeshAssetOperations.cs | refresh | 1 | One refresh after a batch of FBX writes, so the files import once together.
+Editor/RemeshExporter.cs | refresh | 1 | Only when the export folder was just created and is unknown to the AssetDatabase.
+Editor/Framework/UvToolHub.cs | refresh | 3 | DEBT: after saves and sidecar writes; to become ImportAsset of the written paths only.
+Editor/Uv/UvTransferWorkflow.cs | refresh | 4 | DEBT: around sidecar and texture writes; to become ImportAsset of the written paths only.
+
+# --- Debug UI only (Diagnostics tab, Show Debug UI) ---------------------------------------
+Editor/Bench/BenchmarkRunner.cs | sync-run | 1 | DEBT (debug UI): benchmark suite run in one call.
+Editor/Bench/ReverseUvBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
+Editor/Bench/SweepRunner.cs | sync-run | 1 | DEBT (debug UI): sweep matrix run in one call.
+Editor/Bench/TransferBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
+Editor/Diagnostics/FbxMetricsExporter.cs | sync-run | 1 | DEBT (debug UI): metrics of every FBX in one call.
+Editor/Diagnostics/TransferCaseReplay.cs | sync-run | 1 | DEBT (debug UI): replay of a captured case in one call.
+Editor/Probes/ProbeLightDebug.cs | modal-bar | 1 | DEBT (debug UI): light debug export with a modal progress bar.
+Editor/HierarchicalApply.cs | sync-run | 1 | DEBT (debug UI): hierarchical UV2 apply in one call.
+Editor/HierarchicalRepack.cs | block-wait | 1 | DEBT (debug UI): sync wrapper of the hierarchical repack, for HierarchicalApply and tests.
+
+# --- Debt: work that holds the editor today, to move to a worker or to slices -------------
+Editor/Tools/PivotTool.cs | at-once | 3 | DEBT: reStruct faces read, pivot check and pivot write (PivotMove) in one call each.
+Editor/Tools/PrepareTool.cs | at-once | 1 | DEBT: lightmap UV clamp written into the FBX in one call.
+Editor/LodPipelineOps.cs | at-once | 2 | "Writing levels" / "Writing meshes": objects, renderers and the LODGroup in one Undo step that must not stop half way; the meshes are built a mesh a slice before it (Building meshes).
+Editor/LodPipelineOps.cs | sync-run | 1 | Generate() for tests and callers that run no job; the tab runs Job().
+Editor/Tools/LightProbesPrediction.cs | at-once | 1 | LightProbes.CalculateInterpolatedLightAndOcclusionProbes: one editor call over all baked probes, cannot be split.
+Editor/VertexAOBaker.Cpu.cs | sync-run | 1 | DEBT: the CPU fallback of Vertex AO bakes in the caller's frame.
+Editor/Uv/ReverseUvWorkflow.cs | sync-run | 2 | DEBT: Reverse UV owns progress in the caller's frame; its heavy parts await Task.Run.
+Editor/Uv/UvTransferWorkflow.cs | sync-run | 3 | DEBT: Auto-tune, Repack, Transfer own progress in the caller's frame; heavy parts await workers, the rest runs between awaits.
+Editor/Uv/UvTransferWorkflow.cs | block-wait | 1 | DEBT: ExecFullPipeline, the sync path of the pipeline (benchmarks, tests).
+Editor/Uv/ForwardUvSeamPreparation.cs | block-wait | 1 | DEBT: sync wrapper of the seam preparation.
+Editor/XatlasRepack.cs | block-wait | 3 | DEBT: sync wrappers of the xatlas repack (tests, sweeps).
+Editor/XatlasRepack.cs | sleep | 1 | DEBT: the sync wrappers' wait for the native packer.

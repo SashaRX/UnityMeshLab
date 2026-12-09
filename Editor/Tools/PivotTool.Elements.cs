@@ -132,9 +132,8 @@ namespace SashaRX.UnityMeshLab
             }
             string what = string.Join(", ", picks.Select(p => $"'{CollisionHierarchyAnalyzer.NodeName(p.path)}'"));
             FbxNodeRename.Outcome outcome = null;
-            Run(new UiJob("reStruct")
-                .AtOnce($"Taking the picked elements out of {what} in {System.IO.Path.GetFileName(modelPath)} (this holds the editor; hold Escape to stop)",
-                    () => outcome = FbxNodeRename.DetachElements(modelPath, picks))
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), $"Taking the picked elements out of {what} in {System.IO.Path.GetFileName(modelPath)}",
+                    () => FbxNodeRename.DetachElements(modelPath, picks), took => outcome = took)
                 .Then((_, error) =>
                 {
                     if (error is System.OperationCanceledException) { resultState = UiState.NotRun; resultLine = "Stopped: the file was not changed"; }
@@ -170,7 +169,7 @@ namespace SashaRX.UnityMeshLab
             PivotElements found = null;
             elementsWorking = true;
             Run(new UiJob("reStruct")
-                .AtOnce($"Reading the meshes of '{Node.name}' and its LODs", () => found = PivotElements.Read(source, node))
+                .InSlices($"Reading the meshes of '{Node.name}' and its LODs", () => PivotElements.Reading(source, node, read => found = read))
                 .OnWorker("Finding the elements and matching them across the LODs", worker => found?.Work(worker.Token))
                 .Then((outcome, error) =>
                 {

@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Less(d.volumeChange, .05);
             Assert.LessOrEqual(Math.Max(d.maxSurfaceDistance, d.maxReverseDistance), d.targetEdgeLength * .5f);
             Assert.AreEqual(1, FoliageProxyBuilder.Validate(result.mesh, CancellationToken.None, false).euler.Count);
-            foreach (var n in result.mesh.normals) { Assert.IsTrue(FoliageTargetSnapshot.Finite(n)); Assert.That(n.magnitude, Is.EqualTo(1).Within(1e-5)); }
+            foreach (var n in result.mesh.normals) { Assert.IsTrue(FiniteValues.Finite(n)); Assert.That(n.magnitude, Is.EqualTo(1).Within(1e-5)); }
             var hits = FoliageNormalTransfer.QueryCpu(new TriangleBvh(result.mesh.positions, result.mesh.indices), input.positions, 1, CancellationToken.None);
             for (int i = 0; i < hits.Length; i++) Assert.Greater(Vector3.Dot(FoliageNormalTransfer.Interpolate(result.mesh, hits[i].triangleIndex, hits[i].barycentric), input.positions[i].normalized), .98f);
             CollectionAssert.AreEqual(positions, input.positions); CollectionAssert.AreEqual(indices, input.indices);

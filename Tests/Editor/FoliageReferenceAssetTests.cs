@@ -84,7 +84,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(target.original.subMeshCount, result.subMeshCount); Assert.AreEqual(target.original.bounds, result.bounds);
                 for (int i = 0; i < sourceMap.Count; i++) {
                     Assert.AreEqual(target.localPositions[sourceMap[i]], resultPositions[i]);
-                    Assert.IsTrue(FoliageTargetSnapshot.Finite(normals[i])); Assert.That(normals[i].magnitude, Is.EqualTo(1).Within(.001));
+                    Assert.IsTrue(FiniteValues.Finite(normals[i])); Assert.That(normals[i].magnitude, Is.EqualTo(1).Within(.001));
                 }
                 for (int channel = 0; channel < 8; channel++) {
                     var before = new List<Vector4>(); var after = new List<Vector4>(); target.original.GetUVs(channel, before); result.GetUVs(channel, after);

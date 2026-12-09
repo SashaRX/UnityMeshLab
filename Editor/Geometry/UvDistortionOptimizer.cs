@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -228,6 +229,5 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < a.Length; ++i) sum += a[i] * b[i];
             return sum;
         }
-        static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
     }
 }

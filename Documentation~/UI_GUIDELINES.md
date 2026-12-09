@@ -197,9 +197,10 @@ The window never freezes the editor.
   `OnGUI`: read on an event (selection changed, hierarchy changed, a button) and keep
   the answer.
 - Work longer than about 100 ms is a `UiJob`: Unity objects are read on the main
-  thread in short steps, as many as fit 16 ms of a frame (`InSlices`: the budget is
+  thread in short steps, as many as fit 8 ms of a frame (`InSlices`: the budget is
   checked between steps, so a step is one mesh or one object, never a loop over all
-  of them), the calculation runs on a
+  of them; a step over `UiJob.StepBudgetSeconds`, 50 ms, is named in the log when its
+  stage ends, and is a bug to fix), the calculation runs on a
   worker over plain arrays (`OnWorker`), the result is applied on the main thread,
   in slices again when it is many objects.
 - Progress and Cancel stand in one place for every tab: the strip at the bottom of
@@ -277,8 +278,15 @@ The window never freezes the editor.
   a LODGroup field of its own), so such a tab is told while the old meshes are
   still there and reads the new entries when it is shown again.
 - A call Unity only allows on the main thread and that cannot be sliced (an asset
-  import, an FBX write) is an `AtOnce` stage and says so before it starts: its
-  button's tooltip, and the strip while it runs.
+  import, a `Lightmapping.Tetrahedralize`) is an `AtOnce` stage and says so before it
+  starts: its button's tooltip, and the strip while it runs. Pure work is never an
+  `AtOnce` stage, and neither is an FBX SDK edit: the file is read on the main thread,
+  edited on a worker, imported on the main thread. CI holds the line:
+  `Tools~/check_main_thread.py` fails on any `AtOnce`, sync `UvProgress.Begin`,
+  blocking wait (`.GetAwaiter().GetResult()`, `.Wait()`), `Thread.Sleep`, modal
+  progress bar or `AssetDatabase.Refresh` that `Tools~/main_thread_holds.txt` does not
+  list with its reason, and on a count there that is higher than the code's: the list
+  only shrinks.
 
 ## Keys and mouse
 

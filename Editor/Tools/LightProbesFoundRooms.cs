@@ -155,21 +155,21 @@ namespace SashaRX.UnityMeshLab
             SetStatus($"{MeshValidation.Plural(rooms.Count, "room", "rooms")} kept as the area \"{FoundAreaName}\".", false);
         }
 
-        // The finder over the result's places, on a worker: the places are copied out of the surface first.
+        // The finder over the result's places, on a worker, the places read out of the surface there too.
         void FindRooms()
         {
             var of = result;
             var surface = of?.Outdoor?.Surface;
             if (surface == null)
                 return;
-            List<ProbeRoomCell> cells = null;
-            Vector3 origin = default;
             float column = surface.ColumnSize;
             List<ProbeFoundRoom> found = null;
             var job = new UiJob(ToolName)
-                .AtOnce("Rooms: the places read as inside", () => cells = surface.RoomCells(out origin))
                 .OnWorker("Rooms: joined and split at doorways", worker =>
                 {
+                    worker.Report(-1f, "the places read as inside");
+                    var cells = surface.RoomCells(out var origin);
+                    worker.ThrowIfCancelled();
                     found = ProbeRoomFinder.Find(cells, column, origin, new ProbeRoomFinderSettings(), worker.Token);
                     found.Sort((a, b) => b.Area.CompareTo(a.Area));
                 }, stallSeconds: 0) // reads its token but gives no sign of life yet: no stall limit until it does

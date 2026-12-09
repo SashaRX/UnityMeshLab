@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -281,7 +282,6 @@ namespace SashaRX.UnityMeshLab
             return Finite(uv[a]) && Finite(uv[b]) && Finite(uv[c]);
         }
 
-        static bool Finite(Vector2 p) => !float.IsNaN(p.x) && !float.IsNaN(p.y) && !float.IsInfinity(p.x) && !float.IsInfinity(p.y);
 
         void Insert(int g)
         {

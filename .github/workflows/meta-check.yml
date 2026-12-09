@@ -208,6 +208,15 @@ jobs:
       - name: Check tool and library dependency boundaries
         run: python3 'Tools~/check_tool_dependencies.py'
 
+      # Mesh Lab never holds Unity's main thread: a new AtOnce, a sync UvProgress run,
+      # a blocking wait, a sleep, a modal progress bar or an AssetDatabase.Refresh fails
+      # here unless Tools~/main_thread_holds.txt lists it with its reason.
+      - name: Test the main-thread guard
+        run: python3 'Tools~/check_main_thread.py' --self-test
+
+      - name: Check that nothing new holds the main thread
+        run: python3 'Tools~/check_main_thread.py'
+
   csharp-compile:
     name: Compile C# against Unity reference assemblies
     runs-on: ubuntu-latest

@@ -56,9 +56,9 @@ namespace SashaRX.UnityMeshLab
         // The node's scaling set to 1, its points scaled where it stood, its children given values that keep their places.
         static void ScaleNode(FbxNode root, Plan plan)
         {
-            string path = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, plan.scaled);
+            string path = plan.PathOf(plan.scaled);
             var node = FbxNodeAt(root, path)
-                ?? throw new FbxStructureRefusalException($"'{plan.scaled.name}' was not found in the FBX at the place the import shows it");
+                ?? throw new FbxStructureRefusalException($"'{plan.NameOf(plan.scaled)}' was not found in the FBX at the place the import shows it");
             string name = node.GetName();
             var mesh = ScaledMesh(node);
             var scaling = node.LclScaling.Get();
