@@ -358,6 +358,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACollisionMeshMadeByHand_IsSaidToLeaveWithTheSave_OrWhyItStays()
+        {
+            var leaves = new CollisionReport.HandMade { name = "Chair_COL" };
+            StringAssert.Contains("'Chair_COL', made by hand, leaves the FBX with the save", CollisionReport.Line(leaves));
+            StringAssert.Contains("Prepare", CollisionReport.Line(leaves), "what uses its mesh as a collider has to be made again");
+
+            var shared = new CollisionReport.HandMade { name = "Table_COL", stays = true, part = "Legs", why = "has no collider" };
+            Assert.AreEqual("'Table_COL', made by hand, stays in the FBX beside the collision made here: it is also the collision of Legs, which has no collider",
+                CollisionReport.Line(shared));
+
+            var holds = new CollisionReport.HandMade { name = "Crate_COL", stays = true, holds = "Socket" };
+            StringAssert.Contains("it holds 'Socket', which is no collision node", CollisionReport.Line(holds));
+
+            var node = new CollisionReport.Node { path = "Chair[0]", built = CollisionReport.Built.Lod, lod = 1, sourceTriangles = 900, resultTriangles = 120 };
+            string text = CollisionReport.Text(new[] { node }, new[] { leaves, shared });
+            StringAssert.Contains("Chair_COL", text);
+            StringAssert.Contains("Table_COL", text);
+            StringAssert.DoesNotContain("made by hand", CollisionReport.Text(new[] { node }));
+        }
+
+        [Test]
         public void TheMethodsAreNamedAsTheTabShowsThem()
         {
             Assert.AreEqual("As Above", CollisionReport.Method(CollisionPlan.Method.Inherit));

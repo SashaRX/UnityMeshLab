@@ -470,13 +470,14 @@ namespace SashaRX.UnityMeshLab
         void DrawResult() => UiSection.Draw("Result", () =>
         {
             foreach (var node in lastReport) DrawReportNode(node);
+            foreach (var made in handMadeReport) UiStatus.Line(UiState.Warning, CollisionReport.Line(made), made.name);
             if (lastResults.Any(r => r.elementReports != null && r.elementReports.Count > 0 || r.shapeReports != null)
                 && UiSection.Fold("Collision.Details", "Shape analysis", false, "boxes, profiles, hulls per group"))
                 DrawDetails();
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Copy Report", "Copy the result of every source node as text."))
-                    EditorGUIUtility.systemCopyBuffer = CollisionReport.Text(lastReport);
+                    EditorGUIUtility.systemCopyBuffer = CollisionReport.Text(lastReport, handMadeReport);
                 if (UiActions.Button("Clear Result", "Drop the generated meshes. The scene and the FBX are not touched.", UiRole.Danger))
                 {
                     DestroyGeneratedMeshes();
@@ -1013,8 +1014,9 @@ namespace SashaRX.UnityMeshLab
 
         // ── Sidecar persistence ──
 
-        public bool CanExportFbx => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive && generatedMeshes.Count > 0
-            && lastResults.Count > 0 && generatedMeshes.All(mesh => mesh != null)
+        // A generation that made no mesh is saved too where it leaves something to take away: every part None.
+        public bool CanExportFbx => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive
+            && (generatedMeshes.Count > 0 ? lastResults.Count > 0 : HasRemovals) && generatedMeshes.All(mesh => mesh != null)
             && lastResults.Sum(result => result.hullCount) == generatedMeshes.Count;
         public void ExportFbx(bool overwriteSource)
         {
@@ -1052,8 +1054,11 @@ namespace SashaRX.UnityMeshLab
         bool TryPrepareSidecars(out List<PreparedCollisionSidecar> prepared)
         {
             prepared = new List<PreparedCollisionSidecar>();
-            if (ctx.LodGroup == null || generatedMeshes.Count == 0) return false;
+            if (ctx.LodGroup == null || (generatedMeshes.Count == 0 && !HasRemovals)) return false;
             if (!TryGroupCollisionSources(out var groups)) return false;
+            // A file the result only takes something out of is saved with no result of its own.
+            foreach (string fbx in RemovalFiles())
+                if (!groups.ContainsKey(fbx)) groups[fbx] = (new List<GeneratedCollisionInfo>(), new List<Mesh>());
             foreach (var group in groups)
             {
                 if (!TryPrepareSidecarFile(group.Key, group.Value.results, group.Value.meshes, out var sidecar)) return false;
@@ -1091,6 +1096,8 @@ namespace SashaRX.UnityMeshLab
             public GameObject model;
             // Sources the plan gives no collider of their own (None, joined into another part): their saved ones go.
             public readonly List<(string path, string meshName)> cleared = new List<(string path, string meshName)>();
+            // Collision nodes made by hand that the result was made in place of, by their path below the imported root.
+            public readonly List<string> handMade = new List<string>();
             public readonly List<CollisionMeshEntry> entries = new List<CollisionMeshEntry>();
         }
 
@@ -1112,6 +1119,7 @@ namespace SashaRX.UnityMeshLab
                 prepared.entries.Add(CreateCollisionEntry(result, meshes, ref meshIndex, sourcePath, documentPath));
             }
             CollectCleared(prepared);
+            CollectReplacedHandMade(prepared);
             return true;
         }
 
@@ -1203,6 +1211,13 @@ namespace SashaRX.UnityMeshLab
             var obsoleteKeys = PruneMissingCollisionSources(data, prepared.model, prepared.fbxPath);
             foreach (var (path, meshName) in prepared.cleared) RemoveCollisionEntries(data, path, meshName, obsoleteKeys);
             foreach (var entry in prepared.entries) ReplaceCollisionEntry(data, entry, obsoleteKeys);
+            // The first entry written takes the keys whose nodes leave the file. With no entry to take them (a save
+            // that only removes) they go with the save itself, as the meshes made by hand do.
+            var removals = new CollisionRemovals();
+            foreach (string key in obsoleteKeys)
+                if (!data.collisionEntries.Exists(entry => entry != null && entry.meshGroupKey == key)) removals.keys.Add(key);
+            removals.handMade.AddRange(prepared.handMade);
+            data.collisionRemovals = removals.Any ? removals : null;
             // The plan that made the parts goes with them: the tab reads it back for this model.
             if (madePlan != null) data.collisionPlan = JsonUtility.FromJson<CollisionPlan.Model>(madePlan);
         }

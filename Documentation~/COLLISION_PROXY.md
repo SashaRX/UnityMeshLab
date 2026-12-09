@@ -306,10 +306,35 @@ With the models set to Dynamic (`TARGET=dynamic`) Auto is the compound of the se
   with no collider, is removed with the same save.
 - The plan is saved in the model's sidecar with the collision it made and read back when the
   model is shown again; until a save it lives in the window, per model.
+- A result that made no mesh is saved too: with every part None the save takes the collision
+  saved for the model out of the sidecar and its nodes out of the FBX.
 
-Not there yet: a model whose every part is None writes nothing, so a collider saved for it
-earlier stays until one part is made; a row's path is the node's below the LODGroup's root, so a
-plan made on a model nested in another prefab is that nesting's.
+### The mesh made by hand, once a method is named
+
+Auto keeps the artist's collision mesh. A row that names a method makes a collider in its
+place, and two colliders for one part are one too many, so the save takes the hand-made one
+out of the FBX it writes (Overwrite FBX: the model's file; Export New FBX: the new file, the
+source keeps it). The rule is about what the mesh is the collision of:
+
+- A mesh named after a part and standing beside it is that part's. It leaves once that part
+  has a collider made (its own, or the one of the part it is joined into).
+- A mesh named after no part is the whole model's, and one that stands beside no part of its
+  name is every such part's. It leaves only when a collider was made for every one of them: while
+  one part keeps it (Keep Hand-made, or Auto), has no collider (None) or was not built, it stays
+  beside what was made, and the result names that part.
+- None makes nothing in the mesh's place, so it removes nothing: a part set to None keeps the
+  artist's mesh in the file until it is removed in the model's source.
+- The mesh leaves with what stands under it (its hulls). One that holds a node that is no
+  collision node stays, and the result names the node.
+
+The result lists each such mesh with what the save does with it, and the save's log names what
+it removed. A collider that uses the removed mesh (a MeshCollider on a prefab) is left without
+one until the colliders are made again, as Prepare does from the collision nodes of the file.
+
+Not there yet: a row's path is the node's below the LODGroup's root, so a plan made on a model
+nested in another prefab is that nesting's; with Sidecar UV2 Mode off and no sidecar beside the
+model, the plan lives in the window alone and the tab reads the collision it wrote into the FBX
+as one made by hand when the model is shown again.
 
 ### A mesh's elements
 
