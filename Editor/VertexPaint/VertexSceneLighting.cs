@@ -2,6 +2,9 @@
 // stack. Captured on the main thread (RemeshBeauty: the realtime and mixed lights, the ambient, the scene's
 // shadow casters around the model; each renderer's lightmap region and light probe), read on a worker: the
 // direct light is shadowed by the model's own LOD (never by another LOD lying over it) and by the scene.
+// The model's shadow geometry is read from its renderers as the scene shows them, painted or not: a renderer's
+// LOD is the one its LODGroup lists it under (a renderer in no LODGroup is shown with every LOD), and each
+// face keeps its renderer's layer for the lights' culling masks.
 // Each mesh's light for a set of parts is worked out once and kept.
 
 using System;
@@ -21,6 +24,10 @@ namespace SashaRX.UnityMeshLab
         readonly RemeshBeauty.Lightmap[] lightmaps;
         readonly Color[][] probeGrids;
         readonly IReadOnlyList<VertexPaintMesh> meshes;
+        // By the model's mesh index: the LOD its renderer is shown with (-1: in no LODGroup).
+        readonly int[] meshLods;
+        // By LOD (-1: renderers in no LODGroup, shown with LOD0): the model's casters shown with it, in its frame.
+        readonly Dictionary<int, RemeshSource> casters;
 
         readonly object gate = new object();
         readonly Dictionary<int, RemeshBeauty> byLod = new Dictionary<int, RemeshBeauty>();
@@ -30,7 +37,8 @@ namespace SashaRX.UnityMeshLab
         public string Summary { get; }
 
         VertexSceneLighting(RemeshBeauty beauty, Matrix4x4 modelToWorld, float diagonal, int[] layers,
-            RemeshBeauty.Lightmap[] lightmaps, Color[][] probeGrids, IReadOnlyList<VertexPaintMesh> meshes, string summary)
+            RemeshBeauty.Lightmap[] lightmaps, Color[][] probeGrids, IReadOnlyList<VertexPaintMesh> meshes,
+            int[] meshLods, Dictionary<int, RemeshSource> casters, string summary)
         {
             this.beauty = beauty;
             this.modelToWorld = modelToWorld;
@@ -39,6 +47,8 @@ namespace SashaRX.UnityMeshLab
             this.lightmaps = lightmaps;
             this.probeGrids = probeGrids;
             this.meshes = meshes;
+            this.meshLods = meshLods;
+            this.casters = casters;
             Summary = summary;
         }
 
@@ -56,6 +66,9 @@ namespace SashaRX.UnityMeshLab
             var layers = new int[count];
             var lightmaps = new RemeshBeauty.Lightmap[count];
             var grids = new Color[count][];
+            var lodOf = LodsUnder(root);
+            var meshLods = new int[count];
+            for (int i = 0; i < count; i++) meshLods[i] = -1;
             int lightmapped = 0, probed = 0;
             var probeSet = LightmapSettings.lightProbes;
             bool hasProbes = probeSet != null && probeSet.count > 0;
@@ -64,6 +77,7 @@ namespace SashaRX.UnityMeshLab
                 var renderer = renderers[i];
                 if (renderer == null) continue;
                 layers[i] = renderer.gameObject.layer;
+                meshLods[i] = lodOf.TryGetValue(renderer, out int lod) ? lod : -1;
                 int index = renderer.lightmapIndex;
                 if (index >= 0 && index < LightmapSettings.lightmaps.Length && LightmapSettings.lightmaps[index].lightmapColor != null)
                 {
@@ -87,7 +101,49 @@ namespace SashaRX.UnityMeshLab
             }
             string summary = $"{lightmapped} of {count} mesh(es) lightmapped, {probed} with a light probe" +
                              (string.IsNullOrEmpty(beauty.occluderSummary) ? "" : "; " + beauty.occluderSummary);
-            return new VertexSceneLighting(beauty, root.localToWorldMatrix, diagonal, layers, lightmaps, grids, model.meshes, summary);
+            var casters = CaptureOwnCasters(root, lodOf, meshLods);
+            return new VertexSceneLighting(beauty, root.localToWorldMatrix, diagonal, layers, lightmaps, grids, model.meshes,
+                meshLods, casters, summary);
+        }
+
+        // Each renderer under the root with the LOD its LODGroup lists it under (the first, when it is listed twice).
+        static Dictionary<Renderer, int> LodsUnder(Transform root)
+        {
+            var lodOf = new Dictionary<Renderer, int>();
+            foreach (var group in root.GetComponentsInChildren<LODGroup>(true))
+            {
+                var lods = group.GetLODs();
+                for (int k = 0; k < lods.Length; k++)
+                    foreach (var r in lods[k].renderers)
+                        if (r != null && !lodOf.ContainsKey(r)) lodOf[r] = k;
+            }
+            return lodOf;
+        }
+
+        // The model's own shadow casters (main thread): the renderers under the root that the scene's capture
+        // leaves out (rootCasts off), grouped by the LOD they are shown with, in the root's frame.
+        static Dictionary<int, RemeshSource> CaptureOwnCasters(Transform root, Dictionary<Renderer, int> lodOf, int[] meshLods)
+        {
+            var own = new List<Renderer>();
+            foreach (var r in RemeshSource.CollectSceneShadowCasters(includeHigherLods: true))
+                if (r.transform.IsChildOf(root)) own.Add(r);
+            var keys = new HashSet<int>(meshLods);
+            foreach (var r in own) keys.Add(lodOf.TryGetValue(r, out int k) ? k : -1);
+            var result = new Dictionary<int, RemeshSource>();
+            foreach (int key in keys)
+            {
+                // A LOD shows with the renderers in no LODGroup; those show with LOD0.
+                int with = key < 0 ? 0 : -1;
+                var chosen = own.FindAll(r =>
+                {
+                    int k = lodOf.TryGetValue(r, out int at) ? at : -1;
+                    return k == key || k == with;
+                });
+                if (chosen.Count == 0) continue;
+                try { result[key] = RemeshSource.Capture(root.worldToLocalMatrix, chosen, required: false, geometryOnly: true); }
+                catch (InvalidOperationException) { /* nothing capturable: that LOD casts no shadow of its own */ }
+            }
+            return result;
         }
 
         public Color[] Light(VertexPaintMesh mesh, VertexLightParts parts)
@@ -97,7 +153,7 @@ namespace SashaRX.UnityMeshLab
                 if (kept.TryGetValue((mesh, parts), out var done)) return done;
 
             int index = IndexOf(mesh);
-            var lit = (parts & VertexLightParts.Direct) != 0 ? ShadowedFor(mesh.lodIndex) : beauty;
+            var lit = (parts & VertexLightParts.Direct) != 0 ? ShadowedFor(index >= 0 ? meshLods[index] : mesh.lodIndex) : beauty;
             var lightmap = index >= 0 ? lightmaps[index] : null;
             var grid = index >= 0 ? probeGrids[index] : null;
             int layer = index >= 0 ? layers[index] : 0;
@@ -129,24 +185,16 @@ namespace SashaRX.UnityMeshLab
             return -1;
         }
 
-        // The capture with the shadow geometry of one LOD's meshes: a LOD is shadowed by itself, never by
-        // another LOD standing in the same place.
+        // The capture with the shadow geometry of the model's renderers shown with one LOD: a LOD is shadowed by
+        // itself, never by another LOD standing in the same place.
         RemeshBeauty ShadowedFor(int lod)
         {
             lock (gate)
             {
                 if (byLod.TryGetValue(lod, out var bound)) return bound;
-                var points = new List<Vector3>();
-                var triangles = new List<int>();
-                foreach (var m in meshes)
-                {
-                    if (m == null || m.lodIndex != lod || m.VertexCount == 0) continue;
-                    int at = points.Count;
-                    points.AddRange(m.positions);
-                    foreach (int t in m.AllTriangles) triangles.Add(at + t);
-                }
                 bound = beauty.ForSpace(modelToWorld, diagonal);
-                if (triangles.Count > 0) bound.BindShadows(new TriangleBvh(points.ToArray(), triangles.ToArray()), null);
+                if (casters.TryGetValue(lod, out var source) && source != null && source.indices.Length > 0)
+                    bound.BindShadows(new TriangleBvh(source.positions, source.indices), source);
                 byLod[lod] = bound;
                 return bound;
             }
