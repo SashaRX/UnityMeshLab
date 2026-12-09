@@ -184,10 +184,21 @@ namespace SashaRX.UnityMeshLab
             IReadOnlyDictionary<Mesh, Color[]> stackInput = null)
         {
             if (!Validate(fbxExporter, sourceFbxPath, entries, variants, results)) yield break;
+            // The objects' names as the batch starts: a name decides what is collision (left unpainted), so a
+            // rename between two variants would change which meshes a variant paints.
+            var names = Names(entries);
             // Each variant paints copies of the meshes (PaintedCopies), never the
             // scene or asset meshes, so nothing is left to restore afterwards.
             for (int i = 0; i < variants.Count; i++)
             {
+                string renamed = RenamedEntry(entries, names);
+                if (renamed != null)
+                {
+                    results.Add(Fail(variants[i].suffix, variants[i].color,
+                        $"'{renamed}' was renamed while the export ran: export again."));
+                    yield return (i + 1f) / variants.Count;
+                    continue;
+                }
                 results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants[i], conflictPolicy,
                     modelRoot, stackInput));
                 yield return (i + 1f) / variants.Count;
@@ -247,6 +258,21 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
             return true;
+        }
+
+        static List<string> Names(IList<MeshEntry> entries)
+            => entries.Select(e => e != null && e.renderer != null ? e.renderer.name : null).ToList();
+
+        // The name the first included, live entry had when the batch started, when its object's name changed since.
+        internal static string RenamedEntry(IList<MeshEntry> entries, IList<string> names)
+        {
+            for (int i = 0; i < entries.Count && i < names.Count; i++)
+            {
+                var e = entries[i];
+                if (e == null || !e.include || e.renderer == null || names[i] == null) continue;
+                if (e.renderer.name != names[i]) return names[i];
+            }
+            return null;
         }
 
         // What the first included entry lost after it was taken, named for the log: its renderer (the scene
