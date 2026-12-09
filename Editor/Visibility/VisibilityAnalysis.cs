@@ -64,7 +64,8 @@ namespace SashaRX.UnityMeshLab
         {
             progress.stage = "Indexing the scene's triangles";
             // Embree (meshlab-rays) when the plugin loads, else TriangleBvh for the Burst kernel or the C# loop.
-            var bvh = TriangleRays.Build(scene.vertices, scene.occluders, scene.clip, cancel);
+            // Released when the run ends: Parallel.For returns (or throws) only after every query is over.
+            using var bvh = TriangleRays.Build(scene.vertices, scene.occluders, scene.clip, cancel);
             cancel.ThrowIfCancellationRequested();
 
             progress.stage = "Placing the eyes";
