@@ -214,76 +214,6 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>
-        /// Where a batch's targets reach for occluders: each target its own bounds and radius (its bounds radius times
-        /// the Occluder Radius, never past the rays' Max Radius, which nothing farther can be hit within).
-        /// </summary>
-        internal sealed class OccluderReach
-        {
-            readonly List<Bounds> bounds = new List<Bounds>();
-            readonly List<Vector3> anchors = new List<Vector3>();
-            readonly List<float> radii = new List<float>();
-            Bounds all;
-            float widest;
-
-            internal int Count => bounds.Count;
-
-            internal void Add(Bounds targetBounds, Vector3 anchor, float radius)
-            {
-                if (bounds.Count == 0) all = targetBounds;
-                else all.Encapsulate(targetBounds);
-                bounds.Add(targetBounds);
-                anchors.Add(anchor);
-                radii.Add(radius);
-                widest = Mathf.Max(widest, radius);
-            }
-
-            /// <summary>A reach of one box: what reaches within <paramref name="radius"/> of it.</summary>
-            internal static OccluderReach Around(Bounds targetBounds, float radius)
-            {
-                var reach = new OccluderReach();
-                reach.Add(targetBounds, targetBounds.center, radius);
-                return reach;
-            }
-
-            /// <summary>Whether a candidate with these world bounds and anchor is within some target's radius.</summary>
-            internal bool Reaches(Bounds candidate, Vector3 candidateAnchor)
-            {
-                if (bounds.Count == 0) return false;
-                // The anchors lie inside their bounds: past the widest radius from all the targets nothing reaches.
-                if (MeshGeometry.BoundsDistance(all, candidate) > widest) return false;
-                for (int i = 0; i < bounds.Count; i++)
-                {
-                    if (MeshGeometry.BoundsDistance(bounds[i], candidate) <= radii[i]) return true;
-                    if ((anchors[i] - candidateAnchor).sqrMagnitude <= radii[i] * radii[i]) return true;
-                }
-                return false;
-            }
-
-            /// <summary>The distance from the nearest target's bounds to the candidate's.</summary>
-            internal float Distance(Bounds candidate)
-            {
-                float nearest = float.PositiveInfinity;
-                for (int i = 0; i < bounds.Count; i++)
-                    nearest = Mathf.Min(nearest, MeshGeometry.BoundsDistance(bounds[i], candidate));
-                return nearest;
-            }
-        }
-
-        /// <summary>
-        /// How far a target with these bounds reaches for occluders: its bounds radius times the Occluder Radius (any
-        /// distance in Self Only, where only the other baked meshes occlude), and never past Max Radius, the rays' length.
-        /// </summary>
-        static float OccluderReachOf(Bounds targetBounds, VertexAOSettings settings)
-        {
-            float radius = settings.occluderMode == VertexAOOccluderMode.SelfOnly
-                ? float.PositiveInfinity
-                : Mathf.Max(targetBounds.extents.magnitude * settings.occluderRadiusMultiplier, 0.01f);
-            if (settings.maxRadius > 0f)
-                radius = Mathf.Min(radius, settings.maxRadius * 1.01f + 0.01f);
-            return radius;
-        }
-
         static VertexAOSettings SettingsFor(LodBakeBatch batch, VertexAOSettings settings)
             => batch == null || settings == null || float.IsNaN(batch.groundBaseY) ? settings : settings.OnGround(batch.groundBaseY);
 
@@ -1327,7 +1257,7 @@ namespace SashaRX.UnityMeshLab
                 if (mesh == null)
                     continue;
                 vertices += mesh.vertexCount;
-                indices += IndexCount(mesh);
+                indices += VertexAOOccluders.IndexCount(mesh);
                 if (vertices > MaxVerticesPerLodBatch || indices > (ulong)MaxIndicesPerLodBatch)
                 {
                     error = $"{batch.Label} requires {vertices:N0} vertices and {indices:N0} indices with its occluders; " +
@@ -1342,14 +1272,6 @@ namespace SashaRX.UnityMeshLab
 
             error = null;
             return true;
-        }
-
-        static ulong IndexCount(Mesh mesh)
-        {
-            ulong indices = 0;
-            for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
-                indices += mesh.GetIndexCount(submesh);
-            return indices;
         }
 
         MeshEntry FindSelectedHierarchyEntry()
@@ -1420,8 +1342,8 @@ namespace SashaRX.UnityMeshLab
             return new PartTarget
             {
                 entry = entry, mesh = mesh, matrix = matrix,
-                bounds = GetRendererWorldBounds(entry.renderer, mesh, matrix),
-                anchor = GetRendererWorldAnchor(entry.renderer, mesh, matrix)
+                bounds = VertexAOOccluders.RendererWorldBounds(entry.renderer, mesh, matrix),
+                anchor = VertexAOOccluders.RendererWorldAnchor(entry.renderer, mesh, matrix)
             };
         }
 
@@ -1515,13 +1437,13 @@ namespace SashaRX.UnityMeshLab
             List<MeshEntry> entries, VertexAOSettings settings)
         {
             var batch = new LodBakeBatch { lodIndex = lodIndex, groundBaseY = groundBaseY };
-            var reach = new OccluderReach();
+            var reach = new VertexAOOccluderReach();
             var inPart = new HashSet<MeshEntry>();
             foreach (var t in part)
             {
                 batch.targetEntries.Add(t.entry);
                 batch.targetMeshes.Add((t.mesh, t.matrix));
-                reach.Add(t.bounds, t.anchor, OccluderReachOf(t.bounds, settings));
+                reach.Add(t.bounds, t.anchor, VertexAOOccluders.ReachOf(t.bounds, settings));
                 inPart.Add(t.entry);
             }
 
@@ -1551,50 +1473,10 @@ namespace SashaRX.UnityMeshLab
             if (batch.targetMeshes.Count == 0 || batch.occluderMeshes.Count == 0)
                 return;
 
-            var reach = new OccluderReach();
-            long vertices = 0;
-            ulong indices = 0;
-            foreach (var (mesh, matrix) in batch.targetMeshes)
-            {
-                if (mesh == null) continue;
-                var bounds = TransformBounds(mesh.bounds, matrix);
-                reach.Add(bounds, bounds.center, 0f);
-                vertices += mesh.vertexCount;
-                indices += IndexCount(mesh);
-            }
-
-            var order = Enumerable.Range(0, batch.occluderMeshes.Count)
-                .OrderBy(i => batch.occluderMeshes[i].mesh == null
-                    ? float.PositiveInfinity
-                    : reach.Distance(TransformBounds(batch.occluderMeshes[i].mesh.bounds, batch.occluderMeshes[i].transform)))
-                .ToList();
-
-            var kept = new List<(Mesh mesh, Matrix4x4 transform)>();
-            var keptIsCollider = new List<bool>();
-            int meshes = batch.targetMeshes.Count;
-            foreach (int i in order)
-            {
-                var mesh = batch.occluderMeshes[i].mesh;
-                if (mesh == null) continue;
-                long nextVertices = vertices + mesh.vertexCount;
-                ulong nextIndices = indices + IndexCount(mesh);
-                if (meshes + 1 > MaxMeshesPerLodBatch)
-                    break;
-                // A large occluder that does not fit is passed over: a smaller one farther on still may.
-                if (nextVertices > MaxVerticesPerLodBatch || nextIndices > (ulong)MaxIndicesPerLodBatch)
-                    continue;
-                meshes++;
-                vertices = nextVertices;
-                indices = nextIndices;
-                kept.Add(batch.occluderMeshes[i]);
-                keptIsCollider.Add(batch.occluderIsCollider[i]);
-            }
-
-            int dropped = batch.occluderMeshes.Count - kept.Count;
-            batch.occluderMeshes = kept;
-            batch.occluderIsCollider = keptIsCollider;
-            batch.colliderOccluderCount = keptIsCollider.Count(c => c);
-            batch.renderableOccluderCount = kept.Count - batch.colliderOccluderCount;
+            int dropped = VertexAOOccluders.KeepNearest(batch.targetMeshes, ref batch.occluderMeshes, ref batch.occluderIsCollider,
+                MaxMeshesPerLodBatch, MaxVerticesPerLodBatch, MaxIndicesPerLodBatch);
+            batch.colliderOccluderCount = batch.occluderIsCollider.Count(c => c);
+            batch.renderableOccluderCount = batch.occluderMeshes.Count - batch.colliderOccluderCount;
             if (dropped > 0)
                 UvtLog.Warn($"[Vertex AO] \"{batch.targetMeshes[0].mesh?.name}\": {dropped:N0} of its farthest occluders " +
                             $"left out to stay within the per-part limits ({MaxMeshesPerLodBatch:N0} meshes, " +
@@ -1605,7 +1487,7 @@ namespace SashaRX.UnityMeshLab
             LodBakeBatch batch,
             List<MeshEntry> allEntries,
             VertexAOSettings settings,
-            OccluderReach reach)
+            VertexAOOccluderReach reach)
         {
             if (batch == null || batch.targetEntries.Count == 0)
                 return;
@@ -1650,10 +1532,10 @@ namespace SashaRX.UnityMeshLab
             {
                 collCoveredKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var collCandidates = new List<(GameObject go, Mesh mesh)>();
-                CollectCollisionMeshCandidates(root.transform, collCandidates);
+                VertexAOOccluders.CollisionMeshCandidates(root.transform, collCandidates);
                 foreach (var c in collCandidates)
                 {
-                    string baseName = StripColSuffix(c.mesh.name);
+                    string baseName = MeshNaming.StripCollision(c.mesh.name);
                     if (!string.IsNullOrEmpty(baseName))
                         collCoveredKeys.Add(baseName);
                 }
@@ -1677,7 +1559,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if (MeshHygieneUtility.IsCollisionNodeName(renderer.name))
                     continue;
-                if (!TryGetRendererOccluderData(renderer, out var mesh, out var matrix, out var bounds, out var anchor))
+                if (!VertexAOOccluders.TryGetRendererOccluderData(renderer, out var mesh, out var matrix, out var bounds, out var anchor))
                     continue;
                 if (collCoveredKeys != null && collCoveredKeys.Count > 0 &&
                     mesh != null && collCoveredKeys.Contains(mesh.name))
@@ -1723,89 +1605,14 @@ namespace SashaRX.UnityMeshLab
         int CollectLiveCollisionOccluders(
             LodBakeBatch batch,
             GameObject root,
-            OccluderReach reach)
-        {
-            int added = 0;
-            var candidates = new List<(GameObject go, Mesh mesh)>();
-            CollectCollisionMeshCandidates(root.transform, candidates);
-            foreach (var box in root.GetComponentsInChildren<BoxCollider>(true))
-            {
-                if (!box.gameObject.activeInHierarchy || !EndsWithColSuffix(box.name)) continue;
-                if (candidates.Any(c => c.go == box.gameObject)) continue;
-                // A box out of this part's reach gets no proxy: a scene baked in parts would keep one per part.
-                var boxMatrix = box.transform.localToWorldMatrix;
-                var boxBounds = TransformBounds(new Bounds(box.center, box.size), boxMatrix);
-                if (!reach.Reaches(boxBounds, boxMatrix.MultiplyPoint3x4(box.center))) continue;
-                var data = CollisionElementPreprocessor.Box(new MeshGeometry.OrientedBounds {
-                    origin = box.center, axes = new[] { Vector3.right, Vector3.up, Vector3.forward },
-                    min = -box.size * .5f, max = box.size * .5f
-                });
-                var proxy = new Mesh { name = box.name };
-                batch.temporaryMeshesToDestroy.Add(proxy);
-                proxy.vertices = data.positions; proxy.triangles = data.indices; proxy.RecalculateBounds();
-                candidates.Add((box.gameObject, proxy));
-            }
-            // CollectCollisionMeshCandidates already dedups per (GO, mesh);
-            // don't dedup by mesh ID alone — instanced colliders (same
-            // _COL asset at different world positions) must each contribute
-            // a distinct occluder in the BVH.
-            foreach (var c in candidates)
-            {
-                if (c.go == null || !c.go.activeInHierarchy) continue;
-
-                var matrix = c.go.transform.localToWorldMatrix;
-                var bounds = TransformBounds(c.mesh.bounds, matrix);
-                var anchor = GetMeshWorldAnchor(c.mesh, matrix);
-                if (!reach.Reaches(bounds, anchor))
-                    continue;
-
-                batch.AddOccluder(c.mesh, matrix, collider: true);
-                added++;
-            }
-            return added;
-        }
-
-        // Collision detection is by MESH-NAME suffix "_COL", not by GameObject
-        // node name. Walks both MeshCollider.sharedMesh and MeshFilter.
-        // sharedMesh; dedups per (GO, mesh) so a GO with both MC+MF pointing
-        // at the same asset isn't added twice. Strict trailing-"_COL" rule
-        // mirrors the renderer-skip key (mesh name minus "_COL").
-        static void CollectCollisionMeshCandidates(
-            Transform root,
-            List<(GameObject go, Mesh mesh)> result)
-        {
-            if (root == null) return;
-
-            foreach (var mc in root.GetComponentsInChildren<MeshCollider>(true))
-            {
-                if (mc == null || mc.sharedMesh == null) continue;
-                if (!EndsWithColSuffix(mc.sharedMesh.name)) continue;
-                result.Add((mc.gameObject, mc.sharedMesh));
-            }
-
-            foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
-            {
-                if (mf == null || mf.sharedMesh == null) continue;
-                if (!EndsWithColSuffix(mf.sharedMesh.name)) continue;
-
-                bool dup = false;
-                for (int i = 0; i < result.Count; i++)
-                {
-                    if (result[i].go == mf.gameObject && result[i].mesh == mf.sharedMesh)
-                    { dup = true; break; }
-                }
-                if (!dup) result.Add((mf.gameObject, mf.sharedMesh));
-            }
-        }
-
-        // Collider mesh-name convention lives in MeshNaming (_COL, _COL_Hull{N}, _COL_*, _Collider, _Collision).
-        static bool EndsWithColSuffix(string name) => MeshNaming.IsCollision(name);
-        static string StripColSuffix(string name) => MeshNaming.StripCollision(name);
+            VertexAOOccluderReach reach)
+            => VertexAOOccluders.LiveCollision(root, reach, batch.temporaryMeshesToDestroy,
+                (mesh, matrix) => batch.AddOccluder(mesh, matrix, collider: true));
 
         void CollectSidecarCollisionOccluders(
             LodBakeBatch batch,
             Renderer[] candidateRenderers,
-            OccluderReach reach)
+            VertexAOOccluderReach reach)
         {
             var sidecarEntries = SidecarStore.CollisionMeshes(ctx.SourceFbxPath);
             var collisionSources = SidecarStore.CollisionSources(ctx.SourceFbxPath);
@@ -1844,7 +1651,7 @@ namespace SashaRX.UnityMeshLab
                         continue;
 
                     var bounds = TransformBounds(mesh.bounds, matrix);
-                    var anchor = GetMeshWorldAnchor(mesh, matrix);
+                    var anchor = VertexAOOccluders.MeshWorldAnchor(mesh, matrix);
                     if (!reach.Reaches(bounds, anchor))
                         continue;
 
@@ -1891,7 +1698,7 @@ namespace SashaRX.UnityMeshLab
             string rendererGroupKey = UvToolContext.ExtractGroupKey(renderer.name);
             if (NamesEqual(meshName, rendererGroupKey))
                 score = 40;
-            else if (TryGetRendererMesh(renderer, out var mesh) && mesh != null && NamesEqual(meshName, mesh.name))
+            else if (VertexAOOccluders.TryGetRendererMesh(renderer, out var mesh) && mesh != null && NamesEqual(meshName, mesh.name))
                 score = 30;
             else if (NamesEqual(meshName, renderer.name))
                 score = 20;
@@ -1912,66 +1719,6 @@ namespace SashaRX.UnityMeshLab
             => !string.IsNullOrEmpty(a) &&
                !string.IsNullOrEmpty(b) &&
                string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-
-        static bool TryGetRendererMesh(Renderer renderer, out Mesh mesh)
-        {
-            mesh = null;
-            if (renderer is SkinnedMeshRenderer smr && smr.sharedMesh != null)
-            {
-                mesh = smr.sharedMesh;
-                return true;
-            }
-
-            var mf = renderer.GetComponent<MeshFilter>();
-            if (mf != null && mf.sharedMesh != null)
-            {
-                mesh = mf.sharedMesh;
-                return true;
-            }
-
-            return false;
-        }
-
-        static bool TryGetRendererOccluderData(
-            Renderer renderer,
-            out Mesh mesh,
-            out Matrix4x4 matrix,
-            out Bounds bounds,
-            out Vector3 anchor)
-        {
-            mesh = null;
-            matrix = Matrix4x4.identity;
-            bounds = default;
-            anchor = Vector3.zero;
-            if (!TryGetRendererMesh(renderer, out mesh) || mesh == null)
-                return false;
-
-            matrix = renderer.transform.localToWorldMatrix;
-            bounds = GetRendererWorldBounds(renderer, mesh, matrix);
-            anchor = GetRendererWorldAnchor(renderer, mesh, matrix);
-            return true;
-        }
-
-        static Bounds GetRendererWorldBounds(Renderer renderer, Mesh mesh, Matrix4x4 matrix)
-        {
-            if (renderer is SkinnedMeshRenderer || mesh == null)
-                return renderer.bounds;
-            return TransformBounds(mesh.bounds, matrix);
-        }
-
-        static Vector3 GetRendererWorldAnchor(Renderer renderer, Mesh mesh, Matrix4x4 matrix)
-        {
-            if (renderer is SkinnedMeshRenderer || mesh == null)
-                return renderer.bounds.center;
-            return GetMeshWorldAnchor(mesh, matrix);
-        }
-
-        static Vector3 GetMeshWorldAnchor(Mesh mesh, Matrix4x4 matrix)
-        {
-            if (mesh == null)
-                return matrix.MultiplyPoint3x4(Vector3.zero);
-            return matrix.MultiplyPoint3x4(mesh.bounds.center);
-        }
 
         static Bounds TransformBounds(Bounds localBounds, Matrix4x4 matrix) => MeshGeometry.TransformBounds(localBounds, matrix);
 
@@ -2301,7 +2048,7 @@ namespace SashaRX.UnityMeshLab
                 Mesh mesh = e.originalMesh ?? e.fbxMesh;
                 if (ctx != null && ctx.StandaloneMesh &&
                     e.renderer != null &&
-                    TryGetRendererMesh(e.renderer, out var currentMesh) &&
+                    VertexAOOccluders.TryGetRendererMesh(e.renderer, out var currentMesh) &&
                     currentMesh != null)
                 {
                     mesh = currentMesh;
