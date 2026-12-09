@@ -218,7 +218,7 @@ namespace SashaRX.UnityMeshLab
             int faceCount = triangles.Length / 3;
             report.flipped = new bool[faceCount];
             var slots = MeshGeometry.WeldPositions(positions, out _);
-            var edges = new Dictionary<long, EdgeFaces>(triangles.Length);
+            var edges = new Dictionary<long, EdgeFaces>(triangles.Length, PackedKeyComparer.Instance);
             var valid = new bool[faceCount];
             for (int f = 0; f < faceCount; ++f)
             {

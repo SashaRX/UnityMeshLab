@@ -23,12 +23,12 @@ namespace SashaRX.UnityMeshLab
             out HashSet<long> borderEdges,
             out HashSet<int> borderPrimitiveIds)
         {
-            borderEdges = new HashSet<long>();
+            borderEdges = new HashSet<long>(PackedKeyComparer.Instance);
             borderPrimitiveIds = new HashSet<int>();
 
             // Build edge → face list
             // Edge key = packed pair of vertex indices (smaller first)
-            var edgeToFaces = new Dictionary<long, List<int>>();
+            var edgeToFaces = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
 
             for (int f = 0; f < faceCount; f++)
             {
@@ -90,11 +90,11 @@ namespace SashaRX.UnityMeshLab
             out HashSet<long> borderEdges,
             out HashSet<int> borderPrimitiveIds)
         {
-            borderEdges = new HashSet<long>();
+            borderEdges = new HashSet<long>(PackedKeyComparer.Instance);
             borderPrimitiveIds = new HashSet<int>();
 
             // Build topological edge → face list using vertex indices
-            var edgeToFaces = new Dictionary<long, List<int>>();
+            var edgeToFaces = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
 
             for (int f = 0; f < faceCount; f++)
             {
