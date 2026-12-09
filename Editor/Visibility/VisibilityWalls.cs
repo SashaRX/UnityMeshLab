@@ -120,7 +120,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>One collider, when it is a wall (main thread).</summary>
             internal void Add(Collider collider)
             {
-                if (collider == null || !blocks(collider)) return;
+                // An inactive object's collider (an inactive root's own comes with GetComponentsInChildren) stops no one.
+                if (collider == null || !collider.gameObject.activeInHierarchy || !blocks(collider)) return;
                 var transform = collider.transform;
                 var matrix = transform.localToWorldMatrix;
                 switch (collider)
@@ -173,6 +174,8 @@ namespace SashaRX.UnityMeshLab
                 if (resolution < 2) return;
                 int step = Mathf.Max(1, Mathf.CeilToInt((resolution - 1) / (float)(TerrainSamples - 1)));
                 int side = (resolution - 1) / step + 1;
+                // The far edge too when the step does not divide the heightmap.
+                if ((side - 1) * step < resolution - 1) side++;
                 var size = data.size;
                 var vertices = new Vector3[side * side];
                 for (int z = 0; z < side; z++)
@@ -189,13 +192,31 @@ namespace SashaRX.UnityMeshLab
                 var indices = new int[(side - 1) * (side - 1) * 6];
                 int at = 0;
                 for (int z = 0; z < side - 1; z++)
-                for (int x = 0; x < side - 1; x++)
                 {
-                    int a = z * side + x, b = a + 1, c = a + side, d = c + 1;
-                    indices[at++] = a; indices[at++] = c; indices[at++] = b;
-                    indices[at++] = b; indices[at++] = c; indices[at++] = d;
+                    // Holes: true where the terrain is solid, one per heightmap cell; read a band of rows per row of quads.
+                    int z0 = Mathf.Min(resolution - 1, z * step), z1 = Mathf.Min(resolution - 1, (z + 1) * step);
+                    var solid = z1 > z0 ? data.GetHoles(0, z0, resolution - 1, z1 - z0) : null;
+                    for (int x = 0; x < side - 1; x++)
+                    {
+                        int x0 = Mathf.Min(resolution - 1, x * step), x1 = Mathf.Min(resolution - 1, (x + 1) * step);
+                        // A quad over any hole is left out: an opening in the ground (a cave's mouth) stays open.
+                        if (solid != null && AnyHole(solid, x0, x1)) continue;
+                        int a = z * side + x, b = a + 1, c = a + side, d = c + 1;
+                        indices[at++] = a; indices[at++] = c; indices[at++] = b;
+                        indices[at++] = b; indices[at++] = c; indices[at++] = d;
+                    }
                 }
+                if (at < indices.Length) Array.Resize(ref indices, at);
                 meshes.Add((vertices, indices, Matrix4x4.Translate(position)));
+            }
+
+            // Whether a band of hole rows has a hole in the cells from x0 up to x1.
+            static bool AnyHole(bool[,] solid, int x0, int x1)
+            {
+                for (int z = 0; z < solid.GetLength(0); z++)
+                    for (int x = x0; x < x1 && x < solid.GetLength(1); x++)
+                        if (!solid[z, x]) return true;
+                return false;
             }
         }
     }
