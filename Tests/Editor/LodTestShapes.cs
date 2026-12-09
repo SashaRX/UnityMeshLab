@@ -313,6 +313,47 @@ namespace SashaRX.UnityMeshLab.Tests
             return builder.Surface();
         }
 
+        /// <summary>
+        /// A smooth sphere with <paramref name="pieces"/> small loose spheres around it, each its
+        /// own piece and texture island (bolts, chain links, spokes): the small pieces hold a
+        /// level far above a low ratio until they are pruned.
+        /// </summary>
+        internal static LodSurface SphereWithSmallPieces(int pieces = 60, float pieceRadius = .0015f)
+        {
+            var parts = new List<LodSurface> { Sphere(32, 16) };
+            for (int k = 0; k < pieces; k++)
+            {
+                float angle = k * 2.399963f, y = 1 - 2 * (k + .5f) / pieces, ring = Mathf.Sqrt(1 - y * y);
+                var at = new Vector3(Mathf.Cos(angle) * ring, y, Mathf.Sin(angle) * ring) * .6f;
+                parts.Add(Moved(Sphere(10, 6, pieceRadius), at));
+            }
+            return Joined(parts);
+        }
+
+        static LodSurface Moved(LodSurface surface, Vector3 by)
+        {
+            var positions = new Vector3[surface.positions.Length];
+            for (int i = 0; i < positions.Length; i++) positions[i] = surface.positions[i] + by;
+            return new LodSurface(positions, surface.submeshes, surface.normals, surface.uv0, surface.uv2);
+        }
+
+        static LodSurface Joined(List<LodSurface> parts)
+        {
+            var positions = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uv0 = new List<Vector2>();
+            var uv2 = new List<Vector2>();
+            var triangles = new List<int>();
+            foreach (var part in parts)
+            {
+                int offset = positions.Count;
+                positions.AddRange(part.positions); normals.AddRange(part.normals); uv0.AddRange(part.uv0); uv2.AddRange(part.uv2);
+                foreach (var submesh in part.submeshes)
+                    foreach (int index in submesh) triangles.Add(index + offset);
+            }
+            return new LodSurface(positions.ToArray(), new[] { triangles.ToArray() }, normals.ToArray(), uv0.ToArray(), uv2.ToArray());
+        }
+
         sealed class Builder
         {
             readonly List<Vector3> positions = new List<Vector3>();

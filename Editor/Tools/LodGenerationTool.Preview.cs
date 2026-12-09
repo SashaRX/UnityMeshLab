@@ -158,7 +158,7 @@ namespace SashaRX.UnityMeshLab
             var c = opts.core;
             key.Append('|').Append(c.shapeAngle.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.screenHeight)
                .Append('|').Append(c.diagonalError.ToString("R", CultureInfo.InvariantCulture)).Append('|')
-               .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom);
+               .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom).Append('|').Append(c.reachRatio);
             if (opts.reduceSource)
                 key.Append("|source ").Append(opts.sourceRatio.ToString("R", CultureInfo.InvariantCulture))
                    .Append('/').Append(opts.sourcePixelError.ToString("R", CultureInfo.InvariantCulture));
