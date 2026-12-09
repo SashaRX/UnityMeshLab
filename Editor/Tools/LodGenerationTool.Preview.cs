@@ -170,7 +170,9 @@ namespace SashaRX.UnityMeshLab
                 // in the mesh's units follows it, so a scale or size changed in the Inspector makes another run too.
                 int sourceLod = Context.SourceLodIndex;
                 foreach (var entry in Context.MeshEntries.Where(e => e.include && e.lodIndex == sourceLod))
-                    key.Append("|s").Append(LodPipelineOps.CoreObjectSize(group, entry.renderer).ToString("R", CultureInfo.InvariantCulture));
+                    key.Append("|s").Append(LodPipelineOps.CoreObjectSize(group, entry.renderer).ToString("R", CultureInfo.InvariantCulture))
+                       // The mesh's contents: an edit by another tool makes another run, read afresh.
+                       .Append('#').Append(LodSourceCache.Stamp(entry.repackedMesh ?? entry.originalMesh));
             }
             return key.ToString();
         }
