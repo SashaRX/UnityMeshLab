@@ -265,13 +265,21 @@ namespace SashaRX.UnityMeshLab
             // A collision object under the model that no saved generation of this tab made is made by hand.
             var ours = new List<string>();
             foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries)) ours.AddRange(SidecarStore.CollisionSources(fbx).Keys);
-            var hand = new HashSet<string>(StringComparer.Ordinal);
+            var hand = new List<(Transform parent, string key)>();
             foreach (var go in FindExistingCollisionObjects(root))
-                if (!ours.Any(key => MeshNaming.IsCollisionOf(go.name, key))) hand.Add(MeshNaming.GroupKey(go.name));
+                if (!ours.Any(key => MeshNaming.IsCollisionOf(go.name, key))) hand.Add((go.transform.parent, MeshNaming.GroupKey(go.name)));
+            // Where each name is in the model: two parts of one name under different nodes are two parts.
+            var places = new HashSet<(Transform parent, string key)>();
             var keys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var source in sources) keys.Add(GroupKeyOf(source));
+            foreach (var source in sources)
+            {
+                string key = GroupKeyOf(source);
+                keys.Add(key);
+                var at = NodeOf(root, source);
+                places.Add((at != null ? at.parent : null, key));
+            }
             // One named after no part is the whole model's: every part has it.
-            bool whole = hand.Any(key => !keys.Contains(key));
+            bool whole = hand.Any(made => !keys.Contains(made.key));
 
             var model = new Bounds();
             bool any = false;
@@ -288,7 +296,7 @@ namespace SashaRX.UnityMeshLab
                 else model = bounds;
                 any = true;
                 facts.TryGetValue(row, out var known);
-                known.handMade = whole || hand.Contains(GroupKeyOf(source));
+                known.handMade = whole || IsHandMade(hand, places, GroupKeyOf(source), node != null ? node.parent : null);
                 known.lods = LodLevels(source);
                 known.hullAir = -1;
                 facts[row] = known;
@@ -301,6 +309,18 @@ namespace SashaRX.UnityMeshLab
                 facts[pair.Key] = known;
             }
             return facts;
+        }
+
+        // A collision mesh made by hand is the part's when it has the part's name and stands beside it; one that
+        // stands beside no part of its name (at the model's root, say) is every such part's.
+        internal static bool IsHandMade(List<(Transform parent, string key)> hand, HashSet<(Transform parent, string key)> places, string key, Transform parent)
+        {
+            foreach (var made in hand)
+            {
+                if (made.key != key) continue;
+                if (made.parent == parent || !places.Contains((made.parent, key))) return true;
+            }
+            return false;
         }
 
         static string GroupKeyOf(Source source) =>
@@ -781,7 +801,7 @@ namespace SashaRX.UnityMeshLab
             if (resolved.method == CollisionPlan.Method.Auto)
             {
                 if (row.facts.handMade)
-                    UiStatus.Note("Auto keeps the collision mesh made by hand that is in the model. Name a method to make another in its place.");
+                    UiStatus.Note("Auto keeps the collision mesh made by hand that is in the model. Name a method to make another; the one made by hand stays in the model beside it until it is removed there.");
                 else if (row.facts.sizeShare < resolved.minDetail)
                     UiStatus.Note(FormattableString.Invariant($"Auto gives it no collider: it is {row.facts.sizeShare:0.#%} of the model's size, under Ignore Parts Under."));
                 return;

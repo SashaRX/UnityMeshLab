@@ -299,6 +299,8 @@ namespace SashaRX.UnityMeshLab
         // A preset of the plan sets the model's row (the rows below keep what they set); Surface is the Simplified mode.
         void ApplyPreset(CollisionPresets.Preset preset)
         {
+            // The plan of the model shown now: one picked while another mode was drawn has not been read yet.
+            if (ctx?.LodGroup != null) LoadPlan(SourceMeshes());
             if (CollisionPresets.Apply(preset, plan))
             {
                 mode = CollisionMode.Parts;
