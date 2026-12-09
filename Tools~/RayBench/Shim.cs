@@ -25,6 +25,8 @@ namespace UnityEngine
         public static Vector3 Max(Vector3 a, Vector3 b) => new Vector3(Math.Max(a.x, b.x), Math.Max(a.y, b.y), Math.Max(a.z, b.z));
     }
     public struct Bounds { public Vector3 min, max; }
+    public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x = x; this.y = y; } }
+    public struct Vector4 { public float x, y, z, w; public Vector4(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; } }
     public enum TextureWrapMode { Repeat, Clamp, Mirror, MirrorOnce }
     public static class Mathf
     {
@@ -33,12 +35,12 @@ namespace UnityEngine
         public static int Max(int a, int b) => a > b ? a : b;
         public static float Min(float a, float b) => a < b ? a : b;
         public static int Min(int a, int b) => a < b ? a : b;
+        public static int Clamp(int v, int min, int max) => v < min ? min : v > max ? max : v;
     }
 }
 namespace SashaRX.UnityMeshLab
 {
     using UnityEngine;
-    internal sealed class TriangleAlphaClip { internal bool Hole(int f, int a, int b, int c, Vector3 bary) => false; }
     internal static class MeshGeometry { internal static bool TrianglesWithin(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 e, Vector3 f, float r) => false; }
 }
 namespace SashaRX.UnityMeshLab

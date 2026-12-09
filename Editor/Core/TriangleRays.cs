@@ -2,7 +2,8 @@
 // Embree 4, Native~/src/meshlab_rays.cpp) when it is in the package and loads, else through TriangleBvh in C#. Both answer
 // the same questions on the same triangles, hit from either side: whether anything stands on a segment (Occluded), the
 // closest hit (Raycast), the nearest point (FindNearest). Built once on any thread, then queried from any number of
-// threads at once. Answers agree with TriangleBvh's up to ties (a ray through a shared edge may name the other
+// threads at once. Alpha-tested holes (TriangleAlphaClip) open the occlusion test as they open TriangleBvh.Occluded; the
+// closest hit ignores them, as TriangleBvh.Raycast does. Answers agree with TriangleBvh's up to ties (a ray through a shared edge may name the other
 // triangle) and the last bits of a distance; a caller that needs TriangleBvh's own answer bit for bit keeps a TriangleBvh.
 // Why and how fast: Documentation~/EMBREE_RAYS.md.
 
@@ -37,6 +38,9 @@ namespace SashaRX.UnityMeshLab
 
         internal int TriangleCount => triangles.Length / 3;
 
+        /// <summary>The managed tree when the queries run in C# (null on the plugin): for a caller with a kernel of its own over it.</summary>
+        internal TriangleBvh Managed => bvh;
+
         /// <summary>
         /// The triangles' tree: native when the plugin loads and nativeAllowed (and TriangleRays.UseNative) say so, else a
         /// TriangleBvh. Any thread; the arrays are read, not kept by the native scene (the managed one keeps them). Throws
@@ -44,20 +48,25 @@ namespace SashaRX.UnityMeshLab
         /// to its end).
         /// </summary>
         internal static TriangleRays Build(Vector3[] vertices, int[] triangles, CancellationToken cancel = default, bool nativeAllowed = true)
+            => Build(vertices, triangles, null, cancel, nativeAllowed);
+
+        /// <summary>Build, with holes for the occlusion test (null: every triangle solid); the managed tree takes them as Clip.</summary>
+        internal static TriangleRays Build(Vector3[] vertices, int[] triangles, TriangleAlphaClip clip, CancellationToken cancel = default,
+            bool nativeAllowed = true)
         {
             if (vertices == null) throw new ArgumentNullException(nameof(vertices));
             if (triangles == null) throw new ArgumentNullException(nameof(triangles));
             cancel.ThrowIfCancellationRequested();
             if (nativeAllowed && UseNative && triangles.Length >= 3 && Valid(vertices, triangles))
             {
-                var handle = NativeRays.Create(vertices, triangles);
+                var handle = NativeRays.Create(vertices, triangles, clip);
                 if (handle != null)
                 {
                     cancel.ThrowIfCancellationRequested();
                     return new TriangleRays(null, handle, vertices, triangles);
                 }
             }
-            return new TriangleRays(new TriangleBvh(vertices, triangles, cancel), null, vertices, triangles);
+            return new TriangleRays(new TriangleBvh(vertices, triangles, cancel) { Clip = clip }, null, vertices, triangles);
         }
 
         /// <summary>Off: every new tree is a TriangleBvh (tests, benchmarks, a comparison by hand).</summary>
@@ -122,7 +131,7 @@ namespace SashaRX.UnityMeshLab
     internal static class NativeRays
     {
         const string Library = "meshlab-rays";
-        const int Version = 1;
+        const int Version = 2;
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Ray
@@ -160,6 +169,8 @@ namespace SashaRX.UnityMeshLab
 
         [DllImport(Library)] static extern int meshLabRaysVersion();
         [DllImport(Library)] static extern SceneHandle meshLabRaysCreate(Vector3[] vertices, int vertexCount, int[] indices, int triangleCount);
+        [DllImport(Library)] static extern SceneHandle meshLabRaysCreateClipped(Vector3[] vertices, int vertexCount, int[] indices, int triangleCount,
+            int[] maskOf, Vector2[] uvs, TriangleAlphaClip.Mask[] masks, int maskCount, byte[] texels, int texelCount);
         [DllImport(Library)] static extern void meshLabRaysDestroy(IntPtr scene);
         [DllImport(Library)] static extern int meshLabRaysOccluded1(IntPtr scene, ref Ray ray);
         [DllImport(Library)] static extern int meshLabRaysIntersect1(IntPtr scene, ref Ray ray, out Hit hit);
@@ -185,10 +196,19 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        internal static SceneHandle Create(Vector3[] vertices, int[] triangles)
+        internal static SceneHandle Create(Vector3[] vertices, int[] triangles, TriangleAlphaClip clip = null)
         {
             if (!Available) return null;
-            var handle = meshLabRaysCreate(vertices, vertices.Length, triangles, triangles.Length / 3);
+            int triangleCount = triangles.Length / 3;
+            SceneHandle handle;
+            if (clip != null && clip.Any)
+            {
+                // A clip that does not cover every triangle and vertex is not one the plugin can read: the managed tree takes it.
+                if (clip.maskOf.Length < triangleCount || clip.uvs.Length < vertices.Length) return null;
+                handle = meshLabRaysCreateClipped(vertices, vertices.Length, triangles, triangleCount, clip.maskOf, clip.uvs,
+                    clip.masks, clip.masks.Length, clip.texels, clip.texels.Length);
+            }
+            else handle = meshLabRaysCreate(vertices, vertices.Length, triangles, triangleCount);
             if (handle == null || handle.IsInvalid)
             {
                 handle?.SetHandleAsInvalid();
