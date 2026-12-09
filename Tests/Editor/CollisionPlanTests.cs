@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(row.maxVertices, Is.EqualTo(CollisionProxy.Settings.Default.maxVertices), path);
                 Assert.That(row.resolution, Is.EqualTo(CollisionWrap.Settings.Default.resolution), path);
                 Assert.That(row.primitive, Is.EqualTo(CollisionConvex.Want.Primitive), path);
-                Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.Nothing), path);
+                Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.None), path);
             }
         }
 
@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(row.tolerance, Is.EqualTo(.05f));
             Assert.That(row.resolution, Is.EqualTo(96));
             Assert.That(row.minDetail, Is.EqualTo(CollisionProxy.Settings.Default.minDetail), "what the model does not set stays at the default");
-            Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.Nothing), "taken from above: not the row's own");
+            Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.None), "taken from above: not the row's own");
 
             var top = CollisionPlan.Resolve(plan, "");
             Assert.That(top.own, Is.EqualTo(CollisionPlan.Sets.Method | CollisionPlan.Sets.Tolerance | CollisionPlan.Sets.Resolution));
@@ -97,7 +97,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(left.method, Is.EqualTo(CollisionPlan.Method.Primitive));
             Assert.That(left.primitive, Is.EqualTo(CollisionConvex.Want.Capsule));
             Assert.That(left.tolerance, Is.EqualTo(.05f), "the group sets no tolerance: the model's");
-            Assert.That(left.own, Is.EqualTo(CollisionPlan.Sets.Nothing));
+            Assert.That(left.own, Is.EqualTo(CollisionPlan.Sets.None));
 
             var mine = CollisionPlan.Resolve(plan, Right);
             Assert.That(mine.method, Is.EqualTo(CollisionPlan.Method.Primitive), "the row sets no method: the group's");
@@ -123,7 +123,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollisionPlan.Reset(plan, Right);
             Assert.That(CollisionPlan.Find(plan, Right), Is.Null);
             Assert.That(CollisionPlan.Resolve(plan, Right).method, Is.EqualTo(CollisionPlan.Method.Hull));
-            Assert.That(CollisionPlan.Resolve(plan, Right).own, Is.EqualTo(CollisionPlan.Sets.Nothing));
+            Assert.That(CollisionPlan.Resolve(plan, Right).own, Is.EqualTo(CollisionPlan.Sets.None));
         }
 
         [Test]
