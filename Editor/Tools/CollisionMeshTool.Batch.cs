@@ -53,10 +53,9 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 var root = (GameObject)PrefabUtility.InstantiatePrefab(asset, scene);
-                var lods = ModelLods(root);
+                var lods = ModelLods(root, out result.refusal);
                 if (lods == null)
                 {
-                    result.refusal = "the model has no mesh to make a collider of";
                     over(result);
                     yield break;
                 }
@@ -77,13 +76,9 @@ namespace SashaRX.UnityMeshLab
                         if (sliced) yield return .1f * reading.Current;
 
                 CollisionBudget.Result budget = null;
-                if (sliced)
-                {
-                    using var building = UiJob.Wait("Building the collision of " + file,
-                        token => BuildParts(sources, plannedCopy, target, modelSize, wrap, new UiJobWorker(token)), built => budget = built, .1f);
+                using (var building = OnWorkerIf(sliced, "Building the collision of " + file,
+                    token => BuildParts(sources, plannedCopy, target, modelSize, wrap, new UiJobWorker(token)), built => budget = built, .1f))
                     while (building.MoveNext()) yield return building.Current;
-                }
-                else budget = BuildParts(sources, plannedCopy, target, modelSize, wrap, new UiJobWorker(CancellationToken.None));
 
                 var infos = new List<GeneratedCollisionInfo>();
                 using (var making = MakeParts(sources, made, infos, new List<Shown>()))
@@ -112,21 +107,16 @@ namespace SashaRX.UnityMeshLab
                 }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
                 // How the file itself names the source nodes: the FBX SDK reads the whole file.
-                if (sliced)
+                using (var read = OnWorkerIf(sliced, "Reading " + file, token =>
                 {
-                    using var read = UiJob.Wait("Reading " + file, token =>
+                    foreach (var sidecar in prepared)
                     {
-                        foreach (var sidecar in prepared)
-                        {
-                            token.ThrowIfCancellationRequested();
-                            ReadDocumentPaths(sidecar);
-                        }
-                        return true;
-                    }, _ => { }, .8f);
+                        token.ThrowIfCancellationRequested();
+                        ReadDocumentPaths(sidecar);
+                    }
+                    return true;
+                }, _ => { }, .8f))
                     while (read.MoveNext()) yield return read.Current;
-                }
-                else
-                    foreach (var sidecar in prepared) ReadDocumentPaths(sidecar);
 #endif
                 if (sliced) yield return .9f;
                 var staged = tool.Stage(prepared);
@@ -141,41 +131,81 @@ namespace SashaRX.UnityMeshLab
                     // One step: the FBX written whole and imported, which Unity does not split.
                     result.written = context.Assets.ExportCollisionEntries(context.MeshEntries, staged, true, insideJob: true).Count > 0;
                 }
-                finally
-                {
-                    foreach (var data in staged.Values)
-                        if (data != null) UnityEngine.Object.DestroyImmediate(data);
-                }
+                finally { DestroyAll(staged.Values); }
                 if (!result.written) result.refusal = "the FBX was not written (see the Console)";
                 over(result);
             }
             finally
             {
-                if (!taken)
-                    foreach (var mesh in made)
-                        if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
+                if (!taken) DestroyAll(made);
                 tool?.DestroyGeneratedMeshes();
                 EditorSceneManager.ClosePreviewScene(scene);
             }
         }
 
-        // The LODGroup the model's meshes are read through: its own (Unity's import makes one of nodes named
-        // _LOD{N}), else one made here on the instance alone, of every mesh that is no collision mesh as its one
-        // level. Null for a model with no such mesh.
-        static LODGroup ModelLods(GameObject root)
+        // Work off the main thread where the steps are a job's (the job waits for it, the editor drawing
+        // meanwhile), in the call that drains them else.
+        static IEnumerator<float> OnWorkerIf<T>(bool sliced, string phase, Func<CancellationToken, T> work, Action<T> take, float progress)
         {
-            var own = root.GetComponentInChildren<LODGroup>(true);
-            if (own != null) return own;
-            var renderers = new List<Renderer>();
-            foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+            if (!sliced)
             {
-                var renderer = filter.GetComponent<MeshRenderer>();
-                if (renderer != null && filter.sharedMesh != null && !MeshNaming.IsCollision(filter.name)) renderers.Add(renderer);
+                take(work(CancellationToken.None));
+                yield break;
             }
-            if (renderers.Count == 0) return null;
-            var lods = root.AddComponent<LODGroup>();
-            lods.SetLODs(new[] { new LOD(.01f, renderers.ToArray()) });
-            return lods;
+            using var waiting = UiJob.Wait(phase, work, take, progress);
+            while (waiting.MoveNext()) yield return waiting.Current;
+        }
+
+        static void DestroyAll(IEnumerable<UnityEngine.Object> objects)
+        {
+            foreach (var one in objects.Where(o => o != null)) UnityEngine.Object.DestroyImmediate(one);
+        }
+
+        // The LODGroup the model's meshes are read through, on the instance alone. A model with none: one made
+        // here of every mesh that is no collision mesh, as its one level. A model with one (Unity's import makes
+        // it of the nodes named _LOD{N}): its own, and a mesh it leaves out, which is drawn at every level, read
+        // with its first one. What would give a collider of a part of the model only is refused with the reason
+        // (several groups, a left-out mesh that is not under the group's node: a part is named by its path
+        // under that node), since the step leaves a model that has collision as it is from then on.
+        internal static LODGroup ModelLods(GameObject root, out string refusal)
+        {
+            refusal = null;
+            var meshes = root.GetComponentsInChildren<MeshFilter>(true)
+                .Where(filter => filter.sharedMesh != null && !MeshNaming.IsCollision(filter.name))
+                .Select(filter => filter.GetComponent<MeshRenderer>()).Where(renderer => renderer != null)
+                .Cast<Renderer>().ToList();
+            if (meshes.Count == 0)
+            {
+                refusal = "the model has no mesh to make a collider of";
+                return null;
+            }
+            var groups = root.GetComponentsInChildren<LODGroup>(true);
+            if (groups.Length == 0)
+            {
+                var made = root.AddComponent<LODGroup>();
+                made.SetLODs(new[] { new LOD(.01f, meshes.ToArray()) });
+                return made;
+            }
+            if (groups.Length > 1)
+            {
+                refusal = $"the model has {groups.Length} LOD groups; a batch makes the collision of a model with one or none";
+                return null;
+            }
+            var own = groups[0];
+            var levels = own.GetLODs();
+            var held = new HashSet<Renderer>(levels.SelectMany(level => level.renderers ?? Array.Empty<Renderer>()).Where(renderer => renderer != null));
+            var leftOut = meshes.Where(renderer => !held.Contains(renderer)).ToList();
+            if (leftOut.Count == 0) return own;
+            var apart = leftOut.FirstOrDefault(renderer => !renderer.transform.IsChildOf(own.transform));
+            if (apart != null)
+            {
+                refusal = $"the model's LOD group ('{own.name}') does not hold '{apart.name}', which is not under it; a batch makes the collision of a model whose meshes are under its one LOD group";
+                return null;
+            }
+            if (levels.Length == 0) levels = new[] { new LOD(.01f, Array.Empty<Renderer>()) };
+            levels[0].renderers = (levels[0].renderers ?? Array.Empty<Renderer>()).Concat(leftOut).ToArray();
+            own.SetLODs(levels);
+            return own;
         }
     }
 }

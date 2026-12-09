@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab
         internal delegate IEnumerator<float> Maker(string modelPath, CollisionPlan.Model plan, bool sliced, Action<ModelCollision> over);
 
         /// <summary>The Collision tab's making, given by the tab when the editor loads.</summary>
-        internal static Maker Make;
+        internal static Maker Make { get; set; }
 
         /// <summary>
         /// Whether the model at <paramref name="modelPath"/> has collision: a node named as a collision mesh

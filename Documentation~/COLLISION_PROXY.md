@@ -560,8 +560,13 @@ earlier save) is left as it is, so the step only fills what is missing and a sec
 The making is the tab's own (`CollisionMeshTool.MakeForModel` in `CollisionMeshTool.Batch.cs`, which a
 step reaches through `ModelCollision.Make`): an instance of the model in a preview scene, a tool over it
 that no window shows, then the parts read, built and made as Generate's job runs them and the sidecars
-staged and written as Overwrite FBX writes them. A model with no LODGroup is read through one of all its
-meshes, added on the instance only. The parts go through the same cache as the tab's.
+staged and written as Overwrite FBX writes them. The parts go through the same cache as the tab's.
+
+The meshes are read through a LODGroup, on the instance only: a model with none through one of all its
+meshes; a model with one through its own, a mesh the group leaves out (drawn at every level) read with
+its first level. A model with several LOD groups, or with a left-out mesh that is not under its group's
+node, is refused with the reason and nothing is written: a collider of a part of the model only would
+stand as "the model has collision" from then on.
 
 - Apply from the Prepare tab: the meshes are read a mesh a step, the parts are built and the FBX is read
   on workers, and only the write with its import is one step.

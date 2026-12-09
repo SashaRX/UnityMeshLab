@@ -2,6 +2,7 @@
 // with none is made by its saved plan or as the recipe's kind of object; what the step reports of a making
 // that wrote, refused or stopped; in the steps of a job it gives the editor its frames; and, on an exported
 // FBX, the making itself: the collision written into the file, found again, and taken by the Colliders step.
+// Also the LOD group a model is read through: one of all its meshes, its own with what it leaves out, or a refusal.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,7 +18,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void DefaultKind_IsTheCollisionTabsDefaultPreset()
         {
-            Assert.AreEqual(CollisionPresets.All[CollisionPresets.DefaultIndex].name, CollisionStep.DefaultKind);
+            Assert.AreEqual(CollisionStep.DefaultKind, CollisionPresets.All[CollisionPresets.DefaultIndex].name);
             Assert.IsFalse(new PrepareRecipe().collision, "off until a recipe turns it on");
             Assert.AreEqual(CollisionStep.DefaultKind, new PrepareRecipe().collisionKind);
         }
@@ -32,6 +33,93 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("not made from a model", result.Steps.Single().Skipped);
             }
             finally { Object.DestroyImmediate(root); }
+        }
+
+        // A model's hierarchy as an import leaves it: boxes under a root, some of them the levels of LOD groups.
+        static GameObject Node(string name, Transform parent, bool mesh = true)
+        {
+            var node = mesh ? GameObject.CreatePrimitive(PrimitiveType.Cube) : new GameObject();
+            node.name = name;
+            if (parent != null) node.transform.SetParent(parent, false);
+            return node;
+        }
+
+        static LODGroup Group(GameObject on, params GameObject[] levels)
+        {
+            var group = on.AddComponent<LODGroup>();
+            group.SetLODs(levels.Select((level, i) => new LOD(1f / (i + 2), new Renderer[] { level.GetComponent<MeshRenderer>() })).ToArray());
+            return group;
+        }
+
+        [Test]
+        public void AModelWithNoLodGroup_IsReadThroughOneOfAllItsMeshes_ButItsCollision()
+        {
+            var root = Node("SM_Crate", null, mesh: false);
+            try
+            {
+                var crate = Node("Crate", root.transform);
+                var lid = Node("Lid", crate.transform);
+                Node("Crate_COL", root.transform);
+                var lods = CollisionMeshTool.ModelLods(root, out string refusal);
+                Assert.IsNull(refusal);
+                Assert.AreSame(root, lods.gameObject);
+                CollectionAssert.AreEquivalent(new Renderer[] { crate.GetComponent<MeshRenderer>(), lid.GetComponent<MeshRenderer>() },
+                    lods.GetLODs().Single().renderers);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void AMeshItsLodGroupLeavesOut_IsReadWithTheFirstLevel()
+        {
+            var root = Node("SM_Truck", null, mesh: false);
+            try
+            {
+                var body0 = Node("Body_LOD0", root.transform);
+                var body1 = Node("Body_LOD1", root.transform);
+                var antenna = Node("Antenna", root.transform);
+                var own = Group(root, body0, body1);
+                var lods = CollisionMeshTool.ModelLods(root, out string refusal);
+                Assert.IsNull(refusal);
+                Assert.AreSame(own, lods);
+                var levels = lods.GetLODs();
+                CollectionAssert.AreEquivalent(new Renderer[] { body0.GetComponent<MeshRenderer>(), antenna.GetComponent<MeshRenderer>() }, levels[0].renderers);
+                CollectionAssert.AreEquivalent(new Renderer[] { body1.GetComponent<MeshRenderer>() }, levels[1].renderers, "the other levels are as they were");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void WhatWouldGiveAColliderOfAPartOfTheModelOnly_IsRefusedWithTheReason()
+        {
+            var none = Node("SM_Empty", null, mesh: false);
+            var two = Node("SM_Kit", null, mesh: false);
+            var apart = Node("SM_Gate", null, mesh: false);
+            try
+            {
+                Node("Empty_COL", none.transform);
+                Assert.IsNull(CollisionMeshTool.ModelLods(none, out string noMesh));
+                StringAssert.Contains("no mesh", noMesh);
+
+                var a = Node("A", two.transform, mesh: false);
+                var b = Node("B", two.transform, mesh: false);
+                Group(a, Node("A_LOD0", a.transform));
+                Group(b, Node("B_LOD0", b.transform));
+                Assert.IsNull(CollisionMeshTool.ModelLods(two, out string several), "the first group alone would leave B with no collider");
+                StringAssert.Contains("2 LOD groups", several);
+
+                var leaf = Node("Leaf", apart.transform, mesh: false);
+                Group(leaf, Node("Leaf_LOD0", leaf.transform));
+                Node("Post", apart.transform);
+                Assert.IsNull(CollisionMeshTool.ModelLods(apart, out string outside), "a part is named by its path under the group's node");
+                StringAssert.Contains("'Post'", outside);
+            }
+            finally
+            {
+                Object.DestroyImmediate(none);
+                Object.DestroyImmediate(two);
+                Object.DestroyImmediate(apart);
+            }
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
