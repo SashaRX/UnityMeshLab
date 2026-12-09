@@ -27,9 +27,6 @@ import sys
 import tempfile
 
 
-LITERALS_AND_COMMENTS = re.compile(
-    r'/\*[\s\S]*?\*/|//[^\r\n]*|@"(?:""|[^"])*"|\$?"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\])*\''
-)
 
 KINDS = {
     'at-once': re.compile(r'\.\s*AtOnce\s*\('),
@@ -49,8 +46,100 @@ LIST = 'Tools~/main_thread_holds.txt'
 
 
 def strip(code):
-    """Blank out comments and literals, keeping line breaks so line numbers hold."""
-    return LITERALS_AND_COMMENTS.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), code)
+    """Blank out comments and literal text, keeping line breaks so line numbers hold.
+
+    The code inside an interpolated string's holes ({...}) is kept: a call there runs
+    like any other. Verbatim (@"...", $@"...", @$"...") and raw-free C# strings are
+    handled; nested holes and strings inside holes are followed by a small stack.
+    """
+    out = list(code)
+    i, n = 0, len(code)
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    def string_end(i, interpolated, verbatim):
+        """Blank a string starting at its opening quote i; returns the index after it."""
+        start = i
+        i += 1
+        text_from = i
+        while i < n:
+            c = code[i]
+            if verbatim and c == '"':
+                if i + 1 < n and code[i + 1] == '"':
+                    i += 2
+                    continue
+                blank(text_from, i)
+                return i + 1
+            if not verbatim and c == '\\':
+                i += 2
+                continue
+            if not verbatim and c == '"':
+                blank(text_from, i)
+                return i + 1
+            if not verbatim and c == '\n':
+                blank(text_from, i)
+                return i
+            if interpolated and c == '{':
+                if i + 1 < n and code[i + 1] == '{':
+                    i += 2
+                    continue
+                blank(text_from, i)
+                i = code_end(i + 1)
+                text_from = i
+                continue
+            i += 1
+        blank(text_from, n)
+        return n
+
+    def code_end(i):
+        """Scan code inside a hole from i to its closing brace; returns the index after it."""
+        depth = 0
+        while i < n:
+            j = token(i)
+            if j is not None:
+                i = j
+                continue
+            c = code[i]
+            if c == '{':
+                depth += 1
+            elif c == '}':
+                if depth == 0:
+                    return i + 1
+                depth -= 1
+            i += 1
+        return n
+
+    def token(i):
+        """A comment, string or char starting at i: blanked, returns the index after it; else None."""
+        if code.startswith('//', i):
+            j = code.find('\n', i)
+            j = n if j < 0 else j
+            blank(i, j)
+            return j
+        if code.startswith('/*', i):
+            j = code.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            blank(i, j)
+            return j
+        for prefix, interpolated, verbatim in (('$@"', True, True), ('@$"', True, True), ('$"', True, False), ('@"', False, True), ('"', False, False)):
+            if code.startswith(prefix, i):
+                return string_end(i + len(prefix) - 1, interpolated, verbatim)
+        if code[i] == "'":
+            j = i + 1
+            while j < n and code[j] not in "'\n":
+                j += 2 if code[j] == '\\' else 1
+            j = min(j + 1, n)
+            blank(i + 1, j - 1)
+            return j
+        return None
+
+    while i < n:
+        j = token(i)
+        i = j if j is not None else i + 1
+    return ''.join(out)
 
 
 def scan(root):
@@ -124,9 +213,15 @@ def self_test():
         listing.write_text('Editor/Tab.cs | at-once | 1 | The FBX import cannot be split.\n'
                            'Editor/Tab.cs | block-wait | 1 | The task is complete when read.\n')
         assert check(root) == [], check(root)
+        tab.write_text(tab.read_text() + 'var t = $"{(x ? "a" : "b")} {{AtOnce(}} @{y}";\nvar v = @"a "" .Wait() b";\n')
+        assert check(root) == [], check(root)
+        tab.write_text(tab.read_text() + 'Log($"held {task.GetAwaiter().GetResult()} s");\n')
+        errors = check(root)
+        assert len(errors) == 1 and 'block-wait' in errors[0] and 'Tab.cs:9' in errors[0], errors
+        tab.write_text(tab.read_text().replace('Log($"held {task.GetAwaiter().GetResult()} s");\n', ''))
         tab.write_text(tab.read_text() + 'job.AtOnce("More", () => {});\n')
         errors = check(root)
-        assert len(errors) == 1 and 'at-once' in errors[0] and 'Tab.cs:7' in errors[0], errors
+        assert len(errors) == 1 and 'at-once' in errors[0] and 'Tab.cs:9' in errors[0], errors
         tab.write_text('task.GetAwaiter().GetResult();\n')
         errors = check(root)
         assert len(errors) == 1 and 'lower the count' in errors[0], errors
