@@ -12,8 +12,27 @@ namespace SashaRX.UnityMeshLab
 {
     // Standalone texture mode in the existing AO tab. Scene meshes/materials are
     // never replaced: its previews are owned transient meshes in the shared canvas.
+    // Two bakes share it: the source's AO (linear), or with Lighting the model as the player sees it, its
+    // albedo lit by the scene (RemeshBakeMode.Beauty: lights with ray shadows, lightmaps, ambient, reflection
+    // probes) into one sRGB colour texture in its own UVs.
     internal sealed class TextureAoBakePanel
     {
+        readonly bool lighting;
+        string Name => lighting ? "Texture Lighting" : "Texture AO";
+        string Idle => lighting ? "Bake the scene's light on the model into its existing UVs."
+                                : "Bake source AO into the target's existing UVs.";
+
+        internal TextureAoBakePanel(bool lighting = false)
+        {
+            this.lighting = lighting;
+            if (lighting)
+            {
+                settings.bakeSourceAO = false;
+                settings.bakeMode = RemeshBakeMode.Beauty;
+            }
+            status = Idle;
+        }
+
         sealed class Result
         {
             internal string name;
@@ -32,7 +51,7 @@ namespace SashaRX.UnityMeshLab
         GameObject sourceRoot;
         int uvChannel, resultIndex, generation;
         bool lod0Only = true, running;
-        string status = "Bake source AO into the target's existing UVs.";
+        string status;
         CancellationTokenSource cancellation;
         Action repaint;
 
@@ -45,7 +64,7 @@ namespace SashaRX.UnityMeshLab
             ++generation; cancellation?.Cancel();
             foreach (var r in results) Destroy(r);
             results.Clear(); resultIndex = 0;
-            status = "Bake source AO into the target's existing UVs.";
+            status = Idle;
         }
         /// <summary>The tab is left: a bake in flight goes on and its result waits for the return, anything else is cleared.</summary>
         internal void Deactivate()
@@ -84,6 +103,13 @@ namespace SashaRX.UnityMeshLab
             {
                 UiSection.Draw("Source", () =>
                 {
+                    if (lighting)
+                    {
+                        sourceRoot = UiFields.Object("Lit Source Root", "The model whose lit surface is baked, with its own materials, lit by the scene. Empty: the selected model's root.", sourceRoot);
+                        lod0Only = UiFields.Check("Source LOD0 Only", "Only the source's LOD0 is read for the colour and casts its shadows.", lod0Only);
+                        UiStatus.Note("The scene's lights (with ray shadows), lightmaps, ambient and reflection probes, as the player sees them.");
+                        return;
+                    }
                     sourceRoot = UiFields.Object("AO Source Root", "High-detail source with its own materials. Empty: the selected model's root.", sourceRoot);
                     lod0Only = UiFields.Check("Source LOD0 Only", "Only the source's LOD0 casts the AO.", lod0Only);
                     DrawSourceSettings(settings.sourceAO);
@@ -93,13 +119,13 @@ namespace SashaRX.UnityMeshLab
                 UiSection.Draw("Texture", () =>
                 {
                     uvChannel = UiFields.IntSlider("Target UV", "The target's UV channel the texture is baked in.", uvChannel, 0, 7);
-                    settings.gpuProjection = UiFields.Popup("Bake Device", "Device for the projection and the AO rays.", settings.gpuProjection ? 1 : 0, backendLabels) == 1;
-                    if (settings.gpuProjection && !SourceAoBaker.GpuSupported)
+                    settings.gpuProjection = UiFields.Popup("Bake Device", lighting ? "Device for the projection." : "Device for the projection and the AO rays.", settings.gpuProjection ? 1 : 0, backendLabels) == 1;
+                    if (!lighting && settings.gpuProjection && !SourceAoBaker.GpuSupported)
                         UiStatus.Line(UiState.Warning, "No GPU AO on this device: the bake uses the CPU.");
                     settings.textureResolution = IntChoice("Texture Size", "Width and height of the texture.", settings.textureResolution, TextureSizes);
                     settings.padding = UiFields.IntSlider("Padding", "Pixels added around each UV island.", settings.padding, 1, 32);
                     settings.dilationRadius = Mathf.Clamp(UiFields.Int("Dilation (px)",
-                        "After the padding, the AO spreads from its nearest filled pixel by this much more. 0 keeps the padding alone.",
+                        "After the padding, the colour spreads from its nearest filled pixel by this much more. 0 keeps the padding alone.",
                         settings.dilationRadius), 0, RemeshSettings.MaxDilationRadius);
                     settings.bakeSamples = IntChoice("Samples per Texel", "Samples taken in each texel.", settings.bakeSamples, TexelSamples);
                     settings.projectionDistance = UiFields.Slider("Projection / Bounds", "How far a texel looks for the source, as a part of the bounds' diagonal.",
@@ -107,10 +133,12 @@ namespace SashaRX.UnityMeshLab
                 });
                 UiSection.Gap();
                 string blocked = targets.Count == 0 ? "Include a mesh to bake into."
-                    : !root ? "Set the AO source root or select a model."
+                    : !root ? (lighting ? "Set the lit source root or select a model." : "Set the AO source root or select a model.")
                     : UiJob.BusyReason;
                 UiStatus.Note($"Targets: {targets.Count} included mesh(es)");
-                if (UiActions.Primary("Bake Texture AO", "Bake the source's AO into a texture in the targets' UVs. Cancel in the strip at the bottom of the window.", blocked))
+                if (UiActions.Primary("Bake " + Name, lighting
+                        ? "Bake the model as the scene lights it into a texture in the targets' UVs. Cancel in the strip at the bottom of the window."
+                        : "Bake the source's AO into a texture in the targets' UVs. Cancel in the strip at the bottom of the window.", blocked))
                 {
                     var inputs = targets.ToArray();
                     _ = Bake(inputs, root);
@@ -124,7 +152,9 @@ namespace SashaRX.UnityMeshLab
                 resultIndex = UiFields.Popup("Result", "The baked texture shown below.", Mathf.Clamp(resultIndex, 0, results.Count - 1), results.Select(r => r.name).ToArray());
                 var selected = results[resultIndex];
                 if (selected.texture) GUILayout.Label(selected.texture, GUILayout.Width(UiTheme.PreviewSize), GUILayout.Height(UiTheme.PreviewSize));
-                if (UiActions.Button("Save AO TGA", "Save the shown texture as a linear TGA (RLE) in the project.", UiRole.Apply, running ? "A bake is running." : null))
+                if (UiActions.Button(lighting ? "Save Lit TGA" : "Save AO TGA", lighting
+                        ? "Save the shown texture as an sRGB colour TGA (RLE) in the project."
+                        : "Save the shown texture as a linear TGA (RLE) in the project.", UiRole.Apply, running ? "A bake is running." : null))
                     _ = Save(selected);
             });
         }
@@ -146,6 +176,7 @@ namespace SashaRX.UnityMeshLab
             var cts = new CancellationTokenSource(); cancellation = cts;
             var token = cts.Token; int version = generation;
             var completed = new List<Result>();
+            RemeshSource readLightmaps = null;
             try {
                 // Leave OnGUI before reading meshes/materials; all rasterization,
                 // CPU sampling/encoding runs on workers; GPU dispatch and asynchronous
@@ -154,8 +185,21 @@ namespace SashaRX.UnityMeshLab
                 await Task.Yield(); token.ThrowIfCancellationRequested();
                 var options = JsonUtility.FromJson<RemeshSettings>(JsonUtility.ToJson(settings));
                 options.Validate();
-                var source = RemeshSource.Capture(Matrix4x4.identity, RemeshSource.CollectRenderers(root, lod0Only), aoOnly: true, aoReadbackSettings: options, captureRoot: root.transform);
+                var renderers = RemeshSource.CollectRenderers(root, lod0Only);
+                var source = lighting
+                    ? RemeshSource.Capture(Matrix4x4.identity, renderers, asyncTextures: true, captureRoot: root.transform)
+                    : RemeshSource.Capture(Matrix4x4.identity, renderers, aoOnly: true, aoReadbackSettings: options, captureRoot: root.transform);
                 await GpuReadback.AwaitReadbacks(source.TextureReadbacks, token);
+                // The scene's light is read once on the main thread, in the capture's space (the root's frame);
+                // its lightmap regions are read for the bake and dropped after it.
+                RemeshBeauty beauty = null;
+                if (lighting)
+                {
+                    status = "Reading the scene's lights…"; repaint?.Invoke();
+                    beauty = new RemeshBeauty(root, source.diagonal).ForSpace(root.transform.localToWorldMatrix, source.diagonal);
+                    source.ReadLightmaps();
+                    readLightmaps = source;
+                }
                 for (int i = 0; i < entries.Length; ++i) {
                     token.ThrowIfCancellationRequested();
                     var entry = entries[i]; var mesh = entry.originalMesh;
@@ -166,8 +210,9 @@ namespace SashaRX.UnityMeshLab
                     Matrix4x4 toSource = PreviewSpace.LocalToRoot(entry.renderer.transform, root.transform);
                     await Task.Run(() => TransformTarget(geometry, toSource), token);
                     var item = new Result { name = entry.renderer.name, geometry = geometry };
-                    item.maps = await BakeMaps(source, geometry, options, token);
-                    item.tga = await Task.Run(() => EncodeTgaRle(item.maps.ao, item.maps.size, item.maps.size, token), token);
+                    item.maps = await BakeMaps(source, geometry, options, token, beauty);
+                    var pixels = lighting ? item.maps.color : item.maps.ao;
+                    item.tga = await Task.Run(() => EncodeTgaRle(pixels, item.maps.size, item.maps.size, token), token);
                     completed.Add(item);
                 }
                 token.ThrowIfCancellationRequested();
@@ -175,11 +220,11 @@ namespace SashaRX.UnityMeshLab
                 if (version != generation) return;
                 foreach (var item in completed) {
                     token.ThrowIfCancellationRequested();
-                    item.mesh = new Mesh { name = item.name + "_AO_Preview", hideFlags = HideFlags.HideAndDontSave,
+                    item.mesh = new Mesh { name = item.name + (lighting ? "_Lit_Preview" : "_AO_Preview"), hideFlags = HideFlags.HideAndDontSave,
                         indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
                     item.mesh.vertices = item.geometry.positions; item.mesh.normals = item.geometry.normals;
                     item.mesh.uv = item.geometry.uv; item.mesh.triangles = item.geometry.indices; item.mesh.RecalculateBounds();
-                    item.texture = TextureAssets.FromPixels(item.maps.ao, item.maps.size, item.maps.size, true);
+                    item.texture = TextureAssets.FromPixels(lighting ? item.maps.color : item.maps.ao, item.maps.size, item.maps.size, !lighting);
                     var shader = Shader.Find("Unlit/Texture");
                     if (shader) item.material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, mainTexture = item.texture };
                     item.entry = new MeshEntry { originalMesh = item.mesh, previewTexture = item.texture };
@@ -188,27 +233,37 @@ namespace SashaRX.UnityMeshLab
                 completed.Clear();
                 int misses = results.Sum(r => r.maps.misses);
                 string backend = string.Join(", ", results.Select(r => BackendLabel(r.maps)).Distinct());
-                status = $"Texture AO ({backend}): {results.Count} map(s), {misses} projection misses. Preview uses target UV{uvChannel}.";
-                if (options.gpuProjection && results.Any(r => !r.maps.gpuAO)) status += " GPU AO unavailable; used CPU fallback.";
-                UvtLog.Info("[Texture AO] " + status);
+                status = $"{Name} ({backend}): {results.Count} map(s), {misses} projection misses. Preview uses target UV{uvChannel}.";
+                if (!lighting && options.gpuProjection && results.Any(r => !r.maps.gpuAO)) status += " GPU AO unavailable; used CPU fallback.";
+                if (beauty != null && !string.IsNullOrEmpty(beauty.occluderSummary)) status += " Shadows also from " + beauty.occluderSummary + ".";
+                UvtLog.Info($"[{Name}] " + status);
             }
-            catch (OperationCanceledException) { if (version == generation) status = "Texture AO cancelled."; }
-            catch (Exception ex) { if (version == generation) { status = ex.Message; UvtLog.Error("[Texture AO] " + ex.Message); } }
+            catch (OperationCanceledException) { if (version == generation) status = Name + " cancelled."; }
+            catch (Exception ex) { if (version == generation) { status = ex.Message; UvtLog.Error($"[{Name}] " + ex.Message); } }
             finally {
+                readLightmaps?.ReleaseLightmaps();
                 foreach (var item in completed) Destroy(item);
                 if (ReferenceEquals(cancellation, cts)) cancellation = null;
                 cts.Dispose(); running = false; repaint?.Invoke();
             }
         }
 
+        // beauty (Lighting only): the scene's light in the source's space, folded into the colour map.
         internal static Task<RemeshBaker.Maps> BakeMaps(RemeshSource source, RemeshNative.Geometry geometry,
-            RemeshSettings options, CancellationToken token)
-            => options.gpuProjection && SourceAoBaker.GpuSupported
+            RemeshSettings options, CancellationToken token, RemeshBeauty beauty = null)
+        {
+            if (beauty != null)
+                return options.gpuProjection && GpuBvh.Supported
+                    ? RemeshBaker.BakeAsync(source, geometry, geometry.tangents, options, token, beauty, RemeshBaker.CreateGpu)
+                    : Task.Run(() => RemeshBaker.Bake(source, geometry, geometry.tangents, options, token, beauty), token);
+            return options.gpuProjection && SourceAoBaker.GpuSupported
                 ? RemeshBaker.BakeAsync(source, geometry, geometry.tangents, options, token, null, RemeshBaker.CreateGpu, gpuSourceAO: true)
                 : Task.Run(() => RemeshBaker.Bake(source, geometry, geometry.tangents, options, token), token);
+        }
 
         internal static string BackendLabel(RemeshBaker.Maps maps)
         {
+            if (maps.beauty) return maps.gpu ? "GPU projection" : "CPU";
             if (maps.gpuAO) return "GPU";
             return maps.gpu ? "CPU AO / GPU projection" : "CPU";
         }
@@ -256,7 +311,9 @@ namespace SashaRX.UnityMeshLab
 
         async Task Save(Result result)
         {
-            string path = EditorUtility.SaveFilePanelInProject("Save texture AO", result.name + "_AO", "tga", "Save linear AO texture with RLE compression.");
+            string path = lighting
+                ? EditorUtility.SaveFilePanelInProject("Save lit texture", result.name + "_Lit", "tga", "Save the lit sRGB colour texture with RLE compression.")
+                : EditorUtility.SaveFilePanelInProject("Save texture AO", result.name + "_AO", "tga", "Save linear AO texture with RLE compression.");
             if (string.IsNullOrEmpty(path)) return;
             running = true;
             // Cancel from the strip stops a save that has not written yet; once the write starts it ends whole
@@ -267,11 +324,11 @@ namespace SashaRX.UnityMeshLab
                 string absolute = Path.GetFullPath(path); byte[] tga = result.tga;
                 await Task.Run(() => { token.ThrowIfCancellationRequested(); WholeFile.WriteAllBytes(absolute, tga); }, token);
                 AssetDatabase.ImportAsset(path);
-                TextureAssets.Configure(path, TextureAssets.Kind.Linear, result.maps.size);
-                status = "Saved linear AO: " + path;
+                TextureAssets.Configure(path, lighting ? TextureAssets.Kind.Color : TextureAssets.Kind.Linear, result.maps.size);
+                status = (lighting ? "Saved lit colour: " : "Saved linear AO: ") + path;
             }
             catch (OperationCanceledException) { status = "Save cancelled: nothing written."; }
-            catch (Exception ex) { status = ex.Message; UvtLog.Error("[Texture AO] Save failed: " + ex.Message); }
+            catch (Exception ex) { status = ex.Message; UvtLog.Error($"[{Name}] Save failed: " + ex.Message); }
             finally {
                 if (ReferenceEquals(cancellation, cts)) cancellation = null;
                 cts.Dispose();
