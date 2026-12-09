@@ -1,6 +1,7 @@
-// VertexColorBakingTool.Layers.cs — the Vertex Color Baking tab's Layers kind: a stack of vertex colour
-// layers (Editor/VertexPaint) edited in the sidebar, shown live on the model, applied to the meshes with
-// Undo and saved to the FBX like a solid colour. The meshes are read on the main thread when the selection
+// VertexColorBakingTool.Layers.cs — the Baking tab's Vertices ▸ Colours: a stack of vertex colour layers
+// (Editor/VertexPaint) edited in the sidebar, shown live on the model, applied to the meshes with Undo and
+// saved to the FBX. A solid colour is the stack of one solid layer, the stack it starts with; a variant is a
+// stack of its own, and a colour variant one of a single solid layer, its colour edited in the list. The meshes are read on the main thread when the selection
 // changes; the stack is worked out on a worker after each edit, an older run cancelled between two layers.
 
 using System;
@@ -39,17 +40,13 @@ namespace SashaRX.UnityMeshLab
         // Meshes Apply wrote the stack into, at their revision then: what Overwrite FBX saves.
         readonly Dictionary<Mesh, int> appliedLayerMeshes = new Dictionary<Mesh, int>();
 
-        static VertexColorStack DefaultLayerStack()
-        {
-            var stack = new VertexColorStack();
-            stack.layers.Add(new VertexColorLayer
-            {
-                name = "Height",
-                source = VertexColorSourceKind.Ramp,
-                field = new VertexColorField { kind = VertexColorFieldKind.Linear, direction = Vector3.up },
-            });
-            return stack;
-        }
+        // One solid colour over the model: what a solid fill is, and the start of any stack.
+        static VertexColorStack DefaultLayerStack() => VertexColorStack.Solid(Color.white);
+
+        // The layer of a stack of one solid layer, whose colour the variant list edits in place; null otherwise.
+        static VertexColorLayer SolidLayerOf(VertexColorStack stack)
+            => stack?.layers != null && stack.layers.Count == 1 && stack.layers[0] != null &&
+               stack.layers[0].source == VertexColorSourceKind.Solid ? stack.layers[0] : null;
 
         // ── Drawing ──
 
@@ -83,8 +80,18 @@ namespace SashaRX.UnityMeshLab
                 using (UiList.Row())
                 {
                     v.suffix = EditorGUILayout.TextField(v.suffix, GUILayout.Width(UiFields.FieldWidth));
-                    int count = v.stack?.layers?.Count ?? 0;
-                    GUILayout.Label(count == 1 ? "1 layer" : $"{count} layers", EditorStyles.miniLabel);
+                    var solid = SolidLayerOf(v.stack);
+                    if (solid != null)
+                    {
+                        solid.color = EditorGUILayout.ColorField(new GUIContent("", "The variant's colour: a stack of this one solid layer."),
+                            solid.color, true, true, false, GUILayout.Width(UiTheme.RowWideButtonWidth));
+                        v.color = solid.color;
+                    }
+                    else
+                    {
+                        int count = v.stack?.layers?.Count ?? 0;
+                        GUILayout.Label(count == 1 ? "1 layer" : $"{count} layers", EditorStyles.miniLabel);
+                    }
                     GUILayout.FlexibleSpace();
                     if (UiActions.Row("Edit", "Put this variant's stack in the editor above (the stack there now is replaced).",
                             UiTheme.RowWideButtonWidth)) load = i;
@@ -101,17 +108,30 @@ namespace SashaRX.UnityMeshLab
             }
             if (remove.HasValue) layerVariants.RemoveAt(remove.Value);
 
-            if (UiActions.Button("Add Stack as Variant", "Keep a copy of the stack above as a variant: its own FBX and Prefab Variant on export."))
-                layerVariants.Add(new VariantExportPipeline.Variant
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Add Stack as Variant", "Keep a copy of the stack above as a variant: its own FBX and Prefab Variant on export."))
+                    layerVariants.Add(new VariantExportPipeline.Variant
+                    {
+                        suffix = $"Variant{layerVariants.Count + 1}",
+                        stack = layerStack.Clone(),
+                        color = SolidLayerOf(layerStack)?.color ?? Color.white,
+                    });
+                if (UiActions.Button("Add Colour Variant", "A variant of one solid colour over the model: pick its colour in the list."))
                 {
-                    suffix = $"Variant{layerVariants.Count + 1}",
-                    stack = layerStack.Clone(),
-                    color = Color.white,
-                });
+                    var color = layerVariants.Count > 0 ? layerVariants[layerVariants.Count - 1].color : Color.white;
+                    layerVariants.Add(new VariantExportPipeline.Variant
+                    {
+                        suffix = $"Variant{layerVariants.Count + 1}",
+                        stack = VertexColorStack.Solid(color),
+                        color = color,
+                    });
+                }
+            }
 
             if (layerVariants.Count == 0)
             {
-                UiStatus.Note("No variants yet. Add the stack as one, change it, add again: each is saved as its own FBX.");
+                UiStatus.Note("No variants yet. Add the stack as one, change it, add again, or add plain colours: each is saved as its own FBX.");
                 return;
             }
             string fbxPath = ctx?.SourceFbxPath;
