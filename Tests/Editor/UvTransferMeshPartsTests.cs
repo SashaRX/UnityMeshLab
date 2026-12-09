@@ -60,5 +60,17 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { a, b }, UvTransferWorkflow.MeshPartScope(entries, "ReliefB", copies));
             CollectionAssert.AreEquivalent(new[] { w }, UvTransferWorkflow.MeshPartScope(entries, "Wall", copies));
         }
+
+        // Two meshes sharing one source FBX mesh with LODs of their own: the source takes one atlas,
+        // so both meshes' LODs are run with it.
+        [Test]
+        public void ScopeTakesTheLodsOfAMeshACopyBringsIn()
+        {
+            Mesh reliefA = Quad("Relief"), reliefB = Quad("Relief");
+            MeshEntry a0 = Entry("ReliefA", 0, reliefA), a1 = Entry("ReliefA", 1), b0 = Entry("ReliefB", 0, reliefB), b1 = Entry("ReliefB", 1);
+            var entries = new[] { a0, a1, b0, b1 };
+            var copies = MeshInstances.Copies(entries, 0, mesh => "Model.fbx");
+            CollectionAssert.AreEquivalent(entries, UvTransferWorkflow.MeshPartScope(entries, "ReliefA", copies));
+        }
     }
 }

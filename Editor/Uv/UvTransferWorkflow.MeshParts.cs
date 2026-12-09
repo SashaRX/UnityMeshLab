@@ -47,21 +47,31 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The entries a run over the mesh <paramref name="key"/> takes: its own on every LOD that are
-        /// on, and every entry showing a copy of one of their FBX meshes (<paramref name="copies"/>,
-        /// as <see cref="MeshInstances.Copies(IEnumerable{MeshEntry}, int)"/> finds them: same asset,
-        /// name and content), so all copies take one result.
+        /// on; every entry showing a copy of one of them (<paramref name="copies"/>, as
+        /// <see cref="MeshInstances.Copies(IEnumerable{MeshEntry}, int)"/> finds them: same asset, name
+        /// and content), so all copies take one result; and every LOD of a mesh a copy brings in, so
+        /// its other LODs follow the atlas it takes. Closed over both until nothing more joins.
         /// </summary>
         internal static HashSet<MeshEntry> MeshPartScope(IEnumerable<MeshEntry> entries, string key,
             IReadOnlyDictionary<MeshEntry, MeshEntry> copies)
         {
-            var scope = new HashSet<MeshEntry>(entries.Where(e => e != null && e.include && PartKey(e) == key));
-            if (copies == null || copies.Count == 0) return scope;
-            // A copy and the entry it copies form a family: one member in scope takes the family.
-            var copied = new HashSet<MeshEntry>(scope.Where(copies.ContainsKey).Select(e => copies[e]));
-            copied.UnionWith(scope.Where(e => copies.Values.Contains(e)));
-            foreach (var kv in copies)
-                if (copied.Contains(kv.Value)) { scope.Add(kv.Key); scope.Add(kv.Value); }
-            return scope;
+            var on = entries.Where(e => e != null && e.include).ToList();
+            var keys = new HashSet<string> { key };
+            var scope = new HashSet<MeshEntry>();
+            while (true)
+            {
+                int before = scope.Count;
+                foreach (var e in on) if (keys.Contains(PartKey(e))) scope.Add(e);
+                if (copies != null)
+                {
+                    // A copy and the entry it copies form a family: one member in scope takes the family.
+                    var families = new HashSet<MeshEntry>(scope.Select(e => copies.TryGetValue(e, out var c) ? c : e));
+                    foreach (var kv in copies)
+                        if (families.Contains(kv.Value)) { scope.Add(kv.Key); scope.Add(kv.Value); }
+                }
+                foreach (var e in scope) keys.Add(PartKey(e));
+                if (scope.Count == before) return scope;
+            }
         }
 
         /// <summary>Why the mesh <paramref name="key"/> cannot be run alone now, or null.</summary>
