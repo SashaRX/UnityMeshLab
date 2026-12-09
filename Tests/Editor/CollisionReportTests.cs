@@ -55,6 +55,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APlanForABatch_IsTheSavedOneWhenItSetsAnything_ElseTheKindNamed()
+        {
+            // No plan saved, or one that says nothing (as a sidecar with no plan reads): the kind of object.
+            foreach (var saved in new[] { null, new CollisionPlan.Model() })
+            {
+                var plan = CollisionPresets.PlanFor(saved, "dynamic prop", out bool fromSaved);
+                Assert.IsFalse(fromSaved);
+                Assert.AreEqual(CollisionPlan.Target.Dynamic, plan.target);
+                Assert.AreEqual(CollisionPlan.Method.Compound, CollisionPlan.Resolve(plan, "").method, "the kind is found whatever its case");
+                Assert.AreEqual(CollisionPresets.Matching(plan), System.Array.FindIndex(CollisionPresets.All, preset => preset.name == "Dynamic Prop"));
+            }
+
+            // A plan that sets a row, a limit or a body that moves is the model's own.
+            var withRow = new CollisionPlan.Model();
+            CollisionPlan.Edit(withRow, "").method = CollisionPlan.Method.Wrap;
+            foreach (var saved in new[] { withRow, new CollisionPlan.Model { maxTriangles = 200 }, new CollisionPlan.Model { target = CollisionPlan.Target.Dynamic } })
+            {
+                Assert.AreSame(saved, CollisionPresets.PlanFor(saved, "Static Prop", out bool fromSaved));
+                Assert.IsTrue(fromSaved);
+            }
+
+            // Neither: the Simplified mode's preset is no plan of parts, an unknown name is none.
+            Assert.IsNull(CollisionPresets.PlanFor(null, "Surface", out _));
+            Assert.IsNull(CollisionPresets.PlanFor(null, "Bridge", out _));
+            CollectionAssert.DoesNotContain(CollisionPresets.Kinds, "Surface");
+            CollectionAssert.Contains(CollisionPresets.Kinds, CollisionPresets.All[CollisionPresets.DefaultIndex].name);
+            Assert.AreEqual(5, CollisionPresets.Kinds.Count);
+        }
+
+        [Test]
         public void EveryPresetIsFoundFromItsOwnSettings()
         {
             for (int i = 0; i < CollisionPresets.All.Length; i++)

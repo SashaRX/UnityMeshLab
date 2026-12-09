@@ -544,9 +544,36 @@ What the preview does not do: it does not measure the fit (the miss and the air 
 are measured by Generate), and it keeps nothing for the save. It stops when the tab is left and
 is dropped with the model.
 
+## In batch, through Prepare
+
+The Prepare chain has a Collision step, between Materials and Colliders (`Editor/Prepare/CollisionStep.cs`),
+off in a recipe until it is turned on. A model with no collision gets it made and written into its FBX:
+
+- by the plan saved with the model (the tab's, in the sidecar) when it sets anything: a row, a triangle
+  limit or a Dynamic body;
+- else as the recipe's Kind of Object, one of the presets of the plan of parts (Static Prop, Architecture,
+  Rubble, Dynamic Prop, Dynamic Simple).
+
+A model that has collision (a node named as a collision mesh that holds a mesh, made by hand or by an
+earlier save) is left as it is, so the step only fills what is missing and a second run changes nothing.
+
+The making is the tab's own (`CollisionMeshTool.MakeForModel` in `CollisionMeshTool.Batch.cs`, which a
+step reaches through `ModelCollision.Make`): an instance of the model in a preview scene, a tool over it
+that no window shows, then the parts read, built and made as Generate's job runs them and the sidecars
+staged and written as Overwrite FBX writes them. A model with no LODGroup is read through one of all its
+meshes, added on the instance only. The parts go through the same cache as the tab's.
+
+- Apply from the Prepare tab: the meshes are read a mesh a step, the parts are built and the FBX is read
+  on workers, and only the write with its import is one step.
+- A batch run (`PrepareBatch`): the same in the call.
+- One call in the editor itself (the Prepare menu items, a recipe's Run on Import): nothing is made, the
+  step says where to run it. The making takes seconds and would hold the editor.
+
+Without the sidecar (Sidecar UV2 Mode off) the plan the step used is not kept with the model.
+
 ## What follows
 
-- The plan's rules run in batch through Prepare.
+- The Prepare menu items and Run on Import as a job, so the Collision step can run there too.
 
 ## Measuring again
 

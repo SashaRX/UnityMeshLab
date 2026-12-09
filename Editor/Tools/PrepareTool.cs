@@ -20,7 +20,7 @@ namespace SashaRX.UnityMeshLab
         const string OffThisRun = "off for this run";
         const string ColumnsKey = "Prepare.Columns";
         const string About = "Checks the selected models, prefabs and scene objects against their recipe and makes them ready: "
-            + "the fixes in the FBX, the importer, materials, colliders, the prefab.";
+            + "the fixes in the FBX, the importer, materials, collision where the recipe asks for it, colliders, the prefab.";
         const string NothingSelected = "Select FBX models, prefabs or scene objects in the Project window or a scene.";
         // A step's name beside its fold arrow in a result, a line's level in words, a line under its step, and how
         // many of a long selection the column lists.

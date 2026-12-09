@@ -369,7 +369,19 @@ namespace SashaRX.UnityMeshLab
                     "Also apply the preset's LOD screen percentages (off: each model keeps its own)."), recipe.presetLodScreenPercentages);
             }
             recipe.materials = EditorGUILayout.ToggleLeft(new GUIContent("4  " + MaterialStep.StepName, new MaterialStep().Purpose), recipe.materials);
-            recipe.colliders = EditorGUILayout.ToggleLeft(new GUIContent("5  " + ColliderStep.StepName, new ColliderStep().Purpose), recipe.colliders);
+            recipe.collision = EditorGUILayout.ToggleLeft(new GUIContent("5  " + CollisionStep.StepName,
+                new CollisionStep().Purpose + " Off until you turn it on: it writes the model's FBX."), recipe.collision);
+            using (new EditorGUI.DisabledScope(!recipe.collision))
+            using (new EditorGUI.IndentLevelScope())
+            {
+                var kinds = CollisionPresets.Kinds.ToArray();
+                int kind = Mathf.Max(0, Array.FindIndex(kinds, name => string.Equals(name, recipe.collisionKind, StringComparison.OrdinalIgnoreCase)));
+                kind = EditorGUILayout.Popup(new GUIContent("Kind of Object",
+                    "What a model with no plan saved in the Collision tab is made as, the tab's presets: " + CollisionPresets.All[PresetIndex(kinds[kind])].tooltip),
+                    kind, kinds);
+                recipe.collisionKind = kinds[kind];
+            }
+            recipe.colliders = EditorGUILayout.ToggleLeft(new GUIContent("6  " + ColliderStep.StepName, new ColliderStep().Purpose), recipe.colliders);
             using (new EditorGUI.DisabledScope(!recipe.colliders))
             using (new EditorGUI.IndentLevelScope())
             {
@@ -378,7 +390,7 @@ namespace SashaRX.UnityMeshLab
                 recipe.colliderFallbackLod = EditorGUILayout.IntField(new GUIContent("Fallback LOD",
                     "The LOD level a model without _COL nodes collides with; -1: its coarsest."), recipe.colliderFallbackLod);
             }
-            recipe.prefab = EditorGUILayout.ToggleLeft(new GUIContent("6  " + PrefabStep.StepName,
+            recipe.prefab = EditorGUILayout.ToggleLeft(new GUIContent("7  " + PrefabStep.StepName,
                 new PrefabStep().Purpose + " Off: a model's own hierarchy is left as it is, so its Colliders step is skipped."), recipe.prefab);
             using (new EditorGUI.DisabledScope(!recipe.prefab))
             using (new EditorGUI.IndentLevelScope())
@@ -389,6 +401,9 @@ namespace SashaRX.UnityMeshLab
                     "A model with LODs gets, on the object with its LODGroup, the components listed in Prepare: LOD Group Components below."), recipe.prefabLodComponents);
             }
         }
+
+        // The preset of a kind of object, among all the Collision tab's presets.
+        static int PresetIndex(string kind) => Mathf.Max(0, Array.FindIndex(CollisionPresets.All, preset => preset.name == kind));
 
         static void DrawSurfaceBinding(SurfaceBindingSettings binding)
         {
