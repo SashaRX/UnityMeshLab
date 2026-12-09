@@ -78,7 +78,6 @@ namespace SashaRX.UnityMeshLab
                     ctx.SourceLodIndex = UiFields.IntSlider("Source LOD",
                         "The LOD whose UV0 is repacked into the new UV2 and transferred to the others.",
                         ctx.SourceLodIndex, 0, ctx.LodCount - 1);
-                DrawMeshPartsSection();
                 DrawSetupLods();
             }
             else if (ctx.StandaloneMesh) DrawWithoutLodGroupSetup();
@@ -197,9 +196,9 @@ namespace SashaRX.UnityMeshLab
 
                 DrawWithoutLodGroupOffers(selected, root, takes);
 
+                // Several meshes are listed in the column at the right of the canvas.
+                if (MeshParts(ctx.MeshEntries.Where(e => e.renderer != null && e.originalMesh != null)).Count > 1) return;
                 if (!UiSection.Fold(StandaloneMeshesFold, "Meshes", count <= 8, count.ToString())) return;
-                var parts = MeshParts(ctx.MeshEntries.Where(e => e.renderer != null && e.originalMesh != null));
-                if (parts.Count > 1) { DrawMeshPartRows(parts); return; }
                 // A run switches meshes off for its length (a run over one mesh): the switches wait for it.
                 using (new EditorGUI.DisabledScope(_pipelineInFlight))
                     foreach (var e in ctx.MeshEntries)
@@ -370,24 +369,23 @@ namespace SashaRX.UnityMeshLab
 
         void DrawPipelineSection()
         {
+            // The stages without folds: a stage switched on shows its settings at once (Sasha: folds only added clicks).
             UiSection.Gap();
-            UiStatus.Note("Pipeline: the stages switched on run in Run Full Pipeline, in order.");
+            UiStageRow.Switch(Stage(1), ref stageRunAnalyzeUv0);
 
-            UiStageRow.Header(Fold + "Stage.Analyze", Stage(1), ref stageRunAnalyzeUv0, false);
-
-            if (UiStageRow.Header(Fold + "Stage.Weld", Stage(2), ref stageRunWeldUv0, false))
+            if (UiStageRow.Switch(Stage(2), ref stageRunWeldUv0))
                 using (new EditorGUI.DisabledScope(_pipelineInFlight))
                     stageWeldRunMeshopt = UiFields.Check("Pre-optimize order",
                     "Order triangles for GPU cache/overdraw locality while preserving vertex identity, UV streams and chart seams. " +
                     "The UV-aware edge weld follows this step.", stageWeldRunMeshopt);
 
             bool runSym = !skipSymmetrySplitStep;
-            if (UiStageRow.Header(Fold + "Stage.Symmetry", Stage(3), ref runSym, false)) DrawSymmetryStageSettings();
+            if (UiStageRow.Switch(Stage(3), ref runSym)) DrawSymmetryStageSettings();
             skipSymmetrySplitStep = !runSym;
 
             // Repack only stays at hand with the stage switched off for the full run: the switch is not the action.
-            if (UiStageRow.Header(Fold + "Stage.Repack", Stage(4), ref stageRunRepack)) DrawRepackStage();
-            else if (!stageRunRepack) DrawRepackOnlyAction();
+            if (UiStageRow.Switch(Stage(4), ref stageRunRepack)) DrawRepackStage();
+            else DrawRepackOnlyAction();
 
             if (WithoutLodGroup)
             {
@@ -398,7 +396,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Skipped, "5  Transfer to LODs: no LODGroup, nothing to transfer",
                     "A model without a LODGroup has only LOD0: its new UV2 is the result of Repack.");
             }
-            else if (UiStageRow.Header(Fold + "Stage.Transfer", Stage(5), ref stageRunTransfer)) DrawTransferStage();
+            else if (UiStageRow.Switch(Stage(5), ref stageRunTransfer)) DrawTransferStage();
 
             UiSection.Gap();
             if (UiActions.Primary("Run Full Pipeline",
@@ -535,10 +533,10 @@ namespace SashaRX.UnityMeshLab
             // A run in flight reads the switch: it holds still until the run is over.
             using (new EditorGUI.DisabledScope(_pipelineInFlight))
                 DrawShareLightmapSwitch();
-            if (!hasTargets)
-                UiStatus.Line(UiState.Skipped, "No target LOD included: Transfer skips", "Include a mesh of another LOD in the LOD lists above.");
+            // Why Transfer cannot run is the button's tooltip, never a line of its own: the column keeps its height
+            // whatever is ticked (Sasha: a line that comes and goes makes the panel jump).
             string blocked = PipelineBusy;
-            if (blocked == null && !hasTargets) blocked = "No target LOD is included.";
+            if (blocked == null && !hasTargets) blocked = "No target LOD is included: tick a mesh of another LOD (the meshes at the right of the canvas).";
             else if (blocked == null && !HasTransferSource()) blocked = "Run Repack on the source LOD first, or give it a UV2 of its own.";
             if (UiStageRow.Action("Transfer only", "Re-run Transfer against the source UV2: the repacked atlas, else the source LOD's own UV2.",
                     Stage(5), blocked))
@@ -622,12 +620,7 @@ namespace SashaRX.UnityMeshLab
 
         // ──────────────── Repack: every setting, in one place ────────────────
 
-        const string AtlasPerMeshLabel = "Atlas per mesh";
-        const string AtlasPerMeshTooltip =
-            "Off: every mesh of the model shares one UV2 atlas over [0,1], for one lightmap of the whole model.\n"
-            + "On: each mesh (its LODs together, by name without _LOD{N}) gets a UV2 atlas of its own over the whole [0,1] square, "
-            + "for a lightmap per mesh. The atlases then lie on top of each other, so the canvas lists the meshes at its right "
-            + "(the divider beside it is dragged) to see one atlas at a time.";
+        // Atlas per mesh stands over the meshes' list at the right of the canvas (UvTransferWorkflow.MeshParts.cs).
 
         void DrawRepackStage()
         {
@@ -643,7 +636,6 @@ namespace SashaRX.UnityMeshLab
         void DrawRepackSettings()
         {
             DrawRepackResolutionControls();
-            ctx.RepackPerMesh = UiFields.Check(AtlasPerMeshLabel, AtlasPerMeshTooltip, ctx.RepackPerMesh);
             if (UiSection.Fold(Fold + "Repack.Quality", "Pack quality", false, QualitySummary())) DrawRepackQualityControls();
             if (UiSection.Fold(Fold + "Repack.Islands", "Islands & density", false)) DrawRepackDensityControls();
             if (UiSection.Fold(Fold + "Repack.Compression", "Compression", false,

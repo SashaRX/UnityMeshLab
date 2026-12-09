@@ -96,7 +96,7 @@ namespace SashaRX.UnityMeshLab
         Dictionary<(int,int),List<(int a,int b)>> ReferenceEdges(CancellationToken token)
         {
             var edges=new Dictionary<(int,int),List<(int a,int b)>>();
-            var vertices=new Dictionary<Vector3,int>();var ids=new int[positions.Length];
+            var vertices=new Dictionary<Vector3,int>(ExactVector3Comparer.Instance);var ids=new int[positions.Length];
             for(int c=0;c<ids.Length;++c)
             {
                 token.ThrowIfCancellationRequested();

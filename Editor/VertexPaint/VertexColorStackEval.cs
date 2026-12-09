@@ -43,6 +43,12 @@ namespace SashaRX.UnityMeshLab
             if (stack.finalBlur != null && stack.finalBlur.IsOn)
                 for (int m = 0; m < meshes.Count; m++)
                     VertexSmoothing.Apply(results[m], meshes[m], stack.finalBlur);
+            if (stack.matchLods)
+            {
+                var map = VertexLodMatch.Map(meshes, cancelled);
+                if (map == null) return null;
+                VertexLodMatch.Apply(map, results);
+            }
             return results;
         }
 
@@ -80,6 +86,18 @@ namespace SashaRX.UnityMeshLab
                 case VertexColorSourceKind.Existing:
                     for (int i = 0; i < n; i++) src[i] = mesh.colors != null ? mesh.colors[i] : Color.white;
                     break;
+                case VertexColorSourceKind.Lighting:
+                {
+                    // No lighting captured (no scene, no root): black, as an unlit surface.
+                    var light = model.lighting?.Light(mesh, layer.lightParts);
+                    for (int i = 0; i < n; i++)
+                    {
+                        var c = light != null && i < light.Length ? light[i] * layer.lightExposure : Color.black;
+                        c.a = 1f;
+                        src[i] = c;
+                    }
+                    break;
+                }
                 default:
                     for (int i = 0; i < n; i++) src[i] = layer.color;
                     break;

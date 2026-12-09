@@ -1,6 +1,7 @@
 // UvTransferWorkflow.MeshParts.cs — a model of many meshes in UV2 Transfer: the meshes listed by name
-// (a mesh with its LODs together), each switched on or off for the pipeline, all of them at once,
-// and one mesh run through the whole pipeline again while the others keep their results.
+// (a mesh with its LODs together) in a column at the right of the canvas (IUvToolMeshPanel), with
+// Atlas per mesh over them, each ticked on or off for the pipeline, all of them at once, its atlas
+// shown alone, and one mesh run through the whole pipeline again while the others keep their results.
 //
 // A run over one mesh is the full pipeline with every other mesh switched off for the run
 // (MeshEntry.include, which every stage already honours) and pipelineScope set: the rewind to the
@@ -14,9 +15,8 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    public partial class UvTransferWorkflow
+    public partial class UvTransferWorkflow : IUvToolMeshPanel
     {
-        const string MeshPartsFold = "Uv2Transfer.Meshes";
 
         // The entries a run over one mesh may change; null: the run changes every entry.
         HashSet<MeshEntry> pipelineScope;
@@ -80,43 +80,92 @@ namespace SashaRX.UnityMeshLab
             if (PipelineBusy != null) return PipelineBusy;
             if (!ctx.RepackPerMesh)
                 return "Atlas per mesh is off: every mesh shares one atlas, so one mesh cannot be packed again alone. "
-                    + "Turn Atlas per mesh on (Repack settings), or Run Full Pipeline.";
+                    + "Tick Atlas per mesh above the list, or Run Full Pipeline.";
             if (!part.Any(e => e.include)) return "The mesh is off. Tick it first.";
             if (!part.Any(e => e.include && e.lodIndex == ctx.SourceLodIndex))
                 return "Its LOD" + ctx.SourceLodIndex + " mesh (the source) is off: there is nothing to pack.";
             return null;
         }
 
-        void DrawMeshPartsSection()
-        {
-            var parts = MeshParts(ctx.MeshEntries);
-            if (parts.Count <= 1) return;
-            int on = parts.Count(p => p.entries.Any(e => e.include));
-            if (!UiSection.Fold(MeshPartsFold, "Meshes", true, on + " of " + parts.Count + " on")) return;
-            DrawMeshPartRows(parts);
-        }
+        const string AtlasPerMeshPanelTooltip =
+            "On: each mesh (its LODs together) gets a UV2 atlas of its own over the whole [0,1] square, a lightmap per mesh; "
+            + "a mesh can then be packed again alone (↻) and its atlas seen alone (click its name).\n"
+            + "Off: every mesh shares one atlas, one lightmap for the model; Run Full Pipeline packs them together.";
 
-        void DrawMeshPartRows(List<(string key, List<MeshEntry> entries)> parts)
+        // The right column beside the canvas: the model's meshes, read once per layout event.
+        List<(string key, List<MeshEntry> entries)> panelParts;
+
+        bool IUvToolMeshPanel.HasMeshPanel
         {
-            using (new EditorGUILayout.HorizontalScope())
+            get
             {
-                if (UiActions.Row("All", "Switch every mesh on for the pipeline, on every LOD.", UiTheme.RowButtonWidth, blockedBy: PipelineBusy))
-                    SetIncluded(ctx.MeshEntries, true);
-                if (UiActions.Row("None", "Switch every mesh off: then tick only the ones to work on.", UiTheme.RowButtonWidth, blockedBy: PipelineBusy))
-                    SetIncluded(ctx.MeshEntries, false);
-                GUILayout.FlexibleSpace();
+                if (ctx == null || ctx.MeshEntries == null) return false;
+                if (Event.current == null || Event.current.type == EventType.Layout || panelParts == null)
+                    panelParts = MeshParts(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null));
+                return panelParts.Count > 1;
             }
-            if (ctx.RepackPerMesh)
-                UiStatus.Note("Click a name to see its atlas alone; ↻ runs the pipeline again for that mesh only.");
-            else
-                UiStatus.Note("↻ (one mesh again) needs Atlas per mesh: in one shared atlas the meshes are packed together.");
-
-            bool scroll = parts.Count > 12;
-            if (scroll) meshPartsScroll = EditorGUILayout.BeginScrollView(meshPartsScroll, GUILayout.Height(UiTheme.StackedListHeight));
-            foreach (var part in parts) DrawMeshPartRow(part.key, part.entries);
-            if (scroll) EditorGUILayout.EndScrollView();
         }
 
+        void IUvToolMeshPanel.DrawMeshPanel(float width)
+        {
+            var parts = panelParts;
+            if (parts == null || parts.Count <= 1) return;
+            // The picked mesh by name → its index in the previewed LOD (-1: all), as the canvas and 3D view read it.
+            if (!string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey))
+                ctx.IsolatedMeshGroup = ctx.BuildGroupKeys(ctx.PreviewLod).IndexOf(ctx.IsolatedMeshGroupKey);
+
+            // Every row fills the width the column has and clips its words: nothing in it is wider than the column.
+            using (new EditorGUILayout.VerticalScope(GUILayout.Width(width), GUILayout.ExpandHeight(true)))
+            {
+                int on = parts.Count(p => p.entries.Any(e => e.include));
+                GUILayout.Label(new GUIContent("Meshes  " + on + " / " + parts.Count,
+                    "The model's meshes, each with its LODs. Click a name to see that mesh alone; the tick puts it in the pipeline."),
+                    EditorStyles.boldLabel);
+
+                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                {
+                    bool perMesh = EditorGUILayout.ToggleLeft(new GUIContent("Atlas per mesh", AtlasPerMeshPanelTooltip), ctx.RepackPerMesh);
+                    if (perMesh != ctx.RepackPerMesh)
+                    {
+                        ctx.RepackPerMesh = perMesh;
+                        ctx.ClearAllCaches();
+                        RequestRepaint?.Invoke();
+                    }
+                }
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (UiActions.Button("All", "Tick every mesh, on every LOD.", blockedBy: PipelineBusy,
+                            options: GUILayout.MinWidth(UiTheme.SmallLabelWidth)))
+                        SetIncluded(ctx.MeshEntries, true);
+                    if (UiActions.Button("None", "Untick every mesh: then tick only the ones to work on.", blockedBy: PipelineBusy,
+                            options: GUILayout.MinWidth(UiTheme.SmallLabelWidth)))
+                        SetIncluded(ctx.MeshEntries, false);
+                }
+                EditorGUILayout.Space(UiTheme.RowGap);
+
+                meshPartsScroll = EditorGUILayout.BeginScrollView(meshPartsScroll, GUILayout.ExpandWidth(true));
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Space(UiTheme.CheckWidth + UiTheme.RowIconButtonWidth + 2f * UiTheme.RowGap);
+                    if (UiActions.Pick(string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey), "All meshes", "See every mesh together."))
+                        ShowMeshAtlas(null);
+                }
+                foreach (var part in parts) DrawMeshPartRow(part.key, part.entries);
+                EditorGUILayout.EndScrollView();
+            }
+        }
+
+        void ShowMeshAtlas(string key)
+        {
+            ctx.IsolatedMeshGroupKey = key;
+            ctx.IsolatedMeshGroup = key == null ? -1 : ctx.BuildGroupKeys(ctx.PreviewLod).IndexOf(key);
+            ctx.ClearAllCaches();
+            RequestRepaint?.Invoke();
+        }
+
+        // A row: the tick, ↻ (one mesh again), then the mesh's colour and name, which a click picks.
+        // ↻ stands before the name so a narrow column clips the name, never the button.
         void DrawMeshPartRow(string key, List<MeshEntry> part)
         {
             using (new EditorGUILayout.HorizontalScope())
@@ -124,42 +173,39 @@ namespace SashaRX.UnityMeshLab
                 bool wasOn = part.Any(e => e.include);
                 bool mixed = wasOn && part.Any(e => !e.include);
                 // A run switches meshes off for its length (a run over one mesh): the switches wait for it.
-                bool nowOn;
+                // Only a click changes the ticks: a box showing a mixed value returns false when merely drawn, and a
+                // run in flight unticks copies of one FBX mesh for its length (mixed), which unticked the whole mesh
+                // mid-run (the run then found no target and no source).
+                bool nowOn = wasOn;
                 using (new EditorGUI.DisabledScope(_pipelineInFlight))
                 {
+                    EditorGUI.BeginChangeCheck();
                     EditorGUI.showMixedValue = mixed;
-                    nowOn = EditorGUILayout.Toggle(wasOn, GUILayout.Width(UiTheme.CheckWidth));
+                    bool clicked = EditorGUILayout.Toggle(wasOn && !mixed, GUILayout.Width(UiTheme.CheckWidth));
                     EditorGUI.showMixedValue = false;
+                    if (EditorGUI.EndChangeCheck() && !_pipelineInFlight)
+                    {
+                        nowOn = mixed || clicked;
+                        SetIncluded(part, nowOn);
+                    }
                 }
-                if (nowOn != wasOn) SetIncluded(part, nowOn);
+
+                string blockedBy = RegenerateBlockedBy(key, part);
+                if (UiActions.Row("↻", "Pack '" + key + "' again alone: the whole pipeline (Analyze, Weld, Symmetry Split, Repack of its atlas, "
+                        + "Transfer to its LODs) with the settings at the left. The other meshes keep their results.",
+                        UiTheme.RowIconButtonWidth, UiRole.Primary, blockedBy))
+                    FireAndForget(() => ExecRegenerateMeshPartAsync(key), "Regenerate '" + key + "'");
 
                 Rect swatch = GUILayoutUtility.GetRect(UiTheme.SwatchSize, UiTheme.RowButtonHeight, GUILayout.Width(UiTheme.SwatchSize));
                 if (Event.current.type == EventType.Repaint)
                     EditorGUI.DrawRect(new Rect(swatch.x, swatch.y + (swatch.height - UiTheme.SwatchSize) * .5f,
                         UiTheme.SwatchSize, UiTheme.SwatchSize), MeshGroupColors.GetColor(key));
-                GUILayout.Space(UiTheme.RowGap);
 
-                string lods = PartLods(part);
-                string tooltip = key + " (" + lods + ")" + (ctx.RepackPerMesh ? ": click to see its atlas alone, again for all." : "");
-                if (ctx.RepackPerMesh && nowOn)
-                {
-                    bool shown = ctx.IsolatedMeshGroupKey == key;
-                    if (UiActions.Chip(ref shown, key, tooltip))
-                    {
-                        ctx.IsolatedMeshGroupKey = shown ? key : null;
-                        ctx.IsolatedMeshGroup = shown ? ctx.BuildGroupKeys(ctx.PreviewLod).IndexOf(key) : -1;
-                        RequestRepaint?.Invoke();
-                    }
-                }
-                else GUILayout.Label(new GUIContent(key, tooltip), EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.SmallLabelWidth));
-                GUILayout.FlexibleSpace();
-                GUILayout.Label(lods, EditorStyles.miniLabel);
-
-                string blockedBy = RegenerateBlockedBy(key, part);
-                if (UiActions.Row("↻", "Run the pipeline again for '" + key + "' alone: Analyze, Weld, Symmetry Split, Repack of its atlas "
-                        + "and Transfer to its LODs, with the stages and settings above. The other meshes keep their results.",
-                        UiTheme.RowIconButtonWidth, UiRole.Primary, blockedBy))
-                    FireAndForget(() => ExecRegenerateMeshPartAsync(key), "Regenerate '" + key + "'");
+                // An unticked mesh is not shown, so it cannot be picked to be seen alone.
+                bool picked = ctx.IsolatedMeshGroupKey == key;
+                using (new EditorGUI.DisabledScope(!nowOn))
+                    if (UiActions.Pick(picked, key, key + " (" + PartLods(part) + "): click to see it alone, again for all meshes."))
+                        ShowMeshAtlas(picked ? null : key);
             }
         }
 

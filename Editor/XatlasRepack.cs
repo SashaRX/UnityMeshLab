@@ -318,95 +318,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Pre-repack: apply tiny asymmetric UV0.x scale to overlap group members
-        /// (except the first) so xatlas sees distinct chart shapes and avoids
-        /// packing identical SymSplit halves at the same atlas position.
-        /// Operates on the flat UV0 copy — does NOT modify the original mesh.
-        /// </summary>
-        /// <summary>
-        /// Adaptive default for tile-instance UV0 perturbation strength.
-        /// Goal: each subsequent shell in an overlap-group needs to differ
-        /// from the previous one by at least a few atlas pixels after
-        /// pixel-quantization, otherwise xatlas's bin-packer dedups them
-        /// onto the same atlas slot (which collapses lightmap UV2). Smaller
-        /// atlases quantize coarser → need bigger perturbation. Padding
-        /// scales the floor because xatlas absorbs sub-padding differences.
-        /// Output clamped to [0.01, 0.05] — 1% is enough at high resolution,
-        /// 5% is the largest we accept before texel density variance becomes
-        /// visible in baked lightmaps.
-        /// </summary>
-        internal static float ComputeAdaptivePerturbStrength(uint atlasResolution, uint padding)
-        {
-            const float MIN_STRENGTH = 0.01f;
-            const float MAX_STRENGTH = 0.05f;
-            if (atlasResolution == 0) return MIN_STRENGTH * 2f; // sensible fallback
-            // 4 padding-pixels of UV-space separation per group step keeps
-            // perturbed charts distinguishable through xatlas's quantization.
-            float padPixels = Mathf.Max(1f, padding);
-            float adaptive = 4f * padPixels / atlasResolution;
-            return Mathf.Clamp(adaptive, MIN_STRENGTH, MAX_STRENGTH);
-        }
-
-        internal static void PerturbOverlapShellsUv0(
-            float[] uvFlat, List<UvShell> shells, List<List<int>> overlapGroups,
-            float strength)
-        {
-            if (overlapGroups == null || overlapGroups.Count == 0)
-                return;
-            if (strength <= 0f) return;
-
-            // Geometry is unaffected — uvFlat is a local copy fed to xatlas
-            // only; mesh.uv stays untouched.
-            foreach (var group in overlapGroups)
-            {
-                if (group.Count < 2) continue;
-
-                // Compute centroid (U,V) of first shell to use as scale pivot.
-                // Must scale BOTH axes uniformly — scaling U only flattens
-                // shells (fan-shaped discs become horizontal slivers when an
-                // N-fold symmetry group accumulates scale on each copy).
-                // Uniform scale only changes size, not shape; xatlas still
-                // sees them as distinct charts (different bbox dimensions).
-                var firstShell = shells[group[0]];
-                float pivotU = (firstShell.boundsMin.x + firstShell.boundsMax.x) * 0.5f;
-                float pivotV = (firstShell.boundsMin.y + firstShell.boundsMax.y) * 0.5f;
-
-                for (int g = 1; g < group.Count; g++)
-                {
-                    float scale = 1f + g * strength;
-                    var shell = shells[group[g]];
-                    foreach (int vi in shell.vertexIndices)
-                    {
-                        int idx = vi * 2;
-                        if ((uint)idx + 1 < (uint)uvFlat.Length)
-                        {
-                            float u = uvFlat[idx];
-                            float v = uvFlat[idx + 1];
-                            uvFlat[idx]     = pivotU + (u - pivotU) * scale;
-                            uvFlat[idx + 1] = pivotV + (v - pivotV) * scale;
-                        }
-                    }
-                }
-            }
-        }
-
-        static float ComputeShellUvAreaAbs(Vector2[] uv, int[] tris, UvShell shell)
-        {
-            double area2 = 0.0;
-            foreach (int f in shell.faceIndices)
-            {
-                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                if ((uint)i0 >= (uint)uv.Length || (uint)i1 >= (uint)uv.Length || (uint)i2 >= (uint)uv.Length)
-                    continue;
-                var a = uv[i0];
-                var b = uv[i1];
-                var c = uv[i2];
-                area2 += (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-            }
-            return Mathf.Abs((float)area2 * 0.5f);
-        }
-
-        /// <summary>
         /// Run HardEdgeShellAnalyzer and emit a one-line summary + up to 10
         /// per-shell rows for shells that would split into ≥2 sub-components
         /// with ≥2 faces each (user rule: don't cut if the outcome is just
@@ -1548,7 +1459,7 @@ namespace SashaRX.UnityMeshLab
                 LogStageBRisk(uvFlat, shells, tris, internalRes, opts.texelsPerUnit, mesh.name, "prePack");
             }
 
-            // NOTE: PerturbOverlapShellsUv0 was a no-op for AddUvMesh paths
+            // NOTE: a UV0 perturbation of overlap groups (removed) was a no-op for AddUvMesh paths
             // — xatlas does NOT dedup UvMesh charts by UV similarity. It
             // segments faces into charts by faceMaterial (= our shellID,
             // unique per shell) plus colocal-UV walk gated by

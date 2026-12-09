@@ -134,7 +134,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             // Vertices split at a seam or a hard edge sit at one position: one element.
-            var byPosition = new Dictionary<Vector3, int>();
+            var byPosition = new Dictionary<Vector3, int>(ExactVector3Comparer.Instance);
             for (int i = 0; i < n; i++)
             {
                 if (byPosition.TryGetValue(positions[i], out int first)) set.Union(first, i);
@@ -173,6 +173,8 @@ namespace SashaRX.UnityMeshLab
         public readonly IReadOnlyList<VertexPaintMesh> meshes;
         /// <summary>The bounds of every mesh's vertices in the model's frame; the gradients run across them.</summary>
         public readonly Bounds frame;
+        /// <summary>The scene's light at the meshes, for a Lighting fill; null when not captured.</summary>
+        public IVertexLighting lighting;
 
         public VertexPaintModel(IReadOnlyList<VertexPaintMesh> meshes)
         {

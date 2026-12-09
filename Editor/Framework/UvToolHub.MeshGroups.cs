@@ -13,7 +13,7 @@ namespace SashaRX.UnityMeshLab
     public partial class UvToolHub
     {
         internal const string MeshGroupPanelKey = "Hub.MeshGroups";
-        internal const float MeshGroupPanelDefault = 180f;
+        internal const float MeshGroupPanelDefault = 230f;
         internal const float MeshGroupPanelMin = 110f;
         internal const float MeshGroupPanelMax = 480f;
         // The canvas keeps this much beside the list while the column has room for both.

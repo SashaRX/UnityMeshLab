@@ -35,12 +35,6 @@ namespace SashaRX.UnityMeshLab
         internal IReadOnlyList<FoliageTargetSnapshot> Targets => targets;
         internal int CaptureSourceCount => capturePlan.Count(t => t.proxySource);
         internal int[] LodLevels { get; private set; } = Array.Empty<int>();
-        internal IEnumerable<FoliageTargetSnapshot> PreviewTargets(int lodLevel)
-        {
-            if (LodLevels.Length > 0 && Array.IndexOf(LodLevels, lodLevel) < 0) lodLevel = LodLevels[0];
-            for (int i = 0; i < targets.Count; i++)
-                if (capturePlan[i].lodLevel < 0 || capturePlan[i].lodLevel == lodLevel) yield return targets[i];
-        }
         internal FoliageSurfaceSampler.Result Samples
         {
             get; private set;

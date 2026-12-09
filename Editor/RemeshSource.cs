@@ -697,10 +697,13 @@ namespace SashaRX.UnityMeshLab
         /// casts its shadow rays against these so a neighbouring building, a canopy or
         /// a sibling keep-hierarchy node shadows the source as it does in the game.
         /// </summary>
-        internal static List<Renderer> CollectSceneShadowCasters()
+        /// <param name="includeHigherLods">Keep the renderers only a LODGroup's lower levels show (left out by
+        /// default: the scene is lit as LOD0 shows it).</param>
+        internal static List<Renderer> CollectSceneShadowCasters(bool includeHigherLods = false)
         {
             var excluded = new HashSet<Renderer>();
-            foreach (var group in Object.FindObjectsByType<LODGroup>(FindObjectsSortMode.None)) {
+            var groups = includeHigherLods ? Array.Empty<LODGroup>() : Object.FindObjectsByType<LODGroup>(FindObjectsSortMode.None);
+            foreach (var group in groups) {
                 var lods = group.GetLODs();
                 var first = new HashSet<Renderer>(lods.Length > 0 ? lods[0].renderers : Array.Empty<Renderer>());
                 for (int l = 1; l < lods.Length; ++l)

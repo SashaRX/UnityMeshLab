@@ -788,7 +788,7 @@ namespace SashaRX.UnityMeshLab
                     tetrahedralize(probes.Select(probe => probe.position).ToArray(), out indices, out positions);
                 using var timing = ProbeTimings.Measure(ProbeTimings.HullBuild);
                 // Unity returns the input positions; the nearest probe only where one does not match exactly.
-                var byPosition = new Dictionary<Vector3, ProbeCandidate>();
+                var byPosition = new Dictionary<Vector3, ProbeCandidate>(ExactVector3Comparer.Instance);
                 foreach (var probe in probes)
                     byPosition.TryAdd(probe.position, probe);
                 var owner = positions.Select(position => byPosition.TryGetValue(position, out var probe)

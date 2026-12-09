@@ -609,7 +609,7 @@ namespace SashaRX.UnityMeshLab
         // UvCanvasView); null when they show every mesh of the preview LOD.
         string IsolatedGroupKey()
         {
-            if (canvas == null || canvas.EntriesOverride != null || !ctx.RepackPerMesh || ctx.IsolatedMeshGroup < 0) return null;
+            if (canvas == null || canvas.EntriesOverride != null || ctx.IsolatedMeshGroup < 0) return null;
             var keys = ctx.BuildGroupKeys(ctx.PreviewLod);
             return ctx.IsolatedMeshGroup < keys.Count ? keys[ctx.IsolatedMeshGroup] : null;
         }
