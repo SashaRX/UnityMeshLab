@@ -417,6 +417,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheReferenceIndexReadsOnlyWhatChangedAndIsKeptBetweenSessions()
+        {
+            FileIdRebind.ReferenceIndex.Update(null, default);
+            FileIdRebind.ReferenceIndex.Update(null, default);
+            Assert.AreEqual(0, FileIdRebind.ReferenceIndex.With(i => i.LastRead), "nothing changed: nothing read again");
+            string variantPath = OuterVariant();
+            FileIdRebind.ReferenceIndex.Update(null, default);
+            Assert.GreaterOrEqual(FileIdRebind.ReferenceIndex.With(i => i.LastRead), 2, "the two prefabs saved since");
+            FileIdRebind.ReferenceIndex.DropFromMemory();
+            FileIdRebind.ReferenceIndex.Update(null, default);
+            Assert.AreEqual(0, FileIdRebind.ReferenceIndex.With(i => i.LastRead), "loaded from Library/, nothing read again");
+            var users = FileIdRebind.ReferenceIndex.With(i => i.Users(AssetDatabase.AssetPathToGUID(model)));
+            CollectionAssert.Contains(users, variantPath);
+        }
+
+        [Test]
         public void AStagedWriteRebindsAPrefabBuiltOnAPrefabThatHoldsTheModel()
         {
             Assume.That(UiJob.BusyReason, Is.Null);

@@ -627,7 +627,7 @@ namespace SashaRX.UnityMeshLab
                 .InSlices(what + ": saving the project", staged.Saving)
                 // Every scene, prefab and asset file that may use the model, read on a worker: the checks and the rebind
                 // read these instead of the whole project on the main thread.
-                .OnWorker(what + ": reading the project's files", worker => staged.ReadFiles(worker.Token, f => worker.Report(f)))
+                .OnWorker(what + ": reading the project's files", worker => staged.ReadFiles(worker.Token, (f, line) => worker.Report(f, line)))
                 .InSlices(what + ": checking the open scenes", staged.CheckScenes)
                 .InSlices(what + ": reading the model", staged.Reading)
                 // One FBX SDK edit gives no sign of life while it runs (a split of a large mesh takes minutes): no stall
@@ -651,7 +651,7 @@ namespace SashaRX.UnityMeshLab
                 using (var saving = staged.Saving())
                     while (saving.MoveNext())
                         if (sliced) yield return .05f;
-                using (var files = OnWorkerIf(sliced, what + ": reading the project's files", token => staged.ReadFiles(token, _ => { }), .1f))
+                using (var files = OnWorkerIf(sliced, what + ": reading the project's files", token => staged.ReadFiles(token, null), .1f))
                     while (files.MoveNext()) yield return files.Current;
                 using (var scenes = staged.CheckScenes())
                     while (scenes.MoveNext())
@@ -703,7 +703,7 @@ namespace SashaRX.UnityMeshLab
                 yield return 1f;
             }
 
-            internal void ReadFiles(CancellationToken token, Action<float> report)
+            internal void ReadFiles(CancellationToken token, Action<float, string> report)
                 => project.files = string.IsNullOrEmpty(project.guid) ? null : FileIdRebind.ProjectFiles.Read(project.guid, report, token);
 
             internal IEnumerator<float> CheckScenes() => project.CheckScenes();
