@@ -173,6 +173,41 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Chair_LOD0: capsule, 5,200 → 144 tris", CollisionReport.Headline(node));
         }
 
+        [Test]
+        public void AToleranceRaisedForTheModelsLimitSaysSo()
+        {
+            var node = Proxy();
+            node.modelLimit = 400;
+            node.raisedTo = .045f;
+            Assert.IsTrue(CollisionReport.HasWarning(node));
+            Assert.AreEqual("Tolerance raised to fit the model's limit of 400 triangles: a part stands up to 0.045 units from the model, 1.5× the tolerance",
+                CollisionReport.Remarks(node)[1]);
+        }
+
+        [Test]
+        public void TheModelsTriangleLimitSaysWhatItCameTo()
+        {
+            Assert.IsFalse(CollisionReport.Says(null));
+            var within = new CollisionBudget.Result { limit = 400, before = 380, after = 380 };
+            Assert.IsFalse(CollisionReport.Says(within), "met with nothing changed: nothing to say in the result");
+            Assert.AreEqual("The model's collider is 380 triangles, within its limit of 400", CollisionReport.Line(within));
+
+            var fitted = new CollisionBudget.Result { limit = 400, before = 1520, after = 396, loosened = 2 };
+            Assert.IsTrue(CollisionReport.Says(fitted));
+            Assert.AreEqual("The model's collider is 396 triangles, within its limit of 400: 2 parts made looser to fit, 1,520 before", CollisionReport.Line(fitted));
+
+            var over = new CollisionBudget.Result { limit = 400, before = 1520, after = 610, loosened = 1 };
+            Assert.IsTrue(CollisionReport.Says(over));
+            StringAssert.StartsWith("The model's collider is 610 triangles, over its limit of 400: 1 part made as loose as a proxy goes.", CollisionReport.Line(over));
+            var stuck = new CollisionBudget.Result { limit = 400, before = 610, after = 610 };
+            Assert.IsTrue(CollisionReport.Says(stuck));
+            StringAssert.Contains("no part made here can give triangles", CollisionReport.Line(stuck));
+
+            var text = CollisionReport.Text(new[] { Proxy() }, null, fitted);
+            StringAssert.Contains("within its limit of 400", text);
+            StringAssert.DoesNotContain("limit", CollisionReport.Text(new[] { Proxy() }));
+        }
+
         static CollisionReport.Node Proxy() => new CollisionReport.Node
         {
             mesh = "Chair_LOD0", built = CollisionReport.Built.Proxy, sourceTriangles = 5200, resultTriangles = 132,

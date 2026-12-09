@@ -28,6 +28,11 @@ namespace SashaRX.UnityMeshLab
             internal float minDetail;
             /// <summary>Corners of a convex part at most.</summary>
             internal int maxVertices;
+            /// <summary>
+            /// How many times the tolerance the first try is made at, 1 to <see cref="MaxLoosen"/> (under 1 reads as 1): what a
+            /// model's triangle limit asks of a part (<see cref="CollisionBudget"/>). The part's own limit raises on from there.
+            /// </summary>
+            internal float loosen;
 
             internal static Settings Default => new Settings { tolerance = .02f, maxTriangles = 0, minDetail = .04f, maxVertices = 16 };
         }
@@ -48,51 +53,85 @@ namespace SashaRX.UnityMeshLab
 
         internal static bool ValidSettings(Settings settings) =>
             settings.tolerance > 0 && settings.tolerance <= .25f && settings.maxTriangles >= 0 &&
-            settings.minDetail >= 0 && settings.minDetail <= .5f && settings.maxVertices >= 4 && settings.maxVertices <= 255;
+            settings.minDetail >= 0 && settings.minDetail <= .5f && settings.maxVertices >= 4 && settings.maxVertices <= 255 &&
+            settings.loosen >= 0 && settings.loosen <= MaxLoosen * 1.0001f;
 
         // Over the triangle limit the tolerance is raised by half, this many times at most: past that
         // the collider is no longer the model's, and the result says the limit is not met.
         const int MaxRaises = 2;
+        /// <summary>How many times the tolerance a collider is made at, at most: raised by half twice.</summary>
+        internal const float MaxLoosen = 2.25f;
         // Of a thin element's mean thickness, the share its surface may be off by: a round tube keeps a section of a few sides.
         const float ThinShare = .5f;
         // Degrees: the sides of a tube of up to twelve sides meet at more than this, the turns along a bent tube at less.
         const float FoldAngle = 30f;
 
-        internal static Result Build(Vector3[] positions, int[] indices, Settings settings, CancellationToken cancel = default, Action<float> progress = null)
+        const string BadSettings = "Tolerance must be over 0 and at most 25% of the size, the triangles 0 or more, corners 4-255, loosened 1-2.25×";
+
+        /// <summary>
+        /// A mesh read for its proxy: what a collider at any tolerance is made of. Read once for a part that is
+        /// made at several (the model's triangle limit, <see cref="CollisionBudget"/>).
+        /// </summary>
+        internal sealed class Source
         {
-            var result = new Result();
-            if (!ValidSettings(settings)) { result.error = "Tolerance must be over 0 and at most 25% of the size, the triangles 0 or more, corners 4-255"; return result; }
+            /// <summary>Why no collider can be made of the mesh, or null.</summary>
+            internal string error;
+            internal Vector3[] axes;
+            internal CollisionAir air;
+            internal List<CollisionPiece> elements;
+            internal float diagonal;
+        }
+
+        internal static Source Read(Vector3[] positions, int[] indices)
+        {
+            var source = new Source();
             var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0);
-            if (!CollisionShapes.HasArea(repaired.positions, repaired.indices)) { result.error = "The mesh has no faces with area"; return result; }
-            var axes = CollisionFrame.Axes(repaired.positions, repaired.indices);
+            if (!CollisionShapes.HasArea(repaired.positions, repaired.indices)) { source.error = "The mesh has no faces with area"; return source; }
+            source.axes = CollisionFrame.Axes(repaired.positions, repaired.indices);
             var local = new Vector3[repaired.positions.Length];
             for (int v = 0; v < local.Length; v++)
             {
                 var p = repaired.positions[v];
-                local[v] = new Vector3(Vector3.Dot(p, axes[0]), Vector3.Dot(p, axes[1]), Vector3.Dot(p, axes[2]));
+                local[v] = new Vector3(Vector3.Dot(p, source.axes[0]), Vector3.Dot(p, source.axes[1]), Vector3.Dot(p, source.axes[2]));
             }
-            float diagonal = CollisionSimplifier.Diagonal(local);
-            if (!(diagonal > 0)) { result.error = "The mesh has no size"; return result; }
-            float tolerance = settings.tolerance * diagonal;
-            float detail = settings.minDetail * diagonal;
+            source.diagonal = CollisionSimplifier.Diagonal(local);
+            if (!(source.diagonal > 0)) { source.error = "The mesh has no size"; return source; }
+            source.air = new CollisionAir(local, repaired.indices, CollisionPiece.ClosedTriangles(local.Length, repaired.indices));
+            source.elements = CollisionPiece.Islands(local, repaired.indices);
+            return source;
+        }
+
+        internal static Result Build(Vector3[] positions, int[] indices, Settings settings, CancellationToken cancel = default, Action<float> progress = null)
+        {
+            if (!ValidSettings(settings)) return new Result { error = BadSettings };
+            return Build(Read(positions, indices), settings, cancel, progress);
+        }
+
+        internal static Result Build(Source source, Settings settings, CancellationToken cancel = default, Action<float> progress = null)
+        {
+            var result = new Result();
+            if (!ValidSettings(settings)) { result.error = BadSettings; return result; }
+            if (source.error != null) { result.error = source.error; return result; }
+            float tolerance = settings.tolerance * source.diagonal;
+            float detail = settings.minDetail * source.diagonal;
             result.tolerance = tolerance;
-            var air = new CollisionAir(local, repaired.indices, CollisionPiece.ClosedTriangles(local.Length, repaired.indices));
-            var elements = CollisionPiece.Islands(local, repaired.indices);
-            result.elements = elements.Count;
+            result.elements = source.elements.Count;
             progress?.Invoke(.1f);
 
-            float limit = tolerance;
+            float limit = tolerance * Mathf.Max(1f, settings.loosen);
+            // A tolerance loosened for the model is raised on only while it stays within the most a collider is made at.
+            float most = tolerance * MaxLoosen * 1.0001f;
             Made made = null;
             bool fits = false;
-            for (int raise = 0; raise <= MaxRaises && !fits; raise++)
+            for (int raise = 0; raise <= MaxRaises && !fits && (raise == 0 || limit * 1.5f <= most); raise++)
             {
                 cancel.ThrowIfCancellationRequested();
                 if (raise > 0) limit *= 1.5f;
-                made = Make(elements, air, tolerance, limit, detail, settings.maxVertices, cancel);
+                made = Make(source.elements, source.air, tolerance, limit, detail, settings.maxVertices, cancel);
                 progress?.Invoke(.1f + .9f * (raise + 1) / (MaxRaises + 1));
                 fits = settings.maxTriangles == 0 || made.triangles <= settings.maxTriangles;
             }
-            Take(result, made, axes);
+            Take(result, made, source.axes);
             result.raisedTo = limit;
             result.overLimit = !fits;
             result.ok = result.indices.Length > 0;

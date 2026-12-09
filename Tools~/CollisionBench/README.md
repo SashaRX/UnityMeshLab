@@ -19,7 +19,11 @@ each source mesh as a part of its own, `CollisionPlan.Decide`: none under the de
 where one follows it, else a proxy, or a compound with `TARGET=dynamic`; `TOLERANCE`, `MIN_DETAIL`, `MAX_SHAPES`;
 the line of a model says what each part came to), `apart` (the same rule on each element of
 each mesh, `CollisionElements.Find`: the plan's Elements ▸ Each on Its Own; with
-`TARGET=dynamic` a hull per element), `compound` (a mesh as a few convex shapes of its whole
+`TARGET=dynamic` a hull per element), `budget` (Auto on each source mesh, or with `APART=1` on
+each element, then the model's triangle limit over those parts, `CollisionBudget.Fit`:
+`MODEL_TRIANGLES`, or `MODEL_SHARE` of what the model comes to without a limit; `MODEL_LOOSEN`
+for how far a part's tolerance may go; the line of a model says the limit, the triangles before
+and after, the parts loosened and `OVER` when it is not met), `compound` (a mesh as a few convex shapes of its whole
 elements, `CollisionCompound.Build`: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`, `MAX_VERTICES`), `shapes` (the collision shapes
 pipeline, `CollisionShapes.Build`: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`), `simplified`
 (`CollisionSimplifier.Simplify`: `TRIANGLES`, `MAX_ERROR`, `FEATURE_ANGLE`) and `convex` (the

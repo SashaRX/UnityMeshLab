@@ -19,7 +19,7 @@ namespace Bench
                 return new NUnitLite.AutoRun(typeof(Program).Assembly).Execute(args.Skip(1).ToArray());
             if (args.Length < 3)
             {
-                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: auto, proxy, wrap, hull, primitive, shapes, simplified, convex");
+                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: auto, apart, budget, compound, proxy, wrap, hull, primitive, shapes, simplified, convex");
                 return 2;
             }
             string models = args[0], output = args[1];
@@ -55,10 +55,20 @@ namespace Bench
                     var made = new List<Group>();
                     var notes = new List<string>();
                     var watch = Stopwatch.StartNew();
+                    budgetParts = method == "budget" ? new List<CollisionBudget.Part>() : null;
+                    budgetNames = method == "budget" ? new List<string>() : null;
                     foreach (var source in sources)
                     {
                         try { notes.Add(Run(method, source, made)); }
                         catch (Exception e) { notes.Add("EXCEPTION " + e.GetType().Name + ": " + e.Message.Split('\n')[0]); }
+                    }
+                    if (budgetParts != null)
+                    {
+                        // What the parts said is per part; the model's line is the limit's.
+                        notes.Clear();
+                        notes.Add(FitModel(made));
+                        budgetParts = null;
+                        budgetNames = null;
                     }
                     watch.Stop();
                     if (made.Count > 0) Obj.Save(Path.Combine(output, model + "." + method + ".obj"), made);
@@ -70,7 +80,7 @@ namespace Bench
         }
 
         // Every file a run writes for a model: its source, its hand-made collider, a result per method.
-        static readonly string[] Kinds = { "source", "hand", "auto", "apart", "compound", "proxy", "wrap", "hull", "primitive", "shapes", "simplified", "convex" };
+        static readonly string[] Kinds = { "source", "hand", "auto", "apart", "budget", "compound", "proxy", "wrap", "hull", "primitive", "shapes", "simplified", "convex" };
 
         // The size of the model whose sources are being run: a part's share of it is what Auto reads.
         static float modelSize;
@@ -90,6 +100,11 @@ namespace Bench
             }
             return max.x < min.x ? 0 : (max - min).magnitude;
         }
+
+        // The model's parts as its triangle limit takes them (method budget): a proxy with what it was made of,
+        // any other part with its triangles. Null while another method runs.
+        static List<CollisionBudget.Part> budgetParts;
+        static List<string> budgetNames;
 
         static string Auto(string name, UnityEngine.Vector3[] positions, int[] indices, List<Group> made)
         {
@@ -112,6 +127,8 @@ namespace Bench
             {
                 if (hull == null || !hull.ok) return "ERROR " + (hull?.error ?? "no hull");
                 made.Add(new Group { name = name + "_" + hull.kind.ToString().ToLowerInvariant(), positions = hull.positions, indices = hull.indices });
+                budgetParts?.Add(new CollisionBudget.Part { triangles = hull.triangles });
+                budgetNames?.Add(name);
                 return said;
             }
             if (decision.method == CollisionPlan.Method.Compound)
@@ -120,13 +137,44 @@ namespace Bench
                 if (!compound.ok) return "ERROR " + compound.error;
                 int n = 0;
                 foreach (var shape in compound.shapes)
+                {
                     made.Add(new Group { name = name + (shape.kind == CollisionShapes.Kind.Box ? "_box" : "_hull") + n++, positions = shape.positions, indices = shape.indices });
+                    budgetParts?.Add(new CollisionBudget.Part { triangles = shape.indices.Length / 3 });
+                    budgetNames?.Add(name);
+                }
                 return said + $"[shapes={compound.shapes.Count} of {compound.elements} elements joinedAt={compound.joinedAt / compound.tolerance:F1}x]";
             }
             var proxy = CollisionProxy.Build(positions, indices, CollisionPlan.Proxy(row));
             if (!proxy.ok) return "ERROR " + proxy.error;
+            if (budgetParts != null)
+            {
+                // Kept for the model's limit, which may loosen it: added to the result once the limit is read.
+                budgetParts.Add(new CollisionBudget.Part { positions = positions, indices = indices, settings = CollisionPlan.Proxy(row), proxy = proxy });
+                budgetNames.Add(name);
+                return said;
+            }
             made.Add(new Group { name = name + "_proxy", positions = proxy.positions, indices = proxy.indices });
             return said;
+        }
+
+        // The model's triangle limit over the parts Auto made: MODEL_TRIANGLES, or MODEL_SHARE of what the
+        // parts came to without one. The proxies, loosened or not, go into the result here.
+        static string FitModel(List<Group> made)
+        {
+            int before = budgetParts.Sum(part => part.Triangles);
+            int limit = Environment.GetEnvironmentVariable("MODEL_SHARE") != null
+                ? Math.Max(1, (int)Math.Round(before * Setting("MODEL_SHARE", 1)))
+                : (int)Setting("MODEL_TRIANGLES", 0);
+            var result = CollisionBudget.Fit(limit, budgetParts, most: Setting("MODEL_LOOSEN", CollisionBudget.MostLoosen));
+            float raised = 1;
+            for (int i = 0; i < budgetParts.Count; i++)
+            {
+                var part = budgetParts[i];
+                if (part.proxy == null) continue;
+                made.Add(new Group { name = budgetNames[i] + "_proxy", positions = part.proxy.positions, indices = part.proxy.indices });
+                raised = Math.Max(raised, part.proxy.raisedTo / part.proxy.tolerance);
+            }
+            return Invariant($"[limit={result.limit} before={result.before} after={result.after} parts={budgetParts.Count} loosened={result.loosened} raised={raised:F2}x{(result.Over ? " OVER" : "")}]");
         }
 
         static string Run(string method, Group source, List<Group> made)
@@ -137,6 +185,10 @@ namespace Bench
                     // The plan's Auto on each source mesh as a part of its own, with no hand-made mesh counted:
                     // none for a part under the detail, its hull where a convex shape follows it, else a proxy
                     // (TARGET=dynamic: a compound, at most MAX_SHAPES convex shapes of its elements).
+                    return Auto(source.name, source.positions, source.indices, made);
+                case "budget":
+                    // Auto on each source mesh (APART=1: on each of its elements), the proxies kept for the model's limit.
+                    if (Environment.GetEnvironmentVariable("APART") == "1") goto case "apart";
                     return Auto(source.name, source.positions, source.indices, made);
                 case "apart":
                 {
