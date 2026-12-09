@@ -1375,7 +1375,7 @@ namespace SashaRX.UnityMeshLab
         bool SaveDocumentGroup(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, string outputFbxPath,
             bool overwriteSource, HierarchyExportBatch rebuilds)
         {
-            using var phases = FbxSavePhases.Begin(sourceFbxPath);
+            using var phases = FbxSavePhases.Begin(string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath);
             bool written = SaveDocumentGroupTimed(sourceFbxPath, group, outputFbxPath, overwriteSource, rebuilds);
             if (written) FbxSavePhases.Written();
             return written;

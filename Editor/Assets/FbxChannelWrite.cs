@@ -380,7 +380,8 @@ namespace SashaRX.UnityMeshLab
             // replacement failed keeps it, so the import that follows skips the stale sidecar.
             FbxSavePhases.Mark("edit");
             try { document.SaveAtomic(Path.GetFullPath(targetFbxPath), shadingSelection?.mediaOwnership); }
-            catch (Exception ex) when (!(ex is FbxExport.PostCommitException)) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
+            catch (FbxExport.PostCommitException) { FbxSavePhases.Written(); throw; }
+            catch (Exception) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
             FbxSavePhases.Mark("write FBX");
             FbxSavePhases.Written();
             string format = $"FBX {document.Major}.{document.Minor}, {FbxWriteSettings.FromProject().FormatName}";
@@ -446,6 +447,7 @@ namespace SashaRX.UnityMeshLab
                     // A new file has an importer only once imported: its settings follow the first import.
                     configured = SetImportSettings(targetFbxPath, ConfigureVariant);
                     if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
+                    FbxSavePhases.Mark("import");
                 }
                 else if (!isVariant && sceneRoot != null)
                 {
