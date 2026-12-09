@@ -91,11 +91,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string DetachTooltip =
-            "Takes the picked elements out of the mesh on every LOD where they are, in the FBX: from each LOD node they go to a new node beside " +
-            "it, {name}_Part{N} with the LOD suffix kept last (one N for the whole chain, so the parts switch with the LODs), placed where " +
-            "they were, with the node's materials and their polygons, " +
-            "UVs, normals and colours as the file has them; the node keeps the rest in its mesh (its name and ID kept). Scenes and " +
-            "prefabs using the model are rebound. The file cannot be undone.";
+            "Takes the picked elements out of the mesh on every LOD where they are, in the FBX. The parts of a LOD chain go together into one " +
+            "new node beside the LOD nodes, {name}_Part{N}, as {name}_Part{N}_LOD0, _LOD1 … inside it, so the import makes the part one object " +
+            "with a LODGroup of its own; a mesh with no LOD suffix gets its part {name}_Part{N} beside it. The parts stand where they were, " +
+            "with the node's materials and their polygons, UVs, normals and colours as the file has them; the node keeps the rest in its mesh " +
+            "(its name and ID kept). Scenes and prefabs using the model are rebound. The file cannot be undone.";
 
         string DetachBlockedBy()
         {

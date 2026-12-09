@@ -72,6 +72,9 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<string> splitParts = new List<string>();
             /// <summary>The nodes whose picked elements go to a new child each (DetachElements), the child's name per node.</summary>
             internal readonly List<(Transform node, ElementPick pick, string partName)> detached = new List<(Transform, ElementPick, string)>();
+            /// <summary>The node the parts of LOD nodes go in together, beside them ({base}_Part{N}), so that the import makes
+            /// the parts one object with a LODGroup of their own; null for a mesh with no LOD suffix, whose part stands beside it.</summary>
+            internal string detachedGroup;
             /// <summary>Each FBX corner's place in its Unity mesh, by Unity mesh name (a tagged import): how a pick finds its polygons.</summary>
             internal Dictionary<string, FbxChannelWrite.Tagged> tags;
             /// <summary>The node whose mesh takes the others' polygons (MergeNodes), and the nodes that leave with theirs; null otherwise.</summary>
@@ -109,7 +112,7 @@ namespace SashaRX.UnityMeshLab
                     .Append("|merge ").Append(At(mergeInto)).Append('<').Append(string.Join(",", mergedAway.Select(At)))
                     .Append("|aligned ").Append(At(aligned)).Append(alignToWorld ? " world" : "")
                     .Append("|scaled ").Append(At(scaled))
-                    .Append("|detached ").Append(string.Join(",", detached.Select(x => $"{At(x.node)}:{x.pick.meshName}:{x.partName}:{PlacesKey(x.pick.positions)}")))
+                    .Append("|detached ").Append(string.Join(",", detached.Select(x => $"{At(x.node)}:{x.pick.meshName}:{x.partName}:{PlacesKey(x.pick.positions)}"))).Append('/').Append(detachedGroup)
                     .Append("|model ").Append(modelScale.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
                     .Append("|").Append(inputs)
                     // How the import reads the file's top: a node's place in the file depends on it (ImportRoot).
@@ -322,15 +325,16 @@ namespace SashaRX.UnityMeshLab
                 }
                 outcome.refusal = DetachRefusal(modelPath, nodes.Select(x => x.node).ToList());
                 if (!outcome.Done) return outcome;
-                // One part number for every node: LOD0's part and LOD1's are one LOD chain.
+                outcome.refusal = nodes.Any(x => x.node.parent != nodes[0].node.parent)
+                    ? "the picked meshes stand under different parents: pick the LODs of one group" : null;
+                if (!outcome.Done) return outcome;
+                // One part number for every node: LOD0's part and LOD1's are one LOD chain, in one node for the group.
+                bool lodded = nodes.Any(x => MeshNaming.LodIndex(x.node.name) >= 0);
+                var siblings = nodes[0].node.parent.Cast<Transform>().Select(c => c.name).ToList();
                 int n = 1;
-                var names = nodes.Select(x => PartName(x.node.name, n)).ToList();
-                while (nodes.Where((x, i) => x.node.parent.Cast<Transform>().Any(c => c.name == names[i])).Any())
-                {
-                    n++;
-                    names = nodes.Select(x => PartName(x.node.name, n)).ToList();
-                }
-                for (int i = 0; i < nodes.Count; i++) plan.detached.Add((nodes[i].node, nodes[i].pick, names[i]));
+                while (siblings.Contains(lodded ? GroupName(nodes[0].node.name, n) : PartName(nodes[0].node.name, n))) n++;
+                plan.detachedGroup = lodded ? GroupName(nodes[0].node.name, n) : null;
+                for (int i = 0; i < nodes.Count; i++) plan.detached.Add((nodes[i].node, nodes[i].pick, PartName(nodes[i].node.name, n)));
                 foreach (var t in root.GetComponentsInChildren<Transform>(true))
                 {
                     if (t == root) continue;
@@ -387,6 +391,9 @@ namespace SashaRX.UnityMeshLab
                     "take any of that. Revert or move those first";
             return null;
         }
+
+        // The node a LOD chain's parts go in: the node's name without its LOD suffix, with _Part{n}.
+        static string GroupName(string nodeName, int n) => $"{MeshNaming.SplitLodSuffix(nodeName, out _)}_Part{n}";
 
         // A part's name: the node's name with _Part{n} before its LOD suffix.
         static string PartName(string nodeName, int n)
@@ -803,7 +810,7 @@ namespace SashaRX.UnityMeshLab
                 string what = !(plan.moved is null) ? $"'{plan.NameOf(plan.moved)}' moved under '{plan.NameOf(plan.newParent)}'"
                     : !(plan.addedUnder is null) ? $"empty node '{plan.addedName}' added under '{plan.NameOf(plan.addedUnder)}'"
                     : plan.removedWords != null ? plan.removedWords
-                    : plan.detached.Count > 0 ? $"picked elements taken out to {string.Join(", ", plan.splitParts)}"
+                    : plan.detached.Count > 0 ? $"picked elements taken out to {(plan.detachedGroup != null ? $"'{plan.detachedGroup}': " : "")}{string.Join(", ", plan.splitParts)}"
                     : !(plan.split is null) ? $"'{plan.NameOf(plan.split)}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
                     : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
                 UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
@@ -1364,6 +1371,7 @@ namespace SashaRX.UnityMeshLab
         static void DetachNodes(FbxSourceDocument document, FbxNode root, Plan plan)
         {
             var made = new List<FbxMesh>();
+            FbxNode group = null;
             // A source mesh is read once for its part and its rest.
             using var reads = FbxPolygonCopy.ShareReads();
             for (int d = 0; d < plan.detached.Count; d++)
@@ -1423,7 +1431,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     throw new FbxStructureRefusalException($"'{name}': {error.Message}");
                 }
-                var beside = FbxStructureEdit.AddChild(parent, partName, null);
+                // The LOD parts in one node beside the LOD nodes, with no transform of its own: the import makes them one object
+                // with its own LODGroup. The part's points are placed in the parent's space, the group's too.
+                if (plan.detachedGroup != null && group == null) group = FbxStructureEdit.AddChild(parent, plan.detachedGroup, null);
+                var beside = FbxStructureEdit.AddChild(group ?? parent, partName, null);
                 if (materials.Count > 0) FbxStructureEdit.AddMaterials(beside, node, materials);
                 beside.SetNodeAttribute(part);
                 FbxStructureEdit.ReplaceMesh(mesh, remaining);
