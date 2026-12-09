@@ -27,6 +27,8 @@ namespace SashaRX.UnityMeshLab
 
         Vector2 meshGroupScroll;
         const string MeshGroupKeys = "Hub.MeshGroups";
+        // The mesh to scroll into view at the next repaint (a key picked it); -1: none.
+        int meshGroupReveal = -1;
 
         static float MeshGroupPanelWanted => UiSizes.Get(MeshGroupPanelKey, MeshGroupPanelDefault);
 
@@ -107,6 +109,13 @@ namespace SashaRX.UnityMeshLab
                             IsolateMeshGroup(on ? i : -1, on ? key : null);
                         }
                     }
+                    // A mesh picked by a key is scrolled into view; the scroll view takes it on the next pass.
+                    if (i == meshGroupReveal && Event.current.type == EventType.Repaint)
+                    {
+                        GUI.ScrollTo(GUILayoutUtility.GetLastRect());
+                        meshGroupReveal = -1;
+                        Repaint();
+                    }
                 }
                 EditorGUILayout.EndScrollView();
                 // Up / Down walk the meshes, All standing above the first; Home is All, End the last mesh.
@@ -114,7 +123,12 @@ namespace SashaRX.UnityMeshLab
                 if (UiKeys.Moves(pressed))
                 {
                     int next = UiKeys.Step(pressed, ctx.IsolatedMeshGroup + 1, groupKeys.Count + 1, 10) - 1;
-                    if (next != ctx.IsolatedMeshGroup) IsolateMeshGroup(next, next >= 0 ? groupKeys[next] : null);
+                    if (next != ctx.IsolatedMeshGroup)
+                    {
+                        IsolateMeshGroup(next, next >= 0 ? groupKeys[next] : null);
+                        meshGroupReveal = next;
+                        if (next < 0) meshGroupScroll.y = 0f;
+                    }
                     UiKeys.Use(MeshGroupKeys);
                 }
             }
