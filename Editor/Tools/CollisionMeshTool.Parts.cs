@@ -34,6 +34,11 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<string, CollisionReport.Node> madeByRow = new Dictionary<string, CollisionReport.Node>(StringComparer.Ordinal);
         // Sources the last generation gave no collider of their own: nothing asked for, or joined into another part.
         readonly List<(Transform node, string meshName)> clearedSources = new List<(Transform node, string meshName)>();
+        // The collision meshes made by hand that the last generation made colliders in place of: they leave the
+        // file with the next save. Each with the FBX of the parts it is of.
+        readonly List<(Transform node, string name, string fbx)> replacedHandMade = new List<(Transform node, string name, string fbx)>();
+        // What the result says of each collision mesh made by hand a part of which was given a method.
+        readonly List<CollisionReport.HandMade> handMadeReport = new List<CollisionReport.HandMade>();
 
         /// <summary>A row of the tree: a node of the model that holds a mesh of the source LOD, or has one below it.</summary>
         sealed class PartRow
@@ -265,12 +270,7 @@ namespace SashaRX.UnityMeshLab
         // levels it has a mesh on, its share of the model's size.
         Dictionary<string, CollisionPlan.Facts> ReadFacts(Transform root, List<Source> sources)
         {
-            // A collision object under the model that no saved generation of this tab made is made by hand.
-            var ours = new List<string>();
-            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries)) ours.AddRange(SidecarStore.CollisionSources(fbx).Keys);
-            var hand = new List<(Transform parent, string key)>();
-            foreach (var go in FindExistingCollisionObjects(root))
-                if (!ours.Any(key => MeshNaming.IsCollisionOf(go.name, key))) hand.Add((go.transform.parent, MeshNaming.GroupKey(go.name)));
+            var hand = HandMadeUnder(root).ConvertAll(made => (made.parent, made.key));
             // Where each name is in the model: two parts of one name under different nodes are two parts.
             var places = new HashSet<(Transform parent, string key)>();
             var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -280,6 +280,12 @@ namespace SashaRX.UnityMeshLab
                 keys.Add(key);
                 var at = NodeOf(root, source);
                 places.Add((at != null ? at.parent : null, key));
+            }
+            // A mesh left out of the generation is a part of the model all the same: a collision mesh of its name is its own.
+            foreach (var part in LeftOutParts(root))
+            {
+                keys.Add(part.key);
+                places.Add((part.parent, part.key));
             }
             // One named after no part is the whole model's: every part has it.
             bool whole = hand.Any(made => !keys.Contains(made.key));
@@ -314,17 +320,44 @@ namespace SashaRX.UnityMeshLab
             return facts;
         }
 
+        // A collision object under the model that no saved generation of this tab made is made by hand: each with
+        // the node it stands under and the name it is of.
+        List<(Transform node, Transform parent, string key)> HandMadeUnder(Transform root)
+        {
+            var ours = new List<string>();
+            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries)) ours.AddRange(SidecarStore.CollisionSources(fbx).Keys);
+            var hand = new List<(Transform node, Transform parent, string key)>();
+            foreach (var go in FindExistingCollisionObjects(root))
+                if (!ours.Any(key => MeshNaming.IsCollisionOf(go.name, key))) hand.Add((go.transform, go.transform.parent, MeshNaming.GroupKey(go.name)));
+            return hand;
+        }
+
+        // The source LOD's meshes under the model that are left out of the generation (not included in Setup):
+        // each with the node it stands under, the name it is of and its own name.
+        List<(Transform parent, string key, string name)> LeftOutParts(Transform root)
+        {
+            var parts = new List<(Transform parent, string key, string name)>();
+            if (ctx?.MeshEntries == null) return parts;
+            foreach (var entry in ctx.MeshEntries)
+            {
+                if (entry == null || entry.include || entry.lodIndex != ctx.SourceLodIndex || entry.renderer == null) continue;
+                var node = entry.renderer.transform;
+                if (node.IsChildOf(root)) parts.Add((node.parent, MeshNaming.GroupKey(node.name), node.name));
+            }
+            return parts;
+        }
+
         // A collision mesh made by hand is the part's when it has the part's name and stands beside it; one that
         // stands beside no part of its name (at the model's root, say) is every such part's.
         internal static bool IsHandMade(List<(Transform parent, string key)> hand, HashSet<(Transform parent, string key)> places, string key, Transform parent)
         {
             foreach (var made in hand)
-            {
-                if (made.key != key) continue;
-                if (made.parent == parent || !places.Contains((made.parent, key))) return true;
-            }
+                if (IsHandMadeOf(made, places, key, parent)) return true;
             return false;
         }
+
+        internal static bool IsHandMadeOf((Transform parent, string key) made, HashSet<(Transform parent, string key)> places, string key, Transform parent) =>
+            made.key == key && (made.parent == parent || !places.Contains((made.parent, key)));
 
         static string GroupKeyOf(Source source) =>
             MeshNaming.GroupKey(source.entry.renderer != null ? source.entry.renderer.name : source.meshName);
@@ -404,6 +437,8 @@ namespace SashaRX.UnityMeshLab
         {
             madeByRow.Clear();
             clearedSources.Clear();
+            replacedHandMade.Clear();
+            handMadeReport.Clear();
             madePlan = null;
             madeOutOfDate = false;
         }
@@ -704,6 +739,10 @@ namespace SashaRX.UnityMeshLab
             if (blocked != null) UiStatus.Line(UiState.Warning, blocked);
             else if (resolved.method == CollisionPlan.Method.Wrap && !WrapAvailable)
                 UiStatus.Line(UiState.Warning, WrapUnavailable);
+            if (row.facts.handMade && blocked == null && resolved.method != CollisionPlan.Method.Keep)
+                UiStatus.Note(resolved.method == CollisionPlan.Method.None
+                    ? "None makes no collider for it; the collision mesh made by hand that is in the model stays there."
+                    : "The collision mesh made by hand that is in the model leaves the FBX with the save, once a collider is made in its place for every part it is of.");
         }
 
         // The settings a method reads, each at what the row comes to.
@@ -811,7 +850,7 @@ namespace SashaRX.UnityMeshLab
             if (resolved.method == CollisionPlan.Method.Auto)
             {
                 if (row.facts.handMade)
-                    UiStatus.Note("Auto keeps the collision mesh made by hand that is in the model. Name a method to make another; the one made by hand stays in the model beside it until it is removed there.");
+                    UiStatus.Note("Auto keeps the collision mesh made by hand that is in the model. Name a method to make another in its place: the one made by hand then leaves the FBX with the save.");
                 else if (row.facts.sizeShare < resolved.minDetail)
                     UiStatus.Note(FormattableString.Invariant($"Auto gives it no collider: it is {row.facts.sizeShare:0.#%} of the model's size, under Ignore Parts Under."));
                 return;
@@ -1416,7 +1455,105 @@ namespace SashaRX.UnityMeshLab
                 foreach (var member in part.members)
                     if (member.node != null && !owners.Contains(member) && !failed.Contains(member)) clearedSources.Add((member.node, member.name));
             }
+            RememberHandMade(parts);
             partRowsStale = true;
+        }
+
+        // The collision meshes made by hand a part of which has a collider made now. One whose every part has one
+        // leaves the file with the next save; one that is also the collision of a part that keeps it, has no
+        // collider, was not built or is left out of the generation stays beside what was made, and the result
+        // says so. A mesh is a part with a collider only when nothing of it is None: its own part, or one of the
+        // elements taken out of it.
+        void RememberHandMade(List<Source> parts)
+        {
+            if (ctx?.LodGroup == null) return;
+            var root = ctx.LodGroup.transform;
+            var made = new HashSet<PartMember>();
+            var held = new Dictionary<PartMember, string>();
+            var members = new List<PartMember>();
+            foreach (var part in parts)
+            {
+                // An element's collider is its mesh's; a part's is every mesh's that went into it.
+                var its = part.element ? new List<PartMember> { Owner(part) } : part.members;
+                string holds = CollisionReport.Failed(part.node) ? "was not built"
+                    : part.node.built == CollisionReport.Built.Kept ? "keeps it"
+                    : part.node.built != CollisionReport.Built.None ? null
+                    : part.element ? "has an element with no collider" : "has no collider";
+                foreach (var member in its)
+                {
+                    if (!part.element && !members.Contains(member)) members.Add(member);
+                    if (holds != null) { if (!held.ContainsKey(member)) held[member] = holds; }
+                    else if (!CollisionReport.Empty(part.node)) made.Add(member);
+                }
+            }
+            var leftOut = LeftOutParts(root);
+            var places = new HashSet<(Transform parent, string key)>();
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var member in members)
+            {
+                keys.Add(KeyOf(member));
+                places.Add((ParentOf(member), KeyOf(member)));
+            }
+            foreach (var part in leftOut)
+            {
+                keys.Add(part.key);
+                places.Add((part.parent, part.key));
+            }
+            foreach (var hand in HandMadeUnder(root))
+            {
+                // One named after no part is the whole model's.
+                bool whole = !keys.Contains(hand.key);
+                bool Its(string key, Transform parent) => whole || IsHandMadeOf((hand.parent, hand.key), places, key, parent);
+                var its = members.FindAll(member => Its(KeyOf(member), ParentOf(member)));
+                if (!its.Exists(made.Contains)) continue;
+                var words = new CollisionReport.HandMade { name = hand.node.name };
+                var other = its.Find(member => !made.Contains(member) || held.ContainsKey(member));
+                int outside = leftOut.FindIndex(part => Its(part.key, part.parent));
+                if (other != null)
+                {
+                    words.stays = true;
+                    words.part = other.path;
+                    words.why = held.TryGetValue(other, out string why) ? why : "has no collider";
+                }
+                else if (outside >= 0)
+                {
+                    words.stays = true;
+                    words.part = leftOut[outside].name;
+                    words.why = "is left out of the generation";
+                }
+                else if ((words.holds = OtherUnder(hand.node, hand.key, out words.holdsCollision)) != null) words.stays = true;
+                else
+                {
+                    var mesh = its[0].entry?.fbxMesh;
+                    replacedHandMade.Add((hand.node, hand.node.name, mesh != null ? AssetDatabase.GetAssetPath(mesh) : null));
+                }
+                handMadeReport.Add(words);
+            }
+        }
+
+        static string KeyOf(PartMember member) =>
+            MeshNaming.GroupKey(member.entry?.renderer != null ? member.entry.renderer.name : member.name);
+
+        static Transform ParentOf(PartMember member) => member.node != null ? member.node.parent : null;
+
+        // The first node under a collision object that would leave the file with it and is not its to take: one
+        // that is no collision node, or the collision of another name (another part's, standing under this one).
+        internal static string OtherUnder(Transform node, string key, out bool collision)
+        {
+            collision = false;
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                if (!MeshNaming.IsCollision(child.name)) return child.name;
+                if (!string.Equals(MeshNaming.GroupKey(child.name), key, StringComparison.Ordinal))
+                {
+                    collision = true;
+                    return child.name;
+                }
+                string below = OtherUnder(child, key, out collision);
+                if (below != null) return below;
+            }
+            return null;
         }
 
         // A row's elements as its meshes' were found, for the tree.
@@ -1546,6 +1683,55 @@ namespace SashaRX.UnityMeshLab
         // The sources of this file the plan gives no collider of their own, by their place in the file.
         /// <summary>How many sources the last generation leaves with no collider of their own: their saved collision goes with the next save.</summary>
         internal int ClearedSources => clearedSources.Count;
+
+        /// <summary>The collision meshes made by hand that leave the file with the next save, by name.</summary>
+        internal List<string> ReplacedHandMade => replacedHandMade.ConvertAll(made => made.name);
+
+        /// <summary>What the last generation says of each collision mesh made by hand a part of which has a collider made.</summary>
+        internal IReadOnlyList<CollisionReport.HandMade> HandMadeReport => handMadeReport;
+
+        // Whether the last generation leaves something to save though it made no mesh: saved collision to take
+        // away, or a mesh made by hand to take out of the file.
+        bool HasRemovals => clearedSources.Exists(cleared => cleared.node != null) || replacedHandMade.Exists(made => made.node != null);
+
+        // The files the last generation only takes something out of.
+        IEnumerable<string> RemovalFiles()
+        {
+            foreach (var (node, _) in clearedSources)
+            {
+                if (node == null) continue;
+                var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex && e.renderer != null && e.renderer.transform == node);
+                string fbx = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
+                if (SidecarStore.IsFbxPath(fbx)) yield return fbx;
+            }
+            foreach (var (node, _, fbx) in replacedHandMade)
+                if (node != null && SidecarStore.IsFbxPath(fbx)) yield return fbx;
+        }
+
+        // The meshes made by hand that leave this file, by their place below the imported root.
+        void CollectReplacedHandMade(PreparedCollisionSidecar prepared)
+        {
+            foreach (var (node, name, fbx) in replacedHandMade)
+            {
+                if (node == null || !string.Equals(fbx, prepared.fbxPath, StringComparison.OrdinalIgnoreCase)) continue;
+                string path = HandMadePath(prepared.model, prepared.fbxPath, node);
+                if (path != null) prepared.handMade.Add(path);
+                else UvtLog.Warn($"[Collision] '{name}', made by hand, was not found in the imported FBX at its place in the scene; it stays in the file.");
+            }
+        }
+
+        // A collision object's path below the imported root of its FBX: its own in the import, or for a model put
+        // together by hand its place under the model where the import has a collision node of its name there.
+        string HandMadePath(GameObject model, string fbxPath, Transform node)
+        {
+            var original = PrefabUtility.GetCorrespondingObjectFromOriginalSource(node);
+            if (original != null && AssetDatabase.GetAssetPath(original) == fbxPath)
+                return CollisionHierarchyAnalyzer.RelativePath(original.root, original);
+            if (model == null) return null;
+            string candidate = CollisionHierarchyAnalyzer.RelativePath(ctx.LodGroup.transform, node);
+            var found = CollisionHierarchyAnalyzer.Find(model.transform, candidate);
+            return found != null && found != model.transform && found.name == node.name ? candidate : null;
+        }
 
         void CollectCleared(PreparedCollisionSidecar prepared)
         {

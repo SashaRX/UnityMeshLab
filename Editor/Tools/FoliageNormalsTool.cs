@@ -847,7 +847,7 @@ namespace SashaRX.UnityMeshLab
 
         void SaveFbx()
         {
-            string folder = EditorUtility.OpenFolderPanel("Save separate foliage FBX", Application.dataPath, "");
+            string folder = UiDialogs.OpenFolder("Save separate foliage FBX", Application.dataPath, "");
             if (string.IsNullOrEmpty(folder))
             {
                 return;

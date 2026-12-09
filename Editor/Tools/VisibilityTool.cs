@@ -938,7 +938,7 @@ namespace SashaRX.UnityMeshLab
                     if (renderer != null && renderer.enabled) renderers++;
             }
             if (renderers == 0) { SetStatus("The listed objects' renderers are already off.", false); return; }
-            if (!EditorUtility.DisplayDialog("Turn off renderers",
+            if (!UiDialogs.Ask("Turn off renderers",
                     $"Turn off {renderers} renderer(s) of {listed.Count} listed object(s)?\n\n" +
                     $"{never} Never seen, {mostly} Mostly hidden, {visible} Visible. Never seen means no surface sample was visible from any sampled eye.\n\n" +
                     "Their GameObjects and colliders stay on; Undo turns them back on.",

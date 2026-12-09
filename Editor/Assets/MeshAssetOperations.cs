@@ -895,13 +895,13 @@ namespace SashaRX.UnityMeshLab
                 string suffix = "_isolated";
                 if ((intent & FbxExportIntent.AnyUv) != 0) suffix = "_uv";
                 else if ((intent & FbxExportIntent.VertexColors) != 0) suffix = "_vcolor";
-                string picked = EditorUtility.SaveFilePanel(
+                string picked = UiDialogs.SaveFile(
                     "Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
                 while (!string.IsNullOrEmpty(picked) && taken != null && taken.Contains(System.IO.Path.GetFullPath(picked)))
                 {
-                    EditorUtility.DisplayDialog("Export FBX (isolated)",
+                    UiDialogs.Ask("Export FBX (isolated)",
                         $"{System.IO.Path.GetFileName(picked)} is already where another file of this save goes. Pick another name for {System.IO.Path.GetFileName(sourceFbxPath)}.", "OK");
-                    picked = EditorUtility.SaveFilePanel("Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
+                    picked = UiDialogs.SaveFile("Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
                 }
                 if (string.IsNullOrEmpty(picked)) return false;
                 string dataPath = Application.dataPath;
@@ -992,12 +992,21 @@ namespace SashaRX.UnityMeshLab
                 var saved = SidecarStore.LoadOrCreate(collisionTarget);
                 Undo.RecordObject(saved, "Save Collision Sidecar");
                 saved.collisionEntries = new List<CollisionMeshEntry>(collisionData.collisionEntries);
+                // The plan the collision was made by goes with it: the Collision tab reads it back for this model.
+                if (collisionData.collisionPlan != null)
+                    saved.collisionPlan = JsonUtility.FromJson<CollisionPlan.Model>(JsonUtility.ToJson(collisionData.collisionPlan));
+                // A mesh made by hand that left the file is no longer one the import puts at the root.
+                var gone = collisionData.collisionRemovals?.handMade;
+                if (gone != null && gone.Count > 0)
+                    saved.collisionAtRoot?.RemoveAll(path => gone.Exists(left => path == left || path.StartsWith(left + "/", StringComparison.Ordinal)));
                 SidecarStore.Save(saved);
             }
             bool exported;
             // The file is written though the save did not finish (an import setting could not be set):
             // its sidecar follows it, the scene keeps its working copies for the save that completes.
             bool collisionWrittenOnly = false, channelsWrittenOnly = false;
+            // The file already holds the collision asked for: nothing is written, and its sidecar follows it all the same.
+            bool collisionAlreadyThere = false;
             try
             {
                 if (collisionData != null)
@@ -1008,6 +1017,7 @@ namespace SashaRX.UnityMeshLab
                         var outcome = FbxChannelWrite.WriteOutcome(sourceFbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, outputFbxPathOverride, null, plan);
                         exported = outcome == FbxWriteOutcome.Written;
                         collisionWrittenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
+                        collisionAlreadyThere = outcome == FbxWriteOutcome.Unchanged && !isVariantExport;
                     }
                     catch (Exception ex) when (!(ex is FbxExport.PostCommitException))
                     {
@@ -1043,6 +1053,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // The sidecar holds what the file holds: a file written without an import setting has the collision.
                 if (collisionWrittenOnly) { SaveCollisionSidecar(); RelinkStandalone(); }
+                if (collisionAlreadyThere) SaveCollisionSidecar();
                 // As after a failure past the replacement: the sidecar takes the written UVs, so a later
                 // import does not replay the old ones over the file.
                 if (channelsWrittenOnly) { ApplySidecarSync(sidecar); RelinkStandalone(); }
@@ -1401,6 +1412,12 @@ namespace SashaRX.UnityMeshLab
             string sourceFbxFile = FbxExport.ResolveSourceFbxPath(ctx.MeshEntries, ctx.LodGroup, ctx.SourceFbxPath);
             var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
             if (fbxGroups.Count == 0) { UvtLog.Error("[FBX Export] No processed meshes to export."); return false; }
+            // The full save takes only the files it would change: one with nothing to write is neither asked about nor queued.
+            if (intent == FbxExportIntent.All && LeaveOutUnchangedFiles(fbxGroups) == 0)
+            {
+                UvtLog.Info("[FBX Export] Nothing to save: no file of the model holds an edit.");
+                return false;
+            }
 
             // One question for every file this save would overwrite, before anything is written.
             if (overwriteSource)
@@ -1452,6 +1469,33 @@ namespace SashaRX.UnityMeshLab
         // next write can legitimately join zero additional points in that file.
         readonly Dictionary<string, HashSet<string>> weldsAwaitingImport =
             new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        // Drops the files the full save would leave as they are: no channel edit read as the write reads it (without the
+        // lightmap UV baseline, which only takes edits away), no structure change, no weld import to retry. Each is named
+        // in the log. Answers the files left.
+        int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups)
+        {
+            var unchanged = new List<string>();
+            foreach (var kv in fbxGroups)
+            {
+                if (weldsAwaitingImport.ContainsKey(kv.Key)) continue;
+                try
+                {
+                    using var plan = FbxStructureWrite.Plan(kv.Key, kv.Value, ctx.SourceLodIndex);
+                    if (!plan.IsEmpty) continue;
+                    var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
+                    if (FbxChannelWrite.MayWriteChannels(kv.Key, entries, FbxChannelWrite.Supported)) continue;
+                }
+                // A file that cannot be read here goes on to the save, which reports why.
+                catch (Exception) { continue; }
+                unchanged.Add(kv.Key);
+            }
+            foreach (string path in unchanged) fbxGroups.Remove(path);
+            if (unchanged.Count > 0)
+                UvtLog.Info($"[FBX Export] {unchanged.Count} file(s) with nothing to save left out of the save: " +
+                    string.Join(", ", unchanged.Take(8).Select(System.IO.Path.GetFileName)) + (unchanged.Count > 8 ? ", …" : "") + ".");
+            return fbxGroups.Count;
+        }
 
         // The hub's full save, one FBX at a time, through the document edit. As a job, one file a step.
         bool ExportDocumentGroups(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource, IDisposable scope)
@@ -1607,10 +1651,15 @@ namespace SashaRX.UnityMeshLab
                     MarkUnsaved(kv.Value);
                 }
             }
-            if (failure is FbxStructureRefusalException refusal)
+            // A working mesh whose faces are not the file's is refused like a structure the document cannot take: the
+            // rebuild is offered for it, as for any refusal, instead of an error.
+            string refusalMessage = null;
+            if (failure is FbxStructureRefusalException refusal) refusalMessage = refusal.Message;
+            else if (failure is FbxChannelWrite.CornerPairingException pairing && pairing.geometryDiffers) refusalMessage = pairing.Message;
+            if (refusalMessage != null)
             {
                 UnmarkSceneEditsSaved(sourceFbxPath);
-                written = ExportAfterRefusal(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusal.Message, rebuilds);
+                written = ExportAfterRefusal(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusalMessage, rebuilds);
                 if (!written) MarkUnsaved(kv.Value);
                 done(written);
                 yield break;
@@ -1797,7 +1846,7 @@ namespace SashaRX.UnityMeshLab
             string outputFbxPath, bool overwriteSource, string reason, HierarchyExportBatch rebuilds)
         {
             UvtLog.Warn($"[FBX Export] '{sourceFbxPath}': {reason}.");
-            int choice = EditorUtility.DisplayDialogComplex("Rebuild FBX?",
+            int choice = UiDialogs.Choose("Rebuild FBX?",
                 $"'{System.IO.Path.GetFileName(sourceFbxPath)}' cannot take this save as an edit of the file:\n\n{reason}.\n\n" +
                 "A rebuild re-exports every mesh from Unity's data through the FBX Exporter: polygons become triangles, " +
                 "vertices are split at seams, vertex colours are stored as 8-bit, and the hierarchy is normalised.\n\n" +
@@ -2115,7 +2164,7 @@ namespace SashaRX.UnityMeshLab
                 string dir = System.IO.Path.GetDirectoryName(sourceFbxPath);
                 string baseName = System.IO.Path.GetFileNameWithoutExtension(sourceFbxPath);
                 exportPath = !string.IsNullOrEmpty(chosenPath) ? chosenPath
-                    : EditorUtility.SaveFilePanel("Export FBX", dir, baseName + "_uv2.fbx", "fbx");
+                    : UiDialogs.SaveFile("Export FBX", dir, baseName + "_uv2.fbx", "fbx");
                 if (string.IsNullOrEmpty(exportPath))
                 {
                     return false;

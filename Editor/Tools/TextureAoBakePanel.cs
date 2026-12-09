@@ -312,8 +312,8 @@ namespace SashaRX.UnityMeshLab
         async Task Save(Result result)
         {
             string path = lighting
-                ? EditorUtility.SaveFilePanelInProject("Save lit texture", result.name + "_Lit", "tga", "Save the lit sRGB colour texture with RLE compression.")
-                : EditorUtility.SaveFilePanelInProject("Save texture AO", result.name + "_AO", "tga", "Save linear AO texture with RLE compression.");
+                ? UiDialogs.SaveFileInProject("Save lit texture", result.name + "_Lit", "tga", "Save the lit sRGB colour texture with RLE compression.")
+                : UiDialogs.SaveFileInProject("Save texture AO", result.name + "_AO", "tga", "Save linear AO texture with RLE compression.");
             if (string.IsNullOrEmpty(path)) return;
             running = true;
             // Cancel from the strip stops a save that has not written yet; once the write starts it ends whole

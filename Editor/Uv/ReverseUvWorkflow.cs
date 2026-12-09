@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
             if (discarded.Count == 0) return true;
             var paths = UvTransferInputPreparation.FindPaths(ctx.MeshEntries);
             if (paths.Count == 0) return true;
-            return EditorUtility.DisplayDialog("Reimport for Reverse UV?",
+            return UiDialogs.Ask("Reimport for Reverse UV?",
                 "'Prepare with ordinary Transfer' reads the imported meshes without mesh compression, optimization or importer welding. "
                 + $"Reimported that way first: {NameList(paths.Select(System.IO.Path.GetFileName))}.\n\n"
                 + "The reimport resets the working chain without undo, discarding the weld, symmetry, repack, Transfer and Reverse results of "

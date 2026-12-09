@@ -438,7 +438,7 @@ namespace SashaRX.UnityMeshLab
             string name = $"Visibility_{(scenes.Length == 0 ? "Untitled" : scenes.Split(',')[0].Trim())}_{(turnedOff ? "TurnedOff" : "Result")}";
             string extension = json ? "json" : "csv";
             string folder = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string path = EditorUtility.SaveFilePanel($"Export {list}", folder, name, extension);
+            string path = UiDialogs.SaveFile($"Export {list}", folder, name, extension);
             if (string.IsNullOrEmpty(path)) return;
             try
             {

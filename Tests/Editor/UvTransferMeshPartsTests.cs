@@ -72,5 +72,41 @@ namespace SashaRX.UnityMeshLab.Tests
             var copies = MeshInstances.Copies(entries, 0, mesh => "Model.fbx");
             CollectionAssert.AreEquivalent(entries, UvTransferWorkflow.MeshPartScope(entries, "ReliefA", copies));
         }
+
+        [Test]
+        public void TickedOnlyIsNullWhenEveryMeshIsTicked()
+        {
+            Assert.IsNull(UvTransferWorkflow.TickedOnlyKeys(new[] { Entry("Door", 0), Entry("Wall", 0), Entry("Wall", 1) }));
+        }
+
+        [Test]
+        public void TickedOnlyIsNullForAModelOfOneMesh()
+        {
+            Assert.IsNull(UvTransferWorkflow.TickedOnlyKeys(new[] { Entry("Door", 0), Entry("Door", 1, include: false) }));
+        }
+
+        [Test]
+        public void TickedOnlyNamesTheMeshesWithATickedLod()
+        {
+            var keys = UvTransferWorkflow.TickedOnlyKeys(new[]
+            {
+                Entry("Door", 0, include: false), Entry("Wheel", 0), Entry("Wall", 0, include: false), Entry("Wall", 1),
+            });
+            CollectionAssert.AreEqual(new[] { "Wheel", "Wall" }, keys);
+        }
+
+        [Test]
+        public void TickedOnlyIsEmptyWhenNothingIsTicked()
+        {
+            CollectionAssert.IsEmpty(UvTransferWorkflow.TickedOnlyKeys(new[] { Entry("Door", 0, include: false), Entry("Wall", 0, include: false) }));
+        }
+
+        [Test]
+        public void ScopeOverSeveralMeshesTakesEach()
+        {
+            MeshEntry door0 = Entry("Door", 0), wall0 = Entry("Wall", 0), wheel0 = Entry("Wheel", 0), wheel1 = Entry("Wheel", 1);
+            var scope = UvTransferWorkflow.MeshPartScope(new[] { door0, wall0, wheel0, wheel1 }, new[] { "Door", "Wheel" }, null);
+            CollectionAssert.AreEquivalent(new[] { door0, wheel0, wheel1 }, scope);
+        }
     }
 }

@@ -58,7 +58,7 @@ namespace SashaRX.UnityMeshLab
         public static string PickFolder(out string error)
         {
             error = null;
-            string parent = EditorUtility.OpenFolderPanel("Save Remesh Result", Application.dataPath, "");
+            string parent = UiDialogs.OpenFolder("Save Remesh Result", Application.dataPath, "");
             if (string.IsNullOrEmpty(parent)) return null;
             parent = parent.Replace('\\', '/');
             string assets = Application.dataPath.Replace('\\', '/');

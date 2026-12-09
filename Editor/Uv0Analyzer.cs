@@ -878,6 +878,8 @@ namespace SashaRX.UnityMeshLab
             // EdgeKey = sorted pair of position group IDs
             // Value = list of (vertA, vertB) where vertA is the vertex with lower group
             var edgeMap = new Dictionary<long, List<(int vA, int vB)>>();
+            // The triangle each edge entry came from: two edges of one triangle never weld into each other.
+            var edgeTriangle = new Dictionary<long, List<int>>();
 
             for (int t = 0; t < triCount; t++)
             {
@@ -885,9 +887,9 @@ namespace SashaRX.UnityMeshLab
                 int i1 = tris[t * 3 + 1];
                 int i2 = tris[t * 3 + 2];
 
-                AddEdge(edgeMap, posGroup, i0, i1);
-                AddEdge(edgeMap, posGroup, i1, i2);
-                AddEdge(edgeMap, posGroup, i2, i0);
+                AddEdge(edgeMap, edgeTriangle, posGroup, i0, i1, t);
+                AddEdge(edgeMap, edgeTriangle, posGroup, i1, i2, t);
+                AddEdge(edgeMap, edgeTriangle, posGroup, i2, i0, t);
             }
 
             // ── 3. Union-Find for vertex merging ──
@@ -899,6 +901,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var edges = kv.Value;
                 if (edges.Count < 2) continue;
+                var owners = edgeTriangle[kv.Key];
 
                 // Compare all pairs of triangle-edges sharing this geometric edge
                 for (int a = 0; a < edges.Count; a++)
@@ -907,6 +910,9 @@ namespace SashaRX.UnityMeshLab
                     {
                         var eA = edges[a];
                         var eB = edges[b];
+                        // A sliver whose two corners sit within posEps of each other has two edges to its third
+                        // corner under one key: welding them would join its own corners and drop its face.
+                        if (owners[a] == owners[b]) continue;
 
                         // Already same vertices? Skip
                         if (welds.Connected(eA.vA, eB.vA) && welds.Connected(eA.vB, eB.vB))
@@ -948,6 +954,22 @@ namespace SashaRX.UnityMeshLab
             }
 
             if (weldCount == 0) return mesh;
+
+            // ── 3a. A weld never takes a face away: a triangle whose distinct corners now share one vertex would leave
+            // the mesh with fewer faces than its file, which no channel save can carry. Such a mesh is left unwelded.
+            int collapsed = 0;
+            for (int t = 0; t < triCount; t++)
+            {
+                int i0 = tris[t * 3], i1 = tris[t * 3 + 1], i2 = tris[t * 3 + 2];
+                int r0 = welds.Find(i0), r1 = welds.Find(i1), r2 = welds.Find(i2);
+                if ((i0 != i1 && r0 == r1) || (i1 != i2 && r1 == r2) || (i0 != i2 && r0 == r2)) collapsed++;
+            }
+            if (collapsed > 0)
+            {
+                UvtLog.Warn($"[UV0Fix] UvEdgeWeld '{mesh.name}': the weld would join corners of {collapsed} triangle(s) and drop their faces; " +
+                    "the mesh is left unwelded so its faces stay those of its file.");
+                return mesh;
+            }
 
             // ── 3b. VALIDATE: ensure merged vertices are actually co-located ──
             // SpatialKey uses XOR hash which can have collisions — two vertices at
@@ -1181,8 +1203,8 @@ namespace SashaRX.UnityMeshLab
             return existing;
         }
 
-        static void AddEdge(Dictionary<long, List<(int vA, int vB)>> edgeMap,
-                            int[] posGroup, int i0, int i1)
+        static void AddEdge(Dictionary<long, List<(int vA, int vB)>> edgeMap, Dictionary<long, List<int>> edgeTriangle,
+                            int[] posGroup, int i0, int i1, int triangle)
         {
             int gA = posGroup[i0], gB = posGroup[i1];
             // Normalize: lower group first
@@ -1192,8 +1214,12 @@ namespace SashaRX.UnityMeshLab
 
             long key = ((long)gA << 32) | (uint)gB;
             if (!edgeMap.ContainsKey(key))
+            {
                 edgeMap[key] = new List<(int, int)>();
+                edgeTriangle[key] = new List<int>();
+            }
             edgeMap[key].Add((vLow, vHigh));
+            edgeTriangle[key].Add(triangle);
         }
 
         // ═══════════════════════════════════════════════════════════

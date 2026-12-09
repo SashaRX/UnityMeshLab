@@ -202,7 +202,7 @@ namespace SashaRX.UnityMeshLab
             window.what = what;
             float listHeight = Mathf.Clamp(choice.rows.Count, 3, 12) * UiTheme.RowHeight;
             window.minSize = new Vector2(UiTheme.ResultMinWidth + UiTheme.SettingsWidth * .5f, listHeight + UiTheme.StackedListHeight * .5f);
-            window.ShowModalUtility();
+            UiDialogs.ShowModal(window);
             return window.result;
         }
 

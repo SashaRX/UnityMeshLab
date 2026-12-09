@@ -399,9 +399,22 @@ namespace SashaRX.UnityMeshLab
             else if (UiStageRow.Switch(Stage(5), ref stageRunTransfer)) DrawTransferStage();
 
             UiSection.Gap();
-            if (UiActions.Primary("Run Full Pipeline",
-                    "Run every stage switched on, in order: Analyze, Weld, Symmetry Split, Repack, Transfer.", RunBlockedBy))
-                FireAndForget(ExecFullPipelineAsync, "Run Full Pipeline");
+            // With some meshes unticked in the list the run takes only the ticked ones; the others keep their UV2.
+            var tickedOnly = TickedOnly;
+            int partCount = tickedOnly == null ? 0 : panelParts?.Count ?? MeshParts(ctx.MeshEntries).Count;
+            string runLabel = tickedOnly == null ? "Run Full Pipeline"
+                : "Run Ticked Only  (" + tickedOnly.Count + " / " + partCount + ")";
+            string runTooltip = tickedOnly == null
+                ? "Run every stage switched on, in order: Analyze, Weld, Symmetry Split, Repack, Transfer, for every mesh."
+                : "Run every stage switched on for the meshes ticked in the list at the right only ("
+                    + string.Join(", ", tickedOnly.Take(5)) + (tickedOnly.Count > 5 ? ", …" : "") + "), each with its LODs. "
+                    + "The unticked meshes keep the UV2 they have. "
+                    + (ctx.RepackPerMesh ? "Each ticked mesh gets an atlas of its own (Atlas per mesh)."
+                        : "The ticked meshes share one new atlas of their own. Tick every mesh (All) for one atlas over the whole model.");
+            string runBlocked = RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
+                ? "No mesh is ticked in the list at the right. Tick the meshes to run, or All." : null);
+            if (UiActions.Primary(runLabel, runTooltip, runBlocked))
+                FireAndForget(ExecRunPipelineAsync, runLabel.Trim());
 
             if (!WithoutLodGroup)
             {
