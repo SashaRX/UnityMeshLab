@@ -14,11 +14,14 @@ public static class Obj {
     var V = new List<Vector3>(); var faces = new Dictionary<string, List<int>>(); var order = new List<string>(); List<int> cur = null;
     foreach (var line in File.ReadLines(path)) {
       if (line.StartsWith("v ")) { var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries); V.Add(new Vector3(F(p[1]), F(p[2]), F(p[3]))); }
-      else if (line.StartsWith("g ")) { var n = line.Substring(2).Trim(); if (!faces.TryGetValue(n, out cur)) { faces[n] = cur = new List<int>(); order.Add(n); } }
+      // A group or an object starts a mesh; faces before either belong to a mesh named after the file.
+      else if (line.StartsWith("g ") || line.StartsWith("o ")) cur = Faces(line.Substring(2).Trim());
       else if (line.StartsWith("f ")) { var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries); var idx = new int[p.Length - 1];
+        cur ??= Faces(Path.GetFileNameWithoutExtension(path));
         for (int i = 1; i < p.Length; i++) idx[i - 1] = int.Parse(p[i].Split('/')[0]) - 1;
         for (int i = 1; i + 1 < idx.Length; i++) { cur.Add(idx[0]); cur.Add(idx[i]); cur.Add(idx[i + 1]); } }
     }
+    List<int> Faces(string n) { if (!faces.TryGetValue(n, out var list)) { faces[n] = list = new List<int>(); order.Add(n); } return list; }
     var result = new List<Group>();
     foreach (var n in order) { var f = faces[n]; if (f.Count == 0) continue;
       var map = new Dictionary<int, int>(); var pos = new List<Vector3>(); var ind = new int[f.Count];
@@ -37,9 +40,7 @@ public static class Obj {
   }
   // The names are read by the package's own rules.
   public static bool IsCollision(string n) => MeshNaming.IsCollision(n);
-  public static List<Group> Sources(List<Group> all) {
-    var lod0 = all.Where(g => !IsCollision(g.name) && MeshNaming.LodIndex(g.name) == 0).ToList();
-    if (lod0.Count > 0) return lod0;
-    return all.Where(g => !IsCollision(g.name) && !MeshNaming.HasLodSuffix(g.name)).ToList();
-  }
+  // What a collider is made for: every mesh but the collision meshes and the LOD levels above 0.
+  public static List<Group> Sources(List<Group> all) =>
+    all.Where(g => !IsCollision(g.name) && (!MeshNaming.HasLodSuffix(g.name) || MeshNaming.LodIndex(g.name) == 0)).ToList();
 }}

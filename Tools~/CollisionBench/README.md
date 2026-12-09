@@ -14,9 +14,10 @@ Methods: `shapes` (the collision shapes pipeline, `CollisionShapes.Build`; setti
 environment: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`), `simplified` and `convex` (the generator
 before it, through `CollisionMeshBuilder`). Several are given comma separated.
 
-A model is one OBJ; its groups are its meshes. A group named as a collision mesh (`_COL`,
-`_Collider`, `_Collision`, read by `MeshNaming`) is the hand-made collider: it is left out of the
-source and measured as the method `hand`. LOD levels above 0 are left out too.
+A model is one OBJ; its groups (`g`, or objects `o`) are its meshes. A group named as a
+collision mesh (`_COL`, `_Collider`, `_Collision`, read by `MeshNaming`) is the hand-made
+collider: it is left out of the source and measured as the method `hand`. LOD levels above 0
+are left out too; a mesh without a LOD suffix is always part of the source.
 
 ## What comes out
 
