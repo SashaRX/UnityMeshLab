@@ -5265,18 +5265,6 @@ namespace SashaRX.UnityMeshLab
         //  Used to pick between transform and interpolation per shell
         // ═══════════════════════════════════════════════════════════
 
-        static Vector3 ComputeShellAvgNormal(UvShell shell, Vector3[] normals)
-        {
-            if (normals == null || normals.Length == 0) return Vector3.up;
-            Vector3 sum = Vector3.zero;
-            foreach (int vi in shell.vertexIndices)
-            {
-                if (vi < normals.Length)
-                    sum += normals[vi];
-            }
-            return sum.sqrMagnitude > 1e-8f ? sum.normalized : Vector3.up;
-        }
-
         internal static int CountShellIssues(List<int> faceIndices, int[] tris, Vector3[] positions,
             Dictionary<int, Vector2> candidateUv2)
         {
@@ -5304,37 +5292,6 @@ namespace SashaRX.UnityMeshLab
             return issues;
         }
 
-        static float ComputeShellStretchMedian(List<int> faceIndices, int[] tris, Vector2[] uv0,
-            Dictionary<int, Vector2> candidateUv2)
-        {
-            if (candidateUv2 == null || candidateUv2.Count == 0)
-                return float.NaN;
-
-            var ratios = new List<float>(faceIndices.Count);
-            foreach (int f in faceIndices)
-            {
-                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                if (i0 >= uv0.Length || i1 >= uv0.Length || i2 >= uv0.Length) continue;
-                if (!candidateUv2.TryGetValue(i0, out var a2) ||
-                    !candidateUv2.TryGetValue(i1, out var b2) ||
-                    !candidateUv2.TryGetValue(i2, out var c2))
-                    continue;
-
-                var a0 = uv0[i0]; var b0 = uv0[i1]; var c0 = uv0[i2];
-                float area0 = Mathf.Abs(SignedArea2D(a0, b0, c0));
-                if (area0 < 1e-10f) continue;
-
-                float area2 = Mathf.Abs(SignedArea2D(a2, b2, c2));
-                ratios.Add(area2 / area0);
-            }
-
-            if (ratios.Count == 0)
-                return float.NaN;
-
-            ratios.Sort();
-            return ratios[ratios.Count / 2];
-        }
-
         // ═══════════════════════════════════════════════════════════
         //  3D point-to-triangle distance (world space)
         // ═══════════════════════════════════════════════════════════
@@ -5355,50 +5312,6 @@ namespace SashaRX.UnityMeshLab
             out float u, out float v, out float w)
         {
             return TriangleBvh2D.PointToTri2D(p, a, b, c, out u, out v, out w);
-        }
-
-        static float SignedArea2D(Vector2 a, Vector2 b, Vector2 c)
-        {
-            return (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-        }
-
-        /// <summary>
-        /// Affine UV0→UV2 map through a single source triangle with extrapolation limit.
-        /// Computes raw barycentric coords in source UV0 triangle and applies them
-        /// to source UV2 triangle. When any barycentric exceeds the extrapolation
-        /// limit, clamps all three to prevent thin-shell UV2 from crossing into
-        /// neighboring shells.  Preserves winding by construction.
-        /// </summary>
-        const float kAffineMaxExtrap = 0.5f;
-        static Vector2 AffineUv0ToUv2(Vector2 p, Vector2 a0, Vector2 b0, Vector2 c0,
-            Vector2 a2, Vector2 b2, Vector2 c2, float invDet)
-        {
-            float dx = p.x - a0.x, dy = p.y - a0.y;
-            float bx = b0.x - a0.x, by = b0.y - a0.y;
-            float cx = c0.x - a0.x, cy = c0.y - a0.y;
-            float u = (dx * cy - cx * dy) * invDet; // weight for b0/b2
-            float v = (bx * dy - dx * by) * invDet; // weight for c0/c2
-            float w = 1f - u - v;                   // weight for a0/a2
-
-            // Limit extrapolation to prevent thin-strip overlap
-            float minB = Mathf.Min(w, Mathf.Min(u, v));
-            float maxB = Mathf.Max(w, Mathf.Max(u, v));
-            if (minB < -kAffineMaxExtrap || maxB > 1f + kAffineMaxExtrap)
-            {
-                // Clamp barycentrics and renormalize
-                u = Mathf.Clamp(u, -kAffineMaxExtrap, 1f + kAffineMaxExtrap);
-                v = Mathf.Clamp(v, -kAffineMaxExtrap, 1f + kAffineMaxExtrap);
-                w = 1f - u - v;
-                // If w is also out of range, renormalize all
-                if (w < -kAffineMaxExtrap || w > 1f + kAffineMaxExtrap)
-                {
-                    w = Mathf.Clamp(w, -kAffineMaxExtrap, 1f + kAffineMaxExtrap);
-                    float s = u + v + w;
-                    if (Mathf.Abs(s) > 1e-8f) { float inv = 1f / s; u *= inv; v *= inv; w *= inv; }
-                }
-            }
-
-            return a2 * w + b2 * u + c2 * v;
         }
 
         static float ComputeSignedArea(int[] tris, Vector2[] uvs, List<int> faces)
