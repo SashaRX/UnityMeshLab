@@ -658,7 +658,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             if (!FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(VertexColorIntent(-1)) + " only (the mesh topology stays as it is)",
-                    new[] { (sourceFbxPath, ctx.MeshEntries.Count(e => e != null && e.include)) }).Contains(sourceFbxPath))
+                    new[] { (sourceFbxPath, ctx.MeshEntries.Count(e => e != null && e.include)) },
+                    changes: FbxSaveChanges.OfIntent(VertexColorIntent(-1))).Contains(sourceFbxPath))
                 return;
 
             ExportVertexColorsToFbxCore(sourceFbxPath, ctx.MeshEntries);
@@ -910,7 +911,8 @@ namespace SashaRX.UnityMeshLab
             {
                 // Asked already, with the save's other files; else this file alone.
                 var approved = approvedOverwrites
-                    ?? FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(intent), new[] { (sourceFbxPath, -1) });
+                    ?? FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(intent), new[] { (sourceFbxPath, -1) },
+                        changes: FbxSaveChanges.OfIntent(intent));
                 if (!approved.Contains(sourceFbxPath)) return false;
             }
             else
@@ -2276,7 +2278,7 @@ namespace SashaRX.UnityMeshLab
                 // Asked already with the save's other files; else this file alone. The original is kept as a .fbx.bak
                 // under Library/MeshLab until the next save of this file.
                 approved ??= FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "the whole model, rebuilt through the FBX Exporter (a .fbx.bak of the original is kept under Library/MeshLab)",
-                    new[] { (sourceFbxPath, -1) }, rewrites: true);
+                    new[] { (sourceFbxPath, -1) }, rewrites: true, changes: "rebuilt whole by the FBX Exporter");
                 if (!approved.Contains(sourceFbxPath)) return false;
                 exportPath = sourceFbxPath;
                 string fullMeta = fullSourcePath + ".meta";
