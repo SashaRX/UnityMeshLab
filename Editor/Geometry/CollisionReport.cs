@@ -1,6 +1,8 @@
 // CollisionReport.cs — what a generation made of each source node, as the Collision tab words it:
 // what was built, its triangles, how well it fits, a proxy's parts, the ones left out and the tolerance
-// raised for Max Triangles, one shape's kind and how far it stands from the model, the part groups joined for Max Hulls, the opening left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
+// raised for Max Triangles, one shape's kind and how far it stands from the model, a wrap's cells, a part
+// left with its hand-made mesh or with no collider, why Auto chose its method, the part groups joined for
+// Max Hulls, the opening left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
 
 using System.Collections.Generic;
 using System.Text;
@@ -10,7 +12,18 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CollisionReport
     {
-        internal enum Built { Simplified, Hulls, Failed, Proxy, Shape }
+        internal enum Built
+        {
+            Simplified, Hulls, Failed, Proxy, Shape,
+            /// <summary>A shell wrapped around the part.</summary>
+            Wrap,
+            /// <summary>One of the part's LOD meshes as it is.</summary>
+            Lod,
+            /// <summary>Nothing made: the collision mesh made by hand stays.</summary>
+            Kept,
+            /// <summary>Nothing made: the part has no collider.</summary>
+            None,
+        }
 
         internal sealed class Node
         {
@@ -52,6 +65,12 @@ namespace SashaRX.UnityMeshLab
             internal int corners;
             /// <summary>One shape, model units: how far it stands from the model at most, and the model's size (its bounds diagonal).</summary>
             internal float air, size;
+            /// <summary>A part of the plan: why Auto chose its method (null where the row named it), and the meshes joined into it.</summary>
+            internal string why;
+            internal int members;
+            /// <summary>Wrap: closed pieces of the shell, and a cell's side in model units. LOD: the level taken.</summary>
+            internal int pieces, lod;
+            internal float cell;
             internal CollisionFit.Fit fit = CollisionFit.None;
 
             internal string Name => string.IsNullOrEmpty(path) ? mesh : path;
@@ -59,6 +78,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Not built, or built with an opening closed that should stay open.</summary>
         internal static bool Failed(Node node) => node.built == Built.Failed;
+
+        /// <summary>Nothing was to be made: the hand-made mesh stays, or the part has no collider.</summary>
+        internal static bool Empty(Node node) => node.built == Built.Kept || node.built == Built.None;
         internal static bool HasWarning(Node node) =>
             node.built != Built.Failed && (node.closedOpening > 0 || Raised(node) || node.built == Built.Proxy && node.overLimit);
 
@@ -70,8 +92,11 @@ namespace SashaRX.UnityMeshLab
         internal static string Headline(Node node)
         {
             if (node.built == Built.Failed) return $"{node.Name}: not built";
+            if (node.built == Built.Kept) return $"{node.Name}: the hand-made collision mesh is kept";
+            if (node.built == Built.None) return $"{node.Name}: no collider";
             string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Proxy ? Proxy(node)
-                : node.built == Built.Shape ? Shape(node) : Hulls(node);
+                : node.built == Built.Shape ? Shape(node) : node.built == Built.Wrap ? Wrap(node)
+                : node.built == Built.Lod ? $"LOD{node.lod} as it is" : Hulls(node);
             return Invariant($"{node.Name}: {what}, {node.sourceTriangles:N0} → {node.resultTriangles:N0} tris");
         }
 
@@ -84,10 +109,16 @@ namespace SashaRX.UnityMeshLab
                 lines.Add(node.error ?? "No result");
                 return lines;
             }
+            if (!string.IsNullOrEmpty(node.why)) lines.Add("Auto: " + node.why);
+            if (node.members > 1) lines.Add($"{node.members} meshes joined into it");
+            if (Empty(node)) return lines;
             if (node.fit.Measured)
                 lines.Add(Invariant($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average") +
                           (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}")
-                              : node.built == Built.Proxy ? Invariant($"; tolerance {node.tolerance:0.####}") : ""));
+                              : node.built == Built.Proxy || node.built == Built.Wrap ? Invariant($"; tolerance {node.tolerance:0.####}") : ""));
+            if (node.built == Built.Wrap)
+                lines.Add(Invariant($"Cells of {node.cell:0.####} units: a gap narrower than a cell is closed, a part thinner than one is thickened or lost") +
+                          (node.leftOutParts > 0 ? $"; {Pieces(node.leftOutParts)} smaller than the detail left out" : ""));
             if (node.built == Built.Proxy)
             {
                 if (Raised(node))
@@ -157,6 +188,20 @@ namespace SashaRX.UnityMeshLab
         /// <summary>One shape in words: a hull with its corners, or the primitive.</summary>
         internal static string Shape(Node node) => node.shape == "hull" ? $"hull of {node.corners} corners" : node.shape;
 
+        static string Wrap(Node node) => node.pieces == 1 ? "wrap of 1 piece" : $"wrap of {node.pieces} pieces";
+
+        /// <summary>A method of the plan as the tab names it.</summary>
+        internal static string Method(CollisionPlan.Method method)
+        {
+            switch (method)
+            {
+                case CollisionPlan.Method.Inherit: return "As Above";
+                case CollisionPlan.Method.Lod: return "LOD";
+                case CollisionPlan.Method.Keep: return "Keep Hand-made";
+                default: return method.ToString();
+            }
+        }
+
         static string Proxy(Node node)
         {
             int parts = node.boxes + node.hulls + node.surfaces;
@@ -175,7 +220,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var node in nodes)
             {
                 if (node.built == Built.Failed) failed++;
-                else triangles += node.resultTriangles;
+                else if (!Empty(node)) triangles += node.resultTriangles;
             }
             text.Append(Invariant($"Collision: {nodes.Count} source node(s), {triangles:N0} tris"));
             if (failed > 0) text.Append($", {failed} not built");

@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab
             public float minDetail = -1;
             /// <summary>Most corners of a hull.</summary>
             public int maxVertices = -1;
+            /// <summary>Proxy: most triangles of the part's collider; 0 is no limit.</summary>
+            public int maxTriangles = -1;
             /// <summary>Wrap: cells of the grid along the part's longest side.</summary>
             public int resolution = -1;
             /// <summary>Primitive: which (<see cref="CollisionConvex.Want"/>: Primitive for the closest, Box, Capsule, Sphere).</summary>
@@ -68,7 +70,7 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Lod: which level.</summary>
             public int lod = -1;
 
-            internal bool SetsNothing => method == Method.Inherit && tolerance < 0 && minDetail < 0 && maxVertices < 0 && resolution < 0 && primitive < 0 && lod < 0;
+            internal bool SetsNothing => method == Method.Inherit && tolerance < 0 && minDetail < 0 && maxVertices < 0 && maxTriangles < 0 && resolution < 0 && primitive < 0 && lod < 0;
         }
 
         /// <summary>The plan as it is stored: the model's target and the rows that set something.</summary>
@@ -81,7 +83,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Which settings a row sets itself.</summary>
         [Flags]
-        internal enum Sets { None = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64 }
+        internal enum Sets { None = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64, MaxTriangles = 128 }
 
         /// <summary>A row's settings with everything it takes from above filled in.</summary>
         internal struct Resolved
@@ -89,7 +91,7 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Never <see cref="Method.Inherit"/>.</summary>
             internal Method method;
             internal float tolerance, minDetail;
-            internal int maxVertices, resolution, lod;
+            internal int maxVertices, maxTriangles, resolution, lod;
             internal CollisionConvex.Want primitive;
             /// <summary>What the row itself sets; the rest came from above.</summary>
             internal Sets own;
@@ -102,6 +104,7 @@ namespace SashaRX.UnityMeshLab
             tolerance = CollisionProxy.Settings.Default.tolerance,
             minDetail = CollisionProxy.Settings.Default.minDetail,
             maxVertices = CollisionProxy.Settings.Default.maxVertices,
+            maxTriangles = CollisionProxy.Settings.Default.maxTriangles,
             resolution = CollisionWrap.Settings.Default.resolution,
             primitive = CollisionConvex.Want.Primitive,
             lod = 1,
@@ -176,6 +179,7 @@ namespace SashaRX.UnityMeshLab
                 if (row.tolerance >= 0) { resolved.tolerance = row.tolerance; resolved.own |= Sets.Tolerance; }
                 if (row.minDetail >= 0) { resolved.minDetail = row.minDetail; resolved.own |= Sets.MinDetail; }
                 if (row.maxVertices >= 0) { resolved.maxVertices = row.maxVertices; resolved.own |= Sets.MaxVertices; }
+                if (row.maxTriangles >= 0) { resolved.maxTriangles = row.maxTriangles; resolved.own |= Sets.MaxTriangles; }
                 if (row.resolution >= 0) { resolved.resolution = row.resolution; resolved.own |= Sets.Resolution; }
                 if (row.primitive >= 0) { resolved.primitive = (CollisionConvex.Want)row.primitive; resolved.own |= Sets.Primitive; }
                 if (row.lod >= 0) { resolved.lod = row.lod; resolved.own |= Sets.Lod; }
@@ -240,6 +244,38 @@ namespace SashaRX.UnityMeshLab
                 decision.blocked = "The model has no collision mesh made by hand for this part";
             return decision;
         }
+
+        // ── The generators' settings ──
+
+        /// <summary>Which settings a method reads: the ones the tab shows on a row made by it.</summary>
+        internal static Sets Uses(Method method)
+        {
+            switch (method)
+            {
+                case Method.Auto:
+                case Method.Proxy: return Sets.Tolerance | Sets.MinDetail | Sets.MaxVertices | Sets.MaxTriangles;
+                case Method.Wrap: return Sets.Resolution | Sets.Tolerance | Sets.MinDetail;
+                case Method.Hull: return Sets.Tolerance | Sets.MaxVertices;
+                case Method.Primitive: return Sets.Primitive;
+                case Method.Lod: return Sets.Lod;
+                default: return Sets.None;
+            }
+        }
+
+        internal static CollisionProxy.Settings Proxy(Resolved row) => new CollisionProxy.Settings
+            { tolerance = row.tolerance, maxTriangles = row.maxTriangles, minDetail = row.minDetail, maxVertices = row.maxVertices };
+
+        internal static CollisionWrap.Settings Wrap(Resolved row) => new CollisionWrap.Settings
+            { resolution = row.resolution, tolerance = row.tolerance, minDetail = row.minDetail };
+
+        /// <summary>One convex shape: the hull, or for <see cref="Method.Primitive"/> the primitive the row names (the closest where it names none).</summary>
+        internal static CollisionConvex.Settings Shape(Resolved row, Method method) => new CollisionConvex.Settings
+        {
+            want = method != Method.Primitive ? CollisionConvex.Want.Hull
+                : row.primitive == CollisionConvex.Want.Hull ? CollisionConvex.Want.Primitive : row.primitive,
+            tolerance = row.tolerance,
+            maxVertices = row.maxVertices,
+        };
 
         // ── Parts ──
 

@@ -215,5 +215,111 @@ namespace SashaRX.UnityMeshLab.Tests
             node.coacdUnavailable = true;
             StringAssert.Contains("V-HACD decomposed every part", CollisionReport.Engines(node));
         }
+
+        [Test]
+        public void APresetOnAPlanSetsTheModelsRow_AndIsFoundFromIt()
+        {
+            for (int i = 0; i < CollisionPresets.All.Length; i++)
+            {
+                var preset = CollisionPresets.All[i];
+                var plan = new CollisionPlan.Model();
+                // A row below the model's keeps what it set.
+                CollisionPlan.Edit(plan, "Wheel[0]").method = CollisionPlan.Method.Primitive;
+                bool applied = CollisionPresets.Apply(preset, plan);
+                Assert.AreEqual(preset.method == CollisionPresets.Method.Proxy || preset.method == CollisionPresets.Method.Shape, applied, preset.name);
+                Assert.AreEqual(applied ? i : -1, CollisionPresets.Matching(plan), preset.name);
+                Assert.AreEqual(CollisionPlan.Method.Primitive, CollisionPlan.Resolve(plan, "Wheel[0]").method, preset.name);
+                if (!applied) continue;
+                var row = CollisionPlan.Resolve(plan, "");
+                Assert.AreEqual(preset.method == CollisionPresets.Method.Proxy ? CollisionPlan.Target.Static : CollisionPlan.Target.Dynamic, plan.target, preset.name);
+                Assert.IsNull(CollisionPlan.Decide(row, plan.target, new CollisionPlan.Facts { sizeShare = 1, hullAir = -1, lods = 1 }).blocked, preset.name);
+            }
+        }
+
+        [Test]
+        public void APresetReplacesWhatTheModelsRowSetBefore()
+        {
+            var plan = new CollisionPlan.Model();
+            var row = CollisionPlan.Edit(plan, "");
+            row.method = CollisionPlan.Method.Wrap;
+            row.resolution = 128;
+            row.maxTriangles = 300;
+            CollisionPresets.Apply(CollisionPresets.All[CollisionPresets.DefaultIndex], plan);
+            var resolved = CollisionPlan.Resolve(plan, "");
+            Assert.AreEqual(CollisionPlan.Method.Proxy, resolved.method);
+            Assert.AreEqual(0, resolved.maxTriangles);
+            Assert.AreEqual(CollisionWrap.Settings.Default.resolution, resolved.resolution);
+        }
+
+        [Test]
+        public void APlanTheUserChanged_IsNoPreset()
+        {
+            var plan = new CollisionPlan.Model();
+            Assert.AreEqual(-1, CollisionPresets.Matching(plan), "Auto is no preset.");
+            CollisionPresets.Apply(CollisionPresets.All[CollisionPresets.DefaultIndex], plan);
+            CollisionPlan.Edit(plan, "").tolerance = .03f;
+            Assert.AreEqual(-1, CollisionPresets.Matching(plan));
+            CollisionPresets.Apply(CollisionPresets.All[CollisionPresets.DefaultIndex], plan);
+            plan.target = CollisionPlan.Target.Dynamic;
+            Assert.AreEqual(-1, CollisionPresets.Matching(plan), "A proxy on a model that moves is no preset.");
+        }
+
+        [Test]
+        public void AWrapSaysItsPiecesAndItsCells()
+        {
+            var node = new CollisionReport.Node
+            {
+                path = "Rubble", built = CollisionReport.Built.Wrap, sourceTriangles = 5000, resultTriangles = 340,
+                pieces = 2, cell = .05f, tolerance = .04f, leftOutParts = 3,
+            };
+            Assert.AreEqual("Rubble: wrap of 2 pieces, 5,000 → 340 tris", CollisionReport.Headline(node));
+            var remarks = CollisionReport.Remarks(node);
+            Assert.AreEqual(1, remarks.Count);
+            StringAssert.StartsWith("Cells of 0.05 units", remarks[0]);
+            StringAssert.EndsWith("; 3 pieces smaller than the detail left out", remarks[0]);
+            Assert.IsFalse(CollisionReport.HasWarning(node));
+        }
+
+        [Test]
+        public void APartOfThePlanSaysWhyAutoChoseIt_AndWhatWasJoined()
+        {
+            var node = new CollisionReport.Node
+            {
+                path = "Wheels[0]", built = CollisionReport.Built.Shape, shape = "hull", corners = 12, sourceTriangles = 800, resultTriangles = 20,
+                air = .01f, size = 1f, why = "a convex shape follows it", members = 4,
+            };
+            var remarks = CollisionReport.Remarks(node);
+            Assert.AreEqual("Auto: a convex shape follows it", remarks[0]);
+            Assert.AreEqual("4 meshes joined into it", remarks[1]);
+            Assert.AreEqual(3, remarks.Count);
+        }
+
+        [Test]
+        public void APartWithNothingMade_SaysWhichAndWhy_AndCountsNoTriangles()
+        {
+            var kept = new CollisionReport.Node { path = "Body[0]", built = CollisionReport.Built.Kept, why = "a collision mesh made by hand is in the model", sourceTriangles = 900 };
+            var none = new CollisionReport.Node { path = "Bolt[0]", built = CollisionReport.Built.None, sourceTriangles = 40 };
+            var lod = new CollisionReport.Node { path = "Seat[0]", built = CollisionReport.Built.Lod, lod = 2, sourceTriangles = 900, resultTriangles = 120 };
+            Assert.AreEqual("Body[0]: the hand-made collision mesh is kept", CollisionReport.Headline(kept));
+            CollectionAssert.AreEqual(new[] { "Auto: a collision mesh made by hand is in the model" }, CollisionReport.Remarks(kept));
+            Assert.AreEqual("Bolt[0]: no collider", CollisionReport.Headline(none));
+            Assert.IsEmpty(CollisionReport.Remarks(none));
+            Assert.AreEqual("Seat[0]: LOD2 as it is, 900 → 120 tris", CollisionReport.Headline(lod));
+            Assert.IsTrue(CollisionReport.Empty(kept));
+            Assert.IsTrue(CollisionReport.Empty(none));
+            Assert.IsFalse(CollisionReport.Empty(lod));
+            Assert.IsFalse(CollisionReport.Failed(kept));
+            StringAssert.StartsWith("Collision: 3 source node(s), 120 tris", CollisionReport.Text(new[] { kept, none, lod }));
+        }
+
+        [Test]
+        public void TheMethodsAreNamedAsTheTabShowsThem()
+        {
+            Assert.AreEqual("As Above", CollisionReport.Method(CollisionPlan.Method.Inherit));
+            Assert.AreEqual("Auto", CollisionReport.Method(CollisionPlan.Method.Auto));
+            Assert.AreEqual("LOD", CollisionReport.Method(CollisionPlan.Method.Lod));
+            Assert.AreEqual("Keep Hand-made", CollisionReport.Method(CollisionPlan.Method.Keep));
+            Assert.AreEqual("Join", CollisionReport.Method(CollisionPlan.Method.Join));
+        }
     }
 }

@@ -80,6 +80,45 @@ namespace SashaRX.UnityMeshLab
             return -1;
         }
 
+        /// <summary>
+        /// A preset on a plan of parts: the model's row takes the preset's method and settings (a proxy on a model
+        /// that stands still, one shape on a model that moves), the rows below keep what they set. A preset of
+        /// another method (Surface) is not a plan's and changes nothing.
+        /// </summary>
+        internal static bool Apply(Preset preset, CollisionPlan.Model plan)
+        {
+            if (preset.method != Method.Proxy && preset.method != Method.Shape) return false;
+            CollisionPlan.Reset(plan, "");
+            var row = CollisionPlan.Edit(plan, "");
+            if (preset.method == Method.Proxy)
+            {
+                plan.target = CollisionPlan.Target.Static;
+                row.method = CollisionPlan.Method.Proxy;
+                row.tolerance = preset.proxy.tolerance;
+                row.minDetail = preset.proxy.minDetail;
+                row.maxVertices = preset.proxy.maxVertices;
+                row.maxTriangles = preset.proxy.maxTriangles;
+                return true;
+            }
+            plan.target = CollisionPlan.Target.Dynamic;
+            row.method = preset.shape.want == CollisionConvex.Want.Hull ? CollisionPlan.Method.Hull : CollisionPlan.Method.Primitive;
+            if (row.method == CollisionPlan.Method.Primitive) row.primitive = (int)preset.shape.want;
+            row.tolerance = preset.shape.tolerance;
+            row.maxVertices = preset.shape.maxVertices;
+            return true;
+        }
+
+        /// <summary>The preset a plan's model row is, or -1: by its method and that method's settings, whatever the rows below set.</summary>
+        internal static int Matching(CollisionPlan.Model plan)
+        {
+            var row = CollisionPlan.Resolve(plan, "");
+            if (row.method == CollisionPlan.Method.Proxy && plan.target == CollisionPlan.Target.Static)
+                return Matching(Method.Proxy, CollisionPlan.Proxy(row), default, default);
+            if ((row.method == CollisionPlan.Method.Hull || row.method == CollisionPlan.Method.Primitive) && plan.target == CollisionPlan.Target.Dynamic)
+                return Matching(Method.Shape, default, default, CollisionPlan.Shape(row, row.method));
+            return -1;
+        }
+
         static bool SameProxy(CollisionProxy.Settings a, CollisionProxy.Settings b) =>
             Mathf.Approximately(a.tolerance, b.tolerance) && a.maxTriangles == b.maxTriangles &&
             Mathf.Approximately(a.minDetail, b.minDetail) && a.maxVertices == b.maxVertices;

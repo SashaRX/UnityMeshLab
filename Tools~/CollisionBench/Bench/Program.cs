@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using SashaRX.UnityMeshLab;
+using static System.FormattableString;
 
 namespace Bench
 {
@@ -18,7 +19,7 @@ namespace Bench
                 return new NUnitLite.AutoRun(typeof(Program).Assembly).Execute(args.Skip(1).ToArray());
             if (args.Length < 3)
             {
-                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: proxy, wrap, hull, primitive, shapes, simplified, convex");
+                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: auto, proxy, wrap, hull, primitive, shapes, simplified, convex");
                 return 2;
             }
             string models = args[0], output = args[1];
@@ -48,6 +49,7 @@ namespace Bench
                 taken.Add(model);
                 var hand = all.Where(g => Obj.IsCollision(g.name)).ToList();
                 if (hand.Count > 0) Obj.Save(Path.Combine(output, model + ".hand.obj"), hand);
+                modelSize = Size(sources.SelectMany(g => g.positions));
                 foreach (var method in methods)
                 {
                     var made = new List<Group>();
@@ -68,15 +70,61 @@ namespace Bench
         }
 
         // Every file a run writes for a model: its source, its hand-made collider, a result per method.
-        static readonly string[] Kinds = { "source", "hand", "proxy", "wrap", "hull", "primitive", "shapes", "simplified", "convex" };
+        static readonly string[] Kinds = { "source", "hand", "auto", "proxy", "wrap", "hull", "primitive", "shapes", "simplified", "convex" };
+
+        // The size of the model whose sources are being run: a part's share of it is what Auto reads.
+        static float modelSize;
 
         static float Setting(string name, float fallback) =>
             Environment.GetEnvironmentVariable(name) is string text ? float.Parse(text, CultureInfo.InvariantCulture) : fallback;
+
+        // The diagonal of the points' bounds.
+        static float Size(IEnumerable<UnityEngine.Vector3> points)
+        {
+            var min = new UnityEngine.Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            var max = -min;
+            foreach (var point in points)
+            {
+                min = UnityEngine.Vector3.Min(min, point);
+                max = UnityEngine.Vector3.Max(max, point);
+            }
+            return max.x < min.x ? 0 : (max - min).magnitude;
+        }
 
         static string Run(string method, Group source, List<Group> made)
         {
             switch (method)
             {
+                case "auto":
+                {
+                    // The plan's Auto on each source mesh as a part of its own, with no hand-made mesh counted:
+                    // none for a part under the detail, its hull where a convex shape follows it, else a proxy
+                    // (TARGET=dynamic: a hull).
+                    var row = CollisionPlan.Defaults;
+                    row.tolerance = Setting("TOLERANCE", row.tolerance);
+                    row.minDetail = Setting("MIN_DETAIL", row.minDetail);
+                    var target = Environment.GetEnvironmentVariable("TARGET") == "dynamic" ? CollisionPlan.Target.Dynamic : CollisionPlan.Target.Static;
+                    var facts = new CollisionPlan.Facts { lods = 1, hullAir = -1, sizeShare = modelSize > 0 ? Size(source.positions) / modelSize : 1 };
+                    CollisionConvex.Result hull = null;
+                    if (facts.sizeShare >= row.minDetail)
+                    {
+                        hull = CollisionConvex.Build(source.positions, source.indices, CollisionPlan.Shape(row, CollisionPlan.Method.Hull));
+                        if (hull.ok && hull.diagonal > 0) facts.hullAir = hull.air / hull.diagonal;
+                    }
+                    var decision = CollisionPlan.Decide(row, target, facts);
+                    string said = Invariant($"[{decision.method} share={facts.sizeShare:P0} hullAir={facts.hullAir:P1}]");
+                    if (decision.method == CollisionPlan.Method.None) return said;
+                    if (decision.method == CollisionPlan.Method.Hull)
+                    {
+                        if (hull == null || !hull.ok) return "ERROR " + (hull?.error ?? "no hull");
+                        made.Add(new Group { name = source.name + "_" + hull.kind.ToString().ToLowerInvariant(), positions = hull.positions, indices = hull.indices });
+                        return said;
+                    }
+                    var proxy = CollisionProxy.Build(source.positions, source.indices, CollisionPlan.Proxy(row));
+                    if (!proxy.ok) return "ERROR " + proxy.error;
+                    made.Add(new Group { name = source.name + "_proxy", positions = proxy.positions, indices = proxy.indices });
+                    return said;
+                }
                 case "shapes":
                 {
                     var settings = CollisionShapes.Settings.Default;

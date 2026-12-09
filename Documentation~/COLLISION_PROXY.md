@@ -144,30 +144,27 @@ Per model, at the defaults:
 
 ## In the Collision tab
 
-**Proxy** is the tab's first mode and its default, in the place of Shapes: a collision mesh
-(`_COL`, a non-convex MeshCollider) per source mesh of the source LOD, built on a job's worker.
-The settings are Tolerance and Ignore Parts Under, with Max Triangles (0, no limit) and Corners
-per Hull under Fine-tuning. The report says per source mesh the parts made (boxes, hulls,
-surfaces), the fit beside the tolerance, the small and hidden parts left out, and as a warning a
-tolerance raised for Max Triangles or a limit still not met.
+**Parts** is the tab's first mode and its default: the model as a tree of its parts (the plan
+below), each part made by the method of its row. A proxy, a wrap and a LOD are kept as one mesh
+(`_COL`, a non-convex MeshCollider), one shape as a hull (`_COL_Hull0`, a convex one). The
+report says per part what was made: a proxy's boxes, hulls and surfaces, the fit beside the
+tolerance, the small and hidden parts left out, a tolerance raised for Max Triangles; one
+shape's kind and how far it stands; a wrap's pieces and cells; why Auto chose the method; or
+why a part was not built.
 
-The presets, measured on the same 23 models (mean per model):
+The presets set the model's row and leave the rows below as they are. Measured on the same 23
+models with every part made by the preset's method (mean per model):
 
-| preset | tolerance | parts left out under | triangles | miss p95 | miss max | air p95 | air max |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Static Fine | 1% | 2% | 538 | 0.40 | 0.96 | 0.43 | 1.18 |
-| Static (default) | 2% | 4% | 330 | 0.71 | 1.69 | 0.84 | 1.78 |
-| Static Rough | 4% | 6% | 189 | 1.31 | 2.98 | 1.66 | 3.12 |
-| hand-made (15 models) | | | 356 | 0.89 | 2.01 | 1.04 | 2.98 |
+| preset | method | tolerance | parts left out under | triangles | miss p95 | miss max | air p95 | air max |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Static Fine | Proxy | 1% | 2% | 538 | 0.40 | 0.96 | 0.43 | 1.18 |
+| Static | Proxy | 2% | 4% | 330 | 0.71 | 1.69 | 0.84 | 1.78 |
+| Static Rough | Proxy | 4% | 6% | 189 | 1.31 | 2.98 | 1.66 | 3.12 |
+| hand-made (15 models) | | | | 356 | 0.89 | 2.01 | 1.04 | 2.98 |
 
-Surface is Simplified at its defaults.
-
-**One Shape** is the second mode, for what moves: the single convex shape below, one per
-source mesh, kept as a hull (`_COL_Hull0`, a convex MeshCollider). Its settings are the Shape
-(Hull, Primitive, Box, Capsule, Sphere) and the Tolerance, with Corners per Hull under
-Fine-tuning; the report says what the shape is and how far it stands from the model. Its
-presets are **Dynamic** (the hull, 2%, 16 corners) and **Dynamic Primitive** (the closest of
-box, capsule and sphere); their numbers are the table of the next section.
+**Dynamic** (a hull per part, 2%, 16 corners) and **Dynamic Primitive** (the closest of box,
+capsule and sphere) set the model to Dynamic; their numbers are the table of the next section.
+Surface is the Simplified mode at its defaults.
 
 ## One convex shape
 
@@ -279,22 +276,51 @@ different.
   again. `Parts` lists the colliders the plan comes to: each with the row whose settings make
   it and the meshes that go into it.
 
-The plan is pure data: nothing in it reads a mesh. The facts Auto needs (the part's share of
-the model's size, how far its hull stands from it, its LOD levels, a hand-made mesh) are
-measured by the tab on a worker and handed in.
+The plan is pure data: nothing in it reads a mesh. The facts Auto needs are handed in by the
+tab: a hand-made mesh (a collision object under the model that no saved generation of the tab
+made, named after the part, or after no part at all: then it is the whole model's), the part's
+LOD levels and its share of the model's size are read from the hierarchy before a mesh is
+read, so a part Auto leaves alone costs nothing; how far the part's hull stands from it is
+measured on the job's worker, and where the hull is the answer it is the collider.
+
+Auto on the 23 models, each source mesh a part and no hand-made mesh counted (bench method
+`auto`): 329 triangles a model against the proxy's 330, miss p95 0.71, air p95 0.83. On props
+like these Auto is the proxy: one part in one model is a hull instead. It differs where a
+model has convex parts of its own (crates, slabs, posts) and where the artist's mesh is there.
+
+### The tab's tree
+
+- A row per node of the model that holds a mesh of the source LOD or has one below it, the
+  model's own row first; drawn as the Hierarchy draws a tree, with the Scene view's eye.
+- After a name: the method the row comes to, how many meshes are joined into it, and after
+  Generate what it made. A name in bold sets something itself.
+- The picked row's method and the settings that method reads stand under the tree. A setting
+  is shown at what the row comes to; changing it makes it the row's own, and one button gives
+  everything the row sets back to the row above.
+- A joined part's geometry is put into the frame of its first mesh's node, and its collider is
+  kept on that mesh; the saved collision of the other meshes joined into it, and of a part
+  with no collider, is removed with the same save.
+- The plan is saved in the model's sidecar with the collision it made and read back when the
+  model is shown again; until a save it lives in the window, per model.
+
+Not there yet: a row is a node of the hierarchy, so a model that is one mesh has one part (rows
+for a mesh's own elements follow); a model whose every part is None writes nothing, so a
+collider saved for it earlier stays until one part is made; a row's path is the node's below
+the LODGroup's root, so a plan made on a model nested in another prefab is that nesting's.
 
 ## What follows
 
-- The Collision tab as that tree: a row per part with its method and what it came to,
-  settings inherited and overridden per row, the plan kept in the sidecar by node path.
-- A triangle limit for the whole model split between its parts, presets (static prop, dynamic
-  prop, architecture, rubble) and a live preview.
+- Rows for a mesh's own elements, so a model that is one mesh can be planned part by part too.
+- A triangle limit for the whole model split between its parts, presets by kind of object
+  (static prop, dynamic prop, architecture, rubble) and a live preview: each row's result made
+  in the background and the Scene view coloured by method.
+- The plan's rules run in batch through Prepare.
 
 ## Measuring again
 
 ```
 Tools~/CollisionBench/run.sh test
-Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,wrap,hull,primitive
+Tools~/CollisionBench/run.sh bench <models dir> <out dir> proxy,auto,wrap,hull,primitive
 python3 Tools~/CollisionBench/render.py <out dir> <model,model> source,hand,proxy <picture.png>
 ```
 
