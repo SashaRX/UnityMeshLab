@@ -134,7 +134,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             // Vertices split at a seam or a hard edge sit at one position: one element.
-            var byPosition = new Dictionary<Vector3, int>();
+            var byPosition = new Dictionary<Vector3, int>(ExactVector3Comparer.Instance);
             for (int i = 0; i < n; i++)
             {
                 if (byPosition.TryGetValue(positions[i], out int first)) set.Union(first, i);

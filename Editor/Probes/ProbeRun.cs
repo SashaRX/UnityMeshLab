@@ -1078,7 +1078,7 @@ namespace SashaRX.UnityMeshLab
 
             public List<(Vector3 a, Vector3 b)> Edges()
             {
-                var result = new HashSet<Vector3>(Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position));
+                var result = new HashSet<Vector3>(Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position), ExactVector3Comparer.Instance);
                 return Layout.Edges.Where(edge => result.Contains(edge.a) && result.Contains(edge.b)).ToList();
             }
 
@@ -1300,7 +1300,7 @@ namespace SashaRX.UnityMeshLab
                     rooms[i].Final = Final[i];
                 }
                 result.Candidates = Candidates;
-                var positions = new HashSet<Vector3>(Candidates.Select(candidate => candidate.position));
+                var positions = new HashSet<Vector3>(Candidates.Select(candidate => candidate.position), ExactVector3Comparer.Instance);
                 result.Edges = Final.SelectMany(report => report.Edges).Where(edge => positions.Contains(edge.a) && positions.Contains(edge.b)).Distinct().ToList();
             }
         }

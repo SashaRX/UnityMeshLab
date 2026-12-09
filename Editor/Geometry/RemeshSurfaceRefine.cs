@@ -163,7 +163,7 @@ namespace SashaRX.UnityMeshLab
             if (!before.Valid) return input; // Do not disguise an upstream topology defect.
             // Voxel outputs have a single index per position. Split channel inputs need
             // coordinated corner motion and are deliberately outside this pre-UV pass.
-            var unique = new HashSet<Vector3>(input.positions);
+            var unique = new HashSet<Vector3>(input.positions, ExactVector3Comparer.Instance);
             if (unique.Count != input.positions.Length) return input;
             var p = (Vector3[])input.positions.Clone(); var ix = (int[])input.indices.Clone();
             var low = p[0]; var high = low;
@@ -368,7 +368,7 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested(); report = default;
             if (!(cell > 0) || !float.IsFinite(cell) || input.TriangleCount == 0 || sourceIndices.Length == 0) return input;
             var before = RemeshTopology.Inspect(input.positions, input.indices, token);
-            if (!before.Valid || new HashSet<Vector3>(input.positions).Count != input.positions.Length) return input;
+            if (!before.Valid || new HashSet<Vector3>(input.positions, ExactVector3Comparer.Instance).Count != input.positions.Length) return input;
             var p = (Vector3[])input.positions.Clone(); var ix = input.indices;
             source ??= new Source(sourcePositions, sourceIndices, token);
             var fans = new List<int>[p.Length]; var neighbours = new SortedSet<int>[p.Length];
@@ -536,7 +536,7 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested(); report = default;
             if (!(cell > 0) || !float.IsFinite(cell) || input.TriangleCount == 0 || sourceIndices.Length == 0) return input;
             var before = RemeshTopology.Inspect(input.positions, input.indices, token);
-            if (!before.Valid || new HashSet<Vector3>(input.positions).Count != input.positions.Length) return input;
+            if (!before.Valid || new HashSet<Vector3>(input.positions, ExactVector3Comparer.Instance).Count != input.positions.Length) return input;
             var p = input.positions; var ix = (int[])input.indices.Clone();
             var low = p[0]; var high = low;
             foreach (var point in p) { low = Vector3.Min(low, point); high = Vector3.Max(high, point); }

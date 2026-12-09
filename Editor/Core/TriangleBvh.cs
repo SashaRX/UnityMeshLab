@@ -812,13 +812,6 @@ namespace SashaRX.UnityMeshLab
             return dx * dx + dy * dy + dz * dz;
         }
 
-        /// <summary>
-        /// Ray-AABB intersection test (slab method). Returns true if ray hits the box
-        /// within [0, maxT].
-        /// </summary>
-        static bool RayIntersectsAabb(Vector3 origin, Vector3 dir, Vector3 bMin, Vector3 bMax, float maxT)
-            => RayEntersAabb(origin, dir, bMin, bMax, maxT, out _);
-
         // Slab test that also reports the entry distance (0 when the origin is inside).
         internal static bool RayEntersAabb(Vector3 origin, Vector3 dir, Vector3 bMin, Vector3 bMax, float maxT, out float tEnter)
         {
