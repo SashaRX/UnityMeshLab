@@ -266,6 +266,18 @@ namespace SashaRX.UnityMeshLab
             job.Advance();
         }
 
+        // Between two files of a save something else destroyed the meshes it writes (a reset of the working copies, a
+        // tab's own cleanup): what is left is not written from destroyed meshes. The save stops, the edits stay unsaved.
+        bool InputsGone(string path, List<(MeshEntry entry, Mesh resultMesh)> group)
+        {
+            bool gone = group.Any(p => p.entry == null || (p.resultMesh is Mesh m && m == null));
+            if (!gone) return false;
+            UvtLog.Warn($"[FBX Export] '{path}': its meshes were released during the save; the save stops here and the files left keep their edits unsaved.");
+            MarkUnsaved(group);
+            saveJob?.Cancel();
+            return true;
+        }
+
         /// <summary>Tests: run every save in the caller's call, as a job would run it, without waiting for frames.</summary>
         internal static bool InlineSaves;
 
@@ -634,6 +646,7 @@ namespace SashaRX.UnityMeshLab
             return RunSaves("Save FBX", chosen.Select(c => c.source).ToList(), i =>
             {
                 var (sourceFbxPath, outputFbxPath, group) = chosen[i];
+                if (InputsGone(sourceFbxPath, group)) return false;
                 var entries = group.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
                 RestoreAllPreviews();
                 if (ExportFbxIsolatedCore(sourceFbxPath, entries, intent, outputFbxPath)) return true;
@@ -1289,7 +1302,8 @@ namespace SashaRX.UnityMeshLab
             clock.Restart();
 
             return RunSaves("Save FBX", chosen.Select(c => c.source).ToList(),
-                i => SaveDocumentGroup(chosen[i].source, chosen[i].group, chosen[i].output, overwriteSource, rebuilds),
+                i => !InputsGone(chosen[i].source, chosen[i].group)
+                    && SaveDocumentGroup(chosen[i].source, chosen[i].group, chosen[i].output, overwriteSource, rebuilds),
                 (okCount, reached) =>
                 {
                     // A rebuild of a refused file overwrites the file the user picked: it asks nothing more.

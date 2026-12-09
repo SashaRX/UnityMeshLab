@@ -3482,6 +3482,8 @@ namespace SashaRX.UnityMeshLab
 
         void ResetWorkingCopies()
         {
+            // A save between two files reads the copies this destroys: it stops and finishes first.
+            ctx.Assets.StopSave();
             var mode = canvas.CurrentPreviewMode;
             RestoreAllPreviews();
             canvas.CurrentPreviewMode = mode;
