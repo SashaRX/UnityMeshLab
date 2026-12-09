@@ -400,7 +400,8 @@ namespace SashaRX.UnityMeshLab
 
             UiSection.Gap();
             // With some meshes unticked in the list the run takes only the ticked ones; the others keep their UV2.
-            // Meshes selected in the Hierarchy run alone; else, with some meshes unticked, the ticked ones only.
+            // The mesh picked in the list (or meshes selected in the Hierarchy) runs alone; else, with some meshes
+            // unticked, the ticked ones only.
             var selectedKeys = selectedOnly;
             var tickedOnly = selectedKeys == null ? TickedOnly : null;
             int partCount = panelParts?.Count ?? MeshParts(ctx.MeshEntries).Count;
@@ -413,9 +414,11 @@ namespace SashaRX.UnityMeshLab
             var runKeys = selectedKeys ?? tickedOnly;
             string runNames = runKeys == null ? "" : string.Join(", ", runKeys.Take(5)) + (runKeys.Count > 5 ? ", …" : "");
             string runTooltip = selectedKeys != null
-                ? "Run every stage switched on for the meshes selected in the Hierarchy only (" + runNames + "), each with its LODs. "
+                ? "Run every stage switched on for the picked mesh only (" + runNames + ": its row in the Meshes list, or "
+                    + "the meshes selected in the Hierarchy), each with its LODs. "
                     + "The other meshes keep the UV2 they have, except copies of a selected mesh (same FBX file, name and content) "
-                    + "and their LODs, which take its result. Select the model's root to run every ticked mesh. " + atlasWords
+                    + "and their LODs, which take its result. Click All meshes in the list (and select the model's root) to run every "
+                    + "ticked mesh. " + atlasWords
                 : tickedOnly == null
                 ? "Run every stage switched on, in order: Analyze, Weld, Symmetry Split, Repack, Transfer, for every mesh."
                 : "Run every stage switched on for the meshes ticked in the list at the right only (" + runNames + "), each with its LODs. "
@@ -429,6 +432,7 @@ namespace SashaRX.UnityMeshLab
                     + "Tick its LOD" + ctx.SourceLodIndex + " in the list at the right.";
             if (UiActions.Primary(runLabel, runTooltip, runBlocked))
                 FireAndForget(ExecRunPipelineAsync, runLabel.Trim());
+            if (partialRunRefused != null) UiStatus.Message(UiState.Warning, partialRunRefused);
 
             if (!WithoutLodGroup)
             {

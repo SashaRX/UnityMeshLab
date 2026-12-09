@@ -8,8 +8,9 @@
 // imported meshes, the auto-tune's saved copies, its score and its chosen result then leave the other
 // meshes alone. It needs Atlas per mesh: in one shared atlas a mesh packed alone would lie over the others.
 // Run Full Pipeline with some meshes unticked is the same run over the ticked ones (Run Ticked Only): the
-// unticked keep their UV2; without Atlas per mesh the ticked ones share an atlas of their own. Meshes selected
-// in the Hierarchy are run alone the same way (Run Selected Only), whatever else is ticked.
+// unticked keep their UV2; without Atlas per mesh the ticked ones share an atlas of their own. The mesh picked
+// in the list (its name clicked), else meshes selected in the Hierarchy, run alone the same way (Run Selected
+// Only), whatever else is ticked.
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -299,16 +300,25 @@ namespace SashaRX.UnityMeshLab
             return keys.Count > 0 ? keys : null;
         }
 
-        // The model's meshes selected in the Hierarchy, read with the list once per layout event.
+        // The meshes a run takes alone, read with the list once per layout event: the row picked in the Meshes
+        // list (its name clicked, shown alone), else the model's meshes selected in the Hierarchy.
         List<string> selectedOnly;
 
         void ReadSelectedOnly()
         {
+            selectedOnly = null;
+            if (ctx?.MeshEntries == null) return;
+            var valid = ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null).ToList();
+            string pickedKey = ctx.IsolatedMeshGroupKey;
+            if (!string.IsNullOrEmpty(pickedKey))
+                selectedOnly = SelectedOnlyKeys(valid, e => PartKey(e) == pickedKey);
+            if (selectedOnly != null) return;
             var picked = new HashSet<GameObject>(Selection.gameObjects);
-            selectedOnly = ctx?.MeshEntries == null || picked.Count == 0 ? null
-                : SelectedOnlyKeys(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null),
-                    e => picked.Contains(e.renderer.gameObject));
+            if (picked.Count > 0) selectedOnly = SelectedOnlyKeys(valid, e => picked.Contains(e.renderer.gameObject));
         }
+
+        // Why the last run over some meshes did not start, shown under the run button until the next run.
+        string partialRunRefused;
 
         /// <summary>The meshes a run takes: the picked one, else the ticked ones when some are not; null: every mesh.</summary>
         List<string> RunOnlyKeys
@@ -322,6 +332,7 @@ namespace SashaRX.UnityMeshLab
 
         Task ExecRunPipelineAsync()
         {
+            partialRunRefused = null;
             var keys = RunOnlyKeys;
             if (keys == null) return ExecFullPipelineAsync();
             return ExecMeshPartsAsync(keys, keys.Count == 1 ? "'" + keys[0] + "' alone" : keys.Count + " ticked meshes");
@@ -335,14 +346,25 @@ namespace SashaRX.UnityMeshLab
             TakeModelChanges();
             if (!HasModel) return;
             using var previewChange = PreservePreviewDuringMeshChange();
+            partialRunRefused = null;
             // Preparing the import (compression, optimisation, welding off) reimports the model and drops every
-            // mesh's result: a run promised over some meshes never does that, nor widens to the whole model.
+            // mesh's result. With no result to lose (the model's first run) it is prepared and the run goes on over
+            // these meshes; with other meshes' results it would drop them, so the run stops and says why.
             if (UvTransferInputPreparation.FindPaths(ctx.MeshEntries).Count > 0)
             {
-                UvtLog.Warn($"[Pipeline] {what}: not run. The model's import must be prepared first (mesh compression, "
-                    + "optimisation and welding off), which reimports it and drops every mesh's UV2 result. "
-                    + "Run every mesh once (select the model's root, tick All), then meshes alone.");
-                return;
+                var keys = new HashSet<string>(partKeys);
+                bool othersHaveResults = ctx.MeshEntries.Any(e => e != null && !keys.Contains(PartKey(e))
+                    && (e.repackedMesh != null || e.transferredMesh != null));
+                if (othersHaveResults)
+                {
+                    partialRunRefused = "Not run: the model's import must be prepared first (mesh compression, optimisation and "
+                        + "welding off). That reimports it and drops every mesh's UV2 result. Run every mesh once "
+                        + "(All meshes, every mesh ticked), then meshes alone.";
+                    UvtLog.Warn($"[Pipeline] {what}: " + partialRunRefused);
+                    RequestRepaint?.Invoke();
+                    return;
+                }
+                PrepareTransferInputs();
             }
             var scope = MeshPartScope(ctx.MeshEntries, partKeys, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
             if (!scope.Any(e => e.include && e.lodIndex == ctx.SourceLodIndex))
