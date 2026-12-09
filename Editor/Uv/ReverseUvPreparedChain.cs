@@ -269,7 +269,7 @@ namespace SashaRX.UnityMeshLab
 
         static uint[] PreparedNativeIndices(Vector3[] corners,out List<Vector3> vertices)
         {
-                vertices=new List<Vector3>();var unique=new Dictionary<Vector3,uint>();var indices=new uint[corners.Length];
+                vertices=new List<Vector3>();var unique=new Dictionary<Vector3,uint>(ExactVector3Comparer.Instance);var indices=new uint[corners.Length];
                 for(int i=0;i<corners.Length;++i)
                 {
                     if(!unique.TryGetValue(corners[i],out uint vertex)) {vertex=(uint)vertices.Count;vertices.Add(corners[i]);unique.Add(corners[i],vertex);}

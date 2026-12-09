@@ -100,14 +100,20 @@ namespace SashaRX.UnityMeshLab
         bool applySelectedSubmeshOnly;
         int selectedSubmeshIndex;
 
-        // ── What is baked: into the vertices (AO, Colours) or into a texture (AO) ──
+        // ── What is baked: into the vertices (AO, Colours) or into a texture (AO, Lighting) ──
         // A solid colour is no kind of its own: it is the Colours stack of one solid layer.
-        internal enum BakeKind { AO = 0, TextureAO = 2, Layers = 3 }
+        internal enum BakeKind { AO = 0, TextureAO = 2, Layers = 3, TextureLighting = 4 }
         BakeKind bakeKind = BakeKind.AO;
         // The vertex kind shown last, so Vertices comes back to it after Textures.
         BakeKind vertexKind = BakeKind.AO;
-        bool OnTextures => bakeKind == BakeKind.TextureAO;
+        // The texture kind shown last, so Textures comes back to it after Vertices.
+        BakeKind textureKind = BakeKind.TextureAO;
+        bool OnTextures => bakeKind == BakeKind.TextureAO || bakeKind == BakeKind.TextureLighting;
         readonly TextureAoBakePanel textureAo = new TextureAoBakePanel();
+        readonly TextureAoBakePanel textureLight = new TextureAoBakePanel(lighting: true);
+        // The texture bake shown now (AO when the vertices are shown).
+        TextureAoBakePanel TexturePanel => bakeKind == BakeKind.TextureLighting ? textureLight : textureAo;
+        bool TextureBakeRunning => textureAo.IsRunning || textureLight.IsRunning;
 
         // ── Hierarchy mode (no LODGroup, all descendant MeshRenderers as one batch) ──
         bool hierarchyMode;
@@ -287,6 +293,7 @@ namespace SashaRX.UnityMeshLab
             canvas = Canvas;
             shown = true;
             textureAo.Activate(Repaint);
+            textureLight.Activate(Repaint);
             EditorApplication.hierarchyChanged += OnEditorHierarchyChanged;
             SelectionChanges(ScheduleHierarchyRefresh, true);
             // The hierarchy was not watched while another tab was shown, and a bake that ended meanwhile has its result waiting.
@@ -308,6 +315,7 @@ namespace SashaRX.UnityMeshLab
         {
             shown = false;
             textureAo.Deactivate();
+            textureLight.Deactivate();
             EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
             SelectionChanges(ScheduleHierarchyRefresh, false);
             RestorePreview();
@@ -325,7 +333,7 @@ namespace SashaRX.UnityMeshLab
         // bottom of the window shows them, with Cancel.
         bool GpuBakeInFlight => activeGpuJob != null || pendingLodBatches != null;
 
-        protected override bool OwnWork => GpuBakeInFlight || textureAo.IsRunning;
+        protected override bool OwnWork => GpuBakeInFlight || TextureBakeRunning;
 
         protected override float OwnWorkProgress => GpuBakeInFlight
             ? BakeProgress(pendingLodBatches?.Count ?? 0, pendingLodBatchIndex, activeGpuJob != null ? activeGpuJob.Progress : 0f)
@@ -333,7 +341,7 @@ namespace SashaRX.UnityMeshLab
 
         protected override string OwnWorkWords => GpuBakeInFlight
             ? (activeGpuJob != null && !string.IsNullOrEmpty(activeGpuJob.StatusText) ? activeGpuJob.StatusText : "Vertex AO on the GPU")
-            : textureAo.IsRunning ? "Texture AO" : null;
+            : textureAo.IsRunning ? "Texture AO" : textureLight.IsRunning ? "Texture Lighting" : null;
 
         protected override void CancelOwnWork()
         {
@@ -344,6 +352,7 @@ namespace SashaRX.UnityMeshLab
                 if (shown) ActivatePreview();
             }
             textureAo.Cancel();
+            textureLight.Cancel();
             Repaint();
         }
 
@@ -358,6 +367,7 @@ namespace SashaRX.UnityMeshLab
         {
             shown = false;
             textureAo.Clear();
+            textureLight.Clear();
             RestorePreview();
             Forget();
         }
@@ -379,6 +389,7 @@ namespace SashaRX.UnityMeshLab
         {
             ForgetLayers();
             textureAo.Clear();
+            textureLight.Clear();
             CancelGpuJob();
             RestorePreview();
             ClearResults();
@@ -706,6 +717,7 @@ namespace SashaRX.UnityMeshLab
         static readonly GUIContent[] TextureKindOptions =
         {
             new GUIContent("AO", "Ambient occlusion from a source model into a texture in the target's UVs."),
+            new GUIContent("Lighting", "The model as the scene lights it (its albedo under the lights with ray shadows, lightmaps, ambient and reflection probes) into a colour texture in the target's UVs."),
         };
 
         public override void OnDrawSidebar()
@@ -736,14 +748,14 @@ namespace SashaRX.UnityMeshLab
             {
                 var targets = ActiveEntries().Where(e => e.include && e.originalMesh && e.renderer &&
                     (hierarchyMode || e.lodIndex == ctx.PreviewLod)).ToList();
-                textureAo.Draw(targets, ResolveOccluderRoot(targets));
+                TexturePanel.Draw(targets, ResolveOccluderRoot(targets));
             }
         }
 
         public bool GetUvContent(List<MeshEntry> entries)
-            => OnTextures && textureAo.GetUvContent(entries);
+            => OnTextures && TexturePanel.GetUvContent(entries);
         public bool Get3DContent(List<MeshViewport3D.Item> items)
-            => OnTextures && textureAo.Get3DContent(items);
+            => OnTextures && TexturePanel.Get3DContent(items);
         public void OnDraw3D(MeshViewport3D view) { }
 
         // Vertices or Textures, then what is baked there. A row of one choice is not drawn.
@@ -754,17 +766,20 @@ namespace SashaRX.UnityMeshLab
             {
                 int target = UiActions.Segments(OnTextures ? 1 : 0, TargetOptions);
                 if (target != (OnTextures ? 1 : 0))
-                    kind = target == 1 ? BakeKind.TextureAO : vertexKind;
+                    kind = target == 1 ? textureKind : vertexKind;
             }
-            if (kind != BakeKind.TextureAO)
+            if (kind != BakeKind.TextureAO && kind != BakeKind.TextureLighting)
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     int index = UiActions.Segments(kind == BakeKind.Layers ? 1 : 0, VertexKindOptions);
                     kind = index == 1 ? BakeKind.Layers : BakeKind.AO;
                 }
-            else if (TextureKindOptions.Length > 1)
+            else
                 using (new EditorGUILayout.HorizontalScope())
-                    UiActions.Segments(0, TextureKindOptions);
+                {
+                    int index = UiActions.Segments(kind == BakeKind.TextureLighting ? 1 : 0, TextureKindOptions);
+                    kind = index == 1 ? BakeKind.TextureLighting : BakeKind.TextureAO;
+                }
             SetBakeKind(kind);
         }
 
@@ -772,7 +787,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (kind == bakeKind) return;
             bakeKind = kind;
-            if (kind != BakeKind.TextureAO) vertexKind = kind;
+            if (kind == BakeKind.TextureAO || kind == BakeKind.TextureLighting) textureKind = kind;
+            else vertexKind = kind;
             if (bakeKind != BakeKind.AO && previewActive)
                 RestorePreview();
             if (bakeKind != BakeKind.Layers) RestoreLayerPreview();
@@ -962,7 +978,7 @@ namespace SashaRX.UnityMeshLab
         // bottom of the window, with Cancel.
         void DrawBakeActionsRow()
         {
-            string busy = BakeInFlight || textureAo.IsRunning
+            string busy = BakeInFlight || TextureBakeRunning
                 ? "A bake is running: the strip at the bottom of the window shows it, with Cancel."
                 : UiJob.BusyReason;
             if (UiActions.Primary("Bake Vertex AO", "Bake the settings above into the included meshes. The result is previewed on the model; Apply writes it.", busy))

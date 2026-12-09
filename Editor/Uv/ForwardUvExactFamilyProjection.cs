@@ -85,7 +85,7 @@ namespace SashaRX.UnityMeshLab
             var result=new List<Dictionary<Vector3,Vector2?>>();
             foreach(var shell in shells)
             {
-                var values=new Dictionary<Vector3,Vector2?>();result.Add(values);
+                var values=new Dictionary<Vector3,Vector2?>(ExactVector3Comparer.Instance);result.Add(values);
                 foreach(int v in shell.vertexIndices)
                 {
                     Check(token);

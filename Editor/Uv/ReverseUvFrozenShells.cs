@@ -255,7 +255,7 @@ namespace SashaRX.UnityMeshLab
                     for(int k=0;k<3;++k) s.pixels[f*3+k]=placed[i*3+k];
                 }
                 if(!sharedPoints.TryGetValue(parent,out var shared))
-                {shared=new Dictionary<Vector3,Vector2?>();sharedPoints.Add(parent,shared);}
+                {shared=new Dictionary<Vector3,Vector2?>(ExactVector3Comparer.Instance);sharedPoints.Add(parent,shared);}
                 foreach(int f in faces.Where(f=>s.faces[f].inherited))
                     for(int k=0;k<3;++k)
                     {

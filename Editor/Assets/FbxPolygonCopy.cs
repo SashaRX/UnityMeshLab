@@ -638,8 +638,27 @@ namespace SashaRX.UnityMeshLab
         internal static int Triangles(FbxMesh mesh, IEnumerable<int> polygons)
             => polygons.Sum(p => Math.Max(0, mesh.GetPolygonSize(p) - 2));
 
+        // Inside a ShareReads scope, the meshes read so far: a piece of one of them takes its topology and layers
+        // from here instead of reading the whole mesh again (a split builds one mesh per element of one source).
+        [ThreadStatic] static Dictionary<(FbxMesh mesh, bool shapeOnly), Read> shared;
+
+        sealed class SharedScope : IDisposable
+        {
+            readonly Dictionary<(FbxMesh, bool), Read> outer = shared;
+            internal SharedScope() => shared = new Dictionary<(FbxMesh, bool), Read>();
+            public void Dispose() => shared = outer;
+        }
+
+        /// <summary>
+        /// While the scope lasts, each source mesh's topology and layers are read once for all the pieces taken from it.
+        /// The source meshes must not change inside the scope.
+        /// </summary>
+        internal static IDisposable ShareReads() => new SharedScope();
+
         static Read ReadPiece(Piece piece)
         {
+            if (shared != null && shared.TryGetValue((piece.mesh, piece.shapeOnly), out var template))
+                return Placed(new Read { piece = piece, topology = template.topology, polygonStart = template.polygonStart }, template);
             var read = new Read { piece = piece, topology = new FbxLayerChannels.Topology(piece.mesh) };
             int polygons = read.topology.polygonSizes.Length;
             read.polygonStart = new int[polygons];
@@ -659,6 +678,20 @@ namespace SashaRX.UnityMeshLab
             if (piece.shapeOnly)
                 foreach (var key in read.elements.Keys.Where(k => k.kind == Kind.Uv || k.kind == Kind.Color).ToList())
                     read.elements.Remove(key);
+            if (shared != null) shared[(piece.mesh, piece.shapeOnly)] = read;
+            return read;
+        }
+
+        // A piece read from a mesh read before: the mesh's layers, the piece's own polygons and placement.
+        static Read Placed(Read read, Read template)
+        {
+            foreach (var pair in template.elements) read.elements[pair.Key] = pair.Value;
+            var piece = read.piece;
+            int polygons = read.topology.polygonSizes.Length;
+            read.polygons = piece.polygons != null ? piece.polygons.ToList() : Enumerable.Range(0, polygons).ToList();
+            if (read.polygons.Any(p => p < 0 || p >= polygons)) throw new InvalidDataException($"'{piece.mesh.GetName()}' has no such polygon.");
+            read.place = piece.place != null && !piece.place.IsIdentity() ? piece.place : null;
+            read.mirrored = read.place != null && read.place.Determinant < 0;
             return read;
         }
 
