@@ -30,6 +30,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Each level's error in pixels at the height it starts to show.</summary>
         float[] generateLodPixelErrors = { 1, 1, 1, 1 };
         float generateReductionStep = 3;
+        /// <summary>The source level is reduced too: its renderers take the reduced mesh, the levels are still made from the full one.</summary>
+        bool reduceSource;
+        float sourceRatio = DefaultSourceRatio;
+        /// <summary>The reduced source level's error in pixels, with the object filling the screen's height.</summary>
+        float sourcePixelError = DefaultSourcePixelError;
+        const float DefaultSourceRatio = .75f, DefaultSourcePixelError = .5f, MinSourceRatio = .05f;
 
         // ── Result ──
         string lastGenerationError;
@@ -144,6 +150,9 @@ namespace SashaRX.UnityMeshLab
             public float[] generateLodPixelErrors;
             /// <summary>Live preview was turned off: an older store has the field false, so it stores the switch inverted.</summary>
             public bool previewOff;
+            /// <summary>The source level's reduction; an older store has a ratio of zero and takes the defaults.</summary>
+            public bool reduceSource;
+            public float sourceRatio, sourcePixelError;
             public int generateLodCount;
             public float generateReductionStep;
             /// <summary>The core's settings were stored: an older store has none and takes the defaults.</summary>
@@ -173,6 +182,12 @@ namespace SashaRX.UnityMeshLab
             if (saved.coreSaved) core = RestoredCore(saved);
             generateLodPixelErrors = RestoredPixelErrors(saved.generateLodPixelErrors, core.pixelError, generateLodPixelErrors.Length);
             livePreview = !saved.previewOff;
+            reduceSource = saved.reduceSource;
+            if (saved.sourceRatio > 0)
+            {
+                sourceRatio = MeshLabWindowPreferences.Clamp(saved.sourceRatio, MinSourceRatio, 1, DefaultSourceRatio);
+                sourcePixelError = MeshLabWindowPreferences.Clamp(saved.sourcePixelError, MinPixelError, MaxPixelError, DefaultSourcePixelError);
+            }
         }
 
         /// <summary>The levels' pixel errors as stored, each kept in the slider's range; missing ones take <paramref name="fallback"/>.</summary>
@@ -220,6 +235,7 @@ namespace SashaRX.UnityMeshLab
                 generateReductionStep = generateReductionStep,
                 generateLodPixelErrors = generateLodPixelErrors,
                 previewOff = !livePreview,
+                reduceSource = reduceSource, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError,
                 coreSaved = true,
                 coreShapeAngle = core.shapeAngle, corePixelError = core.pixelError, coreAllowance = core.allowance,
                 coreScreenHeight = core.screenHeight, coreFreeShapeEdgesFrom = core.freeShapeEdgesFrom,
@@ -402,6 +418,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                    // A source level reduced before: the ratios are shares of the full mesh behind it, as the run reads them.
+                    if (li == ctx.SourceLodIndex && e.repackedMesh == null) m = LodSourceReductions.FullOf(e.originalMesh) ?? m;
                     if (m == null) continue;
                     hasExistingMesh = true;
                     tris += GetTriangleCount(m);
@@ -436,6 +454,7 @@ namespace SashaRX.UnityMeshLab
             float lastRatio = baselineLastRatio;
             generateLodCount = UiFields.IntSlider("Count", "How many levels to make after the last one kept.", generateLodCount, 1, 4);
             DrawPreviewChoice(generateLodCount);
+            DrawSourceReduction();
             using (new EditorGUILayout.HorizontalScope())
             {
                 generateReductionStep = UiFields.Slider("Reduction per LOD", "How many times fewer triangles each level may keep than the one before.",
@@ -464,6 +483,29 @@ namespace SashaRX.UnityMeshLab
                 DrawPreviewLine(i);
             }
         }, "How many levels, and for each the most triangles it may keep and the error it may make.");
+
+        /// <summary>The source level's own reduction: off by default, the source stays as it is.</summary>
+        void DrawSourceReduction()
+        {
+            int sourceLod = Context != null ? Context.SourceLodIndex : 0;
+            if (baselineStartLod != sourceLod + 1)
+            {
+                UiStatus.Line(UiState.NotRun, $"LOD{sourceLod} is not reduced: kept levels stand between it and the generated ones",
+                    $"Reduce LOD{sourceLod} works when the generated levels follow it directly.");
+                return;
+            }
+            reduceSource = UiFields.Check($"Reduce LOD{sourceLod}", $"Make LOD{sourceLod} lighter too: its renderers take the reduced mesh " +
+                "(saved into the FBX like any edit), and the other levels are still made from the full mesh. Off, a reduction made before is undone.",
+                reduceSource);
+            if (!reduceSource) return;
+            sourceRatio = UiFields.Slider($"LOD{sourceLod} ratio", $"The most triangles LOD{sourceLod} keeps, as a share of the full mesh's: a ceiling. " +
+                "It stops earlier where its pixel error allows no more.", sourceRatio, MinSourceRatio, 1);
+            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * sourceRatio):N0} tris ({sourceRatio:P1} of the full mesh)");
+            sourcePixelError = UiFields.Slider($"LOD{sourceLod} pixel error", $"How far LOD{sourceLod} may move the surface, in pixels of the screen below, " +
+                "with the object filling the screen's height: the closest it is ever seen. Below one pixel it is not seen.",
+                sourcePixelError, MinPixelError, MaxPixelError);
+            DrawPreviewLine(-1);
+        }
 
         /// <summary>The core's settings: the error in pixels, what counts as a shape edge, lightmap seams; the rest under Fine-tuning.</summary>
         void DrawCoreSettings()
@@ -613,7 +655,8 @@ namespace SashaRX.UnityMeshLab
         LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
         {
             count = generateLodCount, ratios = generateLodRatios, firstGeneratedLod = startLod, core = core,
-            pixelErrors = generateLodPixelErrors
+            pixelErrors = generateLodPixelErrors,
+            reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };
 
         internal static float[] SteppedRatios(float sourceRatio,float reduction,int count)
