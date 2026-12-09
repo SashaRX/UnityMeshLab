@@ -21,8 +21,8 @@
 //     [-smokeModels "Assets/A.fbx;Assets/Props"]     entries in place of a list
 //     [-smokeOut D:\Temp\smoke]                      the report's folder (default: Library/MeshLab/Smoke/<time>)
 //     [-smokeLimit 20]                               models at most (default 20)
-// Writes report.md, report.csv and log.txt. Exit code in batch: 0 every stage ran, 1 a stage failed or the run
-// stopped, 2 the run could not start.
+// Writes report.md, report.csv and log.txt. Exit code in batch: 0 every stage ran, 1 a stage failed, the run
+// stopped or the report could not be written, 2 the run could not start.
 
 using System;
 using System.Collections.Generic;
@@ -319,7 +319,7 @@ namespace SashaRX.UnityMeshLab
 
             static IEnumerable<string> FilesUnder(string folder)
                 => Directory.Exists(folder)
-                    ? Directory.EnumerateFiles(folder, "*.fbx", SearchOption.AllDirectories).Select(p => p.Replace('\\', '/'))
+                    ? Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Where(SmokeList.IsModel).Select(p => p.Replace('\\', '/'))
                     : null;
 
             // A folder under parent (made when it is not there); the root when parent is null.
@@ -733,6 +733,7 @@ namespace SashaRX.UnityMeshLab
                     report.stopped = true;
                     report.stoppedWhy = stopWhy;
                 }
+                bool written = true;
                 try
                 {
                     Directory.CreateDirectory(output);
@@ -745,8 +746,12 @@ namespace SashaRX.UnityMeshLab
                     if (report.Failed) UvtLog.Warn(words);
                     else UvtLog.Info(words);
                 }
-                catch (Exception error) { UvtLog.Error($"{Tag} the report could not be written to {output}: {error.Message}"); }
-                if (batch) Exit(report.Failed ? 1 : 0);
+                catch (Exception error)
+                {
+                    UvtLog.Error($"{Tag} the report could not be written to {output}: {error.Message}");
+                    written = false;
+                }
+                if (batch) Exit(report.Failed || !written ? 1 : 0);
             }
         }
 
