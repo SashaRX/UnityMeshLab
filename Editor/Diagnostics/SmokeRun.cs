@@ -479,6 +479,12 @@ namespace SashaRX.UnityMeshLab
                 doing = "starting the UV2 pipeline";
                 var run = bench.workflow.RunFullPipelineUnshown();
                 yield return () => run.IsCompleted;
+                // A Cancel of a job the pipeline waits on (the UV input's import) ends the task as cancelled.
+                if (run.IsCanceled)
+                {
+                    s.status = SmokeStatus.Cancelled;
+                    yield break;
+                }
                 if (run.IsFaulted) throw run.Exception.GetBaseException();
                 var (completed, cancelled) = run.Result;
                 if (cancelled)
