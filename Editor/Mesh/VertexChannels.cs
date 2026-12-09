@@ -23,6 +23,36 @@ namespace SashaRX.UnityMeshLab
         /// mesh; cached views drop their copies before the mesh becomes inaccessible.</summary>
         internal static void RaiseChanged(Mesh mesh) => Changed?.Invoke(mesh);
 
+        // ── channels written into an imported mesh ──
+
+        // The channels this class wrote into a mesh asset (a model's imported mesh) in memory, by mesh. A Save Project
+        // clears the mesh's dirty mark but never this, so a save still reads them as edits however it reaches the
+        // mesh (any tab's entries). Forgotten once the model's file is written and imported again.
+        static readonly Dictionary<Mesh, FbxExportIntent> writtenInPlace = new Dictionary<Mesh, FbxExportIntent>();
+
+        static void NoteWritten(Mesh mesh, FbxExportIntent channels)
+        {
+            if (mesh == null || !EditorUtility.IsPersistent(mesh)) return;
+            writtenInPlace.TryGetValue(mesh, out var had);
+            writtenInPlace[mesh] = had | channels;
+        }
+
+        /// <summary>The channels written into <paramref name="mesh"/>, a mesh asset, in memory since its last import.</summary>
+        internal static FbxExportIntent WrittenInPlace(Mesh mesh)
+            => mesh != null && writtenInPlace.TryGetValue(mesh, out var channels) ? channels : FbxExportIntent.None;
+
+        /// <summary>After <paramref name="mesh"/>'s file was written and imported: it holds what the file holds.</summary>
+        internal static void ForgetWritten(Mesh mesh)
+        {
+            if (mesh != null) writtenInPlace.Remove(mesh);
+        }
+
+        static FbxExportIntent IntentOf(AOTargetChannel channel)
+        {
+            int uv = UvChannel(channel);
+            return uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
+        }
+
         // ── channel decoding ──
 
         /// <summary>True for a vertex colour component or the combined RGB target.</summary>
@@ -146,6 +176,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 mesh.SetUVs(uvIdx, uvs);
             }
+            NoteWritten(mesh, IntentOf(channel));
             RaiseChanged(mesh);
         }
 
@@ -210,6 +241,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < arr.Length; i++) arr[i] = color32;
             mesh.colors32 = arr;
             EditorUtility.SetDirty(mesh);
+            NoteWritten(mesh, FbxExportIntent.VertexColors);
             RaiseChanged(mesh);
         }
 
@@ -219,6 +251,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (mesh == null) return;
             mesh.colors = colors;
+            NoteWritten(mesh, FbxExportIntent.VertexColors);
             RaiseChanged(mesh);
         }
 
@@ -227,6 +260,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (mesh == null) return;
             if (uvs == null) mesh.SetUVs(channel, (List<Vector2>)null); else mesh.SetUVs(channel, uvs);
+            if (channel >= 0 && channel < 8) NoteWritten(mesh, (FbxExportIntent)(1 << channel));
             RaiseChanged(mesh);
         }
 

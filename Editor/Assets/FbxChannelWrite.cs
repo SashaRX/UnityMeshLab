@@ -596,6 +596,10 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (configured && !hasStructure && shadingSelection == null && savedContent.HasValue) RememberSaved(sourceFbxPath, targetFbxPath, savedContent.Value);
+            // The source's meshes now hold what its file holds: what was written into them in memory is in the file.
+            if (configured && !isVariant)
+                foreach (var entry in entryList)
+                    if (entry?.fbxMesh != null) VertexChannels.ForgetWritten(entry.fbxMesh);
             run.outcome = configured ? FbxWriteOutcome.Written : FbxWriteOutcome.WrittenUnconfigured;
             run.over = true;
         }
@@ -887,6 +891,10 @@ namespace SashaRX.UnityMeshLab
                 { intent = intent, generatedUv1 = generatedUv1, bakeUv1 = bake, fileNormals = fileNormals, fileTangents = fileTangents,
                     shadingSelection = shadingSelection, uv1Baseline = uv1Baseline, replayed = replayed };
         }
+
+        // The channels the entry's tool says it wrote, and those written into its imported or working mesh in memory.
+        static FbxExportIntent WrittenBy(MeshEntry entry, Mesh working)
+            => entry.writtenChannels | VertexChannels.WrittenInPlace(entry.fbxMesh) | VertexChannels.WrittenInPlace(working);
 
         // The mesh names a model's sidecar replays onto its import (UV2, welds), or null with no sidecar.
         static HashSet<string> ReplayedNames(string fbxPath)
@@ -1180,7 +1188,7 @@ namespace SashaRX.UnityMeshLab
             // The asset mesh itself, as the import left it: never written in memory (a tool that writes it marks it
             // dirty or names the channel), no sidecar replaying onto it, no lightmap UV to bake. It holds what the
             // file gives, so none of its channels is an edit, and no import is needed to find that out.
-            if (inPlace && !capture.bakeUv1 && capture.shadingSelection == null && (entry.writtenChannels & intent) == 0
+            if (inPlace && !capture.bakeUv1 && capture.shadingSelection == null && (WrittenBy(entry, working) & intent) == 0
                 && AssetDatabase.Contains(working) && !EditorUtility.IsDirty(working) && (capture.replayed == null || !capture.replayed.Contains(name)))
                 return null;
             var imported = entry.fbxMesh != null && !inPlace && entry.fbxMesh.isReadable
@@ -1195,7 +1203,7 @@ namespace SashaRX.UnityMeshLab
             var weldedBaseline = imported == null && entry.fbxMesh != null && !inPlace && capture.uv1Baseline != null
                 && capture.uv1Baseline.TryGetValue(name, out var baseline) ? baseline : null;
             // A channel the tool says it wrote is an edit whatever the asset mesh holds.
-            var written = entry.writtenChannels & intent;
+            var written = WrittenBy(entry, working) & intent;
             bool any = CaptureUvs(donor, mesh, imported, weldedBaseline, capture, written);
             if ((intent & FbxExportIntent.VertexColors) != 0)
                 any |= CaptureColors(donor, mesh, (written & FbxExportIntent.VertexColors) != 0 ? null : imported);

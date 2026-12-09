@@ -3245,6 +3245,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 EditorUtility.ClearDirty(mesh);
                 entry.writtenChannels = FbxExportIntent.UV2;
                 Assert.IsTrue(FbxChannelWrite.HasEdits(entry, FbxExportIntent.UV2), "named by the tool: an edit with the dirty mark gone");
+                // Written in place through VertexChannels from any tab (another entry of the same mesh), then a Save Project.
+                var other = new MeshEntry { fbxMesh = mesh, originalMesh = mesh };
+                VertexChannels.SetUvs(mesh, 2, new[] { new Vector2(.3f, 0f), new Vector2(.5f, 0f), new Vector2(.9f, 0f) });
+                EditorUtility.ClearDirty(mesh);
+                Assert.IsTrue(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "written into the asset mesh in memory: an edit for every entry");
+                VertexChannels.ForgetWritten(mesh);
+                Assert.IsFalse(FbxChannelWrite.HasEdits(other, FbxExportIntent.UV2), "once its file was written and imported, nothing again");
             }
             finally { AssetDatabase.DeleteAsset(folder); }
         }
