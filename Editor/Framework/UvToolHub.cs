@@ -474,6 +474,8 @@ namespace SashaRX.UnityMeshLab
         void OnGUI()
         {
             if (ctx == null || canvas == null) return;
+            // The lists drawn in this pass are counted for the keys (UiKeys): which one is shown to hear them.
+            UiKeys.BeginWindow();
             // A draw (or a button's handler inside it) that holds the editor is named in the log.
             using var hold = UiHoldMeter.Measure("Mesh Lab window", ActiveTool?.ToolName, Event.current?.type);
             if (reloadModules) { reloadModules = false; ConfigureModules(); }
@@ -513,6 +515,8 @@ namespace SashaRX.UnityMeshLab
             var leftRect = new Rect(body.x, body.y, widths.x, body.height);
             var canvasRect = new Rect(leftRect.xMax + handleW, body.y, widths.y, body.height);
             var rightRect = new Rect(canvasRect.xMax + handleW, body.y, widths.z, body.height);
+            // F over the canvas or the 3D view frames there, never the picked row of a list in a column.
+            UiKeys.ViewUnderPointer(canvasRect.Contains(Event.current.mousePosition));
 
             // ── Left sidebar ���─
             GUILayout.BeginArea(leftRect);
@@ -1936,6 +1940,8 @@ namespace SashaRX.UnityMeshLab
             var mode = canvas != null ? canvas.CurrentPreviewMode : UvCanvasView.PreviewMode.Off;
             DeactivateTool();
             activeToolIndex = index;
+            // The list the keys went to was the old tab's.
+            UiKeys.Release();
             ActivateTool();
             if (canvas != null && ActiveTool != null && mode != UvCanvasView.PreviewMode.Off
                 && canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Off)
