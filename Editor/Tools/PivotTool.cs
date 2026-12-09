@@ -436,9 +436,16 @@ namespace SashaRX.UnityMeshLab
             switch (key)
             {
                 case UiKey.Rename when id > 0:
+                {
+                    // The rename field stands on the row: a row scrolled out of view (or under a closed fold) is not
+                    // drawn, so it is brought into view first, or the rename does not start.
+                    int shown = treeRows.FindIndex(r => r.id == id);
+                    if (shown < 0) return;
+                    UiKeys.Reveal(ref treeScroll, viewHeight, shown);
                     StartRenaming(id);
                     UiKeys.Use(TreeKeysName);
                     return;
+                }
                 case UiKey.Delete when id > 0:
                     Later(() => DeleteItem(id, false));
                     UiKeys.Use(TreeKeysName);
