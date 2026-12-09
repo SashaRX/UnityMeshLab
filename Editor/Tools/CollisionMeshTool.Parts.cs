@@ -444,6 +444,7 @@ namespace SashaRX.UnityMeshLab
             handMadeReport.Clear();
             madePlan = null;
             modelBudget = null;
+            foreach (var piece in shownPieces) DestroyCachedMesh(piece.wire);
             shownPieces.Clear();
             madeOutOfDate = false;
         }
@@ -1297,6 +1298,8 @@ namespace SashaRX.UnityMeshLab
             internal Transform source;
             internal CollisionPlan.Method method;
             internal Vector3[] lines;
+            // The same edges as a mesh of lines, made when the 3D view first draws the piece: the view keeps its ribbons by this mesh.
+            internal Mesh wire;
         }
 
         // What the last generation made, piece by piece; empty in the modes that make no parts.
@@ -1327,9 +1330,28 @@ namespace SashaRX.UnityMeshLab
         bool DrawPiecesIn3D(MeshViewport3D view)
         {
             if (shownPieces.Count == 0) return false;
-            foreach (var piece in shownPieces)
-                view.DrawLines(piece.lines, ctx.PreviewMatrix(piece.source), CollisionPalette.Of(piece.method));
+            for (int i = 0; i < shownPieces.Count; i++)
+                view.DrawLineMesh(ShownWire(i), ctx.PreviewMatrix(shownPieces[i].source), CollisionPalette.Of(shownPieces[i].method));
             return true;
+        }
+
+        /// <summary>A piece's edges as the mesh of lines the 3D view draws: made once, the same until the result is given up.</summary>
+        internal Mesh ShownWire(int index)
+        {
+            var piece = shownPieces[index];
+            if (!piece.wire) piece.wire = WireOf(piece.lines);
+            return piece.wire;
+        }
+
+        // Pairs of points as a mesh of lines: the 3D view builds a piece's ribbons once for it, not on every repaint.
+        static Mesh WireOf(Vector3[] lines)
+        {
+            var indices = new int[lines.Length];
+            for (int i = 0; i < indices.Length; i++) indices[i] = i;
+            var wire = new Mesh { name = "CollisionPiece_Wire", hideFlags = HideFlags.HideAndDontSave, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            wire.vertices = lines;
+            wire.SetIndices(indices, MeshTopology.Lines, 0);
+            return wire;
         }
 
         // The key to the views' colours: the methods the result has a collider of.
