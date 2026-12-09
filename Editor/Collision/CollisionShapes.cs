@@ -124,7 +124,7 @@ namespace SashaRX.UnityMeshLab
             return result;
         }
 
-        static bool HasArea(Vector3[] positions, int[] indices)
+        internal static bool HasArea(Vector3[] positions, int[] indices)
         {
             float diagonal = CollisionSimplifier.Diagonal(positions);
             for (int i = 0; i + 2 < indices.Length; i += 3)
@@ -132,12 +132,12 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        static Vector3 World(Vector3 p, Vector3[] axes) => axes[0] * p.x + axes[1] * p.y + axes[2] * p.z;
-        static Vector3 WorldDirection(Vector3 d, Vector3[] axes) => MeshGeometry.UnitDirection(World(d, axes));
+        internal static Vector3 World(Vector3 p, Vector3[] axes) => axes[0] * p.x + axes[1] * p.y + axes[2] * p.z;
+        internal static Vector3 WorldDirection(Vector3 d, Vector3[] axes) => MeshGeometry.UnitDirection(World(d, axes));
 
         // ── Cutting ──
 
-        static bool Follows(CollisionPiece piece, CollisionAir air, float tolerance)
+        internal static bool Follows(CollisionPiece piece, CollisionAir air, float tolerance)
         {
             if (piece.Diagonal <= tolerance * 2) return true;
             if (piece.air < 0) piece.air = Air(piece, air, tolerance, tolerance, tolerance);
@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
         /// L-shaped plate without thickness) the thin box it becomes, which stands in the air over
         /// whatever the plate leaves open.
         /// </summary>
-        static float Air(CollisionPiece piece, CollisionAir air, float tolerance, float spacing, float limit, bool whole = false, bool quick = false)
+        internal static float Air(CollisionPiece piece, CollisionAir air, float tolerance, float spacing, float limit, bool whole = false, bool quick = false)
         {
             if (!piece.Flat) return air.Measure(piece.hullPoints, piece.hullTriangles, spacing, limit, whole, quick);
             var sheet = Sheet(piece, tolerance);
@@ -161,7 +161,7 @@ namespace SashaRX.UnityMeshLab
 
         // Every index on the pool's threads. A cancel ends it as one OperationCanceledException, whichever
         // body saw it first: the loop wraps what its bodies throw.
-        static void Each(int count, CancellationToken cancel, Action<int> body)
+        internal static void Each(int count, CancellationToken cancel, Action<int> body)
         {
             try
             {
@@ -287,7 +287,7 @@ namespace SashaRX.UnityMeshLab
         // ── Joining ──
 
         /// <summary>Pieces that lie inside a larger piece's hull (a bolt in a plate) go: its shape covers them.</summary>
-        static int Absorb(List<CollisionPiece> pieces, float tolerance)
+        internal static int Absorb(List<CollisionPiece> pieces, float tolerance)
         {
             pieces.Sort((a, b) => b.volume.CompareTo(a.volume));
             var dead = new bool[pieces.Count];
@@ -324,7 +324,7 @@ namespace SashaRX.UnityMeshLab
         /// small part, so a bolt does not bend the box of its plate. With <paramref name="stopAt"/>,
         /// stops once that many pieces are left.
         /// </summary>
-        static void Join(List<CollisionPiece> pieces, CollisionAir air, float spacing, float limit, float detail, CancellationToken cancel, int stopAt = 0)
+        internal static void Join(List<CollisionPiece> pieces, CollisionAir air, float spacing, float limit, float detail, CancellationToken cancel, int stopAt = 0)
         {
             var all = new List<CollisionPiece>(pieces);
             var alive = new List<bool>(all.Count);
@@ -418,7 +418,7 @@ namespace SashaRX.UnityMeshLab
 
         static readonly Vector3[] Frame = { Vector3.right, Vector3.up, Vector3.forward };
 
-        static Shape Finish(CollisionPiece piece, CollisionAir air, float tolerance, int maxVertices)
+        internal static Shape Finish(CollisionPiece piece, CollisionAir air, float tolerance, int maxVertices)
         {
             if (piece.Flat) return Sheet(piece, tolerance);
             // A box along the model's axes, then one along the piece's own flat faces.
