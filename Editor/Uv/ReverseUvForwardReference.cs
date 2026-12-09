@@ -52,7 +52,7 @@ namespace SashaRX.UnityMeshLab
 
         static bool ReferenceSharedPointsFit(Vector3[] points,Vector2[] legacy,Vector2[] current,int[] faces,ForwardUvReference reference)
         {
-            var shared=new Dictionary<Vector3,(Vector2 uv,int donor,Vector2 current)>();
+            var shared=new Dictionary<Vector3,(Vector2 uv,int donor,Vector2 current)>(ExactVector3Comparer.Instance);
             bool split=false;
             for(int i=0;i<points.Length;++i)
             {
@@ -109,7 +109,7 @@ namespace SashaRX.UnityMeshLab
             (Vector2[] current,int resolution) state,out Dictionary<int,Vector2> changes)
         {
             changes=new Dictionary<int,Vector2>();var included=new HashSet<int>(corners);
-            var shared=new Dictionary<Vector3,Vector2>();
+            var shared=new Dictionary<Vector3,Vector2>(ExactVector3Comparer.Instance);
             var incident=new Dictionary<(Vector3 point,Vector2 current),Vector2>();
             for(int i=0;i<corners.Length;++i)
             {
