@@ -62,7 +62,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 var preset = CollisionPresets.All[i];
                 Assert.IsTrue(CollisionSimplifier.ValidSettings(preset.simplified), preset.name);
                 Assert.IsTrue(CollisionProxy.ValidSettings(preset.proxy), preset.name);
-                Assert.AreEqual(i, CollisionPresets.Matching(preset.method, preset.proxy, preset.simplified), preset.name);
+                Assert.IsTrue(CollisionConvex.ValidSettings(preset.shape), preset.name);
+                Assert.AreEqual(i, CollisionPresets.Matching(preset.method, preset.proxy, preset.simplified, preset.shape), preset.name);
             }
         }
 
@@ -78,10 +79,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(defaults.maxVertices, preset.proxy.maxVertices);
             var changed = preset.proxy;
             changed.tolerance *= 2;
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, preset.simplified));
+            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, preset.simplified, preset.shape));
             changed = preset.proxy;
             changed.maxTriangles = 200;
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, preset.simplified), "A triangle limit is no preset.");
+            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, preset.simplified, preset.shape), "A triangle limit is no preset.");
         }
 
         [Test]
@@ -95,9 +96,43 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(CollisionSimplifier.DefaultFeatureAngle, preset.simplified.featureAngle);
             var changed = preset.simplified;
             changed.targetTriangles = 100;
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, preset.proxy, changed), "Another budget is no preset.");
-            Assert.AreEqual(-1, CollisionPresets.Matching(CollisionPresets.Method.Convex, preset.proxy, preset.simplified),
+            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, preset.proxy, changed, preset.shape), "Another budget is no preset.");
+            Assert.AreEqual(-1, CollisionPresets.Matching(CollisionPresets.Method.Convex, preset.proxy, preset.simplified, preset.shape),
                 "A convex decomposition has no preset.");
+        }
+
+        [Test]
+        public void TheDynamicPresetsAreOneShape_TheHullFirst()
+        {
+            var shapes = System.Array.FindAll(CollisionPresets.All, p => p.method == CollisionPresets.Method.Shape);
+            Assert.AreEqual(2, shapes.Length);
+            Assert.AreEqual("Dynamic", shapes[0].name);
+            var defaults = CollisionConvex.Settings.Default;
+            Assert.AreEqual(CollisionConvex.Want.Hull, shapes[0].shape.want);
+            Assert.AreEqual(defaults.tolerance, shapes[0].shape.tolerance);
+            Assert.AreEqual(defaults.maxVertices, shapes[0].shape.maxVertices);
+            Assert.AreEqual(CollisionConvex.Want.Primitive, shapes[1].shape.want);
+            var changed = shapes[0].shape;
+            changed.want = CollisionConvex.Want.Capsule;
+            Assert.AreEqual(-1, CollisionPresets.Matching(CollisionPresets.Method.Shape, shapes[0].proxy, shapes[0].simplified, changed),
+                "A shape asked for by name is no preset.");
+        }
+
+        [Test]
+        public void OneShapeSaysWhatItIsAndHowFarItStands()
+        {
+            var node = new CollisionReport.Node
+            {
+                mesh = "Chair_LOD0", built = CollisionReport.Built.Shape, sourceTriangles = 5200, resultTriangles = 24,
+                shape = "hull", corners = 14, air = .25f, size = 2,
+            };
+            Assert.AreEqual("Chair_LOD0: hull of 14 corners, 5,200 → 24 tris", CollisionReport.Headline(node));
+            CollectionAssert.AreEqual(new[] { "Stands up to 0.25 units from the model (12.5% of its size): one convex shape closes what is hollow or bent in it" },
+                CollisionReport.Remarks(node));
+            Assert.IsFalse(CollisionReport.HasWarning(node));
+            node.shape = "capsule";
+            node.resultTriangles = 144;
+            Assert.AreEqual("Chair_LOD0: capsule, 5,200 → 144 tris", CollisionReport.Headline(node));
         }
 
         static CollisionReport.Node Proxy() => new CollisionReport.Node

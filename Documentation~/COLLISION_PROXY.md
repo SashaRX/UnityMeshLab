@@ -160,8 +160,14 @@ The presets, measured on the same 23 models (mean per model):
 | Static Rough | 4% | 6% | 189 | 1.31 | 2.98 | 1.66 | 3.12 |
 | hand-made (15 models) | | | 356 | 0.89 | 2.01 | 1.04 | 2.98 |
 
-Surface is Simplified at its defaults. A moving object has no preset yet: it takes Convex
-Decomp until the single convex shape below is in the tab.
+Surface is Simplified at its defaults.
+
+**One Shape** is the second mode, for what moves: the single convex shape below, one per
+source mesh, kept as a hull (`_COL_Hull0`, a convex MeshCollider). Its settings are the Shape
+(Hull, Primitive, Box, Capsule, Sphere) and the Tolerance, with Corners per Hull under
+Fine-tuning; the report says what the shape is and how far it stands from the model. Its
+presets are **Dynamic** (the hull, 2%, 16 corners) and **Dynamic Primitive** (the closest of
+box, capsule and sphere); their numbers are the table of the next section.
 
 ## One convex shape
 
@@ -199,8 +205,8 @@ every primitive came out a box: none of them is a ball or a rod.
 A sphere and a capsule are also given as a mesh (12 sides, 62 and 74 points) that stands
 around the shape, its faces on it and its corners a few hundredths of the radius out, so that
 the mesh holds every point of the model as the shape does and travels as `_COL_Hull{N}` like
-any hull; which primitive is closest is measured on the shapes themselves; reading such a mesh back as a SphereCollider or a
-CapsuleCollider in Prepare comes with the tab.
+any hull; which primitive is closest is measured on the shapes themselves. Reading such a
+mesh back as a SphereCollider or a CapsuleCollider in Prepare is the next step.
 
 ## Wrap
 
@@ -247,9 +253,8 @@ method for what the proxy cannot read: geometry with no clean parts.
   Convex, Primitive, a LOD, the hand-made `_COL` kept, none, joined with its neighbours),
   settings inherited and overridden per row, a triangle limit for the whole model, presets and
   a live preview.
-- The single convex shape in the tab, per model and then per row of the tree, and Prepare's
-  Colliders step making a SphereCollider and a CapsuleCollider of its meshes as it makes a
-  BoxCollider of a box.
+- Prepare's Colliders step making a SphereCollider and a CapsuleCollider of a sphere's and a
+  capsule's mesh as it makes a BoxCollider of a box.
 - Wrap as a method in the tab, with its cells and tolerance, per model and per row of the tree.
 
 ## Measuring again

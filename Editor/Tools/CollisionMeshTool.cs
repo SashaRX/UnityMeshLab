@@ -25,17 +25,22 @@ namespace SashaRX.UnityMeshLab
 
         // ── Mode ──
         // The values of Simplified and ConvexDecomposition are the sidecar's (one mesh, hulls): never renumbered.
-        enum CollisionMode { Simplified = 0, ConvexDecomposition = 1, Proxy = 2 }
+        // A proxy is kept as one mesh, one shape as a hull.
+        enum CollisionMode { Simplified = 0, ConvexDecomposition = 1, Proxy = 2, Shape = 3 }
         CollisionMode mode = CollisionMode.Proxy;
 
         // The modes in the order shown.
-        static readonly CollisionMode[] ModeOrder = { CollisionMode.Proxy, CollisionMode.Simplified, CollisionMode.ConvexDecomposition };
+        static readonly CollisionMode[] ModeOrder = { CollisionMode.Proxy, CollisionMode.Shape, CollisionMode.Simplified, CollisionMode.ConvexDecomposition };
         static readonly GUIContent[] ModeOptions =
         {
             new GUIContent("Proxy", "One collision mesh (_COL) of the model's own parts, none of them cut: a box or a convex shape where one follows a part, the part's simplified surface where none does, small and hidden parts left out. A non-convex MeshCollider, for an object that does not move: props, furniture, barriers, machines."),
+            new GUIContent("One Shape", "One convex shape per source mesh (_COL_Hull0), nothing cut: its hull on a few corners, or a box, a capsule or a sphere around it. A convex collider, for an object that moves: a crate, a barrel, a chair, debris."),
             new GUIContent("Simplified", "One non-convex MeshCollider that follows the model's whole surface to a triangle budget: walls, floors, stairs, ground, a building's shell."),
-            new GUIContent("Convex Decomp", "Convex hulls (_COL_Hull{N}) by CoACD or V-HACD, each a convex collider: for an object that moves."),
+            new GUIContent("Convex Decomp", "Convex hulls (_COL_Hull{N}) by CoACD or V-HACD, each a convex collider: for an object that moves and that one shape does not follow."),
         };
+
+        // In the order of CollisionConvex.Want.
+        static readonly string[] ShapeOptions = { "Hull", "Primitive (closest)", "Box", "Capsule", "Sphere" };
 
         static readonly GUIContent[] EngineOptions =
         {
@@ -55,6 +60,11 @@ namespace SashaRX.UnityMeshLab
         float proxyMinDetail = CollisionProxy.Settings.Default.minDetail;
         int proxyMaxTriangles = CollisionProxy.Settings.Default.maxTriangles;
         int proxyMaxVertices = CollisionProxy.Settings.Default.maxVertices;
+
+        // ── One shape settings: the shape asked for, the tolerance as a fraction of the mesh's bounds diagonal ──
+        CollisionConvex.Want shapeWant = CollisionConvex.Settings.Default.want;
+        float shapeTolerance = CollisionConvex.Settings.Default.tolerance;
+        int shapeMaxVertices = CollisionConvex.Settings.Default.maxVertices;
 
         // ── Simplified settings ──
         // Fraction of the bounds diagonal, and the turn in degrees that makes a shape edge.
@@ -256,6 +266,7 @@ namespace SashaRX.UnityMeshLab
             mode = ModeOrder[UiActions.Segments(Array.IndexOf(ModeOrder, mode), ModeOptions)];
             UiSection.Gap();
             if (mode == CollisionMode.Proxy) DrawProxySettings();
+            else if (mode == CollisionMode.Shape) DrawShapeSettings();
             else if (mode == CollisionMode.Simplified) DrawSimplifiedSettings();
             else DrawConvexSettings();
 
@@ -284,8 +295,9 @@ namespace SashaRX.UnityMeshLab
         void DrawPresets()
         {
             var method = mode == CollisionMode.Proxy ? CollisionPresets.Method.Proxy
+                : mode == CollisionMode.Shape ? CollisionPresets.Method.Shape
                 : mode == CollisionMode.Simplified ? CollisionPresets.Method.Simplified : CollisionPresets.Method.Convex;
-            int current = CollisionPresets.Matching(method, ProxySettings(), SimplifiedSettings());
+            int current = CollisionPresets.Matching(method, ProxySettings(), SimplifiedSettings(), ShapeSettings());
             int pressed;
             using (new EditorGUILayout.HorizontalScope())
                 pressed = UiActions.SegmentPressed(current, PresetOptions);
@@ -303,6 +315,14 @@ namespace SashaRX.UnityMeshLab
                 proxyMaxVertices = preset.proxy.maxVertices;
                 return;
             }
+            if (preset.method == CollisionPresets.Method.Shape)
+            {
+                mode = CollisionMode.Shape;
+                shapeWant = preset.shape.want;
+                shapeTolerance = preset.shape.tolerance;
+                shapeMaxVertices = preset.shape.maxVertices;
+                return;
+            }
             mode = CollisionMode.Simplified;
             simplifyTriangles = preset.simplified.targetTriangles;
             simplifyMaxError = preset.simplified.maxError;
@@ -312,11 +332,16 @@ namespace SashaRX.UnityMeshLab
         CollisionProxy.Settings ProxySettings() =>
             new CollisionProxy.Settings { tolerance = proxyTolerance, maxTriangles = proxyMaxTriangles, minDetail = proxyMinDetail, maxVertices = proxyMaxVertices };
 
+        CollisionConvex.Settings ShapeSettings() =>
+            new CollisionConvex.Settings { want = shapeWant, tolerance = shapeTolerance, maxVertices = shapeMaxVertices };
+
         CollisionSimplifier.Settings SimplifiedSettings() =>
             new CollisionSimplifier.Settings { targetTriangles = simplifyTriangles, maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle, openMeshes = openMeshes };
 
         string GenerateTooltip => mode == CollisionMode.Proxy
             ? "Make one collision mesh of its own parts per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
+            : mode == CollisionMode.Shape
+            ? "Make one convex shape per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
             : mode == CollisionMode.Simplified
             ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
             : "Make convex hulls per source mesh of the source LOD. Each mesh is decomposed in turn; Cancel stops between two meshes.";
@@ -348,6 +373,24 @@ namespace SashaRX.UnityMeshLab
                     proxyMaxVertices, 6, 64);
             }
         }, "The model's own parts, none of them cut: boxes, convex shapes and simplified surfaces in one mesh.");
+
+        bool ShapeTuningIsDefault => shapeMaxVertices == CollisionConvex.Settings.Default.maxVertices;
+
+        void ResetShapeTuning() => shapeMaxVertices = CollisionConvex.Settings.Default.maxVertices;
+
+        void DrawShapeSettings() => UiSection.Draw("One Shape", () =>
+        {
+            shapeWant = (CollisionConvex.Want)UiFields.Popup("Shape",
+                "Hull: the mesh's convex hull on a few corners, a box where a box follows it. Primitive: the closest of a box, a capsule and a sphere (a box unless a round shape is clearly closer). Box, Capsule, Sphere: that one. Every shape holds the whole mesh; a box and a capsule lie along the mesh's own axes unless a turned one is far smaller.",
+                (int)shapeWant, ShapeOptions);
+            shapeTolerance = UiFields.Slider("Tolerance (%)",
+                "As a percentage of the mesh's size (its bounds diagonal: 2% is 4 cm on 2 m). A hull keeps as few corners as leave the others within half of it, and becomes a box where a box stands no farther than it from the mesh.",
+                shapeTolerance * 100f, .25f, 10f) / 100f;
+            if (UiSection.Tuning("Collision.ShapeTuning", ShapeTuningIsDefault, ResetShapeTuning))
+                shapeMaxVertices = UiFields.IntSlider("Corners per Hull",
+                    "Most corners of a hull. Fewer: cheaper and rougher; the hull still holds the whole mesh.",
+                    shapeMaxVertices, 6, 64);
+        }, "One convex shape around each mesh, nothing cut: a hull, a box, a capsule or a sphere.");
 
         void DrawSimplifiedSettings() => UiSection.Draw("Simplified", () =>
         {
@@ -629,6 +672,7 @@ namespace SashaRX.UnityMeshLab
             internal CollisionSimplifier.Result simplified;
             internal CollisionMeshBuilder.ConvexDecompResult convex;
             internal CollisionProxy.Result proxy;
+            internal CollisionConvex.Result shape;
             internal CollisionReport.Node node;
             // Convex and Proxy: the hulls as one mesh or the proxy, for the fit.
             internal Vector3[] madePositions;
@@ -659,8 +703,9 @@ namespace SashaRX.UnityMeshLab
             var made = new List<Mesh>();
             var infos = new List<GeneratedCollisionInfo>();
             var startedMode = mode;
-            // The result is kept as one mesh per source or as hulls.
-            var keptAs = startedMode == CollisionMode.Proxy ? CollisionMode.Simplified : startedMode;
+            // The result is kept as one mesh per source or as hulls: a proxy is one mesh, one shape a hull.
+            var keptAs = startedMode == CollisionMode.Proxy ? CollisionMode.Simplified
+                : startedMode == CollisionMode.Shape ? CollisionMode.ConvexDecomposition : startedMode;
             var job = new UiJob("Generate collision");
             if (startedMode == CollisionMode.Proxy)
             {
@@ -670,6 +715,14 @@ namespace SashaRX.UnityMeshLab
                    .OnWorker("Building the proxy", worker => ProxyAll(sources, settings, worker), stallSeconds: 0)
                    .InSlices("Making meshes", () => MakeProxy(sources, settings, made, infos))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker), stallSeconds: 0);
+            }
+            else if (startedMode == CollisionMode.Shape)
+            {
+                var settings = ShapeSettings();
+                job.InSlices("Reading meshes", () => ReadSources(sources))
+                   // A shape is fitted in one call with nothing to report within it: no stall limit.
+                   .OnWorker("Fitting the shapes", worker => ShapeAll(sources, settings, worker), stallSeconds: 0)
+                   .InSlices("Making meshes", () => MakeShapes(sources, made, infos));
             }
             else if (startedMode == CollisionMode.Simplified)
             {
@@ -835,6 +888,60 @@ namespace SashaRX.UnityMeshLab
                     made.Add(CollisionMeshBuilder.CreateMesh(source.mesh.name + "_collision", result.positions, result.indices));
                     UvtLog.Info($"Collision proxy for {source.path ?? source.mesh.name}: {result.boxes} boxes, {result.hulls} hulls, {result.surfaces} surfaces " +
                                 $"from {result.elements} elements; {result.absorbed} inside another, {result.leftOut} small parts left out.");
+                    infos.Add(new GeneratedCollisionInfo
+                    {
+                        meshName = source.meshName,
+                        sourceTriCount = node.sourceTriangles,
+                        resultTriCount = result.triangles,
+                        hullCount = 1,
+                        hierarchyPath = source.path,
+                        sourceTransform = source.entry.renderer != null ? source.entry.renderer.transform : null
+                    });
+                }
+                yield return (i + 1f) / sources.Count;
+            }
+        }
+
+        // Worker: plain arrays only. A source is one piece of work; its build looks at the cancel between its steps.
+        static void ShapeAll(List<Source> sources, CollisionConvex.Settings settings, UiJobWorker worker)
+        {
+            for (int i = 0; i < sources.Count; i++)
+            {
+                worker.ThrowIfCancelled();
+                var source = sources[i];
+                worker.Report((float)i / sources.Count, source.meshName);
+                if (source.error != null || source.positions == null) continue;
+                source.shape = CollisionConvex.Build(source.positions, source.indices, settings, worker.Token);
+            }
+            worker.Report(1f);
+        }
+
+        // Main thread: each source's shape as one hull mesh, its lines in the log and the report.
+        static IEnumerator<float> MakeShapes(List<Source> sources, List<Mesh> made, List<GeneratedCollisionInfo> infos)
+        {
+            for (int i = 0; i < sources.Count; i++)
+            {
+                var source = sources[i];
+                var result = source.shape;
+                var node = source.node;
+                node.sourceTriangles = source.indices != null ? source.indices.Length / 3 : 0;
+                string error = source.error ?? (result == null ? "The shape was not fitted" : result.error);
+                if (error != null || !result.ok)
+                {
+                    node.built = CollisionReport.Built.Failed;
+                    node.error = error ?? "No result";
+                    UvtLog.Warn($"Collision shape failed for {source.mesh.name}: {node.error}");
+                }
+                else
+                {
+                    node.built = CollisionReport.Built.Shape;
+                    node.shape = result.kind.ToString().ToLowerInvariant();
+                    node.corners = result.positions.Length;
+                    node.air = result.air;
+                    node.size = result.diagonal;
+                    node.resultTriangles = result.triangles;
+                    made.Add(CollisionMeshBuilder.CreateMesh(source.mesh.name + "_collision", result.positions, result.indices));
+                    UvtLog.Info($"Collision shape for {source.path ?? source.mesh.name}: {CollisionReport.Shape(node)}, up to {result.air:0.####} units from the model.");
                     infos.Add(new GeneratedCollisionInfo
                     {
                         meshName = source.meshName,
