@@ -156,6 +156,10 @@ namespace SashaRX.UnityMeshLab
             return at != null && SceneVisibilityManager.instance.IsHidden(at.gameObject);
         }
 
+        // A mesh the 3D view leaves out (hidden by its eye) hides nothing behind it.
+        bool ShownHidden(Transform source) =>
+            source != null && shownObjects.TryGetValue(source, out var go) && go != null && SceneVisibilityManager.instance.IsHidden(go);
+
         void DrawElementsIn3D(MeshViewport3D view)
         {
             if (!ElementsShown || ElementsLodHidden()) return;
@@ -167,8 +171,10 @@ namespace SashaRX.UnityMeshLab
         {
             if (!ElementsShown || input.type != EventType.MouseDown || input.button != 0 || ElementsLodHidden()) return false;
             if (!view.TryScreenRay(input.mousePosition, out var origin, out var direction)) return false;
-            int key = elements.KeyAt(elementsLod, origin, direction);
+            int key = elements.KeyAt(elementsLod, origin, direction, out float distance);
             if (key < 0) return false;
+            // Without X-Ray the element is drawn under the meshes in front of it: a click there is on them.
+            if (!view.XRay && elements.Occluded(origin, direction, distance, ShownHidden)) return false;
             if (!pickedElements.Remove(key)) pickedElements.Add(key);
             Recolour();
             input.Use();
