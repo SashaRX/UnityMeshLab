@@ -2194,33 +2194,16 @@ namespace SashaRX.UnityMeshLab
         readonly List<LightmapBackup> lightmapBackups = new List<LightmapBackup>();
         Shader lightmapPreviewShader;
 
-        /// <summary>
-        /// Resolves checker, shell and lightmap layers across open windows without altering the live preview.
-        /// </summary>
-        /// <param name="renderer">The renderer whose authored materials are requested.</param>
-        /// <param name="forAssetWrite">
-        /// When true, preserves later assignments and the live slot count; otherwise uses captured authored slots.
-        /// </param>
-        /// <returns>Material slots with known preview layers unwound.</returns>
+        /// <summary>A renderer's authored materials under every preview layer (<see cref="PreviewMaterials.Original"/>).</summary>
         internal static Material[] OriginalPreviewMaterials(Renderer renderer, bool forAssetWrite = false)
+            => PreviewMaterials.Original(renderer, forAssetWrite);
+
+        /// <summary>Appends the lightmap preview layers of this window and of its active tab's workflow.</summary>
+        internal void CollectLightmapPreviewLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
         {
-            // Different preview systems, and different Mesh Lab windows, can put
-            // their layers on one renderer. Collect every layer and unwind them
-            // transitively; stopping at the first system can return another
-            // preview material as the authored one.
-            var layers = new List<PreviewSafetyGuard.MaterialLayer>();
-            CheckerTexturePreview.CollectMaterialLayers(renderer, layers);
-            ShellColorModelPreview.CollectMaterialLayers(renderer, layers);
-            PreviewMeshSwaps.CollectMaterialLayers(renderer, layers);
-            if (PreviewSafetyGuard.HasLightmapPreviewLayers)
-            {
-                foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>()) {
-                    hub.CollectLightmapMaterialLayers(renderer, layers);
-                    if (hub.ActiveTool is UvTransferWorkflow workflow)
-                        workflow.CollectLightmapMaterialLayers(renderer, layers);
-                }
-            }
-            return PreviewSafetyGuard.ResolveOriginalMaterials(renderer.sharedMaterials, layers, forAssetWrite);
+            CollectLightmapMaterialLayers(renderer, layers);
+            if (ActiveTool is UvTransferWorkflow workflow)
+                workflow.CollectLightmapMaterialLayers(renderer, layers);
         }
 
         /// <summary>Appends every lightmap preview layer this window captured for the renderer.</summary>

@@ -959,7 +959,7 @@ namespace SashaRX.UnityMeshLab
             }
             Material[] materials = null;
             if (entry != null) DisplayMaterials.TryGetValue(entry, out materials);
-            if (materials == null && entry?.renderer) materials = UvToolHub.OriginalPreviewMaterials(entry.renderer);
+            if (materials == null && entry?.renderer) materials = PreviewMaterials.Original(entry.renderer);
             var sourceUv = RdUvCached(mesh, 0);
             var colors = mesh.HasVertexAttribute(VertexAttribute.Color) ? mesh.colors : null;
             int slots = MaterialChannelPreview.DrawSlotCount(mesh.subMeshCount, materials);
