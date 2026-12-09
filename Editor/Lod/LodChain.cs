@@ -36,6 +36,8 @@ namespace SashaRX.UnityMeshLab
         public float objectSize;
         /// <summary>The error a level may make, in pixels of a screen <see cref="screenHeight"/> pixels high.</summary>
         public float pixelError;
+        /// <summary>Per generated level: its own pixel error in place of <see cref="pixelError"/>; null, or a value of zero or less, takes that.</summary>
+        public float[] pixelErrors;
         public int screenHeight;
         /// <summary>When above zero, the error as a share of the mesh's diagonal instead of pixels.</summary>
         public float diagonalError;
@@ -126,10 +128,15 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < count; i++)
                 tolerances[i] = settings.diagonalError > 0
                     ? settings.diagonalError * surface.Diagonal
-                    : settings.pixelError * Pixel(settings, i);
+                    : PixelError(settings, i) * Pixel(settings, i);
             for (int i = 1; i < count; i++) tolerances[i] = Mathf.Max(tolerances[i], tolerances[i - 1]);
             return tolerances;
         }
+
+        /// <summary>The error in pixels level <paramref name="level"/> of the chain may make.</summary>
+        internal static float PixelError(LodChainSettings settings, int level) =>
+            settings.pixelErrors != null && level < settings.pixelErrors.Length && settings.pixelErrors[level] > 0
+                ? settings.pixelErrors[level] : settings.pixelError;
 
         static float Pixel(LodChainSettings settings, int level)
         {
@@ -141,13 +148,23 @@ namespace SashaRX.UnityMeshLab
         internal static LodLevel[] Run(LodSurface surface, LodChainSettings settings, CancellationToken cancel = default) =>
             Run(new LodFeatures(surface, settings.features, cancel), settings, cancel);
 
-        internal static LodLevel[] Run(LodFeatures features, LodChainSettings settings, CancellationToken cancel = default)
+        internal static LodLevel[] Run(LodFeatures features, LodChainSettings settings, CancellationToken cancel = default) =>
+            Run(features, Distance(features.surface), settings, cancel);
+
+        /// <summary>The measure a chain holds its levels to, built once for a source: a chain run again (a preview) takes it again.</summary>
+        internal static LodDistance Distance(LodSurface surface) => new LodDistance(surface.positions, surface.AllTriangles());
+
+        /// <summary>
+        /// The chain on features and a measure made before (<see cref="Distance"/>): both are only read, so
+        /// one source's runs one after another (a live preview) share them.
+        /// </summary>
+        internal static LodLevel[] Run(LodFeatures features, LodDistance distance, LodChainSettings settings, CancellationToken cancel = default)
         {
             var surface = features.surface;
             if (settings.objectSize <= 0) settings.objectSize = surface.Size;
             var tolerances = Tolerances(surface, settings);
             var levels = new LodLevel[settings.ratios.Length];
-            var search = new Search(features, new LodDistance(surface.positions, surface.AllTriangles()), cancel);
+            var search = new Search(features, distance, cancel);
             int sourceTriangles = surface.TriangleCount;
             int previous = sourceTriangles;
             for (int i = 0; i < levels.Length; i++)
