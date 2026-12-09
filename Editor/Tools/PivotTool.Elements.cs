@@ -223,16 +223,23 @@ namespace SashaRX.UnityMeshLab
         bool HiddenForElements(Transform source) =>
             ElementsShown && source != null && elementModels.Contains(source) && source != target.nodes[elements.lods[elementsLod].node].model;
 
+        // The shown LOD's object hidden by its eye: its elements are neither drawn nor picked, as its mesh is not drawn.
+        bool ElementsLodHidden()
+        {
+            var at = target.nodes[elements.lods[elementsLod].node].shownAt;
+            return at != null && SceneVisibilityManager.instance.IsHidden(at.gameObject);
+        }
+
         void DrawElementsIn3D(MeshViewport3D view)
         {
-            if (!ElementsShown) return;
+            if (!ElementsShown || ElementsLodHidden()) return;
             view.DrawHighlightMesh(elementOverlays[elementsLod], Matrix4x4.identity, PivotPalette.ElementTint, true);
         }
 
         // A click on an element picks it, or drops it if it was picked; a click off the mesh is the view's.
         bool ElementClick(MeshViewport3D view, Event input)
         {
-            if (!ElementsShown || input.type != EventType.MouseDown || input.button != 0) return false;
+            if (!ElementsShown || input.type != EventType.MouseDown || input.button != 0 || ElementsLodHidden()) return false;
             if (!view.TryScreenRay(input.mousePosition, out var origin, out var direction)) return false;
             int key = elements.KeyAt(elementsLod, origin, direction);
             if (key < 0) return false;

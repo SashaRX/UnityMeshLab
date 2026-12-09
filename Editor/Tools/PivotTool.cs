@@ -1330,7 +1330,10 @@ namespace SashaRX.UnityMeshLab
         void IUvTool3DInput.On3DInput(MeshViewport3D view, Event input)
         {
             if (!Ready || input.alt) return;
-            if (ElementClick(view, input)) { Repaint(); return; }
+            // The pivot and the node pivots under the cursor take the click before an element behind them.
+            bool onHandle = previewHover >= 0 || previewNode >= 0
+                || view.TryProject(Frame.MultiplyPoint3x4(pivot), out var handle, out _) && (handle - input.mousePosition).magnitude <= SnapReach;
+            if (!onHandle && ElementClick(view, input)) { Repaint(); return; }
             switch (input.type)
             {
                 case EventType.MouseMove:
