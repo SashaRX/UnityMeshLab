@@ -466,9 +466,9 @@ namespace SashaRX.UnityMeshLab
             var s = state.settings;
             using (new EditorGUI.DisabledScope(Running))
             {
-                UiSection.Draw("Player", () => DrawPlayer(s));
-                UiSection.Draw("Places", () => DrawPlaces(s));
-                UiSection.Draw("Objects", () => DrawObjects(s));
+                UiSection.FoldBox("Visibility.Player", "Player", () => PlayerSummary(s), () => DrawPlayer(s));
+                UiSection.FoldBox("Visibility.Places", "Places", () => PlacesSummary(s), () => DrawPlaces(s));
+                UiSection.FoldBox("Visibility.Objects", "Objects", () => ObjectsSummary(s), () => DrawObjects(s));
                 if (UiSection.Fold(ref state.showBlockers, "What blocks the view", BlockersSummary(s)))
                     UiSection.Draw(null, () => DrawBlockers(s));
                 DrawTuning(s);
@@ -585,6 +585,46 @@ namespace SashaRX.UnityMeshLab
             s.staticOnly = UiFields.Check("Static only", "Only objects with a static flag are judged; the others still block the view.", s.staticOnly);
             s.mostlyHiddenShare = UiFields.Slider("Mostly hidden under, %",
                 "An object seen at fewer of its points than this is listed as mostly hidden.", s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
+        }
+
+        // The folds' headers while closed: what is set inside, so a fold can stay shut.
+        static string PlayerSummary(VisibilitySettings s)
+        {
+            string eyes = $"eye {s.eyeHeight:0.##} m";
+            if (s.crouchEyeHeight > 0f) eyes += $", crouch {s.crouchEyeHeight:0.##}";
+            if (s.jumpHeight > 0f) eyes += $", jump {s.jumpHeight:0.##}";
+            return $"{eyes}; radius {s.playerRadius:0.##} m; view {(s.maxDistance > 0f ? s.maxDistance.ToString("0.##") + " m" : "unlimited")}";
+        }
+
+        string PlacesSummary(VisibilitySettings s)
+        {
+            var on = new List<string>
+            {
+                s.denserAtEdges ? $"{s.edgeSpacing:0.##}–{s.viewpointSpacing:0.##} m" : $"grid {s.viewpointSpacing:0.##} m"
+            };
+            if (s.walkIntoRooms) on.Add("rooms");
+            if (s.parkour) on.Add($"parkour {s.climbHeight:0.##}/{s.jumpGap:0.##}/{s.dropHeight:0.##} m");
+            var layout = preview.Layout;
+            if (state.showEyes && layout != null && preview.Error == null) on.Add($"{layout.places.Length:N0} places");
+            else if (state.showEyes && preview.Busy) on.Add("reading…");
+            return string.Join(", ", on);
+        }
+
+        static string ObjectsSummary(VisibilitySettings s)
+        {
+            string text = $"{LayerNames(s.layers)}; mostly hidden under {s.mostlyHiddenShare * 100f:0.#}%";
+            return s.staticOnly ? text + "; static only" : text;
+        }
+
+        static string LayerNames(int mask)
+        {
+            if (mask == 0) return "no layers";
+            if (mask == ~0) return "every layer";
+            var names = new List<string>();
+            for (int i = 0; i < 32; i++)
+                if ((mask & (1 << i)) != 0)
+                    names.Add(string.IsNullOrEmpty(LayerMask.LayerToName(i)) ? i.ToString() : LayerMask.LayerToName(i));
+            return string.Join(", ", names);
         }
 
         // The blockers' fold header: what is on, so the fold can stay shut.
