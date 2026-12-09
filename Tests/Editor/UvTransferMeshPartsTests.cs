@@ -17,9 +17,11 @@ namespace SashaRX.UnityMeshLab.Tests
             meshes.Clear();
         }
 
-        Mesh NewMesh(string name)
+        Mesh Quad(string name)
         {
             var mesh = new Mesh { name = name };
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up };
+            mesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
             meshes.Add(mesh);
             return mesh;
         }
@@ -41,18 +43,22 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ScopeTakesTheMeshOnEveryLodThatIsOn()
         {
             MeshEntry door0 = Entry("Door", 0), door1 = Entry("Door", 1), door2 = Entry("Door", 2, include: false), wall0 = Entry("Wall", 0);
-            var scope = UvTransferWorkflow.MeshPartScope(new[] { door0, door1, door2, wall0 }, "Door");
+            var scope = UvTransferWorkflow.MeshPartScope(new[] { door0, door1, door2, wall0 }, "Door", null);
             CollectionAssert.AreEquivalent(new[] { door0, door1 }, scope);
         }
 
-        // A renderer showing a copy of one of the mesh's FBX meshes is processed with it.
+        // Unity imports an instanced FBX mesh once per node: copies are separate Mesh objects of one
+        // asset, name and content, and a renderer showing one is processed with the mesh it copies.
         [Test]
         public void ScopeTakesCopiesOfItsFbxMeshes()
         {
-            Mesh relief = NewMesh("Relief"), wall = NewMesh("Wall");
-            MeshEntry a = Entry("ReliefA", 0, relief), b = Entry("ReliefB", 0, relief), w = Entry("Wall", 0, wall);
-            var scope = UvTransferWorkflow.MeshPartScope(new[] { a, b, w }, "ReliefA");
-            CollectionAssert.AreEquivalent(new[] { a, b }, scope);
+            Mesh reliefA = Quad("Relief"), reliefB = Quad("Relief"), wall = Quad("Wall");
+            MeshEntry a = Entry("ReliefA", 0, reliefA), b = Entry("ReliefB", 0, reliefB), w = Entry("Wall", 0, wall);
+            var entries = new[] { a, b, w };
+            var copies = MeshInstances.Copies(entries, 0, mesh => "Model.fbx");
+            CollectionAssert.AreEquivalent(new[] { a, b }, UvTransferWorkflow.MeshPartScope(entries, "ReliefA", copies));
+            CollectionAssert.AreEquivalent(new[] { a, b }, UvTransferWorkflow.MeshPartScope(entries, "ReliefB", copies));
+            CollectionAssert.AreEquivalent(new[] { w }, UvTransferWorkflow.MeshPartScope(entries, "Wall", copies));
         }
     }
 }

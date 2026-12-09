@@ -47,14 +47,21 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The entries a run over the mesh <paramref name="key"/> takes: its own on every LOD that are
-        /// on, and the entries showing one of their FBX meshes (a copy is processed with what it copies).
+        /// on, and every entry showing a copy of one of their FBX meshes (<paramref name="copies"/>,
+        /// as <see cref="MeshInstances.Copies(IEnumerable{MeshEntry}, int)"/> finds them: same asset,
+        /// name and content), so all copies take one result.
         /// </summary>
-        internal static HashSet<MeshEntry> MeshPartScope(IEnumerable<MeshEntry> entries, string key)
+        internal static HashSet<MeshEntry> MeshPartScope(IEnumerable<MeshEntry> entries, string key,
+            IReadOnlyDictionary<MeshEntry, MeshEntry> copies)
         {
-            var all = entries.Where(e => e != null && e.include).ToList();
-            var own = all.Where(e => PartKey(e) == key).ToList();
-            var fbx = new HashSet<Mesh>(own.Where(e => e.fbxMesh).Select(e => e.fbxMesh));
-            return new HashSet<MeshEntry>(all.Where(e => PartKey(e) == key || (e.fbxMesh && fbx.Contains(e.fbxMesh))));
+            var scope = new HashSet<MeshEntry>(entries.Where(e => e != null && e.include && PartKey(e) == key));
+            if (copies == null || copies.Count == 0) return scope;
+            // A copy and the entry it copies form a family: one member in scope takes the family.
+            var copied = new HashSet<MeshEntry>(scope.Where(copies.ContainsKey).Select(e => copies[e]));
+            copied.UnionWith(scope.Where(e => copies.Values.Contains(e)));
+            foreach (var kv in copies)
+                if (copied.Contains(kv.Value)) { scope.Add(kv.Key); scope.Add(kv.Value); }
+            return scope;
         }
 
         /// <summary>Why the mesh <paramref name="key"/> cannot be run alone now, or null.</summary>
@@ -194,7 +201,7 @@ namespace SashaRX.UnityMeshLab
             using var previewChange = PreservePreviewDuringMeshChange();
             // A reimport now invalidates every mesh, before the scope is set.
             PrepareTransferInputs();
-            var scope = MeshPartScope(ctx.MeshEntries, key);
+            var scope = MeshPartScope(ctx.MeshEntries, key, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
             if (!scope.Any(e => e.lodIndex == ctx.SourceLodIndex)) return;
             var included = ctx.MeshEntries.Where(e => e != null).ToDictionary(e => e, e => e.include);
             UvtLog.Info($"[Pipeline] '{key}' alone: {scope.Count} mesh{(scope.Count == 1 ? "" : "es")} run again, the other meshes keep their results.");
