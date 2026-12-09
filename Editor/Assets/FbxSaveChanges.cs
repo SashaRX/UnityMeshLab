@@ -65,10 +65,7 @@ namespace SashaRX.UnityMeshLab
         internal static string OfCollision(Uv2DataAsset data)
         {
             if (data == null) return null;
-            int added = 0;
-            if (data.collisionEntries != null)
-                foreach (var entry in data.collisionEntries)
-                    if (entry != null) added += Math.Max(1, entry.positionOffsets?.Length ?? 0);
+            int added = data.collisionEntries?.Where(entry => entry != null).Sum(entry => Math.Max(1, entry.positionOffsets?.Length ?? 0)) ?? 0;
             var removals = data.collisionRemovals;
             int removed = removals == null ? 0 : removals.keys.Count + removals.handMade.Count;
             return Collision(added, removed);
