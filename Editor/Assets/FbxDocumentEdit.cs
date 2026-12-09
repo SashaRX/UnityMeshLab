@@ -413,7 +413,9 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 for (int i = 0; i < Meshes.Count; ++i) Meshes[i].SetName(identities[i].identity);
-                SaveWithSettings(path, new FbxWriteSettings(true, EmbedsMedia), false, requireMedia: false);
+                // A scratch file in the document's own folder, read back at once: the project's media are not imported
+                // for it (that is the AssetDatabase, main thread only, and the edit may run on a worker). The real save imports them.
+                SaveWithSettings(path, new FbxWriteSettings(true, EmbedsMedia), false, importMedia: _ => { }, requireMedia: false);
             }
             finally { for (int i = 0; i < Meshes.Count; ++i) Meshes[i].SetName(identities[i].name); }
             return identities;
