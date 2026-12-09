@@ -71,21 +71,21 @@ namespace SashaRX.UnityMeshLab
             var lg = Selection.activeGameObject?.GetComponentInParent<LODGroup>();
             if (lg == null)
             {
-                EditorUtility.DisplayDialog("Hierarchical Containment Probe",
+                UiDialogs.Ask("Hierarchical Containment Probe",
                     "Select a GameObject under a LODGroup first.", "OK");
                 return;
             }
             try
             {
                 string path = ProbeLodGroup(lg);
-                EditorUtility.DisplayDialog("Hierarchical Containment Probe",
+                UiDialogs.Ask("Hierarchical Containment Probe",
                     $"Probe complete.\n\nCSV: {path}\n\nSee console for summary.", "OK");
             }
             catch (System.Exception ex)
             {
                 UvtLog.Error(UvtLog.Category.Benchmark,
                     $"[HierDiag] Probe failed: {ex.Message}\n{ex.StackTrace}");
-                EditorUtility.DisplayDialog("Hierarchical Containment Probe",
+                UiDialogs.Ask("Hierarchical Containment Probe",
                     $"Probe failed:\n{ex.Message}", "OK");
             }
         }

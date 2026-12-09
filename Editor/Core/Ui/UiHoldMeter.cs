@@ -21,6 +21,8 @@ namespace SashaRX.UnityMeshLab
         static string lastPressed;
         static double pressedAt;
         static int depth;
+        // Stopwatch ticks spent while a dialog waited for the user (UiDialogs), left out of every span open meanwhile.
+        static long answeringTicks;
 
         /// <summary>Tests: the last line a span logged.</summary>
         internal static string LastReport { get; private set; }
@@ -31,6 +33,23 @@ namespace SashaRX.UnityMeshLab
             lastPressed = label;
             pressedAt = EditorApplication.timeSinceStartup;
         }
+
+        /// <summary>
+        /// Runs <paramref name="ask"/>, a dialog or panel waiting for the user, and leaves the time it took out of
+        /// every span open meanwhile: reading and answering is the user's time, not a hold. Through UiDialogs.
+        /// </summary>
+        internal static T WhileUserAnswers<T>(Func<T> ask)
+        {
+            long from = Stopwatch.GetTimestamp();
+            try { return ask(); }
+            finally { answeringTicks += Stopwatch.GetTimestamp() - from; }
+        }
+
+        static bool Enter() => depth++ == 0;
+
+        static void Leave() => depth = Math.Max(0, depth - 1);
+
+        static long Answering => answeringTicks;
 
         /// <summary>
         /// Measures what runs until the span is disposed, as <paramref name="where"/>. Spans inside a span are not
@@ -45,7 +64,7 @@ namespace SashaRX.UnityMeshLab
         {
             readonly string where, tab;
             readonly object detail;
-            readonly long started;
+            readonly long started, answeredBefore;
             readonly bool outer;
 
             internal Span(string where, string tab, object detail)
@@ -53,15 +72,17 @@ namespace SashaRX.UnityMeshLab
                 this.where = where;
                 this.tab = tab;
                 this.detail = detail;
-                outer = depth++ == 0;
+                outer = Enter();
+                answeredBefore = Answering;
                 started = Stopwatch.GetTimestamp();
             }
 
             public void Dispose()
             {
-                depth = Math.Max(0, depth - 1);
+                Leave();
                 if (!outer) return;
-                double seconds = (Stopwatch.GetTimestamp() - started) / (double)Stopwatch.Frequency;
+                long held = Stopwatch.GetTimestamp() - started - (Answering - answeredBefore);
+                double seconds = held / (double)Stopwatch.Frequency;
                 if (seconds > ReportSeconds) Report(tab == null ? where : $"{where}, {tab} ({detail})", seconds);
             }
         }

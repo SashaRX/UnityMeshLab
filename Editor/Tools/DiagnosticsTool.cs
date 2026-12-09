@@ -105,7 +105,7 @@ namespace SashaRX.UnityMeshLab
             string defaultDir = SweepRunner.ReportsRoot();
             if (!System.IO.Directory.Exists(defaultDir))
                 defaultDir = System.IO.Directory.GetParent(defaultDir)?.FullName ?? defaultDir;
-            string picked = EditorUtility.OpenFolderPanel("Pick BenchmarkReports/ folder to rebuild", defaultDir, "");
+            string picked = UiDialogs.OpenFolder("Pick BenchmarkReports/ folder to rebuild", defaultDir, "");
             if (string.IsNullOrEmpty(picked)) return;
 
             string outDir;
@@ -113,16 +113,16 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex)
             {
                 UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Rebuild threw: {ex.Message}");
-                EditorUtility.DisplayDialog("Rebuild Sweep Report", $"Rebuild failed: {ex.Message}", "OK");
+                UiDialogs.Ask("Rebuild Sweep Report", $"Rebuild failed: {ex.Message}", "OK");
                 return;
             }
             if (string.IsNullOrEmpty(outDir))
             {
-                EditorUtility.DisplayDialog("Rebuild Sweep Report",
+                UiDialogs.Ask("Rebuild Sweep Report",
                     "No matching CSVs were found in:\n" + picked + "\n\nLook for files named *_sweep_resR_padS_bdrB_arapA_stretchT_*.csv.", "OK");
                 return;
             }
-            EditorUtility.DisplayDialog("Rebuild Sweep Report",
+            UiDialogs.Ask("Rebuild Sweep Report",
                 "Recovery report written to:\n" + outDir + "\n\nOpen index.html in a browser for the per-run gallery.", "OK");
         }
 

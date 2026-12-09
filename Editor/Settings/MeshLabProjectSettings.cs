@@ -272,7 +272,7 @@ namespace SashaRX.UnityMeshLab
                 GUI.backgroundColor = new Color(.7f, .15f, .15f);
                 if (GUILayout.Button("Delete All Sidecars", GUILayout.Height(22), GUILayout.MaxWidth(200)))
                 {
-                    if (EditorUtility.DisplayDialog("Delete All Sidecars",
+                    if (UiDialogs.Ask("Delete All Sidecars",
                         "This will delete every _uv2data.asset in the project.\nContinue?",
                         "Delete", "Cancel"))
                     {
@@ -288,7 +288,7 @@ namespace SashaRX.UnityMeshLab
                             + "default value. Does NOT touch existing sidecar files or scene state."),
                         GUILayout.Height(22), GUILayout.MaxWidth(180)))
                 {
-                    if (EditorUtility.DisplayDialog("Reset Mesh Lab Settings",
+                    if (UiDialogs.Ask("Reset Mesh Lab Settings",
                         "Reset every project setting to its built-in default?",
                         "Reset", "Cancel"))
                     {

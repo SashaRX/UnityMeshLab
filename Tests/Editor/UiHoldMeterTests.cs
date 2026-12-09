@@ -13,6 +13,9 @@ namespace SashaRX.UnityMeshLab.Tests
             while (clock.Elapsed.TotalSeconds < seconds) System.Threading.Thread.SpinWait(1000);
         }
 
+        [TearDown]
+        public void TearDown() => LogAssert.ignoreFailingMessages = false;
+
         // A span over the limit is named in the log with the button pressed before it.
         [Test]
         public void ASpanOverTheLimitIsLoggedAfterItsButton()
@@ -36,6 +39,18 @@ namespace SashaRX.UnityMeshLab.Tests
                 Hold(UiHoldMeter.ReportSeconds + 0.05);
             Assert.AreNotEqual(before, UiHoldMeter.LastReport);
             StringAssert.StartsWith("[Hold] outer", UiHoldMeter.LastReport);
+        }
+
+        // The time a dialog waits for the user is left out of the span it falls in: answering is no hold.
+        [Test]
+        public void ADialogsWaitIsNotAHold()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            using (UiHoldMeter.Measure("before")) Hold(UiHoldMeter.ReportSeconds + 0.05);
+            string before = UiHoldMeter.LastReport;
+            using (UiHoldMeter.Measure("asking"))
+                UiHoldMeter.WhileUserAnswers(() => { Hold(UiHoldMeter.ReportSeconds + 0.05); return true; });
+            Assert.AreEqual(before, UiHoldMeter.LastReport);
         }
     }
 }

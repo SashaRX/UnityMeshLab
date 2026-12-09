@@ -2167,12 +2167,12 @@ namespace SashaRX.UnityMeshLab
 
             if (sidecarPaths.Count == 0)
             {
-                EditorUtility.DisplayDialog("Nothing to clean",
+                UiDialogs.Ask("Nothing to clean",
                     "No sidecar assets found in the project.", "OK");
                 return;
             }
 
-            if (!EditorUtility.DisplayDialog("Delete All Sidecars",
+            if (!UiDialogs.Ask("Delete All Sidecars",
                 $"This will delete {sidecarPaths.Count} sidecar asset(s).\n\n" +
                 "Import settings (weldVertices etc.) are left as-is —\n" +
                 "they do not break meshes.\n\nThis cannot be undone.",
@@ -2189,7 +2189,7 @@ namespace SashaRX.UnityMeshLab
             // Offer to disable persistent sidecar mode if active
             if (PostprocessorDefineManager.IsEnabled())
             {
-                if (EditorUtility.DisplayDialog("Disable Sidecar Mode?",
+                if (UiDialogs.Ask("Disable Sidecar Mode?",
                     "Sidecar UV2 Mode is currently enabled.\n" +
                     "Disable it to stop persistent UV replay on future reimports?\n" +
                     "One-shot replay during overwrite/apply will still work.",
@@ -2198,7 +2198,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"[Cleanup] Deleted {deleted} sidecar(s).");
-            EditorUtility.DisplayDialog("Done", $"Deleted {deleted} sidecar(s).", "OK");
+            UiDialogs.Ask("Done", $"Deleted {deleted} sidecar(s).", "OK");
         }
 
         void SetPreviewLod(int lodIndex)
@@ -2499,7 +2499,7 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(selectedSidecarPath) || string.IsNullOrEmpty(selectedFbxPath))
                 return;
 
-            if (!EditorUtility.DisplayDialog("Reset UV2",
+            if (!UiDialogs.Ask("Reset UV2",
                 $"Delete UV2 sidecar for '{selectedResetLabel}'?\nFBX will be reimported without UV2.",
                 "Delete", "Cancel"))
                 return;

@@ -737,7 +737,7 @@ namespace SashaRX.UnityMeshLab
         /// changed it), so leaving them out is the user's call. Batch mode refuses.
         /// </summary>
         internal static Func<string, bool> ConfirmLeavingOutUvs { get; set; } = message => !Application.isBatchMode
-            && EditorUtility.DisplayDialog("UV channels the FBX cannot take", message, "Save without them", "Cancel");
+            && UiDialogs.Ask("UV channels the FBX cannot take", message, "Save without them", "Cancel");
 
         /// <summary>
         /// The question for <see cref="ConfirmLeavingOutUvs"/>. A long dialog text is cut off, so

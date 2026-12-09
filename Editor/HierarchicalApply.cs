@@ -32,7 +32,7 @@ namespace SashaRX.UnityMeshLab
             var sel = Selection.activeGameObject;
             if (sel == null)
             {
-                EditorUtility.DisplayDialog("Hier UV2",
+                UiDialogs.Ask("Hier UV2",
                     "Select a GameObject that's part of a LODGroup, then run the menu again.",
                     "OK");
                 return;
@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
             var lg = sel.GetComponentInParent<LODGroup>();
             if (lg == null)
             {
-                EditorUtility.DisplayDialog("Hier UV2",
+                UiDialogs.Ask("Hier UV2",
                     $"'{sel.name}' has no LODGroup in its parent chain.",
                     "OK");
                 return;
@@ -74,7 +74,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (!string.IsNullOrEmpty(result.error))
                 {
-                    EditorUtility.DisplayDialog("Hier UV2",
+                    UiDialogs.Ask("Hier UV2",
                         $"Build failed on '{lg.name}':\n{result.error}",
                         "OK");
                     return;
@@ -85,7 +85,7 @@ namespace SashaRX.UnityMeshLab
 
                 if (applyCount == 0)
                 {
-                    EditorUtility.DisplayDialog("Hier UV2",
+                    UiDialogs.Ask("Hier UV2",
                         "No final meshes were produced for any LOD on this group.\n" +
                         "Check the Console for stage-specific warnings.",
                         "OK");
@@ -114,7 +114,7 @@ namespace SashaRX.UnityMeshLab
 
                 UvtLog.Info(UvtLog.Category.Benchmark,
                     $"[HierRepack] Applied UV2 to '{lg.name}' ({applyCount} LODs). Ctrl+Z to revert.");
-                EditorUtility.DisplayDialog("Hier UV2",
+                UiDialogs.Ask("Hier UV2",
                     $"Applied hierarchical UV2 to {applyCount} LOD(s) on '{lg.name}'.\n" +
                     "Use Ctrl+Z to revert." + e3Note,
                     "OK");
@@ -123,7 +123,7 @@ namespace SashaRX.UnityMeshLab
             {
                 failed = true;
                 UvtLog.Error($"[HierRepack] Apply failed on '{lg.name}': {ex.Message}");
-                EditorUtility.DisplayDialog("Hier UV2",
+                UiDialogs.Ask("Hier UV2",
                     $"Apply failed on '{lg.name}':\n{ex.Message}",
                     "OK");
             }
