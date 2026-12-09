@@ -82,18 +82,19 @@ namespace SashaRX.UnityMeshLab
             progress?.Invoke(.1f);
 
             float limit = tolerance;
-            for (int raise = 0; ; raise++)
+            Made made = null;
+            bool fits = false;
+            for (int raise = 0; raise <= MaxRaises && !fits; raise++)
             {
                 cancel.ThrowIfCancellationRequested();
-                var made = Make(elements, air, tolerance, limit, detail, settings.maxVertices, cancel);
+                if (raise > 0) limit *= 1.5f;
+                made = Make(elements, air, tolerance, limit, detail, settings.maxVertices, cancel);
                 progress?.Invoke(.1f + .9f * (raise + 1) / (MaxRaises + 1));
-                bool fits = settings.maxTriangles == 0 || made.triangles <= settings.maxTriangles;
-                if (!fits && raise < MaxRaises) { limit *= 1.5f; continue; }
-                Take(result, made, axes);
-                result.raisedTo = limit;
-                result.overLimit = !fits;
-                break;
+                fits = settings.maxTriangles == 0 || made.triangles <= settings.maxTriangles;
             }
+            Take(result, made, axes);
+            result.raisedTo = limit;
+            result.overLimit = !fits;
             result.ok = result.indices.Length > 0;
             if (!result.ok) result.error = "No collider could be made of the mesh";
             return result;
