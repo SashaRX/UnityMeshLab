@@ -400,19 +400,33 @@ namespace SashaRX.UnityMeshLab
 
             UiSection.Gap();
             // With some meshes unticked in the list the run takes only the ticked ones; the others keep their UV2.
-            var tickedOnly = TickedOnly;
-            int partCount = tickedOnly == null ? 0 : panelParts?.Count ?? MeshParts(ctx.MeshEntries).Count;
-            string runLabel = tickedOnly == null ? "Run Full Pipeline"
+            // Meshes selected in the Hierarchy run alone; else, with some meshes unticked, the ticked ones only.
+            var selectedKeys = selectedOnly;
+            var tickedOnly = selectedKeys == null ? TickedOnly : null;
+            int partCount = panelParts?.Count ?? MeshParts(ctx.MeshEntries).Count;
+            string runLabel = selectedKeys != null
+                ? "Run Selected Only  (" + (selectedKeys.Count == 1 ? selectedKeys[0] : selectedKeys.Count + " / " + partCount) + ")"
+                : tickedOnly == null ? "Run Full Pipeline"
                 : "Run Ticked Only  (" + tickedOnly.Count + " / " + partCount + ")";
-            string runTooltip = tickedOnly == null
+            string atlasWords = ctx.RepackPerMesh ? "Each mesh run gets an atlas of its own (Atlas per mesh)."
+                : "The meshes run share one new atlas of their own; run every mesh for one atlas over the whole model.";
+            var runKeys = selectedKeys ?? tickedOnly;
+            string runNames = runKeys == null ? "" : string.Join(", ", runKeys.Take(5)) + (runKeys.Count > 5 ? ", …" : "");
+            string runTooltip = selectedKeys != null
+                ? "Run every stage switched on for the meshes selected in the Hierarchy only (" + runNames + "), each with its LODs. "
+                    + "The other meshes keep the UV2 they have, except copies of a selected mesh (same FBX file, name and content) "
+                    + "and their LODs, which take its result. Select the model's root to run every ticked mesh. " + atlasWords
+                : tickedOnly == null
                 ? "Run every stage switched on, in order: Analyze, Weld, Symmetry Split, Repack, Transfer, for every mesh."
-                : "Run every stage switched on for the meshes ticked in the list at the right only ("
-                    + string.Join(", ", tickedOnly.Take(5)) + (tickedOnly.Count > 5 ? ", …" : "") + "), each with its LODs. "
-                    + "The unticked meshes keep the UV2 they have. "
-                    + (ctx.RepackPerMesh ? "Each ticked mesh gets an atlas of its own (Atlas per mesh)."
-                        : "The ticked meshes share one new atlas of their own. Tick every mesh (All) for one atlas over the whole model.");
+                : "Run every stage switched on for the meshes ticked in the list at the right only (" + runNames + "), each with its LODs. "
+                    + "The unticked meshes keep the UV2 they have, except copies of a ticked mesh (same FBX file, name and content), "
+                    + "which take its result. " + atlasWords;
             string runBlocked = RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
                 ? "No mesh is ticked in the list at the right. Tick the meshes to run, or All." : null);
+            if (runBlocked == null && runKeys != null && runKeys.Count > 0
+                && !ctx.MeshEntries.Any(e => e != null && e.include && e.lodIndex == ctx.SourceLodIndex && runKeys.Contains(PartKey(e))))
+                runBlocked = "No LOD" + ctx.SourceLodIndex + " (source) mesh of " + runNames + " is ticked: there is nothing to pack. "
+                    + "Tick its LOD" + ctx.SourceLodIndex + " in the list at the right.";
             if (UiActions.Primary(runLabel, runTooltip, runBlocked))
                 FireAndForget(ExecRunPipelineAsync, runLabel.Trim());
 
