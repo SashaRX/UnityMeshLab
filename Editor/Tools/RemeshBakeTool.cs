@@ -921,7 +921,7 @@ namespace SashaRX.UnityMeshLab
             {
                 target = pipeline.CapturedFbxPath;
                 if (target == null || !(AssetImporter.GetAtPath(target) is ModelImporter)) { saveStatus = "Captured model must belong to a single source FBX. Use Export New FBX."; UvtLog.Warn("[Remesh] " + saveStatus); return; }
-                if (!FbxOverwritePrompt.Ask("Overwrite FBX", "the complete baked Remesh result: the model's geometry and LOD hierarchy, with maps, materials and a prefab saved beside it",
+                if (!FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "the complete baked Remesh result: the model's geometry and LOD hierarchy, with maps, materials and a prefab saved beside it",
                         new[] { (target, -1) }).Contains(target)) return;
             }
             Save(outputFbxPath: target);

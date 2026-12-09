@@ -279,7 +279,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Tests: run every save in the caller's call, as a job would run it, without waiting for frames.</summary>
-        internal static bool InlineSaves;
+        internal static bool InlineSaves { get; set; }
 
         // A save runs in the call where nothing can draw a frame (batch mode), where a tool decides the paths (tests,
         // automation that reads the result right after), or where another job holds the editor.
@@ -293,7 +293,7 @@ namespace SashaRX.UnityMeshLab
         HashSet<string> AskOverwrites(IEnumerable<KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>> groups, FbxExportIntent intent)
         {
             if (ToolExportPathChooser != null) return null;
-            return FbxOverwritePrompt.Ask("Overwrite FBX", Words(intent), groups.Select(g => (g.Key, g.Value.Count)));
+            return FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(intent), groups.Select(g => (g.Key, g.Value.Count)));
         }
 
         static string Words(FbxExportIntent intent)
@@ -318,15 +318,26 @@ namespace SashaRX.UnityMeshLab
         bool RunSaves(string title, IReadOnlyList<string> names, Func<int, bool> saveOne, Action<int, int> finish, IDisposable scope)
         {
             int count = names.Count, written = 0, next = 0;
+            void SaveRest()
+            {
+                try
+                {
+                    while (next < count)
+                    {
+                        if (saveOne(next)) written++;
+                        next++;
+                    }
+                }
+                finally { finish(written, next); }
+            }
             if (SavesInline || scope == null)
             {
-                try { for (; next < count; next++) if (saveOne(next)) written++; }
-                finally { finish(written, next); }
+                SaveRest();
                 return false;
             }
             IEnumerator<float> Steps()
             {
-                for (; next < count;)
+                while (next < count)
                 {
                     UvProgress.SetPhase($"Saving {System.IO.Path.GetFileName(names[next])} ({next + 1}/{count})", (float)next / count);
                     int i = next++;
@@ -353,8 +364,7 @@ namespace SashaRX.UnityMeshLab
             saveJob = job;
             if (job.Start()) return true;
             saveJob = null;
-            try { for (; next < count; next++) if (saveOne(next)) written++; }
-            finally { finish(written, next); }
+            SaveRest();
             return false;
         }
         /// <summary>Tool-owned results, independent of the hub's last preview selection.
@@ -503,7 +513,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            if (!FbxOverwritePrompt.Ask("Overwrite FBX", "vertex colours only (UV2 and the mesh topology stay as they are)",
+            if (!FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "vertex colours only (UV2 and the mesh topology stay as they are)",
                     new[] { (sourceFbxPath, ctx.MeshEntries.Count(e => e != null && e.include)) }).Contains(sourceFbxPath))
                 return;
 
@@ -726,7 +736,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // Asked already, with the save's other files; else this file alone.
                 var approved = approvedOverwrites
-                    ?? FbxOverwritePrompt.Ask("Overwrite FBX", Words(intent), new[] { (sourceFbxPath, -1) });
+                    ?? FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, Words(intent), new[] { (sourceFbxPath, -1) });
                 if (!approved.Contains(sourceFbxPath)) return false;
             }
             else
@@ -1844,7 +1854,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // Asked already with the save's other files; else this file alone. The original is kept as a .fbx.bak
                 // under Library/MeshLab until the next save of this file.
-                approved ??= FbxOverwritePrompt.Ask("Overwrite FBX", "the whole model, rebuilt through the FBX Exporter (a .fbx.bak of the original is kept under Library/MeshLab)",
+                approved ??= FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "the whole model, rebuilt through the FBX Exporter (a .fbx.bak of the original is kept under Library/MeshLab)",
                     new[] { (sourceFbxPath, -1) });
                 if (!approved.Contains(sourceFbxPath)) return false;
                 exportPath = sourceFbxPath;

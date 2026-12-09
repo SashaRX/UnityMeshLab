@@ -93,7 +93,10 @@ namespace SashaRX.UnityMeshLab
     internal static class FbxOverwritePrompt
     {
         /// <summary>Tests decide here: the files to save from the rows offered, null to cancel.</summary>
-        internal static Func<FbxOverwriteChoice, HashSet<string>> Answer;
+        internal static Func<FbxOverwriteChoice, HashSet<string>> Answer { get; set; }
+
+        /// <summary>The window's title, the one every overwrite question carries.</summary>
+        internal const string Title = "Overwrite FBX";
 
         /// <summary>
         /// Asks once which of <paramref name="files"/> (path, meshes the save changes) to overwrite. The files picked,
@@ -135,17 +138,22 @@ namespace SashaRX.UnityMeshLab
                 var scene = EditorSceneManager.GetSceneAt(s);
                 if (!scene.isLoaded) continue;
                 foreach (var root in scene.GetRootGameObjects())
-                foreach (var t in root.GetComponentsInChildren<Transform>(true))
                 {
-                    var go = t.gameObject;
-                    if (!PrefabUtility.IsAnyPrefabInstanceRoot(go)) continue;
-                    string path = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go);
-                    if (string.IsNullOrEmpty(path) || !wanted.Contains(path)) continue;
-                    if (!found.TryGetValue(path, out var names)) found[path] = names = new List<string>();
-                    names.Add($"{go.name} ({scene.name})");
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                        Note(t.gameObject, scene.name, wanted, found);
                 }
             }
             return found;
+        }
+
+        // One object of a scene: a placement of a wanted model is added under the model's path.
+        static void Note(GameObject go, string scene, HashSet<string> wanted, Dictionary<string, List<string>> found)
+        {
+            if (!PrefabUtility.IsAnyPrefabInstanceRoot(go)) return;
+            string path = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go);
+            if (string.IsNullOrEmpty(path) || !wanted.Contains(path)) return;
+            if (!found.TryGetValue(path, out var names)) found[path] = names = new List<string>();
+            names.Add($"{go.name} ({scene})");
         }
     }
 
@@ -167,7 +175,7 @@ namespace SashaRX.UnityMeshLab
         internal static HashSet<string> Show(string title, string what, FbxOverwriteChoice choice)
         {
             var window = CreateInstance<FbxOverwriteWindow>();
-            window.titleContent = new GUIContent(string.IsNullOrEmpty(title) ? "Overwrite FBX" : title);
+            window.titleContent = new GUIContent(string.IsNullOrEmpty(title) ? FbxOverwritePrompt.Title : title);
             window.choice = choice;
             window.what = what;
             float listHeight = Mathf.Clamp(choice.rows.Count, 3, 12) * UiTheme.RowHeight;
@@ -188,17 +196,8 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Note("Written: " + what + ". The rest of each file stays as it is; a file is replaced whole or not at all.");
             EditorGUILayout.Space(UiTheme.RowGap);
 
-            if (choice.Partial)
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                bool all = choice.AllPicked;
-                if (UiActions.Chip(ref all, all ? "All ticked" : $"{choice.Picked} of {choice.rows.Count} ticked",
-                        "Tick or clear every file at once."))
-                    choice.PickAll(all);
-                GUILayout.FlexibleSpace();
-            }
-
-            if (!choice.Partial) UiStatus.Note("These files are saved together: all of them or none.");
+            if (choice.Partial) DrawPickAll();
+            else UiStatus.Note("These files are saved together: all of them or none.");
             UiList.Header((null, CheckColumn), ("FBX", 0f), ("Meshes", MeshesColumn), ("In scenes", PlacedColumn), (null, PingColumn));
             UiList.Rows(ref scroll, ref viewHeight, choice.rows, DrawRow);
 
@@ -218,6 +217,31 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(UiTheme.SectionGap);
         }
 
+        void DrawPickAll()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool all = choice.AllPicked;
+                if (UiActions.Chip(ref all, all ? "All ticked" : $"{choice.Picked} of {choice.rows.Count} ticked",
+                        "Tick or clear every file at once."))
+                    choice.PickAll(all);
+                GUILayout.FlexibleSpace();
+            }
+        }
+
+        static string Placements(int count)
+        {
+            if (count == 0) return "not placed";
+            return count == 1 ? "1 placement" : count + " placements";
+        }
+
+        static string PlacementNames(List<string> names)
+        {
+            if (names.Count == 0) return "No object of the open scenes shows this model.";
+            string text = "Every one of these changes with the file:\n" + string.Join("\n", names.Take(20));
+            return names.Count > 20 ? text + $"\n… and {names.Count - 20} more" : text;
+        }
+
         void DrawRow(FbxOverwriteRow row)
         {
             using (UiList.Row())
@@ -226,11 +250,8 @@ namespace SashaRX.UnityMeshLab
                     row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
                 GUILayout.Label(new GUIContent(row.FileName, row.path), GUILayout.ExpandWidth(true));
                 GUILayout.Label(row.meshes < 0 ? "—" : row.meshes.ToString(), GUILayout.Width(MeshesColumn));
-                string placed = row.instances.Count == 0 ? "not placed" : row.instances.Count == 1 ? "1 placement" : row.instances.Count + " placements";
-                string names = row.instances.Count == 0 ? "No object of the open scenes shows this model."
-                    : "Every one of these changes with the file:\n" + string.Join("\n", row.instances.Take(20))
-                      + (row.instances.Count > 20 ? $"\n… and {row.instances.Count - 20} more" : "");
-                UiStatus.Text(row.SeveralInstances ? UiState.Warning : UiState.NotRun, placed, PlacedColumn, names);
+                UiStatus.Text(row.SeveralInstances ? UiState.Warning : UiState.NotRun, Placements(row.instances.Count), PlacedColumn,
+                    PlacementNames(row.instances));
                 if (UiActions.Row("Ping", "Show the file in the Project window.", PingColumn))
                 {
                     var asset = AssetDatabase.LoadMainAssetAtPath(row.path);
