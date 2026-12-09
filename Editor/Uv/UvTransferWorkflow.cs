@@ -1049,6 +1049,8 @@ namespace SashaRX.UnityMeshLab
                 try
                 {
                     var src = ctx.ForLod(ctx.SourceLodIndex);
+                    if (src.Count == 0)
+                        UvtLog.Error($"[Pipeline] No mesh of the source LOD{ctx.SourceLodIndex} is ticked: there is nothing to repack. Tick a mesh (the list at the right of the canvas).");
                     if (ctx.RepackPerMesh) await ExecRepackPerMeshImpl(src, useAsync);
                     else                   await ExecRepackImpl(src, useAsync);
                     stageOutcome[4] = src.Count > 0 && src.All(e => e.repackedMesh != null)

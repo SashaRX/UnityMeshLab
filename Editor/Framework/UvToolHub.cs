@@ -541,11 +541,20 @@ namespace SashaRX.UnityMeshLab
             var meshPanel = ActiveTool as IUvToolMeshPanel;
             bool toolMeshPanel = meshPanel != null && meshPanel.HasMeshPanel;
             bool showGroupPanel = toolMeshPanel || (ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1);
-            float groupPanelW = showGroupPanel ? MeshGroupPanelWidth(canvasRect.width, MeshGroupPanelWanted) : 0f;
+            // A mesh picked in a list no longer shown stops hiding the others (the canvas and 3D view show one
+            // mesh whenever one is picked).
+            if (!showGroupPanel && (ctx.IsolatedMeshGroup >= 0 || ctx.IsolatedMeshGroupKey != null))
+            {
+                ctx.IsolatedMeshGroup = -1;
+                ctx.IsolatedMeshGroupKey = null;
+            }
+            // The column the canvas and the list share: never past the window's edge, where the list would be cut off.
+            float canvasColumn = Mathf.Max(0f, Mathf.Min(canvasRect.width, position.width - canvasRect.x));
+            float groupPanelW = showGroupPanel ? MeshGroupPanelWidth(canvasColumn, MeshGroupPanelWanted) : 0f;
             if (showGroupPanel)
                 EditorGUILayout.BeginHorizontal();
 
-            if (showGroupPanel) EditorGUILayout.BeginVertical(GUILayout.Width(MeshGroupCanvasWidth(canvasRect.width, groupPanelW)));
+            if (showGroupPanel) EditorGUILayout.BeginVertical(GUILayout.Width(MeshGroupCanvasWidth(canvasColumn, groupPanelW)));
             else EditorGUILayout.BeginVertical();
             if (canvas3D || UseGeometry2D)
             {
@@ -571,7 +580,7 @@ namespace SashaRX.UnityMeshLab
 
             if (showGroupPanel)
             {
-                DrawMeshGroupDivider(canvasRect.width, groupPanelW);
+                DrawMeshGroupDivider(canvasColumn, groupPanelW);
                 if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
                 else DrawMeshGroupPanel(groupPanelW);
                 EditorGUILayout.EndHorizontal();
@@ -1275,8 +1284,10 @@ namespace SashaRX.UnityMeshLab
                 GUI.Label(new Rect(rect.xMax + 6, rect.y + 4, 60, 16), "Tab", new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(0.6f, 0.62f, 0.66f) } });
         }
 
-        bool UseGeometry2D => planarProjection > 0 || !canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel) ||
-            viewportItems.Any(item => item.mesh && !MeshInspection.HasOnlyTriangles(item.mesh));
+        // With no mesh shown (every mesh unticked) the canvas stays the UV canvas: its toolbars keep their rows, so the
+        // window does not jump as meshes are ticked and unticked.
+        bool UseGeometry2D => planarProjection > 0 || viewportItems.Count > 0 && (!canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel) ||
+            viewportItems.Any(item => item.mesh && !MeshInspection.HasOnlyTriangles(item.mesh)));
 
         void DrawInspectionToolbar()
         {
@@ -1376,7 +1387,7 @@ namespace SashaRX.UnityMeshLab
                 return viewportItems;
             }
             viewportItems.Clear();
-            List<string> groupKeys = canvas.EntriesOverride == null && ctx.RepackPerMesh && ctx.IsolatedMeshGroup >= 0 ? ctx.BuildGroupKeys(ctx.PreviewLod) : null;
+            List<string> groupKeys = canvas.EntriesOverride == null && ctx.IsolatedMeshGroup >= 0 ? ctx.BuildGroupKeys(ctx.PreviewLod) : null;
             foreach (var e in canvas.Entries(ctx))
             {
                 if (groupKeys != null && ctx.IsolatedMeshGroup < groupKeys.Count)
