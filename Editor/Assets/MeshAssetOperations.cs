@@ -1401,6 +1401,12 @@ namespace SashaRX.UnityMeshLab
             string sourceFbxFile = FbxExport.ResolveSourceFbxPath(ctx.MeshEntries, ctx.LodGroup, ctx.SourceFbxPath);
             var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
             if (fbxGroups.Count == 0) { UvtLog.Error("[FBX Export] No processed meshes to export."); return false; }
+            // The full save takes only the files it would change: one with nothing to write is neither asked about nor queued.
+            if (intent == FbxExportIntent.All && LeaveOutUnchangedFiles(fbxGroups) == 0)
+            {
+                UvtLog.Info("[FBX Export] Nothing to save: no file of the model holds an edit.");
+                return false;
+            }
 
             // One question for every file this save would overwrite, before anything is written.
             if (overwriteSource)
@@ -1452,6 +1458,33 @@ namespace SashaRX.UnityMeshLab
         // next write can legitimately join zero additional points in that file.
         readonly Dictionary<string, HashSet<string>> weldsAwaitingImport =
             new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        // Drops the files the full save would leave as they are: no channel edit read as the write reads it (without the
+        // lightmap UV baseline, which only takes edits away), no structure change, no weld import to retry. Each is named
+        // in the log. Answers the files left.
+        int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups)
+        {
+            var unchanged = new List<string>();
+            foreach (var kv in fbxGroups)
+            {
+                if (weldsAwaitingImport.ContainsKey(kv.Key)) continue;
+                try
+                {
+                    using var plan = FbxStructureWrite.Plan(kv.Key, kv.Value, ctx.SourceLodIndex);
+                    if (!plan.IsEmpty) continue;
+                    var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
+                    if (FbxChannelWrite.MayWriteChannels(kv.Key, entries, FbxChannelWrite.Supported)) continue;
+                }
+                // A file that cannot be read here goes on to the save, which reports why.
+                catch (Exception) { continue; }
+                unchanged.Add(kv.Key);
+            }
+            foreach (string path in unchanged) fbxGroups.Remove(path);
+            if (unchanged.Count > 0)
+                UvtLog.Info($"[FBX Export] {unchanged.Count} file(s) with nothing to save left out of the save: " +
+                    string.Join(", ", unchanged.Take(8).Select(System.IO.Path.GetFileName)) + (unchanged.Count > 8 ? ", …" : "") + ".");
+            return fbxGroups.Count;
+        }
 
         // The hub's full save, one FBX at a time, through the document edit. As a job, one file a step.
         bool ExportDocumentGroups(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource, IDisposable scope)

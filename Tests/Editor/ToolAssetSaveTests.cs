@@ -602,6 +602,28 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var file in before) CollectionAssert.AreEqual(file.Value, File.ReadAllBytes(file.Key), file.Key);
         }
 
+        // A file with nothing to write is left before any import: no lightmap UV baseline (an import of the whole file)
+        // is made only to find that out, and the full save does not queue it.
+        [Test]
+        public void AFileWithNothingToWriteIsLeftBeforeAnyImport()
+        {
+            var source = Source("Unedited_LOD0");
+            FbxImportCache.Clear();
+            Assert.IsFalse(FbxChannelWrite.MayWriteChannels(source.path, new[] { source.entry }, FbxChannelWrite.Supported));
+            var before = File.ReadAllBytes(source.path);
+            var run = new FbxChannelWrite.WriteRun();
+            using (var steps = FbxChannelWrite.WriteSteps(source.path, new[] { source.entry }, FbxExportIntent.UV1, null, null, null, null,
+                false, null, run, false))
+                while (steps.MoveNext()) { }
+            Assert.AreEqual(FbxWriteOutcome.NotWritten, run.outcome);
+            Assert.AreEqual(0, FbxImportCache.Count, "No baseline import was made.");
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(source.path));
+
+            var clone = Object.Instantiate(source.entry.originalMesh); owned.Add(clone);
+            clone.uv2 = Enumerable.Repeat(Vector2.one, clone.vertexCount).ToArray();
+            Assert.IsTrue(FbxChannelWrite.MayWriteChannels(source.path, new[] { source.entry.PreviewCopy(clone) }, FbxChannelWrite.Supported));
+        }
+
         // A tab hands its save the objects its entries are made of: the save frees them once, when it is over, whether
         // it wrote, chose no path or had nothing to save.
         [Test]

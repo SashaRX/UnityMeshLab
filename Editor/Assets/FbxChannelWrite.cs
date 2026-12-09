@@ -259,10 +259,30 @@ namespace SashaRX.UnityMeshLab
                 fileNormals = shadingSelection != null || fileNormals,
                 fileTangents = shadingSelection != null || (fileNormals && importer.importTangents == ModelImporterTangents.Import),
                 shadingSelection = shadingSelection,
-                uv1Baseline = intent.IncludesUv(1) ? ImportUv1Baseline(sourceFbxPath) : null,
             };
-            FbxSavePhases.Mark("UV1 baseline import");
-            var donors = CaptureDonors(entries, capture, skip);
+            // The meshes are read first without the lightmap UV baseline, which only takes edits away (a UV the
+            // import already holds): with nothing to write the file is left before any import, and the baseline,
+            // an import of the whole file, is made only when a UV is read as edited and it may say otherwise.
+            var donors = DonorsBeforeBaseline(entries, capture, skip, out bool needsBaseline);
+            FbxSavePhases.Mark("read meshes");
+            if (donors != null && donors.Count == 0 && !hasStructure)
+            {
+                LogNothingToWrite(sourceFbxPath, entries, intent);
+                run.outcome = FbxWriteOutcome.NotWritten;
+                run.over = true;
+                yield break;
+            }
+            // A structure edit of a mesh's UV1 bakes every generated UV1 into the file, read against the baseline too.
+            if (intent.IncludesUv(1) && (needsBaseline || (generatedUv1 && hasStructure && structure.wholeMeshUv1Edited)))
+            {
+                // A Unity import: one step that cannot be split, its own so the reading above is not added to it.
+                if (sliced) yield return 0.05f;
+                capture.uv1Baseline = ImportUv1Baseline(sourceFbxPath);
+                FbxSavePhases.Mark("UV1 baseline import");
+                if (sliced) yield return 0.1f;
+                donors = null;
+            }
+            donors ??= CaptureDonors(entries, capture, skip);
             // Writing UV1 switches 'Generate Lightmap UVs' off for the whole model, so every
             // mesh's generated UV1 goes into the file with it, edited or not.
             bool bakeUv1 = generatedUv1 && intent.IncludesUv(1)
@@ -277,9 +297,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (donors.Count == 0 && !hasStructure)
             {
-                int unreadable = entries.Count(e => (e.repackedMesh ?? e.transferredMesh ?? e.originalMesh ?? e.fbxMesh) is Mesh m && !m.isReadable);
-                UvtLog.Warn($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': no meshes carry data for {intent}." +
-                    (unreadable > 0 ? $" {unreadable} of its {entries.Count()} mesh(es) are imported with Read/Write off and count as unedited." : ""));
+                LogNothingToWrite(sourceFbxPath, entries, intent);
                 run.outcome = FbxWriteOutcome.NotWritten;
                 run.over = true;
                 yield break;
@@ -894,6 +912,47 @@ namespace SashaRX.UnityMeshLab
         // The entry's working mesh with the intent's channels it edited, or null when it edited
         // none. With bakeUv1, its UV1 counts as edited whatever it holds.
         /// <summary>Whether a save with <paramref name="intent"/> takes anything of the entry's mesh.</summary>
+        static void LogNothingToWrite(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent)
+        {
+            int unreadable = entries.Count(e => (e.repackedMesh ?? e.transferredMesh ?? e.originalMesh ?? e.fbxMesh) is Mesh m && !m.isReadable);
+            UvtLog.Warn($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': no meshes carry data for {intent}." +
+                (unreadable > 0 ? $" {unreadable} of its {entries.Count()} mesh(es) are imported with Read/Write off and count as unedited." : ""));
+        }
+
+        /// <summary>
+        /// The donors read without the lightmap UV baseline (<paramref name="capture"/> has none), or null when they cannot be
+        /// told without it (instances that differ only by a UV the baseline may call unedited). <paramref name="needsBaseline"/>:
+        /// a donor carries a UV, which the baseline may find the import already holds (null donors need it too). The baseline
+        /// only takes donors and UVs away, never adds one: no donor here means none with it.
+        /// </summary>
+        static List<Donor> DonorsBeforeBaseline(IEnumerable<MeshEntry> entries, Capture capture, ICollection<string> skip, out bool needsBaseline)
+        {
+            List<Donor> donors;
+            try { donors = CaptureDonors(entries, capture, skip); }
+            catch (InvalidOperationException) { needsBaseline = true; return null; }
+            needsBaseline = donors.Any(d => d.uvs.Any(uv => uv != null));
+            return donors;
+        }
+
+        /// <summary>
+        /// Whether a save of <paramref name="entries"/> into <paramref name="sourceFbxPath"/> would write a channel for
+        /// <paramref name="intent"/>, read as the write reads them but without the lightmap UV baseline: true may still find
+        /// nothing once the baseline is read, false is final. No import is made.
+        /// </summary>
+        internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, ICollection<string> skip = null)
+        {
+            var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
+            bool fileNormals = importer != null && importer.importNormals == ModelImporterNormals.Import;
+            var capture = new Capture
+            {
+                intent = intent, generatedUv1 = importer != null && importer.generateSecondaryUV,
+                fileNormals = fileNormals,
+                fileTangents = fileNormals && importer.importTangents == ModelImporterTangents.Import,
+            };
+            var donors = DonorsBeforeBaseline(entries, capture, skip, out _);
+            return donors == null || donors.Count > 0;
+        }
+
         internal static bool HasEdits(MeshEntry entry, FbxExportIntent intent) => CaptureDonor(entry, new Capture { intent = intent }) != null;
 
         static Donor CaptureDonor(MeshEntry entry, Capture capture)

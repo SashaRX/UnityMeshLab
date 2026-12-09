@@ -25,7 +25,7 @@ See `AGENTS.md` for shared rules that apply to all AI agents.
 - FBX code gated by `#if LIGHTMAP_UV_TOOL_FBX_EXPORTER`
 - `RestoreWorkingMeshes()` before clearing/switching LODGroup context
 - Destroy temporary meshes (repacked, transferred, welded) when no longer needed
-- Never hold Unity's main thread: pure work is a `UiJob` worker stage over a snapshot, Unity-API work is `InSlices` steps of a few ms (a step over `UiJob.StepBudgetSeconds` is named in the log), Cancel clickable all along. `AtOnce`, a sync `UvProgress.Begin`, a blocking wait, `Thread.Sleep`, a modal progress bar and `AssetDatabase.Refresh` are refused by `Tools~/check_main_thread.py` (CI) unless `Tools~/main_thread_holds.txt` lists the place with its reason; only an indivisible Unity call may be added there, and the list only shrinks
+- Never hold Unity's main thread: pure work is a `UiJob` worker stage over a snapshot, Unity-API work is `InSlices` steps of a few ms (a step over `UiJob.StepBudgetSeconds` is named in the log), Cancel clickable all along. `AtOnce`, a sync `UvProgress.Begin`, a blocking wait, `Thread.Sleep`, a modal progress bar, `AssetDatabase.Refresh`, a synchronous import (`ImportAsset`, `SaveAndReimport`, `LoadPrefabContents` / `SaveAsPrefabAsset`, `ModelExporter`), an FBX SDK load (`FbxSourceDocument.Load`, fine on a worker), a project-wide scan (`FindAssets`, `GetDependencies`, `CollectDependencies`, `FindObjectsOfTypeAll`) and `SaveAssets` / `OpenScene` are refused by `Tools~/check_main_thread.py` (CI) unless `Tools~/main_thread_holds.txt` lists the place with its reason; only an indivisible Unity call may be added there, and the list only shrinks
 
 ## Architecture Quick Reference
 
