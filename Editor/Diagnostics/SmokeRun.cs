@@ -123,6 +123,12 @@ namespace SashaRX.UnityMeshLab
             if (Application.isBatchMode) EditorApplication.Exit(code);
         }
 
+        static void Listen(Run run) => EditorApplication.update += run.Tick;
+
+        static void Unlisten(Run run) => EditorApplication.update -= run.Tick;
+
+        static void Ended() => running = null;
+
         static bool Start(List<string> entries, int limit, string output, bool batch)
         {
             if (running != null || UiJob.BusyReason != null)
@@ -136,7 +142,7 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
             running = new Run(entries, limit, output, batch);
-            running.Start();
+            running.Begin();
             return true;
         }
 
@@ -161,7 +167,6 @@ namespace SashaRX.UnityMeshLab
             // What the run's own step does now, named in a hold it makes.
             string doing = "starting";
             long lastTick;
-            int overBudgetSeen;
             bool stopAsked;
             string stopWhy;
             Func<FbxOverwriteChoice, HashSet<string>> answerBefore;
@@ -174,7 +179,7 @@ namespace SashaRX.UnityMeshLab
                 this.output = string.IsNullOrEmpty(output) ? Path.Combine(DefaultOut, stamp) : output;
             }
 
-            internal void Start()
+            internal void Begin()
             {
                 clock.Start();
                 report.started = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
@@ -189,7 +194,7 @@ namespace SashaRX.UnityMeshLab
                 answerBefore = FbxOverwritePrompt.Answer;
                 FbxOverwritePrompt.Answer = OnlyCopies;
                 steps = Steps();
-                EditorApplication.update += Tick;
+                Listen(this);
                 UvtLog.Info($"{Tag} started: {entries.Count} entries, at most {limit} models; copies in {report.copies}, report in {output}");
             }
 
@@ -210,7 +215,7 @@ namespace SashaRX.UnityMeshLab
                     .Where(path => SmokeList.Under(Path.GetFullPath(path).Replace('\\', '/'), root)));
             }
 
-            void Tick()
+            internal void Tick()
             {
                 long now = Stopwatch.GetTimestamp();
                 if (lastTick != 0) stage?.Gap(Seconds(now - lastTick));
@@ -278,29 +283,38 @@ namespace SashaRX.UnityMeshLab
 
                 for (int i = 0; i < models.Count && !stopAsked; i++)
                 {
-                    string model = models[i];
-                    UvtLog.Info($"{Tag} model {i + 1}/{models.Count}: {model}");
-                    string copy = null;
-                    foreach (var wait in Stage(model, "Copy", s => Copy(model, Folder(runFolder, $"{i + 1:00}_{Path.GetFileNameWithoutExtension(model)}"), s, c => copy = c)))
+                    UvtLog.Info($"{Tag} model {i + 1}/{models.Count}: {models[i]}");
+                    foreach (var wait in Model(models[i], Folder(runFolder, $"{i + 1:00}_{Path.GetFileNameWithoutExtension(models[i])}")))
                         yield return wait;
-                    if (copy == null) continue;
-                    if (!stopAsked) foreach (var wait in Stage(model, "Prepare", s => Prepare(copy, s))) yield return wait;
-
-                    var bench = new Bench();
-                    try
-                    {
-                        if (!stopAsked) foreach (var wait in Stage(model, "UV2", s => Uv2(copy, bench, s))) yield return wait;
-                        if (!stopAsked) foreach (var wait in Stage(model, "LOD", s => Lods(bench, s))) yield return wait;
-                        if (!stopAsked) foreach (var wait in Stage(model, "Save", s => Save(copy, bench, s))) yield return wait;
-                    }
-                    finally
-                    {
-                        doing = "closing the model's instance";
-                        bench.Close();
-                    }
-                    if (!stopAsked) foreach (var wait in Stage(model, "Collision", s => Collision(copy, bench, s))) yield return wait;
-                    if (!stopAsked) foreach (var wait in Stage(model, "Check", s => Check(copy, bench, s))) yield return wait;
                 }
+            }
+
+            // One model's stages, its copy in folder.
+            IEnumerable<Func<bool>> Model(string model, string folder)
+            {
+                string copy = null;
+                foreach (var wait in Stage(model, "Copy", s => Copy(model, folder, s, c => copy = c))) yield return wait;
+                if (copy == null) yield break;
+                var stages = new List<(string name, Func<SmokeStage, IEnumerator<Func<bool>>> body)> { ("Prepare", s => Prepare(copy, s)) };
+                var bench = new Bench();
+                try
+                {
+                    stages.Add(("UV2", s => Uv2(copy, bench, s)));
+                    stages.Add(("LOD", s => Lods(bench, s)));
+                    stages.Add(("Save", s => Save(copy, bench, s)));
+                    foreach (var (name, body) in stages)
+                    {
+                        if (stopAsked) yield break;
+                        foreach (var wait in Stage(model, name, body)) yield return wait;
+                    }
+                }
+                finally
+                {
+                    doing = "closing the model's instance";
+                    bench.Close();
+                }
+                if (!stopAsked) foreach (var wait in Stage(model, "Collision", s => Collision(copy, bench, s))) yield return wait;
+                if (!stopAsked) foreach (var wait in Stage(model, "Check", s => Check(copy, bench, s))) yield return wait;
             }
 
             static IEnumerable<string> FilesUnder(string folder)
@@ -323,7 +337,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var s = new SmokeStage { model = model, stage = name };
                 lock (logLock) report.stages.Add(s);
-                overBudgetSeen = UiJob.OverBudget.Count;
+                int overBudgetSeen = UiJob.OverBudget.Count;
                 doing = $"{name} of {Path.GetFileName(model)}";
                 var from = clock.Elapsed.TotalSeconds;
                 stage = s;
@@ -578,12 +592,19 @@ namespace SashaRX.UnityMeshLab
                 if (result.perLod.Any(l => l.targetNotReached)) s.status = SmokeStatus.Warning;
             }
 
+            // The mesh a level shows: the UV2 result, else the working mesh, else the import.
+            static Mesh Counted(MeshEntry entry)
+            {
+                if (entry.repackedMesh) return entry.repackedMesh;
+                return entry.originalMesh ? entry.originalMesh : entry.fbxMesh;
+            }
+
             static long Triangles(IEnumerable<MeshEntry> entries)
             {
                 long tris = 0;
                 foreach (var entry in entries)
                 {
-                    var mesh = entry.repackedMesh ? entry.repackedMesh : entry.originalMesh ? entry.originalMesh : entry.fbxMesh;
+                    var mesh = Counted(entry);
                     if (!mesh) continue;
                     for (int sub = 0; sub < mesh.subMeshCount; sub++) tris += mesh.GetIndexCount(sub) / 3;
                 }
@@ -700,12 +721,12 @@ namespace SashaRX.UnityMeshLab
 
             void Finish()
             {
-                EditorApplication.update -= Tick;
+                Unlisten(this);
                 Application.logMessageReceivedThreaded -= Logged;
                 UiHoldMeter.Reported -= Held;
                 FbxOverwritePrompt.Answer = answerBefore;
                 EditorApplication.UnlockReloadAssemblies();
-                running = null;
+                Ended();
                 report.seconds = clock.Elapsed.TotalSeconds;
                 if (stopAsked && !report.stopped)
                 {
