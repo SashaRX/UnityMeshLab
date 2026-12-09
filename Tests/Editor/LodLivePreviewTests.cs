@@ -132,6 +132,9 @@ namespace SashaRX.UnityMeshLab.Tests
             int lod1 = run.ChainOf(0).levels[0].triangles;
 
             var items = new List<MeshViewport3D.Item>();
+            Assert.That(tool.Get3DContent(items), Is.True, "Source shows the source LOD");
+            Assert.That(items[0].mesh, Is.SameAs(context.MeshEntries[0].originalMesh));
+            items.Clear();
             typeof(LodGenerationTool).GetField("previewShown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(tool, 0);
             Assert.That(tool.Get3DContent(items), Is.True);
             Assert.That(LodMeshData.TriangleCount(items[0].mesh), Is.EqualTo(lod1), "the 3D view shows the level the preview made");

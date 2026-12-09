@@ -211,8 +211,21 @@ namespace SashaRX.UnityMeshLab
 
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
+            if (!livePreview || Context == null) return false;
+            if (previewShown < 0)
+            {
+                // The source LOD itself, whatever LOD the hub's own switch shows: the levels are compared with it.
+                foreach (var entry in Context.MeshEntries)
+                    if (entry.include && entry.lodIndex == Context.SourceLodIndex && entry.renderer != null)
+                    {
+                        var mesh = entry.repackedMesh ?? entry.originalMesh ?? entry.fbxMesh;
+                        if (mesh != null)
+                            items.Add(new MeshViewport3D.Item(mesh, Context.PreviewMatrix(entry.renderer.transform), entry.renderer.sharedMaterials));
+                    }
+                return items.Count > 0;
+            }
             var run = CurrentPreview;
-            if (!livePreview || previewShown < 0 || run == null || previewShown >= run.Count || Context == null) return false;
+            if (run == null || previewShown >= run.Count) return false;
             for (int s = 0; s < run.SourceCount; s++)
             {
                 var entry = run.SourceEntry(s);
