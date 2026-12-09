@@ -63,7 +63,7 @@ namespace SashaRX.UnityMeshLab
         {
             this.maxClamp = Mathf.Max(0f, maxClamp);
             this.fixes = fixes;
-            this.write = write ?? FbxExport.WriteRepairs;
+            this.write = write;
         }
 
         public string Name => StepName;
@@ -88,6 +88,19 @@ namespace SashaRX.UnityMeshLab
         public void Apply(PrepareContext context, PrepareReport report) => Run(context, report, true);
 
         /// <summary>
+        /// <see cref="Apply"/> in the steps of a job's sliced stage: a mesh read a step, then the FBX write in its steps
+        /// (<see cref="FbxExport.WriteRepairsSteps"/>: the file loaded on a worker, the save and its import the last step).
+        /// Stopped before the end (Cancel), the file is as it was and the report says nothing was written.
+        /// </summary>
+        internal IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => RunSteps(context, report, true, true);
+
+        void Run(PrepareContext context, PrepareReport report, bool apply)
+        {
+            using var steps = RunSteps(context, report, apply, false);
+            while (steps.MoveNext()) { }
+        }
+
+        /// <summary>
         /// The lightmap UVs outside [0,1] past rounding, and the farthest any lies outside
         /// (<see cref="MeshValidation.LightmapTolerance"/>, the bound Validate reports from).
         /// </summary>
@@ -105,19 +118,27 @@ namespace SashaRX.UnityMeshLab
             return (outside, overshoot);
         }
 
-        void Run(PrepareContext context, PrepareReport report, bool apply)
+        IEnumerator<float> RunSteps(PrepareContext context, PrepareReport report, bool apply, bool sliced)
         {
             string model = context.Target.ModelPath;
             var copies = new List<Mesh>();
             var entries = new List<MeshEntry>();
             var reshaped = new List<Mesh>();
             var changes = new List<(string subject, string check, string message)>();
+            bool over = false;
             try
             {
                 // Validate's rule: a mesh no node renders, used by a collision node or a MeshCollider.
                 var collisionOnly = ModelValidation.CollisionOnlyMeshes(AssetDatabase.LoadAssetAtPath<GameObject>(model));
-                foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().OrderBy(m => m.name, StringComparer.Ordinal))
+                var meshes = AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().OrderBy(m => m.name, StringComparer.Ordinal).ToList();
+                for (int m = 0; m < meshes.Count; m++)
                 {
+                    var mesh = meshes[m];
+                    if (sliced && m > 0)
+                    {
+                        yield return 0.3f * m / meshes.Count;
+                        if (mesh == null) continue;
+                    }
                     bool collision = collisionOnly.Contains(mesh) || MeshNaming.IsCollision(mesh.name);
                     if (collision ? (fixes & ModelFixes.CollisionFaces) == 0
                         : (fixes & ModelFixes.LightmapUv) == 0 || !mesh.HasVertexAttribute(VertexAttribute.TexCoord1)) continue;
@@ -131,18 +152,28 @@ namespace SashaRX.UnityMeshLab
                 if (changes.Count == 0)
                 {
                     if (report.Lines.Count == 0) report.Add(PrepareLevel.Unchanged, $"'{model}'", "Fix", "nothing to fix");
-                    return;
+                    over = true;
+                    yield break;
                 }
-                var outcome = apply ? write(model, entries, reshaped) : FbxWriteOutcome.Written;
+                var outcome = FbxWriteOutcome.Written;
+                if (apply && write != null) outcome = write(model, entries, reshaped);
+                else if (apply)
+                {
+                    bool written = false;
+                    using var steps = FbxExport.WriteRepairsSteps(model, entries, reshaped, o => { outcome = o; written = true; }, sliced);
+                    while (steps.MoveNext()) yield return 0.3f + 0.7f * steps.Current;
+                    if (!written) outcome = FbxWriteOutcome.NotWritten;
+                }
+                over = true;
                 if (outcome == FbxWriteOutcome.NotWritten)
                 {
                     report.Add(PrepareLevel.Warning, $"'{model}'", "Fix", "the FBX was not written (see the Console); the model is as it was");
-                    return;
+                    yield break;
                 }
                 if (outcome == FbxWriteOutcome.Unchanged)
                 {
                     report.Add(PrepareLevel.Unchanged, $"'{model}'", "Fix", "the FBX already holds the fixes; it is left as it is");
-                    return;
+                    yield break;
                 }
                 // The file is changed either way: the fixes are in it.
                 foreach (var (subject, check, message) in changes) report.Add(PrepareLevel.Changed, subject, check, message);
@@ -152,6 +183,7 @@ namespace SashaRX.UnityMeshLab
             }
             finally
             {
+                if (!over) report.Add(PrepareLevel.Warning, $"'{model}'", "Fix", "the fix stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
                 foreach (var copy in copies) if (copy != null) Object.DestroyImmediate(copy);
             }
         }
