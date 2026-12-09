@@ -212,7 +212,7 @@ namespace SashaRX.UnityMeshLab
                     var item = new Result { name = entry.renderer.name, geometry = geometry };
                     item.maps = await BakeMaps(source, geometry, options, token, beauty);
                     var pixels = lighting ? item.maps.color : item.maps.ao;
-                    item.tga = await Task.Run(() => EncodeTgaRle(pixels, item.maps.size, item.maps.size, token), token);
+                    item.tga = await Task.Run(() => TextureAssets.EncodeTgaRle(pixels, item.maps.size, item.maps.size, token), token);
                     completed.Add(item);
                 }
                 token.ThrowIfCancellationRequested();
@@ -333,43 +333,6 @@ namespace SashaRX.UnityMeshLab
                 if (ReferenceEquals(cancellation, cts)) cancellation = null;
                 cts.Dispose();
                 running = false; repaint?.Invoke();
-            }
-        }
-
-        // True-colour TGA, image type 10, 24-bit BGR, bottom-left origin. Packets
-        // stay within scanlines and contain at most 128 pixels. AO is linear data;
-        // no gamma conversion or coverage alpha is written into the saved texture.
-        internal static byte[] EncodeTgaRle(Color32[] pixels, int width, int height, CancellationToken token = default)
-        {
-            if (pixels == null || width < 1 || width > ushort.MaxValue || height < 1 || height > ushort.MaxValue ||
-                pixels.Length != checked(width * height)) throw new ArgumentException("Invalid TGA dimensions or pixels.");
-            using (var stream = new MemoryStream())
-            using (var writer = new BinaryWriter(stream)) {
-                var header = new byte[18]; header[2] = 10; header[16] = 24;
-                header[12] = (byte)width; header[13] = (byte)(width >> 8);
-                header[14] = (byte)height; header[15] = (byte)(height >> 8);
-                writer.Write(header);
-                bool Same(int a, int b) => pixels[a].r == pixels[b].r && pixels[a].g == pixels[b].g && pixels[a].b == pixels[b].b;
-                void Pixel(int i) { var p = pixels[i]; writer.Write(p.b); writer.Write(p.g); writer.Write(p.r); }
-                for (int y = 0; y < height; ++y) {
-                    token.ThrowIfCancellationRequested();
-                    int i = y * width, end = i + width;
-                    while (i < end) {
-                        int count = 1;
-                        while (count < 128 && i + count < end && Same(i, i + count)) ++count;
-                        if (count > 1) { writer.Write((byte)(0x80 | (count - 1))); Pixel(i); }
-                        else {
-                            while (count < 128 && i + count < end) {
-                                if (i + count + 1 < end && Same(i + count, i + count + 1)) break;
-                                ++count;
-                            }
-                            writer.Write((byte)(count - 1));
-                            for (int j = 0; j < count; ++j) Pixel(i + j);
-                        }
-                        i += count;
-                    }
-                }
-                return stream.ToArray();
             }
         }
 

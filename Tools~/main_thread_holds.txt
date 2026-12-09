@@ -43,11 +43,9 @@ Editor/HierarchicalRepack.cs | block-wait | 1 | DEBT (debug UI): sync wrapper of
 # --- Debt: work that holds the editor today, to move to a worker or to slices -------------
 Editor/Tools/PivotTool.cs | at-once | 8 | DEBT: reStruct FBX SDK edits (split, turn, bake scale, merge, hierarchy steps, faces read, check, pivot write) in one call; to become read on main -> SDK edit on a worker -> import.
 Editor/Tools/PrepareTool.cs | at-once | 1 | DEBT: lightmap UV clamp written into the FBX in one call.
-Editor/LodPipelineOps.cs | at-once | 2 | DEBT: "Writing levels" / "Writing meshes", every level at once; to become one level per slice.
+Editor/LodPipelineOps.cs | at-once | 2 | "Writing levels" / "Writing meshes": objects, renderers and the LODGroup in one Undo step that must not stop half way; the meshes are built a mesh a slice before it (Building meshes).
 Editor/LodPipelineOps.cs | sync-run | 1 | Generate() for tests and callers that run no job; the tab runs Job().
-Editor/Tools/LightProbesBaked.cs | at-once | 2 | DEBT: dark probes measured (Lightmapping.Tetrahedralize cannot be split) and grouped in one call.
-Editor/Tools/LightProbesPrediction.cs | at-once | 1 | DEBT: the baked probes read (LightmapSettings.lightProbes) and measured in one call.
-Editor/Tools/VertexColorBakingTool.cs | at-once | 1 | DEBT: "Taking the result", every mesh's colours written at once.
+Editor/Tools/LightProbesPrediction.cs | at-once | 1 | LightProbes.CalculateInterpolatedLightAndOcclusionProbes: one editor call over all baked probes, cannot be split.
 Editor/VertexAOBaker.Cpu.cs | sync-run | 1 | DEBT: the CPU fallback of Vertex AO bakes in the caller's frame.
 Editor/Uv/ReverseUvWorkflow.cs | sync-run | 2 | DEBT: Reverse UV owns progress in the caller's frame; its heavy parts await Task.Run.
 Editor/Uv/UvTransferWorkflow.cs | sync-run | 3 | DEBT: Auto-tune, Repack, Transfer own progress in the caller's frame; heavy parts await workers, the rest runs between awaits.

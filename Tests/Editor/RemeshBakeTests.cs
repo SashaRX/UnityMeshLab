@@ -2108,7 +2108,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var pixels = new Color32[width * height];
             for (int i = 0; i < width; ++i) pixels[i] = new Color32(64, 32, 16, 255);
             for (int i = width; i < pixels.Length; ++i) pixels[i] = new Color32((byte)i, (byte)(i * 3), (byte)(i * 7), 255);
-            var bytes = System.Threading.Tasks.Task.Run(() => TextureAoBakePanel.EncodeTgaRle(pixels, width, height)).GetAwaiter().GetResult();
+            var bytes = System.Threading.Tasks.Task.Run(() => TextureAssets.EncodeTgaRle(pixels, width, height)).GetAwaiter().GetResult();
             Assert.AreEqual(10, bytes[2], "RLE true-colour TGA");
             Assert.AreEqual(24, bytes[16]); Assert.AreEqual(0, bytes[17], "bottom-left origin");
             Assert.AreEqual(width, bytes[12] | bytes[13] << 8);
@@ -2127,10 +2127,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 }
             }
             Assert.AreEqual(bytes.Length, cursor); Assert.GreaterOrEqual(runs, 3); Assert.GreaterOrEqual(raws, 3);
-            Assert.Throws<ArgumentException>(() => TextureAoBakePanel.EncodeTgaRle(pixels, 1, 1));
+            Assert.Throws<ArgumentException>(() => TextureAssets.EncodeTgaRle(pixels, 1, 1));
             using (var cts = new CancellationTokenSource()) {
                 cts.Cancel();
-                Assert.Throws<OperationCanceledException>(() => TextureAoBakePanel.EncodeTgaRle(pixels, width, height, cts.Token));
+                Assert.Throws<OperationCanceledException>(() => TextureAssets.EncodeTgaRle(pixels, width, height, cts.Token));
             }
         }
 
@@ -2141,7 +2141,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var pixels = new[] { new Color32(64, 32, 16, 255), new Color32(64, 32, 16, 255), new Color32(12, 90, 210, 255),
                 new Color32(20, 40, 60, 255), new Color32(50, 80, 110, 255), new Color32(170, 190, 220, 255) };
             try {
-                System.IO.File.WriteAllBytes(System.IO.Path.GetFullPath(path), TextureAoBakePanel.EncodeTgaRle(pixels, 3, 2));
+                System.IO.File.WriteAllBytes(System.IO.Path.GetFullPath(path), TextureAssets.EncodeTgaRle(pixels, 3, 2));
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
                 TextureAssets.Configure(path, TextureAssets.Kind.Linear, 64, mipmaps: false);
                 var importer = (TextureImporter)AssetImporter.GetAtPath(path);
