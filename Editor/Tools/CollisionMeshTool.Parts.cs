@@ -826,8 +826,6 @@ namespace SashaRX.UnityMeshLab
         /// The colliders the plan makes, one source each: its geometry is the meshes joined into it, in the frame of
         /// the first one's node, where its collider is kept. Main thread: reads the hierarchy, no mesh data.
         /// </summary>
-        List<Source> PartSources() => PartSources(out _);
-
         List<Source> PartSources(out float modelSize)
         {
             var root = ctx.LodGroup.transform;
@@ -915,7 +913,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The model's size: the diagonal of the box of its source meshes along its own axes.
-        float ModelSize(Transform root, List<Source> meshes)
+        static float ModelSize(Transform root, List<Source> meshes)
         {
             var model = new Bounds();
             bool any = false;
