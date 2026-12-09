@@ -328,6 +328,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
         }
 
+        // Past a point of no return (a file written), a Cancel waits until the hold ends, then stops the job.
+        [Test]
+        public void ACancelWaitsWhileItIsHeld()
+        {
+            var done = new List<int>();
+            UiJobOutcome? outcome = null;
+            IEnumerator<float> Held()
+            {
+                done.Add(0);
+                using (UiJob.HoldCancel())
+                {
+                    job.Cancel();
+                    yield return 0.3f;
+                    done.Add(1);
+                    yield return 0.6f;
+                    done.Add(2);
+                }
+                yield return 0.9f;
+                done.Add(3);
+            }
+            job = new UiJob("Cancel held")
+                .InSlices("Write", Held)
+                .Then((result, error) => outcome = result);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, done, "The held steps ran; none after the hold ended");
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+        }
+
         [Test]
         public void ACancelInTheLastStepOrCallIsNotDone()
         {

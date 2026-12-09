@@ -252,8 +252,8 @@ namespace SashaRX.UnityMeshLab
         bool writingFile;
 
         /// <summary>
-        /// Stops a save in flight before the next file and runs its end now: the files not reached keep their edits
-        /// unsaved. For the window's close, which destroys the working meshes the save reads.
+        /// Stops a save in flight before the next file and runs its end now: a file already written is finished, the
+        /// files not reached keep their edits unsaved. For the window's close, which destroys the working meshes the save reads.
         /// </summary>
         internal void StopSave()
         {
@@ -262,6 +262,9 @@ namespace SashaRX.UnityMeshLab
             job.Cancel();
             // Asked from inside a file's write (an import's callback): the job ends after that step, as on Cancel.
             if (writingFile) return;
+            // A file already written finishes first (its import, the scene's relink, the sidecar kept in step): those
+            // steps hold the Cancel, and the meshes they read are released only after this returns.
+            while (job.CancelHeld) job.Advance();
             // The cancel is seen before any further step: this Advance ends the job and calls its Then.
             job.Advance();
         }
