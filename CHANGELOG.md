@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- Prepare: a run over several models gives **one table**, a row per model and a column per step (Validate, Fix, … the steps some model took, in the chain's order): each cell the step's result as an icon and a word (as it was, changed, warning, error, — for a step the model's recipe left out), its lines in the tooltip, and the model's whole result in its own column. Every column orders the rows (`UiSort`), the keyboard moves through them as through any list, and the picked row's full report stands under the table (the first model with an error or a warning picked after a run). **Save CSV…** writes the table with each step's lines beside its cell; a batch run writes the same file with `-prepareTable <file.csv>` (`PrepareSummary`). One result is shown as before. Not run in Unity yet.
 - Rays through Intel Embree: the new `meshlab-rays` plugin (Embree 4.3.3, Apache-2.0, built from source into one library with no runtime of its own, Windows and Linux) answers occlusion, closest hit and nearest point over a triangle mesh 7–16× faster than the C# tree on rays and builds its tree 7× faster (`Documentation~/EMBREE_RAYS.md`, `Tools~/RayBench`). `TriangleRays` takes it when it loads and falls back to `TriangleBvh` otherwise (macOS for now); the log says once which runs. Visibility's wall tests (rooms behind doors, parkour) run on it first.
 
 ### Changed
