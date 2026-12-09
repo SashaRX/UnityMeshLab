@@ -108,5 +108,28 @@ namespace SashaRX.UnityMeshLab.Tests
             var scope = UvTransferWorkflow.MeshPartScope(new[] { door0, wall0, wheel0, wheel1 }, new[] { "Door", "Wheel" }, null);
             CollectionAssert.AreEquivalent(new[] { door0, wheel0, wheel1 }, scope);
         }
+
+        [Test]
+        public void SelectedOnlyNamesTheSelectedTickedMeshes()
+        {
+            MeshEntry door = Entry("Door", 0), wheel0 = Entry("Wheel", 0), wheel1 = Entry("Wheel", 1), wall = Entry("Wall", 0);
+            var keys = UvTransferWorkflow.SelectedOnlyKeys(new[] { door, wheel0, wheel1, wall }, e => e == wheel1 || e == wall);
+            CollectionAssert.AreEqual(new[] { "Wheel", "Wall" }, keys);
+        }
+
+        [Test]
+        public void SelectedOnlyIsNullWithNothingSelectedOrOnlyUntickedSelected()
+        {
+            MeshEntry door = Entry("Door", 0), wheel = Entry("Wheel", 0, include: false);
+            var entries = new[] { door, wheel };
+            Assert.IsNull(UvTransferWorkflow.SelectedOnlyKeys(entries, e => false));
+            Assert.IsNull(UvTransferWorkflow.SelectedOnlyKeys(entries, e => e == wheel));
+        }
+
+        [Test]
+        public void SelectedOnlyIsNullForAModelOfOneMesh()
+        {
+            Assert.IsNull(UvTransferWorkflow.SelectedOnlyKeys(new[] { Entry("Door", 0), Entry("Door", 1) }, e => true));
+        }
     }
 }

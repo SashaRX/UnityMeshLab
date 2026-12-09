@@ -8,7 +8,8 @@
 // imported meshes, the auto-tune's saved copies, its score and its chosen result then leave the other
 // meshes alone. It needs Atlas per mesh: in one shared atlas a mesh packed alone would lie over the others.
 // Run Full Pipeline with some meshes unticked is the same run over the ticked ones (Run Ticked Only): the
-// unticked keep their UV2; without Atlas per mesh the ticked ones share an atlas of their own.
+// unticked keep their UV2; without Atlas per mesh the ticked ones share an atlas of their own. Meshes selected
+// in the Hierarchy are run alone the same way (Run Selected Only), whatever else is ticked.
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -107,7 +108,10 @@ namespace SashaRX.UnityMeshLab
             {
                 if (ctx == null || ctx.MeshEntries == null) return false;
                 if (Event.current == null || Event.current.type == EventType.Layout || panelParts == null)
+                {
                     panelParts = MeshParts(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null));
+                    ReadSelectedOnly();
+                }
                 return panelParts.Count > 1;
             }
         }
@@ -282,9 +286,43 @@ namespace SashaRX.UnityMeshLab
         /// Run Full Pipeline: every mesh, or with some meshes unticked in the list only the ticked ones, the
         /// others keeping the UV2 they have (a run never rewinds or clears a mesh it does not take).
         /// </summary>
+        /// <summary>
+        /// The meshes selected in the Hierarchy (a renderer of the model, any LOD) that are ticked: a run then takes
+        /// them only, whatever else is ticked. Null when none is selected (the model's root selected, say), or the
+        /// model is one mesh.
+        /// </summary>
+        internal static List<string> SelectedOnlyKeys(IEnumerable<MeshEntry> entries, System.Func<MeshEntry, bool> selected)
+        {
+            var parts = MeshParts(entries.Where(e => e != null));
+            if (parts.Count <= 1) return null;
+            var keys = parts.Where(p => p.entries.Any(e => e.include && selected(e))).Select(p => p.key).ToList();
+            return keys.Count > 0 ? keys : null;
+        }
+
+        // The model's meshes selected in the Hierarchy, read with the list once per layout event.
+        List<string> selectedOnly;
+
+        void ReadSelectedOnly()
+        {
+            var picked = new HashSet<GameObject>(Selection.gameObjects);
+            selectedOnly = ctx?.MeshEntries == null || picked.Count == 0 ? null
+                : SelectedOnlyKeys(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null),
+                    e => picked.Contains(e.renderer.gameObject));
+        }
+
+        /// <summary>The meshes a run takes: the picked one, else the ticked ones when some are not; null: every mesh.</summary>
+        List<string> RunOnlyKeys
+        {
+            get
+            {
+                if (Event.current == null) ReadSelectedOnly();
+                return selectedOnly ?? TickedOnly;
+            }
+        }
+
         Task ExecRunPipelineAsync()
         {
-            var keys = TickedOnly;
+            var keys = RunOnlyKeys;
             if (keys == null) return ExecFullPipelineAsync();
             return ExecMeshPartsAsync(keys, keys.Count == 1 ? "'" + keys[0] + "' alone" : keys.Count + " ticked meshes");
         }
@@ -297,13 +335,13 @@ namespace SashaRX.UnityMeshLab
             TakeModelChanges();
             if (!HasModel) return;
             using var previewChange = PreservePreviewDuringMeshChange();
-            // A reimport drops every mesh's results (their inputs changed): then the whole model is
-            // run, as Run Full Pipeline would, rather than some meshes with the others left empty.
-            if (PrepareTransferInputs())
+            // Preparing the import (compression, optimisation, welding off) reimports the model and drops every
+            // mesh's result: a run promised over some meshes never does that, nor widens to the whole model.
+            if (UvTransferInputPreparation.FindPaths(ctx.MeshEntries).Count > 0)
             {
-                UvtLog.Warn($"[Pipeline] {what}: the model's meshes were reimported without lossy import settings, "
-                    + "which drops every mesh's results; the full pipeline runs for all meshes instead.");
-                await ExecFullPipelineImpl("FullPipeline", useAsync: true);
+                UvtLog.Warn($"[Pipeline] {what}: not run. The model's import must be prepared first (mesh compression, "
+                    + "optimisation and welding off), which reimports it and drops every mesh's UV2 result. "
+                    + "Run every mesh once (select the model's root, tick All), then meshes alone.");
                 return;
             }
             var scope = MeshPartScope(ctx.MeshEntries, partKeys, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
@@ -319,7 +357,7 @@ namespace SashaRX.UnityMeshLab
             bool completed = false;
             // The full pipeline's own path: an armed capture and the benchmark session record this run,
             // over the meshes it takes.
-            try { completed = await ExecFullPipelineImpl("TickedOnly", useAsync: true); }
+            try { completed = await ExecFullPipelineImpl("SomeMeshes", useAsync: true); }
             finally
             {
                 pipelineScope = null;
