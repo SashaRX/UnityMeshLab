@@ -44,7 +44,7 @@ namespace SashaRX.UnityMeshLab
             using (new TintScope(UiRole.Primary))
                 pressed = GUILayout.Button(Content(label, tooltip, blockedBy), PrimaryStyle);
             if (blocked) GUILayout.Label(blockedBy, EditorStyles.wordWrappedMiniLabel);
-            return pressed && !blocked;
+            return Pressed(pressed && !blocked, label);
         }
 
         /// <summary>A section's action.</summary>
@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(blockedBy)))
             using (new TintScope(role))
-                return GUILayout.Button(Content(label, tooltip, blockedBy), WithHeight(options, UiTheme.ActionHeight));
+                return Pressed(GUILayout.Button(Content(label, tooltip, blockedBy), WithHeight(options, UiTheme.ActionHeight)), label);
         }
 
         /// <summary>A button in a list or table row.</summary>
@@ -61,8 +61,15 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(blockedBy)))
             using (new TintScope(role))
-                return GUILayout.Button(Content(label, tooltip, blockedBy), EditorStyles.miniButton,
-                    GUILayout.Width(width), GUILayout.Height(UiTheme.RowButtonHeight));
+                return Pressed(GUILayout.Button(Content(label, tooltip, blockedBy), EditorStyles.miniButton,
+                    GUILayout.Width(width), GUILayout.Height(UiTheme.RowButtonHeight)), label);
+        }
+
+        // A press told to the hold meter: a hold that follows is named after the button.
+        static bool Pressed(bool pressed, string label)
+        {
+            if (pressed) UiHoldMeter.Pressed(label);
+            return pressed;
         }
 
         /// <summary>The tooltip of a button: why it is off when it is, what it does otherwise.</summary>

@@ -474,6 +474,8 @@ namespace SashaRX.UnityMeshLab
         void OnGUI()
         {
             if (ctx == null || canvas == null) return;
+            // A draw (or a button's handler inside it) that holds the editor is named in the log.
+            using var hold = UiHoldMeter.Measure("Mesh Lab window", ActiveTool?.ToolName, Event.current?.type);
             if (reloadModules) { reloadModules = false; ConfigureModules(); }
             if (tools == null || tools.Count == 0)
                 EditorGUILayout.HelpBox("No tools enabled. Mesh inspection remains available; enable tools and their required libraries in Project Settings > Mesh Lab.", MessageType.Info);
@@ -696,7 +698,8 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneGUI(SceneView sv)
         {
-            ActiveTool?.OnSceneGUI(sv);
+            using (UiHoldMeter.Measure("Mesh Lab Scene view", ActiveTool?.ToolName, Event.current?.type))
+                ActiveTool?.OnSceneGUI(sv);
         }
 
         // ════════════════════════════════════════════════════════════
