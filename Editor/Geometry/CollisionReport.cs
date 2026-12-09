@@ -1,6 +1,6 @@
 // CollisionReport.cs — what a generation made of each source node, as the Collision tab words it:
-// what was built, its triangles, how well it fits, the shapes joined for Max Shapes and the small parts
-// left out, the part groups joined for Max Hulls, the opening left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
+// what was built, its triangles, how well it fits, a proxy's parts, the ones left out and the tolerance
+// raised for Max Triangles, the part groups joined for Max Hulls, the opening left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
 
 using System.Collections.Generic;
 using System.Text;
@@ -10,7 +10,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CollisionReport
     {
-        internal enum Built { Simplified, Hulls, Failed, Shapes }
+        internal enum Built { Simplified, Hulls, Failed, Proxy }
 
         internal sealed class Node
         {
@@ -37,14 +37,16 @@ namespace SashaRX.UnityMeshLab
             internal bool coacdUnavailable;
             /// <summary>Simplified: the error asked for, model units.</summary>
             internal float requestedError;
-            /// <summary>Shapes: how many, as one mesh or a hull each, and the small parts that got none.</summary>
-            internal int shapes, leftOutParts;
-            internal bool shapesAsHulls;
+            /// <summary>Proxy: the parts kept as simplified surfaces (boxes and hulls beside them), the small parts and the ones inside another left out.</summary>
+            internal int surfaces, leftOutParts, hiddenParts;
             /// <summary>
-            /// Shapes, model units: how far a shape may stand from the model, how far the shapes joined to fit
-            /// Max Shapes stand (the tolerance when none had to), and the size under which a part got no shape.
+            /// Proxy, model units: how far a part may stand from the model, how far it does where the tolerance was
+            /// raised to fit Max Triangles (the tolerance when it was not), and the size under which a part is left out.
             /// </summary>
-            internal float shapeTolerance, joinedAt, ignoredUnder;
+            internal float tolerance, raisedTo, ignoredUnder;
+            /// <summary>Proxy: Max Triangles (0: none), and whether the collider is still over it.</summary>
+            internal int triangleLimit;
+            internal bool overLimit;
             internal CollisionFit.Fit fit = CollisionFit.None;
 
             internal string Name => string.IsNullOrEmpty(path) ? mesh : path;
@@ -52,17 +54,18 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Not built, or built with an opening closed that should stay open.</summary>
         internal static bool Failed(Node node) => node.built == Built.Failed;
-        internal static bool HasWarning(Node node) => node.built != Built.Failed && (node.closedOpening > 0 || JoinedBeyond(node));
+        internal static bool HasWarning(Node node) =>
+            node.built != Built.Failed && (node.closedOpening > 0 || Raised(node) || node.built == Built.Proxy && node.overLimit);
 
-        /// <summary>Shapes were joined farther from the model than the tolerance, to fit Max Shapes.</summary>
-        internal static bool JoinedBeyond(Node node) =>
-            node.built == Built.Shapes && node.shapeTolerance > 0 && node.joinedAt > node.shapeTolerance * 1.001f;
+        /// <summary>A proxy's tolerance was raised to fit Max Triangles.</summary>
+        internal static bool Raised(Node node) =>
+            node.built == Built.Proxy && node.tolerance > 0 && node.raisedTo > node.tolerance * 1.001f;
 
         /// <summary>The node's one line: its name, what was built and its triangles.</summary>
         internal static string Headline(Node node)
         {
             if (node.built == Built.Failed) return $"{node.Name}: not built";
-            string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Shapes ? Shapes(node) : Hulls(node);
+            string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Proxy ? Proxy(node) : Hulls(node);
             return Invariant($"{node.Name}: {what}, {node.sourceTriangles:N0} → {node.resultTriangles:N0} tris");
         }
 
@@ -77,15 +80,18 @@ namespace SashaRX.UnityMeshLab
             }
             if (node.fit.Measured)
                 lines.Add(Invariant($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average") +
-                          (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}") : ""));
-            if (node.built == Built.Shapes)
+                          (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}")
+                              : node.built == Built.Proxy ? Invariant($"; tolerance {node.tolerance:0.####}") : ""));
+            if (node.built == Built.Proxy)
             {
-                if (JoinedBeyond(node))
-                    lines.Add(Invariant($"Joined to fit Max Shapes: a shape stands up to {node.joinedAt:0.####} units from the model, {node.joinedAt / node.shapeTolerance:0.#}× the tolerance of {node.shapeTolerance:0.####}"));
-                else
-                    lines.Add(Invariant($"Every shape within the tolerance of {node.shapeTolerance:0.####} units"));
+                if (Raised(node))
+                    lines.Add(Invariant($"Tolerance raised to fit Max Triangles of {node.triangleLimit:N0}: a part stands up to {node.raisedTo:0.####} units from the model, {node.raisedTo / node.tolerance:0.#}× the tolerance"));
+                if (node.overLimit)
+                    lines.Add(Invariant($"Still over Max Triangles of {node.triangleLimit:N0}: the model needs more, and a tolerance raised further would no longer follow it"));
                 if (node.leftOutParts > 0)
-                    lines.Add(Invariant($"{Parts(node.leftOutParts)} smaller than {node.ignoredUnder:0.####} units left without a shape"));
+                    lines.Add(Invariant($"{Parts(node.leftOutParts)} smaller than {node.ignoredUnder:0.####} units left out"));
+                if (node.hiddenParts > 0)
+                    lines.Add($"{Parts(node.hiddenParts)} inside another part's shape left out");
             }
             if (node.mergedGroups > 0)
                 lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
@@ -138,12 +144,14 @@ namespace SashaRX.UnityMeshLab
             return shapes.Count == 0 ? hulls : $"{hulls} ({string.Join(", ", shapes)})";
         }
 
-        static string Shapes(Node node)
+        static string Proxy(Node node)
         {
-            string boxes = node.boxes == 0 ? "" : node.boxes == node.shapes ? (node.shapes == 1 ? " (a box)" : " (boxes)")
-                : node.boxes == 1 ? " (1 box)" : $" ({node.boxes} boxes)";
-            if (node.shapesAsHulls) return (node.shapes == 1 ? "1 convex hull" : $"{node.shapes} convex hulls") + boxes;
-            return (node.shapes == 1 ? "one mesh of 1 shape" : $"one mesh of {node.shapes} shapes") + boxes;
+            int parts = node.boxes + node.hulls + node.surfaces;
+            var kinds = new List<string>();
+            if (node.boxes > 0) kinds.Add(node.boxes == 1 ? "1 box" : $"{node.boxes} boxes");
+            if (node.hulls > 0) kinds.Add(node.hulls == 1 ? "1 hull" : $"{node.hulls} hulls");
+            if (node.surfaces > 0) kinds.Add(node.surfaces == 1 ? "1 surface" : $"{node.surfaces} surfaces");
+            return (parts == 1 ? "proxy of 1 part" : $"proxy of {parts} parts") + $" ({string.Join(", ", kinds)})";
         }
 
         /// <summary>The whole report as text, a node a block.</summary>

@@ -61,8 +61,8 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 var preset = CollisionPresets.All[i];
                 Assert.IsTrue(CollisionSimplifier.ValidSettings(preset.simplified), preset.name);
-                Assert.IsTrue(CollisionShapes.ValidSettings(preset.shapes), preset.name);
-                Assert.AreEqual(i, CollisionPresets.Matching(preset.method, preset.shapes, preset.shapesAsHulls, preset.simplified), preset.name);
+                Assert.IsTrue(CollisionProxy.ValidSettings(preset.proxy), preset.name);
+                Assert.AreEqual(i, CollisionPresets.Matching(preset.method, preset.proxy, preset.simplified), preset.name);
             }
         }
 
@@ -70,17 +70,18 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TheDefaultPresetIsTheTabsDefault()
         {
             var preset = CollisionPresets.All[CollisionPresets.DefaultIndex];
-            Assert.AreEqual(CollisionPresets.Method.Shapes, preset.method);
-            Assert.IsFalse(preset.shapesAsHulls, "A static object's collider is one mesh.");
-            var defaults = CollisionShapes.Settings.Default;
-            Assert.AreEqual(defaults.tolerance, preset.shapes.tolerance);
-            Assert.AreEqual(defaults.maxShapes, preset.shapes.maxShapes);
-            Assert.AreEqual(defaults.minDetail, preset.shapes.minDetail);
-            Assert.AreEqual(defaults.maxVertices, preset.shapes.maxVertices);
-            var changed = preset.shapes;
+            Assert.AreEqual(CollisionPresets.Method.Proxy, preset.method);
+            var defaults = CollisionProxy.Settings.Default;
+            Assert.AreEqual(defaults.tolerance, preset.proxy.tolerance);
+            Assert.AreEqual(defaults.maxTriangles, preset.proxy.maxTriangles);
+            Assert.AreEqual(defaults.minDetail, preset.proxy.minDetail);
+            Assert.AreEqual(defaults.maxVertices, preset.proxy.maxVertices);
+            var changed = preset.proxy;
             changed.tolerance *= 2;
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, false, preset.simplified));
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, preset.shapes, true, preset.simplified), "The same shapes as hulls are no preset.");
+            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, preset.simplified));
+            changed = preset.proxy;
+            changed.maxTriangles = 200;
+            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, changed, preset.simplified), "A triangle limit is no preset.");
         }
 
         [Test]
@@ -94,45 +95,62 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(CollisionSimplifier.DefaultFeatureAngle, preset.simplified.featureAngle);
             var changed = preset.simplified;
             changed.targetTriangles = 100;
-            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, preset.shapes, false, changed), "Another budget is no preset.");
-            Assert.AreEqual(-1, CollisionPresets.Matching(CollisionPresets.Method.Convex, preset.shapes, false, preset.simplified),
+            Assert.AreEqual(-1, CollisionPresets.Matching(preset.method, preset.proxy, changed), "Another budget is no preset.");
+            Assert.AreEqual(-1, CollisionPresets.Matching(CollisionPresets.Method.Convex, preset.proxy, preset.simplified),
                 "A convex decomposition has no preset.");
         }
 
-        static CollisionReport.Node Shapes() => new CollisionReport.Node
+        static CollisionReport.Node Proxy() => new CollisionReport.Node
         {
-            mesh = "Chair_LOD0", built = CollisionReport.Built.Shapes, sourceTriangles = 5200, resultTriangles = 132,
-            shapes = 9, boxes = 7, shapeTolerance = .03f, joinedAt = .03f, ignoredUnder = .08f,
+            mesh = "Chair_LOD0", built = CollisionReport.Built.Proxy, sourceTriangles = 5200, resultTriangles = 132,
+            boxes = 6, hulls = 1, surfaces = 2, tolerance = .03f, raisedTo = .03f, ignoredUnder = .08f,
             fit = new CollisionFit.Fit { max = .02f, mean = .005f, diagonal = 2 },
         };
 
         [Test]
-        public void ShapesSayHowManyAndThatTheyAreWithinTheTolerance()
+        public void AProxySaysItsPartsAndTheToleranceAskedFor()
         {
-            var node = Shapes();
-            Assert.AreEqual("Chair_LOD0: one mesh of 9 shapes (7 boxes), 5,200 → 132 tris", CollisionReport.Headline(node));
+            var node = Proxy();
+            Assert.AreEqual("Chair_LOD0: proxy of 9 parts (6 boxes, 1 hull, 2 surfaces), 5,200 → 132 tris", CollisionReport.Headline(node));
             var remarks = CollisionReport.Remarks(node);
-            Assert.AreEqual(2, remarks.Count);
+            Assert.AreEqual(1, remarks.Count);
             StringAssert.StartsWith("Fit: at most 0.02 units", remarks[0]);
-            Assert.AreEqual("Every shape within the tolerance of 0.03 units", remarks[1]);
+            StringAssert.EndsWith("; tolerance 0.03", remarks[0]);
             Assert.IsFalse(CollisionReport.HasWarning(node));
-            node.shapesAsHulls = true;
-            Assert.AreEqual("Chair_LOD0: 9 convex hulls (7 boxes), 5,200 → 132 tris", CollisionReport.Headline(node));
-            node.shapes = node.boxes = 1;
-            Assert.AreEqual("Chair_LOD0: 1 convex hull (a box), 5,200 → 132 tris", CollisionReport.Headline(node));
+            node.boxes = 1;
+            node.hulls = node.surfaces = 0;
+            Assert.AreEqual("Chair_LOD0: proxy of 1 part (1 box), 5,200 → 132 tris", CollisionReport.Headline(node));
         }
 
         [Test]
-        public void ShapesJoinedForMaxShapesAreAWarningThatSaysHowFar()
+        public void AProxySaysThePartsLeftOut()
         {
-            var node = Shapes();
-            node.joinedAt = .0675f;
+            var node = Proxy();
             node.leftOutParts = 3;
-            Assert.IsTrue(CollisionReport.HasWarning(node));
+            node.hiddenParts = 1;
+            Assert.IsFalse(CollisionReport.HasWarning(node));
             var remarks = CollisionReport.Remarks(node);
             Assert.AreEqual(3, remarks.Count);
-            Assert.AreEqual("Joined to fit Max Shapes: a shape stands up to 0.0675 units from the model, 2.3× the tolerance of 0.03", remarks[1]);
-            Assert.AreEqual("3 parts smaller than 0.08 units left without a shape", remarks[2]);
+            Assert.AreEqual("3 parts smaller than 0.08 units left out", remarks[1]);
+            Assert.AreEqual("1 part inside another part's shape left out", remarks[2]);
+        }
+
+        [Test]
+        public void AToleranceRaisedForMaxTrianglesIsAWarningThatSaysHowFar()
+        {
+            var node = Proxy();
+            node.triangleLimit = 150;
+            node.raisedTo = .045f;
+            Assert.IsTrue(CollisionReport.HasWarning(node));
+            var remarks = CollisionReport.Remarks(node);
+            Assert.AreEqual(2, remarks.Count);
+            Assert.AreEqual("Tolerance raised to fit Max Triangles of 150: a part stands up to 0.045 units from the model, 1.5× the tolerance", remarks[1]);
+            node.triangleLimit = 100;
+            node.raisedTo = .0675f;
+            node.overLimit = true;
+            remarks = CollisionReport.Remarks(node);
+            Assert.AreEqual(3, remarks.Count);
+            StringAssert.StartsWith("Still over Max Triangles of 100", remarks[2]);
         }
 
         [Test]
