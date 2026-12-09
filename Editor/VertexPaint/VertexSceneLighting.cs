@@ -174,7 +174,9 @@ namespace SashaRX.UnityMeshLab
             }
 
             int index = IndexOf(mesh);
-            var lit = (parts & VertexLightParts.Direct) != 0 ? ShadowedFor(index >= 0 ? meshLods[index] : mesh.lodIndex) : beauty;
+            // Always the capture bound to the model's frame (its normals turn through it for every part);
+            // the shadow geometry it carries is used by Direct alone.
+            var lit = ShadowedFor(index >= 0 ? meshLods[index] : mesh.lodIndex);
             var lightmap = index >= 0 ? lightmaps[index] : null;
             var grid = index >= 0 ? probeGrids[index] : null;
             int layer = index >= 0 ? layers[index] : 0;
