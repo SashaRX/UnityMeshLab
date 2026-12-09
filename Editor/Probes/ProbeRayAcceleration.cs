@@ -1,5 +1,5 @@
 // ProbeRayAcceleration.cs — the hook through which Editor/Burst answers ProbeGeometryIndex's rays and nearest-surface
-// queries outside managed code. The Burst assembly (com.unity.burst in the project) sets it; without it the index walks the
+// queries outside managed code, where Embree (TriangleRays, the meshlab-rays plugin) does not answer them first. The Burst assembly (com.unity.burst in the project) sets it; without it the index walks the
 // tree in C#. Both give the same answer, bit for bit: the kernel visits TriangleBvh's nodes in the managed order and calls
 // TriangleBvh's own ray tests, and measures a point's distance to a triangle as the editor's Mono rounds it.
 

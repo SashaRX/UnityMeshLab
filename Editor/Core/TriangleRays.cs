@@ -23,6 +23,8 @@ namespace SashaRX.UnityMeshLab
         readonly IntPtr scene;
         readonly Vector3[] vertices;
         readonly int[] triangles;
+        // Each triangle its own group, for the managed tree's RaycastInGroups / FindNearestInGroups: made on first use.
+        int[] identity;
 
         TriangleRays(TriangleBvh bvh, NativeRays.SceneHandle owner, Vector3[] vertices, int[] triangles)
         {
@@ -123,6 +125,59 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The closest hit at minDist or farther (a ray leaving the surface it starts on), among the triangles allowed takes:
+        /// allowed[t] != 0 (null: every triangle; shorter than the triangles: none past its end). Build allowed once for many
+        /// queries, never per ray.
+        /// </summary>
+        internal TriangleBvh.RayHit Raycast(Vector3 origin, Vector3 direction, float maxDist, float minDist, byte[] allowed)
+        {
+            if (owner == null) return bvh.RaycastInGroups(origin, direction, maxDist, minDist, Identity(), Taking(allowed));
+            if (allowed != null && allowed.Length < TriangleCount) allowed = Padded(allowed);
+            var hit = NativeRays.Intersect(scene, origin, direction, maxDist, minDist, allowed);
+            GC.KeepAlive(owner);
+            if (hit.triangle < 0) return new TriangleBvh.RayHit { triangleIndex = -1, t = maxDist };
+            return new TriangleBvh.RayHit { triangleIndex = hit.triangle, t = hit.distance, barycentric = new Vector3(1f - hit.u - hit.v, hit.u, hit.v) };
+        }
+
+        /// <summary>The nearest point within maxDist among the triangles allowed takes (as Raycast's); triangleIndex -1 for none.</summary>
+        internal TriangleBvh.HitResult FindNearest(Vector3 point, float maxDist, byte[] allowed)
+        {
+            if (owner == null) return bvh.FindNearestInGroups(point, maxDist, Identity(), Taking(allowed));
+            if (!(maxDist > 0f)) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist * maxDist };
+            if (allowed != null && allowed.Length < TriangleCount) allowed = Padded(allowed);
+            var near = NativeRays.Nearest(scene, point, maxDist >= float.MaxValue ? 0f : maxDist, allowed);
+            GC.KeepAlive(owner);
+            if (near.triangle < 0) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist >= float.MaxValue ? float.MaxValue : maxDist * maxDist };
+            int f = near.triangle * 3;
+            var closest = TriangleBvh.ClosestPointOnTriangle(point, vertices[triangles[f]], vertices[triangles[f + 1]], vertices[triangles[f + 2]], out var bary);
+            return new TriangleBvh.HitResult { triangleIndex = near.triangle, point = closest, barycentric = bary, distSq = (closest - point).sqrMagnitude };
+        }
+
+        int[] Identity()
+        {
+            var groups = Volatile.Read(ref identity);
+            if (groups != null) return groups;
+            groups = new int[TriangleCount];
+            for (int i = 0; i < groups.Length; i++) groups[i] = i;
+            Interlocked.CompareExchange(ref identity, groups, null);
+            return identity;
+        }
+
+        static Func<int, bool> Taking(byte[] allowed)
+        {
+            if (allowed == null) return null;
+            return t => t < allowed.Length && allowed[t] != 0;
+        }
+
+        // A list shorter than the triangles leaves the rest out; the plugin reads one byte per triangle.
+        byte[] Padded(byte[] allowed)
+        {
+            var whole = new byte[TriangleCount];
+            Array.Copy(allowed, whole, allowed.Length);
+            return whole;
+        }
+
+        /// <summary>
         /// Frees the native scene at once (it is freed with the object otherwise). Only once the last query is over: a query
         /// in flight on another thread, or one after it, would read freed memory.
         /// </summary>
@@ -134,7 +189,7 @@ namespace SashaRX.UnityMeshLab
     internal static class NativeRays
     {
         const string Library = "meshlab-rays";
-        const int Version = 2;
+        const int Version = 3;
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Ray
@@ -162,8 +217,16 @@ namespace SashaRX.UnityMeshLab
         internal sealed class SceneHandle : IDisposable
         {
             IntPtr pointer;
+            // What the scene holds outside the managed heap, told to the collector so that scenes nobody disposes do not
+            // pile up before a collection finds them.
+            readonly long bytes;
 
-            internal SceneHandle(IntPtr pointer) => this.pointer = pointer;
+            internal SceneHandle(IntPtr pointer, long bytes)
+            {
+                this.pointer = pointer;
+                this.bytes = Math.Max(1, bytes);
+                GC.AddMemoryPressure(this.bytes);
+            }
 
             internal IntPtr Pointer => pointer;
 
@@ -178,7 +241,9 @@ namespace SashaRX.UnityMeshLab
             void Release()
             {
                 var released = Interlocked.Exchange(ref pointer, IntPtr.Zero);
-                if (released != IntPtr.Zero) meshLabRaysDestroy(released);
+                if (released == IntPtr.Zero) return;
+                meshLabRaysDestroy(released);
+                GC.RemoveMemoryPressure(bytes);
             }
 
             [DllImport(Library)] static extern void meshLabRaysDestroy(IntPtr scene);
@@ -191,6 +256,8 @@ namespace SashaRX.UnityMeshLab
         [DllImport(Library)] static extern int meshLabRaysOccluded1(IntPtr scene, ref Ray ray);
         [DllImport(Library)] static extern int meshLabRaysIntersect1(IntPtr scene, ref Ray ray, out Hit hit);
         [DllImport(Library)] static extern int meshLabRaysNearest1(IntPtr scene, ref Vector3 point, float maxDistance, out Near nearest);
+        [DllImport(Library)] static extern int meshLabRaysIntersectAllowed1(IntPtr scene, ref Ray ray, float minDistance, byte[] allowed, int allowedCount, out Hit hit);
+        [DllImport(Library)] static extern int meshLabRaysNearestAllowed1(IntPtr scene, ref Vector3 point, float maxDistance, byte[] allowed, int allowedCount, out Near nearest);
 
         static int state; // 0 not tried, 1 available, -1 not
 
@@ -225,7 +292,9 @@ namespace SashaRX.UnityMeshLab
                     clip.masks, clip.masks.Length, clip.texels, clip.texels.Length);
             }
             else pointer = meshLabRaysCreate(vertices, vertices.Length, triangles, triangleCount);
-            return pointer != IntPtr.Zero ? new SceneHandle(pointer) : null;
+            // The copies of the vertices and triangles and the tree over them (about 64 bytes a triangle at medium quality).
+            long bytes = vertices.Length * 12L + triangleCount * (12L + 64L);
+            return pointer != IntPtr.Zero ? new SceneHandle(pointer, bytes) : null;
         }
 
         internal static bool Occluded(IntPtr scene, Vector3 origin, Vector3 direction, float maxDistance)
@@ -242,5 +311,14 @@ namespace SashaRX.UnityMeshLab
 
         internal static Near Nearest(IntPtr scene, Vector3 point, float maxDistance)
             => meshLabRaysNearest1(scene, ref point, maxDistance, out var near) != 0 ? near : new Near { triangle = -1 };
+
+        internal static Hit Intersect(IntPtr scene, Vector3 origin, Vector3 direction, float maxDistance, float minDistance, byte[] allowed)
+        {
+            var ray = new Ray { origin = origin, direction = direction, maxDistance = maxDistance };
+            return meshLabRaysIntersectAllowed1(scene, ref ray, minDistance, allowed, allowed?.Length ?? 0, out var hit) != 0 ? hit : new Hit { triangle = -1 };
+        }
+
+        internal static Near Nearest(IntPtr scene, Vector3 point, float maxDistance, byte[] allowed)
+            => meshLabRaysNearestAllowed1(scene, ref point, maxDistance, allowed, allowed?.Length ?? 0, out var near) != 0 ? near : new Near { triangle = -1 };
     }
 }

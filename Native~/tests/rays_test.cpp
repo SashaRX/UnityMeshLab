@@ -19,6 +19,8 @@ int meshLabRaysOccluded1(const void*, const Ray*);
 int meshLabRaysIntersect1(const void*, const Ray*, Hit*);
 int meshLabRaysNearest1(const void*, const V3*, float, Near*);
 int meshLabRaysOccluded(const void*, const Ray*, int, uint8_t*);
+int meshLabRaysIntersectAllowed1(const void*, const Ray*, float, const uint8_t*, int, Hit*);
+int meshLabRaysNearestAllowed1(const void*, const V3*, float, const uint8_t*, int, Near*);
 }
 
 static int failures = 0;
@@ -26,7 +28,7 @@ static void Check(bool ok, const char* what) { if (!ok) { std::printf("FAIL: %s\
 
 int main()
 {
-    Check(meshLabRaysVersion() == 2, "version");
+    Check(meshLabRaysVersion() == 3, "version");
     const V3 v[] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 } };
     const int t[] = { 0, 2, 1, 0, 3, 2 };
     Check(meshLabRaysCreate(v, 4, t, 0) == nullptr, "no triangles: no scene");
@@ -61,6 +63,20 @@ int main()
     uint8_t blocked[3] = { 9, 9, 9 };
     Check(meshLabRaysOccluded(s, rays, 3, blocked) == 1 && blocked[0] == 1 && blocked[1] == 0 && blocked[2] == 1, "batch");
     Check(meshLabRaysOccluded(nullptr, rays, 3, blocked) == 0, "null scene refused");
+
+    // A query's own choice of triangles.
+    const uint8_t onlyFirst[] = { 1, 0 };
+    Check(meshLabRaysIntersectAllowed1(s, &down, 0, onlyFirst, 2, &h) == 1 && h.triangle == -1, "triangle 1 left out: the ray passes");
+    Ray downFirst { { .75f, 1, .25f }, { 0, -1, 0 }, 2 };
+    Check(meshLabRaysIntersectAllowed1(s, &downFirst, 0, onlyFirst, 2, &h) == 1 && h.triangle == 0, "triangle 0 taken");
+    Check(meshLabRaysIntersectAllowed1(s, &down, 0, nullptr, 0, &h) == 1 && h.triangle == 1, "null allowed: every triangle");
+    Check(meshLabRaysIntersectAllowed1(s, &down, 1.5f, nullptr, 0, &h) == 1 && h.triangle == -1, "hit nearer than minDistance skipped");
+    Check(meshLabRaysIntersectAllowed1(s, &down, 0, onlyFirst, 1, &h) == 0, "allowed shorter than the triangles refused");
+    const uint8_t onlySecond[] = { 0, 1 };
+    Check(meshLabRaysNearestAllowed1(s, &p, 0, onlySecond, 2, &n) == 1 && n.triangle == 1, "nearest among the allowed");
+    Check(meshLabRaysNearestAllowed1(s, &p, 0, nullptr, 0, &n) == 1 && n.triangle == 0, "nearest, every triangle");
+    const uint8_t noneAllowed[] = { 0, 0 };
+    Check(meshLabRaysNearestAllowed1(s, &p, 0, noneAllowed, 2, &n) == 1 && n.triangle == -1, "nothing allowed: nothing near");
 
     meshLabRaysDestroy(s);
 
