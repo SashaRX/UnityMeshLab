@@ -28,7 +28,7 @@ namespace SashaRX.UnityMeshLab
         {
             this.bvh = bvh;
             this.owner = owner;
-            scene = owner != null ? owner.DangerousGetHandle() : IntPtr.Zero;
+            scene = owner != null ? owner.Pointer : IntPtr.Zero;
             this.vertices = vertices;
             this.triangles = triangles;
         }
@@ -158,23 +158,36 @@ namespace SashaRX.UnityMeshLab
             public Vector3 point;
         }
 
-        // The scene's pointer, released once with its owner (Dispose or the finalizer).
-        internal sealed class SceneHandle : SafeHandle
+        // The scene's pointer, released once: by Dispose or, once nothing holds it, by the finalizer.
+        internal sealed class SceneHandle : IDisposable
         {
-            SceneHandle() : base(IntPtr.Zero, true) { }
-            public override bool IsInvalid => handle == IntPtr.Zero;
-            protected override bool ReleaseHandle()
+            IntPtr pointer;
+
+            internal SceneHandle(IntPtr pointer) => this.pointer = pointer;
+
+            internal IntPtr Pointer => pointer;
+
+            public void Dispose()
             {
-                meshLabRaysDestroy(handle);
-                return true;
+                Release();
+                GC.SuppressFinalize(this);
             }
+
+            ~SceneHandle() => Release();
+
+            void Release()
+            {
+                var released = Interlocked.Exchange(ref pointer, IntPtr.Zero);
+                if (released != IntPtr.Zero) meshLabRaysDestroy(released);
+            }
+
+            [DllImport(Library)] static extern void meshLabRaysDestroy(IntPtr scene);
         }
 
         [DllImport(Library)] static extern int meshLabRaysVersion();
-        [DllImport(Library)] static extern SceneHandle meshLabRaysCreate(Vector3[] vertices, int vertexCount, int[] indices, int triangleCount);
-        [DllImport(Library)] static extern SceneHandle meshLabRaysCreateClipped(Vector3[] vertices, int vertexCount, int[] indices, int triangleCount,
+        [DllImport(Library)] static extern IntPtr meshLabRaysCreate(Vector3[] vertices, int vertexCount, int[] indices, int triangleCount);
+        [DllImport(Library)] static extern IntPtr meshLabRaysCreateClipped(Vector3[] vertices, int vertexCount, int[] indices, int triangleCount,
             int[] maskOf, Vector2[] uvs, TriangleAlphaClip.Mask[] masks, int maskCount, byte[] texels, int texelCount);
-        [DllImport(Library)] static extern void meshLabRaysDestroy(IntPtr scene);
         [DllImport(Library)] static extern int meshLabRaysOccluded1(IntPtr scene, ref Ray ray);
         [DllImport(Library)] static extern int meshLabRaysIntersect1(IntPtr scene, ref Ray ray, out Hit hit);
         [DllImport(Library)] static extern int meshLabRaysNearest1(IntPtr scene, ref Vector3 point, float maxDistance, out Near nearest);
@@ -203,21 +216,16 @@ namespace SashaRX.UnityMeshLab
         {
             if (!Available) return null;
             int triangleCount = triangles.Length / 3;
-            SceneHandle handle;
+            IntPtr pointer;
             if (clip != null && clip.Any)
             {
                 // A clip that does not cover every triangle and vertex is not one the plugin can read: the managed tree takes it.
                 if (clip.maskOf.Length < triangleCount || clip.uvs.Length < vertices.Length) return null;
-                handle = meshLabRaysCreateClipped(vertices, vertices.Length, triangles, triangleCount, clip.maskOf, clip.uvs,
+                pointer = meshLabRaysCreateClipped(vertices, vertices.Length, triangles, triangleCount, clip.maskOf, clip.uvs,
                     clip.masks, clip.masks.Length, clip.texels, clip.texels.Length);
             }
-            else handle = meshLabRaysCreate(vertices, vertices.Length, triangles, triangleCount);
-            if (handle == null || handle.IsInvalid)
-            {
-                handle?.SetHandleAsInvalid();
-                return null;
-            }
-            return handle;
+            else pointer = meshLabRaysCreate(vertices, vertices.Length, triangles, triangleCount);
+            return pointer != IntPtr.Zero ? new SceneHandle(pointer) : null;
         }
 
         internal static bool Occluded(IntPtr scene, Vector3 origin, Vector3 direction, float maxDistance)
