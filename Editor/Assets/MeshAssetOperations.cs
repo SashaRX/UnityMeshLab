@@ -992,12 +992,21 @@ namespace SashaRX.UnityMeshLab
                 var saved = SidecarStore.LoadOrCreate(collisionTarget);
                 Undo.RecordObject(saved, "Save Collision Sidecar");
                 saved.collisionEntries = new List<CollisionMeshEntry>(collisionData.collisionEntries);
+                // The plan the collision was made by goes with it: the Collision tab reads it back for this model.
+                if (collisionData.collisionPlan != null)
+                    saved.collisionPlan = JsonUtility.FromJson<CollisionPlan.Model>(JsonUtility.ToJson(collisionData.collisionPlan));
+                // A mesh made by hand that left the file is no longer one the import puts at the root.
+                var gone = collisionData.collisionRemovals?.handMade;
+                if (gone != null && gone.Count > 0)
+                    saved.collisionAtRoot?.RemoveAll(path => gone.Exists(left => path == left || path.StartsWith(left + "/", StringComparison.Ordinal)));
                 SidecarStore.Save(saved);
             }
             bool exported;
             // The file is written though the save did not finish (an import setting could not be set):
             // its sidecar follows it, the scene keeps its working copies for the save that completes.
             bool collisionWrittenOnly = false, channelsWrittenOnly = false;
+            // The file already holds the collision asked for: nothing is written, and its sidecar follows it all the same.
+            bool collisionAlreadyThere = false;
             try
             {
                 if (collisionData != null)
@@ -1008,6 +1017,7 @@ namespace SashaRX.UnityMeshLab
                         var outcome = FbxChannelWrite.WriteOutcome(sourceFbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, outputFbxPathOverride, null, plan);
                         exported = outcome == FbxWriteOutcome.Written;
                         collisionWrittenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
+                        collisionAlreadyThere = outcome == FbxWriteOutcome.Unchanged && !isVariantExport;
                     }
                     catch (Exception ex) when (!(ex is FbxExport.PostCommitException))
                     {
@@ -1043,6 +1053,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // The sidecar holds what the file holds: a file written without an import setting has the collision.
                 if (collisionWrittenOnly) { SaveCollisionSidecar(); RelinkStandalone(); }
+                if (collisionAlreadyThere) SaveCollisionSidecar();
                 // As after a failure past the replacement: the sidecar takes the written UVs, so a later
                 // import does not replay the old ones over the file.
                 if (channelsWrittenOnly) { ApplySidecarSync(sidecar); RelinkStandalone(); }

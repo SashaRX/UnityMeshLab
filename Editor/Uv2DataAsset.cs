@@ -260,6 +260,19 @@ namespace SashaRX.UnityMeshLab
         public float projectionThicknessRatio;
     }
 
+    /// <summary>
+    /// What a collision save takes out of the FBX besides the nodes its entries replace. It is set on the staged
+    /// copy the save carries and read by the write of that file; it is never saved.
+    /// </summary>
+    internal sealed class CollisionRemovals
+    {
+        /// <summary>Keys of generated collision whose nodes leave the file with no entry written in their place.</summary>
+        internal readonly List<string> keys = new List<string>();
+        /// <summary>Collision nodes made by hand that the collision written replaces: each one's path below the imported root.</summary>
+        internal readonly List<string> handMade = new List<string>();
+        internal bool Any => keys.Count > 0 || handMade.Count > 0;
+    }
+
     [CreateAssetMenu(menuName = "Mesh Lab/UV2 Data (internal)", fileName = "uv2data")]
     public class Uv2DataAsset : ScriptableObject, ISerializationCallbackReceiver
     {
@@ -319,6 +332,9 @@ namespace SashaRX.UnityMeshLab
         /// hierarchy asks for, by node path (CollisionPlan). Empty in a sidecar written before it.
         /// </summary>
         [SerializeField] internal CollisionPlan.Model collisionPlan = new CollisionPlan.Model();
+
+        /// <summary>What the save carrying this staged copy takes out of its file; null on a saved sidecar.</summary>
+        [NonSerialized] internal CollisionRemovals collisionRemovals;
         public ToolSettings toolSettings;
 
         /// <summary>Find entry by mesh name, or null.</summary>
