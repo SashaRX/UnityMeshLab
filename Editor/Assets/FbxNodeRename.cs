@@ -70,6 +70,10 @@ namespace SashaRX.UnityMeshLab
             internal Transform split;
             /// <summary>The element nodes the split made, as the write names them.</summary>
             internal readonly List<string> splitParts = new List<string>();
+            /// <summary>The nodes whose picked elements go to a new child each (DetachElements), the child's name per node.</summary>
+            internal readonly List<(Transform node, ElementPick pick, string partName)> detached = new List<(Transform, ElementPick, string)>();
+            /// <summary>Each FBX corner's place in its Unity mesh, by Unity mesh name (a tagged import): how a pick finds its polygons.</summary>
+            internal Dictionary<string, FbxChannelWrite.Tagged> tags;
             /// <summary>The node whose mesh takes the others' polygons (MergeNodes), and the nodes that leave with theirs; null otherwise.</summary>
             internal Transform mergeInto;
             internal readonly List<Transform> mergedAway = new List<Transform>();
@@ -105,6 +109,7 @@ namespace SashaRX.UnityMeshLab
                     .Append("|merge ").Append(At(mergeInto)).Append('<').Append(string.Join(",", mergedAway.Select(At)))
                     .Append("|aligned ").Append(At(aligned)).Append(alignToWorld ? " world" : "")
                     .Append("|scaled ").Append(At(scaled))
+                    .Append("|detached ").Append(string.Join(",", detached.Select(x => $"{At(x.node)}:{x.pick.meshName}:{x.partName}:{PlacesKey(x.pick.positions)}")))
                     .Append("|model ").Append(modelScale.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
                     .Append("|").Append(inputs)
                     // How the import reads the file's top: a node's place in the file depends on it (ImportRoot).
@@ -123,9 +128,21 @@ namespace SashaRX.UnityMeshLab
                 var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
                 preserveHierarchy = importer.preserveHierarchy;
                 physicalPath = AssetFilePath.Physical(modelPath);
-                foreach (var t in new[] { moved, newParent, addedUnder, removed, split, mergeInto, aligned, scaled }.Concat(mergedAway))
+                foreach (var t in new[] { moved, newParent, addedUnder, removed, split, mergeInto, aligned, scaled }.Concat(mergedAway).Concat(detached.Select(x => x.node)))
                     if (t != null && !taken.ContainsKey(t))
                         taken[t] = (CollisionHierarchyAnalyzer.RelativePath(model.transform, t), t.name);
+            }
+
+            // The picked places in a few characters: a pick of other elements is another change.
+            static string PlacesKey(Vector3[] positions)
+            {
+                unchecked
+                {
+                    int hash = positions?.Length ?? 0;
+                    if (positions != null)
+                        foreach (var p in positions) hash = hash * 31 + p.GetHashCode();
+                    return hash.ToString("x8");
+                }
             }
 
             /// <summary>The node's path below the model's root, as taken before the write.</summary>
@@ -259,6 +276,123 @@ namespace SashaRX.UnityMeshLab
             outcome.refusal ??= OpenWorkRefusal(modelPath);
             if (!outcome.Done) return outcome;
             return Run(plan, outcome);
+        }
+
+        /// <summary>The elements of one node's mesh to take out: the node's path, its Unity mesh's name, and the places of
+        /// the picked elements' vertices in that mesh's own space.</summary>
+        internal sealed class ElementPick
+        {
+            public string path;
+            public string meshName;
+            public Vector3[] positions;
+            /// <summary>The places of the mesh's vertices not picked: a corner as near to one of these as to a picked one is
+            /// refused, never guessed.</summary>
+            public Vector3[] others;
+        }
+
+        /// <summary>
+        /// Takes picked elements out of the meshes of the model at <paramref name="modelPath"/>: per pick, the polygons of
+        /// the picked elements go to a new node beside it, <c>{name}_Part{N}</c> (a LOD suffix kept last, one N for every
+        /// pick: beside LOD siblings the parts are a LOD chain of their own, which Unity's import puts in the same LOD
+        /// levels), placed where they were, with the node's materials; the node keeps the rest
+        /// in its mesh, under the mesh's own name (its ID kept). The polygons are found through a tagged import: each FBX
+        /// corner's place in the Unity mesh, matched to the picked places. Refused as Split Elements is, and where a pick
+        /// is none or all of a mesh's elements.
+        /// </summary>
+        internal static Outcome DetachElements(string modelPath, IReadOnlyList<ElementPick> picks)
+        {
+            var outcome = new Outcome();
+            var plan = new Plan { modelPath = modelPath };
+            outcome.refusal = ModelRefusal(modelPath, null)
+                ?? (picks == null || picks.Count == 0 || picks.All(p => p.positions == null || p.positions.Length == 0) ? "nothing is picked" : null);
+            if (outcome.Done)
+            {
+                plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var root = plan.model.transform;
+                var data = SidecarStore.Load(modelPath);
+                var nodes = new List<(Transform node, ElementPick pick)>();
+                foreach (var pick in picks)
+                {
+                    if (pick.positions == null || pick.positions.Length == 0) continue;
+                    var node = string.IsNullOrEmpty(pick.path) || pick.path == "." ? null : CollisionHierarchyAnalyzer.Find(root, pick.path);
+                    var mesh = node != null && node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                    outcome.refusal = PickRefusal(node, mesh, pick, data);
+                    if (!outcome.Done) return outcome;
+                    nodes.Add((node, pick));
+                }
+                outcome.refusal = DetachRefusal(modelPath, nodes.Select(x => x.node).ToList());
+                if (!outcome.Done) return outcome;
+                // One part number for every node: LOD0's part and LOD1's are one LOD chain.
+                int n = 1;
+                var names = nodes.Select(x => PartName(x.node.name, n)).ToList();
+                while (nodes.Where((x, i) => x.node.parent.Cast<Transform>().Any(c => c.name == names[i])).Any())
+                {
+                    n++;
+                    names = nodes.Select(x => PartName(x.node.name, n)).ToList();
+                }
+                for (int i = 0; i < nodes.Count; i++) plan.detached.Add((nodes[i].node, nodes[i].pick, names[i]));
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t == root) continue;
+                    string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
+                    plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
+                    plan.paths[p] = p;
+                }
+            }
+            outcome.refusal ??= OpenWorkRefusal(modelPath);
+            if (!outcome.Done) return outcome;
+            // The corners' places come from a trial import, made once by the read before the edit (Running.Read), not here:
+            // the change is planned again before its commit, which must not import the model a second time.
+            return Run(plan, outcome);
+        }
+
+        // Why a pick's node cannot give up elements, read on the model as imported; null when it can.
+        static string PickRefusal(Transform node, Mesh mesh, ElementPick pick, Uv2DataAsset data)
+        {
+            if (node == null) return $"'{CollisionHierarchyAnalyzer.NodeName(pick.path)}' is not a node below the model's root";
+            if (node.GetComponent<SkinnedMeshRenderer>() != null) return $"'{node.name}' is skinned: its elements share its bones";
+            if (mesh == null) return $"'{node.name}' shows no mesh";
+            if (mesh.name != pick.meshName) return $"'{node.name}' shows '{mesh.name}' now, not the picked '{pick.meshName}': pick again";
+            if (data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name)))
+                return $"the sidecar keeps UV2 or collision of '{mesh.name}', which taking elements out would leave behind";
+            return null;
+        }
+
+        // What an instance does to a node whose elements leave it, and the new node beside it would not do alike: the part
+        // takes the file's placement and the node's materials as the file has them, nothing an instance set on the node.
+        static string DetachRefusal(string modelPath, IReadOnlyList<Transform> nodes)
+        {
+            // The files are read as saved.
+            AssetDatabase.SaveAssets();
+            string guid = AssetDatabase.AssetPathToGUID(modelPath);
+            var placedIds = new List<long>();
+            foreach (var t in nodes)
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out _, out long id)) placedIds.Add(id);
+            var placed = FileIdRebind.PlacementOverrides(guid, placedIds);
+            if (placed.Count > 0)
+                return $"{placed.Count} scene/prefab file(s) override the place of '{string.Join("', '", nodes.Select(t => t.name))}' " +
+                    $"({string.Join(", ", placed.Take(3))}): the part beside it would stand where the file puts it there. Revert those overrides first";
+            // The node's object, renderer, filter and mesh as scenes and prefabs have them: overridden (off, other materials,
+            // another mesh, …), removed, added to or referred to (a MeshCollider elsewhere using the mesh would lose the part).
+            // The part beside it is a new object with a new mesh, which none of that reaches.
+            var lookIds = new List<long>();
+            foreach (var t in nodes)
+                foreach (var obj in new UnityEngine.Object[] { t.gameObject, t.GetComponent<MeshFilter>(), t.GetComponent<MeshRenderer>(),
+                    t.TryGetComponent<MeshFilter>(out var shows) ? shows.sharedMesh : null })
+                    if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) lookIds.Add(id);
+            var looks = FileIdRebind.References(guid, lookIds);
+            if (looks.Count > 0)
+                return $"{looks.Count} scene/prefab file(s) override, remove, add to or refer to the object, renderer, filter or mesh of " +
+                    $"'{string.Join("', '", nodes.Select(t => t.name))}' ({string.Join(", ", looks.Take(3))}): the part beside it would not " +
+                    "take any of that. Revert or move those first";
+            return null;
+        }
+
+        // A part's name: the node's name with _Part{n} before its LOD suffix.
+        static string PartName(string nodeName, int n)
+        {
+            string baseName = MeshNaming.SplitLodSuffix(nodeName, out string lodSuffix);
+            return $"{baseName}_Part{n}{lodSuffix}";
         }
 
         /// <summary>
@@ -567,6 +701,17 @@ namespace SashaRX.UnityMeshLab
                 yield return 0.7f;
                 var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath, SameNode.Instance);
                 oldMeshes = NodeMeshes(plan.model, t => newPaths.TryGetValue(t, out string p) ? p : null);
+                if (plan.detached.Count > 0 && plan.tags == null)
+                {
+                    var importer = AssetImporter.GetAtPath(plan.modelPath) as ModelImporter;
+                    // A trial import of the model, which Unity runs in one call.
+                    try { plan.tags = FbxChannelWrite.ImportTagged(plan.modelPath, importer != null && importer.swapUVChannels, out _); }
+                    catch (InvalidOperationException error)
+                    {
+                        outcome.refusal ??= "the model's corners could not be read back from a trial import: " + error.Message;
+                    }
+                    yield return 0.85f;
+                }
                 plan.Take();
                 signature = plan.Signature();
                 source = Fingerprint(plan.physicalPath);
@@ -658,6 +803,7 @@ namespace SashaRX.UnityMeshLab
                 string what = !(plan.moved is null) ? $"'{plan.NameOf(plan.moved)}' moved under '{plan.NameOf(plan.newParent)}'"
                     : !(plan.addedUnder is null) ? $"empty node '{plan.addedName}' added under '{plan.NameOf(plan.addedUnder)}'"
                     : plan.removedWords != null ? plan.removedWords
+                    : plan.detached.Count > 0 ? $"picked elements taken out to {string.Join(", ", plan.splitParts)}"
                     : !(plan.split is null) ? $"'{plan.NameOf(plan.split)}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
                     : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
                 UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
@@ -1028,6 +1174,7 @@ namespace SashaRX.UnityMeshLab
                 parent.AddChild(FbxNode.Create(document.Scene, plan.addedName));
             }
             if (!(plan.split is null)) SplitNode(document, root, plan);
+            if (plan.detached.Count > 0) DetachNodes(document, root, plan);
             if (!(plan.mergeInto is null)) MergeNodes(document, root, plan, plan.preserveHierarchy);
             if (!(plan.aligned is null)) AlignNode(root, plan);
             if (!(plan.scaled is null)) ScaleNode(root, plan);
@@ -1211,6 +1358,115 @@ namespace SashaRX.UnityMeshLab
             // The copies carry the file's normals but no smoothing: they take smoothing that follows them.
             document.RefreshMeshes();
             document.SmoothFromNormals(made);
+        }
+
+        // Each pick's polygons to a new node beside it; the node keeps the rest in its mesh, under the mesh's own name.
+        static void DetachNodes(FbxSourceDocument document, FbxNode root, Plan plan)
+        {
+            var made = new List<FbxMesh>();
+            // A source mesh is read once for its part and its rest.
+            using var reads = FbxPolygonCopy.ShareReads();
+            for (int d = 0; d < plan.detached.Count; d++)
+            {
+                var (transform, pick, partName) = plan.detached[d];
+                string name = plan.NameOf(transform);
+                UiJob.Checkpoint((float)d / plan.detached.Count, name);
+                var node = FbxNodeAt(root, plan.PathOf(transform))
+                    ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
+                var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
+                if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; take elements out of one that only it shows");
+                if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its elements share its deformers");
+                if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
+                    throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
+                if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
+                    throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the copy could not cut as Unity's import does; triangulate them first");
+                if (!plan.tags.TryGetValue(pick.meshName, out var tag) || tag.ambiguous || tag.ordinal < 0 || tag.ordinal >= document.Meshes.Count
+                    || document.Meshes[tag.ordinal].GetName() != mesh.GetName())
+                    throw new FbxStructureRefusalException($"the import of '{name}' could not be paired with its mesh in the FBX (another mesh of the same name?)");
+
+                int polygonCount = mesh.GetPolygonCount();
+                var sizes = new int[polygonCount];
+                var corners = new List<int>();
+                for (int p = 0; p < polygonCount; p++)
+                {
+                    sizes[p] = mesh.GetPolygonSize(p);
+                    for (int k = 0; k < sizes[p]; k++) corners.Add(mesh.GetPolygonVertex(p, k));
+                }
+                var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
+                // An element is picked where its corners stand at picked places of the import: all of an FBX element's corners lie
+                // in one element of the import (which joins pieces at one place too), so any corner the import has tells.
+                var chosen = ChooseGroups(tag, pick, sizes, groups, count, name);
+                var picked = new List<int>();
+                var rest = new List<int>();
+                for (int p = 0; p < polygonCount; p++) (chosen[groups[p]] > 0 ? picked : rest).Add(p);
+                if (picked.Count == 0) throw new FbxStructureRefusalException($"none of the picked elements of '{name}' was found in the FBX: pick them again");
+                if (rest.Count == 0) throw new FbxStructureRefusalException($"every element of '{name}' is picked: nothing would stay on it");
+
+                var parent = node.GetParent() ?? throw new FbxStructureRefusalException($"'{name}' has no parent in the FBX");
+                // The part stands beside the node with no transform of its own: its points take the node's placement.
+                if (FbxStructureEdit.HasTransformAnimation(node))
+                    throw new FbxStructureRefusalException($"'{name}' is animated: a part beside it would not move with it");
+                var materials = Enumerable.Range(0, node.GetMaterialCount()).ToList();
+                var uvNames = document.UvSetNames(mesh.GetName());
+                FbxMesh part, remaining;
+                try
+                {
+                    var place = FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Placement(node), FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform()).Inverse());
+                    part = FbxPolygonCopy.Build(document.Scene, partName,
+                        new List<FbxPolygonCopy.Piece> { new FbxPolygonCopy.Piece { mesh = mesh, polygons = picked, uvNames = uvNames, place = place } },
+                        FbxPolygonCopy.KeepMaterials);
+                    remaining = FbxPolygonCopy.Build(document.Scene, mesh.GetName(),
+                        new List<FbxPolygonCopy.Piece> { new FbxPolygonCopy.Piece { mesh = mesh, polygons = rest, uvNames = uvNames } },
+                        FbxPolygonCopy.KeepMaterials);
+                }
+                catch (System.IO.InvalidDataException error)
+                {
+                    throw new FbxStructureRefusalException($"'{name}': {error.Message}");
+                }
+                var beside = FbxStructureEdit.AddChild(parent, partName, null);
+                if (materials.Count > 0) FbxStructureEdit.AddMaterials(beside, node, materials);
+                beside.SetNodeAttribute(part);
+                FbxStructureEdit.ReplaceMesh(mesh, remaining);
+                made.Add(part);
+                made.Add(remaining);
+                plan.splitParts.Add(partName);
+            }
+            // A stop asked for while the last one was built: still before anything is written.
+            UiJob.Checkpoint(1f, "parts built");
+            document.RefreshMeshes();
+            document.SmoothFromNormals(made);
+        }
+
+        // Each FBX element of a mesh: 1 picked, -1 not, 0 unknown (no corner the import tells). A corner at a picked place,
+        // bit for bit, tells first; within a hair of the picked places and not of the others next; within a hair of both is
+        // refused: two elements closer than the import's precision cannot be told apart.
+        static int[] ChooseGroups(FbxChannelWrite.Tagged tag, ElementPick pick, int[] sizes, int[] groups, int count, string name)
+        {
+            var places = new MeshElements.Places(pick.positions);
+            var others = new MeshElements.Places(pick.others ?? Array.Empty<Vector3>());
+            var chosen = new int[count];
+            for (int p = 0, c = 0; p < sizes.Length; c += sizes[p], p++)
+            {
+                int g = groups[p];
+                for (int k = 0; k < sizes[p] && chosen[g] == 0; k++)
+                {
+                    int corner = c + k;
+                    if (tag.cornerPositions == null || corner * 3 + 2 >= tag.cornerPositions.Length || float.IsNaN(tag.cornerPositions[corner * 3])) continue;
+                    var at = new Vector3(tag.cornerPositions[corner * 3], tag.cornerPositions[corner * 3 + 1], tag.cornerPositions[corner * 3 + 2]);
+                    chosen[g] = Side(places, others, at, name);
+                }
+            }
+            return chosen;
+        }
+
+        static int Side(MeshElements.Places picked, MeshElements.Places others, Vector3 at, string name)
+        {
+            if (picked.ContainsExactly(at)) return 1;
+            if (others.ContainsExactly(at)) return -1;
+            bool near = picked.Contains(at), nearOther = others.Contains(at);
+            if (near && nearOther)
+                throw new FbxStructureRefusalException($"'{name}': a picked element and another stand too close to tell apart in the FBX; pick otherwise");
+            return near ? 1 : -1;
         }
 
         // The moved node under its new parent, its translation, rotation and scaling set so that it stands

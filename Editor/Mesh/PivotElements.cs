@@ -22,8 +22,13 @@ namespace SashaRX.UnityMeshLab
             public string name;
             /// <summary>Its LOD level from its name; -1 for a mesh with no LOD suffix.</summary>
             public int lodIndex;
-            /// <summary>The mesh in the instance root's space.</summary>
+            /// <summary>The mesh in the instance root's space, its name, and the map from its own space to the root's.</summary>
             public VertexPaintMesh mesh;
+            public string meshName;
+            public Matrix4x4 rootFromNode;
+            /// <summary>The mesh's vertices in its own space, as read: what a pick hands the FBX write (a round trip through the
+            /// root's space would lose the precision the match needs, far from the root).</summary>
+            public Vector3[] localPositions;
             public TriangleBvh rays;
             /// <summary>The element of each triangle of mesh.AllTriangles.</summary>
             public int[] triangleKey;
@@ -85,6 +90,9 @@ namespace SashaRX.UnityMeshLab
                     node = i,
                     name = n.name,
                     lodIndex = lod,
+                    meshName = mesh.name,
+                    rootFromNode = rootFromNode,
+                    localPositions = LocalPositions(mesh),
                     mesh = VertexPaintMesh.Read(mesh, rootFromNode, Mathf.Max(0, lod), elements.lods.Count),
                 });
                 yield return (float)i / steps;
@@ -175,6 +183,25 @@ namespace SashaRX.UnityMeshLab
             for (int v = 0; v < mesh.VertexCount; v++)
                 if (picked.Contains(mesh.ElementKey(v))) seen.Add(mesh.VertexElement[v]);
             return seen.Count;
+        }
+
+        static Vector3[] LocalPositions(Mesh mesh)
+        {
+            var readable = MeshAccess.Readable(mesh, out bool isCopy);
+            try { return readable != null ? readable.vertices : System.Array.Empty<Vector3>(); }
+            finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>The places of a LOD's vertices whose element has one of the keys (or, with <paramref name="others"/>, has
+        /// none of them), in its mesh's own space.</summary>
+        internal Vector3[] PickedPlaces(int lod, ICollection<int> picked, bool others = false)
+        {
+            if (!Ready || picked.Count == 0) return System.Array.Empty<Vector3>();
+            var l = lods[lod];
+            var places = new List<Vector3>();
+            for (int v = 0; v < l.mesh.VertexCount && v < l.localPositions.Length; v++)
+                if (picked.Contains(l.mesh.ElementKey(v)) != others) places.Add(l.localPositions[v]);
+            return places.ToArray();
         }
 
         /// <summary>Main thread: a LOD's mesh in the instance root's space, each vertex coloured by its element.</summary>
