@@ -1607,7 +1607,8 @@ namespace SashaRX.UnityMeshLab
                 "Rebuild", CancelButton, "Save channels only");
             if (choice == 1) return false;
             if (choice == 2) return ExportFbxIsolatedCore(sourceFbxPath, entries, FbxChannelWrite.ChannelsOnly, outputFbxPath);
-            bool ok = ExportHierarchyGroup(sourceFbxPath, group, overwriteSource, rebuilds);
+            // A save-as rebuild writes to the path chosen before the save began, never asks for another one.
+            bool ok = ExportHierarchyGroup(sourceFbxPath, group, overwriteSource, rebuilds, outputFbxPath);
             rebuilds.Groups++;
             rebuilds.AllSucceeded &= ok;
             return ok;
@@ -1730,9 +1731,10 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        bool ExportHierarchyGroup(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> entries, bool overwriteSource, HierarchyExportBatch batch)
+        bool ExportHierarchyGroup(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> entries, bool overwriteSource, HierarchyExportBatch batch,
+            string chosenPath = null)
         {
-            if (!TryPrepareHierarchyExportPath(sourceFbxPath, overwriteSource, approvedOverwrites,
+            if (!TryPrepareHierarchyExportPath(sourceFbxPath, overwriteSource, approvedOverwrites, chosenPath,
                     out string exportPath, out string tempDir, out string fullSourcePath, out string fbxBakName)) return false;
             return ExportHierarchyGroupPrepared(sourceFbxPath, entries, overwriteSource, batch, exportPath, tempDir, fullSourcePath, fbxBakName);
         }
@@ -1878,7 +1880,8 @@ namespace SashaRX.UnityMeshLab
             return System.BitConverter.ToString(digest, 0, 4).Replace("-", "");
         }
 
-        static bool TryPrepareHierarchyExportPath(string sourceFbxPath, bool overwriteSource, HashSet<string> approved,
+        // chosenPath: a save-as destination already picked (the document save picks every path first); null asks for one.
+        static bool TryPrepareHierarchyExportPath(string sourceFbxPath, bool overwriteSource, HashSet<string> approved, string chosenPath,
             out string exportPath, out string backupDirectory, out string fullSourcePath, out string backupName)
         {
             exportPath = null;
@@ -1912,7 +1915,8 @@ namespace SashaRX.UnityMeshLab
             {
                 string dir = System.IO.Path.GetDirectoryName(sourceFbxPath);
                 string baseName = System.IO.Path.GetFileNameWithoutExtension(sourceFbxPath);
-                exportPath = EditorUtility.SaveFilePanel("Export FBX", dir, baseName + "_uv2.fbx", "fbx");
+                exportPath = !string.IsNullOrEmpty(chosenPath) ? chosenPath
+                    : EditorUtility.SaveFilePanel("Export FBX", dir, baseName + "_uv2.fbx", "fbx");
                 if (string.IsNullOrEmpty(exportPath))
                 {
                     return false;
