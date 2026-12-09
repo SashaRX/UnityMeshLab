@@ -63,11 +63,26 @@ namespace SashaRX.UnityMeshLab
         public const int Unwalkable = -1;
 
         // Triangles touching the region; source is the NavMesh area.
-        public static List<ProbeTriangle> Capture(Bounds region)
+        public static List<ProbeTriangle> Capture(Bounds region) => FromTriangulation(Triangulate(), region);
+
+        /// <summary>
+        /// Unity's NavMesh of the open scenes as it stands now: one call, on the main thread, that cannot be split (Unity
+        /// gives the triangulation whole). The arrays are a copy: FromTriangulation may read them on a worker.
+        /// </summary>
+        internal static ProbeNavMeshTriangulation Triangulate()
         {
-            var result = new List<ProbeTriangle>();
 #if MESHLAB_AI_MODULE
             var mesh = NavMesh.CalculateTriangulation();
+            return new ProbeNavMeshTriangulation { vertices = mesh.vertices, indices = mesh.indices, areas = mesh.areas };
+#else
+            return default;
+#endif
+        }
+
+        /// <summary>The triangles of a triangulation touching the region, as Capture gives them. Pure data: any thread.</summary>
+        internal static List<ProbeTriangle> FromTriangulation(ProbeNavMeshTriangulation mesh, Bounds region)
+        {
+            var result = new List<ProbeTriangle>();
             if (mesh.vertices == null || mesh.indices == null)
                 return result;
             var box = new ProbeBox(region.min, region.max);
@@ -78,9 +93,15 @@ namespace SashaRX.UnityMeshLab
                 if (triangle.Bounds.Intersects(box))
                     result.Add(triangle);
             }
-#endif
             return result;
         }
+
+        /// <summary>
+        /// What a build added to the NavMesh (ProbeNavMeshBuild's triangulations before and after its data was added), in
+        /// the region: Build's answer. Pure data: any thread.
+        /// </summary>
+        internal static List<ProbeTriangle> Added(ProbeNavMeshTriangulation before, ProbeNavMeshTriangulation after, Bounds region) =>
+            WithoutExisting(FromTriangulation(after, region), FromTriangulation(before, region));
 
         // A NavMesh of the region built from the scene's colliders that stop the player (not the hand-placed probes' root, not
         // an excluded area's, not one walls turns down: an open door), for the agent; its triangles, the built data dropped
@@ -90,43 +111,11 @@ namespace SashaRX.UnityMeshLab
         public static List<ProbeTriangle> Build(Scene scene, Bounds region, ProbeSceneRules rules, Agent agent, Func<Collider, bool> walls = null,
             IReadOnlyList<Scene> also = null)
         {
-#if MESHLAB_AI_MODULE
-            var colliders = new List<NavMeshBuildSource>();
-            var scenes = new List<Scene> { scene };
-            if (also != null)
-                foreach (var other in also)
-                    if (other != scene && other.isLoaded) scenes.Add(other);
-            foreach (var each in scenes)
+            using (var build = new ProbeNavMeshBuild(scene, region, rules, agent, walls, also, inSteps: false))
             {
-                var reference = ProbeSceneCapture.ReferenceRoot(each, rules);
-                foreach (var root in each.GetRootGameObjects())
-                {
-                    foreach (var collider in root.GetComponentsInChildren<Collider>(false))
-                    {
-                        if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || !region.Intersects(collider.bounds)
-                            || rules.Areas != null && rules.Areas.IsExcluded(collider.transform) || walls != null && !walls(collider))
-                            continue;
-                        if (Source(collider) is NavMeshBuildSource source)
-                            colliders.Add(source);
-                    }
-                }
+                ProbeHierarchyWalk.Drain(build.Run(null));
+                return build.Built ? Added(build.Before, build.After, region) : new List<ProbeTriangle>();
             }
-            if (colliders.Count == 0)
-                return new List<ProbeTriangle>();
-
-            // A copy of the project's first agent's settings: the project's own list is not touched.
-            var settings = NavMesh.GetSettingsByIndex(0);
-            settings.agentRadius = agent.Radius;
-            settings.agentHeight = agent.Height;
-            settings.agentClimb = agent.Climb;
-            settings.agentSlope = agent.Slope;
-            var data = NavMeshBuilder.BuildNavMeshData(settings, colliders, region, Vector3.zero, Quaternion.identity);
-            if (data == null)
-                return new List<ProbeTriangle>();
-            return CaptureBuiltData(data, region, Capture);
-#else
-            return new List<ProbeTriangle>();
-#endif
         }
 
 #if MESHLAB_AI_MODULE
@@ -195,7 +184,7 @@ namespace SashaRX.UnityMeshLab
 
 #if MESHLAB_AI_MODULE
         // A collider as the NavMesh builder takes it; null for a kind it does not (a wheel, a terrain is read as its own).
-        private static NavMeshBuildSource? Source(Collider collider)
+        internal static NavMeshBuildSource? Source(Collider collider)
         {
             var transform = collider.transform;
             var source = new NavMeshBuildSource { area = 0, component = collider };
@@ -250,7 +239,8 @@ namespace SashaRX.UnityMeshLab
         // How far around a piece the ground's height is looked at, metres.
         private const float NearGround = 20f;
 
-        public static List<ProbeTriangle> KeepGround(List<ProbeTriangle> triangles, float share, out int dropped, float maxRaise = 0f)
+        public static List<ProbeTriangle> KeepGround(List<ProbeTriangle> triangles, float share, out int dropped, float maxRaise = 0f,
+            System.Threading.CancellationToken cancel = default)
         {
             dropped = 0;
             if (share <= 0f && maxRaise <= 0f || triangles.Count == 0)
@@ -292,6 +282,7 @@ namespace SashaRX.UnityMeshLab
                 float groundTop = groundTriangles.Max(triangle => triangle.Bounds.max.y);
                 for (int piece = 0; piece < count; piece++)
                 {
+                    cancel.ThrowIfCancellationRequested();
                     if (piece == ground)
                         continue;
                     // The ground's highest point under and around the piece: a hillside street rises, a roof stands over it.
@@ -334,39 +325,75 @@ namespace SashaRX.UnityMeshLab
     {
         private const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
 
-        public static List<ProbeTriangle> Capture(Scene scene, out string source, List<ProbeTriangle> unwalkable = null)
-        {
+        /// <summary>The A* Pathfinding Project's AstarPath type in the loaded assemblies; null without it.</summary>
+        internal static Type AstarType() =>
             // AstarPath is global in A* 4 and 5; a version that puts it under Pathfinding is found too.
-            var type = AppDomain.CurrentDomain.GetAssemblies()
+            AppDomain.CurrentDomain.GetAssemblies()
                 .Select(assembly => assembly.GetType("AstarPath", false) ?? assembly.GetType("Pathfinding.AstarPath", false)).FirstOrDefault(found => found != null);
-            return Capture(scene, type, out source, unwalkable);
-        }
+
+        public static List<ProbeTriangle> Capture(Scene scene, out string source, List<ProbeTriangle> unwalkable = null) =>
+            Capture(scene, AstarType(), out source, unwalkable);
 
         internal static List<ProbeTriangle> Capture(Scene scene, Type type, out string source, List<ProbeTriangle> unwalkable = null)
         {
-            source = null;
             var result = new List<ProbeTriangle>();
-            if (type == null)
-                return result;
-            var astar = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren(type, false))
-                .FirstOrDefault(component => component.gameObject.scene == scene);
-            var data = astar != null ? Member(astar, "data") : null;
-            if (data == null)
-                return result;
-            if (!HasNodes(data) && Member(data, "file_cachedStartup") is UnityEngine.Object cache && cache != null)
-                data.GetType().GetMethod("LoadFromCache", Members, null, Type.EmptyTypes, null)?.Invoke(data, null);
-            foreach (var tile in Tiles(data))
-                foreach (var node in Nodes(tile))
-                    Add(node, result, unwalkable);
-            source = $"the A* Pathfinding graph of {astar.name}";
+            string found = null;
+            ProbeHierarchyWalk.Drain(Capturing(scene, type, result, unwalkable, named => found = named, null));
+            source = found;
             return result;
         }
+
+        /// <summary>
+        /// Capture in steps: the walkable triangles into result, the others into unwalkable (when given), the source's
+        /// words to source (not called when the scene has no graph). A step is yielded whenever due says so. Main thread:
+        /// the graphs are the editor's, and loading them from the cache is one call that cannot be split.
+        /// </summary>
+        internal static IEnumerator<float> Capturing(Scene scene, Type type, List<ProbeTriangle> result, List<ProbeTriangle> unwalkable,
+            Action<string> source, Func<bool> due)
+        {
+            if (type == null)
+                yield break;
+            Component astar = null;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                astar = root.GetComponentsInChildren(type, false).FirstOrDefault(component => component.gameObject.scene == scene);
+                if (astar != null) break;
+                if (due != null && due()) yield return 0f;
+            }
+            var data = astar != null ? Member(astar, "data") : null;
+            if (data == null)
+                yield break;
+            if (!HasNodes(data) && Member(data, "file_cachedStartup") is UnityEngine.Object cache && cache != null)
+                data.GetType().GetMethod("LoadFromCache", Members, null, Type.EmptyTypes, null)?.Invoke(data, null);
+            var tiles = Tiles(data).ToList();
+            for (int t = 0; t < tiles.Count; t++)
+            {
+                var nodes = Nodes(tiles[t]);
+                for (int n = 0; n < nodes.Length; n++)
+                {
+                    Add(nodes.GetValue(n), result, unwalkable);
+                    if (due != null && due()) yield return (t + n / (float)Math.Max(1, nodes.Length)) / tiles.Count;
+                }
+            }
+            source?.Invoke($"the A* Pathfinding graph of {astar.name}");
+        }
+
+        // A field's or property's reader, by the owner's type and the member's name: looked up once, not per node.
+        private static readonly Dictionary<(Type, string), Func<object, object>> readers = new Dictionary<(Type, string), Func<object, object>>();
 
         private static object Member(object owner, string name)
         {
             var type = owner.GetType();
-            var field = type.GetField(name, Members);
-            return field != null ? field.GetValue(owner) : type.GetProperty(name, Members)?.GetValue(owner);
+            if (!readers.TryGetValue((type, name), out var read))
+            {
+                var field = type.GetField(name, Members);
+                var property = field == null ? type.GetProperty(name, Members) : null;
+                if (field != null) read = field.GetValue;
+                else if (property != null) read = property.GetValue;
+                else read = _ => null;
+                readers[(type, name)] = read;
+            }
+            return read(owner);
         }
 
         // Whether any graph of the data has nodes (NavGraph.CountNodes), of whatever kind: then the editor's graphs are used as
@@ -401,6 +428,10 @@ namespace SashaRX.UnityMeshLab
 
         private static Array Nodes(object tile) => Member(tile, "nodes") as Array ?? Array.Empty<object>();
 
+        // A node type's GetVertex(int), and an Int3 type's conversion to Vector3: looked up once per type, not per node.
+        private static readonly Dictionary<Type, MethodInfo> vertexGetters = new Dictionary<Type, MethodInfo>();
+        private static readonly Dictionary<Type, MethodInfo> toVector3 = new Dictionary<Type, MethodInfo>();
+
         // A triangle node: its three vertices in the world (Int3, millimetres, to Vector3 by its own conversion), into result when
         // it is walkable, else into unwalkable (when given) with the source Unwalkable.
         private static void Add(object node, List<ProbeTriangle> result, List<ProbeTriangle> unwalkable)
@@ -410,7 +441,9 @@ namespace SashaRX.UnityMeshLab
             bool walkable = !(Member(node, "Walkable") is bool flag) || flag;
             if (!walkable && unwalkable == null)
                 return;
-            var getVertex = node.GetType().GetMethod("GetVertex", Members, null, new[] { typeof(int) }, null);
+            var type = node.GetType();
+            if (!vertexGetters.TryGetValue(type, out var getVertex))
+                vertexGetters[type] = getVertex = type.GetMethod("GetVertex", Members, null, new[] { typeof(int) }, null);
             if (getVertex == null)
                 return;
             var corners = new Vector3[3];
@@ -430,8 +463,10 @@ namespace SashaRX.UnityMeshLab
 
         private static Vector3 ToVector3(object int3)
         {
-            var convert = int3.GetType().GetMethods(BindingFlags.Public | BindingFlags.Static)
-                .FirstOrDefault(method => method.Name == "op_Explicit" && method.ReturnType == typeof(Vector3));
+            var type = int3.GetType();
+            if (!toVector3.TryGetValue(type, out var convert))
+                toVector3[type] = convert = type.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .FirstOrDefault(method => method.Name == "op_Explicit" && method.ReturnType == typeof(Vector3));
             return convert != null ? (Vector3)convert.Invoke(null, new[] { int3 }) : Vector3.zero;
         }
     }
