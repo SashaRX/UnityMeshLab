@@ -2354,18 +2354,31 @@ namespace SashaRX.UnityMeshLab
         void ResetUv2FromFbx()
         {
             if (!HasModel) return;
-            using var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
-            ctx.Assets.BeforeWrite?.Invoke();
-            var fbxPaths = SidecarStore.FbxPaths(ctx.MeshEntries);
-            SidecarStore.DeleteKeepingCollisionPlacement(fbxPaths);
-            AssetDatabase.Refresh();
-            foreach (string fbx in fbxPaths)
-                AssetDatabase.ImportAsset(fbx, ImportAssetOptions.ForceUpdate);
-            AssetDatabase.Refresh();
+            DeleteSidecarsAndReimport("Reset UV2 from FBX");
+        }
 
-            RefreshModel();
-            OnRefresh();
-            RequestRepaint?.Invoke();
+        // The sidecars of the model's FBX files deleted and each file reimported without them, a file a step
+        // (ModelReimport): the editor draws between two imports. DeleteAsset needs no project-wide Refresh.
+        void DeleteSidecarsAndReimport(string title)
+        {
+            var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
+            var fbxPaths = SidecarStore.FbxPaths(ctx.MeshEntries).ToList();
+            bool started = ModelReimport.Start(title, fbxPaths, () =>
+                {
+                    ctx.Assets.BeforeWrite?.Invoke();
+                    SidecarStore.DeleteKeepingCollisionPlacement(fbxPaths);
+                },
+                _ =>
+                {
+                    try
+                    {
+                        RefreshModel();
+                        OnRefresh();
+                        RequestRepaint?.Invoke();
+                    }
+                    finally { previewWrite?.Dispose(); }
+                });
+            if (!started) previewWrite?.Dispose();
         }
 
         void ResetPipelineState()
@@ -2373,17 +2386,7 @@ namespace SashaRX.UnityMeshLab
             if (!HasModel) return;
             if (!EditorUtility.DisplayDialog("Reset Pipeline State", "Delete all sidecars and reset?", "Reset", CancelButton)) return;
 
-            using var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
-            ctx.Assets.BeforeWrite?.Invoke();
-            var fbxPaths = SidecarStore.FbxPaths(ctx.MeshEntries);
-            SidecarStore.DeleteKeepingCollisionPlacement(fbxPaths);
-            AssetDatabase.Refresh();
-            foreach (string fbx in fbxPaths)
-                AssetDatabase.ImportAsset(fbx, ImportAssetOptions.ForceUpdate);
-            AssetDatabase.Refresh();
-            RefreshModel();
-            OnRefresh();
-            RequestRepaint?.Invoke();
+            DeleteSidecarsAndReimport("Reset Pipeline State");
         }
 
         /// <summary>
