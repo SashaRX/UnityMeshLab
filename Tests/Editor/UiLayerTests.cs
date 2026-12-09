@@ -103,6 +103,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ABoxKeepsItsFoldByItsPlaceAndTheFixedPartOfItsTitle()
+        {
+            string areas = UiSection.BoxKey(@"C:\Repo\Editor\Tools\LightProbesAreas.cs", "DrawAreas", "Areas: 3");
+            Assert.AreEqual("Box.LightProbesAreas.DrawAreas.Areas", areas);
+            Assert.AreEqual(areas, UiSection.BoxKey("/repo/Editor/Tools/LightProbesAreas.cs", "DrawAreas", "Areas: 12"));
+            Assert.AreEqual("Box.LodGenerationTool.DrawRatios.Generate LOD+",
+                UiSection.BoxKey("/repo/Editor/Tools/LodGenerationTool.cs", "DrawRatios", "Generate LOD2+"));
+            Assert.AreEqual("Box.X.M.Wall", UiSection.BoxKey("X.cs", "M", "Wall \u25B8 Brick"));
+            Assert.AreNotEqual(UiSection.BoxKey("A.cs", "M", "Result"), UiSection.BoxKey("B.cs", "M", "Result"));
+            Assert.AreNotEqual(UiSection.BoxKey("A.cs", "M", "Source"), UiSection.BoxKey("A.cs", "M", "Result"));
+        }
+
+        [Test]
         public void AStageHeaderSaysWhatItHoldsAndWhetherItIsOutOfDate()
         {
             Assert.AreEqual("2  Simplify", UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", State = UiState.NotRun }));
