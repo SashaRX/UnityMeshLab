@@ -281,6 +281,12 @@ namespace SashaRX.UnityMeshLab
                 var at = NodeOf(root, source);
                 places.Add((at != null ? at.parent : null, key));
             }
+            // A mesh left out of the generation is a part of the model all the same: a collision mesh of its name is its own.
+            foreach (var part in LeftOutParts(root))
+            {
+                keys.Add(part.key);
+                places.Add((part.parent, part.key));
+            }
             // One named after no part is the whole model's: every part has it.
             bool whole = hand.Any(made => !keys.Contains(made.key));
 
@@ -324,6 +330,21 @@ namespace SashaRX.UnityMeshLab
             foreach (var go in FindExistingCollisionObjects(root))
                 if (!ours.Any(key => MeshNaming.IsCollisionOf(go.name, key))) hand.Add((go.transform, go.transform.parent, MeshNaming.GroupKey(go.name)));
             return hand;
+        }
+
+        // The source LOD's meshes under the model that are left out of the generation (not included in Setup):
+        // each with the node it stands under, the name it is of and its own name.
+        List<(Transform parent, string key, string name)> LeftOutParts(Transform root)
+        {
+            var parts = new List<(Transform parent, string key, string name)>();
+            if (ctx?.MeshEntries == null) return parts;
+            foreach (var entry in ctx.MeshEntries)
+            {
+                if (entry == null || entry.include || entry.lodIndex != ctx.SourceLodIndex || entry.renderer == null) continue;
+                var node = entry.renderer.transform;
+                if (node.IsChildOf(root)) parts.Add((node.parent, MeshNaming.GroupKey(node.name), node.name));
+            }
+            return parts;
         }
 
         // A collision mesh made by hand is the part's when it has the part's name and stands beside it; one that
@@ -1440,10 +1461,13 @@ namespace SashaRX.UnityMeshLab
 
         // The collision meshes made by hand a part of which has a collider made now. One whose every part has one
         // leaves the file with the next save; one that is also the collision of a part that keeps it, has no
-        // collider or was not built stays beside what was made, and the result says so.
+        // collider, was not built or is left out of the generation stays beside what was made, and the result
+        // says so. A mesh is a part with a collider only when nothing of it is None: its own part, or one of the
+        // elements taken out of it.
         void RememberHandMade(List<Source> parts)
         {
             if (ctx?.LodGroup == null) return;
+            var root = ctx.LodGroup.transform;
             var made = new HashSet<PartMember>();
             var held = new Dictionary<PartMember, string>();
             var members = new List<PartMember>();
@@ -1451,14 +1475,18 @@ namespace SashaRX.UnityMeshLab
             {
                 // An element's collider is its mesh's; a part's is every mesh's that went into it.
                 var its = part.element ? new List<PartMember> { Owner(part) } : part.members;
+                string holds = CollisionReport.Failed(part.node) ? "was not built"
+                    : part.node.built == CollisionReport.Built.Kept ? "keeps it"
+                    : part.node.built != CollisionReport.Built.None ? null
+                    : part.element ? "has an element with no collider" : "has no collider";
                 foreach (var member in its)
                 {
                     if (!part.element && !members.Contains(member)) members.Add(member);
-                    if (CollisionReport.Failed(part.node)) held[member] = "was not built";
-                    else if (part.node.built == CollisionReport.Built.Kept) held[member] = "keeps it";
+                    if (holds != null) { if (!held.ContainsKey(member)) held[member] = holds; }
                     else if (!CollisionReport.Empty(part.node)) made.Add(member);
                 }
             }
+            var leftOut = LeftOutParts(root);
             var places = new HashSet<(Transform parent, string key)>();
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var member in members)
@@ -1466,19 +1494,32 @@ namespace SashaRX.UnityMeshLab
                 keys.Add(KeyOf(member));
                 places.Add((ParentOf(member), KeyOf(member)));
             }
-            foreach (var hand in HandMadeUnder(ctx.LodGroup.transform))
+            foreach (var part in leftOut)
+            {
+                keys.Add(part.key);
+                places.Add((part.parent, part.key));
+            }
+            foreach (var hand in HandMadeUnder(root))
             {
                 // One named after no part is the whole model's.
                 bool whole = !keys.Contains(hand.key);
-                var its = members.FindAll(member => whole || IsHandMadeOf((hand.parent, hand.key), places, KeyOf(member), ParentOf(member)));
+                bool Its(string key, Transform parent) => whole || IsHandMadeOf((hand.parent, hand.key), places, key, parent);
+                var its = members.FindAll(member => Its(KeyOf(member), ParentOf(member)));
                 if (!its.Exists(made.Contains)) continue;
                 var words = new CollisionReport.HandMade { name = hand.node.name };
                 var other = its.Find(member => !made.Contains(member) || held.ContainsKey(member));
+                int outside = leftOut.FindIndex(part => Its(part.key, part.parent));
                 if (other != null)
                 {
                     words.stays = true;
                     words.part = other.path;
                     words.why = held.TryGetValue(other, out string why) ? why : "has no collider";
+                }
+                else if (outside >= 0)
+                {
+                    words.stays = true;
+                    words.part = leftOut[outside].name;
+                    words.why = "is left out of the generation";
                 }
                 else if ((words.holds = OtherUnder(hand.node)) != null) words.stays = true;
                 else

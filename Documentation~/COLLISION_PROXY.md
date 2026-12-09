@@ -323,7 +323,11 @@ source keeps it). The rule is about what the mesh is the collision of:
   one part keeps it (Keep Hand-made, or Auto), has no collider (None) or was not built, it stays
   beside what was made, and the result names that part.
 - None makes nothing in the mesh's place, so it removes nothing: a part set to None keeps the
-  artist's mesh in the file until it is removed in the model's source.
+  artist's mesh in the file until it is removed in the model's source. An element counts: a
+  mesh with an element set to None has a piece with nothing made in its place, and its
+  hand-made mesh stays.
+- A mesh left out of the generation (not included in Setup) is a part of the model all the
+  same: its own hand-made mesh is not touched, and the whole model's stays while it is out.
 - The mesh leaves with what stands under it (its hulls). One that holds a node that is no
   collision node stays, and the result names the node.
 

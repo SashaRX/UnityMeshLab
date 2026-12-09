@@ -647,6 +647,57 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AHandMadeMeshOfAPartLeftOutOfTheGeneration_Stays()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Proxy);
+            Ctx.MeshEntries[1].include = false;
+            // The left-out block's own: nothing is made in its place, and it is not the whole model's.
+            HandMade("Block1_COL", Ctx.LodGroup.transform);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.IsEmpty(tool.HandMadeReport, "no part it is of was made: there is nothing to say");
+
+            // The whole model's: the block that was made is not all it is the collision of.
+            HandMade("Blocks_COL", Ctx.LodGroup.transform);
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.AreEqual(1, tool.HandMadeReport.Count);
+            Assert.AreEqual("Blocks_COL", tool.HandMadeReport[0].name);
+            Assert.IsTrue(tool.HandMadeReport[0].stays);
+            Assert.AreEqual("is left out of the generation", tool.HandMadeReport[0].why);
+            StringAssert.Contains("Block1", tool.HandMadeReport[0].part);
+        }
+
+        [Test]
+        public void AHandMadeMeshOfAMeshWithAnElementNamedNone_Stays()
+        {
+            ModelOfElements();
+            Parts(CollisionPlan.Method.Proxy);
+            HandMade("Block0_COL", Ctx.LodGroup.transform);
+            RunToEnd(tool.GenerateJob());
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade);
+
+            // A piece of the mesh with nothing made in its place: the mesh is not replaced whole.
+            CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 1)).method = CollisionPlan.Method.None;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            Assert.IsEmpty(tool.ReplacedHandMade);
+            Assert.IsTrue(tool.HandMadeReport[0].stays);
+            Assert.AreEqual("has an element with no collider", tool.HandMadeReport[0].why);
+
+            // Every element a part of its own, each made: the mesh is replaced.
+            CollisionPlan.Reset(tool.plan, CollisionPlan.Element(Block(0), 1));
+            var model = CollisionPlan.Edit(tool.plan, "");
+            model.method = CollisionPlan.Method.Hull;
+            model.elements = 2;
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(CollisionReport.Built.Apart, tool.MadeOn(Block(0)).built);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade);
+        }
+
+        [Test]
         public void AResultThatOnlyTakesCollisionAway_CanBeSaved()
         {
             Model(1);
