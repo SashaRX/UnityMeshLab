@@ -219,7 +219,8 @@ namespace SashaRX.UnityMeshLab
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
             // A save between two files stops here and finishes its bookkeeping (the files written are imported and
-            // relinked, the rest marked unsaved) while the working meshes it reads still exist.
+            // relinked, the rest marked unsaved) while the working meshes it reads still exist (RestoreWorkingMeshes
+            // stops it too, for a selection change and Undo).
             ctx?.Assets?.StopSave();
             DeactivateTool();
             if (ctx != null) {
@@ -273,6 +274,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         void RestoreWorkingMeshes()
         {
+            // A save between two files reads the working meshes this destroys: it stops and finishes first.
+            ctx?.Assets?.StopSave();
             if (ctx?.MeshEntries == null) return;
             foreach (var e in ctx.MeshEntries)
             {
@@ -440,6 +443,7 @@ namespace SashaRX.UnityMeshLab
         void OnUndoRedo()
         {
             if (ctx == null) return;
+            ctx.Assets?.StopSave();
 
             // Preview modes can temporarily replace MeshFilter.sharedMesh. Restore
             // those swaps and the imported meshes before rebuilding MeshEntries,

@@ -249,6 +249,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A save of the context's meshes is in flight as a job: the model must not change under it.</summary>
         internal bool Saving => saveJob != null;
         UiJob saveJob;
+        bool writingFile;
 
         /// <summary>
         /// Stops a save in flight before the next file and runs its end now: the files not reached keep their edits
@@ -259,6 +260,8 @@ namespace SashaRX.UnityMeshLab
             var job = saveJob;
             if (job == null || !job.IsRunning) return;
             job.Cancel();
+            // Asked from inside a file's write (an import's callback): the job ends after that step, as on Cancel.
+            if (writingFile) return;
             // The cancel is seen before any further step: this Advance ends the job and calls its Then.
             job.Advance();
         }
@@ -315,7 +318,9 @@ namespace SashaRX.UnityMeshLab
                 {
                     UvProgress.SetPhase($"Saving {System.IO.Path.GetFileName(names[next])} ({next + 1}/{count})", (float)next / count);
                     int i = next++;
-                    if (saveOne(i)) written++;
+                    writingFile = true;
+                    try { if (saveOne(i)) written++; }
+                    finally { writingFile = false; }
                     yield return (float)next / count;
                 }
             }
