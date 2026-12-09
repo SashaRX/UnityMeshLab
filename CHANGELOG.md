@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- reStruct: the hierarchy is drawn as Unity's Hierarchy draws it: the editor's icons (the model, a node with a mesh, an empty node), foldout arrows (Alt opens or closes everything below), the Hierarchy's indent, the picked row on the selection band (blue while the window has the focus, grey without it) with its name in white, the row under the cursor lit; the kind of a node moved to its tooltip, a change waiting to be written after the name in grey. The eye in the left gutter hides a node's object in the Scene view with everything below it (Alt + click: the node alone), through Unity's own scene visibility, so the Hierarchy shows the same eye; the hidden meshes leave Mesh Lab's 3D view too, and the row's menu has Hide / Show and Show All. `UiTree` (`Editor/Ui/`) draws such trees for any tab.
 - Baking: **Match LODs** (on by default) for Vertices ▸ AO (under Post-Processing) and Vertices ▸ Colours (under the Stack). Every lower LOD takes LOD0's value at the nearest point of LOD0's surface, one facing its way (so a thin wall's other side is not read), interpolated over that triangle's corners: the AO or colours no longer jump when the LODs switch. Applied after the blurs and levels, to the preview, Apply, the FBX save and Export Variants alike; off in Hierarchy mode, where there are no LODs. `VertexLodMatch` (`Editor/VertexPaint/`) is the pure map and apply, for any per-vertex value.
 
 ### Fixed

@@ -135,6 +135,8 @@ namespace SashaRX.UnityMeshLab
         internal const float CheckWidth = 16f;
         /// <summary>One level of a tree of objects, as the Hierarchy indents it.</summary>
         internal const float TreeIndent = 14f;
+        /// <summary>An object's icon in a row of a tree (UiTree), as the Hierarchy draws it.</summary>
+        internal const float TreeIconSize = 16f;
         internal const float DefaultsWidth = 70f;
         // A from–to slider with its two numbers is as wide as a field.
         internal const float RangeSliderWidth = 104f;
@@ -171,6 +173,21 @@ namespace SashaRX.UnityMeshLab
         internal static Color SplitGrip => EditorGUIUtility.isProSkin ? SplitGripDark : SplitGripLight;
         /// <summary>A divider under the pointer: on the way to the primary colour.</summary>
         internal static Color SplitHover => Color.Lerp(SplitBar, PrimaryColor, .55f);
+
+        // A tree of objects (UiTree) in the Hierarchy's own colours: the picked row's band, blue while the window
+        // has the focus and grey without it, and the row under the cursor lit a little.
+        static readonly Color TreePickedDark = new Color(.17f, .36f, .53f);
+        static readonly Color TreePickedLight = new Color(.23f, .45f, .69f);
+        static readonly Color TreePickedIdleDark = new Color(.30f, .30f, .30f);
+        static readonly Color TreePickedIdleLight = new Color(.68f, .68f, .68f);
+        internal static Color TreePicked(bool focused) => EditorGUIUtility.isProSkin
+            ? focused ? TreePickedDark : TreePickedIdleDark
+            : focused ? TreePickedLight : TreePickedIdleLight;
+        internal static Color TreeHover => EditorGUIUtility.isProSkin ? new Color(1f, 1f, 1f, .06f) : new Color(0f, 0f, 0f, .06f);
+        /// <summary>The name on the picked row while the window has the focus.</summary>
+        internal static Color TreePickedText => Color.white;
+        /// <summary>What a row says after the name (a change waiting to be written), quieter than the name.</summary>
+        internal static Color TreeNote => MutedColor;
         /// <summary>A divider while it is dragged: the primary colour.</summary>
         internal static Color SplitDragged => PrimaryColor;
 
