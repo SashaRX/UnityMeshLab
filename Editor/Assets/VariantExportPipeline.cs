@@ -249,6 +249,21 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        // The renderer of the first included entry with a mesh that was destroyed after the entry was taken:
+        // a destroyed Unity object is not null to ??, so it would be picked as a seed. Null when none.
+        internal static string DestroyedMesh(IEnumerable<MeshEntry> entries)
+        {
+            if (entries == null) return null;
+            static bool Gone(Mesh m) => !ReferenceEquals(m, null) && m == null;
+            foreach (var e in entries)
+            {
+                if (e == null || !e.include || e.renderer == null) continue;
+                if (Gone(e.repackedMesh) || Gone(e.transferredMesh) || Gone(e.originalMesh) || Gone(e.fbxMesh))
+                    return e.renderer.name;
+            }
+            return null;
+        }
+
         static Result ExportSingleVariant(
             MeshAssetOperations fbxExporter,
             string sourceFbxPath,
@@ -262,6 +277,13 @@ namespace SashaRX.UnityMeshLab
             if (!ResolveOutputPaths(sourceFbxPath, sourcePrefab, variant.suffix, policy,
                                     out string outFbxPath, out string outPrefabPath, out string err))
                 return Fail(variant.suffix, variant.color, err);
+
+            // A mesh an entry held that is gone (an Undo restored the working meshes while the export ran
+            // as a job) would paint nothing or another mesh: the variant fails, the source untouched.
+            string gone = DestroyedMesh(entries);
+            if (gone != null)
+                return Fail(variant.suffix, variant.color,
+                    $"A mesh of '{gone}' was replaced while the export ran (an Undo, a reload): export again.");
 
             var owned = new List<Mesh>();
             try

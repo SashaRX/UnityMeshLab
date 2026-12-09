@@ -834,6 +834,9 @@ namespace SashaRX.UnityMeshLab
             var fbxExporter = ctx.Assets;
 
             var selected = SelectedObject();
+            // The selection as it is at the click: the offer after the job is for these instances, not for
+            // what is selected when the job ends.
+            var selection = Selection.gameObjects.Append(selected).ToList();
             var sourcePrefab = VariantExportPipeline.SourcePrefabOf(selected);
             if (sourcePrefab == null)
                 UvtLog.Warn("[Vertex Colors] No source prefab on selection — exporting FBX only.");
@@ -852,7 +855,7 @@ namespace SashaRX.UnityMeshLab
                 .Then((outcome, error) =>
                 {
                     ReportVariants(results, batch.Count, outcome);
-                    OfferVariants(results, sourcePrefab, selected);
+                    OfferVariants(results, sourcePrefab, selection);
                     Repaint();
                 });
             if (!Run(job))
@@ -870,7 +873,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The Prefab Variants just saved, offered for the selected instances of their source prefab.
-        void OfferVariants(List<VariantExportPipeline.Result> results, GameObject sourcePrefab, GameObject selected)
+        void OfferVariants(List<VariantExportPipeline.Result> results, GameObject sourcePrefab, List<GameObject> selection)
         {
             variantOffer = null;
             var saved = results.Where(r => r.ok && !string.IsNullOrEmpty(r.prefabPath))
@@ -879,7 +882,7 @@ namespace SashaRX.UnityMeshLab
             if (sourcePrefab != null && saved.Count > 0)
             {
                 variantOffer = new VariantOffer(sourcePrefab.transform.root.name, saved,
-                    VariantExportPipeline.InstancesOf(sourcePrefab, Selection.gameObjects.Append(selected)));
+                    VariantExportPipeline.InstancesOf(sourcePrefab, selection));
             }
         }
 

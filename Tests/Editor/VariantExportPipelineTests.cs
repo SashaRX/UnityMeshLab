@@ -201,6 +201,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void DestroyedMesh_NamesTheEntryWhoseWorkingMeshAnUndoDestroyed()
+        {
+            var go = new GameObject("Tubes");
+            owned.Add(go);
+            var kept = new Mesh { name = "Kept" };
+            var working = new Mesh { name = "Working" };
+            owned.Add(kept);
+            var entry = new MeshEntry { renderer = go.AddComponent<MeshRenderer>(), include = true, fbxMesh = kept, repackedMesh = working };
+            Assert.IsNull(VariantExportPipeline.DestroyedMesh(new[] { entry }));
+            Object.DestroyImmediate(working);
+            Assert.AreEqual("Tubes", VariantExportPipeline.DestroyedMesh(new[] { entry }),
+                "A destroyed mesh is not null to ??: the variant must fail, not paint the wrong seed.");
+            entry.include = false;
+            Assert.IsNull(VariantExportPipeline.DestroyedMesh(new[] { entry }), "An entry left out is not read.");
+        }
+
+        [Test]
         public void SourcePrefabOf_ANestedPrefabsPartGivesThatPrefabsOwnAsset()
         {
             using (var p = new NestedPrefabs())
