@@ -2822,7 +2822,7 @@ namespace SashaRX.UnityMeshLab
 
             var stored = mesh.vertices;
             var pointOf = new int[stored.Length];
-            var firstAt = new Dictionary<Vector3, int>();
+            var firstAt = new Dictionary<Vector3, int>(ExactVector3Comparer.Instance);
             for (int v = 0; v < stored.Length; v++)
             {
                 if (!firstAt.TryGetValue(stored[v], out int point)) firstAt[stored[v]] = point = v;
