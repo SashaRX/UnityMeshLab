@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.Rendering;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -111,8 +112,6 @@ namespace SashaRX.UnityMeshLab
             return size;
         }
 
-        static bool Finite(Vector3 p) => !float.IsNaN(p.x) && !float.IsInfinity(p.x)
-            && !float.IsNaN(p.y) && !float.IsInfinity(p.y) && !float.IsNaN(p.z) && !float.IsInfinity(p.z);
 
         public void Dispose()
         {

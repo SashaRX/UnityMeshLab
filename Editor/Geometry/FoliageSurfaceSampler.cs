@@ -28,7 +28,7 @@ namespace SashaRX.UnityMeshLab
             var areas = new double[t.Length / 3];
             var bounds = CaptureAreas(p, t, slots, parent, areas, result, token);
             result.spacing = s.sampleByCount ? 1 : s.relativeSpacing ? s.sampleSpacing * bounds.size.magnitude : s.sampleSpacing;
-            if (!(result.spacing > 0) || !FoliageTargetSnapshot.Finite(result.spacing))
+            if (!(result.spacing > 0) || !FiniteValues.Finite(result.spacing))
             {
                 throw new InvalidOperationException("Invalid capture spacing.");
             }
@@ -153,7 +153,7 @@ namespace SashaRX.UnityMeshLab
                 throw new ArgumentException("Invalid scatter indices.");
             }
 
-            if (!FoliageTargetSnapshot.Finite(p[a]) || !FoliageTargetSnapshot.Finite(p[b]) || !FoliageTargetSnapshot.Finite(p[c]))
+            if (!FiniteValues.Finite(p[a]) || !FiniteValues.Finite(p[b]) || !FiniteValues.Finite(p[c]))
             {
                 throw new ArgumentException("Non-finite scatter geometry.");
             }

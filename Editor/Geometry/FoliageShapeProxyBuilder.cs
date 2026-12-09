@@ -30,7 +30,7 @@ namespace SashaRX.UnityMeshLab
             if (settings.autoFitProxy && !fitBounds)
                 Fit(positions, selectedIndices, bounds, hemisphere, axis, settings.proxyRadiusScale, token, ref center, ref radius);
             var radii = fitBounds ? FitBounds(positions, hemisphere, rotation, settings.proxyRadiusScale, token, ref center) : Vector3.one * radius;
-            if (!FoliageTargetSnapshot.Finite(center) || !FoliageTargetSnapshot.Finite(radii) || radii.x <= 0 || radii.y <= 0 || radii.z <= 0)
+            if (!FiniteValues.Finite(center) || !FiniteValues.Finite(radii) || radii.x <= 0 || radii.y <= 0 || radii.z <= 0)
                 throw new InvalidOperationException("Proxy fit has no finite positive radii.");
             var mesh = CreateMesh(settings.proxySegments, hemisphere, center, radii, rotation, token);
             Validate(mesh, hemisphere, settings.proxySegments, token);
@@ -47,12 +47,12 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < positions.Length; i++)
             {
                 if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-                if (!FoliageTargetSnapshot.Finite(positions[i])) throw new InvalidOperationException("Object bounding box contains non-finite vertices.");
+                if (!FiniteValues.Finite(positions[i])) throw new InvalidOperationException("Object bounding box contains non-finite vertices.");
                 bounds.Encapsulate(inverse * (positions[i] - origin));
             }
             var size = bounds.size;
             float largest = Mathf.Max(size.x, size.y, size.z);
-            if (!FoliageTargetSnapshot.Finite(largest) || largest <= 0)
+            if (!FiniteValues.Finite(largest) || largest <= 0)
                 throw new InvalidOperationException("Object bounding box must have a finite positive size.");
             var localCenter = bounds.center;
             if (hemisphere) localCenter.y = bounds.min.y;
@@ -160,7 +160,7 @@ namespace SashaRX.UnityMeshLab
 
         static void Validate(RemeshNative.IndexedMesh mesh, bool hemisphere, int segments, CancellationToken token)
         {
-            if (mesh.positions.Any(p => !FoliageTargetSnapshot.Finite(p))) throw new InvalidOperationException("Invalid shape proxy position.");
+            if (mesh.positions.Any(p => !FiniteValues.Finite(p))) throw new InvalidOperationException("Invalid shape proxy position.");
             var topology = RemeshTopology.Inspect(mesh.positions, mesh.indices, token);
             if (!topology.Valid || topology.euler.Count != 1 || topology.boundary.Count != (hemisphere ? segments : 0))
                 throw new InvalidOperationException("Invalid shape proxy topology: " + topology.Description);

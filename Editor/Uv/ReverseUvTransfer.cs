@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -1220,6 +1221,5 @@ namespace SashaRX.UnityMeshLab
         }
 
         static double Cross(Vector2 a, Vector2 b) => (double)a.x * b.y - (double)a.y * b.x;
-        static bool Finite(float x) => !float.IsNaN(x) && !float.IsInfinity(x);
     }
 }

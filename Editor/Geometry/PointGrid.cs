@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -43,7 +44,6 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 
         /// <summary>The nearest point within the radius of <paramref name="p"/>, or -1.</summary>
         internal int Nearest(Vector3 p)

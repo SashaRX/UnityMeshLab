@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -119,6 +120,5 @@ namespace SashaRX.UnityMeshLab
         static bool OutOfBounds(Vector2 uv) => Finite(uv.x) && Finite(uv.y)
             && (uv.x < -1e-4f || uv.x > 1.0001f || uv.y < -1e-4f || uv.y > 1.0001f);
 
-        static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
     }
 }
