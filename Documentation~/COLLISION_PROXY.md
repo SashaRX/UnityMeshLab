@@ -152,19 +152,37 @@ tolerance, the small and hidden parts left out, a tolerance raised for Max Trian
 shape's kind and how far it stands; a wrap's pieces and cells; why Auto chose the method; or
 why a part was not built.
 
-The presets set the model's row and leave the rows below as they are. Measured on the same 23
-models with every part made by the preset's method (mean per model):
+The presets are kinds of object. Each sets whether the model moves (Body) and the model's row:
+a method and the settings that method reads; the rows below keep what they set. Measured on
+the same 23 models, every one made whole by the preset's method (mean per model; the three
+that stand still against the model's surface, the two that move as bodies):
 
-| preset | method | tolerance | parts left out under | triangles | miss p95 | miss max | air p95 | air max |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| Static Fine | Proxy | 1% | 2% | 538 | 0.40 | 0.96 | 0.43 | 1.18 |
-| Static | Proxy | 2% | 4% | 330 | 0.71 | 1.69 | 0.84 | 1.78 |
-| Static Rough | Proxy | 4% | 6% | 189 | 1.31 | 2.98 | 1.66 | 3.12 |
+| preset | body | method | settings | triangles | miss p95 | miss max | air p95 | air max |
+|---|---|---|---|---:|---:|---:|---:|---:|
+| Static Prop | Static | Proxy | 2%, pieces under 4% left out | 330 | 0.71 | 1.73 | 0.84 | 1.80 |
+| Architecture | Static | Proxy | 1%, pieces under 1% left out | 540 | 0.40 | 0.96 | 0.42 | 1.19 |
+| Rubble | Static | Wrap | 64 cells, 2% | 365 | 1.33 | 2.77 | 1.30 | 2.41 |
+| Dynamic Prop | Dynamic | Compound | 8 shapes a part, 2% | 126 | 1.95 | 3.75 | 3.87 | 6.54 |
+| Dynamic Simple | Dynamic | Hull | 16 corners, 2% | 42 | 5.28 | 8.01 | 8.64 | 11.17 |
 | hand-made (15 models) | | | | 356 | 0.89 | 2.01 | 1.04 | 2.98 |
 
-**Dynamic** (a hull per part, 2%, 16 corners) and **Dynamic Primitive** (the closest of box,
-capsule and sphere) set the model to Dynamic; their numbers are the table of the next section.
-Surface is the Simplified mode at its defaults.
+- **Static Prop** is the proxy at its defaults: the triangles of a hand-made collider, closer
+  to the model.
+- **Architecture** is for what the player walks on and along. It keeps what a prop may lose: a
+  step, a sill, a handrail are under 4% of a wall's size. The models measured are props, so the
+  row says what a finer proxy costs (1.6 times the triangles), not how it does on a building.
+  On geometry with no flat parts it has nothing to gain: a wall of loose bricks comes back as
+  its source mesh (1,176 triangles) where Static Prop makes 175 and Rubble 316.
+- **Rubble** is the wrap: for a heap, a ruin, a rock, parts that cross, faces left open. On
+  props of clean parts it is worse than the proxy on both measures; on a staircase it rounds
+  the steps. It needs the Remesh library; without it the row says so and nothing is built.
+- **Dynamic Prop** is the compound of the section below, **Dynamic Simple** one hull a part:
+  the pallet truck is five shapes by the first and a wedge by the second.
+- **Surface** is the Simplified mode at its defaults, not a plan of parts.
+
+A preset is found again from the plan: the marked one is the one whose body, method and that
+method's settings the model's row has; a setting the method does not read is no difference,
+and a plan on Auto (what the tab starts with) is none of them.
 
 ## One convex shape
 
@@ -402,9 +420,8 @@ forks, the pole and the handle; a bench as its seat, its back and two sides.
 
 ## What follows
 
-- A triangle limit for the whole model split between its parts, presets by kind of object
-  (static prop, dynamic prop, architecture, rubble) and a live preview: each row's result made
-  in the background and the Scene view coloured by method.
+- A triangle limit for the whole model split between its parts, and a live preview: each
+  row's result made in the background and the Scene view coloured by method.
 - The plan's rules run in batch through Prepare.
 
 ## Measuring again
