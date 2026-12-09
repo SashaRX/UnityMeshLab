@@ -96,14 +96,15 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = PrepareRunner.Preview(target, chain);
 
             Assert.AreSame(recipe, chain.Recipe);
-            CollectionAssert.AreEqual(new[] { ValidateStep.StepName, FixStep.StepName, PresetStep.StepName, MaterialStep.StepName, CollisionStep.StepName, ColliderStep.StepName, PrefabStep.StepName },
+            CollectionAssert.AreEqual(new[] { ValidateStep.StepName, FixStep.StepName, PresetStep.StepName, MaterialStep.StepName, LodStep.StepName, CollisionStep.StepName, ColliderStep.StepName, PrefabStep.StepName },
                 result.Steps.Select(s => s.Step.Name));
-            Assert.AreEqual("off in the recipe 'Bench only'", result.Steps[4].Skipped, "Collision is off until a recipe turns it on: " + result);
+            Assert.AreEqual("off in the recipe 'Bench only'", result.Steps[4].Skipped, "LOD is off until a recipe turns it on: " + result);
+            Assert.AreEqual("off in the recipe 'Bench only'", result.Steps[5].Skipped, "Collision is off until a recipe turns it on: " + result);
             Assert.IsNull(result.Steps[0].Skipped, "Validate checks a scene object");
             StringAssert.Contains("not made from a model", result.Steps[1].Skipped, "there is no file to fix");
             StringAssert.Contains("not made from a model", result.Steps[2].Skipped, "the preset is a model's: this object is made from none");
             Assert.AreEqual("off in the recipe 'Bench only'", result.Steps[3].Skipped, result.ToString());
-            Assert.IsNull(result.Steps[4].Skipped, "Colliders acts on a scene object");
+            Assert.IsNull(result.Steps[6].Skipped, "Colliders acts on a scene object");
             StringAssert.Contains("Recipe 'Bench only': the name 'SM_Bench'", result.ToString());
             StringAssert.Contains("matches 'SM_*'", result.ToString());
         }
@@ -284,11 +285,14 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsInstanceOf<FixStep>(steps[1]);
             Assert.IsInstanceOf<PresetStep>(steps[2]);
             Assert.IsInstanceOf<MaterialStep>(steps[3]);
-            Assert.IsInstanceOf<SkippedStep>(steps[4], "Collision writes the model's file: off until it is turned on");
-            Assert.AreEqual(CollisionStep.StepName, steps[4].Name);
-            Assert.AreEqual(1, ((ColliderStep)steps[5]).FallbackLod);
-            Assert.IsInstanceOf<PrefabStep>(steps[6]);
-            Assert.IsInstanceOf<CollisionStep>(new PrepareRecipe { collision = true, collisionKind = "Dynamic Prop" }.Steps()[4]);
+            Assert.IsInstanceOf<SkippedStep>(steps[4], "LOD writes the model's file: off until it is turned on");
+            Assert.AreEqual(LodStep.StepName, steps[4].Name);
+            Assert.IsInstanceOf<SkippedStep>(steps[5], "Collision writes the model's file: off until it is turned on");
+            Assert.AreEqual(CollisionStep.StepName, steps[5].Name);
+            Assert.AreEqual(1, ((ColliderStep)steps[6]).FallbackLod);
+            Assert.IsInstanceOf<PrefabStep>(steps[7]);
+            Assert.IsInstanceOf<LodStep>(new PrepareRecipe { lods = true, lodCount = 3 }.Steps()[4]);
+            Assert.IsInstanceOf<CollisionStep>(new PrepareRecipe { collision = true, collisionKind = "Dynamic Prop" }.Steps()[5]);
             Assert.IsInstanceOf<SkippedStep>(new PrepareRecipe { validate = false }.Steps()[0], "Validate can be turned off");
         }
     }
