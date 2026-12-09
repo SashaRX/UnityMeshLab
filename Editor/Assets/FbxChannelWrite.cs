@@ -600,10 +600,16 @@ namespace SashaRX.UnityMeshLab
         internal static bool PairUnloadedUv1 { get; set; } = true;
 
         /// <summary>A donor's vertices cannot be paired with the FBX corners exactly; <see cref="reason"/> says why, briefly.</summary>
-        sealed class CornerPairingException : InvalidOperationException
+        internal sealed class CornerPairingException : InvalidOperationException
         {
             public readonly string reason;
-            public CornerPairingException(string reason, string message) : base(message) { this.reason = reason; }
+            /// <summary>The working mesh's faces are not the file's: no channel save can carry it, a rebuild can.</summary>
+            public readonly bool geometryDiffers;
+            public CornerPairingException(string reason, string message, bool geometryDiffers = false) : base(message)
+            {
+                this.reason = reason;
+                this.geometryDiffers = geometryDiffers;
+            }
         }
 
         /// <summary>
@@ -2097,7 +2103,7 @@ namespace SashaRX.UnityMeshLab
             if (match.unresolved > 0)
                 throw new CornerPairingException($"{match.unresolved} corner(s) have no face in its import",
                     $"'{donor.name}': {match.unresolved} FBX corner(s) have no face in the working mesh — its geometry differs from the file " +
-                    "(simplified or edited faces). Channels alone cannot carry that; save with a rebuild. Nothing was written.");
+                    "(simplified or edited faces). Channels alone cannot carry that; save with a rebuild. Nothing was written.", geometryDiffers: true);
             if (match.missing > 0)
                 UvtLog.Warn($"[FBX Export] '{donor.name}': {match.missing} corner(s) of degenerate polygons have no vertex in Unity's import; they keep their stored values.");
             if (match.zeroAreaChoices > 0)
