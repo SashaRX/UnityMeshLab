@@ -44,6 +44,7 @@ namespace SashaRX.UnityMeshLab
         {
             readonly List<Binding> bindings;
             readonly List<string> bypassed = new List<string>();
+            readonly HashSet<string> reached = new HashSet<string>(StringComparer.Ordinal);
 
             internal Batch(List<MeshEntry> entries, List<string> paths)
             {
@@ -53,10 +54,34 @@ namespace SashaRX.UnityMeshLab
             }
 
             /// <summary>The model's import settings set and written; its import follows in the same step.</summary>
-            internal void PrepareImporter(string path) => SetImporter(path);
+            internal void PrepareImporter(string path)
+            {
+                // Counted before the import: one that throws may still have replaced the meshes.
+                reached.Add(path);
+                SetImporter(path);
+            }
 
             /// <summary>The entries bound to the new import, once every model is imported.</summary>
             internal void Finish() => Rebind(bindings);
+
+            /// <summary>
+            /// After a cancel or a failure: the entries of the models already imported bound to their
+            /// new meshes (the old ones are gone), each that can be; the models not reached keep theirs.
+            /// </summary>
+            internal void FinishReached()
+            {
+                foreach (var binding in bindings)
+                {
+                    if (!reached.Contains(binding.path)) continue;
+                    var mesh = SceneEditRegistry.FindImported(binding.path, binding.id, binding.name);
+                    if (!mesh)
+                    {
+                        UvtLog.Warn($"[UV Input] Cannot rebind '{binding.name}' in '{binding.path}' after the stop. Run Setup again.");
+                        continue;
+                    }
+                    Rebind(binding.entry, mesh);
+                }
+            }
 
             public void Dispose()
             {

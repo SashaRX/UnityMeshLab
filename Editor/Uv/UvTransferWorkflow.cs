@@ -784,6 +784,8 @@ namespace SashaRX.UnityMeshLab
                         }
                         else
                         {
+                            try { batch?.FinishReached(); }
+                            catch (Exception ex) { UvtLog.Warn($"[UV Input] Rebinding the models already imported failed: {ex.Message}"); }
                             UvtLog.Warn($"[UV Input] Preparing the import {outcome.ToString().ToLowerInvariant()}: the run did not start. Models not reached keep their import.");
                             done.TrySetCanceled();
                         }
