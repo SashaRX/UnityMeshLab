@@ -131,7 +131,11 @@ namespace SashaRX.UnityMeshLab
                     read.colors = input;
                 meshes.Add(read);
             }
-            var colors = VertexColorStackEval.Evaluate(stack, new VertexPaintModel(meshes));
+            var model = new VertexPaintModel(meshes);
+            if (stack.NeedsLighting && copies.Count > 0)
+                model.lighting = VertexSceneLighting.Capture(modelRoot != null ? modelRoot : copies[0].renderer.transform.root,
+                    copies.Select(c => c.renderer).ToList(), model);
+            var colors = VertexColorStackEval.Evaluate(stack, model);
             for (int i = 0; i < copies.Count; i++)
                 if (colors[i] != null && colors[i].Length == copies[i].originalMesh.vertexCount)
                     VertexChannels.SetColors(copies[i].originalMesh, colors[i]);

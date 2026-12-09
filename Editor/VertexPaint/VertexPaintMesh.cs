@@ -173,6 +173,8 @@ namespace SashaRX.UnityMeshLab
         public readonly IReadOnlyList<VertexPaintMesh> meshes;
         /// <summary>The bounds of every mesh's vertices in the model's frame; the gradients run across them.</summary>
         public readonly Bounds frame;
+        /// <summary>The scene's light at the meshes, for a Lighting fill; null when not captured.</summary>
+        public IVertexLighting lighting;
 
         public VertexPaintModel(IReadOnlyList<VertexPaintMesh> meshes)
         {
