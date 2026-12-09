@@ -389,7 +389,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 .SelectMany(t => t.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => t.TransformPoint(v))).ToList();
             AssetDatabase.TryGetGUIDAndLocalFileIdentifier(crate.GetComponent<MeshFilter>().sharedMesh, out _, out long meshId);
 
-            StringAssert.Contains("children", FbxNodeRename.MergeNodes(model, "Crate[0]", new[] { "Holder[0]" }).refusal);
+            // Holder (a dummy with Pin below it) is refused: it shows no mesh, and it has children.
+            StringAssert.Contains("'Holder'", FbxNodeRename.MergeNodes(model, "Crate[0]", new[] { "Holder[0]" }).refusal);
             StringAssert.Contains("root", FbxNodeRename.MergeNodes(model, ".", new[] { "Other[0]" }).refusal);
             var outcome = FbxNodeRename.MergeNodes(model, "Crate[0]", new[] { "Other[0]" });
             Assert.IsTrue(outcome.Done, outcome.refusal);

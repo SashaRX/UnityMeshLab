@@ -53,7 +53,10 @@ namespace SashaRX.UnityMeshLab
             try { Rescale(holder, outcome.warnings); }
             catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
             {
-                outcome.warnings.Add($"the FBX is scaled, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to {holder.scale.x:0.####} by hand");
+                // The FBX is written already: the bake is reported as failed, with what is left to do by hand.
+                outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to {holder.scale.x:0.####} by hand, and resize what it added";
+                UvtLog.Error($"[FBX Rename] '{modelPath}': {outcome.refusal}");
+                return outcome;
             }
             foreach (string warning in outcome.warnings.Skip(before)) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
             UvtLog.Info($"[FBX Rename] '{modelPath}': its scale {holder.factor:0.####} baked in; '{holder.file}' holds it at its own scale");
@@ -188,6 +191,18 @@ namespace SashaRX.UnityMeshLab
                         return false;
                     }
                 }
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (!InAddedObject(root, t)) continue;
+                    var filter = t.GetComponent<MeshFilter>();
+                    var meshCollider = t.GetComponent<MeshCollider>();
+                    if ((filter != null && AssetDatabase.GetAssetPath(filter.sharedMesh) == modelPath)
+                        || (meshCollider != null && AssetDatabase.GetAssetPath(meshCollider.sharedMesh) == modelPath))
+                    {
+                        why = $"'{t.name}', added in '{holder.file}', shows a mesh of the model: it would grow twice (with the file and with its resized object)";
+                        return false;
+                    }
+                }
                 foreach (var collider in root.GetComponentsInChildren<MeshCollider>(true))
                     if (PrefabUtility.IsAddedComponentOverride(collider) && collider.sharedMesh != null
                         && AssetDatabase.GetAssetPath(collider.sharedMesh) != modelPath)
@@ -261,6 +276,14 @@ namespace SashaRX.UnityMeshLab
             return string.Join("/", names);
         }
 
+        // Whether t is an object the holder added to the model, or below one (what Rescale resizes as a whole).
+        static bool InAddedObject(Transform root, Transform t)
+        {
+            for (var at = t; at != null && at != root; at = at.parent)
+                if (PrefabUtility.IsAddedGameObjectOverride(at.gameObject)) return true;
+            return false;
+        }
+
         // Runs edit on the holder's instance root of the model, with the root objects of the holder's file;
         // saves the holder when edit says it changed it.
         static void WithHolder(Holder holder, Func<Transform, GameObject[], bool> edit)
@@ -273,7 +296,8 @@ namespace SashaRX.UnityMeshLab
                 if (edit(held, held.gameObject.scene.GetRootGameObjects()))
                 {
                     EditorSceneManager.MarkSceneDirty(held.gameObject.scene);
-                    EditorSceneManager.SaveScene(held.gameObject.scene);
+                    if (!EditorSceneManager.SaveScene(held.gameObject.scene))
+                        throw new InvalidOperationException($"the scene '{holder.file}' could not be saved");
                 }
                 return;
             }
@@ -282,7 +306,11 @@ namespace SashaRX.UnityMeshLab
             {
                 var root = string.IsNullOrEmpty(holder.path) ? contents.transform : contents.transform.Find(holder.path);
                 if (root == null) throw new InvalidOperationException($"'{holder.path}' was not found in '{holder.file}'");
-                if (edit(root, new[] { contents })) PrefabUtility.SaveAsPrefabAsset(contents, holder.file);
+                if (edit(root, new[] { contents }))
+                {
+                    var asset = PrefabUtility.SaveAsPrefabAsset(contents, holder.file, out bool saved);
+                    if (asset == null || !saved) throw new InvalidOperationException($"the prefab '{holder.file}' could not be saved");
+                }
             }
             finally { PrefabUtility.UnloadPrefabContents(contents); }
         }
