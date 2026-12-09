@@ -400,35 +400,40 @@ namespace SashaRX.UnityMeshLab
 
             UiSection.Gap();
             // With some meshes unticked in the list the run takes only the ticked ones; the others keep their UV2.
-            // Meshes selected in the Hierarchy run alone; else, with some meshes unticked, the ticked ones only.
-            var selectedKeys = selectedOnly;
-            var tickedOnly = selectedKeys == null ? TickedOnly : null;
+            // Two runs: Run Full Pipeline over the ticked meshes (every mesh when all are ticked), and beside it,
+            // for a model of several meshes, Run Selected Only over the mesh picked in the list, isolated. The second
+            // is always drawn (off until a mesh is picked) so nothing moves when a row is clicked.
+            var tickedOnly = TickedOnly;
             int partCount = panelParts?.Count ?? MeshParts(ctx.MeshEntries).Count;
-            string runLabel = selectedKeys != null
-                ? "Run Selected Only  (" + (selectedKeys.Count == 1 ? selectedKeys[0] : selectedKeys.Count + " / " + partCount) + ")"
-                : tickedOnly == null ? "Run Full Pipeline"
-                : "Run Ticked Only  (" + tickedOnly.Count + " / " + partCount + ")";
             string atlasWords = ctx.RepackPerMesh ? "Each mesh run gets an atlas of its own (Atlas per mesh)."
                 : "The meshes run share one new atlas of their own; run every mesh for one atlas over the whole model.";
-            var runKeys = selectedKeys ?? tickedOnly;
-            string runNames = runKeys == null ? "" : string.Join(", ", runKeys.Take(5)) + (runKeys.Count > 5 ? ", …" : "");
-            string runTooltip = selectedKeys != null
-                ? "Run every stage switched on for the meshes selected in the Hierarchy only (" + runNames + "), each with its LODs. "
-                    + "The other meshes keep the UV2 they have, except copies of a selected mesh (same FBX file, name and content) "
-                    + "and their LODs, which take its result. Select the model's root to run every ticked mesh. " + atlasWords
-                : tickedOnly == null
+            string runLabel = tickedOnly == null ? "Run Full Pipeline" : "Run Full Pipeline  (" + tickedOnly.Count + " / " + partCount + ")";
+            string runTooltip = tickedOnly == null
                 ? "Run every stage switched on, in order: Analyze, Weld, Symmetry Split, Repack, Transfer, for every mesh."
-                : "Run every stage switched on for the meshes ticked in the list at the right only (" + runNames + "), each with its LODs. "
-                    + "The unticked meshes keep the UV2 they have, except copies of a ticked mesh (same FBX file, name and content), "
-                    + "which take its result. " + atlasWords;
+                : "Run every stage switched on for the meshes ticked in the list at the right (" + Names(tickedOnly) + "), each with "
+                    + "its LODs. The unticked meshes keep the UV2 they have, except copies of a ticked mesh (same FBX file, name and "
+                    + "content), which take its result. " + atlasWords;
             string runBlocked = RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
-                ? "No mesh is ticked in the list at the right. Tick the meshes to run, or All." : null);
-            if (runBlocked == null && runKeys != null && runKeys.Count > 0
-                && !ctx.MeshEntries.Any(e => e != null && e.include && e.lodIndex == ctx.SourceLodIndex && runKeys.Contains(PartKey(e))))
-                runBlocked = "No LOD" + ctx.SourceLodIndex + " (source) mesh of " + runNames + " is ticked: there is nothing to pack. "
-                    + "Tick its LOD" + ctx.SourceLodIndex + " in the list at the right.";
+                ? "No mesh is ticked in the list at the right. Tick the meshes to run, or All." : null)
+                ?? NoSourceTicked(tickedOnly);
             if (UiActions.Primary(runLabel, runTooltip, runBlocked))
                 FireAndForget(ExecRunPipelineAsync, runLabel.Trim());
+
+            if (partCount > 1)
+            {
+                var selectedKeys = selectedOnly;
+                string selLabel = selectedKeys == null ? "Run Selected Only"
+                    : "Run Selected Only  (" + (selectedKeys.Count == 1 ? selectedKeys[0] : selectedKeys.Count + " / " + partCount) + ")";
+                string selTooltip = "Run every stage switched on for the mesh picked in the Meshes list only (click its name; or the "
+                    + "model's meshes selected in the Hierarchy), with its LODs: an isolated run. The other meshes keep the UV2 they "
+                    + "have, except copies of it (same FBX file, name and content) and their LODs, which take its result. " + atlasWords;
+                string selBlocked = RunBlockedBy ?? (selectedKeys == null
+                    ? "No mesh is picked: click a mesh's name in the Meshes list at the right (it must be ticked)." : null)
+                    ?? NoSourceTicked(selectedKeys);
+                if (UiActions.Button(selLabel, selTooltip, UiRole.Primary, selBlocked))
+                    FireAndForget(ExecRunSelectedAsync, selLabel.Trim());
+            }
+            if (partialRunRefused != null) UiStatus.Message(UiState.Warning, partialRunRefused);
 
             if (!WithoutLodGroup)
             {
@@ -438,6 +443,17 @@ namespace SashaRX.UnityMeshLab
             }
             // Without a LODGroup the result is final after Repack: apply it from Setup.
             if (WithoutLodGroup && CanApplyUv2(ctx.HasRepack, ctx.HasTransfer)) DrawApplyUv2Actions();
+        }
+
+        static string Names(List<string> keys) => string.Join(", ", keys.Take(5)) + (keys.Count > 5 ? ", …" : "");
+
+        // Why a run over keys has nothing to pack: none of their source-LOD meshes is ticked. Null when it has.
+        string NoSourceTicked(List<string> keys)
+        {
+            if (keys == null || keys.Count == 0) return null;
+            if (ctx.MeshEntries.Any(e => e != null && e.include && e.lodIndex == ctx.SourceLodIndex && keys.Contains(PartKey(e)))) return null;
+            return "No LOD" + ctx.SourceLodIndex + " (source) mesh of " + Names(keys) + " is ticked: there is nothing to pack. "
+                + "Tick its LOD" + ctx.SourceLodIndex + " in the list at the right.";
         }
 
         string RunBlockedBy => PipelineBusy ?? (HasModel ? null : NoModel);
