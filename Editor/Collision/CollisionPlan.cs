@@ -42,6 +42,8 @@ namespace SashaRX.UnityMeshLab
             None = 8,
             /// <summary>Its geometry goes into the collider of the nearest row above that is not joined.</summary>
             Join = 9,
+            /// <summary>A few convex shapes of the part's own elements, none cut, joined down to a limit.</summary>
+            Compound = 10,
         }
 
         /// <summary>Whether the model stands still (a mesh collider that is not convex may be used) or moves (convex shapes only).</summary>
@@ -78,8 +80,10 @@ namespace SashaRX.UnityMeshLab
             /// there reads as that).
             /// </summary>
             public int elements;
+            /// <summary>Compound: most shapes of the part; 0 is not set (a plan saved before the setting was there reads as that).</summary>
+            public int maxShapes;
 
-            internal bool SetsNothing => method == Method.Inherit && tolerance < 0 && minDetail < 0 && maxVertices < 0 && maxTriangles < 0 && resolution < 0 && primitive < 0 && lod < 0 && elements <= 0;
+            internal bool SetsNothing => method == Method.Inherit && tolerance < 0 && minDetail < 0 && maxVertices < 0 && maxTriangles < 0 && resolution < 0 && primitive < 0 && lod < 0 && elements <= 0 && maxShapes <= 0;
         }
 
         /// <summary>The plan as it is stored: the model's target and the rows that set something.</summary>
@@ -92,7 +96,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Which settings a row sets itself.</summary>
         [Flags]
-        internal enum Sets { None = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64, MaxTriangles = 128, Elements = 256 }
+        internal enum Sets { None = 0, Method = 1, Tolerance = 2, MinDetail = 4, MaxVertices = 8, Resolution = 16, Primitive = 32, Lod = 64, MaxTriangles = 128, Elements = 256, MaxShapes = 512 }
 
         /// <summary>A row's settings with everything it takes from above filled in.</summary>
         internal struct Resolved
@@ -100,7 +104,7 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Never <see cref="Method.Inherit"/>.</summary>
             internal Method method;
             internal float tolerance, minDetail;
-            internal int maxVertices, maxTriangles, resolution, lod;
+            internal int maxVertices, maxTriangles, resolution, lod, maxShapes;
             internal CollisionConvex.Want primitive;
             /// <summary>A mesh's elements are parts of their own, each made by the row's method.</summary>
             internal bool apart;
@@ -119,6 +123,7 @@ namespace SashaRX.UnityMeshLab
             resolution = CollisionWrap.Settings.Default.resolution,
             primitive = CollisionConvex.Want.Primitive,
             lod = 1,
+            maxShapes = CollisionCompound.Settings.Default.maxShapes,
         };
 
         // ── Rows ──
@@ -266,6 +271,7 @@ namespace SashaRX.UnityMeshLab
                 if (row.primitive >= 0) { resolved.primitive = (CollisionConvex.Want)row.primitive; resolved.own |= Sets.Primitive; }
                 if (row.lod >= 0) { resolved.lod = row.lod; resolved.own |= Sets.Lod; }
                 if (row.elements > 0) { resolved.apart = row.elements > 1; resolved.own |= Sets.Elements; }
+                if (row.maxShapes > 0) { resolved.maxShapes = row.maxShapes; resolved.own |= Sets.MaxShapes; }
             }
             return resolved;
         }
@@ -305,7 +311,8 @@ namespace SashaRX.UnityMeshLab
         /// What the row's method comes to on this part. Auto: a part with a collision mesh made by
         /// hand keeps it; one smaller than the detail gets none; one its hull follows within the
         /// tolerance is that hull; of the rest, what stands still is a proxy of its own elements
-        /// and what moves one hull. A method named on the row stays, with what stands against it.
+        /// and what moves a few convex shapes of them. A method named on the row stays, with what
+        /// stands against it.
         /// </summary>
         internal static Decision Decide(Resolved row, Target target, Facts facts)
         {
@@ -317,7 +324,7 @@ namespace SashaRX.UnityMeshLab
                 if (facts.hullAir >= 0 && facts.hullAir <= row.tolerance)
                     return new Decision { method = Method.Hull, why = "a convex shape follows it" };
                 return target == Target.Dynamic
-                    ? new Decision { method = Method.Hull, why = "the model moves: one convex shape" }
+                    ? new Decision { method = Method.Compound, why = "the model moves: convex shapes of its own elements" }
                     : new Decision { method = Method.Proxy, why = "the model stands still: its own elements" };
             }
             var decision = new Decision { method = row.method };
@@ -325,7 +332,7 @@ namespace SashaRX.UnityMeshLab
                 decision.blocked = row.method == Method.Lod ? "An element has no LOD of its own: set LOD on its mesh's row"
                     : "An element has no collision mesh made by hand of its own: set Keep on its mesh's row";
             else if (target == Target.Dynamic && IsMesh(row.method))
-                decision.blocked = "A mesh collider that is not convex does not collide on a body that moves: choose Hull or Primitive, or set the model to Static";
+                decision.blocked = "A mesh collider that is not convex does not collide on a body that moves: choose Compound, Hull or Primitive, or set the model to Static";
             else if (row.method == Method.Lod && row.lod >= facts.lods)
                 decision.blocked = facts.lods <= 1 ? "The part has no other LOD level" : $"The part has no LOD{row.lod}: its last is LOD{facts.lods - 1}";
             else if (row.method == Method.Keep && !facts.handMade)
@@ -335,14 +342,18 @@ namespace SashaRX.UnityMeshLab
 
         // ── The generators' settings ──
 
-        /// <summary>Which settings a method reads: the ones the tab shows on a row made by it.</summary>
-        internal static Sets Uses(Method method)
+        /// <summary>
+        /// Which settings a method reads: the ones the tab shows on a row made by it. Auto reads
+        /// what its last choice does: a proxy's on a model that stands still, a compound's on one that moves.
+        /// </summary>
+        internal static Sets Uses(Method method, Target target = Target.Static)
         {
             switch (method)
             {
-                case Method.Auto:
+                case Method.Auto: return Uses(target == Target.Dynamic ? Method.Compound : Method.Proxy);
                 case Method.Proxy: return Sets.Tolerance | Sets.MinDetail | Sets.MaxVertices | Sets.MaxTriangles | Sets.Elements;
                 case Method.Wrap: return Sets.Resolution | Sets.Tolerance | Sets.MinDetail | Sets.Elements;
+                case Method.Compound: return Sets.Tolerance | Sets.MinDetail | Sets.MaxVertices | Sets.MaxShapes | Sets.Elements;
                 case Method.Hull: return Sets.Tolerance | Sets.MaxVertices | Sets.Elements;
                 case Method.Primitive: return Sets.Primitive | Sets.Elements;
                 case Method.Lod: return Sets.Lod;
@@ -352,6 +363,9 @@ namespace SashaRX.UnityMeshLab
 
         internal static CollisionProxy.Settings Proxy(Resolved row) => new CollisionProxy.Settings
             { tolerance = row.tolerance, maxTriangles = row.maxTriangles, minDetail = row.minDetail, maxVertices = row.maxVertices };
+
+        internal static CollisionCompound.Settings Compound(Resolved row) => new CollisionCompound.Settings
+            { tolerance = row.tolerance, maxShapes = row.maxShapes, minDetail = row.minDetail, maxVertices = row.maxVertices };
 
         internal static CollisionWrap.Settings Wrap(Resolved row) => new CollisionWrap.Settings
             { resolution = row.resolution, tolerance = row.tolerance, minDetail = row.minDetail };

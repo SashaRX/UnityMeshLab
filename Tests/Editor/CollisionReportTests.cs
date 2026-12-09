@@ -315,6 +315,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACompound_SaysItsShapes_AndHowFarTheLimitJoinedThem()
+        {
+            var node = new CollisionReport.Node
+            {
+                path = "Trolley", built = CollisionReport.Built.Compound, boxes = 5, hulls = 3, sourceTriangles = 4200, resultTriangles = 144,
+                tolerance = .02f, joinedAt = .02f, shapeLimit = 8, ignoredUnder = .04f, leftOutParts = 2, hiddenParts = 1,
+            };
+            Assert.AreEqual("Trolley: compound of 8 convex shapes (5 boxes, 3 hulls), 4,200 → 144 tris", CollisionReport.Headline(node));
+            Assert.IsFalse(CollisionReport.Joined(node));
+            Assert.IsFalse(CollisionReport.Empty(node));
+            string said = string.Join("\n", CollisionReport.Remarks(node));
+            StringAssert.DoesNotContain("Max Shapes", said);
+            StringAssert.Contains("2 elements smaller than 0.04 units left out", said);
+            StringAssert.Contains("1 element inside another's shape left to it", said);
+
+            node.joinedAt = .0675f;
+            Assert.IsTrue(CollisionReport.Joined(node));
+            StringAssert.Contains("Elements joined to fit Max Shapes of 8: a shape stands up to 0.0675 units from the part, 3.4× the tolerance",
+                string.Join("\n", CollisionReport.Remarks(node)));
+
+            var one = new CollisionReport.Node { path = "Crate", built = CollisionReport.Built.Compound, boxes = 1, sourceTriangles = 12, resultTriangles = 12 };
+            StringAssert.StartsWith("Crate: compound of 1 convex shape (1 box)", CollisionReport.Headline(one));
+        }
+
+        [Test]
         public void APartWithNothingMade_SaysWhichAndWhy_AndCountsNoTriangles()
         {
             var kept = new CollisionReport.Node { path = "Body[0]", built = CollisionReport.Built.Kept, why = "a collision mesh made by hand is in the model", sourceTriangles = 900 };

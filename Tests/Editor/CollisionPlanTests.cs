@@ -187,10 +187,10 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void Auto_TheRest_AProxyWhereTheModelStandsStill_OneHullWhereItMoves()
+        public void Auto_TheRest_AProxyWhereTheModelStandsStill_ACompoundWhereItMoves()
         {
             Assert.That(Auto(Part(hullAir: .021f)).method, Is.EqualTo(CollisionPlan.Method.Proxy));
-            Assert.That(Auto(Part(hullAir: .021f), CollisionPlan.Target.Dynamic).method, Is.EqualTo(CollisionPlan.Method.Hull));
+            Assert.That(Auto(Part(hullAir: .021f), CollisionPlan.Target.Dynamic).method, Is.EqualTo(CollisionPlan.Method.Compound));
             Assert.That(Auto(Part(hullAir: -1)).method, Is.EqualTo(CollisionPlan.Method.Proxy), "a hull that was not measured follows nothing");
         }
 
@@ -214,6 +214,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void MaxShapes_IsTheDefaultUntilARowSetsIt_AndGoesDownFromThere()
+        {
+            var plan = Plan(Row("", CollisionPlan.Method.Compound));
+            Assert.That(CollisionPlan.Resolve(plan, Bolt).maxShapes, Is.EqualTo(CollisionCompound.Settings.Default.maxShapes));
+            Assert.That(CollisionPlan.Resolve(plan, "").own, Is.EqualTo(CollisionPlan.Sets.Method), "a plan saved before the setting was there sets none");
+
+            CollisionPlan.Edit(plan, "").maxShapes = 4;
+            var row = CollisionPlan.Resolve(plan, Bolt);
+            Assert.That(row.maxShapes, Is.EqualTo(4));
+            Assert.That(row.own, Is.EqualTo(CollisionPlan.Sets.None));
+            Assert.That(CollisionPlan.Resolve(plan, "").own & CollisionPlan.Sets.MaxShapes, Is.Not.EqualTo(CollisionPlan.Sets.None));
+        }
+
+        [Test]
         public void AMeshOnAModelThatMoves_IsRefused_AConvexShapeIsNot()
         {
             foreach (var method in new[] { CollisionPlan.Method.Proxy, CollisionPlan.Method.Wrap, CollisionPlan.Method.Lod })
@@ -223,7 +237,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(decision.method, Is.EqualTo(method), "the choice stays: only its reason is shown");
                 Assert.That(decision.blocked, Does.Contain("Static"), method.ToString());
             }
-            foreach (var method in new[] { CollisionPlan.Method.Hull, CollisionPlan.Method.Primitive, CollisionPlan.Method.None })
+            foreach (var method in new[] { CollisionPlan.Method.Compound, CollisionPlan.Method.Hull, CollisionPlan.Method.Primitive, CollisionPlan.Method.None })
             {
                 Assert.That(CollisionPlan.IsMesh(method), Is.False);
                 Assert.That(Named(method, Part(), CollisionPlan.Target.Dynamic).blocked, Is.Null, method.ToString());
@@ -259,6 +273,11 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var proxy = CollisionPlan.Proxy(row);
             Assert.That((proxy.tolerance, proxy.minDetail, proxy.maxVertices, proxy.maxTriangles), Is.EqualTo((.03f, .05f, 12, 200)));
+            row.maxShapes = 5;
+            var compound = CollisionPlan.Compound(row);
+            Assert.That((compound.tolerance, compound.minDetail, compound.maxVertices, compound.maxShapes), Is.EqualTo((.03f, .05f, 12, 5)));
+            Assert.That(CollisionCompound.ValidSettings(compound), Is.True);
+            Assert.That(CollisionPlan.Compound(CollisionPlan.Defaults).maxShapes, Is.EqualTo(CollisionCompound.Settings.Default.maxShapes));
             Assert.That(CollisionProxy.ValidSettings(proxy), Is.True);
 
             var wrap = CollisionPlan.Wrap(row);
@@ -284,6 +303,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Proxy) & CollisionPlan.Sets.Resolution, Is.EqualTo(CollisionPlan.Sets.None));
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Primitive), Is.EqualTo(CollisionPlan.Sets.Primitive | CollisionPlan.Sets.Elements));
             Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Lod), Is.EqualTo(CollisionPlan.Sets.Lod));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Compound) & CollisionPlan.Sets.MaxShapes, Is.Not.EqualTo(CollisionPlan.Sets.None));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Compound) & CollisionPlan.Sets.MaxTriangles, Is.EqualTo(CollisionPlan.Sets.None));
+            Assert.That(CollisionPlan.Uses(CollisionPlan.Method.Auto, CollisionPlan.Target.Dynamic), Is.EqualTo(CollisionPlan.Uses(CollisionPlan.Method.Compound)),
+                "Auto on a model that moves shows what its compound reads");
             foreach (var method in new[] { CollisionPlan.Method.Keep, CollisionPlan.Method.None, CollisionPlan.Method.Join })
                 Assert.That(CollisionPlan.Uses(method), Is.EqualTo(CollisionPlan.Sets.None), method.ToString());
         }
@@ -379,7 +402,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(Auto(element).method, Is.EqualTo(CollisionPlan.Method.Hull));
             element.hullAir = .2f;
             Assert.That(Auto(element).method, Is.EqualTo(CollisionPlan.Method.Proxy));
-            Assert.That(Auto(element, CollisionPlan.Target.Dynamic).method, Is.EqualTo(CollisionPlan.Method.Hull));
+            Assert.That(Auto(element, CollisionPlan.Target.Dynamic).method, Is.EqualTo(CollisionPlan.Method.Compound));
         }
 
         // ── Parts ──

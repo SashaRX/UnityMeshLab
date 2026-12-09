@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
         static readonly CollisionMode[] ModeOrder = { CollisionMode.Parts, CollisionMode.Simplified, CollisionMode.ConvexDecomposition };
         static readonly GUIContent[] ModeOptions =
         {
-            new GUIContent("Parts", "The model as a tree of its parts, a method per row: a proxy of the part's own elements (none of them cut), a shell wrapped around it, one convex shape, a box, a capsule or a sphere, one of its LODs, its hand-made mesh, nothing, or joined with its neighbours. A row sets only what it wants different from the row above; Auto decides by what the part is."),
+            new GUIContent("Parts", "The model as a tree of its parts, a method per row: a proxy of the part's own elements (none of them cut), a shell wrapped around it, a few convex shapes of its elements, one convex shape, a box, a capsule or a sphere, one of its LODs, its hand-made mesh, nothing, or joined with its neighbours. A row sets only what it wants different from the row above; Auto decides by what the part is."),
             new GUIContent("Simplified", "One non-convex MeshCollider that follows the model's whole surface to a triangle budget: walls, floors, stairs, ground, a building's shell."),
             new GUIContent("Convex Decomp", "Convex hulls (_COL_Hull{N}) by CoACD or V-HACD, each a convex collider: for an object that moves and that one shape does not follow."),
         };
@@ -604,6 +604,7 @@ namespace SashaRX.UnityMeshLab
             internal CollisionProxy.Result proxy;
             internal CollisionConvex.Result shape;
             internal CollisionWrap.Result wrap;
+            internal CollisionCompound.Result compound;
             internal CollisionReport.Node node;
             // A part of the plan: the row it is made on and by, the meshes that go into it (in the frame of the
             // first one's node), what is known of it and what its method came to.
