@@ -201,6 +201,14 @@ namespace SashaRX.UnityMeshLab
                         why = $"'{collider.name}' has a MeshCollider with the mesh '{collider.sharedMesh.name}', which is not the model's and would not grow";
                         return false;
                     }
+                // A MeshFilter the holder added on a node of the model shows its mesh in the node's space, which shrinks.
+                foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                    if (PrefabUtility.IsAddedComponentOverride(filter) && !InAddedObject(root, filter.transform) && filter.sharedMesh != null
+                        && AssetDatabase.GetAssetPath(filter.sharedMesh) != modelPath)
+                    {
+                        why = $"'{filter.name}' has a MeshFilter added in '{holder.file}' with the mesh '{filter.sharedMesh.name}', which is not the model's and would not grow";
+                        return false;
+                    }
                 return false;
             });
             return why;
