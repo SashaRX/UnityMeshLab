@@ -153,6 +153,24 @@ namespace SashaRX.UnityMeshLab
             return value;
         }
 
+        /// <summary>
+        /// A slider with a row button at its end, the two in a field's width: the row is as wide as any other
+        /// field's and never pushes past the column. <paramref name="pressed"/> says the button was clicked.
+        /// </summary>
+        internal static float Slider(string label, string tooltip, float value, float min, float max,
+            string action, string actionTooltip, out bool pressed)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                float slider = Mathf.Max(UiTheme.NumberWidth, FieldWidth - UiTheme.RowButtonWidth - EditorGUIUtility.standardVerticalSpacing);
+                value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(slider));
+                pressed = UiActions.Row(action, actionTooltip, UiTheme.RowButtonWidth);
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
         internal static int IntSlider(string label, string tooltip, int value, int min, int max)
         {
             using (new EditorGUILayout.HorizontalScope())
