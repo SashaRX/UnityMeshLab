@@ -718,9 +718,10 @@ namespace SashaRX.UnityMeshLab
             return columnOf;
         }
 
-        // Marks what has something overhead: the colliders' own ceiling, or anything seen (geometry; null: the colliders alone)
-        // straight up within the cover height. Only where probes can go: reachable and outside the rooms. Cover in specks is
-        // then taken as sky, and sky in specks within cover as covered (MinCoverArea).
+        // Marks what has something overhead: anything seen (geometry) straight up within the cover height; with no geometry, the
+        // colliders' own ceiling. A collider nothing is seen of (a level's invisible perimeter box, a blocker over a street) keeps
+        // no light out, so with the geometry given it covers nothing. Only where probes can go: reachable and outside the rooms.
+        // Cover in specks is then taken as sky, and sky in specks within cover as covered (MinCoverArea).
         public void MarkCover(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             OpenUnderTheSky(geometry, settings, cancel);
@@ -734,8 +735,9 @@ namespace SashaRX.UnityMeshLab
                     if (!Spans[i].reachable || Spans[i].interior)
                         continue;
                     center.y = Spans[i].floor + .2f;
-                    Spans[i].covered = Spans[i].ceiling - Spans[i].floor <= settings.CoverHeight
-                        || (geometry != null && geometry.Ray(center, Vector3.up, settings.CoverHeight, out _));
+                    Spans[i].covered = geometry != null
+                        ? geometry.Ray(center, Vector3.up, settings.CoverHeight, out _)
+                        : Spans[i].ceiling - Spans[i].floor <= settings.CoverHeight;
                 }
             }
             int least = Mathf.CeilToInt(settings.MinCoverArea / (ColumnSize * ColumnSize));

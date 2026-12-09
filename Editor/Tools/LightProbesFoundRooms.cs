@@ -1,19 +1,26 @@
 // LightProbesFoundRooms.cs — the rooms an Open Space result's geometry holds, found with no names or areas (ProbeRoomFinder):
 // the places Classify read as a room, joined where the player steps and split at doorways. Listed under the result and drawn
-// in the Scene view as boxes.
+// in the Scene view as the outline of each room's floor, with its name and area.
 
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class LightProbesTool
     {
-        const string FoundRoomsHelp = "Rooms read from the geometry alone, with no zone prefix and no areas: the places with a ceiling, walls on most "
-            + "sides and little sky, joined where the player steps and split at doorways. Only the open space's places are looked at: rooms the "
-            + "scene already names are left to their own calculation";
+        const string FoundRoomsHelp = "Rooms read from the geometry alone: the places with something seen overhead, walls on most sides and little "
+            + "sky, joined where the player steps and split at doorways. Only the open space's places are looked at: rooms the scene already "
+            + "names are left to their own calculation";
+        // What the Scene view shows of the found rooms, and what to do with them.
+        const string FoundRoomsSceneHelp = "In the Scene view each found room is the outline of its floor in its own colour (yellow to cyan; a red and "
+            + "blue fill under it is the A* graph's gizmo, not Mesh Lab's), with the name of the scene's room it lies in, or New room, and its "
+            + "area. It asks nothing by itself. A room in one of your zones confirms the zone. A New room is a covered place no zone holds: "
+            + "make it a zone, Save as Rooms Area, or leave it (a stall, a truck's bed) and the open space keeps it as covered street. A room "
+            + "over several zones means a zone's edge is no wall there";
         const string CalculateFoundHelp = "Calculate the rooms found here as the Rooms step calculates the scene's rooms: each room is its box, and the "
             + "geometry under no room inside a box is the room's. The result replaces the open space's; take it into the draft as a room's.";
         // Rooms listed under the result; the rest are counted.
@@ -23,12 +30,18 @@ namespace SashaRX.UnityMeshLab
         // The result the rooms were found in: another result drops them.
         ProbeRunResult foundRoomsOf;
         bool showFoundRooms = true;
+        // The scene's own rooms (zone prefix) when the rooms were found, by key with their boxes, and the one each found room lies in.
+        Dictionary<string, Bounds> namedRooms;
+        ProbeRoomZoneMatch[] foundRoomZones;
+        // Zones whose box holds other zones (a whole level filed as one zone): not matched as rooms.
+        List<string> zoneGroups;
 
         List<ProbeFoundRoom> FoundRooms => foundRoomsOf == result ? foundRooms : null;
 
-        const string FindAutomaticallyHelp = "Classify the whole scene with no zone prefix and no areas: its open space is read first, with no room "
-            + "named (where the player walks, what has a ceiling and walls), then its places are split into rooms at thin walls, doorways and "
-            + "storeys. The tab's areas, streets and scope do not limit it. Save as Rooms Area keeps them in the list above";
+        const string FindAutomaticallyHelp = "Read the whole scene's geometry as open space (where the player walks, what has a ceiling and walls) "
+            + "and split its covered places into rooms at thin walls, doorways and storeys; then each room is named by the scene's own room "
+            + "(its zone) it lies in, so your zones are checked against the geometry and the rooms no zone holds stand out as New rooms. The "
+            + "tab's areas, streets and scope do not limit it. Save as Rooms Area keeps them in the list above";
         const string SaveFoundHelp = "Keep the found rooms as one Rooms area, a box per room: the open space puts no probe in them. Saved again, the "
             + "area of that name is replaced";
         const string FoundAreaName = "Found rooms";
@@ -73,15 +86,15 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Ok, "No rooms in the open space's places.");
                 return;
             }
-            UiStatus.Line(UiState.Ok, $"{MeshValidation.Plural(rooms.Count, "room", "rooms")}, {rooms.Sum(room => room.Area):0} m² in all.",
-                "Each room in its own shape (an L, U or T shaped room in several boxes), past its places to the walls and up to its ceiling");
+            UiStatus.Line(UiState.Ok, $"{MeshValidation.Plural(rooms.Count, "room", "rooms")}, {rooms.Sum(room => room.Area):0} m² in all.", FoundRoomsSceneHelp);
+            DrawZoneSummary(rooms);
             for (int i = 0; i < rooms.Count && i < FoundRoomsListed; i++)
             {
                 var room = rooms[i];
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    UiStatus.Swatch(ProbePalette.Group(i), "", "The room's colour in the Scene view");
-                    GUILayout.Label($"{FoundRoomName(i)}: {room.Area:0} m², floor at {room.Box.min.y + new ProbeRoomFinderSettings().WallMargin:0.0} m",
+                    UiStatus.Swatch(ProbePalette.FoundRoom(i), "", "The outline of the room's floor in the Scene view is in this colour");
+                    GUILayout.Label($"{FoundRoomTitle(i)}: {room.Area:0} m², floor at {room.Box.min.y + new ProbeRoomFinderSettings().WallMargin:0.0} m",
                         GUILayout.ExpandWidth(true));
                     if (UiActions.Row("Frame", "Frame the room in the Scene view", UiTheme.RowButtonWidth))
                         Frame((room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box).center);
@@ -97,9 +110,49 @@ namespace SashaRX.UnityMeshLab
             foundRooms = null;
             foundRoomsOf = null;
             classifiedResult = null;
+            namedRooms = null;
+            foundRoomZones = null;
+            zoneGroups = null;
         }
 
+        // The name a room is calculated and kept under.
         static string FoundRoomName(int index) => $"Found room {index + 1}";
+
+        // The name it is shown under: the scene's room it lies in (and how many more it reaches into), or New room.
+        string FoundRoomTitle(int index)
+        {
+            var match = foundRoomZones != null && index < foundRoomZones.Length ? foundRoomZones[index] : default;
+            if (match.zone == null)
+                return namedRooms != null && namedRooms.Count > 0 ? $"New room {index + 1}" : FoundRoomName(index);
+            return match.zones > 1 && match.share < .9f ? $"{match.zone} +{match.zones - 1}" : match.zone;
+        }
+
+        // How the found rooms stand to the scene's own: how many lie in a zone, how many in none, which zones hold no room found.
+        void DrawZoneSummary(List<ProbeFoundRoom> rooms)
+        {
+            if (namedRooms == null || foundRoomZones == null)
+                return;
+            if (namedRooms.Count == 0)
+            {
+                UiStatus.Line(UiState.Warning, $"The scene names no room ({ProjectRules.zonePrefix}*): every room here is new.");
+                return;
+            }
+            var held = new HashSet<string>(foundRoomZones.Where(match => match.zone != null).Select(match => match.zone));
+            int inZones = foundRoomZones.Count(match => match.zone != null), over = foundRoomZones.Count(match => match.zone != null && match.zones > 1 && match.share < .9f);
+            int fresh = rooms.Count - inZones;
+            UiStatus.Line(UiState.Ok, $"In your zones: {inZones} rooms in {held.Count} of {namedRooms.Count - (zoneGroups?.Count ?? 0)} zones ({ProjectRules.zonePrefix}*)"
+                + (over > 0 ? $", {over} of them over several zones." : "."),
+                "A room over several zones: the zones' edge is no wall there (an open doorway, a stair between floors), or one zone's box reaches over another's");
+            if (fresh > 0)
+                UiStatus.Line(UiState.Warning, $"New rooms, in no zone: {fresh}, {rooms.Where((room, i) => foundRoomZones[i].zone == null).Sum(room => room.Area):0} m².",
+                    "Covered places with walls no zone holds: a room the scene does not name yet, or a stall, a truck, a deep arcade");
+            if (zoneGroups != null && zoneGroups.Count > 0)
+                UiStatus.Note($"Taken as groups, not rooms (their box holds other zones): {string.Join(", ", zoneGroups)}.");
+            var empty = namedRooms.Keys.Where(key => !held.Contains(key) && (zoneGroups == null || !zoneGroups.Contains(key))).OrderBy(key => key, System.StringComparer.Ordinal).ToList();
+            if (empty.Count > 0)
+                UiStatus.Note($"Zones with no room found: {string.Join(", ", empty.Take(8))}{(empty.Count > 8 ? $" and {empty.Count - 8} more" : "")}. "
+                    + "Open to the sky, closed to the player, or too small.");
+        }
 
         // The result whose open space was read with no rooms named: its found rooms are calculated by the same rules.
         ProbeRunResult classifiedResult;
@@ -164,6 +217,10 @@ namespace SashaRX.UnityMeshLab
                 return;
             float column = surface.ColumnSize;
             List<ProbeFoundRoom> found = null;
+            // The scene's zones are read here, on the main thread (scene objects): one walk over its transforms.
+            var named = ProbeSceneCapture.Zones(SceneManager.GetActiveScene(), ProjectRules);
+            ProbeRoomZoneMatch[] matches = null;
+            var groups = new List<string>();
             var job = new UiJob(ToolName)
                 .OnWorker("Rooms: joined and split at doorways", worker =>
                 {
@@ -172,6 +229,7 @@ namespace SashaRX.UnityMeshLab
                     worker.ThrowIfCancelled();
                     found = ProbeRoomFinder.Find(cells, column, origin, new ProbeRoomFinderSettings(), worker.Token);
                     found.Sort((a, b) => b.Area.CompareTo(a.Area));
+                    matches = ProbeRoomFinder.MatchZones(found, cells, column, origin, named, groups);
                 }, stallSeconds: 0) // reads its token but gives no sign of life yet: no stall limit until it does
                 .Then((outcome, error) =>
                 {
@@ -182,6 +240,9 @@ namespace SashaRX.UnityMeshLab
                         return;
                     foundRooms = found;
                     foundRoomsOf = of;
+                    namedRooms = named;
+                    foundRoomZones = matches;
+                    zoneGroups = groups;
                     showFoundRooms = true;
                     SceneView.RepaintAll();
                     Repaint();
@@ -204,20 +265,37 @@ namespace SashaRX.UnityMeshLab
             StartBoxRoomsRun(boxes, FoundRoomsClassified ? ProjectRules.WithoutRooms() : null);
         }
 
+        static GUIStyle foundRoomLabel;
+
+        // Each room as the outline of its floor, thick, in a colour of its own (none red or blue, which the A* graph's gizmo
+        // and the problem marks use), and its name and area over its largest piece's floor: not the box around it, which may
+        // reach over a neighbour, and nothing at the ceiling, which under a tent's or a ruin's roof hangs in the air in pieces.
         void DrawFoundRoomsScene()
         {
             var rooms = FoundRooms;
             if (rooms == null || !showFoundRooms || Event.current.type != EventType.Repaint)
                 return;
+            foundRoomLabel ??= new GUIStyle(EditorStyles.helpBox) { fontSize = 11, richText = false };
+            var lift = new Vector3(0f, ProbeRoomFinder.OutlineLift, 0f);
             for (int i = 0; i < rooms.Count; i++)
             {
-                // The room's own shape, at its floor and its ceiling: not the box around it, which may reach over a neighbour.
                 var room = rooms[i];
-                Handles.color = ProbePalette.Group(i);
-                if (room.Outline.Length > 0)
-                    Handles.DrawLines(room.Outline);
+                var color = ProbePalette.FoundRoom(i);
+                // The floor under its pieces, faint: where the room is, also from above.
+                foreach (var box in room.Boxes)
+                {
+                    float y = box.min.y + new ProbeRoomFinderSettings().WallMargin;
+                    var a = new Vector3(box.min.x, y, box.min.z) + lift;
+                    var b = new Vector3(box.max.x, y, box.max.z) + lift;
+                    Handles.DrawSolidRectangleWithOutline(new[] { a, new Vector3(a.x, a.y, b.z), b, new Vector3(b.x, a.y, a.z) },
+                        new Color(color.r, color.g, color.b, .12f), Color.clear);
+                }
+                Handles.color = color;
+                for (int p = 0; p + 1 < room.Outline.Length; p += 2)
+                    Handles.DrawLine(room.Outline[p], room.Outline[p + 1], 3f);
                 var labelled = room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box;
-                Handles.Label(labelled.center + Vector3.up * labelled.size.y * .5f, FoundRoomName(i), EditorStyles.miniLabel);
+                var at = new Vector3(labelled.center.x, labelled.min.y + new ProbeRoomFinderSettings().WallMargin + 1f, labelled.center.z);
+                Handles.Label(at, $"{FoundRoomTitle(i)} · {room.Area:0} m²", foundRoomLabel);
             }
         }
     }
