@@ -236,9 +236,10 @@ The editor assembly `SashaRX.UnityMeshLab.Editor` (namespace `SashaRX.UnityMeshL
 | [V-HACD 4.1](https://github.com/kmammou/v-hacd) | Convex decomposition for collision meshes | BSD-3-Clause |
 | [CoACD](https://github.com/SarahWeiii/CoACD) | Convex decomposition of closed meshes (the default engine), built without its OpenVDB preprocessing | MIT |
 | [CDT](https://github.com/artem-ogre/CDT) | Constrained Delaunay triangulation inside CoACD (header-only, unmodified) | MPL-2.0 |
+| [Embree 4.3.3](https://github.com/RenderKit/embree) | Ray and nearest-point queries (`meshlab-rays`, Windows and Linux; licence text in `Native~/third_party/LICENSE-EMBREE.txt`) | Apache-2.0 |
 | [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest) (`com.unity.formats.fbx`) | FBX writes; the FBX code compiles behind `LIGHTMAP_UV_TOOL_FBX_EXPORTER`, set when the package is present | Unity Companion |
 
-This repository is licensed under **MIT**. All vendored dependencies are MIT / BSD compatible; CDT, compiled into the plugin through CoACD, is MPL-2.0 (file-level copyleft: its own files stay MPL-2.0, its source is at the link above).
+This repository is licensed under **MIT**. All vendored dependencies are MIT / BSD / Apache-2.0 compatible; CDT, compiled into the plugin through CoACD, is MPL-2.0 (file-level copyleft: its own files stay MPL-2.0, its source is at the link above).
 
 ## Installation
 
@@ -325,7 +326,7 @@ cmake --build build --config Release
 ctest --test-dir build
 ```
 
-Requirements: CMake 3.20+, C++17 compiler. xatlas and V-HACD are vendored in `Native~/third_party/`; meshoptimizer and CoACD (with its CDT submodule) are fetched by CMake FetchContent at the pinned commits.
+Requirements: CMake 3.20+, C++17 compiler. xatlas and V-HACD are vendored in `Native~/third_party/`; meshoptimizer, CoACD (with its CDT submodule) and Embree (for `meshlab-rays`, `-DMESHLAB_RAYS=OFF` to leave it out) are fetched by CMake FetchContent at the pinned commits.
 
 ## Documentation
 
