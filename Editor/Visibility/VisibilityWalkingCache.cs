@@ -195,7 +195,26 @@ namespace SashaRX.UnityMeshLab
             // The assets the scenes' colliders are made of (meshes, terrain data, prefabs) change outside the scenes: any
             // import of such an asset counts, and a walking kept before it is not taken.
             parts.Add("assets," + AssetChanges.ToString(CultureInfo.InvariantCulture));
+            // What stops the player is read through the layer collision matrix and the project's scene rules (player layer,
+            // glass, containers): a change of either in Project Settings changes where the player walks with no scene saved.
+            parts.Add("physics," + LayerCollisions());
+            parts.Add("rules," + Hash(JsonUtility.ToJson(ProbeSceneRules.Project)));
             return string.Join(";", parts);
+        }
+
+        // The layer collision matrix as hex, a bit per pair of layers (the lower half, as it is symmetric).
+        static string LayerCollisions()
+        {
+            var bits = new StringBuilder(136);
+            int nibble = 0, count = 0;
+            for (int a = 0; a < 32; a++)
+            for (int b = 0; b <= a; b++)
+            {
+                nibble = nibble << 1 | (Physics.GetIgnoreLayerCollision(a, b) ? 1 : 0);
+                if (++count == 4) { bits.Append("0123456789abcdef"[nibble]); nibble = 0; count = 0; }
+            }
+            if (count > 0) bits.Append("0123456789abcdef"[nibble]);
+            return bits.ToString();
         }
 
         // Asset kinds a collider can be made of, or placed by: an import of one may change where the player walks in a scene
