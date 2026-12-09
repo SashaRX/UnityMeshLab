@@ -455,6 +455,9 @@ namespace SashaRX.UnityMeshLab
             return new CancelHold(job);
         }
 
+        /// <summary>Whether a Cancel of this job waits for a HoldCancel scope to end: its steps past a point of no return go on.</summary>
+        internal bool CancelHeld => IsRunning && cancelHolds > 0;
+
         sealed class CancelHold : IDisposable
         {
             UiJob job;
