@@ -66,6 +66,7 @@ namespace SashaRX.UnityMeshLab
         Vector2 viewportSpotPointer;
         bool viewportSpotPointerValid, selectViewportSpotWhenReady;
         Rect canvasArea;   // the canvas column's content rect, from the last repaint
+        float columnTop, columnHeight; // where the canvas and the list stand under the toolbars, from the last laid-out event
 
         // ── Layout ──
         float sideW = 300f;
@@ -551,11 +552,29 @@ namespace SashaRX.UnityMeshLab
             // The column the canvas and the list share: never past the window's edge, where the list would be cut off.
             float canvasColumn = Mathf.Max(0f, Mathf.Min(canvasRect.width, position.width - canvasRect.x));
             float groupPanelW = showGroupPanel ? MeshGroupPanelWidth(canvasColumn, MeshGroupPanelWanted) : 0f;
-            if (showGroupPanel)
-                EditorGUILayout.BeginHorizontal();
+            float canvasW = showGroupPanel ? MeshGroupCanvasWidth(canvasColumn, groupPanelW) : canvasColumn;
 
-            if (showGroupPanel) EditorGUILayout.BeginVertical(GUILayout.Width(MeshGroupCanvasWidth(canvasColumn, groupPanelW)));
-            else EditorGUILayout.BeginVertical();
+            // The canvas and the list each stand in an area of their own, at the widths worked out above: a
+            // GUILayout group grows to its widest row (the status bar's fixed buttons), which pushed the list
+            // past the window's edge and cut it off. The slots are taken in the layout, their places read on
+            // Repaint and used by the events after it, so both passes draw the same.
+            EditorGUILayout.BeginHorizontal(GUILayout.Width(canvasColumn), GUILayout.ExpandHeight(true));
+            Rect canvasSlot = GUILayoutUtility.GetRect(canvasW, canvasW, 0f, float.MaxValue,
+                GUILayout.Width(canvasW), GUILayout.ExpandHeight(true));
+            if (showGroupPanel) DrawMeshGroupDivider(canvasColumn, groupPanelW);
+            if (showGroupPanel)
+                GUILayoutUtility.GetRect(groupPanelW, groupPanelW, 0f, float.MaxValue, GUILayout.Width(groupPanelW), GUILayout.ExpandHeight(true));
+            EditorGUILayout.EndHorizontal();
+            // Read on Repaint only: an event already used (a divider took the click) lays nothing out.
+            if (Event.current.type == EventType.Repaint)
+            {
+                columnTop = canvasSlot.y;
+                columnHeight = canvasSlot.height;
+            }
+            float slotTop = columnTop, slotHeight = Mathf.Max(0f, columnHeight);
+
+            GUILayout.BeginArea(new Rect(0f, slotTop, canvasW, slotHeight));
+            EditorGUILayout.BeginVertical(GUILayout.Width(canvasW), GUILayout.ExpandHeight(true));
             if (canvas3D || UseGeometry2D)
             {
                 DrawViewport();
@@ -577,13 +596,14 @@ namespace SashaRX.UnityMeshLab
             }
             DrawStatusBar();
             EditorGUILayout.EndVertical();
+            GUILayout.EndArea();
 
-            if (showGroupPanel)
+            if (showGroupPanel && groupPanelW > 0f)
             {
-                DrawMeshGroupDivider(canvasColumn, groupPanelW);
+                GUILayout.BeginArea(new Rect(canvasColumn - groupPanelW, slotTop, groupPanelW, slotHeight));
                 if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
                 else DrawMeshGroupPanel(groupPanelW);
-                EditorGUILayout.EndHorizontal();
+                GUILayout.EndArea();
             }
 
             GUILayout.EndArea();
