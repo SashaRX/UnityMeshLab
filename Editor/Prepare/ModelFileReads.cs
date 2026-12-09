@@ -67,18 +67,27 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Inside a job's sliced step: the reads Prepare's file checks make of the model at <paramref name="modelPath"/>,
         /// made on a worker while the editor draws, so the checks on the main thread find them kept. A read that fails is
-        /// left to the check, which reports it. Nothing for a path that is no FBX.
+        /// left to the check, which reports it. Nothing for a path that is no FBX, nor for a read whose check is off in
+        /// <paramref name="chain"/> (Validate off this run, or its level Off).
         /// </summary>
-        internal static IEnumerator<float> Prefetch(string modelPath, float progress)
+        internal static IEnumerator<float> Prefetch(string modelPath, PrepareChain chain, float progress)
         {
             if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) yield break;
+            // Only the reads the run's checks make: none when Validate is off this run, each one its level turns on.
+            ModelRequirements requirements = null;
+            foreach (var step in chain.Steps)
+                if (step is ValidateStep validate) requirements = validate.Requirements;
+            if (requirements == null) yield break;
+            bool smoothing = requirements.smoothingGroups != RequirementLevel.Off;
+            bool concave = requirements.concaveFaces != RequirementLevel.Off;
+            if (!smoothing && !concave) yield break;
             string physical = AssetFilePath.Physical(modelPath);
             if (!File.Exists(physical)) yield break;
             using var wait = UiJob.Wait("Reading " + Path.GetFileName(modelPath), _ =>
             {
-                try { Smoothing(physical); } catch (Exception) { }
+                try { if (smoothing) Smoothing(physical); } catch (Exception) { }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-                try { Concave(physical); } catch (Exception) { }
+                try { if (concave) Concave(physical); } catch (Exception) { }
 #endif
                 return true;
             }, _ => { }, progress);
