@@ -41,7 +41,7 @@ namespace SashaRX.UnityMeshLab
 
         static int[] WeldPositions(Vector3[] positions, CancellationToken token)
         {
-            var welded = new Dictionary<Vector3,int>(); var vertices = new int[positions.Length];
+            var welded = new Dictionary<Vector3,int>(ExactVector3Comparer.Instance); var vertices = new int[positions.Length];
             for (int i = 0; i < positions.Length; ++i) {
                 if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
                 if (!welded.TryGetValue(positions[i],out int id)) { id = welded.Count; welded.Add(positions[i],id); }

@@ -67,7 +67,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool IsGeometricDisk(Vector3[] corners,CancellationToken token)
         {
             if(corners==null || corners.Length<3 || corners.Length%3!=0) return false;
-            var points=new Dictionary<Vector3,int>();var indices=new int[corners.Length];
+            var points=new Dictionary<Vector3,int>(ExactVector3Comparer.Instance);var indices=new int[corners.Length];
             for(int c=0;c<corners.Length;++c)
             {
                 if(!points.TryGetValue(corners[c],out int v)) {v=points.Count;points.Add(corners[c],v);}
@@ -100,9 +100,9 @@ namespace SashaRX.UnityMeshLab
         static bool BuildGeometricQuotient(Vector3[] corners,Vector2[] original,out List<Vector3> points,
             out int[] indices,out List<(double x,double y,int count)> sums,out bool split)
         {
-            points=new List<Vector3>();var unique=new Dictionary<Vector3,int>();indices=new int[corners.Length];
+            points=new List<Vector3>();var unique=new Dictionary<Vector3,int>(ExactVector3Comparer.Instance);indices=new int[corners.Length];
             sums=new List<(double x,double y,int count)>();
-            var first=new Dictionary<Vector3,Vector2>();split=false;
+            var first=new Dictionary<Vector3,Vector2>(ExactVector3Comparer.Instance);split=false;
             for(int c=0;c<corners.Length;++c)
             {
                 var p=original[c];

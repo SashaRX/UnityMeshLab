@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab
         private readonly ProbeSourceFilter _casts, _barrier;
         private readonly Vector3[] _sunRays, _skyRays;
         private readonly bool _sun;
-        private readonly Dictionary<Vector3, (float sun, float sky)> _light = new Dictionary<Vector3, (float, float)>();
+        private readonly Dictionary<Vector3, (float sun, float sky)> _light = new Dictionary<Vector3, (float, float)>(ExactVector3Comparer.Instance);
 
         public List<Place> Places { get; private set; } = new List<Place>();
         // Points in the rooms by their openings, measured as the places are: the open space's probes stand in their
@@ -880,7 +880,7 @@ namespace SashaRX.UnityMeshLab
                     yield break;
                 if (force)
                     ForcedTrims++;
-                var unitOf = new Dictionary<Vector3, List<ProbeCandidate>>();
+                var unitOf = new Dictionary<Vector3, List<ProbeCandidate>>(ExactVector3Comparer.Instance);
                 foreach (var unit in picked)
                     foreach (var probe in unit)
                     {
@@ -921,7 +921,7 @@ namespace SashaRX.UnityMeshLab
         // How much the places lean on each probe: the worst score of those with it among their corners.
         private Dictionary<Vector3, float> Leans()
         {
-            var lean = new Dictionary<Vector3, float>();
+            var lean = new Dictionary<Vector3, float>(ExactVector3Comparer.Instance);
             foreach (var place in Places)
             {
                 if (!place.inside)
@@ -1201,7 +1201,7 @@ namespace SashaRX.UnityMeshLab
             foreach (string step in MeasureSteps(Positions(candidates), stage, quality => measured = quality))
                 yield return step;
             var fresh = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !had.Contains(candidate)).ToList();
-            var byPosition = new Dictionary<Vector3, ProbeCandidate>();
+            var byPosition = new Dictionary<Vector3, ProbeCandidate>(ExactVector3Comparer.Instance);
             foreach (var probe in fresh)
                 byPosition[probe.position] = probe;
             var back = new HashSet<ProbeCandidate>();
@@ -1506,7 +1506,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (picked.Count == 0)
                     yield break;
-                var unitOf = new Dictionary<Vector3, List<ProbeCandidate>>();
+                var unitOf = new Dictionary<Vector3, List<ProbeCandidate>>(ExactVector3Comparer.Instance);
                 foreach (var unit in picked)
                     foreach (var probe in unit)
                     {
@@ -1648,7 +1648,7 @@ namespace SashaRX.UnityMeshLab
                     yield return step;
                 RoomPointsBadFirst = now.RoomPointsBad;
                 // A probe behind a wall that had a support tried is not tried again: a later round goes to the next ones.
-                var tried = new HashSet<Vector3>();
+                var tried = new HashSet<Vector3>(ExactVector3Comparer.Instance);
                 for (int round = 0; round < Math.Max(1, _settings.ComposeRounds); round++)
                 {
                     int left = Math.Min(ComposePerRound, _settings.MaxProbes > 0 ? _settings.MaxProbes - Positions(candidates).Count : int.MaxValue);
@@ -1688,7 +1688,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (added.Count == 0)
                         break;
-                    var fresh = new HashSet<Vector3>(added.Select(support => support.position));
+                    var fresh = new HashSet<Vector3>(added.Select(support => support.position), ExactVector3Comparer.Instance);
                     var kept = new HashSet<ProbeCandidate>(added);
                     // Each pass takes back at least one support, so the loop ends with kept or back empty.
                     int pass = 0;
@@ -1751,7 +1751,7 @@ namespace SashaRX.UnityMeshLab
                 var merges = PlanMerges(candidates, tried);
                 if (merges.Count == 0)
                     yield break;
-                var mergeOf = new Dictionary<Vector3, MergeMove>();
+                var mergeOf = new Dictionary<Vector3, MergeMove>(ExactVector3Comparer.Instance);
                 foreach (var merge in merges)
                 {
                     foreach (var probe in merge.kept.Concat(merge.dropped))

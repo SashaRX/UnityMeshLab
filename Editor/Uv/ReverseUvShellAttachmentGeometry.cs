@@ -84,7 +84,7 @@ namespace SashaRX.UnityMeshLab
 
         static Dictionary<(int,int),List<(int a,int b)>> WholeDonorEdges(Vector3[] corners)
         {
-            var points=new Dictionary<Vector3,int>();var ids=new int[corners.Length];
+            var points=new Dictionary<Vector3,int>(ExactVector3Comparer.Instance);var ids=new int[corners.Length];
             for(int c=0;c<corners.Length;++c)
             {
                 if(!points.TryGetValue(corners[c],out int id)) {id=points.Count;points.Add(corners[c],id);}
