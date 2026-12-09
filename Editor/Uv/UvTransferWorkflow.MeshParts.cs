@@ -7,6 +7,8 @@
 // (MeshEntry.include, which every stage already honours) and pipelineScope set: the rewind to the
 // imported meshes, the auto-tune's saved copies, its score and its chosen result then leave the other
 // meshes alone. It needs Atlas per mesh: in one shared atlas a mesh packed alone would lie over the others.
+// Run Full Pipeline with some meshes unticked is the same run over the ticked ones (Run Ticked Only): the
+// unticked keep their UV2; without Atlas per mesh the ticked ones share an atlas of their own.
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -53,10 +55,14 @@ namespace SashaRX.UnityMeshLab
         /// its other LODs follow the atlas it takes. Closed over both until nothing more joins.
         /// </summary>
         internal static HashSet<MeshEntry> MeshPartScope(IEnumerable<MeshEntry> entries, string key,
+            IReadOnlyDictionary<MeshEntry, MeshEntry> copies) => MeshPartScope(entries, new[] { key }, copies);
+
+        /// <summary>The entries a run over the meshes <paramref name="partKeys"/> takes, as for one mesh.</summary>
+        internal static HashSet<MeshEntry> MeshPartScope(IEnumerable<MeshEntry> entries, IEnumerable<string> partKeys,
             IReadOnlyDictionary<MeshEntry, MeshEntry> copies)
         {
             var on = entries.Where(e => e != null && e.include).ToList();
-            var keys = new HashSet<string> { key };
+            var keys = new HashSet<string>(partKeys);
             var scope = new HashSet<MeshEntry>();
             while (true)
             {
@@ -254,25 +260,60 @@ namespace SashaRX.UnityMeshLab
         /// The full pipeline over the mesh <paramref name="key"/> alone (its LODs together), the others
         /// switched off for the run and their results kept. Needs Atlas per mesh.
         /// </summary>
-        async Task ExecRegenerateMeshPartAsync(string key)
+        Task ExecRegenerateMeshPartAsync(string key) =>
+            ctx.RepackPerMesh ? ExecMeshPartsAsync(new[] { key }, "'" + key + "' alone") : Task.CompletedTask;
+
+        /// <summary>
+        /// The meshes ticked in the list when some are not: null when every mesh is ticked (a full run) or the
+        /// model is one mesh; empty when none is. A part counts when any of its LODs is ticked.
+        /// </summary>
+        internal static List<string> TickedOnlyKeys(IEnumerable<MeshEntry> entries)
         {
-            if (!HasModel || !ctx.RepackPerMesh) return;
+            var valid = entries.Where(e => e != null).ToList();
+            var parts = MeshParts(valid);
+            if (parts.Count <= 1 || valid.All(e => e.include)) return null;
+            return parts.Where(p => p.entries.Any(e => e.include)).Select(p => p.key).ToList();
+        }
+
+        List<string> TickedOnly => ctx?.MeshEntries == null ? null
+            : TickedOnlyKeys(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null));
+
+        /// <summary>
+        /// Run Full Pipeline: every mesh, or with some meshes unticked in the list only the ticked ones, the
+        /// others keeping the UV2 they have (a run never rewinds or clears a mesh it does not take).
+        /// </summary>
+        Task ExecRunPipelineAsync()
+        {
+            var keys = TickedOnly;
+            if (keys == null) return ExecFullPipelineAsync();
+            return ExecMeshPartsAsync(keys, keys.Count == 1 ? "'" + keys[0] + "' alone" : keys.Count + " ticked meshes");
+        }
+
+        // The full pipeline over the meshes partKeys (their LODs, the copies of one FBX mesh among them),
+        // the other meshes switched off for the run and left as they are.
+        async Task ExecMeshPartsAsync(IReadOnlyCollection<string> partKeys, string what)
+        {
+            if (!HasModel || partKeys.Count == 0) return;
             TakeModelChanges();
             if (!HasModel) return;
             using var previewChange = PreservePreviewDuringMeshChange();
             // A reimport drops every mesh's results (their inputs changed): then the whole model is
-            // run, as Run Full Pipeline would, rather than one mesh with the others left empty.
+            // run, as Run Full Pipeline would, rather than some meshes with the others left empty.
             if (PrepareTransferInputs())
             {
-                UvtLog.Warn($"[Pipeline] '{key}' alone: the model's meshes were reimported without lossy import settings, "
+                UvtLog.Warn($"[Pipeline] {what}: the model's meshes were reimported without lossy import settings, "
                     + "which drops every mesh's results; the full pipeline runs for all meshes instead.");
                 await ExecFullPipelineCoreImpl(useAsync: true);
                 return;
             }
-            var scope = MeshPartScope(ctx.MeshEntries, key, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
-            if (!scope.Any(e => e.lodIndex == ctx.SourceLodIndex)) return;
+            var scope = MeshPartScope(ctx.MeshEntries, partKeys, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
+            if (!scope.Any(e => e.include && e.lodIndex == ctx.SourceLodIndex))
+            {
+                UvtLog.Warn($"[Pipeline] {what}: no ticked mesh on the source LOD{ctx.SourceLodIndex}, nothing to pack.");
+                return;
+            }
             var included = ctx.MeshEntries.Where(e => e != null).ToDictionary(e => e, e => e.include);
-            UvtLog.Info($"[Pipeline] '{key}' alone: {scope.Count} mesh{(scope.Count == 1 ? "" : "es")} run again, the other meshes keep their results.");
+            UvtLog.Info($"[Pipeline] {what}: {scope.Count} mesh{(scope.Count == 1 ? "" : "es")} run, the other meshes keep their results.");
             foreach (var e in included.Keys) e.include = e.include && scope.Contains(e);
             pipelineScope = scope;
             bool completed = false;
@@ -281,13 +322,13 @@ namespace SashaRX.UnityMeshLab
             {
                 pipelineScope = null;
                 foreach (var kv in included) kv.Key.include = kv.Value;
-                // The run's flags spoke of this mesh only.
+                // The run's flags spoke of these meshes only.
                 ctx.HasRepack = ctx.MeshEntries.Any(e => e.repackedMesh != null);
                 ctx.HasTransfer = ctx.MeshEntries.Any(e => e.transferredMesh != null);
                 ctx.ClearAllCaches();
                 RequestRepaint?.Invoke();
             }
-            if (completed) UvtLog.Info($"[Pipeline] '{key}' done.");
+            if (completed) UvtLog.Info($"[Pipeline] {what}: done.");
         }
     }
 }
