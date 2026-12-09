@@ -72,8 +72,11 @@ namespace SashaRX.UnityMeshLab
             return (double)Mathf.Max(size.x, 0) * Mathf.Max(size.y, 0) * Mathf.Max(size.z, 0);
         }
 
-        // The least box with one side across up: the points' hull in the plane, its least rectangle.
-        static MeshGeometry.OrientedBounds AlongSide(Vector3[] points, Vector3 up)
+        /// <summary>
+        /// The least box with one side across <paramref name="up"/>: the points' hull in the plane, its least
+        /// rectangle. Its axes are (along the rectangle, up, across it); none (default) for points on one line.
+        /// </summary>
+        internal static MeshGeometry.OrientedBounds AlongSide(Vector3[] points, Vector3 up)
         {
             up = up.normalized;
             var u = Vector3.Cross(up, Mathf.Abs(up.y) < .9f ? Vector3.up : Vector3.right).normalized;
