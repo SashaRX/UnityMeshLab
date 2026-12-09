@@ -677,20 +677,70 @@ namespace SashaRX.UnityMeshLab
             DrawResultScene();
         }
 
+        // The links of a result or a draft as one batch of segments: a line drawn at a time set the line material up again
+        // for each of the tens of thousands a level's tetrahedra give. The segments are kept while the list stays the same.
+        List<(Vector3 a, Vector3 b)> linkSource;
+        int linkCount;
+        Vector3[] linkSegments;
+
+        void DrawLinks(List<(Vector3 a, Vector3 b)> edges)
+        {
+            if (edges == null || edges.Count == 0)
+                return;
+            if (!ReferenceEquals(edges, linkSource) || edges.Count != linkCount || linkSegments == null)
+            {
+                linkSegments = new Vector3[edges.Count * 2];
+                for (int i = 0; i < edges.Count; i++)
+                {
+                    linkSegments[2 * i] = edges[i].a;
+                    linkSegments[2 * i + 1] = edges[i].b;
+                }
+                linkSource = edges;
+                linkCount = edges.Count;
+            }
+            Handles.color = ProbePalette.Links;
+            Handles.DrawLines(linkSegments);
+        }
+
+        // What the Scene view's camera sees, for leaving out the probes outside it: thousands of spheres to draw and to
+        // test for the mouse each event, most of them off screen on a level. A probe's sphere reaching into the view is kept.
+        readonly struct InView
+        {
+            static readonly Plane[] Planes = new Plane[6];
+            readonly bool culls;
+
+            InView(bool culls) { this.culls = culls; }
+
+            internal static InView Of(SceneView view)
+            {
+                if (view == null || view.camera == null)
+                    return new InView(false);
+                GeometryUtility.CalculateFrustumPlanes(view.camera, Planes);
+                return new InView(true);
+            }
+
+            internal bool Holds(Vector3 point, float radius)
+            {
+                if (!culls)
+                    return true;
+                for (int i = 0; i < Planes.Length; i++)
+                    if (Planes[i].GetDistanceToPoint(point) < -radius)
+                        return false;
+                return true;
+            }
+        }
+
         // The result of a calculation: the links between the probes, each accepted probe as a button in its role's colour, and on a
         // repaint what stands over them (the hand-placed probes, the problem places, the chosen probe's reason).
         void DrawResultScene()
         {
             bool repaint = Event.current.type == EventType.Repaint;
             if (state.showLinks && repaint)
-            {
-                Handles.color = ProbePalette.Links;
-                foreach (var (a, b) in result.Edges)
-                    Handles.DrawLine(a, b);
-            }
+                DrawLinks(result.Edges);
             var candidates = result.Candidates;
+            var view = InView.Of(SceneView.currentDrawingSceneView);
             for (int i = 0; i < candidates.Count; i++)
-                DrawResultProbe(candidates[i], i, repaint);
+                DrawResultProbe(candidates[i], i, repaint, view);
             if (!repaint)
                 return;
             if (state.compareReference)
@@ -707,17 +757,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One accepted probe of the result: a sphere to click, ringed when its room is the marked one.
-        void DrawResultProbe(ProbeCandidate candidate, int index, bool repaint)
+        void DrawResultProbe(ProbeCandidate candidate, int index, bool repaint, InView view)
         {
-            if (candidate.status != ProbeCandidateStatus.Accepted || ProbeHidden(candidate.zone, candidate.position))
+            if (candidate.status != ProbeCandidateStatus.Accepted)
+                return;
+            float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
+            if (!view.Holds(candidate.position, size * 1.5f) || ProbeHidden(candidate.zone, candidate.position))
                 return;
             var color = ProbePalette.Roles[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
-            float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
             if (repaint && ProbeMarked(candidate.zone, candidate.position))
             {
-                var view = SceneView.currentDrawingSceneView;
+                var drawing = SceneView.currentDrawingSceneView;
                 Handles.color = ProbePalette.Marked;
-                Handles.DrawWireDisc(candidate.position, view != null ? view.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
+                Handles.DrawWireDisc(candidate.position, drawing != null ? drawing.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
             }
             Handles.color = color;
             if (Handles.Button(candidate.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
@@ -1375,22 +1427,21 @@ namespace SashaRX.UnityMeshLab
             if (draftReport != null && e.type == EventType.Repaint)
             {
                 if (state.showLinks)
-                {
-                    Handles.color = ProbePalette.Links;
-                    foreach (var (a, b) in draftReport.Edges)
-                        Handles.DrawLine(a, b);
-                }
+                    DrawLinks(draftReport.Edges);
                 if (state.showProblemPoints)
                     DrawProblemPoints(draftReport);
             }
 
             var forward = sv.camera.transform.forward;
+            var view = InView.Of(sv);
+            // A set for the look-up of each probe: a list's Contains made the whole selection a scan per probe.
+            var picked = draftSelection.Count > 1 ? new HashSet<int>(draftSelection) : null;
             for (int i = 0; i < draft.probes.Count; i++)
             {
                 var probe = draft.probes[i];
-                if (ProbeHidden(probe.zone, probe.position))
-                    continue;
                 float size = HandleUtility.GetHandleSize(probe.position) * .12f;
+                if (!view.Holds(probe.position, size * 1.5f) || ProbeHidden(probe.zone, probe.position))
+                    continue;
                 Handles.color = ProbePalette.Roles[(int)ProbeResultSummary.RoleOf(probe.purpose)];
                 bool shift = e.shift;
                 if (Handles.Button(probe.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
@@ -1413,7 +1464,7 @@ namespace SashaRX.UnityMeshLab
                     Handles.color = ProbePalette.Issue;
                     Handles.DrawWireDisc(probe.position, forward, size * 1.2f, 3f);
                 }
-                if (draftSelection.Contains(i))
+                if (picked != null ? picked.Contains(i) : draftSelection.Count == 1 && draftSelection[0] == i)
                 {
                     Handles.color = ProbePalette.Marked;
                     Handles.DrawWireDisc(probe.position, forward, size * 1.5f, 2f);
