@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (requirements.concaveFaces == RequirementLevel.Off || !fbxPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return;
             Dictionary<string, int> concave;
-            try { concave = ConcavePolygons(AssetFilePath.Physical(fbxPath)); }
+            try { concave = ModelFileReads.Concave(AssetFilePath.Physical(fbxPath)); }
             catch (Exception ex)
             {
                 // The check did not run: say so, as the smoothing check does for a file it cannot read.
