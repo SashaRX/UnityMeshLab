@@ -34,6 +34,7 @@ namespace Bench
                 if (sources.Count == 0) continue;
                 Obj.Save(Path.Combine(output, model + ".source.obj"), sources);
                 var hand = all.Where(g => Obj.IsCollision(g.name)).ToList();
+                File.Delete(Path.Combine(output, model + ".hand.obj"));
                 if (hand.Count > 0) Obj.Save(Path.Combine(output, model + ".hand.obj"), hand);
                 foreach (var method in methods)
                 {
@@ -46,7 +47,10 @@ namespace Bench
                         catch (Exception e) { notes.Add("EXCEPTION " + e.GetType().Name + ": " + e.Message.Split('\n')[0]); }
                     }
                     watch.Stop();
-                    if (made.Count > 0) Obj.Save(Path.Combine(output, model + "." + method + ".obj"), made);
+                    // A result left by an earlier run into this folder is not this run's: nothing made, no file.
+                    string result = Path.Combine(output, model + "." + method + ".obj");
+                    File.Delete(result);
+                    if (made.Count > 0) Obj.Save(result, made);
                     Console.WriteLine($"{model}\t{method}\t{watch.ElapsedMilliseconds} ms\tpieces={made.Count}\ttriangles={made.Sum(g => g.indices.Length / 3)}\t{string.Join(" ", notes.Where(n => n.Length > 0))}");
                 }
             }
