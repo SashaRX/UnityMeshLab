@@ -481,6 +481,20 @@ namespace SashaRX.UnityMeshLab
                 .AtOnce(what + ": writing the FBX and importing it", () =>
                 {
                     if (running == null) return;
+                    // The editor was the user's while the worker edited: what the plan's checks refused (a reference to a
+                    // node that leaves, an override, unsaved work, a holder gone) may have come since. The change is planned
+                    // again, its checks with it, against the project as it is now; refused, the file is left as it was.
+                    var again = new Running(null, null);
+                    planning = again;
+                    Outcome now;
+                    try { now = change(); }
+                    catch (Exception ex) when (!(ex is OutOfMemoryException))
+                    {
+                        // What the plan read is gone (a scene closed with the instance it holds): no write over it.
+                        now = new Outcome { refusal = ex.Message };
+                    }
+                    finally { planning = null; }
+                    if (now != null && !now.Done) running.Refuse(now.refusal + "; the FBX is left as it was");
                     running.Commit();
                     took(running.outcome);
                 })
@@ -534,6 +548,12 @@ namespace SashaRX.UnityMeshLab
                     if (disposed) edited.Dispose();
                     else document = edited;
                 }
+            }
+
+            internal void Refuse(string why)
+            {
+                outcome.refusal ??= why;
+                Dispose();
             }
 
             internal void Commit()
