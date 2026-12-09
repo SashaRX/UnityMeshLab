@@ -1,0 +1,121 @@
+// The collision generator on real models, outside Unity: the package's own code (built by
+// Tools~/compile_check.py) on OBJ files, one result OBJ per model and method. See README.md.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using SashaRX.UnityMeshLab;
+
+namespace Bench
+{
+    static class Program
+    {
+        static int Main(string[] args)
+        {
+            if (args.Length > 0 && args[0] == "test")
+                return new NUnitLite.AutoRun(typeof(Program).Assembly).Execute(args.Skip(1).ToArray());
+            if (args.Length < 3)
+            {
+                Console.Error.WriteLine("usage: <models dir> <out dir> <method[,method]> [name filter]\n       test [NUnitLite options]\nmethods: shapes, simplified, convex");
+                return 2;
+            }
+            string models = args[0], output = args[1];
+            var methods = args[2].Split(',');
+            string only = args.Length > 3 ? args[3] : null;
+            Directory.CreateDirectory(output);
+            // The models of this run, for metrics.py: what other runs left in the folder is not measured with them.
+            var taken = new List<string>();
+            foreach (var file in Directory.GetFiles(models, "*.obj").OrderBy(f => f, StringComparer.Ordinal))
+            {
+                string model = Path.GetFileNameWithoutExtension(file);
+                if (only != null && !model.Contains(only)) continue;
+                // What an earlier run into this folder left of the model is not this run's: a model that is
+                // not read, has no source or makes nothing is then measured as nothing.
+                foreach (var kind in Kinds) File.Delete(Path.Combine(output, model + "." + kind + ".obj"));
+                List<Group> all;
+                // A file that cannot be read is named and the run goes on.
+                try { all = Obj.Load(file); }
+                catch (Exception e) when (e is FormatException || e is IOException || e is IndexOutOfRangeException)
+                {
+                    Console.WriteLine($"{model}\tnot read\t{e.Message}");
+                    continue;
+                }
+                var sources = Obj.Sources(all);
+                if (sources.Count == 0) continue;
+                Obj.Save(Path.Combine(output, model + ".source.obj"), sources);
+                taken.Add(model);
+                var hand = all.Where(g => Obj.IsCollision(g.name)).ToList();
+                if (hand.Count > 0) Obj.Save(Path.Combine(output, model + ".hand.obj"), hand);
+                foreach (var method in methods)
+                {
+                    var made = new List<Group>();
+                    var notes = new List<string>();
+                    var watch = Stopwatch.StartNew();
+                    foreach (var source in sources)
+                    {
+                        try { notes.Add(Run(method, source, made)); }
+                        catch (Exception e) { notes.Add("EXCEPTION " + e.GetType().Name + ": " + e.Message.Split('\n')[0]); }
+                    }
+                    watch.Stop();
+                    if (made.Count > 0) Obj.Save(Path.Combine(output, model + "." + method + ".obj"), made);
+                    Console.WriteLine($"{model}\t{method}\t{watch.ElapsedMilliseconds} ms\tpieces={made.Count}\ttriangles={made.Sum(g => g.indices.Length / 3)}\t{string.Join(" ", notes.Where(n => n.Length > 0))}");
+                }
+            }
+            File.WriteAllLines(Path.Combine(output, "models.txt"), taken);
+            return 0;
+        }
+
+        // Every file a run writes for a model: its source, its hand-made collider, a result per method.
+        static readonly string[] Kinds = { "source", "hand", "shapes", "simplified", "convex" };
+
+        static float Setting(string name, float fallback) =>
+            Environment.GetEnvironmentVariable(name) is string text ? float.Parse(text, CultureInfo.InvariantCulture) : fallback;
+
+        static string Run(string method, Group source, List<Group> made)
+        {
+            switch (method)
+            {
+                case "shapes":
+                {
+                    var settings = CollisionShapes.Settings.Default;
+                    settings.tolerance = Setting("TOLERANCE", settings.tolerance);
+                    settings.maxShapes = (int)Setting("MAX_SHAPES", settings.maxShapes);
+                    settings.minDetail = Setting("MIN_DETAIL", settings.minDetail);
+                    var result = CollisionShapes.Build(source.positions, source.indices, settings);
+                    if (!result.ok) return "ERROR " + result.error;
+                    int n = 0;
+                    foreach (var shape in result.shapes)
+                        made.Add(new Group { name = source.name + (shape.kind == CollisionShapes.Kind.Box ? "_box" : "_hull") + n++, positions = shape.positions, indices = shape.indices });
+                    return $"[elements={result.elements} pieces={result.pieces} absorbed={result.absorbed} leftOut={result.leftOut} boxes={result.boxes} hulls={result.hulls} joinedAt={result.joinedAt / result.tolerance:F1}x]";
+                }
+                case "simplified":
+                {
+                    // The Collision tab's starting values.
+                    var settings = new CollisionSimplifier.Settings
+                    {
+                        targetTriangles = CollisionSimplifier.DefaultTriangles, maxError = CollisionSimplifier.BudgetMaxError,
+                        featureAngle = CollisionSimplifier.DefaultFeatureAngle, openMeshes = CollisionMeshBuilder.OpenMeshes.CloseHoles,
+                    };
+                    var result = CollisionSimplifier.Simplify(source.positions, source.indices, settings);
+                    if (!result.ok) return "ERROR " + result.error;
+                    made.Add(new Group { name = source.name + "_simplified", positions = result.positions, indices = result.indices });
+                    return "";
+                }
+                case "convex":
+                {
+                    // The Collision tab's starting values (the Structural preset, openings over 0.2 kept).
+                    var settings = CollisionMeshBuilder.ConvexDecompSettings.Structural;
+                    settings.maxClosedGap = .2f;
+                    settings.openMeshes = CollisionMeshBuilder.OpenMeshes.CloseHoles;
+                    var result = CollisionMeshBuilder.Decompose(source.name, source.positions, source.indices, settings);
+                    if (!result.ok) return "ERROR " + result.error;
+                    foreach (var piece in result.pieces) made.Add(new Group { name = piece.name, positions = piece.positions, indices = piece.indices });
+                    return $"[coacd={result.coacdParts} vhacd={result.vhacdParts} groups={result.partGroupCount} joined={result.mergedPartGroups}]";
+                }
+                default: throw new ArgumentException("unknown method " + method);
+            }
+        }
+    }
+}

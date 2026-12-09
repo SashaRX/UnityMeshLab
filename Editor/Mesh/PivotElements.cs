@@ -36,6 +36,18 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The node the elements were asked for.</summary>
         public readonly int node;
         public readonly List<Lod> lods = new List<Lod>();
+
+        /// <summary>Another mesh the tab draws, in the instance root's space: a click on it in front of an element is not that element's.</summary>
+        internal sealed class Occluder
+        {
+            /// <summary>Its source, as the target's shownSource names it.</summary>
+            public Transform source;
+            public Vector3[] positions;
+            public int[] triangles;
+            public TriangleBvh rays;
+        }
+
+        public readonly List<Occluder> occluders = new List<Occluder>();
         /// <summary>The number of keys: the lowest LOD's elements.</summary>
         public int keys;
         public bool Ready { get; private set; }
@@ -78,7 +90,30 @@ namespace SashaRX.UnityMeshLab
                 });
             }
             elements.lods.Sort((a, b) => a.lodIndex.CompareTo(b.lodIndex));
+            if (elements.lods.Count > 0) elements.ReadOccluders();
             return elements.lods.Count > 0 ? elements : null;
+        }
+
+        // Main thread: every other mesh the tab may draw, its LODs' siblings left out (the tab draws one LOD of them).
+        void ReadOccluders()
+        {
+            var members = new HashSet<Transform>();
+            foreach (var lod in lods) members.Add(target.nodes[lod.node].model);
+            for (int k = 0; k < target.shown.Count && k < target.shownSource.Count; k++)
+            {
+                var source = target.shownSource[k];
+                var (mesh, rootFromNode, _) = target.shown[k];
+                if (mesh == null || members.Contains(source)) continue;
+                var readable = MeshAccess.Readable(mesh, out bool isCopy);
+                try
+                {
+                    if (readable == null) continue;
+                    var positions = readable.vertices;
+                    for (int i = 0; i < positions.Length; i++) positions[i] = rootFromNode.MultiplyPoint3x4(positions[i]);
+                    occluders.Add(new Occluder { source = source, positions = positions, triangles = readable.triangles });
+                }
+                finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
+            }
         }
 
         /// <summary>Worker: every LOD's elements, their keys and a tree for the rays of a click.</summary>
@@ -99,15 +134,36 @@ namespace SashaRX.UnityMeshLab
                 for (int t = 0; t < lod.triangleKey.Length; t++) lod.triangleKey[t] = mesh.ElementKey(triangles[t * 3]);
                 lod.rays = new TriangleBvh(mesh.positions, triangles, cancel);
             }
+            foreach (var occluder in occluders)
+            {
+                cancel.ThrowIfCancellationRequested();
+                occluder.rays = new TriangleBvh(occluder.positions, occluder.triangles, cancel);
+            }
             Ready = true;
         }
 
         /// <summary>The key of the element a ray (in the instance root's space) meets first on a LOD; -1 for none.</summary>
-        internal int KeyAt(int lod, Vector3 origin, Vector3 direction)
+        internal int KeyAt(int lod, Vector3 origin, Vector3 direction, out float distance)
         {
+            distance = float.MaxValue;
             if (!Ready || lod < 0 || lod >= lods.Count) return -1;
             var hit = lods[lod].rays.Raycast(origin, direction.normalized, float.MaxValue);
-            return hit.triangleIndex >= 0 ? lods[lod].triangleKey[hit.triangleIndex] : -1;
+            if (hit.triangleIndex < 0) return -1;
+            distance = hit.t;
+            return lods[lod].triangleKey[hit.triangleIndex];
+        }
+
+        /// <summary>Whether a mesh the tab draws, but for those `skip` leaves out, meets the ray nearer than `distance`.</summary>
+        internal bool Occluded(Vector3 origin, Vector3 direction, float distance, System.Func<Transform, bool> skip)
+        {
+            if (!Ready) return false;
+            var dir = direction.normalized;
+            foreach (var occluder in occluders)
+            {
+                if (occluder.rays == null || skip(occluder.source)) continue;
+                if (occluder.rays.Raycast(origin, dir, distance).triangleIndex >= 0) return true;
+            }
+            return false;
         }
 
         /// <summary>How many elements of a LOD have one of the keys.</summary>
