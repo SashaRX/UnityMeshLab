@@ -117,7 +117,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AHeightChangedInTheGroupMakesAnotherPreviewKey()
+        public void AHeightOrASizeChangedInTheGroupMakesAnotherPreviewKey()
         {
             var context = CreateBarrier();
             var tool = new LodGenerationTool { PreviewQuiet = 0 };
@@ -130,6 +130,9 @@ namespace SashaRX.UnityMeshLab.Tests
             context.LodGroup.SetLODs(lods);
             Assert.That(tool.CurrentPreviewKey(), Is.Not.EqualTo(before),
                 "a run planned for the old heights is not taken by Generate, whose write refuses it");
+            string heights = tool.CurrentPreviewKey();
+            context.MeshEntries[0].renderer.transform.localScale = Vector3.one * .5f;
+            Assert.That(tool.CurrentPreviewKey(), Is.Not.EqualTo(heights), "a source scaled sees the group larger: its levels' error changes");
             tool.OnDeactivate();
         }
 

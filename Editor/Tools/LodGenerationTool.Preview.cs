@@ -145,7 +145,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The settings a run is made with, as a key: two equal keys make the same levels. The group's
         /// state comes in through <see cref="groupVersion"/>, raised whenever the tab reads it again, and
-        /// its transition heights, read each time.
+        /// its transition heights and its sources' sizes, read each time.
         /// </summary>
         internal string CurrentPreviewKey()
         {
@@ -166,8 +166,15 @@ namespace SashaRX.UnityMeshLab
             // refuses a run planned for other heights, so a height changed in the Inspector makes another run.
             var group = Context?.LodGroup;
             if (group != null)
+            {
                 foreach (var lod in group.GetLODs())
                     key.Append('|').Append(lod.screenRelativeTransitionHeight.ToString("R", CultureInfo.InvariantCulture));
+                // Each source's size on screen terms (the group's size, its scale and the renderer's): a level's error
+                // in the mesh's units follows it, so a scale or size changed in the Inspector makes another run too.
+                int sourceLod = Context.SourceLodIndex;
+                foreach (var entry in Context.MeshEntries.Where(e => e.include && e.lodIndex == sourceLod))
+                    key.Append("|s").Append(LodPipelineOps.CoreObjectSize(group, entry.renderer).ToString("R", CultureInfo.InvariantCulture));
+            }
             return key.ToString();
         }
 
