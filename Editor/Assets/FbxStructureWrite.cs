@@ -1328,17 +1328,16 @@ namespace SashaRX.UnityMeshLab
         // x with m·x = b (m row by row), or null when m has no inverse.
         internal static double[] Solve3(double[] m, double[] b)
         {
-            double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+            double det = RowMajor3x3.Determinant(m);
             double scale = 0;
             foreach (double v in m) scale = Math.Max(scale, Math.Abs(v));
             if (scale == 0 || Math.Abs(det) <= 1e-12 * scale * scale * scale) return null;
-            double Det(double[] c) => c[0] * (c[4] * c[8] - c[5] * c[7]) - c[1] * (c[3] * c[8] - c[5] * c[6]) + c[2] * (c[3] * c[7] - c[4] * c[6]);
             var x = new double[3];
             for (int column = 0; column < 3; column++)
             {
                 var replaced = (double[])m.Clone();
                 for (int row = 0; row < 3; row++) replaced[row * 3 + column] = b[row];
-                x[column] = Det(replaced) / det;
+                x[column] = RowMajor3x3.Determinant(replaced) / det;
             }
             return x;
         }
