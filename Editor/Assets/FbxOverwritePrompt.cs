@@ -38,6 +38,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed class FbxOverwriteChoice
     {
         internal readonly List<FbxOverwriteRow> rows;
+        /// <summary>The save can write some of the files: the ticks and Save Selected are offered. Off for a save that is written whole.</summary>
+        internal bool Partial = true;
 
         internal FbxOverwriteChoice(IEnumerable<FbxOverwriteRow> rows)
             => this.rows = (rows ?? Enumerable.Empty<FbxOverwriteRow>()).Where(r => r != null && !string.IsNullOrEmpty(r.path))
@@ -97,7 +99,7 @@ namespace SashaRX.UnityMeshLab
         /// Asks once which of <paramref name="files"/> (path, meshes the save changes) to overwrite. The files picked,
         /// empty when the user cancelled. <paramref name="what"/> names what the save writes ("UV2 and vertex colours").
         /// </summary>
-        internal static HashSet<string> Ask(string title, string what, IEnumerable<(string path, int meshes)> files)
+        internal static HashSet<string> Ask(string title, string what, IEnumerable<(string path, int meshes)> files, bool partial = true)
         {
             var listed = (files ?? Enumerable.Empty<(string, int)>()).Where(f => !string.IsNullOrEmpty(f.path)).ToList();
             var placed = InstancesInOpenScenes(listed.Select(f => f.path));
@@ -106,12 +108,17 @@ namespace SashaRX.UnityMeshLab
                 path = f.path,
                 meshes = f.meshes,
                 instances = placed.TryGetValue(f.path, out var names) ? names : new List<string>(),
-            }));
+            })) { Partial = partial };
             var empty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (choice.rows.Count == 0) return empty;
-            if (Answer != null) return Answer(choice) ?? empty;
-            if (Application.isBatchMode) return choice.All();
-            return FbxOverwriteWindow.Show(title, what, choice) ?? empty;
+            HashSet<string> answer;
+            if (Answer != null) answer = Answer(choice);
+            else if (Application.isBatchMode) answer = choice.All();
+            else answer = FbxOverwriteWindow.Show(title, what, choice);
+            if (answer == null) return empty;
+            // A save written whole takes every file or none.
+            if (!partial && !choice.rows.All(r => answer.Contains(r.path))) return empty;
+            return answer;
         }
 
         /// <summary>
@@ -181,6 +188,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Note("Written: " + what + ". The rest of each file stays as it is; a file is replaced whole or not at all.");
             EditorGUILayout.Space(UiTheme.RowGap);
 
+            if (choice.Partial)
             using (new EditorGUILayout.HorizontalScope())
             {
                 bool all = choice.AllPicked;
@@ -190,6 +198,7 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.FlexibleSpace();
             }
 
+            if (!choice.Partial) UiStatus.Note("These files are saved together: all of them or none.");
             UiList.Header((null, CheckColumn), ("FBX", 0f), ("Meshes", MeshesColumn), ("In scenes", PlacedColumn), (null, PingColumn));
             UiList.Rows(ref scroll, ref viewHeight, choice.rows, DrawRow);
 
@@ -199,7 +208,7 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Button("Cancel", "Save nothing. The edits stay in the scene, unsaved.", UiRole.Neutral, null, GUILayout.Width(ButtonWidth)))
                     Finish(null);
                 GUILayout.FlexibleSpace();
-                if (UiActions.Button($"Save Selected ({choice.Picked})", "Overwrite only the ticked files; the others keep their edits unsaved.",
+                if (choice.Partial && UiActions.Button($"Save Selected ({choice.Picked})", "Overwrite only the ticked files; the others keep their edits unsaved.",
                         UiRole.Overwrite, choice.SelectedBlockedBy, GUILayout.Width(ButtonWidth)))
                     Finish(choice.Selected());
                 if (UiActions.Button($"Save All ({choice.rows.Count})", "Overwrite every file in the list.", UiRole.Overwrite, null,
@@ -213,7 +222,8 @@ namespace SashaRX.UnityMeshLab
         {
             using (UiList.Row())
             {
-                row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
+                using (new EditorGUI.DisabledScope(!choice.Partial))
+                    row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
                 GUILayout.Label(new GUIContent(row.FileName, row.path), GUILayout.ExpandWidth(true));
                 GUILayout.Label(row.meshes < 0 ? "—" : row.meshes.ToString(), GUILayout.Width(MeshesColumn));
                 string placed = row.instances.Count == 0 ? "not placed" : row.instances.Count == 1 ? "1 placement" : row.instances.Count + " placements";

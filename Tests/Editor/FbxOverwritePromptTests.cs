@@ -90,12 +90,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AYesNoAnswerChoosesEveryFileOrNone()
+        public void AWholeSaveOffersNoPickAndTakesEveryFileOrNone()
         {
-            var offered = new[] { "Assets/A.fbx", "Assets/B.fbx" };
-            CollectionAssert.AreEqual(offered, FoliageFbxExport.AllOrNone(_ => true)(offered));
-            Assert.IsEmpty(FoliageFbxExport.AllOrNone(_ => false)(offered));
-            Assert.IsEmpty(FoliageFbxExport.AllOrNone(null)(offered));
+            FbxOverwriteChoice offered = null;
+            FbxOverwritePrompt.Answer = choice => { offered = choice; return choice.Selected(); };
+            var files = new[] { ("Assets/A.fbx", 1), ("Assets/B.fbx", 1) };
+            var picked = FbxOverwritePrompt.Ask("Overwrite FBX", "normals", files, partial: false);
+            Assert.IsFalse(offered.Partial);
+            CollectionAssert.AreEquivalent(new[] { "Assets/A.fbx", "Assets/B.fbx" }, picked);
+
+            // An answer of some files only is no answer a whole save can take: it saves none.
+            FbxOverwritePrompt.Answer = _ => new HashSet<string> { "Assets/A.fbx" };
+            Assert.IsEmpty(FbxOverwritePrompt.Ask("Overwrite FBX", "normals", files, partial: false));
         }
 
         [Test]

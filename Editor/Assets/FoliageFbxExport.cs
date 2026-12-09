@@ -23,24 +23,11 @@ namespace SashaRX.UnityMeshLab
 
         internal static string[] Overwrite(IReadOnlyList<FoliageTargetSnapshot> targets,
             Func<IReadOnlyList<string>, bool> confirm, Action<string, ImportAssetOptions> importAsset = null)
-            => Overwrite(targets, AllOrNone(confirm), importAsset);
-
-        /// <summary>A yes / no answer as a choice of files: every file offered, or none.</summary>
-        internal static Func<IReadOnlyList<string>, ICollection<string>> AllOrNone(Func<IReadOnlyList<string>, bool> confirm)
-            => sources => confirm != null && confirm(sources) ? sources.ToList() : new List<string>();
-
-        /// <summary><paramref name="choose"/> answers the files to overwrite of those offered; the others are left as they are.</summary>
-        internal static string[] Overwrite(IReadOnlyList<FoliageTargetSnapshot> targets,
-            Func<IReadOnlyList<string>, ICollection<string>> choose, Action<string, ImportAssetOptions> importAsset = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             var groups = GroupSources(targets);
             if (groups.Count == 0) throw new InvalidOperationException("No foliage results to export.");
-            var picked = choose?.Invoke(groups.Keys.ToArray());
-            if (picked == null || picked.Count == 0) return Array.Empty<string>();
-            var chosen = new HashSet<string>(picked, StringComparer.OrdinalIgnoreCase);
-            foreach (var path in groups.Keys.Where(p => !chosen.Contains(p)).ToList()) groups.Remove(path);
-            if (groups.Count == 0) return Array.Empty<string>();
+            if (confirm == null || !confirm(groups.Keys.ToArray())) return Array.Empty<string>();
             // Validate every group before any source file is changed or imported.
             var prepared = groups.Select(group => {
                 PrepareGroup(group.Key, group.Value, importAsset, out var entries, out var selection);
