@@ -737,14 +737,14 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void LookOverrideIds_ReadsOnlyMaterialAndMeshOverridesOfTheAsset()
+        public void OverrideIds_ReadsEveryOverrideOfTheAssetOnly()
         {
             const string guid = "0123456789abcdef0123456789abcdef";
             string text = "    - target: {fileID: 2300000, guid: " + guid + ", type: 3}\n      propertyPath: m_Materials.Array.data[0]\n" +
-                "    - target: {fileID: 3300000, guid: " + guid + ", type: 3}\n      propertyPath: m_Mesh\n" +
                 "    - target: {fileID: 2300002, guid: " + guid + ", type: 3}\n      propertyPath: m_Enabled\n" +
-                "    - target: {fileID: 2300004, guid: ffffffffffffffffffffffffffffffff, type: 3}\n      propertyPath: m_Materials.Array.size\n";
-            CollectionAssert.AreEqual(new long[] { 2300000, 3300000 }, FileIdRebind.LookOverrideIds(text, guid).ToList());
+                "    - target: {fileID: 2300004, guid: ffffffffffffffffffffffffffffffff, type: 3}\n      propertyPath: m_Materials.Array.size\n" +
+                "  m_SourcePrefab: {fileID: 100100000, guid: " + guid + ", type: 3}\n";
+            CollectionAssert.AreEqual(new long[] { 2300000, 2300002 }, FileIdRebind.OverrideIds(text, guid).ToList());
         }
     }
 }
