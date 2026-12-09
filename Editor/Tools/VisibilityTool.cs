@@ -143,6 +143,8 @@ namespace SashaRX.UnityMeshLab
         {
             SceneChanges(OnSceneChanged, true);
             SelectionChanges(OnSelectionChanged, true);
+            // The tab's own renderer switches are no change to the scenes the kept places were read from.
+            VisibilityWalkingCache.OwnToggles = ownToggles;
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
             Updates(PreviewStep, true);
@@ -158,8 +160,8 @@ namespace SashaRX.UnityMeshLab
         {
             SelectionChanges(OnSelectionChanged, false);
             Updates(PreviewStep, false);
-            // The walking may change while the tab is away; it is read again when it comes back.
-            preview.Refresh();
+            // The walking stays: the scenes are still watched while the tab is away (a change marks it out of date), and
+            // what was read is kept (VisibilityWalkingCache), so coming back reads nothing again.
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             DropPaint();
             SaveWindowPreferences();
@@ -198,7 +200,9 @@ namespace SashaRX.UnityMeshLab
             // The editor is live while the scenes are read: a change from here on makes the run's result stale.
             runStale = false;
             ownToggles.Clear();
-            var walking = preview.Current(runSettings);
+            // Places read under player rules since changed in Project Settings are read again.
+            if (VisibilityWalkingCache.RulesChanged(now: true)) preview.Refresh();
+            var walking = preview.Current(runSettings) ?? VisibilityWalkingCache.Find(VisibilityWalking.Key(runSettings));
             var reading = new VisibilityScene.Reading(runSettings, walking);
             var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects);
             // In short main-thread steps, its plain-data work on a worker and a NavMesh built by Unity's asynchronous build.
@@ -466,9 +470,9 @@ namespace SashaRX.UnityMeshLab
             var s = state.settings;
             using (new EditorGUI.DisabledScope(Running))
             {
-                UiSection.Draw("Player", () => DrawPlayer(s));
-                UiSection.Draw("Places", () => DrawPlaces(s));
-                UiSection.Draw("Objects", () => DrawObjects(s));
+                UiSection.FoldBox("Visibility.Player", "Player", () => PlayerSummary(s), () => DrawPlayer(s));
+                UiSection.FoldBox("Visibility.Places", "Places", () => PlacesSummary(s), () => DrawPlaces(s));
+                UiSection.FoldBox("Visibility.Objects", "Objects", () => ObjectsSummary(s), () => DrawObjects(s));
                 if (UiSection.Fold(ref state.showBlockers, "What blocks the view", BlockersSummary(s)))
                     UiSection.Draw(null, () => DrawBlockers(s));
                 DrawTuning(s);
@@ -576,6 +580,13 @@ namespace SashaRX.UnityMeshLab
                     preview.Refresh();
                     Updates(PreviewStep, true);
                 }
+                else if (!preview.Outdated && !preview.Failed && preview.Walking != null && !preview.Busy && UiActions.Row("Read again",
+                        "The places are kept once read and taken again while the scenes stand as they were. Read them from the scenes anew.",
+                        UiTheme.RowWideButtonWidth))
+                {
+                    preview.ReadAgain(s);
+                    Updates(PreviewStep, true);
+                }
             }
         }
 
@@ -585,6 +596,47 @@ namespace SashaRX.UnityMeshLab
             s.staticOnly = UiFields.Check("Static only", "Only objects with a static flag are judged; the others still block the view.", s.staticOnly);
             s.mostlyHiddenShare = UiFields.Slider("Mostly hidden under, %",
                 "An object seen at fewer of its points than this is listed as mostly hidden.", s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
+        }
+
+        // The folds' headers while closed: what is set inside, so a fold can stay shut.
+        static string PlayerSummary(VisibilitySettings s)
+        {
+            string eyes = $"eye {s.eyeHeight:0.##} m";
+            if (s.crouchEyeHeight > 0f) eyes += $", crouch {s.crouchEyeHeight:0.##}";
+            if (s.jumpHeight > 0f) eyes += $", jump {s.jumpHeight:0.##}";
+            return $"{eyes}; radius {s.playerRadius:0.##} m; view {(s.maxDistance > 0f ? s.maxDistance.ToString("0.##") + " m" : "unlimited")}";
+        }
+
+        string PlacesSummary(VisibilitySettings s)
+        {
+            var on = new List<string>
+            {
+                s.denserAtEdges ? $"{s.edgeSpacing:0.##}–{s.viewpointSpacing:0.##} m" : $"grid {s.viewpointSpacing:0.##} m"
+            };
+            if (s.walkIntoRooms) on.Add("rooms");
+            if (s.parkour) on.Add($"parkour {s.climbHeight:0.##}/{s.jumpGap:0.##}/{s.dropHeight:0.##} m");
+            var layout = preview.Layout;
+            if (state.showEyes && layout != null && preview.Error == null)
+                on.Add($"{(preview.Shows(s) && !preview.Busy ? "" : "≈ ")}{layout.places.Length:N0} places");
+            else if (state.showEyes && preview.Busy) on.Add("reading…");
+            return string.Join(", ", on);
+        }
+
+        static string ObjectsSummary(VisibilitySettings s)
+        {
+            string text = $"{LayerNames(s.layers)}; mostly hidden under {s.mostlyHiddenShare * 100f:0.#}%";
+            return s.staticOnly ? text + "; static only" : text;
+        }
+
+        static string LayerNames(int mask)
+        {
+            if (mask == 0) return "no layers";
+            if (mask == ~0) return "every layer";
+            var names = new List<string>();
+            for (int i = 0; i < 32; i++)
+                if ((mask & (1 << i)) != 0)
+                    names.Add(string.IsNullOrEmpty(LayerMask.LayerToName(i)) ? i.ToString() : LayerMask.LayerToName(i));
+            return string.Join(", ", names);
         }
 
         // The blockers' fold header: what is on, so the fold can stay shut.

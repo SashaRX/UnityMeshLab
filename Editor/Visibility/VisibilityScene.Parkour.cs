@@ -55,7 +55,8 @@ namespace SashaRX.UnityMeshLab
         // already stands on (a point of it by the level's floor) is the level's own: Joined adds it, or Walk into rooms is off and it stays out. The level's unwalkable
         // part (an A* graph's nodes that are not Walkable) is never climbed onto: a built triangle near it is dropped first.
         internal static List<ProbeTriangle> Climbed(List<ProbeTriangle> built, List<ProbeTriangle> level, Parkour reach,
-            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default)
+            Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default,
+            int workers = 1)
         {
             var result = new List<ProbeTriangle>();
             if (built == null || level == null || built.Count == 0 || level.Count == 0 || reach.climb <= 0f && reach.gap <= 0f && reach.drop <= 0f
@@ -123,10 +124,14 @@ namespace SashaRX.UnityMeshLab
             {
                 var cells = new TriangleCells(from, far);
                 var next = new List<ProbeTriangle>();
+                // The pieces of a round are tested each on its own (workers at once, see Joined): a piece reached this round
+                // is climbed from only the next round, so the round's answers do not hang on each other's.
+                var now = new bool[count];
+                ForEach(count, workers, cancel, piece =>
+                    now[piece] = !reached[piece] && Reached(members[piece], built, cells, Departs));
                 for (int piece = 0; piece < count; piece++)
                 {
-                    cancel.ThrowIfCancellationRequested();
-                    if (reached[piece] || !Reached(members[piece], built, cells, Departs)) continue;
+                    if (!now[piece]) continue;
                     reached[piece] = true;
                     foreach (int i in members[piece]) next.Add(built[i]);
                 }

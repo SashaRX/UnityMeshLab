@@ -288,6 +288,80 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void WallTestsAskedByManyWorkersAtOnceAreAllMadeOnTheMainThread()
+        {
+            int main = Thread.CurrentThread.ManagedThreadId;
+            using (var cancel = new CancellationTokenSource())
+            {
+                var calls = new VisibilityScene.MainCalls(cancel.Token, inline: false);
+                Assert.GreaterOrEqual(calls.Workers, 1);
+                int wrongThread = 0;
+                var worker = Task.Run(() =>
+                {
+                    int yes = 0;
+                    Parallel.For(0, 400, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
+                    {
+                        if (calls.Call(() =>
+                            {
+                                if (Thread.CurrentThread.ManagedThreadId != main) Interlocked.Increment(ref wrongThread);
+                                return i % 4 == 0;
+                            }))
+                            Interlocked.Increment(ref yes);
+                    });
+                    return yes;
+                });
+                try
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    while (!worker.IsCompleted && clock.Elapsed.TotalSeconds < 10) calls.Pump(1.0, worker);
+                    Assert.IsTrue(worker.IsCompleted);
+                    Assert.AreEqual(100, worker.Result, "Each worker gets its own call's answer.");
+                    Assert.AreEqual(400, calls.Answered);
+                    Assert.AreEqual(0, wrongThread, "Every call is made on the thread that pumps.");
+                }
+                finally
+                {
+                    // A failed check leaves no worker waiting on a call: they stop at the token before it goes.
+                    cancel.Cancel();
+                    try { worker.Wait(2000); }
+                    catch (AggregateException) { /* cancelled while waiting: expected after a failure */ }
+                }
+            }
+        }
+
+        [Test]
+        public void RoomsAndParkourFoundOnManyWorkersMatchOneWorker()
+        {
+            ProbeTriangle T(Vector3 a, Vector3 b, Vector3 c) => new ProbeTriangle(a, b, c, Vector3.up, 0, false);
+            IEnumerable<ProbeTriangle> Quad(float x0, float z0, float x1, float z1, float y)
+            {
+                Vector3 a = new Vector3(x0, y, z0), b = new Vector3(x0, y, z1), c = new Vector3(x1, y, z1), d = new Vector3(x1, y, z0);
+                yield return T(a, b, c);
+                yield return T(a, c, d);
+            }
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10, 0f));
+            var built = new List<ProbeTriangle>(Quad(0, 0, 10, 10, 0f));
+            for (int k = 0; k < 12; k++)
+            {
+                built.AddRange(Quad(10.6f + k * 2.2f, 0, 12f + k * 2.2f, 10, .9f * (k % 3)));  // boxes and ledges in a row
+                built.AddRange(Quad(0, 10.2f + k * 3f, 10, 12.8f + k * 3f, 0f));             // rooms past the street's edge
+            }
+            // A wall test that is pure (any thread may make it): a wall along x = 17.
+            bool Blocked(Vector3 from, Vector3 to) => (from.x - 17f) * (to.x - 17f) < 0f;
+            var reach = new VisibilityScene.Parkour { climb = 2f, gap = 2.4f, drop = 4f, step = .4f };
+
+            var climbedOne = VisibilityScene.Climbed(built, street, reach, Blocked, null, default, 1);
+            var climbedMany = VisibilityScene.Climbed(built, street, reach, Blocked, null, default, 4);
+            CollectionAssert.AreEqual(climbedOne.Select(t => t.Center), climbedMany.Select(t => t.Center), "The same floors, in the same order.");
+            Assert.IsNotEmpty(climbedOne);
+
+            var joinedOne = VisibilityScene.Joined(built, street, VisibilityScene.RoomReach, Blocked, null, default, 1);
+            var joinedMany = VisibilityScene.Joined(built, street, VisibilityScene.RoomReach, Blocked, null, default, 4);
+            CollectionAssert.AreEqual(joinedOne.Select(t => t.Center), joinedMany.Select(t => t.Center), "The same rooms, in the same order.");
+            Assert.IsNotEmpty(joinedOne);
+        }
+
+        [Test]
         public void AWorkerWaitingForAWallTestStopsOnCancel()
         {
             var cancel = new CancellationTokenSource();
