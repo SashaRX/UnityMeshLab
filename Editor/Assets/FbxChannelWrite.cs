@@ -469,7 +469,9 @@ namespace SashaRX.UnityMeshLab
                 if (points > 0) UvtLog.Info($"[FBX Export] Preserved nearby lightmap seams with {points} duplicate control points; positions and UVs unchanged.");
             }
 
-            if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null)
+            // A variant written to another file is written whatever matches its source: the target may hold another
+            // variant, and only a target this session saved as is (SavedAsIs, above) is left untouched.
+            if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null && !isVariant)
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
                 run.outcome = FbxWriteOutcome.Unchanged;
