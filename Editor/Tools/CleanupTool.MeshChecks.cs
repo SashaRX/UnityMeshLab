@@ -346,7 +346,8 @@ namespace SashaRX.UnityMeshLab
             }
             if (fix && CanFix(check))
             {
-                FixRow(check);
+                var fixing = FixRow(check);
+                while (fixing.MoveNext()) yield return .5f * (fix && !stale ? 0f : 1f);
                 MarkStale(Touches(check), check);
                 var read = CheckRowSteps(check);
                 while (read.MoveNext()) yield return .5f + read.Current * .5f;
@@ -384,18 +385,20 @@ namespace SashaRX.UnityMeshLab
             report.states[(int)check] = CheckState.Checked;
         }
 
-        void FixRow(MeshCheck check)
+        // A row's fix, a mesh or a file a step.
+        IEnumerator<float> FixRow(MeshCheck check)
         {
             switch (check)
             {
-                case MeshCheck.Weld: FixMeshWeld(); break;
-                case MeshCheck.EmptyChannels: FixMeshStripUvs(); break;
-                case MeshCheck.Degenerate: FixMeshRemoveDegenerate(); break;
-                case MeshCheck.Duplicates: FixMeshRemoveDuplicateFaces(); break;
-                case MeshCheck.Unused: FixMeshRemoveUnusedVertices(); break;
-                case MeshCheck.Normals: FixMeshNormals(); break;
-                case MeshCheck.EmptySubmeshes: FixMeshEmptySubmeshes(); break;
-                case MeshCheck.FbxFile: FixFbxFiles(); break;
+                case MeshCheck.Weld: return FixMeshWeld();
+                case MeshCheck.EmptyChannels: return FixMeshStripUvs();
+                case MeshCheck.Degenerate: return FixMeshRemoveDegenerate();
+                case MeshCheck.Duplicates: return FixMeshRemoveDuplicateFaces();
+                case MeshCheck.Unused: return FixMeshRemoveUnusedVertices();
+                case MeshCheck.Normals: return FixMeshNormals();
+                case MeshCheck.EmptySubmeshes: return FixMeshEmptySubmeshes();
+                case MeshCheck.FbxFile: return FixFbxFiles();
+                default: return Enumerable.Empty<float>().GetEnumerator();
             }
         }
 
@@ -427,7 +430,8 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (string file in files)
             {
-                ReadFbxFile(file, entries);
+                var read = ReadFbxFile(file, entries, done / (float)total);
+                while (read.MoveNext()) yield return read.Current;
                 yield return ++done / (float)total;
             }
         }

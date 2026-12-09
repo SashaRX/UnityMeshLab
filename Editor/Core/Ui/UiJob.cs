@@ -332,6 +332,46 @@ namespace SashaRX.UnityMeshLab
         bool resting;
 
         /// <summary>
+        /// For a sliced step whose piece of work is pure (no Unity object): runs <paramref name="work"/> on a worker and yields
+        /// <paramref name="progress"/> each frame until it ends, the frame given back to the editor meanwhile; then hands its
+        /// result to <paramref name="take"/> on the main thread. An error of the work is thrown here, on the main thread.
+        /// When the job stops first (Cancel, a failure), the work's token is cancelled and a work still running is left
+        /// behind as a cancelled worker stage is (<see cref="LeaveBehind(string, string, Task, CancellationTokenSource)"/>).
+        /// <code>
+        /// var wait = UiJob.Wait("Reading the FBX", token => ReadFile(input, token), r => read = r, 0.5f);
+        /// while (wait.MoveNext()) yield return wait.Current;
+        /// </code>
+        /// </summary>
+        internal static IEnumerator<float> Wait<T>(string phase, Func<CancellationToken, T> work, Action<T> take, float progress)
+        {
+            string title = Current?.Title ?? "Mesh Lab";
+            var cancellation = new CancellationTokenSource();
+            var running = Task.Run(() => work(cancellation.Token), cancellation.Token);
+            bool over = false;
+            try
+            {
+                while (!running.IsCompleted)
+                {
+                    RestOfFrame();
+                    yield return progress;
+                }
+                over = true;
+                cancellation.Dispose();
+                // Complete here: the result, or the work's own error, is read without a wait.
+                take(running.GetAwaiter().GetResult());
+            }
+            finally
+            {
+                if (!over)
+                {
+                    cancellation.Cancel();
+                    if (running.IsCompleted) cancellation.Dispose();
+                    else LeaveBehind(title, phase, running, cancellation);
+                }
+            }
+        }
+
+        /// <summary>
         /// How many frames' slices of sliced stages have run (counted at the start of each): steps that share a count ran in
         /// one stretch, the editor held all along.
         /// </summary>

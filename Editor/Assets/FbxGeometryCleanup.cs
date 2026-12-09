@@ -291,11 +291,24 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="unityName"/> (sidecar mode, an entry with its optimised triangles): that
         /// replay would put back the polygons a cleanup takes out of the file.
         /// </summary>
-        internal static bool SidecarReplays(string assetPath, string unityName)
+        internal static bool SidecarReplays(string assetPath, string unityName) => Replayed(assetPath).Contains(unityName);
+
+        /// <summary>
+        /// The names of the meshes whose triangles the import replays from the sidecar (see <see cref="SidecarReplays"/>),
+        /// read on the main thread so the file's own work may run on a worker.
+        /// </summary>
+        internal static HashSet<string> Replayed(string assetPath)
         {
-            if (!PostprocessorDefineManager.IsEnabled()) return false;
-            var entry = SidecarStore.Load(assetPath)?.Find(unityName);
-            return entry?.optimizedTriangles != null && entry.optimizedTriangles.Length > 0;
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            if (!PostprocessorDefineManager.IsEnabled()) return names;
+            var data = SidecarStore.Load(assetPath);
+            if (data == null) return names;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            // The first entry of a name is the one the import finds (Uv2DataAsset.Find).
+            foreach (var entry in data.entries)
+                if (entry != null && seen.Add(entry.meshName ?? "") && entry.optimizedTriangles != null && entry.optimizedTriangles.Length > 0)
+                    names.Add(entry.meshName);
+            return names;
         }
 
         static string SidecarReason(string unityName)
@@ -321,18 +334,55 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="unityNames"/>. A file that cannot be read, or a build without the FBX
         /// Exporter package, is no clean file: the scan says why in <see cref="FbxCleanupScan.failure"/>.
         /// </summary>
-        internal static FbxCleanupScan Scan(string assetPath, IEnumerable<string> unityNames)
+        internal static FbxCleanupScan Scan(string assetPath, IEnumerable<string> unityNames) => ScanFile(ReadScan(assetPath, unityNames));
+
+        /// <summary>What a scan reads of Unity, taken on the main thread: <see cref="ScanFile"/> then runs on any thread.</summary>
+        internal sealed class ScanInput
         {
-            var scan = new FbxCleanupScan { path = assetPath };
+            internal string path, full, failure;
+            internal List<string> names;
+            internal HashSet<string> replayed;
+        }
+
+        /// <summary>The main-thread half of <see cref="Scan"/>: the file's place on disk and the sidecar's replayed meshes.</summary>
+        internal static ScanInput ReadScan(string assetPath, IEnumerable<string> unityNames)
+        {
+            var input = new ScanInput { path = assetPath, names = unityNames?.ToList() ?? new List<string>() };
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (string.IsNullOrEmpty(assetPath) || !assetPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
             {
-                scan.failure = "it is not an FBX file";
-                return scan;
+                input.failure = "it is not an FBX file";
+                return input;
             }
             try
             {
-                using var document = FbxSourceDocument.Load(AssetFilePath.Physical(assetPath));
+                input.full = AssetFilePath.Physical(assetPath);
+                input.replayed = Replayed(assetPath);
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                input.failure = ex.Message;
+                UvtLog.Warn($"[FBX Cleanup] '{assetPath}' could not be read: {ex.Message}");
+            }
+#endif
+            return input;
+        }
+
+        /// <summary>The file's half of <see cref="Scan"/>: no Unity object, so a worker may run it.</summary>
+        internal static FbxCleanupScan ScanFile(ScanInput input)
+        {
+            string assetPath = input.path;
+            var scan = new FbxCleanupScan { path = assetPath };
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (input.failure != null)
+            {
+                scan.failure = input.failure;
+                return scan;
+            }
+            var unityNames = input.names;
+            try
+            {
+                using var document = FbxSourceDocument.Load(input.full);
                 var match = Match(NodeNames(document), unityNames);
                 scan.missing.AddRange(match.missing);
                 scan.ambiguous.AddRange(match.ambiguous);
@@ -354,7 +404,7 @@ namespace SashaRX.UnityMeshLab
                         scan.kept[pair.Key] = $"every polygon of it is one of {plan.Words()}; removing them would leave no mesh, so it stays as it is";
                     else if (plan.Changes) scan.found[pair.Key] = plan;
                 }
-                foreach (var name in scan.found.Keys.Where(n => SidecarReplays(assetPath, n)).ToList())
+                foreach (var name in scan.found.Keys.Where(input.replayed.Contains).ToList())
                 {
                     scan.kept[name] = SidecarReason(name);
                     scan.found.Remove(name);
@@ -388,15 +438,61 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static FbxWriteOutcome Write(string assetPath, IReadOnlyCollection<string> unityNames, FbxCleanupFaults fixes, List<string> log = null)
         {
-            if (string.IsNullOrEmpty(assetPath) || fixes == FbxCleanupFaults.None) return FbxWriteOutcome.NotWritten;
+            var input = ReadWrite(assetPath, unityNames, fixes);
+            if (input == null) return FbxWriteOutcome.NotWritten;
+            using var edited = EditFile(input);
+            return Commit(edited, log);
+        }
+
+        /// <summary>What a cleanup's write reads of Unity, taken on the main thread by <see cref="ReadWrite"/>.</summary>
+        internal sealed class WriteInput
+        {
+            internal string path, full;
+            internal List<string> names;
+            internal FbxCleanupFaults fixes;
+            internal HashSet<string> replayed;
+        }
+
+        /// <summary>The file edited, not saved yet (<see cref="Commit"/> saves it); nothing to save when <see cref="Changed"/> is false.</summary>
+        internal sealed class Edited : IDisposable
+        {
+            internal WriteInput input;
+            internal FbxSourceDocument document;
+            internal readonly List<string> lines = new List<string>();
+            internal bool Changed => document != null;
+            public void Dispose()
+            {
+                document?.Dispose();
+                document = null;
+            }
+        }
+
+        /// <summary>
+        /// The main-thread half before the edit: the file's place, whether it may be rewritten (throws the refusal) and the
+        /// sidecar's replayed meshes. Null when there is nothing to do.
+        /// </summary>
+        internal static WriteInput ReadWrite(string assetPath, IReadOnlyCollection<string> unityNames, FbxCleanupFaults fixes)
+        {
+            if (string.IsNullOrEmpty(assetPath) || fixes == FbxCleanupFaults.None) return null;
             string full = AssetFilePath.Physical(assetPath);
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(assetPath);
             string refusal = ReadOnlyReason(assetPath, package?.source,
                 File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReadOnly) != 0);
             if (refusal != null) throw new InvalidOperationException(refusal + "; it is left as it is.");
-            var lines = new List<string>();
-            using (var document = FbxSourceDocument.Load(full))
+            return new WriteInput { path = assetPath, full = full, names = unityNames?.ToList(), fixes = fixes, replayed = Replayed(assetPath) };
+        }
+
+        /// <summary>
+        /// The file loaded and cleaned through the FBX SDK, not saved: no Unity object, so a worker may run it. Throws the
+        /// refusals <see cref="Write"/> names; the caller disposes what it returns.
+        /// </summary>
+        internal static Edited EditFile(WriteInput input, System.Threading.CancellationToken token = default)
+        {
+            var edited = new Edited { input = input };
+            var document = FbxSourceDocument.Load(input.full);
+            try
             {
+                var unityNames = input.names;
                 IEnumerable<KeyValuePair<string, int>> targets;
                 if (unityNames == null)
                     targets = Enumerable.Range(0, document.Meshes.Count).Select(i => new KeyValuePair<string, int>(document.Meshes[i].GetNodeCount() > 0
@@ -413,21 +509,45 @@ namespace SashaRX.UnityMeshLab
                 var plans = new Dictionary<int, FbxCleanupPlan>();
                 foreach (var target in targets)
                 {
+                    token.ThrowIfCancellationRequested();
                     if (plans.ContainsKey(target.Value)) continue;
-                    var plan = Plan(document.Meshes[target.Value], fixes);
+                    var plan = Plan(document.Meshes[target.Value], input.fixes);
                     if (!plan.Changes) continue;
-                    if (SidecarReplays(assetPath, target.Key))
+                    if (input.replayed.Contains(target.Key))
                         throw new InvalidOperationException(SidecarReason(target.Key) + "; the file is left as it is.");
                     plans[target.Value] = plan;
-                    lines.Add($"'{target.Key}': {plan.Words()} removed");
+                    edited.lines.Add($"'{target.Key}': {plan.Words()} removed");
                 }
-                if (plans.Count == 0) return FbxWriteOutcome.Unchanged;
+                if (plans.Count == 0)
+                {
+                    document.Dispose();
+                    return edited;
+                }
                 document.Clean(plans);
-                document.SaveAtomic(full);
+                token.ThrowIfCancellationRequested();
+                edited.document = document;
+                return edited;
             }
+            catch
+            {
+                document.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// The main-thread half after the edit: the file saved whole or not at all and imported again (Unity's import cannot
+        /// be split). Disposes the document.
+        /// </summary>
+        internal static FbxWriteOutcome Commit(Edited edited, List<string> log = null)
+        {
+            if (!edited.Changed) return FbxWriteOutcome.Unchanged;
+            string assetPath = edited.input.path;
+            try { edited.document.SaveAtomic(edited.input.full); }
+            finally { edited.Dispose(); }
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-            log?.AddRange(lines);
-            foreach (string line in lines) UvtLog.Info($"[FBX Cleanup] {line} -> {assetPath}");
+            log?.AddRange(edited.lines);
+            foreach (string line in edited.lines) UvtLog.Info($"[FBX Cleanup] {line} -> {assetPath}");
             return FbxWriteOutcome.Written;
         }
 

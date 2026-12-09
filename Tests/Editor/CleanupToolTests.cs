@@ -79,7 +79,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(1, Get(unused[0], "count"));
                 Assert.IsEmpty((IList)Get(report, "unreadMeshes"));
 
-                typeof(CleanupTool).GetMethod("FixMeshRemoveUnusedVertices", Private).Invoke(tool, null);
+                // The fix runs a mesh a step, as the row's job runs it: every step taken here.
+                var fixing = (IEnumerator)typeof(CleanupTool).GetMethod("FixMeshRemoveUnusedVertices", Private).Invoke(tool, null);
+                while (fixing.MoveNext()) { }
                 edited = filter.sharedMesh;
                 Assert.AreNotSame(mesh, edited, "the asset mesh is edited in a scene copy");
                 Assert.IsTrue(edited.isReadable);

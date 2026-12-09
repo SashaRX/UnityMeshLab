@@ -610,6 +610,53 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void WaitRunsAPieceOfASlicedStageOnAWorkerAndTakesItsResultOnTheMainThread()
+        {
+            int main = Thread.CurrentThread.ManagedThreadId;
+            int workThread = 0, takeThread = 0, result = 0;
+            IEnumerator<float> Steps()
+            {
+                var wait = UiJob.Wait("Adding", token => { workThread = Thread.CurrentThread.ManagedThreadId; Busy(0.03); return 42; },
+                    r => { result = r; takeThread = Thread.CurrentThread.ManagedThreadId; }, 0.5f);
+                while (wait.MoveNext()) yield return wait.Current;
+                yield return 1f;
+            }
+            job = new UiJob("Wait").InSlices("Sliced", Steps);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            Assert.AreEqual(42, result);
+            Assert.AreNotEqual(main, workThread, "The piece ran on a worker");
+            Assert.AreEqual(main, takeThread, "Its result is taken on the main thread");
+        }
+
+        [Test]
+        public void ACancelledWaitCancelsItsWorkersToken()
+        {
+            var started = new ManualResetEventSlim();
+            bool sawCancel = false;
+            IEnumerator<float> Steps()
+            {
+                var wait = UiJob.Wait("Waiting", token =>
+                {
+                    started.Set();
+                    var clock = Stopwatch.StartNew();
+                    while (!token.IsCancellationRequested && clock.ElapsedMilliseconds < TimeoutMs) Thread.SpinWait(1000);
+                    sawCancel = token.IsCancellationRequested;
+                    return 0;
+                }, _ => { }, 0.5f);
+                while (wait.MoveNext()) yield return wait.Current;
+            }
+            job = new UiJob("Wait cancelled").InSlices("Sliced", Steps);
+            Assert.IsTrue(job.Start(pump: false));
+            PumpUntil(job, () => started.IsSet, "The worker started");
+            job.Cancel();
+            Pump(job);
+            var clock2 = Stopwatch.StartNew();
+            while (!sawCancel && clock2.ElapsedMilliseconds < TimeoutMs) Thread.SpinWait(1000);
+            Assert.IsTrue(sawCancel, "The worker was told to stop");
+        }
+
+        [Test]
         public void TheSliceBudgetLeavesTheEditorMostOfAFrame()
         {
             Assert.LessOrEqual(UiJob.SliceSeconds, 0.008, "A frame's slices hold the editor at most 8 ms");

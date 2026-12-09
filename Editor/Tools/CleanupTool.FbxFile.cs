@@ -38,10 +38,14 @@ namespace SashaRX.UnityMeshLab
         // A file's meshes with faults, of those the checked meshes show (a file's other meshes are
         // not this model's), matched by the node Unity names each mesh after. What could not be
         // read is kept apart: such a file is not reported clean.
-        void ReadFbxFile(string path, List<MeshEntry> entries)
+        // The file is read through the FBX SDK on a worker; the frame is the editor's meanwhile.
+        IEnumerator<float> ReadFbxFile(string path, List<MeshEntry> entries, float progress)
         {
             var names = entries.Where(e => e.fbxMesh != null && AssetDatabase.GetAssetPath(e.fbxMesh) == path).Select(e => e.fbxMesh.name);
-            var scan = FbxGeometryCleanup.Scan(path, names);
+            var input = FbxGeometryCleanup.ReadScan(path, names);
+            FbxCleanupScan scan = null;
+            var wait = UiJob.Wait("Reading " + path, _ => FbxGeometryCleanup.ScanFile(input), read => scan = read, progress);
+            while (wait.MoveNext()) yield return wait.Current;
             foreach (var pair in scan.found)
                 meshReport.fbxFindings.Add(new FbxFileFinding { path = path, mesh = pair.Key, plan = pair.Value });
             if (scan.Incomplete) meshReport.fbxUnread.Add(scan.Unread());
@@ -67,16 +71,33 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Each file with faults cleaned and imported again; a file that cannot be is left as it is, with the reason.
-        void FixFbxFiles()
+        // A file a step: its faults removed through the FBX SDK on a worker, then saved and imported on the main thread.
+        IEnumerator<float> FixFbxFiles()
         {
             meshReport.fbxFixRefusals.Clear();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             foreach (var file in meshReport.fbxFindings.GroupBy(f => f.path).ToList())
             {
                 var log = new List<string>();
+                FbxGeometryCleanup.Edited edited = null;
+                Exception failed = null;
+                FbxGeometryCleanup.WriteInput input = null;
+                try { input = FbxGeometryCleanup.ReadWrite(file.Key, file.Select(f => f.mesh).ToList(), FbxCleanupFaults.All); }
+                catch (Exception ex) { failed = ex; }
+                if (input != null && failed == null)
+                {
+                    var wait = UiJob.Wait<(FbxGeometryCleanup.Edited, Exception)>("Cleaning " + file.Key, token =>
+                    {
+                        try { return (FbxGeometryCleanup.EditFile(input, token), (Exception)null); }
+                        catch (Exception ex) when (!(ex is OperationCanceledException)) { return (null, ex); }
+                    }, done => (edited, failed) = done, 0f);
+                    while (wait.MoveNext()) yield return wait.Current;
+                }
+                if (input == null && failed == null) continue;
                 try
                 {
-                    var outcome = FbxGeometryCleanup.Write(file.Key, file.Select(f => f.mesh).ToList(), FbxCleanupFaults.All, log);
+                    if (failed != null) throw failed;
+                    var outcome = FbxGeometryCleanup.Commit(edited, log);
                     if (outcome == FbxWriteOutcome.Unchanged) UvtLog.Info($"[Cleanup] '{file.Key}': nothing left to clean.");
                 }
                 catch (FbxExport.PostCommitException ex)
@@ -92,6 +113,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 #endif
+            yield break;
         }
     }
 }

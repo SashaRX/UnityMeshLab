@@ -1663,15 +1663,17 @@ namespace SashaRX.UnityMeshLab
                 meshReport.duplicateEntries.Add(new DegenerateEntry { entry = e, count = copies, keepsFaces = keepsFaces });
         }
 
-        void FixMeshWeld()
+        // A mesh a step: the job gives the editor its frame between two meshes.
+        IEnumerator<float> FixMeshWeld()
         {
-            if (meshReport == null || meshReport.weldCandidates.Count == 0) return;
+            if (meshReport == null || meshReport.weldCandidates.Count == 0) yield break;
 
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Batch Weld");
             int welded = 0;
 
             foreach (var e in meshReport.weldCandidates)
             {
+                yield return 0f;
                 if (!MeshHygieneUtility.PrepareWritable(e, "Batch Weld", out var mesh))
                     continue;
 
@@ -1689,9 +1691,10 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"Batch weld complete: {welded} mesh(es) welded.");
         }
 
-        void FixMeshRemoveDegenerate()
+        // A mesh a step: the job gives the editor its frame between two meshes.
+        IEnumerator<float> FixMeshRemoveDegenerate()
         {
-            if (meshReport == null || meshReport.degenerateEntries.Count == 0) return;
+            if (meshReport == null || meshReport.degenerateEntries.Count == 0) yield break;
 
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Remove Degenerate Triangles");
             int totalRemoved = 0;
@@ -1699,6 +1702,7 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var entry in meshReport.degenerateEntries)
             {
+                yield return 0f;
                 if (entry.keepsFaces) continue;
                 if (!MeshHygieneUtility.PrepareWritable(entry.entry, "Remove Degenerate Triangles", out var mesh))
                     continue;
@@ -1726,9 +1730,10 @@ namespace SashaRX.UnityMeshLab
                 + "on such a mesh (a save would refuse the edit). Remove them in the DCC and reimport.";
         }
 
-        void FixMeshRemoveDuplicateFaces()
+        // A mesh a step: the job gives the editor its frame between two meshes.
+        IEnumerator<float> FixMeshRemoveDuplicateFaces()
         {
-            if (meshReport == null || meshReport.duplicateEntries.Count == 0) return;
+            if (meshReport == null || meshReport.duplicateEntries.Count == 0) yield break;
 
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Remove Duplicate Faces");
             int totalRemoved = 0;
@@ -1736,6 +1741,7 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var entry in meshReport.duplicateEntries)
             {
+                yield return 0f;
                 if (entry.keepsFaces) continue;
                 if (!MeshHygieneUtility.PrepareWritable(entry.entry, "Remove Duplicate Faces", out var mesh))
                     continue;
@@ -1751,9 +1757,10 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"Removed {totalRemoved} duplicate face(s) across {affected} mesh(es).");
         }
 
-        void FixMeshRemoveUnusedVertices()
+        // A mesh a step: the job gives the editor its frame between two meshes.
+        IEnumerator<float> FixMeshRemoveUnusedVertices()
         {
-            if (meshReport == null || meshReport.unusedVertEntries.Count == 0) return;
+            if (meshReport == null || meshReport.unusedVertEntries.Count == 0) yield break;
 
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Remove Unused Vertices");
             int totalRemoved = 0;
@@ -1761,6 +1768,7 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var entry in meshReport.unusedVertEntries)
             {
+                yield return 0f;
                 if (entry.hasBlendShapes)
                 {
                     UvtLog.Warn($"[Cleanup] Skipped '{entry.entry.originalMesh?.name}' — blend shapes present.");
@@ -1863,15 +1871,17 @@ namespace SashaRX.UnityMeshLab
             return imported != null && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(imported));
         }
 
-        void FixMeshStripUvs()
+        // A mesh a step: the job gives the editor its frame between two meshes.
+        IEnumerator<float> FixMeshStripUvs()
         {
-            if (meshReport == null || meshReport.emptyUvEntries.Count == 0) return;
+            if (meshReport == null || meshReport.emptyUvEntries.Count == 0) yield break;
 
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Strip Empty Channels");
             int stripped = 0;
 
             foreach (var uvEntry in meshReport.emptyUvEntries)
             {
+                yield return 0f;
                 var entry = uvEntry.entry;
                 var channels = uvEntry.channels;
                 if (!MeshHygieneUtility.PrepareWritable(entry, "Strip Empty Channels", out var mesh))

@@ -10,6 +10,7 @@
 # Tetrahedralize), named in the reason.
 
 # --- No hold: the task is read after IsCompleted, or the wait is on a worker -------------
+Editor/Core/Ui/UiJob.cs | block-wait | 1 | UiJob.Wait reads the worker's result after IsCompleted.
 Editor/Framework/PreviewWork.cs | block-wait | 1 | Read after IsCompleted: the preview task has ended.
 Editor/Framework/UvCanvasView.cs | block-wait | 1 | Read after IsCompleted: the preview task has ended.
 Editor/Probes/ProbeOutdoorOptimizer.cs | block-wait | 4 | Each read after a sliced loop of `while (!task.IsCompleted) yield`.
