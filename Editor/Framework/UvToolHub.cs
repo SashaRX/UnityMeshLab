@@ -2541,17 +2541,7 @@ namespace SashaRX.UnityMeshLab
             // the import. DeleteAsset needs no project-wide Refresh.
             var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
             string fbxPath = selectedFbxPath, label = selectedResetLabel;
-            bool started = ModelReimport.Start("Reset UV2", new[] { fbxPath }, () =>
-                {
-                    BeforeAssetWrite();
-                    SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbxPath });
-                    var imp = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
-                    if (imp != null)
-                    {
-                        if (imp.generateSecondaryUV) imp.generateSecondaryUV = false;
-                        if (imp.isReadable) imp.isReadable = false;
-                    }
-                },
+            bool started = ModelReimport.Start("Reset UV2", new[] { fbxPath }, BeforeAssetWrite,
                 outcome =>
                 {
                     try
@@ -2572,6 +2562,17 @@ namespace SashaRX.UnityMeshLab
                         Repaint();
                     }
                     finally { previewWrite?.Dispose(); }
+                },
+                // The sidecar deleted and the importer set in the import's own step: a Cancel before it changes nothing.
+                fbx =>
+                {
+                    SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx });
+                    var imp = AssetImporter.GetAtPath(fbx) as ModelImporter;
+                    if (imp != null)
+                    {
+                        if (imp.generateSecondaryUV) imp.generateSecondaryUV = false;
+                        if (imp.isReadable) imp.isReadable = false;
+                    }
                 });
             if (!started) previewWrite?.Dispose();
         }
