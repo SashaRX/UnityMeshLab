@@ -43,6 +43,12 @@ namespace SashaRX.UnityMeshLab
             if (stack.finalBlur != null && stack.finalBlur.IsOn)
                 for (int m = 0; m < meshes.Count; m++)
                     VertexSmoothing.Apply(results[m], meshes[m], stack.finalBlur);
+            if (stack.matchLods)
+            {
+                var map = VertexLodMatch.Map(meshes, cancelled);
+                if (map == null) return null;
+                VertexLodMatch.Apply(map, results);
+            }
             return results;
         }
 

@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+- Baking: **Match LODs** (on by default) for Vertices ▸ AO (under Post-Processing) and Vertices ▸ Colours (under the Stack). Every lower LOD takes LOD0's value at the nearest point of LOD0's surface, one facing its way (so a thin wall's other side is not read), interpolated over that triangle's corners: the AO or colours no longer jump when the LODs switch. Applied after the blurs and levels, to the preview, Apply, the FBX save and Export Variants alike; off in Hierarchy mode, where there are no LODs. `VertexLodMatch` (`Editor/VertexPaint/`) is the pure map and apply, for any per-vertex value.
+
 ### Fixed
 - Saving several FBX files from the hub no longer holds the editor for the whole save: the files are written one by one as a job, the strip at the bottom of the window naming the file being written, the editor drawing between two files and Cancel stopping before the next one (the files not reached keep their edits unsaved). One file's write is still one step that holds the editor until it is done, and a save run by a tool's path chooser or in batch mode is still written at once. While it runs the model stays as it is: a selection change waits for the save. Two files of one save can no longer be given one new path (the second would have replaced the first).
 - A setting's box (`UiFields.Check`, the optional tag and layer boxes) could not be ticked under an indented section: the label-less toggle drew its box outside its own place by the indent (UV2 Transfer's **Atlas per mesh** under the Repack stage). The box is now drawn without the indent.
