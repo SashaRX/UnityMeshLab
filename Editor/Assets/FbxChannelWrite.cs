@@ -248,7 +248,7 @@ namespace SashaRX.UnityMeshLab
             // (Wheel_LOD0 showing Wheel) takes the recreated mesh after the import.
             // Written by this session from these very meshes and untouched since: nothing to write, known before any import.
             Hash128? savedContent = validationOnly || hasStructure || shadingSelection != null ? null : SavedContent(sourceFbxPath, entries, intent);
-            if (savedContent.HasValue && SavedAsIs(targetFbxPath, savedContent.Value))
+            if (savedContent.HasValue && SavedAsIs(sourceFbxPath, targetFbxPath, savedContent.Value))
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': nothing changed since its last save; file left as is.");
                 run.outcome = FbxWriteOutcome.Unchanged;
@@ -575,7 +575,7 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Verbose(ex.ToString());
                 }
             }
-            if (configured && !hasStructure && shadingSelection == null && savedContent.HasValue) RememberSaved(targetFbxPath, savedContent.Value);
+            if (configured && !hasStructure && shadingSelection == null && savedContent.HasValue) RememberSaved(sourceFbxPath, targetFbxPath, savedContent.Value);
             run.outcome = configured ? FbxWriteOutcome.Written : FbxWriteOutcome.WrittenUnconfigured;
             run.over = true;
         }
@@ -1019,10 +1019,25 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Whether <paramref name="targetFbxPath"/> was written by this session from <paramref name="content"/> and is as it was left.</summary>
-        internal static bool SavedAsIs(string targetFbxPath, Hash128 content)
-            => lastSaved.TryGetValue(targetFbxPath, out var saved) && saved.content == content && saved.stamp != null && saved.stamp == FileStamp(targetFbxPath);
+        internal static bool SavedAsIs(string sourceFbxPath, string targetFbxPath, Hash128 content)
+        {
+            if (!lastSaved.TryGetValue(targetFbxPath, out var saved) || saved.content != content) return false;
+            string stamp = SavedStamp(sourceFbxPath, targetFbxPath);
+            return stamp != null && saved.stamp == stamp;
+        }
 
-        static void RememberSaved(string targetFbxPath, Hash128 content) => lastSaved[targetFbxPath] = (content, FileStamp(targetFbxPath));
+        static void RememberSaved(string sourceFbxPath, string targetFbxPath, Hash128 content)
+            => lastSaved[targetFbxPath] = (content, SavedStamp(sourceFbxPath, targetFbxPath));
+
+        // A variant written from another file is as it was left only while that source, read for everything the
+        // working meshes leave alone, and its import settings are as they were too.
+        static string SavedStamp(string sourceFbxPath, string targetFbxPath)
+        {
+            string target = FileStamp(targetFbxPath);
+            if (target == null || string.Equals(sourceFbxPath, targetFbxPath, StringComparison.OrdinalIgnoreCase)) return target;
+            string source = FileStamp(sourceFbxPath);
+            return source == null ? null : target + "|" + source;
+        }
 
         /// <summary>
         /// Whether a save of <paramref name="entries"/> into <paramref name="sourceFbxPath"/> would write a channel for
@@ -1031,7 +1046,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, ICollection<string> skip = null)
         {
-            if (SavedAsIs(sourceFbxPath, SavedContent(sourceFbxPath, entries, intent))) return false;
+            if (SavedAsIs(sourceFbxPath, sourceFbxPath, SavedContent(sourceFbxPath, entries, intent))) return false;
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             bool fileNormals = importer != null && importer.importNormals == ModelImporterNormals.Import;
             var capture = new Capture
