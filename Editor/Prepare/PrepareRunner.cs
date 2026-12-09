@@ -209,20 +209,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // A scene object: all of one run in one Undo step. The steps that change its model record no Undo (a file's
-        // change has none), so in a sliced run the group stays open over the frames they take.
+        // A scene object: its steps in one Undo step. The steps that change its model record no Undo (a file's
+        // change has none) and a sliced run gives the editor its frames while they work, so the group opens
+        // only around the steps that change the object, which run in one call: nothing the user did meanwhile
+        // falls into it.
         static IEnumerator<float> RunObject(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply, bool sliced, Action<PrepareResult> over)
-        {
-            Undo.IncrementCurrentGroup();
-            int group = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName($"Prepare {target.Name}");
-            try
-            {
-                using var run = RunSteps(new PrepareContext(target, target.SceneObject, true), steps, apply, sliced, over);
-                while (run.MoveNext()) yield return run.Current;
-            }
-            finally { Undo.CollapseUndoOperations(group); }
-        }
+            => RunSteps(new PrepareContext(target, target.SceneObject, true), steps, apply, sliced, over);
 
         // A model: the steps that change its importer apply first (the model is reimported), then
         // its prefab variant is opened on the result for the others, and saved when they changed it.
@@ -372,7 +364,11 @@ namespace SashaRX.UnityMeshLab
                 over(NotSaved(new PrepareResult(context.Target, Ordered(steps, done), true), changed + blocked));
                 yield break;
             }
-            done.AddRange(Pass(context, rest.Except(waited).ToList(), true));
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName($"Prepare {context.Target.Name}");
+            try { done.AddRange(Pass(context, rest.Except(waited).ToList(), true)); }
+            finally { Undo.CollapseUndoOperations(group); }
             over(new PrepareResult(context.Target, Ordered(steps, done), true));
         }
 
