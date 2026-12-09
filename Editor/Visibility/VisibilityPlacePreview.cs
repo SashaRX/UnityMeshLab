@@ -3,7 +3,8 @@
 // (it may build a NavMesh from the colliders) once a setting it depends on has stopped changing; the places are laid out
 // on a worker (VisibilityPlaces) each time a place setting changes. A change in the scenes marks the walking out of date
 // and the tab offers to read it again: a NavMesh build is too slow to follow every edit. The read is a job (UiJob), so it
-// stands in the window's strip and its Cancel works like any other; a NavMesh is still read or built in one call.
+// stands in the window's strip and its Cancel works like any other; it runs in short main-thread steps
+// (VisibilityScene.WalkingRead), its plain-data work on a worker.
 
 using System;
 using System.Globalization;
@@ -128,25 +129,26 @@ namespace SashaRX.UnityMeshLab
             int stamp = ++readStamp;
             VisibilityWalking walking = null;
             string error = null;
-            var job = new UiJob("Visibility places").AtOnce("Reading where the player walks", () =>
-            {
-                try { walking = VisibilityScene.ReadWalking(copy, out error); }
-                catch (Exception ex)
-                {
-                    walking = null;
-                    error = ex.Message;
-                    UvtLog.Warn("[Visibility] Reading the places for the preview failed: " + ex.Message);
-                }
-            });
-            job.Then((outcome, _) =>
+            var read = new VisibilityScene.WalkingRead(copy, inSteps: true);
+            var job = new UiJob("Visibility places").InSlices("Reading where the player walks", read.Run,
+                VisibilityScene.WalkingRead.SliceSeconds, () => read.Doing);
+            job.Then((outcome, failure) =>
             {
                 if (ReferenceEquals(reading, job)) reading = null;
+                // A read given up, or one for the scenes as they were (Refresh, a scene change), gives nothing.
                 if (stamp != readStamp) return;
                 pendingWalkKey = null;
+                walking = outcome == UiJobOutcome.Done ? read.Walking : null;
+                error = read.Error;
                 if (outcome == UiJobOutcome.Cancelled)
                 {
                     walking = null;
                     error = "Cancelled: change a setting or Refresh to read the places again.";
+                }
+                else if (outcome == UiJobOutcome.Failed)
+                {
+                    walking = null;
+                    error = failure?.Message ?? "Reading the places failed.";
                 }
                 Walking = walking;
                 Error = error;
