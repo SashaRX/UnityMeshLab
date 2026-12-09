@@ -129,6 +129,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void NoReachFindsNothingOnEitherTree()
+        {
+            Scene(out var vertices, out var triangles);
+            bool was = TriangleRays.UseNative;
+            try
+            {
+                foreach (bool native in new[] { true, false })
+                {
+                    TriangleRays.UseNative = native;
+                    using var rays = TriangleRays.Build(vertices, triangles);
+                    Assert.AreEqual(-1, rays.FindNearest(new Vector3(20, 1, 20), 0f).triangleIndex, "native " + native);
+                }
+            }
+            finally
+            {
+                TriangleRays.UseNative = was;
+            }
+        }
+
+        [Test]
         public void WithoutThePluginTheManagedTreeAnswers()
         {
             Scene(out var vertices, out var triangles);
