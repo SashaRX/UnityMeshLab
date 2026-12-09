@@ -24,6 +24,9 @@ namespace SashaRX.UnityMeshLab
         // Stopwatch ticks spent while a dialog waited for the user (UiDialogs), left out of every span open meanwhile.
         static long answeringTicks;
 
+        /// <summary>Hears every span logged (where, seconds): Diagnostics' smoke run counts them per stage.</summary>
+        internal static event Action<string, double> Reported;
+
         /// <summary>Tests: the last line a span logged.</summary>
         internal static string LastReport { get; private set; }
 
@@ -93,6 +96,7 @@ namespace SashaRX.UnityMeshLab
             string after = lastPressed != null && now - seconds - pressedAt <= PressReach ? $" after '{lastPressed}'" : "";
             LastReport = $"[Hold] {where}{after} held the editor {seconds * 1000:F0} ms in one call. Work over 100 ms belongs in a UiJob (a worker stage or slices).";
             UvtLog.Warn(LastReport);
+            Reported?.Invoke(where + after, seconds);
         }
     }
 }

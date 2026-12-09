@@ -676,6 +676,23 @@ namespace SashaRX.UnityMeshLab
         // Async entry — button-click path; editor main thread stays responsive.
         Task ExecFullPipelineAsync() => ExecFullPipelineImpl("FullPipeline", useAsync: true);
 
+        /// <summary>
+        /// The Full Pipeline as its button runs it (awaited, the editor drawing between its steps), for a caller with no
+        /// tab: Diagnostics' smoke run, over a workflow it bound to a context of its own. Whether the run completed, and
+        /// whether a Cancel stopped it. Refused (not completed, not cancelled) while another operation of this workflow runs.
+        /// </summary>
+        internal async Task<(bool completed, bool cancelled)> RunFullPipelineUnshown()
+        {
+            if (_pipelineInFlight) return (false, false);
+            _pipelineInFlight = true;
+            try
+            {
+                bool completed = await ExecFullPipelineImpl("FullPipeline", useAsync: true);
+                return (completed, fullPipelineCancelled);
+            }
+            finally { _pipelineInFlight = false; }
+        }
+
         // The full pipeline with its diagnostics (an armed capture, the benchmark session, the forward run kept
         // for Reverse UV); a run over some meshes (pipelineScope) takes the same path. True when it completed.
         async Task<bool> ExecFullPipelineImpl(string runLabel, bool useAsync)
