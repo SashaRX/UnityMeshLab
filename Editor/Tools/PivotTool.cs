@@ -82,6 +82,8 @@ namespace SashaRX.UnityMeshLab
         string draftFor;
         /// <summary>The draft node picked in the tree; the node in rename, with its text; the row a drag stands on.</summary>
         int selectedItem, renaming = -1, dropTarget = -1, dragCandidate = -1;
+        // The row under the cursor: lit, and its eye shown, as in the Hierarchy.
+        int hoverItem = -1;
         // The rows picked with Ctrl / Cmd beside the picked one: their meshes go into its mesh (Merge Meshes).
         readonly HashSet<int> mergePicked = new HashSet<int>();
         string renameText;
@@ -120,6 +122,8 @@ namespace SashaRX.UnityMeshLab
             SelectionChanges(MarkStale, true);
             EditorApplication.hierarchyChanged -= MarkStale;
             EditorApplication.hierarchyChanged += MarkStale;
+            SceneVisibilityManager.visibilityChanged -= Repaint;
+            SceneVisibilityManager.visibilityChanged += Repaint;
             SceneView.RepaintAll();
         }
 
@@ -128,6 +132,7 @@ namespace SashaRX.UnityMeshLab
         {
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
+            SceneVisibilityManager.visibilityChanged -= Repaint;
             ShowUnityTools();
             SaveWindowPreferences();
             SceneView.RepaintAll();
@@ -137,6 +142,7 @@ namespace SashaRX.UnityMeshLab
         {
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
+            SceneVisibilityManager.visibilityChanged -= Repaint;
             ShowUnityTools();
         }
 
@@ -394,9 +400,13 @@ namespace SashaRX.UnityMeshLab
                 treeScroll = EditorGUILayout.BeginScrollView(treeScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(height));
                 UiList.InView(treeScroll.y, height, treeRows.Count, out int first, out int last);
                 GUILayout.Space(first * UiTheme.RowHeight);
-                for (int r = first; r < last; r++) DrawNodeRow(treeRows[r].id, treeRows[r].depth);
+                int hoverBefore = hoverItem;
+                if (Event.current.type == EventType.MouseMove) hoverItem = -1;
+                bool focused = EditorWindow.focusedWindow is UvToolHub;
+                for (int r = first; r < last; r++) DrawNodeRow(treeRows[r].id, treeRows[r].depth, focused);
                 GUILayout.Space((treeRows.Count - last) * UiTheme.RowHeight);
                 EditorGUILayout.EndScrollView();
+                if (hoverItem != hoverBefore) Repaint();
                 if (Event.current.type == EventType.DragExited) dropTarget = -1;
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -405,51 +415,71 @@ namespace SashaRX.UnityMeshLab
                 }
                 DrawTreeActions();
             }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot. " +
+               "The eye at the left hides a node with all below it in the Scene view and the 3D view (Alt + click: the node alone). " +
                "Drag a node onto another to put it under it, rename it (F2), add empty nodes (right click for the row's menu): the edits " +
                "wait for Apply Names & Hierarchy. A double click frames the node's object.");
         }
 
-        void DrawNodeRow(int id, int depth)
+        void DrawNodeRow(int id, int depth, bool focused)
         {
             var item = draft.Items[id];
             var row = GUILayoutUtility.GetRect(0f, UiTheme.RowHeight, GUILayout.ExpandWidth(true));
-            float indent = depth * UiTheme.CheckWidth;
+            var parts = UiTree.Layout(row, depth);
+            var e = Event.current;
+            if (e.type == EventType.MouseMove && row.Contains(e.mousePosition)) hoverItem = id;
+            bool hovered = hoverItem == id;
+            bool picked = id == selectedItem || mergePicked.Contains(id);
+
+            UiTree.Band(parts, picked, hovered, focused);
+            if (dropTarget == id && e.type == EventType.Repaint) EditorGUI.DrawRect(parts.band, UiTheme.DropZoneHover);
+
+            // The eye: Unity's own scene visibility of the node's object (none for a new empty node, which has no object yet).
+            var shownAt = ShownAt(item);
+            if (UiTree.Eye(parts.eye, UiTree.VisibilityOf(shownAt), hovered))
+            {
+                UiTree.ToggleHidden(shownAt, e.alt);
+                Repaint();
+            }
+
             if (item.children.Count > 0)
             {
                 bool open = !folded.Contains(id);
-                bool now = EditorGUI.Foldout(new Rect(row.x + indent, row.y, UiTheme.CheckWidth, row.height), open, GUIContent.none, true);
+                bool now = UiTree.Foldout(parts.fold, open);
                 if (now != open)
                 {
-                    if (now) folded.Remove(id);
-                    else folded.Add(id);
+                    // Alt opens or closes everything below it too, as in the Hierarchy.
+                    foreach (var (below, _) in e.alt ? draft.Walk(id) : new[] { (item, depth) })
+                    {
+                        if (now) folded.Remove(below.id);
+                        else if (below.children.Count > 0) folded.Add(below.id);
+                    }
                 }
             }
-            var label = new Rect(row.x + indent + UiTheme.CheckWidth, row.y, Mathf.Max(0f, row.width - indent - UiTheme.CheckWidth), row.height);
-            var e = Event.current;
 
             if (id == renaming)
             {
-                DrawRenameField(label);
+                DrawRenameField(parts.label);
                 return;
             }
 
-            if (dropTarget == id && e.type == EventType.Repaint) EditorGUI.DrawRect(row, UiTheme.DropZoneHover);
-            string kind = id == 0 ? "root" : item.source < 0 ? "empty" : item.hasMesh ? "mesh" : "group";
+            string kind = id == 0 ? "the model's root" : item.source < 0 ? "a new empty node" : item.hasMesh ? "a node with a mesh" : "a node without a mesh";
             string change = PivotHierarchyDraft.IsNew(item) ? "  new"
                 : draft.IsRenamed(item) ? $"  was '{target.nodes[item.source].name}'" + (draft.IsMoved(item) ? ", moved" : "")
                 : draft.IsMoved(item) ? "  moved" : "";
             bool changed = change.Length > 0;
-            var content = new GUIContent($"{item.name}  ({kind}){change}", id == 0
+            if (mergePicked.Contains(id)) change += "  + merge";
+            var content = new GUIContent(item.name, id == 0
                 ? "The model's root: its pivot is the model's. Moving it moves every mesh of the file. Drop a node here to put it at the top."
                 : item.source < 0 ? "A new empty node: it is made in the FBX by Apply Names & Hierarchy. Drag nodes onto it to group them."
-                : $"'{target.nodes[item.source].path}': click to place its pivot, F2 to rename, drag onto another node to move it under that one, double click to frame it, right click for its menu.");
+                : $"'{target.nodes[item.source].path}' ({kind}): click to place its pivot, F2 to rename, drag onto another node to move it under that one, double click to frame it, right click for its menu.");
+            var label = parts;
             if (changed && e.type == EventType.Repaint)
             {
-                UiStatus.Icon(new Rect(label.xMax - UiTheme.RowHeight, label.y, UiTheme.RowHeight, label.height), UiState.Stale);
-                label.width = Mathf.Max(0f, label.width - UiTheme.RowHeight);
+                UiStatus.Icon(new Rect(row.xMax - UiTheme.RowHeight, row.y, UiTheme.RowHeight, row.height), UiState.Stale);
+                label.label.width = Mathf.Max(0f, label.label.width - UiTheme.RowHeight);
             }
-            if (mergePicked.Contains(id)) content.text += "  + merge";
-            GUI.Label(label, content, id == selectedItem || mergePicked.Contains(id) ? EditorStyles.boldLabel : EditorStyles.label);
+            UiTree.Label(label, UiTree.Icon(id == 0 ? "PrefabModel Icon" : item.hasMesh ? "MeshFilter Icon" : "GameObject Icon"),
+                content, change, picked, focused, id == selectedItem);
 
             switch (e.type)
             {
@@ -514,11 +544,28 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The object a draft node stands for in the scene (the instance's), or null for a new empty node or a node the instance lacks.
+        GameObject ShownAt(PivotHierarchyDraft.Item item)
+        {
+            if (item.source < 0 || target == null || item.source >= target.nodes.Count) return null;
+            var at = target.nodes[item.source].shownAt;
+            return at != null ? at.gameObject : null;
+        }
+
         // The row's menu: what the buttons under the tree do, for this node.
         GenericMenu RowMenu(int id)
         {
             var item = draft.Items[id];
             var menu = new GenericMenu();
+            var shownAt = ShownAt(item);
+            if (shownAt != null)
+            {
+                bool hidden = SceneVisibilityManager.instance.IsHidden(shownAt);
+                menu.AddItem(new GUIContent(hidden ? "Show  (eye)" : "Hide  (eye)"), false, () => UiTree.ToggleHidden(shownAt, false));
+                var root = ShownAt(draft.Items[0]);
+                if (root != null) menu.AddItem(new GUIContent("Show All"), false, () => SceneVisibilityManager.instance.Show(root, true));
+                menu.AddSeparator("");
+            }
             if (id > 0) menu.AddItem(new GUIContent("Rename  (F2)"), false, () => StartRenaming(id));
             else menu.AddDisabledItem(new GUIContent("Rename  (the root takes the file's name)"));
             menu.AddItem(new GUIContent("Create Empty Under It"), false, () => CreateEmpty(id));
@@ -1204,12 +1251,31 @@ namespace SashaRX.UnityMeshLab
 
         bool Ready => target != null && target.instance != null && !stale;
 
+        // The instance's object of each model node, for the meshes the 3D view shows: a node hidden by its eye is left out there too.
+        readonly Dictionary<Transform, GameObject> shownObjects = new Dictionary<Transform, GameObject>();
+        PivotTarget shownObjectsFor;
+
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
             if (!Ready) return false;
-            foreach (var (mesh, rootFromNode, materials) in target.shown)
-                if (mesh != null) items.Add(new MeshViewport3D.Item(mesh, rootFromNode, materials));
-            return items.Count > 0;
+            if (shownObjectsFor != target)
+            {
+                shownObjectsFor = target;
+                shownObjects.Clear();
+                foreach (var node in target.nodes)
+                    if (node.model != null && node.shownAt != null) shownObjects[node.model] = node.shownAt.gameObject;
+            }
+            var scene = SceneVisibilityManager.instance;
+            for (int k = 0; k < target.shown.Count; k++)
+            {
+                var (mesh, rootFromNode, materials) = target.shown[k];
+                if (mesh == null) continue;
+                var source = k < target.shownSource.Count ? target.shownSource[k] : null;
+                if (source != null && shownObjects.TryGetValue(source, out var go) && go != null && scene.IsHidden(go)) continue;
+                items.Add(new MeshViewport3D.Item(mesh, rootFromNode, materials));
+            }
+            // The view stays the tab's even with every mesh hidden: false would bring back the context's meshes, the hidden ones among them.
+            return true;
         }
 
         public void OnDraw3D(MeshViewport3D view)
