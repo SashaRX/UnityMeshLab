@@ -372,15 +372,17 @@ namespace SashaRX.UnityMeshLab
             if (placed.Count > 0)
                 return $"{placed.Count} scene/prefab file(s) override the place of '{string.Join("', '", nodes.Select(t => t.name))}' " +
                     $"({string.Join(", ", placed.Take(3))}): the part beside it would stand where the file puts it there. Revert those overrides first";
-            // The node's object, renderer and filter as scenes and prefabs have them: overridden (off, other materials, another
-            // mesh, …), removed, added to or referred to. The part beside it is a new object, which none of that reaches.
+            // The node's object, renderer, filter and mesh as scenes and prefabs have them: overridden (off, other materials,
+            // another mesh, …), removed, added to or referred to (a MeshCollider elsewhere using the mesh would lose the part).
+            // The part beside it is a new object with a new mesh, which none of that reaches.
             var lookIds = new List<long>();
             foreach (var t in nodes)
-                foreach (var obj in new UnityEngine.Object[] { t.gameObject, t.GetComponent<MeshFilter>(), t.GetComponent<MeshRenderer>() })
+                foreach (var obj in new UnityEngine.Object[] { t.gameObject, t.GetComponent<MeshFilter>(), t.GetComponent<MeshRenderer>(),
+                    t.TryGetComponent<MeshFilter>(out var shows) ? shows.sharedMesh : null })
                     if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) lookIds.Add(id);
             var looks = FileIdRebind.References(guid, lookIds);
             if (looks.Count > 0)
-                return $"{looks.Count} scene/prefab file(s) override, remove, add to or refer to the object, renderer or mesh of " +
+                return $"{looks.Count} scene/prefab file(s) override, remove, add to or refer to the object, renderer, filter or mesh of " +
                     $"'{string.Join("', '", nodes.Select(t => t.name))}' ({string.Join(", ", looks.Take(3))}): the part beside it would not " +
                     "take any of that. Revert or move those first";
             return null;
