@@ -398,31 +398,21 @@ namespace SashaRX.UnityMeshLab
                 var groups = new List<LODGroup>();
                 var renderers = new List<Renderer>();
                 var roots = LoadedRoots();
-                var stack = new Stack<Transform>();
                 var ownGroups = new List<LODGroup>();
                 var ownRenderers = new List<Renderer>();
                 var ownTerrains = new List<Terrain>();
-                // Each root as GetComponentsInChildren(false) walks it: depth first, an inactive object and all under it left out.
-                for (int r = 0; r < roots.Count; r++)
+                // Each root as GetComponentsInChildren(false) walks it (ProbeHierarchyWalk).
+                var walk = ProbeHierarchyWalk.Objects(roots, false, go =>
                 {
-                    if (roots[r] == null) continue;
-                    stack.Clear();
-                    stack.Push(roots[r].transform);
-                    while (stack.Count > 0)
-                    {
-                        var t = stack.Pop();
-                        if (t == null || !t.gameObject.activeSelf) continue;
-                        var go = t.gameObject;
-                        go.GetComponents(ownGroups);
-                        go.GetComponents(ownRenderers);
-                        go.GetComponents(ownTerrains);
-                        groups.AddRange(ownGroups);
-                        renderers.AddRange(ownRenderers);
-                        Terrains.AddRange(ownTerrains);
-                        for (int c = t.childCount - 1; c >= 0; c--) stack.Push(t.GetChild(c));
-                        if (due != null && due()) yield return .8f * r / Mathf.Max(1, roots.Count);
-                    }
-                }
+                    go.GetComponents(ownGroups);
+                    go.GetComponents(ownRenderers);
+                    go.GetComponents(ownTerrains);
+                    groups.AddRange(ownGroups);
+                    renderers.AddRange(ownRenderers);
+                    Terrains.AddRange(ownTerrains);
+                    return false;
+                }, due);
+                while (walk.MoveNext()) yield return .8f * walk.Current;
 
                 var handled = new HashSet<Renderer>();
                 foreach (var group in groups)

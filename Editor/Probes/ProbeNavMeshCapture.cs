@@ -353,16 +353,21 @@ namespace SashaRX.UnityMeshLab
         {
             if (type == null)
                 yield break;
+            // The first AstarPath under the roots, as GetComponentsInChildren finds them, the hierarchy walked a few objects a step.
             Component astar = null;
-            foreach (var root in scene.GetRootGameObjects())
+            var find = ProbeHierarchyWalk.Objects(scene.GetRootGameObjects(), false, go =>
             {
-                astar = root.GetComponentsInChildren(type, false).FirstOrDefault(component => component.gameObject.scene == scene);
-                if (astar != null) break;
-                if (due != null && due()) yield return 0f;
-            }
+                var found = go.GetComponent(type);
+                if (found == null || found.gameObject.scene != scene) return false;
+                astar = found;
+                return true;
+            }, due);
+            while (find.MoveNext()) yield return 0f;
             var data = astar != null ? Member(astar, "data") : null;
             if (data == null)
                 yield break;
+            // Named now: the component may be gone by the last step.
+            string named = $"the A* Pathfinding graph of {astar.name}";
             if (!HasNodes(data) && Member(data, "file_cachedStartup") is UnityEngine.Object cache && cache != null)
                 data.GetType().GetMethod("LoadFromCache", Members, null, Type.EmptyTypes, null)?.Invoke(data, null);
             var tiles = Tiles(data).ToList();
@@ -375,7 +380,7 @@ namespace SashaRX.UnityMeshLab
                     if (due != null && due()) yield return (t + n / (float)Math.Max(1, nodes.Length)) / tiles.Count;
                 }
             }
-            source?.Invoke($"the A* Pathfinding graph of {astar.name}");
+            source?.Invoke(named);
         }
 
         // A field's or property's reader, by the owner's type and the member's name: looked up once, not per node.

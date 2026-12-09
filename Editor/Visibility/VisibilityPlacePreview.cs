@@ -159,6 +159,17 @@ namespace SashaRX.UnityMeshLab
                     walking = null;
                     error = failure?.Message ?? "Reading the places failed.";
                 }
+                // A scene opened or closed during the read: read again for the scenes as they are, with no Refresh.
+                if (read.ScenesChanged)
+                {
+                    walking = null;
+                    Walking = null;
+                    Layout = null;
+                    Error = error;
+                    failedWalkKey = null;
+                    readEnded = true;
+                    return;
+                }
                 Walking = walking;
                 Error = error;
                 failedWalkKey = walking == null ? walkKey : null;

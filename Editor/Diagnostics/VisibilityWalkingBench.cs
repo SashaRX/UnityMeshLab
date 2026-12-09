@@ -29,7 +29,12 @@ namespace SashaRX.UnityMeshLab
     {
         const string DefaultOut = "Library/MeshLab/VisibilityWalkingBench.json";
 
-        [MenuItem("Tools/Mesh Lab/Diagnostics/Visibility Walking Timing")]
+        const string MenuPath = "Tools/Mesh Lab/Diagnostics/Visibility Walking Timing";
+
+        [MenuItem(MenuPath, validate = true)]
+        static bool CanRunHere() => UiJob.BusyReason == null;
+
+        [MenuItem(MenuPath)]
         static void RunHere()
         {
             if (UiJob.BusyReason != null)
@@ -61,8 +66,23 @@ namespace SashaRX.UnityMeshLab
             }
             catch (Exception error)
             {
-                Write(output, "{\"error\":" + Quote(error.ToString()) + "}");
+                TryWrite(output, "{\"error\":" + Quote(error.ToString()) + "}");
                 EditorApplication.Exit(1);
+            }
+        }
+
+        // Writes the report; false (the reason in the log) when it cannot be written: a batch run still exits.
+        static bool TryWrite(string path, string text)
+        {
+            try
+            {
+                Write(path, text);
+                return true;
+            }
+            catch (Exception error)
+            {
+                UvtLog.Error("[Visibility bench] The report could not be written to " + path + ": " + error.Message);
+                return false;
             }
         }
 
@@ -98,6 +118,10 @@ namespace SashaRX.UnityMeshLab
             int stage;
             double lastFrame = -1, cancelAt = -1;
             UiJob job;
+            UiJobOutcome outcome;
+            Exception failure;
+            // Why the bench could not compare (a read that failed or gave nothing): the batch run exits with 1.
+            string failed;
             VisibilityScene.WalkingRead read;
             VisibilityWalking whole;
             bool over;
@@ -131,6 +155,7 @@ namespace SashaRX.UnityMeshLab
                 once.Drain();
                 double ms = c.Elapsed.TotalMilliseconds;
                 whole = once.Walking;
+                if (whole == null) failed = "The read in one call gave no walking: " + once.Error;
                 json.Append(",\"whole\":{\"totalMs\":").Append(Num(ms)).Append(",\"longestHoldMs\":").Append(Num(ms))
                     .Append(",\"error\":").Append(Quote(once.Error)).Append(",\"triangles\":").Append(whole == null ? 0 : whole.indices.Length / 3)
                     .Append(",\"parts\":").Append(Parts(once.Timings)).Append("}");
@@ -142,7 +167,12 @@ namespace SashaRX.UnityMeshLab
                 read = new VisibilityScene.WalkingRead(settings, inSteps: true);
                 job = new UiJob("Visibility walking bench").InSlices("Reading where the player walks", read.Run,
                     VisibilityScene.WalkingRead.SliceSeconds, () => read.Doing);
-                job.Then((outcome, error) => over = true);
+                job.Then((ended, error) =>
+                {
+                    outcome = ended;
+                    failure = error;
+                    over = true;
+                });
                 over = false;
                 frames.Clear();
                 lastFrame = -1;
@@ -166,6 +196,7 @@ namespace SashaRX.UnityMeshLab
                         case 1:
                             if (!over) break;
                             Steps("steps");
+                            if (Required("steps")) return;
                             StartSteps();
                             cancelAt = cancelAfter * 1000;
                             stage = 2;
@@ -198,7 +229,8 @@ namespace SashaRX.UnityMeshLab
                         case 4:
                             if (!over) break;
                             Steps("afterCancel");
-                            Finish(0);
+                            if (Required("afterCancel")) return;
+                            Finish(failed == null ? 0 : 1);
                             break;
                     }
                 }
@@ -222,21 +254,32 @@ namespace SashaRX.UnityMeshLab
                     .Append(",\"editorFrameP95Ms\":").Append(Num(VisibilityReadTimings.Percentile(gaps, .95)))
                     .Append(",\"editorFrameMaxMs\":").Append(Num(VisibilityReadTimings.Percentile(gaps, 1)))
                     .Append(",\"parts\":").Append(Parts(t))
-                    .Append(",\"compare\":").Append(Compare(whole, read.Walking)).Append("}");
+                    .Append(",\"compare\":").Append(Compare(whole, read.Walking, settings)).Append("}");
                 UvtLog.Info("[Visibility bench] After (" + key + "): " + t.Report(key) + string.Format(CultureInfo.InvariantCulture,
                     "\n  editor frames {0}: p95 {1:0.0} ms, longest {2:0.0} ms", gaps.Count,
                     VisibilityReadTimings.Percentile(gaps, .95), VisibilityReadTimings.Percentile(gaps, 1)));
+            }
+
+            // A read that had to give the walking and did not: the bench ends as failed. True when it ended.
+            bool Required(string key)
+            {
+                if (outcome == UiJobOutcome.Done && read.Walking != null) return false;
+                failed = failed ?? $"The read \"{key}\" ended {outcome}: " + (failure?.Message ?? read.Error ?? "no walking");
+                Finish(1);
+                return true;
             }
 
             void Finish(int code)
             {
                 Updates(Step, false);
                 if (job != null && job.IsRunning) job.Cancel();
+                if (failed != null) json.Append(",\"failed\":").Append(Quote(failed));
                 json.Append(",\"buildsAliveAtEnd\":").Append(ProbeNavMeshBuild.Alive)
                     .Append(",\"navMeshDataLeftAtEnd\":").Append(NavMeshDataCount() - dataBefore).Append("}");
-                Write(output, json.ToString());
-                UvtLog.Info("[Visibility bench] Report: " + Path.GetFullPath(output));
-                if (batch) EditorApplication.Exit(code);
+                bool written = TryWrite(output, json.ToString());
+                if (written) UvtLog.Info("[Visibility bench] Report: " + Path.GetFullPath(output));
+                if (failed != null) UvtLog.Warn("[Visibility bench] " + failed);
+                if (batch) EditorApplication.Exit(written ? code : 1);
             }
 
             static int NavMeshDataCount() =>
@@ -259,7 +302,7 @@ namespace SashaRX.UnityMeshLab
                 + ",\"mainMs\":" + Num(p.main) + ",\"steps\":" + p.steps + ",\"longestStepMs\":" + Num(p.longest) + ",\"workerMs\":" + Num(p.worker) + "}")) + "]";
 
         // The two walkings' triangles as multisets (exact corners), their notes, and the places a run lays out on each.
-        static string Compare(VisibilityWalking a, VisibilityWalking b)
+        static string Compare(VisibilityWalking a, VisibilityWalking b, VisibilitySettings settings)
         {
             if (a == null || b == null) return "{\"comparable\":false}";
             var left = Keys(a);
@@ -276,7 +319,6 @@ namespace SashaRX.UnityMeshLab
                 if (pair.Value > other) onlyB += pair.Value - other;
             }
             bool notes = a.notes.SequenceEqual(b.notes);
-            var settings = new VisibilitySettings();
             var placesA = VisibilityPlaces.Place(a.vertices, a.indices, settings);
             var placesB = VisibilityPlaces.Place(b.vertices, b.indices, settings);
             bool samePlaces = placesA != null && placesB != null && placesA.places.SequenceEqual(placesB.places);

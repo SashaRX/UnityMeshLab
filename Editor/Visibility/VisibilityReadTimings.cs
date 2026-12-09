@@ -29,11 +29,11 @@ namespace SashaRX.UnityMeshLab
         readonly object gate = new object();
         Part current;
         double partFrom;
-        // The run of steps in flight: when it began and when its last step ended (clock ms; -1: none).
+        // The step in flight: when its time was last given to a part (clock ms; -1: no step).
+        double mark = -1;
+        // The run of steps in flight: when it began, when its last step ended, and the frame its steps ran in.
         double runFrom = -1, runTo = -1;
-
-        // Two steps less than this apart are one run: a frame's steps follow each other with no gap.
-        const double RunGap = .25;
+        long runFrame = -1;
 
         internal IReadOnlyList<Part> Parts => parts;
 
@@ -43,14 +43,20 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The wall time of the whole read, ms (set by Finish).</summary>
         internal double Total { get; private set; }
 
-        /// <summary>A new part begins (the one before ends).</summary>
+        /// <summary>A new part begins (the one before ends); within a step, the step's time so far goes to the one before.</summary>
         internal Part Begin(string scene, string name)
         {
             lock (gate)
             {
+                double now = Now;
+                if (mark >= 0)
+                {
+                    Give(current, now - mark);
+                    mark = now;
+                }
                 Close();
                 current = new Part { scene = scene, name = name };
-                partFrom = Now;
+                partFrom = now;
                 parts.Add(current);
                 return current;
             }
@@ -62,25 +68,40 @@ namespace SashaRX.UnityMeshLab
             current = null;
         }
 
-        /// <summary>A main-thread step ran from..to (clock ms).</summary>
-        internal void Step(double from, double to)
+        static void Give(Part part, double ms)
         {
-            double ms = to - from;
+            if (part == null) return;
+            part.main += ms;
+            if (ms > part.longest) part.longest = ms;
+        }
+
+        /// <summary>A main-thread step begins (clock ms).</summary>
+        internal void StepFrom(double from)
+        {
+            lock (gate) mark = from;
+        }
+
+        /// <summary>
+        /// The step ended (clock ms): its time to the part it ended in. frame: the frames counter it ran under
+        /// (UiJob.SliceFrames); steps of one frame are one stretch the editor was held.
+        /// </summary>
+        internal void StepTo(double to, long frame)
+        {
+            double from;
             lock (gate)
             {
-                if (current != null)
-                {
-                    current.main += ms;
-                    current.steps++;
-                    if (ms > current.longest) current.longest = ms;
-                }
+                from = mark;
+                Give(current, to - mark);
+                if (current != null) current.steps++;
+                mark = -1;
             }
-            if (runTo >= 0 && from - runTo <= RunGap) runTo = to;
+            if (runTo >= 0 && frame == runFrame) runTo = to;
             else
             {
                 if (runTo >= 0) runs.Add(runTo - runFrom);
                 runFrom = from;
                 runTo = to;
+                runFrame = frame;
             }
         }
 
@@ -96,6 +117,7 @@ namespace SashaRX.UnityMeshLab
             lock (gate) Close();
             if (runTo >= 0) runs.Add(runTo - runFrom);
             runFrom = runTo = -1;
+            runFrame = -1;
             Total = Now;
         }
 

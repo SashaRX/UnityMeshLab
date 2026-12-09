@@ -163,11 +163,11 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Unity exposes only a global triangulation: what the build added is what is there with its data less what was
-            // there before. The data is on the NavMesh only within one step.
-            Doing = "reading the NavMesh as it was";
-            Before = ProbeNavMeshCapture.Triangulate();
+            // there before. Both are read in one step, so no other NavMesh data can come between them, and the data is on
+            // the NavMesh only within it.
+            Doing = "reading the NavMesh before and after its data is added";
             if (inSteps) yield return 1f;
-            Doing = "reading the built NavMesh";
+            Before = ProbeNavMeshCapture.Triangulate();
             instance = NavMesh.AddNavMeshData(data);
             try { After = ProbeNavMeshCapture.Triangulate(); }
             finally { Free(); }
@@ -207,6 +207,8 @@ namespace SashaRX.UnityMeshLab
             if (disposed) return;
             disposed = true;
             Free();
+            // The triangulations are of the whole NavMesh: not kept once the build is over.
+            Before = After = default;
         }
     }
 }

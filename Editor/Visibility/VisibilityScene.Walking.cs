@@ -94,21 +94,21 @@ namespace SashaRX.UnityMeshLab
                 {
                     while (true)
                     {
-                        double from = Timings.Now;
+                        Timings.StepFrom(Timings.Now);
                         step.Restart();
                         bool more;
                         try { more = inner.MoveNext(); }
-                        finally { Timings.Step(from, Timings.Now); }
+                        finally { Timings.StepTo(Timings.Now, UiJob.SliceFrames); }
                         if (!more) break;
                         if (scenesChanged)
                         {
-                            Fail("A scene was opened or closed while the walking was read: it is read again for the scenes as they are now.");
+                            Fail(ScenesChangedWords);
                             yield break;
                         }
                         yield return inner.Current;
                     }
                     if (scenesChanged)
-                        Fail("A scene was opened or closed while the walking was read: it is read again for the scenes as they are now.");
+                        Fail(ScenesChangedWords);
                 }
                 finally
                 {
@@ -116,6 +116,11 @@ namespace SashaRX.UnityMeshLab
                     Dispose();
                 }
             }
+
+            const string ScenesChangedWords = "A scene was opened or closed while the walking was read: read it again for the scenes as they are now.";
+
+            /// <summary>Whether a scene was opened, closed or created while the walking was read (it gave no walking then).</summary>
+            internal bool ScenesChanged => scenesChanged;
 
             /// <summary>The read whole, in one call.</summary>
             internal void Drain() => ProbeHierarchyWalk.Drain(Run());
@@ -141,7 +146,7 @@ namespace SashaRX.UnityMeshLab
                 // test it waits for is cancelled); nothing of it is used, and scripts reload once it has ended.
                 if (working != null && !working.IsCompleted)
                 {
-                    try { working.Wait(100, CancellationToken.None); }
+                    try { working.Wait(2, CancellationToken.None); }
                     catch (AggregateException)
                     {
                         // Its error or its cancellation is of no use now: the read is given up.
@@ -291,11 +296,9 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (collider == null) return false;
                     var owner = collider.gameObject.scene;
+                    // The rules as they are: room keys (ForScene) play no part in a wall test, and finding them walks a whole scene.
                     if (!references.TryGetValue(owner, out var reference))
-                    {
-                        var own = rules.ForScene(owner);
-                        references[owner] = reference = (ProbeSceneCapture.ReferenceRoot(owner, own), own);
-                    }
+                        references[owner] = reference = (ProbeSceneCapture.ReferenceRoot(owner, rules), rules);
                     return ProbeColliderCapture.StopsPlayer(collider, reference.root, reference.rules.playerLayer)
                         && !(reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
                         && (walls == null || walls(collider));
@@ -365,7 +368,9 @@ namespace SashaRX.UnityMeshLab
                             }
                             if (hasRegion && !covered)
                             {
-                                using (var build = new ProbeNavMeshBuild(each, sceneRegion, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, null, inSteps))
+                                // The rules as they are: the build reads the reference root, the player's layer and the areas, never
+                                // the room keys ForScene would walk the whole scene for.
+                                using (var build = new ProbeNavMeshBuild(each, sceneRegion, rules, ProbeNavMeshCapture.AgentFor(walk), walls, null, inSteps))
                                 {
                                     var building = Build(name, "NavMesh from its colliders", build);
                                     while (building.MoveNext()) yield return progress;
@@ -379,6 +384,7 @@ namespace SashaRX.UnityMeshLab
                                         return (added, ground);
                                     }, result => { climbable = result.added; local = result.ground; });
                                     while (keep.MoveNext()) yield return progress;
+                                    builds.Remove(build);
                                 }
                                 source = "a NavMesh built for the player from the colliders";
                                 built = true;
@@ -405,7 +411,7 @@ namespace SashaRX.UnityMeshLab
                         if (hasRegion)
                         {
                             // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
-                            using (var build = new ProbeNavMeshBuild(each, sceneRegion, rules.ForScene(each), ProbeNavMeshCapture.AgentFor(walk), walls, Loaded(), inSteps))
+                            using (var build = new ProbeNavMeshBuild(each, sceneRegion, rules, ProbeNavMeshCapture.AgentFor(walk), walls, Loaded(), inSteps))
                             {
                                 var building = Build(name, "NavMesh of the rooms from the colliders", build);
                                 while (building.MoveNext()) yield return progress;
@@ -414,6 +420,7 @@ namespace SashaRX.UnityMeshLab
                                     _ => build.Built ? ProbeNavMeshCapture.Added(build.Before, build.After, buildRegion) : new List<ProbeTriangle>(),
                                     result => climbable = result);
                                 while (added.MoveNext()) yield return progress;
+                                builds.Remove(build);
                             }
                             if (settings.walkIntoRooms)
                             {
@@ -469,12 +476,13 @@ namespace SashaRX.UnityMeshLab
                 }
                 Vector3[] vertices = null;
                 int[] indices = null;
-                var flat = Pure("", "The walking as one mesh", _ =>
+                var flat = Pure("", "The walking as one mesh", token =>
                 {
                     var v = new Vector3[triangles.Count * 3];
                     var i = new int[triangles.Count * 3];
                     for (int t = 0; t < triangles.Count; t++)
                     {
+                        if ((t & 4095) == 0) token.ThrowIfCancellationRequested();
                         v[t * 3] = triangles[t].a;
                         v[t * 3 + 1] = triangles[t].b;
                         v[t * 3 + 2] = triangles[t].c;

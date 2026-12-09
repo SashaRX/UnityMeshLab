@@ -310,6 +310,12 @@ namespace SashaRX.UnityMeshLab
         bool resting;
 
         /// <summary>
+        /// How many frames' slices of sliced stages have run (counted at the start of each): steps that share a count ran in
+        /// one stretch, the editor held all along.
+        /// </summary>
+        internal static long SliceFrames { get; private set; }
+
+        /// <summary>
         /// A stage on a worker thread. No Unity objects in it. <paramref name="stallSeconds"/>: how long it may give no
         /// sign of life before the watchdog stops it (<see cref="StallSeconds"/> by default; 0 or below: never). A stage
         /// that sits in one native call with no callback for minutes sets a longer one, never none without a reason.
@@ -416,6 +422,7 @@ namespace SashaRX.UnityMeshLab
         void AdvanceSlices()
         {
             var frame = Stopwatch.StartNew();
+            SliceFrames++;
             var stage = stages[index];
             bool more;
             resting = false;
