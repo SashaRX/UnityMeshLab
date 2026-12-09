@@ -266,11 +266,17 @@ namespace SashaRX.UnityMeshLab
                 AddTarget(scene, target, listed.judged, listed.isTarget, reader, verts, occluders, unreadable, ref baked);
             }
 
-            /// <summary>Where the player walks, unless the walking was given, in one call. Main thread.</summary>
+            /// <summary>
+            /// Where the player walks, unless the walking was given, in one call (NavMeshBuilder.BuildNavMeshData, not the
+            /// asynchronous build a job's steps wait for over frames). Main thread.
+            /// </summary>
             internal void Walking()
             {
-                var steps = WalkingSteps();
-                ProbeHierarchyWalk.Drain(steps);
+                if (Error != null || walking != null) return;
+                var read = new WalkingRead(settings, inSteps: false, reader.Walls);
+                read.Drain();
+                walking = read.Walking;
+                Error = read.Error ?? (walking == null ? "Where the player walks was not read." : null);
             }
 
             /// <summary>

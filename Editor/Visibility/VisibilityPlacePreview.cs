@@ -101,10 +101,19 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The layout shown is the one of these settings.</summary>
         public bool Shows(VisibilitySettings settings) => Layout != null && Current(settings) != null && layoutKey == LayoutKey(settings);
 
+        // A read is under way (its job holds the strip): the scenes it reads can change between its steps.
+        public bool Reading => reading != null;
+
         public void SceneChanged()
         {
             if (Walking != null) Outdated = true;
             failedWalkKey = null;
+            // A read under way may have taken what changed already: its answer is dropped and the walking read again.
+            if (reading != null)
+            {
+                readStamp++;
+                reading.Cancel();
+            }
         }
 
         /// <summary>Reads the walking again on the next step.</summary>
