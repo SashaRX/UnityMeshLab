@@ -805,7 +805,9 @@ namespace SashaRX.UnityMeshLab
             // referenced by any triangle in the extracted shells (e.g.,
             // orphan vertex slot left over from earlier passes).
             int[] vertShell = new int[vertCount];
-            bool[,] blockedShellPair = null;
+            // The pairs of shells flagged as instance copies, by ShellPairKey: a set, since a table of every pair
+            // of a leafy mesh's shells would take the square of their number in memory.
+            HashSet<long> blockedShellPair = null;
             int shellCountForLog = 0;
             try
             {
@@ -820,44 +822,40 @@ namespace SashaRX.UnityMeshLab
                         foreach (int vi in sh.vertexIndices)
                             if (vi >= 0 && vi < vertCount) vertShell[vi] = si;
                     }
-                    blockedShellPair = new bool[uvShells.Count, uvShells.Count];
+                    blockedShellPair = new HashSet<long>(PackedKeyComparer.Instance);
                     int blocked = 0;
-                    for (int a = 0; a < uvShells.Count; a++)
+                    IntervalSweep.Pairs(uvShells.Count, k => uvShells[k].boundsMin.x, k => uvShells[k].boundsMax.x, 0f, (a, b) =>
                     {
                         var ba = uvShells[a];
+                        var bb = uvShells[b];
+                        // UV bbox intersection area.
+                        float ix0 = Mathf.Max(ba.boundsMin.x, bb.boundsMin.x);
+                        float iy0 = Mathf.Max(ba.boundsMin.y, bb.boundsMin.y);
+                        float ix1 = Mathf.Min(ba.boundsMax.x, bb.boundsMax.x);
+                        float iy1 = Mathf.Min(ba.boundsMax.y, bb.boundsMax.y);
+                        if (ix1 <= ix0 || iy1 <= iy0) return;
+                        float interArea = (ix1 - ix0) * (iy1 - iy0);
                         float aw = Mathf.Max(ba.boundsMax.x - ba.boundsMin.x, 1e-9f);
                         float ah = Mathf.Max(ba.boundsMax.y - ba.boundsMin.y, 1e-9f);
                         float aArea = aw * ah;
-                        for (int b = a + 1; b < uvShells.Count; b++)
+                        float bw = Mathf.Max(bb.boundsMax.x - bb.boundsMin.x, 1e-9f);
+                        float bh = Mathf.Max(bb.boundsMax.y - bb.boundsMin.y, 1e-9f);
+                        float bArea = bw * bh;
+                        float smallerArea = Mathf.Min(aArea, bArea);
+                        // overlap-fraction of the SMALLER shell. >= 0.5
+                        // means one shell sits inside the other's UV
+                        // footprint — instance / mirror pattern, not
+                        // a chart-edge seam. Tuning here trades
+                        // false-blocks (legitimate near-coincident
+                        // charts) vs false-passes (instance pairs
+                        // welded then re-fragmented by sym-split).
+                        const float kInstanceOverlapFrac = 0.5f;
+                        if (smallerArea > 0f && interArea / smallerArea >= kInstanceOverlapFrac)
                         {
-                            var bb = uvShells[b];
-                            // UV bbox intersection area.
-                            float ix0 = Mathf.Max(ba.boundsMin.x, bb.boundsMin.x);
-                            float iy0 = Mathf.Max(ba.boundsMin.y, bb.boundsMin.y);
-                            float ix1 = Mathf.Min(ba.boundsMax.x, bb.boundsMax.x);
-                            float iy1 = Mathf.Min(ba.boundsMax.y, bb.boundsMax.y);
-                            if (ix1 <= ix0 || iy1 <= iy0) continue;
-                            float interArea = (ix1 - ix0) * (iy1 - iy0);
-                            float bw = Mathf.Max(bb.boundsMax.x - bb.boundsMin.x, 1e-9f);
-                            float bh = Mathf.Max(bb.boundsMax.y - bb.boundsMin.y, 1e-9f);
-                            float bArea = bw * bh;
-                            float smallerArea = Mathf.Min(aArea, bArea);
-                            // overlap-fraction of the SMALLER shell. >= 0.5
-                            // means one shell sits inside the other's UV
-                            // footprint — instance / mirror pattern, not
-                            // a chart-edge seam. Tuning here trades
-                            // false-blocks (legitimate near-coincident
-                            // charts) vs false-passes (instance pairs
-                            // welded then re-fragmented by sym-split).
-                            const float kInstanceOverlapFrac = 0.5f;
-                            if (smallerArea > 0f && interArea / smallerArea >= kInstanceOverlapFrac)
-                            {
-                                blockedShellPair[a, b] = true;
-                                blockedShellPair[b, a] = true;
-                                blocked++;
-                            }
+                            blockedShellPair.Add(ShellPairKey(a, b));
+                            blocked++;
                         }
-                    }
+                    });
                     if (blocked > 0)
                     {
                         UvtLog.Verbose($"[UV0Fix] UvEdgeWeld '{mesh.name}': "
@@ -937,9 +935,9 @@ namespace SashaRX.UnityMeshLab
                                 int sAa = vertShell[eA.vA], sBa = vertShell[eB.vA];
                                 int sAb = vertShell[eA.vB], sBb = vertShell[eB.vB];
                                 if (sAa >= 0 && sBa >= 0 && sAa != sBa
-                                    && blockedShellPair[sAa, sBa]) continue;
+                                    && blockedShellPair.Contains(ShellPairKey(sAa, sBa))) continue;
                                 if (sAb >= 0 && sBb >= 0 && sAb != sBb
-                                    && blockedShellPair[sAb, sBb]) continue;
+                                    && blockedShellPair.Contains(ShellPairKey(sAb, sBb))) continue;
                             }
                             // A mirrored normal-map seam needs two tangent frames even
                             // when position and UV0 coincide. A warning after merging
@@ -1387,6 +1385,9 @@ namespace SashaRX.UnityMeshLab
                 => Mathf.Abs(a.x - b.x) <= eps && Mathf.Abs(a.y - b.y) <= eps
                 && Mathf.Abs(a.z - b.z) <= eps && Mathf.Abs(a.w - b.w) <= eps;
         }
+
+        // Two shells' indices as one key, the smaller first: the pair is the same either way round.
+        static long ShellPairKey(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
 
         static long SpatialKey(Vector3 v, float cellSize)
         {

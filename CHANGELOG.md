@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
+- UV shells: the pairs of shells whose UV boxes overlap are found by sorting the shells along U and sweeping (`IntervalSweep` in `Editor/Core/Geometry/`) instead of comparing every pair: the overlap groups every repack and transfer reads, the overlapping pairs the repack logs, the transfer's source shells that overlap another, and the UV0 weld's instance pairs. The weld kept those pairs in a table of every pair of shells, 400 MB for a leafy model of 20,000 shells; they are now a set of the pairs found. Each pair is still tested in full, so the results are the same. Outside Unity, 20,000 shells: 402 ms → 24 ms a pass. Not run in Unity yet.
+
+### Changed
 - Grid cells kept as `Vector2Int` / `Vector3Int` keys are hashed with all bits mixed (`GridKeyComparer` in `Editor/Core/Geometry/`). Unity's own hash folds the coordinates with a few shifts (`x ^ (y << 2)` for a `Vector2Int`), so a grid's cells share a handful of hashes: a million `Vector2Int` cells took 2.1 s to add instead of 0.19 s, `Vector3Int` cells over a floor or in a block 2–2.5× as long as they need. Applied to the Light Probes grids (outdoor placement and optimiser, layout buckets, room assembly, NavMesh corners, the draft's and the baked check's neighbour grids, the groups overview) and the vertex paint grids (`VertexPaintMesh` cells, the smoothing weld map). Which keys are equal and the order the collections hold their entries in are unchanged, so every result is the same. Not run in Unity yet.
 
 ### Added
