@@ -445,9 +445,12 @@ namespace SashaRX.UnityMeshLab
                 if (isVariant && !variantImporter)
                 {
                     // A new file has an importer only once imported: its settings follow the first import.
-                    configured = SetImportSettings(targetFbxPath, ConfigureVariant);
-                    if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
-                    FbxSavePhases.Mark("import");
+                    try
+                    {
+                        configured = SetImportSettings(targetFbxPath, ConfigureVariant);
+                        if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
+                    }
+                    finally { FbxSavePhases.Mark("import"); }
                 }
                 else if (!isVariant && sceneRoot != null)
                 {

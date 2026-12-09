@@ -1019,6 +1019,14 @@ namespace SashaRX.UnityMeshLab
             sourceSavesOpen = false;
             if (!sceneReloadPending) return;
             sceneReloadPending = false;
+            // The relink of a batch runs here, after the files' own timed lines: it gets a line of its own.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try { RelinkAfterSourceSaves(); }
+            finally { UvtLog.Info($"[FBX Export] After the save: relink of the model to the written files {clock.Elapsed.TotalSeconds:F2} s."); }
+        }
+
+        void RelinkAfterSourceSaves()
+        {
             if (workLeftUnsaved)
             {
                 UvtLog.Warn("[FBX Export] Some mesh edits are still unsaved. Their working copies stay loaded.");
