@@ -105,11 +105,11 @@ Select a foliage root in the **Foliage Normals** tab, filter triangle submeshes 
 
 Three modes for generating physics collision meshes from any LOD:
 
-### Shapes (boxes and convex shapes)
-* The default. Builds a collider the way it is built by hand: a box or a simple convex shape per part of the model. An element a convex shape follows is one shape; another is cut along the model's own axes and joined again wherever one shape follows both.
-* One setting decides the result: **Tolerance**, how far a shape may stand from the model (1.5% of its size by default). **Max Shapes** is always kept, and parts under **Ignore Parts Under** (bolts, handles) get no shape.
-* Kept as **One Mesh** (`MeshCollider(convex=false)`, static objects) or as **Convex Hulls** (a convex collider per shape, moving objects).
-* Managed code, no native library. Measured against hand-made colliders: [design and numbers](Documentation~/COLLISION_SHAPES.md).
+### Proxy (the model's own parts)
+* The default, for an object that does not move. One collision mesh of the model's own parts, none of them cut: a part a convex shape follows becomes a box or a hull of a few corners, neighbours one shape follows are joined, and a part no convex shape follows (an L-shaped block, a bent leg, a shell) stays one surface, simplified on positions alone.
+* One setting decides the result: **Tolerance**, how far the collider may stand from the model (2% of its size by default); the triangles are what the model needs at it and are reported. Parts under **Ignore Parts Under** (bolts, handles) and parts inside another's shape are left out. **Max Triangles** (Fine-tuning, off by default) raises the tolerance where a mesh needs more, and the result says how far.
+* Kept as one mesh per source mesh (`MeshCollider(convex=false)`). For an object that moves use Convex Decomp.
+* Measured against hand-made colliders, with the survey of how engines and tools make colliders: [design and numbers](Documentation~/COLLISION_PROXY.md).
 
 ### Simplified (non-convex)
 * Aggressively simplifies the source mesh via meshoptimizer
