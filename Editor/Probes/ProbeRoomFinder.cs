@@ -38,8 +38,9 @@ namespace SashaRX.UnityMeshLab
     {
         public List<int> Cells = new List<int>();
         public List<Bounds> Boxes = new List<Bounds>();
-        // The edges of the room's places where no place of the room is next, at their floor and at their ceiling, in pairs
-        // (a line from each even point to the next): its shape as the Scene view draws it.
+        // The edges of the room's places where no place of the room is next, at their floor, in pairs (a line from each even
+        // point to the next): its footprint as the Scene view draws it. Not at the ceiling: under a sloped or broken roof (a
+        // tent, a ruin) those lines float in the air in pieces and read as something else.
         public Vector3[] Outline = Array.Empty<Vector3>();
         public Bounds Box;
         public float Area;
@@ -52,6 +53,18 @@ namespace SashaRX.UnityMeshLab
                     return true;
             return false;
         }
+    }
+
+    // The scene's own room (zone) a found room lies in: its key, the share of the room's places in it, and how many zones hold
+    // any of them (more than one: the room reaches over a zone's edge, or the zones split what the geometry reads as one room).
+    internal struct ProbeRoomZoneMatch
+    {
+        public string zone;
+        public float share;
+        public int zones;
+        // Every zone that holds any of the room's places, by key in ordinal order (zone among them): a zone a room reaches
+        // into holds a room found, even where another zone holds more of it.
+        public string[] keys;
     }
 
     // How rooms are told apart.
@@ -340,6 +353,63 @@ namespace SashaRX.UnityMeshLab
             return boxes;
         }
 
+        // Which of the scene's own rooms (its zones, by key, with their boxes) each found room lies in: for each of the room's
+        // places, at a body's height over its floor, the smallest zone box around it; the room's zone is the one holding most of
+        // its places, with its share of them and how many zones hold any. A room in no zone box has none: a room the scene does
+        // not name yet. A zone whose box holds the middles of two or more other zones (a whole level or block filed as one zone)
+        // is a group, not a room: it names no room, and groups lists it. Pure data.
+        public static ProbeRoomZoneMatch[] MatchZones(IReadOnlyList<ProbeFoundRoom> rooms, IReadOnlyList<ProbeRoomCell> cells, float columnSize,
+            Vector3 origin, IReadOnlyDictionary<string, Bounds> zones, List<string> groups = null)
+        {
+            var matches = new ProbeRoomZoneMatch[rooms.Count];
+            var all = zones.OrderBy(zone => zone.Key, StringComparer.Ordinal).ToList();
+            var boxes = all.Where(zone => all.Count(other => other.Key != zone.Key && zone.Value.Contains(other.Value.center)) < 2).ToList();
+            groups?.AddRange(all.Where(zone => !boxes.Contains(zone)).Select(zone => zone.Key));
+            var counts = new Dictionary<string, int>();
+            for (int r = 0; r < rooms.Count; r++)
+            {
+                counts.Clear();
+                foreach (int i in rooms[r].Cells)
+                {
+                    var cell = cells[i];
+                    string best = SmallestZoneAt(boxes, new Vector3(origin.x + cell.x * columnSize, cell.floor + 1f, origin.z + cell.z * columnSize));
+                    if (best != null)
+                        counts[best] = counts.TryGetValue(best, out int n) ? n + 1 : 1;
+                }
+                if (counts.Count == 0)
+                    continue;
+                var top = counts.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key, StringComparer.Ordinal).First();
+                matches[r] = new ProbeRoomZoneMatch
+                {
+                    zone = top.Key, share = top.Value / (float)Mathf.Max(1, rooms[r].Cells.Count), zones = counts.Count,
+                    keys = counts.Keys.OrderBy(key => key, StringComparer.Ordinal).ToArray(),
+                };
+            }
+            return matches;
+        }
+
+        // The smallest zone box around a point, or null.
+        static string SmallestZoneAt(List<KeyValuePair<string, Bounds>> boxes, Vector3 point)
+        {
+            string best = null;
+            float volume = float.MaxValue;
+            foreach (var zone in boxes)
+            {
+                if (!zone.Value.Contains(point))
+                    continue;
+                var size = zone.Value.size;
+                if (size.x * size.y * size.z < volume)
+                {
+                    volume = size.x * size.y * size.z;
+                    best = zone.Key;
+                }
+            }
+            return best;
+        }
+
+        // How far over its floor a room's outline is drawn.
+        internal const float OutlineLift = .05f;
+
         static Vector3[] OutlineOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings)
         {
             var columns = new HashSet<(int x, int z)>();
@@ -351,19 +421,17 @@ namespace SashaRX.UnityMeshLab
             {
                 var cell = cells[i];
                 float x = origin.x + cell.x * columnSize, z = origin.z + cell.z * columnSize;
-                float top = float.IsInfinity(cell.ceiling) || cell.ceiling - cell.floor > settings.MaxHeight ? cell.floor + settings.MaxHeight : cell.ceiling;
                 for (int d = 0; d < 4; d++)
                 {
                     if (columns.Contains((cell.x + Dx[d], cell.z + Dz[d])))
                         continue;
-                    // The side's two ends: along z for a side facing x, along x for one facing z.
+                    // The side's two ends: along z for a side facing x, along x for one facing z; a little over the floor, so
+                    // the floor's own surface does not hide it.
                     float cx = x + Dx[d] * half, cz = z + Dz[d] * half;
                     float ax = Dx[d] != 0 ? 0f : half, az = Dx[d] != 0 ? half : 0f;
-                    foreach (float y in new[] { cell.floor, top })
-                    {
-                        lines.Add(new Vector3(cx - ax, y, cz - az));
-                        lines.Add(new Vector3(cx + ax, y, cz + az));
-                    }
+                    float y = cell.floor + OutlineLift;
+                    lines.Add(new Vector3(cx - ax, y, cz - az));
+                    lines.Add(new Vector3(cx + ax, y, cz + az));
                 }
             }
             return lines.ToArray();
