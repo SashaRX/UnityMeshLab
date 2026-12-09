@@ -341,6 +341,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AHandMadeMesh_IsThePartsBesideIt_OrEveryPartsOfItsNameWhenBesideNone()
+        {
+            var left = new GameObject("Left").transform;
+            var right = new GameObject("Right").transform;
+            var top = new GameObject("Top").transform;
+            owned.Add(left.gameObject);
+            owned.Add(right.gameObject);
+            owned.Add(top.gameObject);
+            // Two chairs of one name, under Left and under Right.
+            var places = new HashSet<(Transform, string)> { (left, "Chair"), (right, "Chair") };
+
+            var beside = new List<(Transform, string)> { (left, "Chair") };
+            Assert.IsTrue(CollisionMeshTool.IsHandMade(beside, places, "Chair", left));
+            Assert.IsFalse(CollisionMeshTool.IsHandMade(beside, places, "Chair", right), "the other chair has none");
+
+            var above = new List<(Transform, string)> { (top, "Chair") };
+            Assert.IsTrue(CollisionMeshTool.IsHandMade(above, places, "Chair", left), "one that stands beside no chair is every chair's");
+            Assert.IsTrue(CollisionMeshTool.IsHandMade(above, places, "Chair", right));
+            Assert.IsFalse(CollisionMeshTool.IsHandMade(above, places, "Table", left));
+        }
+
+        [Test]
         public void Auto_APartWithAHandMadeMesh_KeepsIt_ANamedMethodReplacesIt()
         {
             Model(2);
