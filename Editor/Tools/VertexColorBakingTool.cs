@@ -1087,7 +1087,7 @@ namespace SashaRX.UnityMeshLab
         public void ExportFbx(bool overwriteSource)
         {
             var owned = new List<Mesh>();
-            void Release() { foreach (var mesh in owned) if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh); }
+            void Release() { foreach (var mesh in owned.Where(m => m != null)) UnityEngine.Object.DestroyImmediate(mesh); }
             bool handedOff = false;
             try
             {

@@ -418,8 +418,73 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // Every path is chosen, and every overwrite asked, before the first file is written; then the files are written
-        // through RunSaves. True when a job took the save over.
+        const string SaveFbxTitle = "Save FBX";
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        sealed class ToolSaveFile
+        {
+            public string source, output;
+            public Uv2DataAsset collision;
+            public List<(MeshEntry entry, Mesh resultMesh)> group;
+            public FbxExportIntent intent;
+        }
+
+        // Every path is chosen, and every overwrite asked, before the first file is written. Null when the user
+        // cancelled the one overwrite question.
+        List<ToolSaveFile> ChooseToolSaveFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> groups,
+            FbxExportIntent intent, bool overwriteSource, Func<string, FbxExportIntent, bool, string> choosePath,
+            IReadOnlyDictionary<string, Uv2DataAsset> collisions)
+        {
+            try
+            {
+                // One question for every file the tool's save would overwrite.
+                if (overwriteSource && choosePath == null)
+                {
+                    approvedOverwrites = AskOverwrites(groups.Where(g => collisions == null || collisions.ContainsKey(g.Key)), intent);
+                    if (approvedOverwrites != null && approvedOverwrites.Count == 0) return null;
+                }
+                var chosen = new List<ToolSaveFile>();
+                var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var group in groups)
+                {
+                    Uv2DataAsset collisionData = null;
+                    if (collisions != null && !collisions.TryGetValue(group.Key, out collisionData)) continue;
+                    if (TryChooseToolOutput(group.Key, intent, overwriteSource, choosePath, taken, out string output))
+                        chosen.Add(new ToolSaveFile { source = group.Key, output = output, collision = collisionData, group = group.Value, intent = intent });
+                }
+                return chosen;
+            }
+            finally { approvedOverwrites = null; }
+        }
+
+        bool TryChooseToolOutput(string source, FbxExportIntent intent, bool overwriteSource,
+            Func<string, FbxExportIntent, bool, string> choosePath, HashSet<string> taken, out string output)
+        {
+            if (choosePath == null) return TryChooseNarrowExportPath(source, intent, overwriteSource, out output, taken);
+            output = choosePath(source, intent, overwriteSource);
+            if (output == null) return false;
+            if (taken.Add(FullOutputPath(source, output))) return true;
+            UvtLog.Warn($"[FBX Export] '{output}' is already the output of another file of this save; '{source}' is not saved.");
+            return false;
+        }
+
+        // One file of a tab's save.
+        bool SaveToolFile(ToolSaveFile file)
+        {
+            if (InputsGone(file.source, file.group)) return false;
+            var copies = file.group.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
+            bool sourceSave = string.IsNullOrEmpty(file.output) || string.Equals(file.output, file.source, StringComparison.OrdinalIgnoreCase);
+            var bindings = sourceSave ? FbxExport.CaptureSceneMeshReferences(file.source,
+                file.collision == null ? copies : Array.Empty<MeshEntry>()) : null;
+            bool ok = ExportFbxIsolatedCore(file.source, copies, file.intent, file.output, refreshContext: false, collisionData: file.collision);
+            // After a failure past the replacement an importer restore may have imported the
+            // written file: the renderers noted take its meshes, and keep theirs otherwise.
+            bindings?.Relink(file.source);
+            return ok;
+        }
+#endif
+
+        // The files are written through RunSaves once their paths are chosen. True when a job took the save over.
         bool ExportToolEntriesCore(IEnumerable<MeshEntry> results, FbxExportIntent intent, bool overwriteSource,
             Func<string, FbxExportIntent, bool, string> choosePath, IReadOnlyDictionary<string, Uv2DataAsset> collisions,
             Action<IReadOnlyList<string>> done, bool asJob, Action release = null)
@@ -434,56 +499,18 @@ namespace SashaRX.UnityMeshLab
                 if (UvProgress.IsActive || Saving || intent == FbxExportIntent.None) { done?.Invoke(written); return false; }
                 var entries = results?.Where(e => e != null && e.include).ToList() ?? new List<MeshEntry>();
                 var groups = FbxExport.GroupByFbx(entries, WorkingMesh, null);
-                var chosen = new List<(string source, string output, Uv2DataAsset collision, List<(MeshEntry entry, Mesh resultMesh)> group)>();
-                try
+                var chosen = ChooseToolSaveFiles(groups, intent, overwriteSource, choosePath, collisions);
+                if (chosen == null)
                 {
-                    // One question for every file the tool's save would overwrite.
-                    if (overwriteSource && choosePath == null)
-                    {
-                        approvedOverwrites = AskOverwrites(groups.Where(g => collisions == null || collisions.ContainsKey(g.Key)), intent);
-                        if (approvedOverwrites != null && approvedOverwrites.Count == 0)
-                        {
-                            UvtLog.Info("[FBX Export] Save cancelled: no file overwritten.");
-                            done?.Invoke(written);
-                            return false;
-                        }
-                    }
-                    var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var group in groups)
-                    {
-                        Uv2DataAsset collisionData = null;
-                        if (collisions != null && !collisions.TryGetValue(group.Key, out collisionData)) continue;
-                        string output;
-                        if (choosePath != null)
-                        {
-                            output = choosePath(group.Key, intent, overwriteSource);
-                            if (output == null) continue;
-                            if (!taken.Add(FullOutputPath(group.Key, output)))
-                            {
-                                UvtLog.Warn($"[FBX Export] '{output}' is already the output of another file of this save; '{group.Key}' is not saved.");
-                                continue;
-                            }
-                        }
-                        else if (!TryChooseNarrowExportPath(group.Key, intent, overwriteSource, out output, taken)) continue;
-                        chosen.Add((group.Key, output, collisionData, group.Value));
-                    }
+                    UvtLog.Info("[FBX Export] Save cancelled: no file overwritten.");
+                    done?.Invoke(written);
+                    return false;
                 }
-                finally { approvedOverwrites = null; }
-
                 RestoreAllPreviews();
-                handedOff = RunSaves("Save FBX", chosen.Select(c => c.source).ToList(), i =>
+                handedOff = RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(), i =>
                 {
-                    var (source, output, collisionData, group) = chosen[i];
-                    if (InputsGone(source, group)) return false;
-                    var copies = group.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
-                    bool sourceSave = string.IsNullOrEmpty(output) || string.Equals(output, source, StringComparison.OrdinalIgnoreCase);
-                    var bindings = sourceSave ? FbxExport.CaptureSceneMeshReferences(source,
-                        collisionData == null ? copies : Array.Empty<MeshEntry>()) : null;
-                    bool ok = ExportFbxIsolatedCore(source, copies, intent, output, refreshContext: false, collisionData: collisionData);
-                    // After a failure past the replacement an importer restore may have imported the
-                    // written file: the renderers noted take its meshes, and keep theirs otherwise.
-                    bindings?.Relink(source);
-                    if (ok) written.Add(source);
+                    bool ok = SaveToolFile(chosen[i]);
+                    if (ok) written.Add(chosen[i].source);
                     return ok;
                 }, (okCount, reached) =>
                 {
@@ -727,7 +754,7 @@ namespace SashaRX.UnityMeshLab
             catch { EndSourceSaves(); throw; }
             finally { approvedOverwrites = null; }
 
-            return RunSaves("Save FBX", chosen.Select(c => c.source).ToList(), i =>
+            return RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(), i =>
             {
                 var (sourceFbxPath, outputFbxPath, group) = chosen[i];
                 if (InputsGone(sourceFbxPath, group)) return false;
@@ -1228,7 +1255,7 @@ namespace SashaRX.UnityMeshLab
                     // shares it), each with its link for the Undo of the save; then the edit goes.
                     foreach (var filter in LodGroupUtility.FiltersShowing(edit))
                     {
-                        Undo.RecordObject(filter, "Save FBX");
+                        Undo.RecordObject(filter, SaveFbxTitle);
                         filter.sharedMesh = fresh;
                         if (PrefabUtility.IsPartOfPrefabInstance(filter))
                             PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
@@ -1421,7 +1448,7 @@ namespace SashaRX.UnityMeshLab
             catch { approvedOverwrites = null; EndSourceSaves(); throw; }
             clock.Restart();
 
-            return RunSaves("Save FBX", chosen.Select(c => c.source).ToList(),
+            return RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(),
                 i => !InputsGone(chosen[i].source, chosen[i].group)
                     && SaveDocumentGroup(chosen[i].source, chosen[i].group, chosen[i].output, overwriteSource, rebuilds),
                 (okCount, reached) =>

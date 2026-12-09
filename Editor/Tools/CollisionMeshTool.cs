@@ -955,7 +955,7 @@ namespace SashaRX.UnityMeshLab
             if (staged == null) return;
             // The save takes the staged sidecars over: they are destroyed when its last file is written.
             ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, overwriteSource,
-                () => { foreach (var data in staged.Values) if (data != null) UnityEngine.Object.DestroyImmediate(data); });
+                () => { foreach (var data in staged.Values.Where(d => d != null)) UnityEngine.Object.DestroyImmediate(data); });
         }
 
         // Caller owns the staged assets; preparation never persists an unconfirmed result.
