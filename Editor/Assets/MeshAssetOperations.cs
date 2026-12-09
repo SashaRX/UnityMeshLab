@@ -1375,9 +1375,13 @@ namespace SashaRX.UnityMeshLab
             bool overwriteSource, HierarchyExportBatch rebuilds)
         {
             var kv = new KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>(sourceFbxPath, group);
+            // Each phase's seconds go to the log when the file is done (the write's own phases come in under it).
+            using var phases = FbxSavePhases.Begin(sourceFbxPath);
             // The plan reads renderer materials: previews (checker, AO, shells) must be off.
             RestoreAllPreviews();
+            FbxSavePhases.Mark("previews off");
             using var plan = FbxStructureWrite.Plan(sourceFbxPath, kv.Value, ctx.SourceLodIndex);
+            FbxSavePhases.Mark("plan");
             bool isVariant = !string.IsNullOrEmpty(outputFbxPath)
                 && !string.Equals(outputFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
             var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
@@ -1391,6 +1395,7 @@ namespace SashaRX.UnityMeshLab
             // file (other scenes' objects, prefab assets): read before the write, bound after it.
             var consumers = isVariant ? null : StructureConsumers(sourceFbxPath, plan);
             if (consumers != null && consumers.Refusals.Count > 0) plan.refusals.AddRange(consumers.Refusals);
+            FbxSavePhases.Mark("users of the model");
             // Reimport may replace the Unity objects. Capture every Weld target's identity first.
             weldsAwaitingImport.TryGetValue(sourceFbxPath, out var retry);
             var reshaped = new HashSet<MeshEntry>(kv.Value.Select(p => p.entry)
@@ -1505,9 +1510,11 @@ namespace SashaRX.UnityMeshLab
                         "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
                 else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
             }
+            FbxSavePhases.Mark("scene edits");
             consumers?.Apply();
             if (plan.splits.Count > 0 || plan.merges.Count > 0) boundsPending = true;
             AfterSourceSave(plan.lods.Count > 0, plan.splits.Count > 0 ? sourceFbxPath : null);
+            FbxSavePhases.Mark("relink");
             return written;
         }
 
