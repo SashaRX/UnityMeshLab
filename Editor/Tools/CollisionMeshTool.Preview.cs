@@ -92,7 +92,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// What a preview is made of, as a key: the model, its source meshes (each with what tells its contents
+        /// What a preview is made of, as a key: the model, its meshes on every level (each with what tells its contents
         /// from before without reading them: its counts, its bounds, how often the editor marked it changed)
         /// and its hierarchy as read, whether a shell can be made, and the plan. Two equal keys make the same
         /// parts, as far as a mesh edited in place shows in its stamp; Generate reads the meshes themselves.
@@ -101,11 +101,10 @@ namespace SashaRX.UnityMeshLab
         {
             var key = new System.Text.StringBuilder(EstimateSourceKey());
             key.Append('/').Append(previewHierarchy).Append(WrapAvailable ? "|w" : "|-");
-            int sourceLod = ctx.SourceLodIndex;
+            // Every level's meshes, not the source level's alone: a part made as a LOD is another level's mesh.
             if (ctx.MeshEntries != null)
                 foreach (var entry in ctx.MeshEntries)
-                    if (entry.include && entry.lodIndex == sourceLod)
-                        key.Append('|').Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh));
+                    key.Append('|').Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh));
             return key.Append('|').Append(JsonUtility.ToJson(plan)).ToString();
         }
 
