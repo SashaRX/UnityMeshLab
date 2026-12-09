@@ -1510,8 +1510,10 @@ namespace SashaRX.UnityMeshLab
                     if (plan.IsEmpty && !channels && !weldImport) { unchanged.Add(kv.Key); continue; }
                     fileChanges[kv.Key] = FbxSaveChanges.Join(FbxSaveChanges.Of(plan, written), weldImport ? "weld re-import" : null);
                 }
-                // A file that cannot be read here goes on to the save, which reports why.
-                catch (Exception) { }
+                catch (Exception)
+                {
+                    // A file that cannot be read here goes on to the save, which reports why: nothing to note for it.
+                }
             }
             foreach (string path in unchanged) fbxGroups.Remove(path);
             if (unchanged.Count > 0)

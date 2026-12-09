@@ -967,14 +967,18 @@ namespace SashaRX.UnityMeshLab
         static FbxExportIntent Channels(List<Donor> donors)
         {
             var channels = FbxExportIntent.None;
-            foreach (var donor in donors)
-            {
-                for (int ch = 0; ch < 8; ch++)
-                    if (donor.uvs[ch] != null || donor.removedUvs[ch]) channels |= (FbxExportIntent)(1 << ch);
-                if (donor.colors != null || donor.colors32 != null || donor.removedColors) channels |= FbxExportIntent.VertexColors;
-                if (donor.normals != null || donor.removedNormals) channels |= FbxExportIntent.Normals;
-                if (donor.tangents != null || donor.removedTangents) channels |= FbxExportIntent.Tangents;
-            }
+            foreach (var donor in donors) channels |= Channels(donor);
+            return channels;
+        }
+
+        static FbxExportIntent Channels(Donor donor)
+        {
+            var channels = FbxExportIntent.None;
+            for (int ch = 0; ch < 8; ch++)
+                if (donor.uvs[ch] != null || donor.removedUvs[ch]) channels |= (FbxExportIntent)(1 << ch);
+            if (donor.colors != null || donor.colors32 != null || donor.removedColors) channels |= FbxExportIntent.VertexColors;
+            if (donor.normals != null || donor.removedNormals) channels |= FbxExportIntent.Normals;
+            if (donor.tangents != null || donor.removedTangents) channels |= FbxExportIntent.Tangents;
             return channels;
         }
 
