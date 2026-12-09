@@ -10,7 +10,7 @@ The generator had two modes. **Convex Decomposition** gave the model to V-HACD o
 then tried to repair the answer: part groups, element preparation, shape fitting, an opening
 guard, retries. **Simplified** decimated the surface.
 
-Neither was ever measured against colliders made by hand. On 24 models of a game, 15 of them
+Neither was ever measured against colliders made by hand. On 23 models of a game, 15 of them
 with a hand-made collider, the picture is this (distances as a percentage of the model's
 size, mean over the models):
 
@@ -30,7 +30,7 @@ size, mean over the models):
 
 What the artists build is neither. A hand-made collider is **a few boxes and simple convex
 prisms, one per part of the model, all in one mesh**: a seat, a back, four legs; a bin and its
-four wheels. 50 to 460 triangles. Small parts (bolts, handles, wires) have no shape; a gap a
+four wheels; from 60 triangles for a bench to a few hundred for a gate. Small parts (bolts, handles, wires) have no shape; a gap a
 player cannot enter is closed, a gap they can enter is open.
 
 ## One measure
