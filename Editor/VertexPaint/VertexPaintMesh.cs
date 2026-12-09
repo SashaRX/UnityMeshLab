@@ -250,7 +250,7 @@ namespace SashaRX.UnityMeshLab
         sealed class CenterGrid
         {
             readonly List<Vector3> points;
-            readonly Dictionary<Vector3Int, List<int>> cells = new Dictionary<Vector3Int, List<int>>();
+            readonly Dictionary<Vector3Int, List<int>> cells = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             readonly float cell;
             readonly int maxShell;
             Vector3Int minCell, maxCell;

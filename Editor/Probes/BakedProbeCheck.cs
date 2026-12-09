@@ -250,7 +250,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static IEnumerator<float> MapToGroupsSteps(List<Finding> findings)
         {
-            var cells = new Dictionary<Vector3Int, List<(Vector3 position, LightProbeGroup group, int index)>>();
+            var cells = new Dictionary<Vector3Int, List<(Vector3 position, LightProbeGroup group, int index)>>(GridKeyComparer.Cell3);
             var groups = Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None).OrderBy(found => found.GetInstanceID()).ToArray();
             int batches = (findings.Count + MatchedPerStep - 1) / MatchedPerStep;
             float total = Mathf.Max(1, groups.Length + batches);
