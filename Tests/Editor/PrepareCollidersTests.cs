@@ -1,7 +1,7 @@
 // PrepareCollidersTests.cs — the Colliders prepare step on scene objects: a MeshCollider on
 // every collision node, the largest on the root when it sits at the root's placement, the
 // nodes' renderers removed, the LOD fallback, a root with a MeshCollider left alone, a hull
-// (_COL_Hull{N}) made a convex collider or a BoxCollider, and the surface each collider gets
+// (_COL_Hull{N}) made a convex collider or a BoxCollider, a SphereCollider or a CapsuleCollider, and the surface each collider gets
 // from its part's name, its materials or the model's name.
 using System.Collections.Generic;
 using System.Linq;
@@ -189,6 +189,70 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual("Wood", binding.bound["Sill_Wood_COL_Hull1"], "a hull that collides as a box, its mesh gone, is still a collider of the model's");
             Assert.AreEqual(1, sill.GetComponents<BoxCollider>().Length);
+        }
+
+        // A sphere's or a capsule's mesh as the Collision tab makes it: around the shape that holds a box.
+        Mesh Round(string name, CollisionConvex.Want want, Vector3 center, Vector3 half)
+        {
+            var box = Slab(name, center, half * 2);
+            var made = CollisionConvex.Build(box.vertices, box.triangles, new CollisionConvex.Settings { want = want, tolerance = .02f, maxVertices = 16 });
+            Assert.IsTrue(made.ok, made.error);
+            var mesh = new Mesh { name = name, vertices = made.positions, triangles = made.indices };
+            owned.Add(mesh);
+            return mesh;
+        }
+
+        [Test]
+        public void Apply_MakesARoundHullASphereOrACapsuleCollider()
+        {
+            var root = Root("Barrel");
+            var hulls = Hulls(root, "Barrel_COL");
+            var half = new Vector3(.5f, 1, .5f);
+            var body = Node(hulls, "Barrel_COL_Hull0", Round("Barrel_COL_Hull0", CollisionConvex.Want.Capsule, Vector3.up, half));
+            var knob = Node(hulls, "Barrel_COL_Hull1", Round("Barrel_COL_Hull1", CollisionConvex.Want.Sphere, new Vector3(0, 2.2f, 0), Vector3.one * .1f));
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsTrue(result.Applied && result.Changes, result.ToString());
+            var capsule = root.GetComponent<CapsuleCollider>();
+            Assert.IsNotNull(capsule, "the largest hull is a capsule at the root's placement: " + result);
+            Assert.AreEqual(1, capsule.direction, "along Y");
+            AssertNear(Vector3.up, capsule.center);
+            // Around the box: its radius reaches the box's corners seen along the axis.
+            Assert.AreEqual(Mathf.Sqrt(.5f), capsule.radius, 1e-3f);
+            Assert.Greater(capsule.height, 2f);
+            Assert.IsNull(root.GetComponent<MeshCollider>(), "one collider for the hull, not two");
+            Assert.IsTrue(body == null, "the node whose collider went to the root is removed");
+            var sphere = knob.GetComponent<SphereCollider>();
+            Assert.IsNotNull(sphere, "a hull that is a mesh around a sphere: " + result);
+            AssertNear(new Vector3(0, 2.2f, 0), sphere.center);
+            Assert.AreEqual(.1f * Mathf.Sqrt(3), sphere.radius, 1e-3f);
+            Assert.IsNull(knob.GetComponent<MeshCollider>());
+            Assert.IsTrue(knob.GetComponent<MeshFilter>() == null, "a collision node is not drawn");
+
+            var again = Apply(root, new ColliderStep());
+
+            Assert.IsFalse(again.Changes, again.ToString());
+            StringAssert.Contains("the root already has a CapsuleCollider", again.Steps.Single().Report.Lines.First(l => l.check == "Collider").message);
+            Assert.AreEqual(1, knob.GetComponents<SphereCollider>().Length);
+        }
+
+        [Test]
+        public void Apply_KeepsARoundHullUnderAnUnevenScaleAConvexMesh()
+        {
+            var root = Root("Barrel");
+            root.transform.localScale = new Vector3(1, 2, 1);
+            var hulls = Hulls(root, "Barrel_COL");
+            var ball = Node(hulls, "Barrel_COL_Hull0", Round("Barrel_COL_Hull0", CollisionConvex.Want.Sphere, Vector3.zero, Vector3.one * .5f));
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsNull(root.GetComponent<SphereCollider>(), "a sphere collider takes the largest axis of an uneven scale, its mesh each: " + result);
+            Assert.IsNull(ball != null ? ball.GetComponent<SphereCollider>() : null);
+            var convex = root.GetComponent<MeshCollider>();
+            Assert.IsNotNull(convex, result.ToString());
+            Assert.IsTrue(convex.convex);
+            Assert.IsFalse(Apply(root, new ColliderStep()).Changes);
         }
 
         [Test]

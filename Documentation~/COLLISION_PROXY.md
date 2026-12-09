@@ -205,8 +205,11 @@ every primitive came out a box: none of them is a ball or a rod.
 A sphere and a capsule are also given as a mesh (12 sides, 62 and 74 points) that stands
 around the shape, its faces on it and its corners a few hundredths of the radius out, so that
 the mesh holds every point of the model as the shape does and travels as `_COL_Hull{N}` like
-any hull; which primitive is closest is measured on the shapes themselves. Reading such a
-mesh back as a SphereCollider or a CapsuleCollider in Prepare is the next step.
+any hull; which primitive is closest is measured on the shapes themselves. Prepare's
+Colliders step reads such a mesh back (`CollisionHullShape.TrySphere`, `TryAxisCapsule`) and
+makes a SphereCollider or a CapsuleCollider of it, with the radius of the shape inside the
+mesh, as it makes a BoxCollider of a box; a capsule turned against its node's axes stays a
+convex MeshCollider.
 
 ## Wrap
 
@@ -253,8 +256,6 @@ method for what the proxy cannot read: geometry with no clean parts.
   Convex, Primitive, a LOD, the hand-made `_COL` kept, none, joined with its neighbours),
   settings inherited and overridden per row, a triangle limit for the whole model, presets and
   a live preview.
-- Prepare's Colliders step making a SphereCollider and a CapsuleCollider of a sphere's and a
-  capsule's mesh as it makes a BoxCollider of a box.
 - Wrap as a method in the tab, with its cells and tolerance, per model and per row of the tree.
 
 ## Measuring again

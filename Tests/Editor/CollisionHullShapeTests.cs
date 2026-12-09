@@ -108,6 +108,88 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(CollisionHullShape.HasVolume(null));
         }
 
+        // A round shape's mesh as the generator gives it: around a cloud of points on the shape.
+        static CollisionConvex.Result Round(CollisionConvex.Want want, Vector3 center, Vector3 half)
+        {
+            var points = new List<Vector3>();
+            var indices = new List<int>();
+            CollisionTestShapes.AddBox(points, indices, center - half, center + half);
+            var result = CollisionConvex.Build(points.ToArray(), indices.ToArray(),
+                new CollisionConvex.Settings { want = want, tolerance = .02f, maxVertices = 16 });
+            Assert.IsTrue(result.ok, result.error);
+            return result;
+        }
+
+        [Test]
+        public void ASpheresMeshIsReadAsTheSphereInsideIt()
+        {
+            var center = new Vector3(1.5f, -.25f, 3);
+            var made = Round(CollisionConvex.Want.Sphere, center, new Vector3(1, .5f, .25f));
+            Assert.AreEqual(CollisionConvex.Kind.Sphere, made.kind);
+            Assert.IsTrue(CollisionHullShape.TrySphere(made.positions, made.indices, out var found, out float radius));
+            AssertNear(made.center, found, 1e-5f);
+            Assert.AreEqual(made.radius, radius, made.radius * 1e-4f);
+            // An imported mesh splits its corners; the faces still name the same places.
+            var split = made.positions.Concat(made.positions).ToList();
+            var faces = made.indices.Select((index, i) => i % 2 == 0 ? index : index + made.positions.Length).ToList();
+            Assert.IsTrue(CollisionHullShape.TrySphere(split, faces, out _, out float again));
+            Assert.AreEqual(radius, again, 1e-5f);
+            Assert.IsFalse(CollisionHullShape.TryAxisCapsule(made.positions, made.indices, out _, out _, out _, out _), "a sphere has no length");
+            Assert.IsFalse(CollisionHullShape.TryAxisBox(made.positions, out _, out _));
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void ACapsulesMeshAlongAnAxisIsReadAsTheCapsuleInsideIt(int axis)
+        {
+            var half = new Vector3(.2f, .2f, .2f);
+            half[axis] = 1.5f;
+            var center = new Vector3(-2, 1, .5f);
+            var made = Round(CollisionConvex.Want.Capsule, center, half);
+            Assert.AreEqual(CollisionConvex.Kind.Capsule, made.kind);
+            Assert.IsTrue(CollisionHullShape.TryAxisCapsule(made.positions, made.indices, out var found, out float radius, out float height, out int direction));
+            Assert.AreEqual(axis, direction);
+            AssertNear(made.center, found, 1e-5f);
+            Assert.AreEqual(made.radius, radius, made.radius * 1e-4f);
+            Assert.AreEqual(made.height, height, made.height * 1e-4f);
+            Assert.IsFalse(CollisionHullShape.TrySphere(made.positions, made.indices, out _, out _));
+        }
+
+        [Test]
+        public void ACapsuleTurnedAgainstTheAxesIsNone()
+        {
+            var made = Round(CollisionConvex.Want.Capsule, Vector3.zero, new Vector3(1.5f, .2f, .2f));
+            var turned = TurnedAboutY(made.positions, 20);
+            Assert.IsFalse(CollisionHullShape.TryAxisCapsule(turned, made.indices, out _, out _, out _, out _));
+            Assert.IsTrue(CollisionHullShape.HasVolume(turned), "it is still a hull");
+        }
+
+        [Test]
+        public void CornersFewAndFarApartAreNoRoundShape()
+        {
+            var points = new List<Vector3>();
+            var indices = new List<int>();
+            CollisionTestShapes.AddBox(points, indices, -Vector3.one, Vector3.one);
+            Assert.IsFalse(CollisionHullShape.TrySphere(points, indices, out _, out _), "a cube's corners lie on a sphere, its faces far inside it");
+            points.Clear();
+            indices.Clear();
+            CollisionTestShapes.AddBox(points, indices, new Vector3(-2, -.3f, -.3f), new Vector3(2, .3f, .3f));
+            Assert.IsFalse(CollisionHullShape.TryAxisCapsule(points, indices, out _, out _, out _, out _), "a bar");
+            Assert.IsFalse(CollisionHullShape.TrySphere(null, null, out _, out _));
+            Assert.IsFalse(CollisionHullShape.TryAxisCapsule(points, new List<int> { 0, 1, 99 }, out _, out _, out _, out _), "a face that names no point");
+        }
+
+        [Test]
+        public void ACylinderWithFlatEndsIsNoCapsule()
+        {
+            // A capsule's mesh with its caps pressed flat onto its ends.
+            var made = Round(CollisionConvex.Want.Capsule, Vector3.zero, new Vector3(1.5f, .2f, .2f));
+            float end = made.height * .5f - made.radius;
+            var flat = made.positions.Select(p => new Vector3(Mathf.Clamp(p.x, -end, end), p.y, p.z)).ToList();
+            Assert.IsFalse(CollisionHullShape.TryAxisCapsule(flat, made.indices, out _, out _, out _, out _));
+        }
+
         [Test]
         public void AThinPanelIsABoxWithVolume()
         {

@@ -114,7 +114,7 @@ Four modes for generating physics collision meshes from any LOD:
 ### One Shape (a convex shape per mesh)
 * For an object that moves: one convex collider around each source mesh, nothing cut and nothing decomposed. **Shape** chooses it: **Hull** (the mesh's convex hull on at most 16 corners, a box where a box stands within the tolerance), **Primitive** (the closest of a box, a capsule and a sphere; a box unless a round shape is clearly closer), or **Box**, **Capsule**, **Sphere** by name. Every shape holds the whole mesh; a box and a capsule lie along the mesh's own axes unless a turned one is far smaller.
 * Presets: **Dynamic** (the hull) and **Dynamic Primitive**. The result says what the shape is and how far it stands from the model: one shape closes what is hollow or bent in a mesh, so a model of several parts wants a shape per part (Convex Decomp until the tab's tree of parts).
-* Kept as a hull per source mesh (`_COL_Hull0`, `MeshCollider(convex=true)`; a box becomes a BoxCollider in Prepare).
+* Kept as a hull per source mesh (`_COL_Hull0`, `MeshCollider(convex=true)`; in Prepare a box becomes a BoxCollider, a sphere a SphereCollider, a capsule along an axis a CapsuleCollider).
 
 ### Simplified (non-convex)
 * Aggressively simplifies the source mesh via meshoptimizer
@@ -140,7 +140,7 @@ One tab for assembling a prefab: **Hierarchy** (rebuild the LODGroup from `_LOD{
 
 ## Prepare
 
-Runs the prepare chain on what is selected in the Project window or a scene: **Validate** (the recipe's requirements; an error blocks Apply), **Preset** (the recipe's importer preset, except remaps, mesh IDs, the avatar description and LOD percentages), **Materials** (each unremapped slot to the project's material of that name), **Colliders** (a collider per `_COL`: a non-convex MeshCollider, and for a hull `_COL_Hull{N}` a convex one, or a BoxCollider when the hull is a box along its node's axes; the largest on the root, renderers removed, each collider's surface) and **Prefab** (an FBX's Prefab Variant next to it). Each target takes the first recipe its name and folder match (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes); a step's card can leave it out of one run. **Preview** changes nothing; **Apply** makes the changes, and the **Result** page shows each target's steps and their findings.
+Runs the prepare chain on what is selected in the Project window or a scene: **Validate** (the recipe's requirements; an error blocks Apply), **Preset** (the recipe's importer preset, except remaps, mesh IDs, the avatar description and LOD percentages), **Materials** (each unremapped slot to the project's material of that name), **Colliders** (a collider per `_COL`: a non-convex MeshCollider, and for a hull `_COL_Hull{N}` a convex one, or a primitive when the hull is one: a BoxCollider for a box along its node's axes, a SphereCollider or a CapsuleCollider for a mesh around a sphere or a capsule; the largest on the root, renderers removed, each collider's surface) and **Prefab** (an FBX's Prefab Variant next to it). Each target takes the first recipe its name and folder match (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes); a step's card can leave it out of one run. **Preview** changes nothing; **Apply** makes the changes, and the **Result** page shows each target's steps and their findings.
 
 A recipe can also run by itself: with **Run on Import** on (off by default) a model it matches is prepared the first time it is imported. For a whole project or folder from the command line:
 

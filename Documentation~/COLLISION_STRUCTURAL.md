@@ -121,6 +121,8 @@ The Prepare tab's **Colliders** step turns each into a collider by its name and 
 | `_COL` (a simplified mesh, or one authored in a DCC) | non-convex MeshCollider, as before |
 | `_COL_Hull{N}` | convex MeshCollider |
 | `_COL_Hull{N}`, a box along its node's axes, the node at the model root's placement | BoxCollider with the box's centre and size |
+| `_COL_Hull{N}`, a mesh around a sphere, the node at the root's placement and scaled alike along its axes | SphereCollider with the centre and the radius of the sphere inside the mesh |
+| `_COL_Hull{N}`, a mesh around a capsule along one of its node's axes, placed and scaled so | CapsuleCollider with that centre, radius, height and axis |
 | `_COL_Hull{N}` without volume (a sheet) | non-convex MeshCollider and a warning: no convex collider can be cooked from it |
 
 A box is read from the mesh itself (every vertex at a corner of the mesh's bounds, every
@@ -130,10 +132,19 @@ of eight vertices: no transform is changed to fit a BoxCollider to it. So does a
 node off the root's placement: that offset may yet be baked into the mesh (`FbxCollisionPlacement`, or the
 sidecar placing collision at the root), which a mesh collider follows and a box's centre would not.
 
+A sphere and a capsule are read from the mesh too (2026-12-09), as the Collision tab's One
+Shape mode writes them and as a DCC may: every vertex at one distance from a middle (a
+sphere) or from the line between its ends' middles along the longest side of its bounds (a
+capsule), and its faces within a tenth of that distance, so that a cube, whose corners lie
+on a sphere too, is none. The radius is the nearest face's: the shape inside the mesh, which
+is the one the mesh was made around. A capsule turned against the axes and a cylinder with
+flat ends stay convex MeshColliders, and so does a round hull under a scale that differs along
+the axes: Unity scales a sphere and a capsule by the largest axis, a mesh by each.
+
 A hull's MeshCollider from an earlier run is made convex on the next one; it is not
-replaced by a BoxCollider. Remove it and run the step again for a box. A hull that
-collides as a box has lost its mesh, and a later run reads the BoxCollider as its
-collider (its surface is still bound).
+replaced by a primitive. Remove it and run the step again for one. A hull that
+collides as a box, a sphere or a capsule has lost its mesh, and a later run reads that
+collider as its collider (its surface is still bound).
 
 Cleanup's "has collision mesh but no collider" fix gives every hull of the first
 container a convex MeshCollider; before, only the first hull got one, non-convex.

@@ -308,6 +308,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASphereOrACapsuleColliderCountsAsTheModelsCollider()
+        {
+            var root = Node("Ball", null);
+            var hull = Node("Ball_COL_Hull0", Node("Ball_COL", root.transform).transform);
+            Assert.IsFalse(LodHierarchy.HasCollisionCollider(root));
+            var sphere = hull.AddComponent<SphereCollider>();
+            Assert.IsTrue(LodHierarchy.HasCollisionCollider(root), "a round hull collides as a SphereCollider");
+            sphere.isTrigger = true;
+            Assert.IsFalse(LodHierarchy.HasCollisionCollider(root), "a trigger stops nothing");
+            sphere.isTrigger = false;
+            sphere.enabled = false;
+            Assert.IsFalse(LodHierarchy.HasCollisionCollider(root));
+            var capsule = hull.AddComponent<CapsuleCollider>();
+            Assert.IsTrue(LodHierarchy.HasCollisionCollider(root), "a pill collides as a CapsuleCollider");
+            capsule.enabled = false;
+            Assert.IsFalse(LodHierarchy.HasCollisionCollider(root));
+
+            var pill = Node("Barrel", null);
+            Node("Barrel_COL", pill.transform, Tris(1));
+            pill.AddComponent<CapsuleCollider>();
+            Assert.IsTrue(LodHierarchy.HasCollisionCollider(pill), "on the root too");
+            Assert.IsNull(LodHierarchy.AddColliderFromCollisionMesh(pill), "it is not doubled with a MeshCollider");
+        }
+
+        [Test]
         public void AnOffsetCollisionNodeKeepsItsCollider()
         {
             var root = Node("Bench", null);
