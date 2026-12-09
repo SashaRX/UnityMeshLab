@@ -10,15 +10,21 @@ using UnityEngine;
 namespace Bench {
 public sealed class Group { public string name; public Vector3[] positions; public int[] indices; }
 public static class Obj {
+  static readonly char[] Blank = { ' ', '\t' };
   public static List<Group> Load(string path) {
     var V = new List<Vector3>(); var faces = new Dictionary<string, List<int>>(); var order = new List<string>(); List<int> cur = null;
     foreach (var line in File.ReadLines(path)) {
-      if (line.StartsWith("v ")) { var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries); V.Add(new Vector3(F(p[1]), F(p[2]), F(p[3]))); }
+      if (line.StartsWith("v ")) { var p = line.Split(Blank, StringSplitOptions.RemoveEmptyEntries); V.Add(new Vector3(F(p[1]), F(p[2]), F(p[3]))); }
       // A group or an object starts a mesh; faces before either belong to a mesh named after the file.
       else if (line.StartsWith("g ") || line.StartsWith("o ")) cur = Faces(line.Substring(2).Trim());
-      else if (line.StartsWith("f ")) { var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries); var idx = new int[p.Length - 1];
+      else if (line.StartsWith("f ")) { var p = line.Split(Blank, StringSplitOptions.RemoveEmptyEntries); var idx = new int[p.Length - 1];
         cur ??= Faces(Path.GetFileNameWithoutExtension(path));
-        for (int i = 1; i < p.Length; i++) idx[i - 1] = int.Parse(p[i].Split('/')[0]) - 1;
+        for (int i = 1; i < p.Length; i++) {
+          // From 1, or from the end of the points read so far when negative.
+          int at = int.Parse(p[i].Split('/')[0], CultureInfo.InvariantCulture);
+          idx[i - 1] = at < 0 ? V.Count + at : at - 1;
+          if (idx[i - 1] < 0 || idx[i - 1] >= V.Count) throw new FormatException($"face names point {at} of {V.Count}");
+        }
         for (int i = 1; i + 1 < idx.Length; i++) { cur.Add(idx[0]); cur.Add(idx[i]); cur.Add(idx[i + 1]); } }
     }
     List<int> Faces(string n) { if (!faces.TryGetValue(n, out var list)) { faces[n] = list = new List<int>(); order.Add(n); } return list; }

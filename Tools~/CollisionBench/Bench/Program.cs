@@ -29,7 +29,14 @@ namespace Bench
             {
                 string model = Path.GetFileNameWithoutExtension(file);
                 if (only != null && !model.Contains(only)) continue;
-                var all = Obj.Load(file);
+                List<Group> all;
+                // A file that cannot be read is named and the run goes on.
+                try { all = Obj.Load(file); }
+                catch (Exception e) when (e is FormatException || e is IOException || e is IndexOutOfRangeException)
+                {
+                    Console.WriteLine($"{model}\tnot read\t{e.Message}");
+                    continue;
+                }
                 var sources = Obj.Sources(all);
                 if (sources.Count == 0) continue;
                 Obj.Save(Path.Combine(output, model + ".source.obj"), sources);
