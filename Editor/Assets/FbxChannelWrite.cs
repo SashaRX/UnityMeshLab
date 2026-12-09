@@ -346,7 +346,10 @@ namespace SashaRX.UnityMeshLab
             using var document = loaded;
             FbxSavePhases.Mark("load FBX");
             if (sliced) yield return 0.35f;
-            var tagged = ImportTagged(sourceFbxPath, swapUv, out var importedNames);
+            Dictionary<string, Tagged> tagged = null;
+            HashSet<string> importedNames = null;
+            using (var tagging = ImportTaggedSteps(sourceFbxPath, swapUv, false, sliced, (t, n) => { tagged = t; importedNames = n; }))
+                while (tagging.MoveNext()) if (sliced) yield return tagging.Current;
             FbxSavePhases.Mark("tagged copy import");
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, Path.GetFileName(sourceFbxPath));
             // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
@@ -1566,18 +1569,9 @@ namespace SashaRX.UnityMeshLab
             Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
             try
             {
-                if (!AssetDatabase.CopyAsset(sourceFbxPath, tempPath))
-                    throw new InvalidOperationException("Could not copy the source FBX for lightmap UV comparison.");
-                // The copy is imported as it is made; an import of its own only where it was not
-                // (an asset editing batch defers it), since the settings below reimport it anyway.
-                if (AssetImporter.GetAtPath(tempPath) == null)
-                    FbxExport.ReimportWithoutSidecars(tempPath, () => AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport));
-                var importer = AssetImporter.GetAtPath(tempPath) as ModelImporter;
-                if (importer == null) throw new InvalidOperationException("The lightmap UV baseline did not import as a model.");
-                importer.isReadable = true;
-                importer.importAnimation = false;
-                importer.materialImportMode = ModelImporterMaterialImportMode.None;
-                FbxExport.ReimportWithoutSidecars(tempPath, importer.SaveAndReimport);
+                // The bytes copied, the settings written beside them: one import (FbxTempImport).
+                File.Copy(Path.GetFullPath(sourceFbxPath), Path.GetFullPath(tempPath));
+                FbxExport.ReimportWithoutSidecars(tempPath, () => FbxTempImport.Import(tempPath, sourceFbxPath, default));
 
                 var baselines = new Dictionary<string, Uv1Baseline>(StringComparer.Ordinal);
                 foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(tempPath).OfType<Mesh>())
@@ -1588,9 +1582,19 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
-                AssetDatabase.DeleteAsset(tempPath);
-                DropTempFolderIfEmpty();
+                DeleteTemp(tempPath);
             }
+        }
+
+        // A copy that failed before its import is a plain file the database does not know.
+        static void DeleteTemp(string tempPath)
+        {
+            if (!AssetDatabase.DeleteAsset(tempPath))
+            {
+                File.Delete(Path.GetFullPath(tempPath));
+                File.Delete(Path.GetFullPath(tempPath + ".meta"));
+            }
+            DropTempFolderIfEmpty();
         }
 
         /// <summary>
@@ -1606,28 +1610,14 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 document.SaveForImport(Path.GetFullPath(tempPath));
-                AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport);
-                var importer = AssetImporter.GetAtPath(tempPath) as ModelImporter
-                    ?? throw new InvalidOperationException("The edited copy did not import as a model.");
-                if (AssetImporter.GetAtPath(sourceFbxPath) is ModelImporter source) new Preset(source).ApplyTo(importer);
                 // Positions at full precision: compression would quantize them by the edited bounds.
-                importer.meshCompression = ModelImporterMeshCompression.Off;
-                importer.isReadable = true;
-                importer.generateSecondaryUV = false;
-                importer.importAnimation = false;
-                importer.materialImportMode = ModelImporterMaterialImportMode.None;
-                importer.SaveAndReimport();
+                FbxTempImport.Import(tempPath, sourceFbxPath, new FbxTempImport.Needs { uncompressed = true, noSecondaryUv = true });
                 return read(tempPath);
             }
             finally
             {
                 Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
-                if (!AssetDatabase.DeleteAsset(tempPath))
-                {
-                    File.Delete(Path.GetFullPath(tempPath));
-                    File.Delete(Path.GetFullPath(tempPath + ".meta"));
-                }
-                DropTempFolderIfEmpty();
+                DeleteTemp(tempPath);
             }
         }
 
@@ -1650,88 +1640,120 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static Dictionary<string, Tagged> ImportTagged(string sourceFbxPath, bool swapUv, out HashSet<string> importedNames, bool uncompressed = false)
         {
+            Dictionary<string, Tagged> tagged = null;
+            HashSet<string> names = null;
+            using (var steps = ImportTaggedSteps(sourceFbxPath, swapUv, uncompressed, false, (t, n) => { tagged = t; names = n; }))
+                while (steps.MoveNext()) { }
+            importedNames = names;
+            return tagged;
+        }
+
+        /// <summary>
+        /// <see cref="ImportTagged"/> in a job's steps when <paramref name="sliced"/>: the tagged copy written by the
+        /// FBX SDK on a worker, imported once in a step of its own (<see cref="FbxTempImport"/>), its tags read in
+        /// the next; a compressed model's uncompressed reimport another step. <paramref name="take"/> gets the result.
+        /// </summary>
+        internal static IEnumerator<float> ImportTaggedSteps(string sourceFbxPath, bool swapUv, bool uncompressed, bool sliced,
+            Action<Dictionary<string, Tagged>, HashSet<string>> take)
+        {
             string key = FbxImportCache.Key(sourceFbxPath, $"tagged|swap={swapUv}|uncompressed={uncompressed}");
             if (FbxImportCache.TryGet(key, out TaggedImport cached))
             {
-                importedNames = new HashSet<string>(cached.importedNames, StringComparer.Ordinal);
-                return CloneTagged(cached.tagged);
+                take(CloneTagged(cached.tagged), new HashSet<string>(cached.importedNames, StringComparer.Ordinal));
+                yield break;
             }
-            var tagged = ImportTaggedUncached(sourceFbxPath, swapUv, out importedNames, uncompressed);
+
+            string tempPath = $"{TempFolder}/corner_tags_{Guid.NewGuid():N}.fbx";
+            string fullSource = Path.GetFullPath(sourceFbxPath);
+            string fullTemp = Path.GetFullPath(tempPath);
+            TagCopy copy = null;
+            if (sliced)
+            {
+                // Written outside Assets on the worker, so no refresh can import it half written; moved in by the import's step.
+                string staged = Path.Combine(Path.GetFullPath("Temp"), "MeshLabTags", Path.GetFileName(tempPath));
+                try
+                {
+                    using (var write = UiJob.Wait("Tagging the corners of " + Path.GetFileName(sourceFbxPath),
+                        _ => WriteTagCopy(fullSource, swapUv, staged), c => copy = c, 0.4f))
+                        while (write.MoveNext()) yield return write.Current;
+                    // A Unity import: one step that cannot be split, its own.
+                    yield return 0.42f;
+                    if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+                    File.Move(staged, fullTemp);
+                }
+                finally { if (File.Exists(staged)) File.Delete(staged); }
+            }
+            else
+            {
+                if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+                copy = WriteTagCopy(fullSource, swapUv, fullTemp);
+            }
+
+            var tagged = new Dictionary<string, Tagged>(StringComparer.Ordinal);
+            var importedNames = new HashSet<string>(StringComparer.Ordinal);
+            Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
+            try
+            {
+                // Same settings as the source so vertices land where the working meshes'
+                // are; nothing else is needed from this import.
+                var importer = FbxTempImport.Import(tempPath, sourceFbxPath, new FbxTempImport.Needs { uncompressed = uncompressed, noSecondaryUv = true });
+                if (sliced) yield return 0.45f;
+                if (importer.meshCompression == ModelImporterMeshCompression.Off)
+                    ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged);
+                else
+                {
+                    // Mesh Compression quantizes the tag channel too: a large mesh's corner indices
+                    // do not survive it. They are read from an uncompressed import of the same copy,
+                    // whose vertices are the compressed import's in the same order; positions and
+                    // channels stay the compressed import's, which the working meshes share.
+                    var compressed = AssetDatabase.LoadAllAssetsAtPath(tempPath).OfType<Mesh>()
+                        .Select(m => { var c = Object.Instantiate(m); c.name = m.name; return c; }).ToList();
+                    try
+                    {
+                        if (sliced) yield return 0.47f;
+                        importer = (ModelImporter)AssetImporter.GetAtPath(tempPath);
+                        importer.meshCompression = ModelImporterMeshCompression.Off;
+                        importer.SaveAndReimport();
+                        if (sliced) yield return 0.49f;
+                        ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged, compressed);
+                    }
+                    finally { foreach (var c in compressed) Object.DestroyImmediate(c); }
+                }
+            }
+            finally
+            {
+                Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
+                DeleteTemp(tempPath);
+            }
             FbxImportCache.Put(key, new TaggedImport
             {
                 tagged = CloneTagged(tagged),
                 importedNames = new HashSet<string>(importedNames, StringComparer.Ordinal),
             });
-            return tagged;
+            take(tagged, importedNames);
         }
 
-        static Dictionary<string, Tagged> ImportTaggedUncached(string sourceFbxPath, bool swapUv, out HashSet<string> importedNames, bool uncompressed)
+        // What the corner tags of a copy are: made with the copy, read back after its import.
+        sealed class TagCopy
         {
-            importedNames = new HashSet<string>(StringComparer.Ordinal);
-            if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
-            string tempPath = $"{TempFolder}/corner_tags_{Guid.NewGuid():N}.fbx";
-            var tagChannels = new Dictionary<int, int>();
-            var cornerCounts = new Dictionary<int, int>();
+            public readonly Dictionary<int, int> tagChannels = new Dictionary<int, int>();
+            public readonly Dictionary<int, int> cornerCounts = new Dictionary<int, int>();
             // A mesh with all eight UV sets gives its last one to the tag; that set's values come
             // from the file instead, per corner, so the corner matching still sees them.
-            var takenSets = new Dictionary<int, double[]>();
-            Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
-            try
-            {
-                using (var tagDocument = FbxSourceDocument.Load(Path.GetFullPath(sourceFbxPath)))
-                {
-                    AddCornerTags(tagDocument, swapUv, tagChannels, takenSets, cornerCounts);
-                    tagDocument.SaveForImport(Path.GetFullPath(tempPath));
-                }
+            public readonly Dictionary<int, double[]> takenSets = new Dictionary<int, double[]>();
+        }
 
-                AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport);
-                var importer = AssetImporter.GetAtPath(tempPath) as ModelImporter;
-                var source = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
-                if (importer == null) throw new InvalidOperationException("The tagged copy did not import as a model.");
-                // Same settings as the source so vertices land where the working meshes'
-                // are; nothing else is needed from this import.
-                if (source != null) new Preset(source).ApplyTo(importer);
-                if (uncompressed) importer.meshCompression = ModelImporterMeshCompression.Off;
-                importer.isReadable = true;
-                importer.generateSecondaryUV = false;
-                importer.importAnimation = false;
-                importer.materialImportMode = ModelImporterMaterialImportMode.None;
-                Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
-                importer.SaveAndReimport();
-
-                var tagged = new Dictionary<string, Tagged>(StringComparer.Ordinal);
-                if (importer.meshCompression == ModelImporterMeshCompression.Off)
-                {
-                    ReadImportedTags(tempPath, tagChannels, cornerCounts, takenSets, importedNames, tagged);
-                    return tagged;
-                }
-                // Mesh Compression quantizes the tag channel too: a large mesh's corner indices
-                // do not survive it. They are read from an uncompressed import of the same copy,
-                // whose vertices are the compressed import's in the same order; positions and
-                // channels stay the compressed import's, which the working meshes share.
-                var compressed = AssetDatabase.LoadAllAssetsAtPath(tempPath).OfType<Mesh>()
-                    .Select(m => { var copy = Object.Instantiate(m); copy.name = m.name; return copy; }).ToList();
-                try
-                {
-                    importer = (ModelImporter)AssetImporter.GetAtPath(tempPath);
-                    importer.meshCompression = ModelImporterMeshCompression.Off;
-                    importer.SaveAndReimport();
-                    ReadImportedTags(tempPath, tagChannels, cornerCounts, takenSets, importedNames, tagged, compressed);
-                }
-                finally { foreach (var copy in compressed) Object.DestroyImmediate(copy); }
-                return tagged;
-            }
-            finally
+        // The FBX SDK alone: safe on a worker.
+        static TagCopy WriteTagCopy(string fullSource, bool swapUv, string fullTarget)
+        {
+            var copy = new TagCopy();
+            Directory.CreateDirectory(Path.GetDirectoryName(fullTarget));
+            using (var tagDocument = FbxSourceDocument.Load(fullSource))
             {
-                Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
-                // A copy that failed before its import is a plain file the database does not know.
-                if (!AssetDatabase.DeleteAsset(tempPath))
-                {
-                    File.Delete(Path.GetFullPath(tempPath));
-                    File.Delete(Path.GetFullPath(tempPath + ".meta"));
-                }
-                DropTempFolderIfEmpty();
+                AddCornerTags(tagDocument, swapUv, copy.tagChannels, copy.takenSets, copy.cornerCounts);
+                tagDocument.SaveForImport(fullTarget);
             }
+            return copy;
         }
 
         static void AddCornerTags(FbxSourceDocument document, bool swapUv, Dictionary<int, int> channels, Dictionary<int, double[]> takenSets, Dictionary<int, int> cornerCounts)

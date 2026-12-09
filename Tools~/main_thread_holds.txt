@@ -56,8 +56,9 @@ Editor/XatlasRepack.cs | sleep | 1 | DEBT: the sync wrappers' wait for the nativ
 # --- Imports, FBX SDK loads, project scans, saves of every asset ------------------------
 # Unity's asset import has no asynchronous form; an import also runs every postprocessor in the project.
 # Each place imports or saves what one operation wrote, once; DEBT lines are holds to remove.
-Editor/Assets/FbxChannelWrite.cs | fbx-load | 3 | One on a worker (WriteSteps' load in a job); the drain's load on the caller's thread; the tagged copy's load in ImportTagged on the main thread (DEBT, FBX save thread).
-Editor/Assets/FbxChannelWrite.cs | import | 8 | DEBT (FBX save thread): imports of the temporary UV1-baseline and corner-tag copies (cached by FbxImportCache) and of the written file; Unity's import cannot be split.
+Editor/Assets/FbxChannelWrite.cs | fbx-load | 3 | One on a worker (WriteSteps' load in a job); the drain's load on the caller's thread; the tagged copy's (WriteTagCopy) on a worker in a job's steps, on the caller's thread for a save outside one.
+Editor/Assets/FbxChannelWrite.cs | import | 2 | A compressed model's corner-tag copy reimported uncompressed (its own step) and the written file's import; Unity's import cannot be split.
+Editor/Assets/FbxTempImport.cs | import | 2 | A temporary copy's one import (settings in its .meta first), again only when those could not be written; each its own step in a job; Unity's import cannot be split.
 Editor/Assets/FbxChannelWrite.cs | project-scan | 1 | FindAssets limited to the temporary folder, when it is dropped.
 Editor/Assets/FbxExport.cs | fbx-load | 1 | DEBT: the seam pass after a clone-path export loads the written file on the main thread.
 Editor/Assets/FbxExport.cs | import | 7 | The import of a written FBX (clone path, variant keepQuads, material remap cleanup) and the clone path's ModelExporter call: Unity's import and the exporter cannot be split.

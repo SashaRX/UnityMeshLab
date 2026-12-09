@@ -1,0 +1,55 @@
+using NUnit.Framework;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public sealed class FbxTempImportTests
+    {
+        const string Source =
+@"fileFormatVersion: 2
+guid: 0123456789abcdef0123456789abcdef
+ModelImporter:
+  serializedVersion: 22200
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+    second: {fileID: 2100000, guid: fedcba9876543210fedcba9876543210, type: 2}
+  materials:
+    materialImportMode: 2
+  animations:
+    importAnimation: 1
+  meshes:
+    meshCompression: 3
+    isReadable: 0
+    generateSecondaryUV: 1
+";
+
+        [Test]
+        public void TheCopysMetaTakesANewGuidAndTheNeededSettings()
+        {
+            string text = FbxTempImport.MetaText(Source.Replace("\r\n", "\n"), new FbxTempImport.Needs { uncompressed = true, noSecondaryUv = true },
+                "11111111111111111111111111111111");
+            StringAssert.Contains("\nguid: 11111111111111111111111111111111\n", text);
+            StringAssert.Contains("guid: fedcba9876543210fedcba9876543210", text, "a reference's GUID is not the asset's");
+            StringAssert.Contains("    materialImportMode: 0\n", text);
+            StringAssert.Contains("    importAnimation: 0\n", text);
+            StringAssert.Contains("    meshCompression: 0\n", text);
+            StringAssert.Contains("    isReadable: 1\n", text);
+            StringAssert.Contains("    generateSecondaryUV: 0\n", text);
+        }
+
+        [Test]
+        public void TheSourcesCompressionAndLightmapUvsStayUnlessNeeded()
+        {
+            string text = FbxTempImport.MetaText(Source.Replace("\r\n", "\n"), default, "11111111111111111111111111111111");
+            StringAssert.Contains("    meshCompression: 3\n", text);
+            StringAssert.Contains("    generateSecondaryUV: 1\n", text);
+            StringAssert.Contains("    isReadable: 1\n", text);
+        }
+
+        [Test]
+        public void AMetaWithoutItsGuidLineGivesNothing()
+        {
+            Assert.IsNull(FbxTempImport.MetaText("fileFormatVersion: 2\nModelImporter:\n", default, "11111111111111111111111111111111"));
+        }
+    }
+}
