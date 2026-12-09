@@ -2195,16 +2195,7 @@ namespace SashaRX.UnityMeshLab
                         read.Release();
                     });
             }
-            job.AtOnce("Taking the result", () =>
-                {
-                    if (!ReferenceEquals(cpuJob, job)) return;
-                    foreach (var read in reads)
-                    {
-                        if (read == null) continue;
-                        foreach (var kvp in read.Raw()) seedRaw[kvp.Key] = kvp.Value;
-                        foreach (var kvp in read.Face()) seedFace[kvp.Key] = kvp.Value;
-                    }
-                })
+            job.InSlices("Taking the result", () => TakeCpuResult(reads, seedRaw, seedFace, () => ReferenceEquals(cpuJob, job)))
                 .Then((outcome, error) =>
                 {
                     foreach (var batch in batches)
@@ -2230,6 +2221,21 @@ namespace SashaRX.UnityMeshLab
             foreach (var batch in batches)
                 DisposeBatchTemporaryMeshes(batch);
             UvtLog.Warn("[Vertex AO] " + (UiJob.BusyReason ?? "The bake could not start."));
+        }
+
+        /// <summary>The baked answers moved into the seed maps, a batch a step.</summary>
+        static IEnumerator<float> TakeCpuResult(VertexAOBaker.CpuBake[] reads, Dictionary<Mesh, float[]> seedRaw,
+            Dictionary<Mesh, float[]> seedFace, Func<bool> current)
+        {
+            for (int i = 0; i < reads.Length; i++)
+            {
+                if (!current()) yield break;
+                var read = reads[i];
+                if (read == null) continue;
+                foreach (var kvp in read.Raw()) seedRaw[kvp.Key] = kvp.Value;
+                foreach (var kvp in read.Face()) seedFace[kvp.Key] = kvp.Value;
+                yield return (i + 1f) / reads.Length;
+            }
         }
 
         static IEnumerator<float> ReadCpuBatch(LodBakeBatch batch, VertexAOSettings settings, VertexAOBaker.CpuBake[] reads, int index)

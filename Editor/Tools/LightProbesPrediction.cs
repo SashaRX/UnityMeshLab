@@ -144,7 +144,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── The measurement ──
 
-        // The baked probes are read in one call, then a colour of probes is taken out per step of the tab's job: the window
+        // The baked probes are read in one call (an indivisible editor call), tetrahedralized in a step, their dark ones found on a
+        // worker, then a colour of probes is taken out per step of the tab's job: the window
         // stays live, and a bake that ends meanwhile stops it (OnBaked).
         void MeasurePrediction()
         {
@@ -155,17 +156,25 @@ namespace SashaRX.UnityMeshLab
             var baked = probes.bakedProbes;
             HashSet<int> darkOnes = null;
             ProbeBakedPrediction.Measuring measuring = null;
+            Vector4[] occlusion = null;
+            int sunChannel = -1;
+            int[] indices = null;
+            Vector3[] output = null;
             bakedError = null;
             var job = new UiJob(ToolName)
                 .AtOnce("Interpolation: reading the baked probes", () =>
                 {
                     var light = new SphericalHarmonicsL2[positions.Length];
-                    var occlusion = new Vector4[positions.Length];
+                    occlusion = new Vector4[positions.Length];
                     // At a probe's own place the interpolation is the probe: its probe occlusion, which the baked data does not hand out.
                     LightProbes.CalculateInterpolatedLightAndOcclusionProbes(positions, light, occlusion);
-                    int sunChannel = BakedProbeCheck.SunOcclusionChannel(RenderSettings.sun,
+                    sunChannel = BakedProbeCheck.SunOcclusionChannel(RenderSettings.sun,
                         Object.FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None));
-                    darkOnes = new HashSet<int>(BakedProbeCheck.Run(positions, baked, Lightmapping.Tetrahedralize).Select(finding => finding.index));
+                })
+                .InSlices("Interpolation: tetrahedralizing the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
+                .OnWorker("Interpolation: finding the dark probes", worker =>
+                {
+                    darkOnes = new HashSet<int>(BakedProbeCheck.Run(positions, baked, BakedProbeCheck.Given(indices, output)).Select(finding => finding.index));
                     measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, darkOnes, Lightmapping.Tetrahedralize, sunChannel);
                 })
                 .InSlices("Interpolation: probes taken out and told by the others", () => measuring.Steps())
