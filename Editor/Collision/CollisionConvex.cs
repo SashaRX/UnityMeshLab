@@ -114,6 +114,8 @@ namespace SashaRX.UnityMeshLab
             internal Kind kind;
             internal Vector3[] positions;
             internal int[] indices;
+            /// <summary>A round shape's corners on the shape itself, where its mesh stands around it: what the shape is measured by.</summary>
+            internal Vector3[] onShape;
             internal Vector3 center, size;
             internal Vector3[] axes = Frame;
             internal float radius, height;
@@ -240,6 +242,7 @@ namespace SashaRX.UnityMeshLab
         // The primitive that stands closest to the model over its whole surface (the largest distance, at one corner
         // of each, tells a box around a chair from a sphere around it badly): the box unless a round one stands
         // clearly closer, the sphere before the capsule (around a ball the capsule is the sphere again).
+        // A round shape is measured as the shape, by corners on it, not by the mesh that stands around it.
         static Made Closest(CollisionPiece piece, List<Vector3[]> frames, CollisionAir air, float tolerance, CancellationToken cancel)
         {
             Made best = null;
@@ -248,7 +251,7 @@ namespace SashaRX.UnityMeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 if (made == null) continue;
-                float mean = air.Mean(made.positions, made.indices, tolerance);
+                float mean = air.Mean(made.onShape ?? made.positions, made.indices, tolerance);
                 if (best != null && mean >= least * (best.kind == Kind.Box ? RoundShare : .95f)) continue;
                 best = made;
                 least = mean;
@@ -258,8 +261,27 @@ namespace SashaRX.UnityMeshLab
 
         // ── A sphere's and a capsule's mesh ──
 
-        // Rings around the axis from one tip to the other: a cap's rings, the other cap's, a sphere's equator once.
+        // The round shape as a mesh that holds all of it, so all of the model: corners on the shape would leave the
+        // faces between them inside it, and a point of the model outside the mesh. The corners stand out by as much as
+        // brings the nearest face out to the shape (the faces' distance grows with the corners').
         static void RoundMesh(Made made, Vector3 from, Vector3 to, float radius, Vector3 along, Vector3 side, Vector3 up)
+        {
+            Rings(made, from, to, radius, along, side, up);
+            made.onShape = made.positions;
+            float inside = float.MaxValue;
+            for (int i = 0; i + 2 < made.indices.Length; i += 3)
+            {
+                Vector3 a = made.positions[made.indices[i]], b = made.positions[made.indices[i + 1]], c = made.positions[made.indices[i + 2]];
+                var normal = Vector3.Cross(b - a, c - a);
+                float length = normal.magnitude;
+                if (!(length > 0)) continue;
+                inside = Mathf.Min(inside, Mathf.Min(Vector3.Dot(a - from, normal), Vector3.Dot(a - to, normal)) / length);
+            }
+            if (inside > 0 && inside < radius) Rings(made, from, to, radius * radius / inside, along, side, up);
+        }
+
+        // Rings around the axis from one tip to the other: a cap's rings, the other cap's, a sphere's equator once.
+        static void Rings(Made made, Vector3 from, Vector3 to, float radius, Vector3 along, Vector3 side, Vector3 up)
         {
             bool sphere = (to - from).sqrMagnitude <= radius * radius * 1e-10f;
             var points = new List<Vector3> { to + along * radius };
