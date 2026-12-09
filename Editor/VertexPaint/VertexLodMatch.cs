@@ -60,7 +60,13 @@ namespace SashaRX.UnityMeshLab
                     int at = points.Count;
                     points.Add(pa); points.Add(pb); points.Add(pc);
                     triangles.Add(at); triangles.Add(at + 1); triangles.Add(at + 2);
-                    faceNormals.Add(Vector3.Cross(pb - pa, pc - pa).normalized);
+                    // The winding's normal, turned to the side the vertex normals face: a mirrored renderer
+                    // (negative scale in the model's frame) keeps its winding but its normals turn over.
+                    var face = Vector3.Cross(pb - pa, pc - pa).normalized;
+                    if (mesh.normals != null && mesh.normals.Length == mesh.VertexCount &&
+                        Vector3.Dot(face, mesh.normals[a] + mesh.normals[b] + mesh.normals[c]) < 0f)
+                        face = -face;
+                    faceNormals.Add(face);
                     cornerMesh.Add(m); cornerMesh.Add(m); cornerMesh.Add(m);
                     cornerVertex.Add(a); cornerVertex.Add(b); cornerVertex.Add(c);
                 }

@@ -68,6 +68,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMirroredFirstLodIsReadByItsNormalsNotItsWinding()
+        {
+            // Mirrored through z: the winding stays, the normals turn over (as VertexPaintMesh.Read leaves them).
+            var front = Quad(0, 0f);
+            var back = Quad(0, 0.02f, flipped: true);
+            front.submeshTriangles = new[] { new[] { 0, 1, 2, 1, 3, 2 } };
+            back.submeshTriangles = new[] { new[] { 0, 2, 1, 1, 2, 3 } };
+            var lod1 = Point(1, new Vector3(0.5f, 0.5f, 0.03f), Vector3.back);
+            var map = VertexLodMatch.Map(new[] { front, back, lod1 });
+            var values = new[] { new[] { 1f, 1f, 1f, 1f }, new[] { 0f, 0f, 0f, 0f }, new[] { 0.5f } };
+            VertexLodMatch.Apply(map, values);
+            Assert.AreEqual(1f, values[2][0], Eps, "The face whose normals face the vertex's way, whatever its winding.");
+        }
+
+        [Test]
         public void OneLodOnlyChangesNothing()
         {
             var map = VertexLodMatch.Map(new[] { Quad(0), Quad(0, 1f) });
