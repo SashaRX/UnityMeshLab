@@ -1,0 +1,92 @@
+// LodSourceCache.cs — what the LOD core reads of a source kept between runs, so a run made
+// again on each change of the settings (the LOD Gen tab's live preview) reads each mesh once
+// and builds its features and its measure once: the mesh's arrays on the main thread, the
+// features (by the settings they were found with) and the measure on the worker.
+
+using System.Collections.Generic;
+using System.Threading;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class LodSourceCache
+    {
+        // Main thread only.
+        readonly Dictionary<int, (string stamp, LodMeshSource source)> sources = new Dictionary<int, (string, LodMeshSource)>();
+        // Worker: under the lock. One set of features a mesh, the last settings asked for.
+        readonly object gate = new object();
+        readonly Dictionary<int, (LodFeatures.Settings settings, LodSurface surface, LodFeatures features)> features =
+            new Dictionary<int, (LodFeatures.Settings, LodSurface, LodFeatures)>();
+        readonly Dictionary<int, (LodSurface surface, LodDistance distance)> distances = new Dictionary<int, (LodSurface, LodDistance)>();
+
+        /// <summary>How many sources were read (not found kept): a test sees a run made again read nothing.</summary>
+        internal int Reads { get; private set; }
+
+        /// <summary>Main thread: <paramref name="mesh"/> as read, read now when it was not or its <see cref="Stamp"/> changed.</summary>
+        internal LodMeshSource Source(Mesh mesh)
+        {
+            int id = mesh.GetInstanceID();
+            string stamp = Stamp(mesh);
+            if (sources.TryGetValue(id, out var kept) && kept.stamp == stamp) return kept.source;
+            var source = new LodMeshSource(mesh);
+            Reads++;
+            sources[id] = (stamp, source);
+            lock (gate)
+            {
+                // Features and measures of the old contents go with them.
+                features.Remove(id);
+                distances.Remove(id);
+            }
+            return source;
+        }
+
+        /// <summary>
+        /// Main thread, cheap: what tells a mesh's contents from before without reading its arrays: its counts, its
+        /// bounds and how often the editor marked it changed. An edit in place that keeps all of them (UVs moved
+        /// without a dirty mark) goes unseen.
+        /// </summary>
+        internal static string Stamp(Mesh mesh)
+        {
+            if (mesh == null) return "-";
+            var stamp = new System.Text.StringBuilder();
+            stamp.Append(mesh.vertexCount).Append('/').Append(mesh.subMeshCount);
+            for (int i = 0; i < mesh.subMeshCount; i++) stamp.Append('/').Append(mesh.GetIndexCount(i));
+            var b = mesh.bounds;
+            foreach (float v in new[] { b.center.x, b.center.y, b.center.z, b.extents.x, b.extents.y, b.extents.z })
+                stamp.Append('/').Append(v.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            stamp.Append('/').Append(UnityEditor.EditorUtility.GetDirtyCount(mesh));
+            return stamp.ToString();
+        }
+
+        /// <summary>Any thread: the features of a source read by <see cref="Source"/>, found again only when its settings changed.</summary>
+        internal LodFeatures Features(int meshId, LodSurface surface, LodFeatures.Settings settings, CancellationToken cancel)
+        {
+            lock (gate)
+                if (features.TryGetValue(meshId, out var kept) && kept.surface == surface && Same(kept.settings, settings)) return kept.features;
+            // Built outside the lock: a cancelled build throws and keeps nothing.
+            var built = new LodFeatures(surface, settings, cancel);
+            lock (gate) features[meshId] = (settings, surface, built);
+            return built;
+        }
+
+        /// <summary>Any thread: the measure the levels of a source are held to, built once.</summary>
+        internal LodDistance Distance(int meshId, LodSurface surface)
+        {
+            lock (gate)
+                if (distances.TryGetValue(meshId, out var kept) && kept.surface == surface) return kept.distance;
+            var built = LodChain.Distance(surface);
+            lock (gate) distances[meshId] = (surface, built);
+            return built;
+        }
+
+        /// <summary>Main thread: everything goes (another model, a mesh edited in place).</summary>
+        internal void Clear()
+        {
+            sources.Clear();
+            lock (gate) { features.Clear(); distances.Clear(); }
+        }
+
+        static bool Same(LodFeatures.Settings a, LodFeatures.Settings b) =>
+            Mathf.Approximately(a.shapeAngle, b.shapeAngle) && Mathf.Approximately(a.colorThreshold, b.colorThreshold) && a.uv2Seams == b.uv2Seams;
+    }
+}
