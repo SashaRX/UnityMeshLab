@@ -36,6 +36,7 @@ namespace SashaRX.UnityMeshLab
         {
             readonly Dictionary<(long, long, long), List<UnityEngine.Vector3>> cells = new Dictionary<(long, long, long), List<UnityEngine.Vector3>>();
             readonly float reach;
+            readonly HashSet<UnityEngine.Vector3> exact = new HashSet<UnityEngine.Vector3>(ExactVector3Comparer.Instance);
 
             internal Places(IReadOnlyList<UnityEngine.Vector3> points)
             {
@@ -52,6 +53,7 @@ namespace SashaRX.UnityMeshLab
                 reach = UnityEngine.Mathf.Max(extent * 1e-6f, 1e-7f);
                 foreach (var p in points)
                 {
+                    exact.Add(p);
                     var key = Key(p);
                     if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<UnityEngine.Vector3>();
                     list.Add(p);
@@ -60,6 +62,9 @@ namespace SashaRX.UnityMeshLab
 
             (long, long, long) Key(UnityEngine.Vector3 p) =>
                 ((long)System.Math.Floor(p.x / reach), (long)System.Math.Floor(p.y / reach), (long)System.Math.Floor(p.z / reach));
+
+            /// <summary>Whether the place is one of the set's, bit for bit.</summary>
+            internal bool ContainsExactly(UnityEngine.Vector3 p) => exact.Contains(p);
 
             internal bool Contains(UnityEngine.Vector3 p)
             {

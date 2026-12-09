@@ -128,6 +128,7 @@ namespace SashaRX.UnityMeshLab
                     path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[lod.node].model),
                     meshName = lod.meshName,
                     positions = places,
+                    others = elements.PickedPlaces(i, pickedElements, others: true),
                 });
             }
             string what = string.Join(", ", picks.Select(p => $"'{CollisionHierarchyAnalyzer.NodeName(p.path)}'"));

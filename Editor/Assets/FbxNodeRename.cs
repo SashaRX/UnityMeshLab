@@ -285,6 +285,9 @@ namespace SashaRX.UnityMeshLab
             public string path;
             public string meshName;
             public Vector3[] positions;
+            /// <summary>The places of the mesh's vertices not picked: a corner as near to one of these as to a picked one is
+            /// refused, never guessed.</summary>
+            public Vector3[] others;
         }
 
         /// <summary>
@@ -1389,19 +1392,7 @@ namespace SashaRX.UnityMeshLab
                 var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
                 // An element is picked where its corners stand at picked places of the import: all of an FBX element's corners lie
                 // in one element of the import (which joins pieces at one place too), so any corner the import has tells.
-                var places = new MeshElements.Places(pick.positions);
-                var chosen = new int[count];
-                for (int p = 0, c = 0; p < polygonCount; c += sizes[p], p++)
-                {
-                    int g = groups[p];
-                    for (int k = 0; k < sizes[p] && chosen[g] == 0; k++)
-                    {
-                        int corner = c + k;
-                        if (tag.cornerPositions == null || corner * 3 + 2 >= tag.cornerPositions.Length || float.IsNaN(tag.cornerPositions[corner * 3])) continue;
-                        var at = new Vector3(tag.cornerPositions[corner * 3], tag.cornerPositions[corner * 3 + 1], tag.cornerPositions[corner * 3 + 2]);
-                        chosen[g] = places.Contains(at) ? 1 : -1;
-                    }
-                }
+                var chosen = ChooseGroups(tag, pick, sizes, groups, count, name);
                 var picked = new List<int>();
                 var rest = new List<int>();
                 for (int p = 0; p < polygonCount; p++) (chosen[groups[p]] > 0 ? picked : rest).Add(p);
@@ -1441,6 +1432,38 @@ namespace SashaRX.UnityMeshLab
             UiJob.Checkpoint(1f, "parts built");
             document.RefreshMeshes();
             document.SmoothFromNormals(made);
+        }
+
+        // Each FBX element of a mesh: 1 picked, -1 not, 0 unknown (no corner the import tells). A corner at a picked place,
+        // bit for bit, tells first; within a hair of the picked places and not of the others next; within a hair of both is
+        // refused: two elements closer than the import's precision cannot be told apart.
+        static int[] ChooseGroups(FbxChannelWrite.Tagged tag, ElementPick pick, int[] sizes, int[] groups, int count, string name)
+        {
+            var places = new MeshElements.Places(pick.positions);
+            var others = new MeshElements.Places(pick.others ?? Array.Empty<Vector3>());
+            var chosen = new int[count];
+            for (int p = 0, c = 0; p < sizes.Length; c += sizes[p], p++)
+            {
+                int g = groups[p];
+                for (int k = 0; k < sizes[p] && chosen[g] == 0; k++)
+                {
+                    int corner = c + k;
+                    if (tag.cornerPositions == null || corner * 3 + 2 >= tag.cornerPositions.Length || float.IsNaN(tag.cornerPositions[corner * 3])) continue;
+                    var at = new Vector3(tag.cornerPositions[corner * 3], tag.cornerPositions[corner * 3 + 1], tag.cornerPositions[corner * 3 + 2]);
+                    chosen[g] = Side(places, others, at, name);
+                }
+            }
+            return chosen;
+        }
+
+        static int Side(MeshElements.Places picked, MeshElements.Places others, Vector3 at, string name)
+        {
+            if (picked.ContainsExactly(at)) return 1;
+            if (others.ContainsExactly(at)) return -1;
+            bool near = picked.Contains(at), nearOther = others.Contains(at);
+            if (near && nearOther)
+                throw new FbxStructureRefusalException($"'{name}': a picked element and another stand too close to tell apart in the FBX; pick otherwise");
+            return near ? 1 : -1;
         }
 
         // The moved node under its new parent, its translation, rotation and scaling set so that it stands

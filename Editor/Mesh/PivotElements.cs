@@ -192,14 +192,15 @@ namespace SashaRX.UnityMeshLab
             finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
         }
 
-        /// <summary>The places of a LOD's vertices whose element has one of the keys, in its mesh's own space.</summary>
-        internal Vector3[] PickedPlaces(int lod, ICollection<int> picked)
+        /// <summary>The places of a LOD's vertices whose element has one of the keys (or, with <paramref name="others"/>, has
+        /// none of them), in its mesh's own space.</summary>
+        internal Vector3[] PickedPlaces(int lod, ICollection<int> picked, bool others = false)
         {
             if (!Ready || picked.Count == 0) return System.Array.Empty<Vector3>();
             var l = lods[lod];
             var places = new List<Vector3>();
             for (int v = 0; v < l.mesh.VertexCount && v < l.localPositions.Length; v++)
-                if (picked.Contains(l.mesh.ElementKey(v))) places.Add(l.localPositions[v]);
+                if (picked.Contains(l.mesh.ElementKey(v)) != others) places.Add(l.localPositions[v]);
             return places.ToArray();
         }
 
