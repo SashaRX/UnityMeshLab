@@ -328,6 +328,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AStagedWriteRefusesWhenTheFbxWasSavedFromElsewhereWhileTheWorkerEdited()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            string file = Path.GetFullPath(model);
+            FbxNodeRename.Outcome outcome = null;
+            var job = FbxNodeRename.Stages(new UiJob("Rename test"), "Renaming", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took);
+            Assert.IsTrue(job.Start(pump: false));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning && UvProgress.IsActive && !(UvProgress.Current.phase ?? "").Contains("editing") && clock.ElapsedMilliseconds < 60000)
+            {
+                job.Advance();
+                System.Threading.Thread.Yield();
+            }
+            // Another program saves the file meanwhile: the same bytes, a newer time.
+            File.SetLastWriteTimeUtc(file, File.GetLastWriteTimeUtc(file).AddSeconds(5));
+            byte[] before = File.ReadAllBytes(file);
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
+            Assert.IsNotNull(outcome);
+            Assert.IsFalse(outcome.Done, "Refused at the commit");
+            StringAssert.Contains("another program", outcome.refusal);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(file), "The file is as it was");
+        }
+
+        [Test]
         public void AStagedWriteThatIsRefusedTellsTheRefusalAndWritesNothing()
         {
             Assume.That(UiJob.BusyReason, Is.Null);

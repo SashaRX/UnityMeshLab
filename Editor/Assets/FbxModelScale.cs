@@ -47,6 +47,7 @@ namespace SashaRX.UnityMeshLab
                 plan.paths[p] = p;
             }
             plan.modelScale = holder.factor;
+            plan.inputs = $"holder {holder.file} {(holder.scene ? holder.sceneObject.ToString() : holder.path)} {holder.scale.x:R},{holder.scale.y:R},{holder.scale.z:R} {holder.factor:R}";
             // After the write and its import (also when a job runs the write in its stages): the holder takes the model's own scale.
             plan.afterImport = () =>
             {

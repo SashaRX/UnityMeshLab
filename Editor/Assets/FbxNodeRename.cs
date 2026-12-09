@@ -85,6 +85,30 @@ namespace SashaRX.UnityMeshLab
 
             /// <summary>What follows the write and its imports when they went through (BakeModelScale); null otherwise.</summary>
             internal Action afterImport;
+            /// <summary>What else the write and <see cref="afterImport"/> were planned on, in words (BakeModelScale: the holder and its scale).</summary>
+            internal string inputs;
+
+            /// <summary>
+            /// The change as one string, every node by its path: two plans with the same signature write the same file. Main
+            /// thread. A staged write plans again before its commit and refuses when the signature changed meanwhile.
+            /// </summary>
+            internal string Signature()
+            {
+                var root = model.transform;
+                string At(Transform t) => t == null ? "-" : CollisionHierarchyAnalyzer.RelativePath(root, t);
+                var text = new System.Text.StringBuilder(modelPath);
+                foreach (var node in changed) text.Append('|').Append(node.oldPath).Append('>').Append(node.newPath);
+                text.Append("|moved ").Append(At(moved)).Append('>').Append(At(newParent))
+                    .Append("|added ").Append(At(addedUnder)).Append('/').Append(addedName)
+                    .Append("|removed ").Append(At(removed))
+                    .Append("|split ").Append(At(split)).Append(':').Append(string.Join(",", splitParts))
+                    .Append("|merge ").Append(At(mergeInto)).Append('<').Append(string.Join(",", mergedAway.Select(At)))
+                    .Append("|aligned ").Append(At(aligned)).Append(alignToWorld ? " world" : "")
+                    .Append("|scaled ").Append(At(scaled))
+                    .Append("|model ").Append(modelScale.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                    .Append("|").Append(inputs);
+                return text.ToString();
+            }
 
             // What the write reads of Unity, taken on the main thread by Take() before it: the write itself
             // touches no Unity object, so it may run on a worker. A node is looked up by reference only.
@@ -495,6 +519,10 @@ namespace SashaRX.UnityMeshLab
                     }
                     finally { planning = null; }
                     if (now != null && !now.Done) running.Refuse(now.refusal + "; the FBX is left as it was");
+                    // The same change planned on what is there now: the edit made on the worker is of an earlier plan (a holder's
+                    // scale saved meanwhile, a node renamed): it is not written, the user runs it again.
+                    else if (again.plan == null || again.plan.Signature() != running.signature)
+                        running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
                     running.Commit();
                     took(running.outcome);
                 })
@@ -511,6 +539,15 @@ namespace SashaRX.UnityMeshLab
             Dictionary<string, (long id, string name)> oldMeshes;
             FbxSourceDocument document;
             volatile bool disposed;
+            internal string signature;
+            (long length, long written) source;
+
+            // The file as it was read: a save from elsewhere meanwhile (a DCC tool) changes one of the two.
+            static (long length, long written) Fingerprint(string path)
+            {
+                var file = new System.IO.FileInfo(path);
+                return file.Exists ? (file.Length, file.LastWriteTimeUtc.Ticks) : (-1, 0);
+            }
 
             internal Running(Plan plan, Outcome outcome)
             {
@@ -529,6 +566,8 @@ namespace SashaRX.UnityMeshLab
                 var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath, SameNode.Instance);
                 oldMeshes = NodeMeshes(plan.model, t => newPaths.TryGetValue(t, out string p) ? p : null);
                 plan.Take();
+                signature = plan.Signature();
+                source = Fingerprint(plan.physicalPath);
                 yield return 1f;
             }
 
@@ -565,6 +604,13 @@ namespace SashaRX.UnityMeshLab
                 if (late != null)
                 {
                     outcome.refusal = late + "; the FBX is left as it was";
+                    Dispose();
+                    return;
+                }
+                // The FBX saved from elsewhere since it was read: the edit is of the older file, and would replace the newer one.
+                if (Fingerprint(plan.physicalPath) != source)
+                {
+                    outcome.refusal = $"'{plan.modelPath}' was saved by another program while it was edited; run it again. The FBX is left as it was";
                     Dispose();
                     return;
                 }
