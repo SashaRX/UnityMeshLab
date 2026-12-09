@@ -104,7 +104,7 @@ Editor/RemeshExporter.cs | import | 3 | The remesh export's prefabs saved and it
 Editor/RemeshExporter.cs | save-assets | 1 | After the remesh export's assets are written.
 Editor/TextureChannelPackerPanel.cs | import | 1 | The packed texture's import after its write on a worker.
 Editor/TexturePackingImports.cs | import | 2 | Texture imports and importer settings of a packing, one per texture.
-Editor/Tools/CollisionMeshTool.cs | fbx-load | 1 | DEBT: the sidecar save loads the FBX on the main thread to match node paths.
+Editor/Tools/CollisionMeshTool.cs | fbx-load | 1 | On a worker (the save's Reading the FBX stage); inline only in PrepareSidecars, for a caller with no job to run it in (tests).
 Editor/Tools/TextureAoBakePanel.cs | import | 1 | The baked texture's import after its write on a worker.
 Editor/Uv/UvTransferInputPreparation.cs | import | 1 | DEBT: once per model, the first UV stage reimports its compressed or optimized inputs with compression off, every input in one AssetEditingScope (one batched import), from 11 synchronous callers; never again once the importer is set.
 Editor/Uv2AssetPostprocessor.cs | import | 1 | PrepareImportSettings: the model reimported once when its import settings had to change before a UV2 apply.

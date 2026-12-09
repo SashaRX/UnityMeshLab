@@ -231,6 +231,7 @@ namespace SashaRX.UnityMeshLab
             generatedMeshes.Clear();
             lastResults.Clear();
             lastReport.Clear();
+            resultVersion++;
             ForgetParts();
         }
 
@@ -1021,17 +1022,70 @@ namespace SashaRX.UnityMeshLab
         public void ExportFbx(bool overwriteSource)
         {
             if (!CanExportFbx) return;
-            var staged = PrepareSidecars();
+            if (!TryStartSidecars(out var prepared)) return;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            // How each file itself names the source nodes is read from the FBX, a whole file through the FBX SDK:
+            // on a worker, the editor free meanwhile. The save, a job of its own, starts once that is over.
+            int version = resultVersion;
+            var job = new UiJob("Save collision");
+            // The FBX SDK answers only when a file is read, with no sign of life between: no stall limit.
+            job.OnWorker("Reading the FBX", worker =>
+            {
+                for (int i = 0; i < prepared.Count; i++)
+                {
+                    worker.ThrowIfCancelled();
+                    worker.Report((float)i / prepared.Count, System.IO.Path.GetFileName(prepared[i].fbxPath));
+                    ReadDocumentPaths(prepared[i]);
+                }
+            }, stallSeconds: 0);
+            job.Then((outcome, error) =>
+            {
+                if (outcome == UiJobOutcome.Failed) UvtLog.Error("[Collision] The FBX could not be read; nothing was saved: " + error);
+                else if (outcome != UiJobOutcome.Done) UvtLog.Info("[Collision] Save cancelled while the FBX was read; nothing was saved.");
+                if (outcome != UiJobOutcome.Done) return;
+                Later(() =>
+                {
+                    if (version == resultVersion && CanExportFbx) SaveStaged(prepared, overwriteSource);
+                    else UvtLog.Warn("[Collision] The result changed while its FBX was read; nothing was saved.");
+                });
+            });
+            if (!Run(job)) UvtLog.Warn("[Collision] Another operation is running; nothing was saved.");
+#else
+            SaveStaged(prepared, overwriteSource);
+#endif
+        }
+
+        void SaveStaged(List<PreparedCollisionSidecar> prepared, bool overwriteSource)
+        {
+            var staged = Stage(prepared);
             if (staged == null) return;
             // The save takes the staged sidecars over: they are destroyed when its last file is written.
             ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, overwriteSource,
                 () => { foreach (var data in staged.Values.Where(d => d != null)) UnityEngine.Object.DestroyImmediate(data); });
         }
 
-        // Caller owns the staged assets; preparation never persists an unconfirmed result.
+        // Counts the results the tab has held: a save prepared for one is not made of another.
+        int resultVersion;
+
+        /// <summary>
+        /// The sidecars of the result, staged, in one call: the FBX read where it is called. For a caller with no
+        /// job to run it in (a test, a batch); the tab's own save reads the files on a worker (<see cref="ExportFbx"/>).
+        /// Caller owns the staged assets; preparation never persists an unconfirmed result.
+        /// </summary>
         internal Dictionary<string, Uv2DataAsset> PrepareSidecars()
         {
-            if (!TryPrepareSidecars(out var prepared)) return null;
+            if (!TryStartSidecars(out var prepared)) return null;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            foreach (var sidecar in prepared) ReadDocumentPaths(sidecar);
+#endif
+            return Stage(prepared);
+        }
+
+        // Main thread, after the files were read: each file's entries, then the sidecars staged. Null when a file refuses.
+        Dictionary<string, Uv2DataAsset> Stage(List<PreparedCollisionSidecar> prepared)
+        {
+            foreach (var sidecar in prepared)
+                if (!FinishSidecarFile(sidecar)) return null;
             var staged = new Dictionary<string, Uv2DataAsset>(StringComparer.OrdinalIgnoreCase);
             try
             {
@@ -1051,7 +1105,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        bool TryPrepareSidecars(out List<PreparedCollisionSidecar> prepared)
+        // Main thread, before the files are read: the result by file, each source by its path below the imported root.
+        bool TryStartSidecars(out List<PreparedCollisionSidecar> prepared)
         {
             prepared = new List<PreparedCollisionSidecar>();
             if (ctx.LodGroup == null || (generatedMeshes.Count == 0 && !HasRemovals)) return false;
@@ -1061,7 +1116,12 @@ namespace SashaRX.UnityMeshLab
                 if (!groups.ContainsKey(fbx)) groups[fbx] = (new List<GeneratedCollisionInfo>(), new List<Mesh>());
             foreach (var group in groups)
             {
-                if (!TryPrepareSidecarFile(group.Key, group.Value.results, group.Value.meshes, out var sidecar)) return false;
+                var sidecar = new PreparedCollisionSidecar
+                {
+                    fbxPath = group.Key, model = AssetDatabase.LoadAssetAtPath<GameObject>(group.Key),
+                    results = group.Value.results, meshes = group.Value.meshes,
+                };
+                if (!TryPrepareSourcePaths(sidecar, sidecar.results, out sidecar.paths)) return false;
                 prepared.Add(sidecar);
             }
             return prepared.Count > 0;
@@ -1099,24 +1159,45 @@ namespace SashaRX.UnityMeshLab
             // Collision nodes made by hand that the result was made in place of, by their path below the imported root.
             public readonly List<string> handMade = new List<string>();
             public readonly List<CollisionMeshEntry> entries = new List<CollisionMeshEntry>();
+            // While it is prepared: the file's results with their meshes, each source's path below the imported
+            // root, and those paths as the FBX itself has them (read on a worker), or why the file refuses them.
+            public List<GeneratedCollisionInfo> results;
+            public List<Mesh> meshes;
+            public Dictionary<Transform, string> paths;
+            public readonly Dictionary<string, string> documentPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+            public string refusal;
         }
 
-        bool TryPrepareSidecarFile(string fbxPath, List<GeneratedCollisionInfo> results, List<Mesh> meshes,
-            out PreparedCollisionSidecar prepared)
-        {
-            prepared = new PreparedCollisionSidecar { fbxPath = fbxPath, model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath) };
-            if (!TryPrepareSourcePaths(prepared, results, out var paths)) return false;
-            var documentPaths = new Dictionary<Transform, string>();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            using var document = FbxSourceDocument.Load(fbxPath);
-            if (!TryPrepareDocumentPaths(document, results, paths, documentPaths)) return false;
-#endif
-            int meshIndex = 0;
-            foreach (var result in results)
+        // How the FBX itself names each source node of the file. Plain strings and the FBX SDK's document, no Unity
+        // object: safe on a worker. A file with no source to match (a save that only removes) is not read.
+        static void ReadDocumentPaths(PreparedCollisionSidecar prepared)
+        {
+            var imported = prepared.paths.Values.Where(path => !string.IsNullOrEmpty(path)).Distinct().ToList();
+            if (imported.Count == 0) return;
+            try
             {
-                string sourcePath = result.sourceTransform != null ? paths[result.sourceTransform] : null;
-                string documentPath = result.sourceTransform != null && documentPaths.TryGetValue(result.sourceTransform, out var path) ? path : null;
-                prepared.entries.Add(CreateCollisionEntry(result, meshes, ref meshIndex, sourcePath, documentPath));
+                using var document = FbxSourceDocument.Load(prepared.fbxPath);
+                foreach (string path in imported)
+                    prepared.documentPaths[path] = FbxStructureWrite.ImportedCollisionDocumentPath(document, path);
+            }
+            catch (FbxStructureRefusalException e) { prepared.refusal = e.Message; }
+        }
+#endif
+
+        bool FinishSidecarFile(PreparedCollisionSidecar prepared)
+        {
+            if (prepared.refusal != null)
+            {
+                UvtLog.Warn($"[Collision] {prepared.refusal}; sidecar was not changed.");
+                return false;
+            }
+            int meshIndex = 0;
+            foreach (var result in prepared.results)
+            {
+                string sourcePath = result.sourceTransform != null ? prepared.paths[result.sourceTransform] : null;
+                string documentPath = !string.IsNullOrEmpty(sourcePath) && prepared.documentPaths.TryGetValue(sourcePath, out var path) ? path : null;
+                prepared.entries.Add(CreateCollisionEntry(result, prepared.meshes, ref meshIndex, sourcePath, documentPath));
             }
             CollectCleared(prepared);
             CollectReplacedHandMade(prepared);
@@ -1150,23 +1231,6 @@ namespace SashaRX.UnityMeshLab
                 }
             return true;
         }
-
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        static bool TryPrepareDocumentPaths(FbxSourceDocument document, List<GeneratedCollisionInfo> results,
-            Dictionary<Transform, string> paths, Dictionary<Transform, string> documentPaths)
-        {
-            foreach (var source in results.Select(result => result.sourceTransform).Where(source => source != null))
-            {
-                try { documentPaths[source] = FbxStructureWrite.ImportedCollisionDocumentPath(document, paths[source]); }
-                catch (FbxStructureRefusalException e)
-                {
-                    UvtLog.Warn($"[Collision] {e.Message}; sidecar was not changed.");
-                    return false;
-                }
-            }
-            return true;
-        }
-#endif
 
         CollisionMeshEntry CreateCollisionEntry(GeneratedCollisionInfo result, List<Mesh> meshes, ref int meshIndex,
             string sourcePath, string documentPath)
