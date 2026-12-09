@@ -2048,19 +2048,24 @@ namespace SashaRX.UnityMeshLab
             string backupPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(fullPath), name + "_main" + ext);
             int slash = relativePath.LastIndexOf('/');
             string backupAssetPath = relativePath.Substring(0, slash + 1) + name + "_main" + ext;
+            string stagedPath = backupPath + ".tmp";
             string error = null;
             var job = new UiJob("Backup from main")
                 .OnWorker("Reading '" + relativePath + "' from main", worker =>
-                    error = ExtractFromMain(repoRoot, relativePath, backupPath, worker.Token), stallSeconds: 0)
-                .InSlices("Importing the backup", () => ImportBackup(backupAssetPath, () => error))
+                    error = ExtractFromMain(repoRoot, relativePath, stagedPath, worker.Token), stallSeconds: 0)
+                .InSlices("Importing the backup", () => ImportBackup(stagedPath, backupPath, backupAssetPath, () => error))
                 .Then((outcome, failure) =>
                 {
                     if (failure != null) UvtLog.Error($"[Backup] Failed: {failure.Message}");
+                    // Cancelled or failed before the import stage: the file read stays staged, the backup untouched.
+                    DeleteStaged(stagedPath);
                 });
             if (!job.Start()) UvtLog.Warn($"[Backup] not started: {UiJob.BusyReason ?? "another operation holds the editor"}");
         }
 
-        static IEnumerator<float> ImportBackup(string backupAssetPath, Func<string> error)
+        // The staged file becomes the backup and is imported in the same step on the main thread: a cancel before
+        // this step leaves the existing backup as it was, and Unity never sees a file it has not imported.
+        static IEnumerator<float> ImportBackup(string stagedPath, string backupPath, string backupAssetPath, Func<string> error)
         {
             string failed = error();
             if (failed != null)
@@ -2068,17 +2073,29 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error(failed);
                 yield break;
             }
+            if (System.IO.File.Exists(backupPath)) System.IO.File.Delete(backupPath);
+            System.IO.File.Move(stagedPath, backupPath);
             // The one file written: imported alone, not the whole project refreshed.
             AssetDatabase.ImportAsset(backupAssetPath);
             UvtLog.Info($"[Backup] Saved main branch version → {backupAssetPath}");
             yield return 1f;
         }
 
-        // The file at relativePath on branch main written to backupPath (through a temporary file beside it); null when
-        // written, else the error to log. No Unity object: runs on a worker. A cancel kills git and writes nothing.
-        static string ExtractFromMain(string repoRoot, string relativePath, string backupPath, System.Threading.CancellationToken token)
+        static void DeleteStaged(string stagedPath)
         {
-            string tempBackupPath = backupPath + ".tmp";
+            try { if (System.IO.File.Exists(stagedPath)) System.IO.File.Delete(stagedPath); }
+            catch (Exception cleanup) when (cleanup is System.IO.IOException || cleanup is UnauthorizedAccessException)
+            {
+                // A file still held by the dying git: left beside the backup, harmless, and replaced next time.
+                UvtLog.Verbose($"[Backup] '{stagedPath}' was not removed: {cleanup.Message}");
+            }
+        }
+
+        // The file at relativePath on branch main written to stagedPath; null when written, else the error to log (the
+        // staged file then removed). No Unity object: runs on a worker. A cancel kills git; the backup is never touched here.
+        static string ExtractFromMain(string repoRoot, string relativePath, string stagedPath, System.Threading.CancellationToken token)
+        {
+            bool staged = false;
             try
             {
                 if (!RunGit(repoRoot, new[] { "cat-file", "-e", "main:" + relativePath }, out _, out string existsErr))
@@ -2090,30 +2107,24 @@ namespace SashaRX.UnityMeshLab
                     var stderrBuf = new System.Text.StringBuilder();
                     proc.ErrorDataReceived += (s, e) => { if (e.Data != null) stderrBuf.AppendLine(e.Data); };
                     proc.BeginErrorReadLine();
-                    using (var fs = new System.IO.FileStream(tempBackupPath, System.IO.FileMode.Create, System.IO.FileAccess.Write))
+                    using (var fs = new System.IO.FileStream(stagedPath, System.IO.FileMode.Create, System.IO.FileAccess.Write))
                         proc.StandardOutput.BaseStream.CopyTo(fs);
                     proc.WaitForExit();
                     token.ThrowIfCancellationRequested();
                     if (proc.ExitCode != 0)
                         return $"[Backup] Failed to extract '{relativePath}' from main: {stderrBuf.ToString().Trim()}";
                 }
-                var tempInfo = new System.IO.FileInfo(tempBackupPath);
-                if (!tempInfo.Exists || tempInfo.Length == 0)
+                var stagedInfo = new System.IO.FileInfo(stagedPath);
+                if (!stagedInfo.Exists || stagedInfo.Length == 0)
                     return $"[Backup] Extracted '{relativePath}' from main, but the result is empty.";
-                if (System.IO.File.Exists(backupPath)) System.IO.File.Delete(backupPath);
-                System.IO.File.Move(tempBackupPath, backupPath);
+                staged = true;
                 return null;
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { return $"[Backup] Failed: {ex.Message}"; }
             finally
             {
-                try { if (System.IO.File.Exists(tempBackupPath)) System.IO.File.Delete(tempBackupPath); }
-                catch (Exception cleanup) when (cleanup is System.IO.IOException || cleanup is UnauthorizedAccessException)
-                {
-                    // A temporary file still held by the dying git: left beside the backup, harmless, and replaced next time.
-                    UvtLog.Verbose($"[Backup] '{tempBackupPath}' was not removed: {cleanup.Message}");
-                }
+                if (!staged) DeleteStaged(stagedPath);
             }
         }
 

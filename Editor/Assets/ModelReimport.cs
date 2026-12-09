@@ -14,9 +14,12 @@ namespace SashaRX.UnityMeshLab
         /// Reimports <paramref name="paths"/> one a step, after <paramref name="before"/> (on the main thread, in the
         /// job's first step: the sidecars deleted, the importer set up). <paramref name="after"/> runs when the job is
         /// over, Cancelled or failed too (the models not reached keep their old import). False when another job holds
-        /// the editor: nothing has run then, and the reason is logged.
+        /// the editor: nothing has run then, and the reason is logged. <paramref name="each"/>, when given, runs in each
+        /// model's own step just before its import (its sidecar deleted): a Cancel then leaves every model not reached
+        /// as it was, sidecar and import alike.
         /// </summary>
-        internal static bool Start(string title, IReadOnlyList<string> paths, Action before, Action<UiJobOutcome> after)
+        internal static bool Start(string title, IReadOnlyList<string> paths, Action before, Action<UiJobOutcome> after,
+            Action<string> each = null)
         {
             string busy = UiJob.BusyReason;
             if (busy != null)
@@ -31,6 +34,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < paths.Count; i++)
                 {
                     UvProgress.SetPhase($"Reimporting {System.IO.Path.GetFileName(paths[i])} ({i + 1}/{paths.Count})", (float)i / paths.Count);
+                    each?.Invoke(paths[i]);
                     AssetDatabase.ImportAsset(paths[i], ImportAssetOptions.ForceUpdate);
                     yield return (i + 1f) / paths.Count;
                 }

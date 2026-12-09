@@ -2357,17 +2357,13 @@ namespace SashaRX.UnityMeshLab
             DeleteSidecarsAndReimport("Reset UV2 from FBX");
         }
 
-        // The sidecars of the model's FBX files deleted and each file reimported without them, a file a step
-        // (ModelReimport): the editor draws between two imports. DeleteAsset needs no project-wide Refresh.
+        // The sidecars of the model's FBX files deleted and each file reimported without them, a file a step, its
+        // sidecar deleted in its own step (ModelReimport): the editor draws between two imports. DeleteAsset needs no project-wide Refresh.
         void DeleteSidecarsAndReimport(string title)
         {
             var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
             var fbxPaths = SidecarStore.FbxPaths(ctx.MeshEntries).ToList();
-            bool started = ModelReimport.Start(title, fbxPaths, () =>
-                {
-                    ctx.Assets.BeforeWrite?.Invoke();
-                    SidecarStore.DeleteKeepingCollisionPlacement(fbxPaths);
-                },
+            bool started = ModelReimport.Start(title, fbxPaths, () => ctx.Assets.BeforeWrite?.Invoke(),
                 _ =>
                 {
                     try
@@ -2377,7 +2373,9 @@ namespace SashaRX.UnityMeshLab
                         RequestRepaint?.Invoke();
                     }
                     finally { previewWrite?.Dispose(); }
-                });
+                },
+                // Each file's sidecar deleted in its own import's step: a Cancel leaves the files not reached whole.
+                fbx => SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx }));
             if (!started) previewWrite?.Dispose();
         }
 
