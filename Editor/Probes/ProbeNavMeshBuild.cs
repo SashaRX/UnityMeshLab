@@ -29,6 +29,7 @@ namespace SashaRX.UnityMeshLab
 
     internal sealed class ProbeNavMeshBuild : IDisposable
     {
+#if MESHLAB_AI_MODULE
         readonly Scene scene;
         readonly Bounds region;
         readonly ProbeSceneRules rules;
@@ -36,7 +37,6 @@ namespace SashaRX.UnityMeshLab
         readonly Func<Collider, bool> walls;
         readonly IReadOnlyList<Scene> also;
         readonly bool inSteps;
-#if MESHLAB_AI_MODULE
         NavMeshData data;
         NavMeshDataInstance instance;
         AsyncOperation building;
@@ -64,6 +64,7 @@ namespace SashaRX.UnityMeshLab
         internal ProbeNavMeshBuild(Scene scene, Bounds region, ProbeSceneRules rules, ProbeNavMeshCapture.Agent agent,
             Func<Collider, bool> walls, IReadOnlyList<Scene> also, bool inSteps)
         {
+#if MESHLAB_AI_MODULE
             this.scene = scene;
             this.region = region;
             this.rules = rules;
@@ -71,6 +72,7 @@ namespace SashaRX.UnityMeshLab
             this.walls = walls;
             this.also = also;
             this.inSteps = inSteps;
+#endif
         }
 
         /// <summary>How many colliders went into the build.</summary>
@@ -171,6 +173,11 @@ namespace SashaRX.UnityMeshLab
             finally { Free(); }
             Built = true;
 #else
+            // Without Unity's AI module there is no NavMesh to build.
+            Doing = null;
+            Sources = 0;
+            Built = false;
+            Before = After = default;
             yield break;
 #endif
         }

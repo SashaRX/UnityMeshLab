@@ -44,7 +44,10 @@ namespace SashaRX.UnityMeshLab
         internal static void Drain(IEnumerator<float> steps)
         {
             using (steps)
-                while (steps.MoveNext()) { }
+                while (steps.MoveNext())
+                {
+                    // Each step does its own work; nothing waits between them.
+                }
         }
     }
 }

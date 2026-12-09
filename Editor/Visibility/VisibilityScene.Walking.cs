@@ -141,8 +141,11 @@ namespace SashaRX.UnityMeshLab
                 // test it waits for is cancelled); nothing of it is used, and scripts reload once it has ended.
                 if (working != null && !working.IsCompleted)
                 {
-                    try { working.Wait(100); }
-                    catch (AggregateException) { }
+                    try { working.Wait(100, CancellationToken.None); }
+                    catch (AggregateException)
+                    {
+                        // Its error or its cancellation is of no use now: the read is given up.
+                    }
                 }
                 if (working != null && !working.IsCompleted)
                     UiJob.LeaveBehind("Visibility", "Reading where the player walks", working, cancel);
@@ -398,7 +401,6 @@ namespace SashaRX.UnityMeshLab
                         {
                             var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; });
                             while (regionSteps.MoveNext()) yield return progress;
-                            regionRead = true;
                         }
                         if (hasRegion)
                         {
@@ -552,13 +554,13 @@ namespace SashaRX.UnityMeshLab
             IEnumerator<float> NavigationRegionSteps(VisibilityScene captured, Scene scene, Action<bool, Bounds> take)
             {
                 Begin(scene.name, "Build region: the colliders");
-                Bounds region = default;
+                Bounds bounds = default;
                 bool any = false;
                 foreach (var target in captured.targets)
                 {
                     if (target.gameObject == null || target.gameObject.scene != scene) continue;
-                    if (any) region.Encapsulate(target.bounds);
-                    else { region = target.bounds; any = true; }
+                    if (any) bounds.Encapsulate(target.bounds);
+                    else { bounds = target.bounds; any = true; }
                 }
                 var colliders = new List<Collider>();
                 var walk = ProbeHierarchyWalk.Components(scene.GetRootGameObjects(), false, colliders, Due);
@@ -566,12 +568,12 @@ namespace SashaRX.UnityMeshLab
                 foreach (var collider in colliders)
                 {
                     if (collider == null || !collider.enabled || collider.isTrigger) continue;
-                    if (any) region.Encapsulate(collider.bounds);
-                    else { region = collider.bounds; any = true; }
+                    if (any) bounds.Encapsulate(collider.bounds);
+                    else { bounds = collider.bounds; any = true; }
                     if (Due()) yield return progress;
                 }
-                if (any) region.Expand(2f);
-                take(any, region);
+                if (any) bounds.Expand(2f);
+                take(any, bounds);
             }
 
             // A build's steps, each of its stages timed as a part of its own; the frames Unity builds in are given back.
@@ -648,13 +650,13 @@ namespace SashaRX.UnityMeshLab
                 bool any = false;
                 while (clock.Elapsed.TotalMilliseconds < budget)
                 {
-                    if (!asked.Wait(0))
+                    if (!asked.Wait(0, CancellationToken.None))
                     {
                         double from = clock.Elapsed.TotalMilliseconds;
                         bool got = false;
                         while (!worker.IsCompleted && clock.Elapsed.TotalMilliseconds - from < WaitMs)
                         {
-                            if (asked.Wait(0)) { got = true; break; }
+                            if (asked.Wait(0, CancellationToken.None)) { got = true; break; }
                             Thread.SpinWait(20);
                         }
                         if (!got) break;

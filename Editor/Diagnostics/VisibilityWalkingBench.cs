@@ -120,7 +120,7 @@ namespace SashaRX.UnityMeshLab
                     .Select(i => Quote(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).path)))).Append("]");
                 json.Append(",\"settings\":").Append(JsonUtility.ToJson(settings));
                 Whole();
-                EditorApplication.update += Step;
+                Updates(Step, true);
             }
 
             // Before: the read in one call, the editor held for all of it.
@@ -230,7 +230,7 @@ namespace SashaRX.UnityMeshLab
 
             void Finish(int code)
             {
-                EditorApplication.update -= Step;
+                Updates(Step, false);
                 if (job != null && job.IsRunning) job.Cancel();
                 json.Append(",\"buildsAliveAtEnd\":").Append(ProbeNavMeshBuild.Alive)
                     .Append(",\"navMeshDataLeftAtEnd\":").Append(NavMeshDataCount() - dataBefore).Append("}");
@@ -245,6 +245,13 @@ namespace SashaRX.UnityMeshLab
 #else
                 0;
 #endif
+        }
+
+        // EditorApplication.update is a static event: set from a static method.
+        static void Updates(EditorApplication.CallbackFunction step, bool on)
+        {
+            EditorApplication.update -= step;
+            if (on) EditorApplication.update += step;
         }
 
         static string Parts(VisibilityReadTimings timings) =>

@@ -102,7 +102,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Main-thread time over the whole read, ms.</summary>
         internal double MainTotal
         {
-            get { double sum = 0; foreach (var r in runs) sum += r; return sum; }
+            get
+            {
+                double sum = 0;
+                foreach (var r in runs)
+                    sum += r;
+                return sum;
+            }
         }
 
         /// <summary>The runs of main-thread steps, each a stretch the editor was held, ms.</summary>
