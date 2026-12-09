@@ -186,6 +186,7 @@ namespace SashaRX.UnityMeshLab
         {
             using var tempFolderHold = HoldTempFolder();
             string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;
+            using var phases = validationOnly ? null : FbxSavePhases.Begin(targetFbxPath);
             bool isVariant = !string.Equals(targetFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
             bool hasStructure = structure != null && !structure.IsEmpty;
             if (shadingSelection != null && ((!isVariant && !shadingSelection.allowSourceOverwrite) || hasStructure ||
@@ -216,6 +217,7 @@ namespace SashaRX.UnityMeshLab
                 shadingSelection = shadingSelection,
                 uv1Baseline = intent.IncludesUv(1) ? ImportUv1Baseline(sourceFbxPath) : null,
             };
+            FbxSavePhases.Mark("UV1 baseline import");
             var donors = CaptureDonors(entries, capture, skip);
             // Writing UV1 switches 'Generate Lightmap UVs' off for the whole model, so every
             // mesh's generated UV1 goes into the file with it, edited or not.
@@ -237,8 +239,11 @@ namespace SashaRX.UnityMeshLab
                 return FbxWriteOutcome.NotWritten;
             }
 
+            FbxSavePhases.Mark("read meshes");
             using var document = FbxSourceDocument.Load(Path.GetFullPath(sourceFbxPath));
+            FbxSavePhases.Mark("load FBX");
             var tagged = ImportTagged(sourceFbxPath, swapUv, out var importedNames);
+            FbxSavePhases.Mark("tagged copy import");
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, Path.GetFileName(sourceFbxPath));
             // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
             // has them unwrapped again instead (WriteRegeneratedUv1).
@@ -325,12 +330,14 @@ namespace SashaRX.UnityMeshLab
             if (structural > 0) document.RefreshMeshes();
             // A collision node put at the root's placement is imported once more before the
             // file is replaced: it must land at the root, its mesh where it was.
+            FbxSavePhases.Mark("edit");
             if (hasStructure && structure.rootPlacements.Count > 0)
                 FbxCollisionPlacement.Verify(document, sourceFbxPath, structure.rootPlacements);
             // A pivot move is imported once more too: each shifted mesh must come back with every
             // vertex where the shift put it.
             if (hasStructure && (structure.pointShifts.Count > 0 || structure.nodeMoves.Count > 0))
                 PivotMove.Verify(document, sourceFbxPath, structure);
+            FbxSavePhases.Mark("trial import");
             var wholeMeshes = options.wholeMeshes;
             if (wholeMeshes.Count > 0)
             {
@@ -371,8 +378,12 @@ namespace SashaRX.UnityMeshLab
 
             // A write that did not happen takes its marker back; a written file whose steps after the
             // replacement failed keeps it, so the import that follows skips the stale sidecar.
+            FbxSavePhases.Mark("edit");
             try { document.SaveAtomic(Path.GetFullPath(targetFbxPath), shadingSelection?.mediaOwnership); }
-            catch (Exception ex) when (!(ex is FbxExport.PostCommitException)) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
+            catch (FbxExport.PostCommitException) { FbxSavePhases.Written(); throw; }
+            catch (Exception) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
+            finally { FbxSavePhases.Mark("write FBX"); }
+            FbxSavePhases.Written();
             string format = $"FBX {document.Major}.{document.Minor}, {FbxWriteSettings.FromProject().FormatName}";
             if (meshesWritten > 0)
                 UvtLog.Info($"[FBX Export] {meshesWritten} mesh(es), {cornersWritten} corner value(s) of {string.Join(", ", channelsWritten.OrderBy(c => c))} -> {targetFbxPath} " +
@@ -430,12 +441,16 @@ namespace SashaRX.UnityMeshLab
                         weld.importAsset(targetFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
                     else ImportWrittenAsset(targetFbxPath, shadingSelection);
                 }
-                finally { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); }
+                finally { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); FbxSavePhases.Mark("import"); }
                 if (isVariant && !variantImporter)
                 {
                     // A new file has an importer only once imported: its settings follow the first import.
-                    configured = SetImportSettings(targetFbxPath, ConfigureVariant);
-                    if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
+                    try
+                    {
+                        configured = SetImportSettings(targetFbxPath, ConfigureVariant);
+                        if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
+                    }
+                    finally { FbxSavePhases.Mark("import"); }
                 }
                 else if (!isVariant && sceneRoot != null)
                 {
