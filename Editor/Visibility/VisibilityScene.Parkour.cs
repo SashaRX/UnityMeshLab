@@ -159,27 +159,16 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // Whether a wall (a collider the blocks test keeps: an open door is none) stands in the way from one floor to another
-        // over the higher of the two: up from the floor left, across over the top, down onto the floor reached. Every layer is
-        // queried: a wall on Ignore Raycast still stops the player.
-        static bool OverObstructed(Vector3 from, Vector3 to, Func<Collider, bool> blocks)
+        // Whether a wall stands in the way from one floor to another over the higher of the two: up from the floor left,
+        // across over the top, down onto the floor reached. crossed says whether one stands on a segment (VisibilityWalls).
+        internal static bool OverObstructed(Vector3 from, Vector3 to, Func<Vector3, Vector3, bool> crossed)
         {
             float top = Mathf.Max(from.y, to.y) + ParkourClearance;
             var start = from + Vector3.up * ParkourClearance;
             var overFrom = new Vector3(from.x, top, from.z);
             var overTo = new Vector3(to.x, top, to.z);
             var end = to + Vector3.up * ParkourClearance;
-            return Segment(start, overFrom, blocks) || Segment(overFrom, overTo, blocks) || Segment(overTo, end, blocks);
-        }
-
-        static bool Segment(Vector3 a, Vector3 b, Func<Collider, bool> blocks)
-        {
-            var d = b - a;
-            float length = d.magnitude;
-            if (length < 1e-4f) return false;
-            foreach (var hit in Physics.RaycastAll(a, d / length, length, Physics.AllLayers, QueryTriggerInteraction.Ignore))
-                if (blocks(hit.collider)) return true;
-            return false;
+            return crossed(start, overFrom) || crossed(overFrom, overTo) || crossed(overTo, end);
         }
 
         static float Area(List<ProbeTriangle> triangles)
