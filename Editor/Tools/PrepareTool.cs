@@ -253,8 +253,9 @@ namespace SashaRX.UnityMeshLab
             results = runs;
             summary = PrepareSummary.Of(runs);
             // The first target that asks for a look: an error, then a warning; else the first.
-            pickedRow = summary.rows.OrderByDescending(r => r.overall == PrepareSummary.Cell.Error ? 2 : r.overall == PrepareSummary.Cell.Warning ? 1 : 0)
-                .FirstOrDefault();
+            pickedRow = summary.rows.FirstOrDefault(r => r.overall == PrepareSummary.Cell.Error)
+                ?? summary.rows.FirstOrDefault(r => r.overall == PrepareSummary.Cell.Warning)
+                ?? summary.rows.FirstOrDefault();
             OrderTable();
             openRows.Clear();
             HideFinding();   // the run may have changed the mesh it was drawn from
@@ -360,13 +361,16 @@ namespace SashaRX.UnityMeshLab
             listed.Clear();
             listed.AddRange(summary.rows);
             if (!tableSort.Active) return;
-            int column = tableSort.by == TargetTitle ? -1 : tableSort.by == ResultTitle ? -2 : summary.steps.IndexOf(tableSort.by);
+            int column;
+            if (tableSort.by == TargetTitle) column = PrepareSummary.NameColumn;
+            else if (tableSort.by == ResultTitle) column = PrepareSummary.ResultColumn;
+            else column = summary.steps.IndexOf(tableSort.by);
             // A step this run has no column for (the table was ordered by it in an earlier run): the run's order.
             if (column == -1 && tableSort.by != TargetTitle) return;
             var order = summary.rows.Select((row, i) => (row, i)).ToDictionary(p => p.row, p => p.i);
             listed.Sort((a, b) =>
             {
-                int by = tableSort.Order(summary.Compare(a, b, column));
+                int by = tableSort.Order(PrepareSummary.Compare(a, b, column));
                 return by != 0 ? by : order[a].CompareTo(order[b]);
             });
         }

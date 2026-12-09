@@ -19,7 +19,7 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Row
         {
             internal PrepareResult result;
-            /// <summary>Each column's cell, and the step's summary as the cell's words (a tooltip, the CSV).</summary>
+            /// <summary>Each column's cell, and the step's result in words (<see cref="Words"/>: a tooltip, the CSV).</summary>
             internal Cell[] cells;
             internal string[] words;
             /// <summary>The target as a whole: an Error when it was not applied.</summary>
@@ -36,27 +36,57 @@ namespace SashaRX.UnityMeshLab
         {
             var summary = new PrepareSummary();
             results ??= Array.Empty<PrepareResult>();
-            foreach (var result in results)
-                foreach (var step in result.Steps)
-                    if (step.Skipped == null && !summary.steps.Contains(step.Step.Name))
-                        summary.steps.Add(step.Step.Name);
-            // The chain's order, whichever target first took a step.
-            var order = results.SelectMany(r => r.Steps.Select((s, i) => (s.Step.Name, i)))
-                .GroupBy(p => p.Name).ToDictionary(g => g.Key, g => g.Min(p => p.i), StringComparer.Ordinal);
-            summary.steps.Sort((a, b) => order[a].CompareTo(order[b]));
-            foreach (var result in results)
-            {
-                var row = new Row { result = result, cells = new Cell[summary.steps.Count], words = new string[summary.steps.Count] };
-                for (int c = 0; c < summary.steps.Count; c++)
-                {
-                    var step = result.Steps.FirstOrDefault(s => s.Step.Name == summary.steps[c]);
-                    row.cells[c] = step == null || step.Skipped != null ? Cell.Skipped : Of(step.Report.Level);
-                    row.words[c] = step == null ? "not reached" : step.Summary;
-                }
-                row.overall = result.Refused != null ? Cell.Error : Of(result.Level);
-                summary.rows.Add(row);
-            }
+            summary.steps.AddRange(StepsTaken(results));
+            foreach (var result in results) summary.rows.Add(RowOf(result, summary.steps));
             return summary;
+        }
+
+        // The steps some target took, in the chain's order (whichever target first took a step).
+        static IEnumerable<string> StepsTaken(IReadOnlyList<PrepareResult> results)
+        {
+            var order = new Dictionary<string, int>(StringComparer.Ordinal);
+            var taken = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var result in results)
+                for (int i = 0; i < result.Steps.Count; i++)
+                {
+                    var step = result.Steps[i];
+                    string name = step.Step.Name;
+                    order[name] = order.TryGetValue(name, out int at) ? Math.Min(at, i) : i;
+                    if (step.Skipped == null) taken.Add(name);
+                }
+            return taken.OrderBy(name => order[name]);
+        }
+
+        static Row RowOf(PrepareResult result, List<string> steps)
+        {
+            var row = new Row { result = result, cells = new Cell[steps.Count], words = new string[steps.Count] };
+            for (int c = 0; c < steps.Count; c++)
+            {
+                var step = result.Steps.FirstOrDefault(s => s.Step.Name == steps[c]);
+                row.cells[c] = step == null || step.Skipped != null ? Cell.Skipped : Of(step.Report.Level);
+                row.words[c] = step == null ? "not reached" : Words(step);
+            }
+            row.overall = result.Refused != null ? Cell.Error : Of(result.Level);
+            return row;
+        }
+
+        /// <summary>
+        /// A step's result in words: its summary (with why it was left out, or why its errors wait), then each line of its
+        /// report with its subject and details, one a line: what a cell's tooltip and the CSV's details column hold.
+        /// </summary>
+        internal static string Words(PrepareStepResult step)
+        {
+            var text = new StringBuilder(step.Summary);
+            if (step.Skipped != null) return text.ToString();
+            foreach (var line in step.Report.Lines)
+            {
+                text.Append('\n').Append(line.level).Append(": ");
+                if (!string.IsNullOrEmpty(line.subject)) text.Append(line.subject).Append(": ");
+                text.Append(line.message);
+                if (line.details != null)
+                    foreach (string detail in line.details) text.Append("\n  ").Append(detail);
+            }
+            return text.ToString();
         }
 
         static Cell Of(PrepareLevel level)
@@ -87,18 +117,20 @@ namespace SashaRX.UnityMeshLab
         internal int Count(Cell cell) => rows.Count(r => r.overall == cell);
 
         /// <summary>
-        /// Two rows by a column: -1 the target's name, -2 the target as a whole, else a step's cell (more to look at
+        /// Two rows by a column: <see cref="NameColumn"/>, <see cref="ResultColumn"/>, else a step's cell (more to look at
         /// after less); rows equal in it keep the run's order.
         /// </summary>
-        internal int Compare(Row a, Row b, int column)
+        internal static int Compare(Row a, Row b, int column)
         {
-            int by = column == -1 ? string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase)
-                : column == -2 ? a.overall.CompareTo(b.overall)
-                : a.cells[column].CompareTo(b.cells[column]);
-            return by;
+            if (column == NameColumn) return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            if (column == ResultColumn) return a.overall.CompareTo(b.overall);
+            return a.cells[column].CompareTo(b.cells[column]);
         }
 
-        /// <summary>The table as CSV: the target, its path, its recipe, the whole, then each step as its word and its summary.</summary>
+        /// <summary>The columns <see cref="Compare"/> takes besides the steps': the target's name and its whole result.</summary>
+        internal const int NameColumn = -1, ResultColumn = -2;
+
+        /// <summary>The table as CSV: the target, its path, its recipe, the whole, then each step as its word and its words on one line.</summary>
         internal string Csv()
         {
             var text = new StringBuilder("Target,Path,Recipe,Result");
@@ -108,9 +140,12 @@ namespace SashaRX.UnityMeshLab
                 text.Append('\n').Append(CsvUtil.Escape(row.Name)).Append(',').Append(CsvUtil.Escape(row.result.Target.Display))
                     .Append(',').Append(CsvUtil.Escape(row.result.Recipe ?? "")).Append(',').Append(CsvUtil.Escape(row.result.State()));
                 for (int c = 0; c < steps.Count; c++)
-                    text.Append(',').Append(CsvUtil.Escape(Word(row.cells[c]))).Append(',').Append(CsvUtil.Escape(row.words[c]));
+                    text.Append(',').Append(CsvUtil.Escape(Word(row.cells[c]))).Append(',').Append(CsvUtil.Escape(OneLine(row.words[c])));
             }
             return text.Append('\n').ToString();
         }
+
+        // A cell's words on one line of the CSV: a detail after "; ", a line of the report after " | ".
+        static string OneLine(string words) => words.Replace("\n  ", "; ").Replace("\n", " | ");
     }
 }

@@ -64,7 +64,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var crate = summary.rows[1];
             CollectionAssert.AreEqual(new[] { PrepareSummary.Cell.Unchanged, PrepareSummary.Cell.Warning }, crate.cells);
             Assert.AreEqual(PrepareSummary.Cell.Warning, crate.overall);
-            StringAssert.Contains("LOD, Warning", crate.words[1]);
+            StringAssert.StartsWith("1 warning", crate.words[1], "the step's summary first");
+            StringAssert.Contains("Warning: SM_Crate: LOD, Warning", crate.words[1], "then each line of its report");
             Assert.AreEqual(1, summary.Count(PrepareSummary.Cell.Warning));
         }
 
@@ -90,10 +91,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var bench = summary.rows[0];
             var crate = summary.rows[1];
 
-            Assert.Less(summary.Compare(bench, crate, -1), 0, "by name");
-            Assert.Less(summary.Compare(bench, crate, -2), 0, "changed before a warning");
-            Assert.Greater(summary.Compare(bench, crate, 0), 0, "Fix: changed after as it was");
-            Assert.Less(summary.Compare(bench, crate, 1), 0, "LOD: as it was before a warning");
+            Assert.Less(PrepareSummary.Compare(bench, crate, PrepareSummary.NameColumn), 0, "by name");
+            Assert.Less(PrepareSummary.Compare(bench, crate, PrepareSummary.ResultColumn), 0, "changed before a warning");
+            Assert.Greater(PrepareSummary.Compare(bench, crate, 0), 0, "Fix: changed after as it was");
+            Assert.Less(PrepareSummary.Compare(bench, crate, 1), 0, "LOD: as it was before a warning");
         }
 
         [Test]
@@ -106,6 +107,7 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.StartsWith("SM_Bench,", csv[1]);
             StringAssert.Contains(",changed,", csv[1]);
             StringAssert.Contains(",warning,", csv[2]);
+            StringAssert.Contains("1 warning | Warning: SM_Crate: LOD, Warning", csv[2], "the step's lines beside its cell, on the row's line");
             Assert.AreEqual("", PrepareSummary.Of(new PrepareResult[0]).Csv().Split('\n')[1], "no target: the header alone");
         }
 
