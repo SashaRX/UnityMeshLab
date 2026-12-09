@@ -1800,6 +1800,7 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn("[FBX Export] " + ex.Message);
                 }
                 written = true;
+                FbxSavePhases.Written();
                 if (overwriteSource) batch.OverwrittenFbxPaths.Add(sourceFbxPath);
                 UvtLog.Info($"[FBX Export] Exported ({FbxWriteSettings.FromProject().FormatName}) {entries.Count + collisions} mesh(es) -> {exportPath}");
             }

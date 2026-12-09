@@ -382,7 +382,7 @@ namespace SashaRX.UnityMeshLab
             try { document.SaveAtomic(Path.GetFullPath(targetFbxPath), shadingSelection?.mediaOwnership); }
             catch (FbxExport.PostCommitException) { FbxSavePhases.Written(); throw; }
             catch (Exception) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
-            FbxSavePhases.Mark("write FBX");
+            finally { FbxSavePhases.Mark("write FBX"); }
             FbxSavePhases.Written();
             string format = $"FBX {document.Major}.{document.Minor}, {FbxWriteSettings.FromProject().FormatName}";
             if (meshesWritten > 0)
