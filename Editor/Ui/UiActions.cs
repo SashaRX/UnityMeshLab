@@ -84,6 +84,24 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        static GUIStyle pickStyle;
+        static GUIStyle PickStyle => pickStyle ??= new GUIStyle(EditorStyles.miniButton)
+        {
+            alignment = TextAnchor.MiddleLeft,
+            clipping = TextClipping.Clip,
+        };
+
+        /// <summary>
+        /// A row of a list that is picked by a click (pressed while picked), filling the width it is given and
+        /// clipping its words rather than pushing the row wider. True when it was clicked.
+        /// </summary>
+        internal static bool Pick(bool on, string label, string tooltip)
+        {
+            bool now = GUILayout.Toggle(on, new GUIContent(label, tooltip), PickStyle,
+                GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.MinWidth(UiTheme.SwatchSize), GUILayout.ExpandWidth(true));
+            return now != on;
+        }
+
         /// <summary>
         /// One of several, as a row of joined small buttons with the chosen one pressed.
         /// Returns the chosen index: only a button just pressed changes it.

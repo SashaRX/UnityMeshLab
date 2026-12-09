@@ -42,14 +42,8 @@ namespace SashaRX.UnityMeshLab
         // ── Hierarchy editing state ──
         Dictionary<int, string> pendingNames; // instanceID → edited name
 
-        // ── Split/Merge state ──
-        List<MeshSplitMerge.SplitCandidate> splitCandidates;
-        List<MeshSplitMerge.MergeGroup> mergeCandidates;
-
         // ── Build pipeline state ──
         bool editInPrefabStage;
-        int buildLodCount = 2;
-        float[] buildLodRatios = { 0.5f, 0.25f, 0.125f, 0.0625f };
         float buildPixelError = LodPipelineOps.CoreOptions.Default.pixelError;
         const float RegenerateButtonWidth = 22f;
         List<BuildValidator.Issue> buildIssues;
@@ -98,8 +92,6 @@ namespace SashaRX.UnityMeshLab
             edgeReports = null;
             problemSummaries = null;
             pendingNames?.Clear();
-            splitCandidates = null;
-            mergeCandidates = null;
             buildIssues = null;
         }
 
@@ -118,7 +110,6 @@ namespace SashaRX.UnityMeshLab
             DrawLodManagementSection();
             DrawBuildPipelineSection();
             DrawCollisionSection();
-            DrawSplitMergeSection();
             DrawMeshInfo();
 
             if (edgeReports != null)
@@ -400,7 +391,7 @@ namespace SashaRX.UnityMeshLab
                 if (rootMr != null)
                 {
                     var newMr = lod0Child.AddComponent<MeshRenderer>();
-                    newMr.sharedMaterials = UvToolHub.OriginalPreviewMaterials(rootMr, forAssetWrite: true);
+                    newMr.sharedMaterials = PreviewMaterials.Original(rootMr, forAssetWrite: true);
                     newMr.shadowCastingMode = rootMr.shadowCastingMode;
                     newMr.receiveShadows = rootMr.receiveShadows;
                     GameObjectUtility.SetStaticEditorFlags(lod0Child,
@@ -685,8 +676,8 @@ namespace SashaRX.UnityMeshLab
             => LodHierarchy.RebuildFromNames(ctx.LodGroup, recursive: true, keepEmptySlots: false, LodHierarchy.Transitions.Linear);
 
         // ═══════════════════════════════════════════════════════════
-        // Build Pipeline section: Open Prefab → Generate LODs (with
-        // progressive scaleInLightmap) → Validate → Save FBX.
+        // Build Pipeline section: Open Prefab → Validate → Save FBX. New LOD levels
+        // come from the LOD Gen tab.
         // ═══════════════════════════════════════════════════════════
 
         void DrawBuildPipelineSection()
@@ -700,8 +691,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             DrawBuildOpenPrefab();
-            UiSection.Gap();
-            DrawBuildGenerateLods();
             UiSection.Gap();
             DrawBuildValidate();
             UiStatus.Note("Save with the shared footer below.");
@@ -762,61 +751,6 @@ namespace SashaRX.UnityMeshLab
             var lg = root != null ? root.GetComponentInChildren<LODGroup>() : null;
             if (lg != null) ctx.Refresh(lg);
             UvtLog.Info($"[LightmapUV] Opened prefab {prefabPath}");
-            requestRepaint?.Invoke();
-        }
-
-        void DrawBuildGenerateLods()
-        {
-            EditorGUILayout.LabelField("Generate LODs", EditorStyles.miniBoldLabel);
-
-            buildLodCount = UiFields.IntSlider("Count (new)", "How many LOD levels to add after the last one that has renderers.", buildLodCount, 1, 4);
-            for (int i = 0; i < buildLodCount && i < buildLodRatios.Length; i++)
-            {
-                float maxRatio = i == 0 ? 0.99f : buildLodRatios[i - 1] * 0.99f;
-                if (maxRatio < 0.001f) maxRatio = 0.001f;
-                if (buildLodRatios[i] > maxRatio) buildLodRatios[i] = maxRatio * 0.5f;
-                buildLodRatios[i] = UiFields.Slider($"LOD{i + 1} ratio", "The level's share of LOD0's triangles at most: a ceiling, the pixel error decides.",
-                    buildLodRatios[i], 0.001f, maxRatio);
-            }
-
-            buildPixelError = UiFields.Slider("Pixel error", "How far a level may move the surface, in pixels of a 1080-pixel screen, " +
-                "at the height the level starts to show. Each ratio above is a ceiling: a level stops at its error and says what holds it.",
-                buildPixelError, .25f, 8);
-
-            var preview = new System.Text.StringBuilder("scaleInLightmap: LOD0=inherit");
-            for (int i = 1; i <= buildLodCount; i++)
-                preview.Append($", LOD{i}={Mathf.Pow(0.5f, i):F3}");
-            UiStatus.Note(preview.ToString());
-
-            if (UiActions.Button("Generate LODs", "Add the LOD levels above, made from LOD0 with the LOD core.", UiRole.Apply, UiJob.BusyReason))
-                AfterThisEvent(ExecBuildGenerateLods);
-        }
-
-        void ExecBuildGenerateLods()
-        {
-            int startLod = 1;
-            var lods = ctx.LodGroup.GetLODs();
-            for (int li = 0; li < lods.Length; li++)
-                if (lods[li].renderers != null && lods[li].renderers.Length > 0)
-                    startLod = li + 1;
-            if (startLod == 0) startLod = 1;
-
-            var opts = new LodPipelineOps.Options
-            {
-                count = buildLodCount,
-                ratios = buildLodRatios,
-                progressiveScaleInLightmap = true,
-                // The LOD core, as on the LOD Gen tab: the error from the screen, the ratios ceilings.
-                core = LodPipelineOps.CoreOptions.Default
-            };
-            opts.core.pixelError = buildPixelError;
-            var result = LodPipelineOps.Generate(ctx, startLod, opts);
-            if (!result.ok)
-            {
-                UvtLog.Error($"[Build] Generate failed: {result.error}");
-                return;
-            }
-            buildIssues = null;
             requestRepaint?.Invoke();
         }
 
@@ -943,7 +877,7 @@ namespace SashaRX.UnityMeshLab
                     EditorStyles.miniLabel, GUILayout.Width(UiTheme.RowWideButtonWidth));
 
                 // Per-row Regenerate button (LOD >= 1 only — LOD0 is the source).
-                if (li > 0 && UiActions.Row("\u21BB", "Make this LOD's meshes again from LOD0 with the LOD core (Pixel error below), " +
+                if (li > 0 && UiActions.Row("\u21BB", "Make this LOD's meshes again from LOD0 with the LOD core (Pixel error below the levels), " +
                             "in the background; the objects stay.", RegenerateButtonWidth, UiRole.Neutral, UiJob.BusyReason))
                 {
                     // After this GUI event: the job changes the meshes the rows show.
@@ -996,6 +930,9 @@ namespace SashaRX.UnityMeshLab
 
             if (changed)
                 LodGroupUtility.ApplyLods(ctx.LodGroup, lods);
+
+            buildPixelError = UiFields.Slider("Pixel error", "How far a regenerated level (\u21BB) may move the surface, in pixels of a 1080-pixel " +
+                "screen, at the height the level starts to show. New levels are made on the LOD Gen tab.", buildPixelError, .25f, 8);
 
             // Add LOD button
             if (UiActions.Button("+ Add LOD Level", "Add an empty LOD level after the last one (Undo).", UiRole.Neutral,
@@ -1286,152 +1223,6 @@ namespace SashaRX.UnityMeshLab
             if (ctx.LodGroup == null || mesh == null) return;
             if (LodHierarchy.AssignCollider(ctx.LodGroup.gameObject, mesh, from) != null)
                 UvtLog.Info($"Assigned collision mesh: {mesh.name}");
-            requestRepaint?.Invoke();
-        }
-
-        // ═══════════════════════════════════════════════════════════
-        // Split / Merge section
-        // ═══════════════════════════════════════════════════════════
-
-        void DrawSplitMergeSection()
-        {
-            if (!Section("SplitMerge", "Split / Merge", false, UiCheckRow.Summary(SplitRow(), MergeRow()))) return;
-
-            if (UiCheckRow.Draw(SplitRow(), UiJob.BusyReason) == UiCheckPress.Check) AfterThisEvent(ScanSplitMerge);
-            DrawSplitCandidates();
-            if (UiCheckRow.Draw(MergeRow(), UiJob.BusyReason) == UiCheckPress.Check) AfterThisEvent(ScanSplitMerge);
-            DrawMergeCandidates();
-        }
-
-        UiCheck SplitRow() => new UiCheck
-        {
-            Name = "Multi-material",
-            Tooltip = "Meshes with more than one submesh: Split makes an object of each material.",
-            Run = splitCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
-            Found = splitCandidates?.Count ?? 0,
-            Level = UiState.Warning,
-            Status = splitCandidates != null && splitCandidates.Count > 0
-                ? (splitCandidates.Count == 1 ? "1 mesh" : splitCandidates.Count + " meshes") : null,
-        };
-
-        UiCheck MergeRow() => new UiCheck
-        {
-            Name = "Same material",
-            Tooltip = "Objects of one LOD with one material: Merge makes one object of them.",
-            Run = mergeCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
-            Found = mergeCandidates?.Count ?? 0,
-            Level = UiState.Warning,
-            Status = mergeCandidates != null && mergeCandidates.Count > 0
-                ? (mergeCandidates.Count == 1 ? "1 group" : mergeCandidates.Count + " groups") : null,
-        };
-
-        // The meshes Split may take, each with the objects it creates, and the buttons for the chosen ones.
-        void DrawSplitCandidates()
-        {
-            if (splitCandidates == null || splitCandidates.Count == 0) return;
-            for (int i = 0; i < splitCandidates.Count; i++)
-            {
-                var sc = splitCandidates[i];
-                if (sc.entry.renderer == null) continue;
-                var mesh = sc.entry.originalMesh ?? sc.entry.fbxMesh;
-                if (mesh == null) continue;
-                var mats = sc.entry.renderer.sharedMaterials;
-
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    sc.include = EditorGUILayout.Toggle(sc.include, GUILayout.Width(UiTheme.CheckWidth));
-                    splitCandidates[i] = sc;
-                    EditorGUILayout.LabelField($"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {mesh.subMeshCount} submeshes", EditorStyles.miniLabel);
-                }
-                if (!sc.include) continue;
-
-                // The output names, as FixSplitByMaterial makes them.
-                string srcName = MeshNaming.SplitLodSuffix(sc.entry.renderer.name, out string lodSuffix);
-                var created = new List<string>();
-                for (int s = 0; s < mesh.subMeshCount && s < mats.Length; s++)
-                    created.Add($"{srcName}_{(mats[s] != null ? mats[s].name : $"mat{s}")}{lodSuffix}");
-                UiStatus.Note($"Creates {string.Join(", ", created)}.");
-            }
-
-            int selected = splitCandidates.Count(s => s.include);
-            string none = selected > 0 ? null : "Choose a mesh to split.";
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (UiActions.Button("Preview Split", "Show each chosen mesh's parts in the Scene view, a colour each.", UiRole.Neutral, none))
-                {
-                    preview.Restore();
-                    previewMode = PreviewMode.None;
-                    preview.ActivateSplitPreview(ctx, splitCandidates.FindAll(s => s.include)
-                        .ConvertAll(s => (s.entry.renderer, s.entry.originalMesh ?? s.entry.fbxMesh)));
-                }
-                if (UiActions.Button($"Split ({selected})", "Make an object of each material of the chosen meshes (Undo).", UiRole.Apply,
-                        UiJob.BusyReason ?? none))
-                    AfterThisEvent(FixSplitByMaterial);
-            }
-        }
-
-        // The groups Merge may take, each with what it joins, and the button for the chosen ones.
-        void DrawMergeCandidates()
-        {
-            if (mergeCandidates == null || mergeCandidates.Count == 0) return;
-            for (int i = 0; i < mergeCandidates.Count; i++)
-            {
-                var g = mergeCandidates[i];
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    g.include = EditorGUILayout.Toggle(g.include, GUILayout.Width(UiTheme.CheckWidth));
-                    mergeCandidates[i] = g;
-                    EditorGUILayout.LabelField($"LOD{g.lodIndex} \"{g.material.name}\": {g.entries.Count} objects", EditorStyles.miniLabel);
-                }
-                if (!g.include) continue;
-
-                int totalVerts = 0;
-                var parts = new List<string>();
-                foreach (var e in g.entries)
-                {
-                    var mesh = e.originalMesh ?? e.fbxMesh;
-                    int verts = mesh != null ? mesh.vertexCount : 0;
-                    totalVerts += verts;
-                    parts.Add($"{e.renderer.name} ({verts:N0} v)");
-                }
-                UiStatus.Note($"Joins {string.Join(", ", parts)} into one object ({totalVerts:N0} v).");
-            }
-
-            int selected = mergeCandidates.Count(g => g.include);
-            if (UiActions.Button($"Merge ({selected})", "Make one object of each chosen group (Undo).", UiRole.Apply,
-                    UiJob.BusyReason ?? (selected > 0 ? null : "Choose a group to merge.")))
-                AfterThisEvent(FixMerge);
-        }
-
-        void ScanSplitMerge()
-        {
-            var report = MeshSplitMerge.Scan(ctx);
-            splitCandidates = report.split; mergeCandidates = report.merge;
-        }
-
-        void FixSplitByMaterial()
-        {
-            if (splitCandidates == null) return;
-            // The split preview swaps materials: restore before the library reads them.
-            preview?.Restore();
-            previewMode = PreviewMode.None;
-            int split = MeshSplitMerge.SplitByMaterial(ctx, splitCandidates, "Prefab Builder: Split by Material");
-            if (split > 0 && ctx.LodGroup != null)
-            {
-                RebuildLodGroupFromNames();
-                ctx.LodGroup.RecalculateBounds();
-            }
-            splitCandidates = null; mergeCandidates = null;
-            requestRepaint?.Invoke();
-        }
-
-        void FixMerge()
-        {
-            if (mergeCandidates == null) return;
-            preview?.Restore();
-            previewMode = PreviewMode.None;
-            MeshSplitMerge.MergeSameMaterial(ctx, mergeCandidates, "Prefab Builder: Merge");
-            splitCandidates = null; mergeCandidates = null;
             requestRepaint?.Invoke();
         }
 
