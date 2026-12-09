@@ -371,12 +371,12 @@ namespace SashaRX.UnityMeshLab
                     cancellation.Cancel();
                     // The release of a result never taken is part of the work: a work left behind is watched (reloads locked)
                     // until its release is over too.
-                    var work = abandon == null ? running : running.ContinueWith(ended =>
+                    var watched = abandon == null ? running : running.ContinueWith(ended =>
                         {
                             if (ended.Status == TaskStatus.RanToCompletion) abandon(ended.Result);
                         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                    if (work.IsCompleted) cancellation.Dispose();
-                    else LeaveBehind(title, phase, work, cancellation);
+                    if (watched.IsCompleted) cancellation.Dispose();
+                    else LeaveBehind(title, phase, watched, cancellation);
                 }
             }
         }
