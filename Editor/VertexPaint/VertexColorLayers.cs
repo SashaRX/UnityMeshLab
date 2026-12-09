@@ -33,6 +33,27 @@ namespace SashaRX.UnityMeshLab
         Ramp,      // a field's value through a colour ramp
         Palette,   // a palette's colour per element, submesh or mesh
         Existing,  // the colours the mesh carries now
+        Lighting,  // the light the scene gives the vertex (the model's IVertexLighting)
+    }
+
+    /// <summary>What a Lighting fill adds up.</summary>
+    [Flags]
+    internal enum VertexLightParts
+    {
+        None = 0,
+        Direct = 1,    // the scene's realtime and mixed lights, shadowed
+        Ambient = 2,   // the scene's ambient (flat, trilight or skybox probe)
+        Probes = 4,    // the light probes at the object
+        Lightmap = 8,  // the baked lightmap at the vertex's lightmap UV
+    }
+
+    /// <summary>
+    /// The light at each vertex of a model's mesh, for a Lighting fill: captured on the main thread with the
+    /// model, read from a worker. A result is the same for the same mesh and parts, so it may be kept.
+    /// </summary>
+    internal interface IVertexLighting
+    {
+        Color[] Light(VertexPaintMesh mesh, VertexLightParts parts);
     }
 
     /// <summary>What a palette is picked by.</summary>
@@ -236,6 +257,9 @@ namespace SashaRX.UnityMeshLab
         public VertexColorPaletteBy paletteBy = VertexColorPaletteBy.Element;
         public List<Color> palette = new List<Color> { Color.red, Color.green, Color.blue };
         public int paletteSeed;
+        // A Lighting fill: what it adds up, times the exposure.
+        public VertexLightParts lightParts = VertexLightParts.Direct | VertexLightParts.Ambient;
+        public float lightExposure = 1f;
 
         // The submeshes the layer reaches, a bit each (bit 31 for 31 and up); -1 reaches all.
         public int submeshes = -1;
@@ -282,6 +306,18 @@ namespace SashaRX.UnityMeshLab
                 baseColor = color,
                 layers = new List<VertexColorLayer> { new VertexColorLayer { name = "Solid", color = color } },
             };
+
+        /// <summary>A layer of the stack fills with the scene's light: the model needs its lighting captured.</summary>
+        public bool NeedsLighting
+        {
+            get
+            {
+                if (layers == null) return false;
+                foreach (var l in layers)
+                    if (l != null && l.enabled && l.source == VertexColorSourceKind.Lighting) return true;
+                return false;
+            }
+        }
 
         /// <summary>A deep copy, to hand to a worker while the settings stay editable.</summary>
         public VertexColorStack Clone()

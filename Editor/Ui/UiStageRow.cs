@@ -63,6 +63,26 @@ namespace SashaRX.UnityMeshLab
         internal static bool Header(string key, UiStage stage, ref bool enabled, bool openByDefault = true) =>
             Draw(key, stage, ref enabled, true, openByDefault) && enabled;
 
+        /// <summary>
+        /// The header of a stage the user can turn off, with no fold: the switch, the state and the title. True while it
+        /// is on: its settings follow at once, with no click to open them (a pipeline whose stages are short).
+        /// </summary>
+        internal static bool Switch(UiStage stage, ref bool enabled)
+        {
+            GUILayout.Space(UiTheme.RowGap);
+            Rect row = GUILayoutUtility.GetRect(0f, UiTheme.StageHeaderHeight, GUILayout.ExpandWidth(true));
+            var icon = new Rect(row.x, row.y, UiTheme.StateIconWidth, row.height);
+            var check = new Rect(icon.xMax + UiTheme.RowGap, row.y, UiTheme.CheckWidth, row.height);
+            enabled = EditorGUI.Toggle(check, GUIContent.none, enabled);
+            if (Event.current.type == EventType.Repaint)
+                UiStatus.Icon(icon, enabled ? stage.State : UiState.Skipped);
+            float x = check.xMax + UiTheme.RowGap;
+            var title = new Rect(x, row.y, Mathf.Max(0f, row.xMax - x), row.height);
+            using (new EditorGUI.DisabledScope(!enabled))
+                GUI.Label(title, new GUIContent(HeaderText(stage), stage.Tooltip), EditorStyles.boldLabel);
+            return enabled;
+        }
+
         static bool Draw(string key, UiStage stage, ref bool enabled, bool switchable, bool openByDefault)
         {
             GUILayout.Space(UiTheme.SectionGap);
