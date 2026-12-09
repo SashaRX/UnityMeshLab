@@ -3,7 +3,8 @@
 // first), each with the method it is made by; the picked row's settings under the tree. A row sets
 // only what it wants different from the row above (CollisionPlan): what it sets is marked and can be
 // given back. Generate makes each part by its row: the meshes joined into it read in slices, the
-// part built on the job's worker, its mesh made at the end. Under a mesh's row stand its elements
+// part built on the job's worker (or taken as the live preview built it, CollisionMeshTool.Preview.cs;
+// a part whose geometry and settings stand as they were is never built twice), its mesh made at the end. Under a mesh's row stand its elements
 // (CollisionElements), once they were found: an element goes with its mesh unless its row names a
 // method or the mesh's row takes its elements apart, when it is a part of its own; the colliders
 // made of one source mesh are kept together, as hulls when all are convex, else as one mesh.
@@ -29,6 +30,8 @@ namespace SashaRX.UnityMeshLab
         // The plan the last generation was made by, as text: saved with its collision, and what the rows'
         // results are compared against. Null with no result of this mode.
         string madePlan;
+        // What the last generation was made of, as the preview's key (PreviewKey): the plan, the meshes, where they stand.
+        string madeKey;
         // What the model's triangle limit came to in the last generation, null with no limit.
         CollisionBudget.Result modelBudget;
         internal CollisionBudget.Result ModelBudget => modelBudget;
@@ -443,6 +446,7 @@ namespace SashaRX.UnityMeshLab
             replacedHandMade.Clear();
             handMadeReport.Clear();
             madePlan = null;
+            madeKey = null;
             modelBudget = null;
             foreach (var piece in shownPieces) DestroyCachedMesh(piece.wire);
             shownPieces.Clear();
@@ -498,7 +502,11 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndScrollView();
             PartsKeys(height);
             if (hoverRow != hoverBefore) Repaint();
-            if (madeOutOfDate) UiStatus.Note("The plan changed since the last Generate: the result below is of the plan before.");
+            if (madeOutOfDate) UiStatus.Note(PreviewShown
+                ? "The plan changed since the last Generate: the rows and the views show the preview of the plan as it is, the result below is of the plan before."
+                : "The plan changed since the last Generate: the result below is of the plan before.");
+            else if (PreviewShown && madePlan != null)
+                UiStatus.Note("The model changed since the last Generate: the rows and the views show the preview of the model as it is, the result below is of the model before.");
         }, "The model's nodes that hold a mesh of the source LOD, the model itself first. After each name: how its collider is made, " +
            "and after Generate what it came to. A name in bold sets something itself; the rest it takes from the row above. " +
            "Pick a row to set its method and settings below. The eye at the left hides a node in the Scene view. " +
@@ -628,7 +636,7 @@ namespace SashaRX.UnityMeshLab
             string size = row.triangles > 0 ? $"{row.triangles} tris, " : "";
             if (!CollisionPlan.IsApart(plan, row.meshRow, row.element)) return size + "with its mesh";
             string note = size + CollisionReport.Method(resolved.method);
-            if (madeOutOfDate || !madeByRow.TryGetValue(row.path, out var node)) return note;
+            if (!CameTo(row.path, out var node)) return note;
             return note + ": " + Made(node);
         }
 
@@ -648,8 +656,16 @@ namespace SashaRX.UnityMeshLab
             string note = method;
             if (members > 1) note += $", {members} meshes";
             if (row.mesh && resolved.apart && (CollisionPlan.Uses(resolved.method) & CollisionPlan.Sets.Elements) != 0) note += ", elements apart";
-            if (madeOutOfDate || !madeByRow.TryGetValue(row.path, out var node)) return note;
+            if (!CameTo(row.path, out var node)) return note;
             return note + ": " + Made(node);
+        }
+
+        // What a row's part came to: by the result while it is of the plan as it stands, else by the preview made of the plan.
+        bool CameTo(string row, out CollisionReport.Node node)
+        {
+            if (PreviewShown) return preview.byRow.TryGetValue(row, out node);
+            node = null;
+            return !madeOutOfDate && madeByRow.TryGetValue(row, out node);
         }
 
         // What a part came to, in a few words.
@@ -1135,6 +1151,83 @@ namespace SashaRX.UnityMeshLab
         // Returns what the model's triangle limit came to, null with no limit.
         static CollisionBudget.Result BuildParts(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
         {
+            // One build at a time: a preview given up may still be inside a part (the shell's native call does not
+            // look at the cancel) when Generate, or the next preview, starts.
+            bool mine = false;
+            try
+            {
+                while (!mine)
+                {
+                    worker.ThrowIfCancelled();
+                    System.Threading.Monitor.TryEnter(BuildGate, 50, ref mine);
+                }
+                return BuildPartsInTurn(parts, plan, target, modelSize, wrap, worker);
+            }
+            finally
+            {
+                if (mine) System.Threading.Monitor.Exit(BuildGate);
+            }
+        }
+
+        static readonly object BuildGate = new object();
+
+        /// <summary>What a part's build came to, kept by the part's key: its results are read from then on, never changed.</summary>
+        sealed class BuiltPart
+        {
+            float hullAir;
+            CollisionPlan.Decision decision;
+            CollisionProxy.Result proxy;
+            CollisionConvex.Result shape;
+            CollisionWrap.Result wrap;
+            CollisionCompound.Result compound;
+            Vector3[] madePositions;
+            int[] madeIndices;
+
+            internal static BuiltPart Of(Source part) => new BuiltPart
+            {
+                hullAir = part.facts.hullAir, decision = part.decision, proxy = part.proxy, shape = part.shape, wrap = part.wrap,
+                compound = part.compound, madePositions = part.madePositions, madeIndices = part.madeIndices,
+            };
+
+            internal void GiveTo(Source part)
+            {
+                part.facts.hullAir = hullAir;
+                part.decision = decision;
+                part.proxy = proxy;
+                part.shape = shape;
+                part.wrap = wrap;
+                part.compound = compound;
+                part.madePositions = madePositions;
+                part.madeIndices = madeIndices;
+            }
+        }
+
+        /// <summary>What the model's triangle limit came to over parts of these keys: the proxies it loosened, in the parts' order.</summary>
+        sealed class FittedModel
+        {
+            internal CollisionBudget.Result result;
+            internal CollisionProxy.Result[] loosened;
+        }
+
+        // The parts built since the window opened, by what each was made of: a part whose geometry and settings
+        // stand as they were is not made again, by Generate or by the preview. Of every model: a key is the
+        // geometry itself.
+        static readonly CollisionPartCache<BuiltPart> BuiltParts = new CollisionPartCache<BuiltPart>();
+        static readonly CollisionPartCache<FittedModel> FittedModels = new CollisionPartCache<FittedModel>();
+
+        /// <summary>How many parts were built, and how many taken as built before: what a test reads.</summary>
+        internal static int PartsBuilt => BuiltParts.Misses;
+        internal static int PartsReused => BuiltParts.Hits;
+
+        /// <summary>Every part is built anew from now on: a test that counts the builds starts with none kept.</summary>
+        internal static void ForgetBuiltParts()
+        {
+            BuiltParts.Clear();
+            FittedModels.Clear();
+        }
+
+        static CollisionBudget.Result BuildPartsInTurn(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
+        {
             var all = new List<Source>();
             var numbered = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var part in parts)
@@ -1150,10 +1243,19 @@ namespace SashaRX.UnityMeshLab
                 var part = all[i];
                 int index = i;
                 worker.Report((float)i / all.Count, part.path);
-                if (part.error != null || part.positions == null || !IsBuilt(part)) continue;
+                if (part.error != null || part.positions == null || part.apartWhole || !IsBuilt(part)) continue;
+                part.key = CollisionPartKey.Of(part.positions, part.indices, part.row, target, part.facts, part.decision.method);
+                if (BuiltParts.TryGet(part.key, out var before))
+                {
+                    before.GiveTo(part);
+                    continue;
+                }
                 BuildPart(part, target, worker, done => worker.Report((index + done) / all.Count, part.path));
+                BuiltParts.Put(part.key, BuiltPart.Of(part));
             }
             var budget = plan.maxTriangles > 0 ? FitModel(all, plan.maxTriangles, worker) : null;
+            BuiltParts.EndRun();
+            FittedModels.EndRun();
             parts.Clear();
             parts.AddRange(all);
             worker.Report(1f);
@@ -1194,16 +1296,28 @@ namespace SashaRX.UnityMeshLab
                 counted.Add(one);
                 of.Add(part);
             }
-            var budget = CollisionBudget.Fit(limit, counted, worker.Token, done => worker.Report(done, "the model's triangle limit"));
-            for (int i = 0; i < counted.Count; i++)
+            // The same parts under the same limit come to the same: the fit makes a proxy several times over, the longest of a generation.
+            var key = new System.Text.StringBuilder().Append(limit);
+            foreach (var part in of) key.Append('|').Append(part.key);
+            string fitKey = key.ToString();
+            if (!FittedModels.TryGet(fitKey, out var fitted))
             {
-                if (!counted[i].loosened) continue;
-                of[i].proxy = counted[i].proxy;
-                of[i].madePositions = counted[i].proxy.positions;
-                of[i].madeIndices = counted[i].proxy.indices;
+                fitted = new FittedModel { loosened = new CollisionProxy.Result[counted.Count] };
+                fitted.result = CollisionBudget.Fit(limit, counted, worker.Token, done => worker.Report(done, "the model's triangle limit"));
+                for (int i = 0; i < counted.Count; i++)
+                    if (counted[i].loosened) fitted.loosened[i] = counted[i].proxy;
+                FittedModels.Put(fitKey, fitted);
+            }
+            for (int i = 0; i < of.Count; i++)
+            {
+                var loosened = fitted.loosened[i];
+                if (loosened == null) continue;
+                of[i].proxy = loosened;
+                of[i].madePositions = loosened.positions;
+                of[i].madeIndices = loosened.indices;
                 of[i].node.modelLimit = limit;
             }
-            return budget;
+            return fitted.result;
         }
 
         // A part's geometry in its frame: its meshes, without the elements that are parts of their own.
@@ -1367,22 +1481,31 @@ namespace SashaRX.UnityMeshLab
         // What the last generation made, piece by piece; empty in the modes that make no parts.
         readonly List<Shown> shownPieces = new List<Shown>();
         /// <summary>The method of each piece the views draw, in the order they were made.</summary>
-        internal List<CollisionPlan.Method> ShownMethods => shownPieces.ConvertAll(piece => piece.method);
+        internal List<CollisionPlan.Method> ShownMethods => PiecesShown.ConvertAll(piece => piece.method);
 
-        static Shown ShownOf(Piece piece)
+        // A piece's edges as pairs of points. Plain data, any thread.
+        static Vector3[] EdgesOf(Piece piece)
         {
             var edges = MeshViewport3D.EdgeIndices(new[] { piece.indices }, new[] { MeshTopology.Triangles }, System.Threading.CancellationToken.None);
             var lines = new Vector3[edges.Count];
             for (int i = 0; i < lines.Length; i++) lines[i] = piece.positions[edges[i]];
-            var renderer = piece.part.entry?.renderer;
-            return new Shown { source = renderer != null ? renderer.transform : null, method = piece.part.decision.method, lines = lines };
+            return lines;
+        }
+
+        // Main thread: the node a part's collider is kept on, in whose frame its pieces lie.
+        static Transform PlaceOf(Source part)
+        {
+            var renderer = part.entry?.renderer;
+            return renderer != null ? renderer.transform : null;
         }
 
         // The pieces in the Scene view, each in its method's colour. False when the result is not one of parts.
         bool DrawPiecesInScene()
         {
-            if (shownPieces.Count == 0) return false;
-            foreach (var piece in shownPieces)
+            var pieces = PiecesShown;
+            // A preview that makes nothing is drawn as nothing: the result of the plan before is not drawn in its place.
+            if (pieces.Count == 0) return PreviewShown;
+            foreach (var piece in pieces)
                 using (new Handles.DrawingScope(CollisionPalette.Of(piece.method),
                            piece.source != null ? piece.source.localToWorldMatrix : ctx.LodGroup.transform.localToWorldMatrix))
                     Handles.DrawLines(piece.lines);
@@ -1391,16 +1514,17 @@ namespace SashaRX.UnityMeshLab
 
         bool DrawPiecesIn3D(MeshViewport3D view)
         {
-            if (shownPieces.Count == 0) return false;
-            for (int i = 0; i < shownPieces.Count; i++)
-                view.DrawLineMesh(ShownWire(i), ctx.PreviewMatrix(shownPieces[i].source), CollisionPalette.Of(shownPieces[i].method));
+            var pieces = PiecesShown;
+            if (pieces.Count == 0) return PreviewShown;
+            for (int i = 0; i < pieces.Count; i++)
+                view.DrawLineMesh(ShownWire(i), ctx.PreviewMatrix(pieces[i].source), CollisionPalette.Of(pieces[i].method));
             return true;
         }
 
-        /// <summary>A piece's edges as the mesh of lines the 3D view draws: made once, the same until the result is given up.</summary>
+        /// <summary>A piece's edges as the mesh of lines the 3D view draws: made once, the same until the result, or the preview, is given up.</summary>
         internal Mesh ShownWire(int index)
         {
-            var piece = shownPieces[index];
+            var piece = PiecesShown[index];
             if (!piece.wire) piece.wire = WireOf(piece.lines);
             return piece.wire;
         }
@@ -1416,14 +1540,15 @@ namespace SashaRX.UnityMeshLab
             return wire;
         }
 
-        // The key to the views' colours: the methods the result has a collider of.
+        // The key to the views' colours: the methods the pieces drawn have a collider of.
         void DrawMethodKey()
         {
-            if (shownPieces.Count == 0) return;
+            var pieces = PiecesShown;
+            if (pieces.Count == 0) return;
             using (new EditorGUILayout.HorizontalScope())
             {
                 foreach (var method in CollisionPalette.Made)
-                    if (shownPieces.Exists(piece => piece.method == method))
+                    if (pieces.Exists(piece => piece.method == method))
                         UiStatus.Swatch(CollisionPalette.Of(method), CollisionReport.Method(method), CollisionPalette.Says(method), true);
                 GUILayout.FlexibleSpace();
             }
@@ -1436,33 +1561,36 @@ namespace SashaRX.UnityMeshLab
             var pieces = new List<Piece>();
             for (int i = 0; i < parts.Count; i++)
             {
-                var part = parts[i];
-                var node = part.node;
-                node.sourceTriangles = part.indices != null ? part.indices.Length / 3 : 0;
-                node.members = part.element ? 1 : part.members.Count;
-                node.why = part.decision.why;
-                string error = part.error ?? part.decision.blocked ?? (part.apartWhole ? null : MadeError(part));
-                if (error != null)
-                {
-                    node.built = CollisionReport.Built.Failed;
-                    node.error = error;
-                    UvtLog.Warn($"Collision for {part.path} was not built: {error}");
-                }
-                else if (part.apartWhole) node.built = CollisionReport.Built.Apart;
-                else
-                {
-                    MakePart(part, pieces);
-                }
+                ReportPart(parts[i], pieces, false);
                 yield return (i + 1f) / (parts.Count + 1);
             }
             KeepTogether(pieces, made, infos);
             // Each piece's edges, for the views that colour a collider by its method.
             foreach (var piece in pieces)
             {
-                shown.Add(ShownOf(piece));
+                shown.Add(new Shown { source = PlaceOf(piece.part), method = piece.part.decision.method, lines = EdgesOf(piece) });
                 yield return 1f;
             }
             yield return 1f;
+        }
+
+        // What a part came to, into its node, and the pieces of its collider. Plain data: the preview calls it on
+        // its worker, quiet, with nothing to the log; Generate on the main thread, with the part's lines in it.
+        static void ReportPart(Source part, List<Piece> pieces, bool quiet)
+        {
+            var node = part.node;
+            node.sourceTriangles = part.indices != null ? part.indices.Length / 3 : 0;
+            node.members = part.element ? 1 : part.members.Count;
+            node.why = part.decision.why;
+            string error = part.error ?? part.decision.blocked ?? (part.apartWhole ? null : MadeError(part));
+            if (error != null)
+            {
+                node.built = CollisionReport.Built.Failed;
+                node.error = error;
+                if (!quiet) UvtLog.Warn($"Collision for {part.path} was not built: {error}");
+            }
+            else if (part.apartWhole) node.built = CollisionReport.Built.Apart;
+            else MakePart(part, pieces, quiet);
         }
 
         // The mesh a source's collider is kept on: an element's own mesh, a part's first.
@@ -1537,7 +1665,7 @@ namespace SashaRX.UnityMeshLab
 
         // A part's collider, added to the pieces (a compound's shapes each a piece, nothing for a part that has
         // none), and what the report says of it.
-        static void MakePart(Source part, List<Piece> pieces)
+        static void MakePart(Source part, List<Piece> pieces, bool quiet)
         {
             var node = part.node;
             var piece = new Piece { part = part };
@@ -1565,7 +1693,7 @@ namespace SashaRX.UnityMeshLab
                     node.resultTriangles = result.triangles;
                     foreach (var shape in result.shapes)
                         pieces.Add(new Piece { part = part, positions = shape.positions, indices = shape.indices, convex = true });
-                    UvtLog.Info($"Collision compound for {part.path}: {result.boxes} boxes, {result.hulls} hulls from {result.elements} elements; " +
+                    if (!quiet) UvtLog.Info($"Collision compound for {part.path}: {result.boxes} boxes, {result.hulls} hulls from {result.elements} elements; " +
                                 $"{result.absorbed} inside another, {result.leftOut} small ones left out.");
                     return;
                 }
@@ -1588,7 +1716,7 @@ namespace SashaRX.UnityMeshLab
                     node.resultTriangles = result.triangles;
                     piece.positions = result.positions;
                     piece.indices = result.indices;
-                    UvtLog.Info($"Collision proxy for {part.path}: {result.boxes} boxes, {result.hulls} hulls, {result.surfaces} surfaces " +
+                    if (!quiet) UvtLog.Info($"Collision proxy for {part.path}: {result.boxes} boxes, {result.hulls} hulls, {result.surfaces} surfaces " +
                                 $"from {result.elements} elements; {result.absorbed} inside another, {result.leftOut} small parts left out.");
                     break;
                 }
@@ -1603,7 +1731,7 @@ namespace SashaRX.UnityMeshLab
                     node.resultTriangles = result.triangles;
                     piece.positions = result.positions;
                     piece.indices = result.indices;
-                    UvtLog.Info($"Collision wrap for {part.path}: {result.pieces} pieces on cells of {result.cell:0.####} units, {result.voxelTriangles} → {result.triangles} triangles; {result.leftOut} small pieces left out.");
+                    if (!quiet) UvtLog.Info($"Collision wrap for {part.path}: {result.pieces} pieces on cells of {result.cell:0.####} units, {result.voxelTriangles} → {result.triangles} triangles; {result.leftOut} small pieces left out.");
                     break;
                 }
                 case CollisionPlan.Method.Lod:
@@ -1625,7 +1753,7 @@ namespace SashaRX.UnityMeshLab
                     piece.positions = result.positions;
                     piece.indices = result.indices;
                     piece.convex = true;
-                    UvtLog.Info($"Collision shape for {part.path}: {CollisionReport.Shape(node)}, up to {result.air:0.####} units from the part.");
+                    if (!quiet) UvtLog.Info($"Collision shape for {part.path}: {CollisionReport.Shape(node)}, up to {result.air:0.####} units from the part.");
                     break;
                 }
             }
