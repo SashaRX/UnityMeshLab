@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab
         [MenuItem(Menu + "Replay Transfer Capture File")]
         static void ReplayFile()
         {
-            string path = EditorUtility.OpenFilePanel("Transfer capture manifest", SweepRunner.ReportsRoot(), "json");
+            string path = UiDialogs.OpenFile("Transfer capture manifest", SweepRunner.ReportsRoot(), "json");
             if (!string.IsNullOrEmpty(path)) _ = Replay(path);
         }
 

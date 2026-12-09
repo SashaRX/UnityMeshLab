@@ -895,13 +895,13 @@ namespace SashaRX.UnityMeshLab
                 string suffix = "_isolated";
                 if ((intent & FbxExportIntent.AnyUv) != 0) suffix = "_uv";
                 else if ((intent & FbxExportIntent.VertexColors) != 0) suffix = "_vcolor";
-                string picked = EditorUtility.SaveFilePanel(
+                string picked = UiDialogs.SaveFile(
                     "Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
                 while (!string.IsNullOrEmpty(picked) && taken != null && taken.Contains(System.IO.Path.GetFullPath(picked)))
                 {
-                    EditorUtility.DisplayDialog("Export FBX (isolated)",
+                    UiDialogs.Ask("Export FBX (isolated)",
                         $"{System.IO.Path.GetFileName(picked)} is already where another file of this save goes. Pick another name for {System.IO.Path.GetFileName(sourceFbxPath)}.", "OK");
-                    picked = EditorUtility.SaveFilePanel("Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
+                    picked = UiDialogs.SaveFile("Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
                 }
                 if (string.IsNullOrEmpty(picked)) return false;
                 string dataPath = Application.dataPath;
@@ -1846,7 +1846,7 @@ namespace SashaRX.UnityMeshLab
             string outputFbxPath, bool overwriteSource, string reason, HierarchyExportBatch rebuilds)
         {
             UvtLog.Warn($"[FBX Export] '{sourceFbxPath}': {reason}.");
-            int choice = EditorUtility.DisplayDialogComplex("Rebuild FBX?",
+            int choice = UiDialogs.Choose("Rebuild FBX?",
                 $"'{System.IO.Path.GetFileName(sourceFbxPath)}' cannot take this save as an edit of the file:\n\n{reason}.\n\n" +
                 "A rebuild re-exports every mesh from Unity's data through the FBX Exporter: polygons become triangles, " +
                 "vertices are split at seams, vertex colours are stored as 8-bit, and the hierarchy is normalised.\n\n" +
@@ -2164,7 +2164,7 @@ namespace SashaRX.UnityMeshLab
                 string dir = System.IO.Path.GetDirectoryName(sourceFbxPath);
                 string baseName = System.IO.Path.GetFileNameWithoutExtension(sourceFbxPath);
                 exportPath = !string.IsNullOrEmpty(chosenPath) ? chosenPath
-                    : EditorUtility.SaveFilePanel("Export FBX", dir, baseName + "_uv2.fbx", "fbx");
+                    : UiDialogs.SaveFile("Export FBX", dir, baseName + "_uv2.fbx", "fbx");
                 if (string.IsNullOrEmpty(exportPath))
                 {
                     return false;

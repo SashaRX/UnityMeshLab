@@ -201,7 +201,7 @@ namespace SashaRX.UnityMeshLab
             if (!TryValidate(sm, ctx, host.SymmetrySplitMode, out int total, out string validationError))
             {
                 UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] {validationError}");
-                EditorUtility.DisplayDialog("Invalid sweep", validationError, "OK");
+                UiDialogs.Ask("Invalid sweep", validationError, "OK");
                 return -1;
             }
             var axes = Resolve(sm, ctx, host.SymmetrySplitMode);

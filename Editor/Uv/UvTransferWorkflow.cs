@@ -2375,7 +2375,7 @@ namespace SashaRX.UnityMeshLab
         void ResetPipelineState()
         {
             if (!HasModel) return;
-            if (!EditorUtility.DisplayDialog("Reset Pipeline State", "Delete all sidecars and reset?", "Reset", CancelButton)) return;
+            if (!UiDialogs.Ask("Reset Pipeline State", "Delete all sidecars and reset?", "Reset", CancelButton)) return;
 
             using var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
             ctx.Assets.BeforeWrite?.Invoke();
