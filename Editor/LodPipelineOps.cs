@@ -139,12 +139,19 @@ namespace SashaRX.UnityMeshLab
                     // Reports once per source, around a LodChain.Run that only reads the token: a large mesh can take
                     // longer than the stall limit with no sign of life. No limit until the chain gives signs of life.
                     stallSeconds: 0)
+                // The meshes built a mesh a step: the one-call write below only makes objects and the LODGroup.
+                .InSlices("Building meshes", run.Build)
                 .AtOnce("Writing levels", () =>
                 {
                     result = run.Commit(null, ownProgress: false);
                     if (!result.ok && !result.cancelled) throw new System.InvalidOperationException(result.error);
                 })
-                .Then((outcome, failed) => done?.Invoke(outcome, result, failed));
+                .Then((outcome, failed) =>
+                {
+                    // Built meshes the write did not take (stopped before it, or refused in it) go.
+                    run.DropBuilt();
+                    done?.Invoke(outcome, result, failed);
+                });
         }
 
         /// <summary>
@@ -190,6 +197,18 @@ namespace SashaRX.UnityMeshLab
             if (targets.Count == 0) { error = $"LOD{lodIndex}: no renderer shares a name with a LOD0 mesh (Wall_LOD2 takes Wall_LOD0's)."; return null; }
             float entryHeight = lods[lodIndex - 1].screenRelativeTransitionHeight;
             int replaced = 0;
+            // Built a mesh a step before the write; what the write does not take is destroyed when the job ends.
+            var meshes = new Dictionary<MeshFilter, Mesh>();
+            IEnumerator<float> Build()
+            {
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    var (filter, chain) = targets[i];
+                    if (filter != null && chain.mesh != null && !meshes.ContainsKey(filter))
+                        meshes[filter] = chain.source.Build(chain.levels[0].mesh, MeshNaming.StripPipelineSuffixes(chain.mesh.name) + "_LOD" + lodIndex);
+                    yield return (i + 1f) / targets.Count;
+                }
+            }
             return new UiJob($"Regenerate LOD{lodIndex}")
                 .InSlices("Reading meshes", () => ReadChains(chains))
                 .OnWorker("Reducing", worker =>
@@ -202,6 +221,7 @@ namespace SashaRX.UnityMeshLab
                         chains[i].levels = LodChain.Run(chains[i].source.Surface, settings, worker.Token);
                     }
                 }, stallSeconds: 0) // one report per chain around LodChain.Run, as Reducing above: no limit yet
+                .InSlices("Building meshes", Build)
                 .AtOnce("Writing meshes", () =>
                 {
                     // The level may have changed while it was made (a renderer moved to another level,
@@ -214,8 +234,8 @@ namespace SashaRX.UnityMeshLab
                     {
                         foreach (var (filter, chain) in targets)
                         {
-                            if (filter == null || chain.mesh == null) continue;
-                            var mesh = chain.source.Build(chain.levels[0].mesh, MeshNaming.StripPipelineSuffixes(chain.mesh.name) + "_LOD" + lodIndex);
+                            if (filter == null || chain.mesh == null || !meshes.TryGetValue(filter, out var mesh) || !mesh) continue;
+                            meshes.Remove(filter);
                             // Undo owns the mesh before the filter shows it: undone, it goes with the change.
                             Undo.RegisterCreatedObjectUndo(mesh, "Regenerate LOD Mesh");
                             Undo.RecordObject(filter, "Regenerate LOD");
@@ -239,7 +259,13 @@ namespace SashaRX.UnityMeshLab
                         throw;
                     }
                 })
-                .Then((outcome, failed) => done?.Invoke(outcome, replaced, failed));
+                .Then((outcome, failed) =>
+                {
+                    foreach (var left in meshes.Values)
+                        if (left) Object.DestroyImmediate(left);
+                    meshes.Clear();
+                    done?.Invoke(outcome, replaced, failed);
+                });
         }
 
         static void RefuseChangedLevel(LODGroup group, int lodIndex, float entryHeight, List<(MeshFilter filter, CoreChain chain)> targets)
@@ -390,6 +416,42 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            // Meshes built before Commit, by source and level; Commit takes them, DropBuilt destroys what is left.
+            readonly Dictionary<(int source, int level), Mesh> built = new Dictionary<(int source, int level), Mesh>();
+
+            string MeshName(int sourceIdx, int lodIdx)
+            {
+                var (entry, srcMesh) = sourceMeshes[sourceIdx];
+                return MeshNaming.StripPipelineSuffixes(entry.fbxMesh != null ? entry.fbxMesh.name : srcMesh.name) + "_LOD" + (startLod + lodIdx);
+            }
+
+            /// <summary>
+            /// Main thread, after <see cref="Reduce"/>: each level's mesh built, a mesh a step, so <see cref="Commit"/> holds
+            /// the editor only for the objects and the LODGroup. Optional: Commit builds what was not built.
+            /// </summary>
+            internal IEnumerator<float> Build()
+            {
+                int total = sourceMeshes.Count * opts.count, done = 0;
+                for (int lodIdx = 0; lodIdx < opts.count; lodIdx++)
+                    for (int sourceIdx = 0; sourceIdx < sourceMeshes.Count; sourceIdx++)
+                    {
+                        var chain = chains[sourceIdx];
+                        if (chain.levels == null) throw new System.InvalidOperationException("The levels were not made.");
+                        string name = MeshName(sourceIdx, lodIdx);
+                        UvProgress.Report((float)done / System.Math.Max(1, total), $"Building {name}");
+                        built[(sourceIdx, lodIdx)] = chain.source.Build(chain.levels[lodIdx].mesh, name);
+                        yield return ++done / (float)System.Math.Max(1, total);
+                    }
+            }
+
+            /// <summary>Destroys the built meshes Commit did not take.</summary>
+            internal void DropBuilt()
+            {
+                foreach (var mesh in built.Values)
+                    if (mesh) Object.DestroyImmediate(mesh);
+                built.Clear();
+            }
+
             /// <summary>Any thread: the levels of every source read. Throws when <paramref name="token"/> is cancelled.</summary>
             internal void Reduce(System.Threading.CancellationToken token, System.Action<float, string> report)
             {
@@ -470,10 +532,10 @@ namespace SashaRX.UnityMeshLab
                         CheckGenerationCancellation(cancelled);
                         var chain = chains[sourceIdx];
                         var coreLevel = chain.levels[lodIdx];
-                        string baseName = MeshNaming.StripPipelineSuffixes(entry.fbxMesh != null ? entry.fbxMesh.name : srcMesh.name);
-                        string meshName = baseName + "_LOD" + lodLevel;
-                        // Owned from here: destroyed in the finally unless the run commits.
-                        var mesh = chain.source.Build(coreLevel.mesh, meshName);
+                        string meshName = MeshName(sourceIdx, lodIdx);
+                        // Owned from here: destroyed in the finally unless the run commits. Built before (Build), or now.
+                        if (built.TryGetValue((sourceIdx, lodIdx), out var mesh)) built.Remove((sourceIdx, lodIdx));
+                        else mesh = chain.source.Build(coreLevel.mesh, meshName);
                         pendingMeshes.Add(mesh);
                         string reductionNote = LodReport.Note(coreLevel);
                         // Lightmap seams were let go: the kept vertices carry their own source UV2, right
