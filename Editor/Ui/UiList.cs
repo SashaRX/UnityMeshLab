@@ -128,6 +128,46 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The band of the focused row of a list with ticks, drawn behind a row laid out by hand (a tree's): the row the keys
+        /// move and Space ticks, on the selection's colour as in the Hierarchy. Call before the row's controls, on any event.
+        /// </summary>
+        internal static void Focus(Rect row, bool focused)
+        {
+            if (Event.current.type == EventType.Repaint) EditorGUI.DrawRect(row, UiTheme.TreePicked(focused));
+        }
+
+        /// <summary>
+        /// A press of the mouse on a row of <paramref name="list"/>: the list hears the keys from now on. True when the row
+        /// was pressed (the tab makes it the focused row); the press is left to the row's own controls.
+        /// </summary>
+        internal static bool Pressed(string list, Rect row)
+        {
+            var e = Event.current;
+            if (e.type != EventType.MouseDown || !row.Contains(e.mousePosition)) return false;
+            UiKeys.Claim(list);
+            return true;
+        }
+
+        /// <summary>
+        /// The keys of a short list with ticks drawn in the column itself (no scroll view of its own): Up / Down, Home / End
+        /// move <paramref name="focus"/> (the focused row's index, -1 for none) and are answered here. Space and Enter come
+        /// back for the tab only while a row is focused, unanswered: it calls UiKeys.Use when it acts. None otherwise.
+        /// </summary>
+        internal static UiKey TickKeys(string list, int count, ref int focus)
+        {
+            var key = UiKeys.Read(list);
+            if (key == UiKey.None || count <= 0) return UiKey.None;
+            if (UiKeys.Moves(key))
+            {
+                focus = UiKeys.Step(key, focus, count, 5);
+                UiKeys.Use(list);
+                return key;
+            }
+            bool onRow = focus >= 0 && focus < count;
+            return onRow && (key == UiKey.Toggle || key == UiKey.Enter) ? key : UiKey.None;
+        }
+
+        /// <summary>
         /// The keys of a list whose rows the tab picks (UiKeys), read after the rows were drawn. Up / Down, a page, Home and
         /// End move <paramref name="picked"/> (the row's index, -1 for none) and scroll it into view; the key is answered and
         /// returned when the pick moved. Any other key (F, Delete, Enter, ...) is returned unanswered for the tab: it calls

@@ -949,6 +949,10 @@ namespace SashaRX.UnityMeshLab
             DrawMergeCandidates();
         }
 
+        const string SplitKeys = "Cleanup.Split", MergeKeys = "Cleanup.Merge";
+        // The focused row of each list with ticks (the keys move it, Space ticks it); -1: none yet.
+        int splitFocus = -1, mergeFocus = -1;
+
         // The meshes Split may take, each with what it removes and creates, and the button for the chosen ones.
         void DrawSplitCandidates()
         {
@@ -961,8 +965,10 @@ namespace SashaRX.UnityMeshLab
                 if (mesh == null) continue;
 
                 var mats = sc.entry.renderer.sharedMaterials;
-                using (new EditorGUILayout.HorizontalScope())
+                using (var scope = new EditorGUILayout.HorizontalScope())
                 {
+                    if (UiList.Pressed(SplitKeys, scope.rect)) splitFocus = i;
+                    if (i == splitFocus) UiList.Focus(scope.rect, EditorWindow.focusedWindow is UvToolHub);
                     sc.include = EditorGUILayout.Toggle(sc.include, GUILayout.Width(UiTheme.CheckWidth));
                     splitCandidates[i] = sc;
                     EditorGUILayout.LabelField($"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {mesh.subMeshCount} submeshes", EditorStyles.miniLabel);
@@ -975,6 +981,16 @@ namespace SashaRX.UnityMeshLab
                 for (int s = 0; s < mesh.subMeshCount && s < mats.Length; s++)
                     created.Add($"{srcName}_{(mats[s] != null ? mats[s].name : $"mat{s}")}{lodSuffix}");
                 UiStatus.Note($"Removes {sc.entry.renderer.name}; creates {string.Join(", ", created)}.");
+            }
+
+            // Up / Down move the focused mesh, Space ticks it.
+            if (UiList.TickKeys(SplitKeys, splitCandidates.Count, ref splitFocus) == UiKey.Toggle)
+            {
+                var focused = splitCandidates[splitFocus];
+                focused.include = !focused.include;
+                splitCandidates[splitFocus] = focused;
+                UiKeys.Use(SplitKeys);
+                requestRepaint?.Invoke();
             }
 
             int selected = splitCandidates.Count(s => s.include);
@@ -991,8 +1007,10 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < mergeCandidates.Count; i++)
             {
                 var g = mergeCandidates[i];
-                using (new EditorGUILayout.HorizontalScope())
+                using (var scope = new EditorGUILayout.HorizontalScope())
                 {
+                    if (UiList.Pressed(MergeKeys, scope.rect)) mergeFocus = i;
+                    if (i == mergeFocus) UiList.Focus(scope.rect, EditorWindow.focusedWindow is UvToolHub);
                     g.include = EditorGUILayout.Toggle(g.include, GUILayout.Width(UiTheme.CheckWidth));
                     mergeCandidates[i] = g;
                     EditorGUILayout.LabelField($"LOD{g.lodIndex} \"{g.material.name}\": {g.entries.Count} objects", EditorStyles.miniLabel);
@@ -1013,6 +1031,16 @@ namespace SashaRX.UnityMeshLab
                 string firstName = g.entries[0].renderer != null ? g.entries[0].renderer.name : "merged";
                 string mergedName = ctx.LodGroup != null ? MeshNaming.LodName(MeshNaming.StripLod(firstName), g.lodIndex) : firstName;
                 UiStatus.Note($"Removes {string.Join(", ", removed)}; creates {mergedName} ({totalVerts:N0} v).");
+            }
+
+            // Up / Down move the focused group, Space ticks it.
+            if (UiList.TickKeys(MergeKeys, mergeCandidates.Count, ref mergeFocus) == UiKey.Toggle)
+            {
+                var focused = mergeCandidates[mergeFocus];
+                focused.include = !focused.include;
+                mergeCandidates[mergeFocus] = focused;
+                UiKeys.Use(MergeKeys);
+                requestRepaint?.Invoke();
             }
 
             int selected = mergeCandidates.Count(g => g.include);
