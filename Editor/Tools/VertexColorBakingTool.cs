@@ -2,7 +2,8 @@
 // Vertices: AO (GPU or CPU BVH ray tracing) and Colours (a stack of layers; a solid colour is a stack of one
 // solid layer). Textures: AO from a source model into the target's UVs.
 // GPU: the tab's own run, advanced from the editor update; CPU: a UiJob (worker thread).
-// Either goes on behind another tab; progress and Cancel stand in the hub's bottom strip.
+// Export Variants: a UiJob, one variant (FBX, import, Prefab Variant) a step.
+// Each goes on behind another tab; progress and Cancel stand in the hub's bottom strip.
 
 using System;
 using System.Collections.Generic;
@@ -803,8 +804,11 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("[Vertex Colors] No variants to export.");
                 return;
             }
+            // Copies: the job reads them over several frames, and an Include box changed meanwhile must not
+            // change the variants still to come.
             var entries = ActiveEntries()
                 .Where(e => e.include && e.renderer != null)
+                .Select(e => e.Snapshot())
                 .ToList();
             if (entries.Count == 0)
             {
@@ -855,21 +859,47 @@ namespace SashaRX.UnityMeshLab
             var fbxExporter = ctx.Assets;
 
             var selected = SelectedObject();
+            // The selection as it is at the click: the offer after the job is for these instances, not for
+            // what is selected when the job ends.
+            var selection = Selection.gameObjects.Append(selected).ToList();
             var sourcePrefab = VariantExportPipeline.SourcePrefabOf(selected);
             if (sourcePrefab == null)
                 UvtLog.Warn("[Vertex Colors] No source prefab on selection — exporting FBX only.");
 
-            var results = VariantExportPipeline.ExportVariants(
-                fbxExporter, sourceFbxPath, sourcePrefab,
-                entries, toExport,
-                VariantExportPipeline.ConflictPolicy.Overwrite, LayerModelRoot(entries), LayerStackInput());
+            // One variant a step, the window live: its FBX, its import and its Prefab Variant, whole. Cancel in the
+            // strip stops between two variants; the ones done stay written. The variants' stacks are copied, so an
+            // edit in the list meanwhile does not reach the variants still to come.
+            var batch = toExport.Select(v => { v.stack = v.stack?.Clone(); return v; }).ToList();
+            var results = new List<VariantExportPipeline.Result>();
+            var modelRoot = LayerModelRoot(entries);
+            var stackInput = LayerStackInput();
+            var job = new UiJob("Export Variants")
+                .InSlices("Writing " + batch.Count + " variant(s)", () => VariantExportPipeline.ExportVariantSteps(
+                    fbxExporter, sourceFbxPath, sourcePrefab, entries, batch,
+                    VariantExportPipeline.ConflictPolicy.Overwrite, results, modelRoot, stackInput))
+                .Then((outcome, error) =>
+                {
+                    ReportVariants(results, batch.Count, outcome);
+                    OfferVariants(results, sourcePrefab, selection);
+                    Repaint();
+                });
+            if (!Run(job))
+                UvtLog.Warn("[Vertex Colors] " + (UiJob.BusyReason ?? "The variant export could not start."));
+        }
 
+        static void ReportVariants(List<VariantExportPipeline.Result> results, int count, UiJobOutcome outcome)
+        {
             int ok = results.Count(r => r.ok);
             int fail = results.Count - ok;
-            UvtLog.Info($"[Vertex Colors] Variant export — {ok} ok, {fail} failed (of {toExport.Count}).");
+            string end = outcome == UiJobOutcome.Cancelled ? $" Cancelled after {results.Count} of {count}." : "";
+            UvtLog.Info($"[Vertex Colors] Variant export — {ok} ok, {fail} failed (of {count}).{end}");
             foreach (var r in results)
                 if (!r.ok) UvtLog.Error($"[Vertex Colors] '{r.suffix}': {r.error}");
+        }
 
+        // The Prefab Variants just saved, offered for the selected instances of their source prefab.
+        void OfferVariants(List<VariantExportPipeline.Result> results, GameObject sourcePrefab, List<GameObject> selection)
+        {
             variantOffer = null;
             var saved = results.Where(r => r.ok && !string.IsNullOrEmpty(r.prefabPath))
                 .Select(r => (prefab: AssetDatabase.LoadAssetAtPath<GameObject>(r.prefabPath), path: r.prefabPath))
@@ -877,14 +907,19 @@ namespace SashaRX.UnityMeshLab
             if (sourcePrefab != null && saved.Count > 0)
             {
                 variantOffer = new VariantOffer(sourcePrefab.transform.root.name, saved,
-                    VariantExportPipeline.InstancesOf(sourcePrefab, Selection.gameObjects.Append(selected)));
+                    VariantExportPipeline.InstancesOf(sourcePrefab, selection));
             }
-            Repaint();
         }
 
-        // The object the model was selected through: the LODGroup's, else the first mesh's.
+        // The prefab the variants are made from: the nearest prefab around what they are painted from.
+        internal GameObject ResolveSourcePrefab() => VariantExportPipeline.SourcePrefabOf(SelectedObject());
+
+        // The object the model was selected through: the root of Hierarchy mode, else the LODGroup's, else the
+        // first mesh's. In Hierarchy mode the context may still hold an earlier selection; its prefab is not the
+        // one painted.
         GameObject SelectedObject()
         {
+            if (hierarchyMode) return hierarchyRoot;
             GameObject go = ctx?.LodGroup != null ? ctx.LodGroup.gameObject : null;
             if (go == null && ctx?.MeshEntries != null && ctx.MeshEntries.Count > 0)
                 go = ctx.MeshEntries[0].renderer != null ? ctx.MeshEntries[0].renderer.gameObject : null;

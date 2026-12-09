@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
         // the mesh's own: after the tab applied a stack, the colours from before, so an Existing source, Start
         // from Existing or a channel mask reads what the preview read, never the stack's own result.
         internal static List<MeshEntry> PaintedCopies(IEnumerable<MeshEntry> entries, Variant variant, Transform modelRoot,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput, List<Mesh> owned)
+            IReadOnlyDictionary<Mesh, Color[]> stackInput, List<Mesh> owned, BatchLighting batch = null)
         {
             var copies = new List<MeshEntry>();
             var seeds = new List<Mesh>();
@@ -111,13 +111,16 @@ namespace SashaRX.UnityMeshLab
                 copies.Add(copy);
                 seeds.Add(seed);
             }
-            if (variant.stack != null) PaintStack(copies, seeds, variant.stack, modelRoot, stackInput);
+            if (variant.stack != null) PaintStack(copies, seeds, variant.stack, modelRoot, stackInput, batch);
             return copies;
         }
 
         // The copies read as one model, the stack worked out over it and each copy given its colours.
+        // The scene's light read once for an export batch and given to each variant's copies (null: none read yet).
+        internal sealed class BatchLighting { public VertexSceneLighting captured; }
+
         static void PaintStack(List<MeshEntry> copies, List<Mesh> seeds, VertexColorStack stack, Transform modelRoot,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput)
+            IReadOnlyDictionary<Mesh, Color[]> stackInput, BatchLighting batch)
         {
             var worldToModel = modelRoot != null ? modelRoot.worldToLocalMatrix : Matrix4x4.identity;
             var meshes = new List<VertexPaintMesh>(copies.Count);
@@ -133,22 +136,24 @@ namespace SashaRX.UnityMeshLab
             }
             var model = new VertexPaintModel(meshes);
             if (stack.NeedsLighting && copies.Count > 0)
-                model.lighting = VertexSceneLighting.Capture(modelRoot != null ? modelRoot : copies[0].renderer.transform.root,
-                    worldToModel.inverse, copies.Select(c => c.renderer).ToList(), model);
+            {
+                var lighting = batch?.captured?.For(model);
+                if (lighting == null)
+                {
+                    lighting = VertexSceneLighting.Capture(modelRoot != null ? modelRoot : copies[0].renderer.transform.root,
+                        worldToModel.inverse, copies.Select(c => c.renderer).ToList(), model);
+                    if (batch != null) batch.captured = lighting;
+                }
+                model.lighting = lighting;
+            }
             var colors = VertexColorStackEval.Evaluate(stack, model);
             for (int i = 0; i < copies.Count; i++)
                 if (colors[i] != null && colors[i].Length == copies[i].originalMesh.vertexCount)
                     VertexChannels.SetColors(copies[i].originalMesh, colors[i]);
         }
 
-        // Run a batch of variants against the same source FBX/prefab. Each
-        // variant must finish its export + import + prefab variant cycle
-        // before the next one starts — wrapping the loop in
-        // StartAssetEditing/StopAssetEditing would defer the FBX's import,
-        // so BuildPrefabVariant would observe the just-exported FBX as
-        // "no meshes" and fail. Every file is written and imported through
-        // the AssetDatabase, so no Refresh follows: one would import every
-        // other asset changed on disk meanwhile.
+        // Run a batch of variants against the same source FBX/prefab, all at once (the editor waits).
+        // The tab runs the same steps as a job: ExportVariantSteps.
         public static IList<Result> ExportVariants(
             MeshAssetOperations fbxExporter,
             string sourceFbxPath,
@@ -160,26 +165,97 @@ namespace SashaRX.UnityMeshLab
             IReadOnlyDictionary<Mesh, Color[]> stackInput = null)
         {
             var results = new List<Result>();
+            using (var steps = ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants, conflictPolicy,
+                       results, modelRoot, stackInput))
+                while (steps.MoveNext())
+                {
+                    // Each step writes one variant whole; the wrapper only runs them to the end.
+                }
+            return results;
+        }
 
+        /// <summary>
+        /// A batch of variants as the steps of a job, one variant a step: its FBX written and imported, then its
+        /// Prefab Variant saved, each step whole, so a cancel between two steps leaves every variant done or not
+        /// begun. Each yields the share of the batch done; <paramref name="results"/> takes a result per variant
+        /// done (or the reasons the batch did not start).
+        /// </summary>
+        // Each variant must finish its export + import + prefab variant cycle
+        // before the next one starts — wrapping the loop in
+        // StartAssetEditing/StopAssetEditing would defer the FBX's import,
+        // so BuildPrefabVariant would observe the just-exported FBX as
+        // "no meshes" and fail. Every file is written and imported through
+        // the AssetDatabase, so no Refresh follows: one would import every
+        // other asset changed on disk meanwhile.
+        internal static IEnumerator<float> ExportVariantSteps(
+            MeshAssetOperations fbxExporter,
+            string sourceFbxPath,
+            GameObject sourcePrefab,
+            IList<MeshEntry> entries,
+            IList<Variant> variants,
+            ConflictPolicy conflictPolicy,
+            List<Result> results,
+            Transform modelRoot = null,
+            IReadOnlyDictionary<Mesh, Color[]> stackInput = null)
+        {
+            if (!Validate(fbxExporter, sourceFbxPath, entries, variants, results)) yield break;
+            // The objects' names as the batch starts: a name decides what is collision (left unpainted), so a
+            // rename between two variants would change which meshes a variant paints.
+            var names = Names(entries);
+            // And their placement in the model's frame: a stack's gradients and fields read the meshes there, so
+            // an object moved, turned or scaled between two variants would paint the later ones differently.
+            var placements = Placements(entries, modelRoot);
+            // And the scene's light, read by the first variant that needs it and kept for the rest: a light
+            // changed between two variants would bake the later ones differently.
+            var lighting = new BatchLighting();
+            // Each variant paints copies of the meshes (PaintedCopies), never the
+            // scene or asset meshes, so nothing is left to restore afterwards.
+            for (int i = 0; i < variants.Count; i++)
+            {
+                string renamed = RenamedEntry(entries, names);
+                if (renamed != null)
+                {
+                    results.Add(Fail(variants[i].suffix, variants[i].color,
+                        $"'{renamed}' was renamed while the export ran: export again."));
+                    yield return (i + 1f) / variants.Count;
+                    continue;
+                }
+                string moved = variants[i].stack != null ? MovedEntry(entries, modelRoot, placements) : null;
+                if (moved != null)
+                {
+                    results.Add(Fail(variants[i].suffix, variants[i].color,
+                        $"'{moved}' was moved, turned or scaled while the export ran: export again."));
+                    yield return (i + 1f) / variants.Count;
+                    continue;
+                }
+                results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants[i], conflictPolicy,
+                    modelRoot, stackInput, lighting));
+                yield return (i + 1f) / variants.Count;
+            }
+        }
+
+        static bool Validate(MeshAssetOperations fbxExporter, string sourceFbxPath, IList<MeshEntry> entries,
+            IList<Variant> variants, List<Result> results)
+        {
             if (fbxExporter == null)
             {
                 results.Add(Fail("", default, "Internal error: fbxExporter is null."));
-                return results;
+                return false;
             }
             if (string.IsNullOrEmpty(sourceFbxPath))
             {
                 results.Add(Fail("", default, "Source FBX path is empty."));
-                return results;
+                return false;
             }
             if (entries == null || entries.Count == 0)
             {
                 results.Add(Fail("", default, "No mesh entries supplied."));
-                return results;
+                return false;
             }
             if (variants == null || variants.Count == 0)
             {
                 results.Add(Fail("", default, "No variants supplied."));
-                return results;
+                return false;
             }
 
             // Validate all suffixes upfront; one bad suffix shouldn't cancel
@@ -193,7 +269,7 @@ namespace SashaRX.UnityMeshLab
                     anyInvalid = true;
                 }
             }
-            if (anyInvalid) return results;
+            if (anyInvalid) return false;
 
             // Detect duplicate suffixes inside the batch — would either fight
             // for the same output path or auto-increment unpredictably.
@@ -208,14 +284,65 @@ namespace SashaRX.UnityMeshLab
             if (dupes.Count > 0)
             {
                 results.Add(Fail("", default, "Duplicate suffix(es) in batch: " + string.Join(", ", dupes)));
-                return results;
+                return false;
             }
+            return true;
+        }
 
-            // Each variant paints copies of the meshes (PaintedCopies), never the
-            // scene or asset meshes, so nothing is left to restore afterwards.
-            foreach (var v in variants)
-                results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, v, conflictPolicy, modelRoot, stackInput));
-            return results;
+        static List<string> Names(IList<MeshEntry> entries)
+            => entries.Select(e => e != null && e.renderer != null ? e.renderer.name : null).ToList();
+
+        internal static List<Matrix4x4?> Placements(IList<MeshEntry> entries, Transform modelRoot)
+            => entries.Select(e => e != null && e.renderer != null ? Placement(e, modelRoot) : (Matrix4x4?)null).ToList();
+
+        static Matrix4x4 Placement(MeshEntry e, Transform modelRoot)
+            => (modelRoot != null ? modelRoot.worldToLocalMatrix : Matrix4x4.identity) * e.renderer.transform.localToWorldMatrix;
+
+        // The name of the first included, live entry whose placement in the model's frame changed since the batch
+        // started (the model root itself moving moves nothing in its frame). Null when none did.
+        internal static string MovedEntry(IList<MeshEntry> entries, Transform modelRoot, IList<Matrix4x4?> placements)
+        {
+            for (int i = 0; i < entries.Count && i < placements.Count; i++)
+            {
+                var e = entries[i];
+                if (e == null || !e.include || e.renderer == null || placements[i] == null) continue;
+                var now = Placement(e, modelRoot);
+                var was = placements[i].Value;
+                for (int k = 0; k < 16; k++)
+                    if (Mathf.Abs(now[k] - was[k]) > 1e-5f) return e.renderer.name;
+            }
+            return null;
+        }
+
+        // The name the first included, live entry had when the batch started, when its object's name changed since.
+        internal static string RenamedEntry(IList<MeshEntry> entries, IList<string> names)
+        {
+            for (int i = 0; i < entries.Count && i < names.Count; i++)
+            {
+                var e = entries[i];
+                if (e == null || !e.include || e.renderer == null || names[i] == null) continue;
+                if (e.renderer.name != names[i]) return names[i];
+            }
+            return null;
+        }
+
+        // What the first included entry lost after it was taken, named for the log: its renderer (the scene
+        // object deleted) or one of its meshes (an Undo's RestoreWorkingMeshes). A destroyed Unity object is not
+        // null to ?? or ReferenceEquals, so such an entry would be skipped or painted from a dead seed, and the
+        // variant FBX would keep that mesh's old colours. Null when every included entry is whole.
+        internal static string DestroyedMesh(IEnumerable<MeshEntry> entries)
+        {
+            if (entries == null) return null;
+            static bool Gone(UnityEngine.Object o) => !ReferenceEquals(o, null) && o == null;
+            foreach (var e in entries)
+            {
+                if (e == null || !e.include) continue;
+                if (Gone(e.renderer)) return "an object removed from the scene";
+                if (e.renderer == null) continue;
+                if (Gone(e.repackedMesh) || Gone(e.transferredMesh) || Gone(e.originalMesh) || Gone(e.fbxMesh))
+                    return "'" + e.renderer.name + "'";
+            }
+            return null;
         }
 
         static Result ExportSingleVariant(
@@ -226,16 +353,25 @@ namespace SashaRX.UnityMeshLab
             Variant variant,
             ConflictPolicy policy,
             Transform modelRoot,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput)
+            IReadOnlyDictionary<Mesh, Color[]> stackInput,
+            BatchLighting batch)
         {
             if (!ResolveOutputPaths(sourceFbxPath, sourcePrefab, variant.suffix, policy,
                                     out string outFbxPath, out string outPrefabPath, out string err))
                 return Fail(variant.suffix, variant.color, err);
 
+            // An entry whose renderer or mesh is gone since the click (an Undo restored the working meshes, the
+            // object was deleted while the export ran as a job) would be left out or painted from a dead mesh:
+            // the variant fails before any file is written.
+            string gone = DestroyedMesh(entries);
+            if (gone != null)
+                return Fail(variant.suffix, variant.color,
+                    $"A mesh of {gone} was removed or replaced while the export ran (an Undo, a deletion, a reload): export again.");
+
             var owned = new List<Mesh>();
             try
             {
-                var painted = PaintedCopies(entries, variant, modelRoot, stackInput, owned);
+                var painted = PaintedCopies(entries, variant, modelRoot, stackInput, owned, batch);
                 if (painted.Count == 0)
                     return Fail(variant.suffix, variant.color, "No paintable meshes (all collision, excluded, or empty).");
                 if (!fbxExporter.ExportVertexColorsToFbxAs(sourceFbxPath, outFbxPath, painted))
@@ -252,7 +388,7 @@ namespace SashaRX.UnityMeshLab
             {
                 try
                 {
-                    BuildPrefabVariant(sourcePrefab, outFbxPath, outPrefabPath);
+                    BuildPrefabVariant(sourcePrefab, sourceFbxPath, outFbxPath, outPrefabPath);
                     prefabPathOut = outPrefabPath;
                 }
                 catch (Exception ex)
@@ -296,16 +432,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Saves a Prefab Variant of the source prefab's asset root at <paramref name="outPrefabPath"/>, every
-        /// MeshFilter showing the mesh of the new FBX by the same name. The variant keeps the source's components
+        /// Saves a Prefab Variant of the source prefab's asset root at <paramref name="outPrefabPath"/>, every mesh it
+        /// takes from the source FBX (MeshFilter, SkinnedMeshRenderer, MeshCollider) showing the new FBX's mesh of the
+        /// same file identity. Meshes of other files are left as they are. The variant keeps the source's components
         /// and settings and follows its later changes; the swapped meshes are its only overrides.
         /// </summary>
-        internal static GameObject BuildPrefabVariant(GameObject sourcePrefab, string newFbxPath, string outPrefabPath)
+        internal static GameObject BuildPrefabVariant(GameObject sourcePrefab, string sourceFbxPath, string newFbxPath, string outPrefabPath)
         {
-            var newMeshesByName = new Dictionary<string, Mesh>(StringComparer.Ordinal);
-            foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(newFbxPath).OfType<Mesh>())
-                if (!newMeshesByName.ContainsKey(mesh.name)) newMeshesByName[mesh.name] = mesh;
-            if (newMeshesByName.Count == 0)
+            var newMeshes = new VariantMeshes(newFbxPath);
+            if (newMeshes.Count == 0)
                 throw new InvalidOperationException($"New FBX '{newFbxPath}' contains no meshes.");
 
             // Only an asset's root makes a prefab instance root to save a variant from: an object inside the
@@ -317,11 +452,11 @@ namespace SashaRX.UnityMeshLab
 
             try
             {
-                int unmatched = SwapMeshes(instance, newMeshesByName, out int swapped);
+                int unmatched = SwapMeshes(instance, sourceFbxPath, newMeshes, out int swapped);
                 if (swapped == 0)
-                    throw new InvalidOperationException("No mesh references could be remapped to the new FBX (sub-mesh names must match).");
+                    throw new InvalidOperationException($"No mesh of the prefab could be remapped to the new FBX (none of its meshes comes from '{sourceFbxPath}' under a name the new FBX has).");
                 if (unmatched > 0)
-                    UvtLog.Warn($"[VariantExport] {unmatched} MeshFilter(s) of '{sourceRoot.name}' have no mesh of that name in '{newFbxPath}': the variant shows the original there.");
+                    UvtLog.Warn($"[VariantExport] {unmatched} mesh reference(s) of '{sourceRoot.name}' have no matching mesh in '{newFbxPath}': the variant still shows '{sourceFbxPath}' there.");
 
                 // An instance root saved as a new asset is a Prefab Variant of its prefab.
                 var saved = PrefabUtility.SaveAsPrefabAsset(instance, outPrefabPath, out bool success);
@@ -335,21 +470,78 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // Each MeshFilter of the instance takes the new mesh of its mesh's name, recorded as an override.
-        // Returns the filters left without one.
-        static int SwapMeshes(GameObject instance, Dictionary<string, Mesh> newMeshesByName, out int swapped)
+        // Each mesh of the instance taken from the source FBX (MeshFilter, SkinnedMeshRenderer, MeshCollider) takes
+        // the new FBX's mesh of the same file identity, recorded as an override. Returns the references left
+        // without one.
+        static int SwapMeshes(GameObject instance, string sourceFbxPath, VariantMeshes newMeshes, out int swapped)
         {
-            swapped = 0;
-            int unmatched = 0;
+            int done = 0, unmatched = 0;
+            Mesh Swap(Mesh mesh)
+            {
+                if (mesh == null || !string.Equals(AssetDatabase.GetAssetPath(mesh), sourceFbxPath, StringComparison.OrdinalIgnoreCase))
+                    return mesh;
+                var found = newMeshes.Find(mesh);
+                if (found == null) { unmatched++; return mesh; }
+                done++;
+                return found;
+            }
             foreach (var mf in instance.GetComponentsInChildren<MeshFilter>(true))
             {
-                if (mf == null || mf.sharedMesh == null) continue;
-                if (!newMeshesByName.TryGetValue(mf.sharedMesh.name, out var newMesh)) { unmatched++; continue; }
-                mf.sharedMesh = newMesh;
+                var mesh = Swap(mf.sharedMesh);
+                if (mesh == mf.sharedMesh) continue;
+                mf.sharedMesh = mesh;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
-                swapped++;
             }
+            foreach (var smr in instance.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var mesh = Swap(smr.sharedMesh);
+                if (mesh == smr.sharedMesh) continue;
+                smr.sharedMesh = mesh;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(smr);
+            }
+            foreach (var mc in instance.GetComponentsInChildren<MeshCollider>(true))
+            {
+                var mesh = Swap(mc.sharedMesh);
+                if (mesh == mc.sharedMesh) continue;
+                mc.sharedMesh = mesh;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(mc);
+            }
+            swapped = done;
             return unmatched;
+        }
+
+        /// <summary>
+        /// The meshes of a variant FBX, found for a mesh of its source: by the local file identifier Unity gives a
+        /// mesh of that name and place in the file (the variant is the source with other colours, so the two agree),
+        /// else by name when the name is the only one of its kind in both files.
+        /// </summary>
+        sealed class VariantMeshes
+        {
+            readonly Dictionary<long, Mesh> byId = new Dictionary<long, Mesh>();
+            readonly Dictionary<string, List<Mesh>> byName = new Dictionary<string, List<Mesh>>(StringComparer.Ordinal);
+
+            public VariantMeshes(string path)
+            {
+                foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>())
+                {
+                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out _, out long id)) byId[id] = mesh;
+                    if (!byName.TryGetValue(mesh.name, out var list)) byName[mesh.name] = list = new List<Mesh>();
+                    list.Add(mesh);
+                }
+            }
+
+            public int Count => byName.Count;
+
+            public Mesh Find(Mesh source)
+            {
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out _, out long id) &&
+                    byId.TryGetValue(id, out var same) && same.name == source.name)
+                    return same;
+                if (!byName.TryGetValue(source.name, out var named) || named.Count != 1) return null;
+                string sourcePath = AssetDatabase.GetAssetPath(source);
+                int inSource = AssetDatabase.LoadAllAssetsAtPath(sourcePath).OfType<Mesh>().Count(m => m.name == source.name);
+                return inSource == 1 ? named[0] : null;
+            }
         }
 
         /// <summary>
