@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- Baking: a **Lighting** fill for Vertices ▸ Colours bakes the scene's light into the vertex colours. Its chips pick what goes in: **Direct** (the scene's lights, shadowed by the model's own LOD and the scene's casters), **Ambient** (the scene's ambient light), **Probes** (the baked light probes at each renderer) and **Lightmap** (the renderer's baked Unity lightmap read at its lightmap UV, so a lightmapped model's light moves into its vertices); **Exposure** scales the result. The lights are read once when a run needs them and kept until **Read Lights Again**. As a fill it takes the stack's blends, masks, blurs and Match LODs, and Export Variants bakes it too. `VertexSceneLighting` (`Editor/VertexPaint/`) reads the scene; `RemeshBeauty` takes `reflections` / `rootCasts` options and gives `AmbientGrid`.
 - Baking: **Match LODs** (on by default) for Vertices ▸ AO (under Post-Processing) and Vertices ▸ Colours (under the Stack). Every lower LOD takes LOD0's value at the nearest point of LOD0's surface, one facing its way (so a thin wall's other side is not read), interpolated over that triangle's corners: the AO or colours no longer jump when the LODs switch. Applied after the blurs and levels, to the preview, Apply, the FBX save and Export Variants alike; off in Hierarchy mode, where there are no LODs. `VertexLodMatch` (`Editor/VertexPaint/`) is the pure map and apply, for any per-vertex value.
 
 ### Fixed

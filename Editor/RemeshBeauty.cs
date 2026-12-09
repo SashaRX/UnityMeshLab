@@ -80,7 +80,10 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Capture the lighting environment around root for geometry expressed in
         /// root-local space. Main thread only.</summary>
-        internal RemeshBeauty(GameObject root, float sourceDiagonal)
+        /// <param name="reflections">Read the reflection probes (GPU readbacks), for Specular. Off: no specular.</param>
+        /// <param name="rootCasts">The root's own renderers are scene shadow casters. Off for a caller that binds
+        /// its own shadow geometry for them (BindShadows), as the Baking tab does per LOD.</param>
+        internal RemeshBeauty(GameObject root, float sourceDiagonal, bool reflections = true, bool rootCasts = true)
         {
             SetSpace(root.transform.localToWorldMatrix, sourceDiagonal);
 
@@ -137,22 +140,11 @@ namespace SashaRX.UnityMeshLab
                 // Unity evaluates its own SH (exact math, main thread); ambient is L2-low-
                 // frequency, so a 32×16 direction grid with worker-side bilinear lookup is
                 // visually exact without porting ShadeSH9's packed constants.
-                ambientGrid = new Color[AmbientW * AmbientH];
-                var directions = new Vector3[ambientGrid.Length];
-                var results = new Color[ambientGrid.Length];
-                int i = 0;
-                for (int y = 0; y < AmbientH; ++y)
-                    for (int x = 0; x < AmbientW; ++x, ++i) {
-                        float phi = (x + 0.5f) / AmbientW * 2f * Mathf.PI;
-                        float theta = (y + 0.5f) / AmbientH * Mathf.PI;
-                        directions[i] = new Vector3(
-                            Mathf.Sin(theta) * Mathf.Cos(phi), Mathf.Cos(theta), Mathf.Sin(theta) * Mathf.Sin(phi));
-                    }
-                RenderSettings.ambientProbe.Evaluate(directions, results);
-                for (int j = 0; j < ambientGrid.Length; ++j) ambientGrid[j] = results[j];
+                ambientGrid = AmbientGrid(RenderSettings.ambientProbe);
             }
 
             var probeList = new List<Probe>();
+            if (reflections)
             foreach (var rp in Object.FindObjectsByType<ReflectionProbe>(FindObjectsSortMode.None)) {
                 if (!rp.enabled || !rp.gameObject.activeInHierarchy) continue;
                 var texture = rp.customBakedTexture ? rp.customBakedTexture : rp.bakedTexture;
@@ -172,12 +164,12 @@ namespace SashaRX.UnityMeshLab
             // reflection Unity generated from the skybox.
             Texture environment = RenderSettings.defaultReflectionMode == DefaultReflectionMode.Custom
                 ? RenderSettings.customReflection : ReflectionProbe.defaultTexture;
-            fallbackProbe = environment != null ? ReadProbe(environment, ProbeMips) : null;
+            fallbackProbe = reflections && environment != null ? ReadProbe(environment, ProbeMips) : null;
 
             // Shadow rays also test the rest of the scene: a neighbouring building, a
             // canopy, or a sibling keep-hierarchy node shadows the source in the game, and
             // the source's own BVH cannot see them.
-            occluders = CaptureOccluders(root, out occluderSummary, out occluderGeometry);
+            occluders = CaptureOccluders(root, rootCasts, out occluderSummary, out occluderGeometry);
 
             // Specular is view-dependent; bake it for the scene view camera's vantage
             // when one is open, else a three-quarter view of the object.
@@ -285,6 +277,27 @@ namespace SashaRX.UnityMeshLab
             }
             return SampleBilinear(ambientGrid, AmbientW, AmbientH, EquirectUV(nw));
         }
+
+        /// <summary>An SH probe evaluated by Unity (main thread) into the direction grid Ambient reads.</summary>
+        internal static Color[] AmbientGrid(SphericalHarmonicsL2 sh)
+        {
+            var grid = new Color[AmbientW * AmbientH];
+            var directions = new Vector3[grid.Length];
+            int i = 0;
+            for (int y = 0; y < AmbientH; ++y)
+                for (int x = 0; x < AmbientW; ++x, ++i) {
+                    float phi = (x + 0.5f) / AmbientW * 2f * Mathf.PI;
+                    float theta = (y + 0.5f) / AmbientH * Mathf.PI;
+                    directions[i] = new Vector3(
+                        Mathf.Sin(theta) * Mathf.Cos(phi), Mathf.Cos(theta), Mathf.Sin(theta) * Mathf.Sin(phi));
+                }
+            sh.Evaluate(directions, grid);
+            return grid;
+        }
+
+        /// <summary>A grid from AmbientGrid (a light probe's) for a surface direction (capture space). Thread-safe.</summary>
+        internal Color AmbientFrom(Color[] grid, Vector3 n)
+            => grid == null ? Color.black : SampleBilinear(grid, AmbientW, AmbientH, EquirectUV(WorldNormal(n)));
 
         /// <summary>Probe reflection seen from a source point (capture space): V points from
         /// the surface toward the viewer. Ports the game's specular path: URP's
@@ -433,7 +446,7 @@ namespace SashaRX.UnityMeshLab
         // (geometry only). Nearest to the source first, up to a triangle budget so a city
         // block does not turn one bake into a scene-wide BVH build.
         const long OccluderTriangleBudget = 4_000_000;
-        static TriangleBvh CaptureOccluders(GameObject root, out string summary, out RemeshSource geometry)
+        static TriangleBvh CaptureOccluders(GameObject root, bool rootCasts, out string summary, out RemeshSource geometry)
         {
             summary = ""; geometry = null;
             var casters = RemeshSource.CollectSceneShadowCasters();
@@ -444,6 +457,7 @@ namespace SashaRX.UnityMeshLab
             // city scene no longer turns one bake into a scene-wide capture.
             Bounds reach = world; reach.Expand(world.size * 4f);
             casters.RemoveAll(r => !r.bounds.Intersects(reach) && !r.transform.IsChildOf(root.transform));
+            if (!rootCasts) casters.RemoveAll(r => r.transform.IsChildOf(root.transform));
             if (casters.Count == 0) return null;
             casters.Sort((a, b) => a.bounds.SqrDistance(world.center).CompareTo(b.bounds.SqrDistance(world.center)));
             var chosen = new List<Renderer>(casters.Count);
