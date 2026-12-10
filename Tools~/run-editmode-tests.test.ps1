@@ -91,7 +91,8 @@ $ok = (& $case 'A' 'Passed') + '</test-case>' + (& $case 'B' 'Passed') + '</test
 $xml = switch ($scenario) {
     'pass' { Run 'Passed' 2 0 0 'result="Passed"' $ok }
     'pass-ignored' { Run 'Skipped' 1 0 1 'result="Skipped" label="Ignored"' ((& $case 'A' 'Passed') + '</test-case>' + (& $case 'Later' 'Skipped' ' label="Ignored"') + '<reason><message><![CDATA[not yet]]></message></reason></test-case>') }
-    'pass-ignored-exit2' { Run 'Skipped' 1 0 1 'result="Skipped" label="Ignored"' ((& $case 'A' 'Passed') + '</test-case>' + (& $case 'Later' 'Skipped' ' label="Ignored"') + '<reason><message><![CDATA[not yet]]></message></reason></test-case>') }
+    'pass-ignored-exit2' { Run 'Skipped:Ignored' 1 0 1 'result="Skipped" label="Ignored"' ((& $case 'A' 'Passed') + '</test-case>' + (& $case 'Later' 'Skipped' ' label="Ignored"') + '<reason><message><![CDATA[not yet]]></message></reason></test-case>') }
+    'skipped-other-exit2' { Run 'Skipped:Explicit' 1 0 1 'result="Skipped" label="Explicit"' ((& $case 'A' 'Passed') + '</test-case>' + (& $case 'Later' 'Skipped' ' label="Explicit"') + '</test-case>') }
     'case-failed-ignored-exit2' { Run 'Failed' 0 1 1 'result="Failed" site="Child"' ((& $case 'Broken' 'Failed') + '<failure><message><![CDATA[Expected 1 but was 2]]></message></failure></test-case>' + (& $case 'Later' 'Skipped' ' label="Ignored"') + '</test-case>') }
     'exit-nonzero' { Run 'Passed' 2 0 0 'result="Passed"' $ok }
     'case-failed' { Run 'Failed' 1 1 0 'result="Failed" site="Child"' ((& $case 'A' 'Passed') + '</test-case>' + (& $case 'Broken' 'Failed') + '<failure><message><![CDATA[Expected 1 but was 2]]></message><stack-trace><![CDATA[at Fake.Fixture.Broken () in FakeTests.cs:12]]></stack-trace></failure></test-case>') }
@@ -106,7 +107,7 @@ $xml = switch ($scenario) {
 }
 if ($null -ne $xml) { Set-Content -LiteralPath $map['-testResults'] -Value $xml -NoNewline }
 if ($scenario -eq 'hang') { Start-Sleep -Seconds 600 }
-$code = switch ($scenario) { 'exit-nonzero' { 3 } 'no-xml-exit1' { 1 } 'pass-ignored-exit2' { 2 } 'case-failed-ignored-exit2' { 2 } default { 0 } }
+$code = switch ($scenario) { 'exit-nonzero' { 3 } 'no-xml-exit1' { 1 } 'pass-ignored-exit2' { 2 } 'skipped-other-exit2' { 2 } 'case-failed-ignored-exit2' { 2 } default { 0 } }
 exit $code
 '@
 if ($IsWindows) {
@@ -216,6 +217,10 @@ try {
     }
     Test-Case 'ignored tests with Unity exit code 2 (result Skipped) do not fail a run' {
         $out = New-Output; $r = Invoke-Runner 'pass-ignored-exit2' $out; Expect-Pass $r $out
+    }
+    Test-Case 'exit code 2 with a run skipped for another reason than Ignore still fails' {
+        $out = New-Output; $r = Invoke-Runner 'skipped-other-exit2' $out
+        Expect-Fail $r $out @('Unity exited with code 2')
     }
     Test-Case 'exit code 2 with a failed case beside ignored ones still fails' {
         $out = New-Output; $r = Invoke-Runner 'case-failed-ignored-exit2' $out

@@ -10,7 +10,7 @@ manifest gains the package and lists it in testables, and Unity runs all
 EditMode tests. tests.xml and unity.log are copied to Output; a previous run's
 copies there are removed first. Failed cases and suites are named in the
 output. The run passes only when Unity exits with code 0 (or 2 for a run whose
-result is Skipped: ignored cases only) and tests.xml is a complete NUnit result
+result is Skipped:Ignored: ignored cases only) and tests.xml is a complete NUnit result
 with no failed case or suite and at least one passed case. Only the generated
 project is deleted; the source and the template are never changed. Tools~/run-editmode-tests.test.ps1 checks this with a fake Unity.
 .EXAMPLE
@@ -140,7 +140,8 @@ try {
     $reasons = [Collections.Generic.List[string]]::new()
     # Unity exits with 2 whenever the run's result is not Passed, and a run whose only cases not passed are [Ignore]d is
     # 'Skipped:Ignored': with no failed case or suite and some passed, that run passes.
-    $ignoredOnly = $exitCode -eq 2 -and $summary.GetAttribute('result').StartsWith('Skipped') -and $failed.Count -eq 0 -and $failedSuites.Count -eq 0 -and $passed -gt 0
+    $runResult = $summary.GetAttribute('result')
+    $ignoredOnly = $exitCode -eq 2 -and ($runResult -eq 'Skipped:Ignored' -or ($runResult -eq 'Skipped' -and $summary.GetAttribute('label') -eq 'Ignored')) -and $failed.Count -eq 0 -and $failedSuites.Count -eq 0 -and $passed -gt 0
     if ($exitCode -ne 0 -and -not $ignoredOnly) { $reasons.Add("Unity exited with code $exitCode") }
     if ($failed.Count -ne 0) { $reasons.Add("$($failed.Count) test case(s) failed") }
     if ($failedSuites.Count -ne 0) { $reasons.Add("$($failedSuites.Count) test suite(s) failed in setup or teardown") }
