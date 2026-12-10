@@ -52,7 +52,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (summary == null)
                     {
-                        Debug.Log(error != null ? "Mesh Lab: light debug export failed: " + error.Message : $"Mesh Lab: light debug export not finished ({outcome}).");
+                        if (error != null) UvtLog.Error("Light debug export failed: " + error.Message);
+                        else UvtLog.Info($"Light debug export not finished ({outcome}).");
                         return;
                     }
                     Debug.Log($"Mesh Lab: light debug written to {Path.GetFullPath(folder)}\n{summary}");
