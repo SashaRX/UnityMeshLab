@@ -32,6 +32,59 @@ namespace SashaRX.UnityMeshLab
             internal bool lodGen = true;
             // The LOD Gen surface: an n×n grid (2·n² triangles).
             internal int lodGenGrid = 300;
+            // The measured surfaces: an n×n source grid (and the same in tiles of 4×4 quads, n a multiple of 4) against a
+            // level of m×m quads, step source quads each. Tests make them small.
+            internal int sourceGrid = 500;
+            internal int levelGrid = 100;
+            internal int levelStep = 5;
+        }
+
+        /// <summary>
+        /// A run's results as data: each measured pair (both surfaces at all threads, the whole surface at each thread count,
+        /// the LOD Gen core) with its samples, and whether the LOD Gen levels agreed. <see cref="Failure"/> is the verdict
+        /// the batch entry exits by; <see cref="Text"/> the report a person reads.
+        /// </summary>
+        internal sealed class Result
+        {
+            internal readonly List<Measured> measured = new List<Measured>();
+            internal bool hook, enabled, levelsSame = true;
+            internal string text;
+            internal string Text => text;
+
+            internal long Compiled => measured.Sum(m => m.pair.compiled);
+            internal long StandIn => measured.Sum(m => m.pair.standIn);
+
+            /// <summary>
+            /// Null when every number and level agreed to the bit and every measure ran the kernel compiled on every call;
+            /// else why not: what differed, which measures ran a call as Burst's C# stand-in, which ran no compiled call
+            /// (Burst absent or off, or a thread count where the kernel was never reached).
+            /// </summary>
+            internal string Failure
+            {
+                get
+                {
+                    var why = new List<string>();
+                    var different = measured.Where(m => !m.Same).Select(m => m.name).ToList();
+                    if (!levelsSame) different.Add("LOD Gen levels");
+                    if (different.Count > 0) why.Add("different: " + string.Join("; ", different));
+                    var standIn = measured.Where(m => m.pair.standIn > 0).Select(m => m.name).ToList();
+                    if (standIn.Count > 0) why.Add("Burst ran as its C# stand-in in: " + string.Join("; ", standIn));
+                    var notCompiled = measured.Where(m => m.pair.compiled == 0).Select(m => m.name).ToList();
+                    if (notCompiled.Count > 0)
+                        why.Add((!hook ? "Burst absent; " : !enabled ? "Burst compilation off; " : "") +
+                            "no compiled kernel call in: " + string.Join("; ", notCompiled));
+                    return why.Count == 0 ? null : string.Join(" / ", why);
+                }
+            }
+        }
+
+        internal sealed class Measured
+        {
+            internal string name;
+            internal PairResult pair;
+            // The number the other measures of the same surface gave (threads against all threads), or null.
+            internal int? reference;
+            internal bool Same => pair.same && (reference == null || pair.csharp.bits == reference.Value);
         }
 
         // 1 from the start until the worker itself is over: a cancelled job leaves its worker behind, and that worker still
@@ -52,7 +105,11 @@ namespace SashaRX.UnityMeshLab
                 .OnWorker("Measuring", worker =>
                 {
                     Volatile.Write(ref started, 1);
-                    try { report = Measure(worker); }
+                    try
+                    {
+                        var result = Measure(worker);
+                        report = result.Text;
+                    }
                     finally { Volatile.Write(ref running, 0); }
                 }, stallSeconds: 0)
                 .Then((outcome, error) =>
@@ -67,8 +124,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Batch mode: <c>Unity -batchmode -projectPath &lt;project&gt; -executeMethod SashaRX.UnityMeshLab.LodDistanceBench.RunBatch
         /// [-lodBenchSamples 9] [-lodBenchReport &lt;file&gt;] -logFile -</c>. Measures on the calling thread (no editor to keep
-        /// free), logs the report, writes it to the file when given, and exits 1 when a number differed, a Burst call ran as
-        /// its C# stand-in or none ran compiled at all, else 0.
+        /// free), logs the report, writes it to the file when given, and exits by <see cref="Result.Failure"/>: 1 when a number
+        /// or a level differed, a Burst call ran as its C# stand-in, or a measure (any thread count included) ran no compiled
+        /// kernel call, Burst absent or off among them; 0 when none of these; 2 when the run threw.
         /// </summary>
         public static void RunBatch()
         {
@@ -83,14 +141,10 @@ namespace SashaRX.UnityMeshLab
             int code = 0;
             try
             {
-                long compiled = TriangleBvhAcceleration.CompiledCalls;
-                string report = Measure(null, settings);
-                // A run in which no call of the kernel ran compiled (Burst absent, compilation off, every call the stand-in)
-                // has tested no Burst at all: a failure too.
-                if (TriangleBvhAcceleration.CompiledCalls == compiled) report += "\nNo call of the Burst kernel ran compiled.";
-                UvtLog.Info(Tag + "\n" + report);
-                if (!string.IsNullOrEmpty(file)) WholeFile.WriteAllText(file, report);
-                if (report.Contains("DIFFERENT") || report.Contains("NOT compiled") || TriangleBvhAcceleration.CompiledCalls == compiled) code = 1;
+                var result = Measure(null, settings);
+                UvtLog.Info(Tag + "\n" + result.Text);
+                if (!string.IsNullOrEmpty(file)) WholeFile.WriteAllText(file, result.Text);
+                code = result.Failure == null ? 0 : 1;
             }
             catch (Exception e)
             {
@@ -100,25 +154,26 @@ namespace SashaRX.UnityMeshLab
             if (Application.isBatchMode) EditorApplication.Exit(code);
         }
 
-        internal static string Measure(UiJobWorker worker = null, Settings settings = null)
+        internal static Result Measure(UiJobWorker worker = null, Settings settings = null)
         {
             settings ??= new Settings();
             var text = new StringBuilder();
+            var result = new Result();
             bool hook = TriangleBvhAcceleration.worst != null && TriangleBvhAcceleration.enabled != null;
             bool on = hook && TriangleBvhAcceleration.enabled();
+            result.hook = hook;
+            result.enabled = on;
             text.Append($"{UnityVersion()}, {Environment.ProcessorCount} cores, Burst ")
                 .Append(!hook ? "absent (com.unity.burst not in the project): both columns are C#" : on ? "on" : "off (Jobs > Burst > Enable Compilation)")
                 .Append($", {settings.samples} samples, order C#/Burst then Burst/C#.\n");
 
-            Grid(500, 1, out var source, out var sourceTriangles);
-            Grid(100, 5, out var level, out var levelTriangles);
-            Pieces(500, out var pieces, out var pieceTriangles);
+            Grid(settings.sourceGrid, 1, out var source, out var sourceTriangles);
+            Grid(settings.levelGrid, settings.levelStep, out var level, out var levelTriangles);
+            Pieces(settings.sourceGrid, out var pieces, out var pieceTriangles);
             worker?.Report(.02f, "Building the trees");
             var whole = new LodDistance(source, sourceTriangles);
             var parted = new LodDistance(pieces, pieceTriangles);
-            bool allSame = true;
-            int reference = 0;
-            bool haveReference = false;
+            int? reference = null;
 
             // Both columns at all threads.
             foreach (var (name, distance, piecesMayGo, at) in new[] { ("whole", whole, false, .05f), ("parts", parted, true, .25f) })
@@ -127,8 +182,8 @@ namespace SashaRX.UnityMeshLab
                 distance.Measure(level, levelTriangles, piecesMayGo);   // warm the tree, the caches and the kernel
                 var pair = Pair(settings.samples, worker, () => distance.Measure(level, levelTriangles, piecesMayGo));
                 Line(text, name + ", all threads", pair);
-                allSame &= pair.same;
-                if (!piecesMayGo) { reference = pair.csharp.bits; haveReference = true; }
+                result.measured.Add(new Measured { name = name + ", all threads", pair = pair });
+                if (!piecesMayGo) reference = pair.csharp.bits;
             }
 
             // The whole surface on 1, 2, 4 and every thread: the same number, the time per thread count.
@@ -145,9 +200,9 @@ namespace SashaRX.UnityMeshLab
                     {
                         LodDistance.MaxThreads = count;
                         var pair = Pair(settings.threadSamples, worker, () => whole.Measure(level, levelTriangles, false));
-                        bool same = pair.same && (!haveReference || pair.csharp.bits == reference);
-                        allSame &= same;
-                        text.Append($" {count}: C# {pair.csharp.Median:0} / Burst {pair.burst.Median:0} ms{(same ? "" : " DIFFERENT")};");
+                        var measured = new Measured { name = $"whole, {count} thread{(count == 1 ? "" : "s")}", pair = pair, reference = reference };
+                        result.measured.Add(measured);
+                        text.Append($" {count}: C# {pair.csharp.Median:0} / {Kernel(pair)} {pair.burst.Median:0} ms{(measured.Same ? "" : " DIFFERENT")};");
                     }
                 }
                 finally { LodDistance.MaxThreads = was; }
@@ -175,13 +230,18 @@ namespace SashaRX.UnityMeshLab
                         else levelsSame &= SameLevels(firstLevels, levels);
                         return levels.Length == 0 ? 0f : levels[levels.Length - 1].error;
                     });
-                    allSame &= levelsSame && pair.same;
+                    result.levelsSame = levelsSame;
+                    result.measured.Add(new Measured { name = "LOD Gen core", pair = pair });
                     Line(text, $"LOD Gen core, 3 levels of {2 * settings.lodGenGrid * settings.lodGenGrid:N0}-triangle grid", pair,
                         levelsSame ? " levels identical:" + string.Concat(firstLevels.Select(l => $" {l.triangles}")) : " levels DIFFERENT");
                 }
             }
-            text.Append(allSame ? "Every number the same to the bit." : "Some numbers DIFFERENT (see above).");
-            return text.ToString();
+            string failure = result.Failure;
+            text.Append(failure == null
+                ? $"PASS: every number the same to the bit, {result.Compiled} kernel calls compiled, none as the C# stand-in."
+                : "FAIL: " + failure + ".");
+            result.text = text.ToString();
+            return result;
         }
 
         // The editor's version; the benchmark also runs outside Unity (Tools~ harnesses), where the call has no engine.
@@ -267,11 +327,16 @@ namespace SashaRX.UnityMeshLab
             finally { TriangleBvhAcceleration.off = was; }
         }
 
+        // The second column's name by what ran: every call compiled, none counted (the kernel off or never reached), or some
+        // as Burst's C# stand-in.
+        static string Kernel(PairResult pair) =>
+            pair.compiled > 0 && pair.standIn == 0 ? "Burst"
+            : pair.compiled + pair.standIn == 0 ? "Burst off (C# again)"
+            : $"Burst NOT compiled in {pair.standIn} of {pair.compiled + pair.standIn} calls";
+
         static void Line(StringBuilder text, string name, PairResult pair, string tail = "")
         {
-            string kernel = pair.compiled > 0 && pair.standIn == 0 ? "Burst"
-                : pair.compiled + pair.standIn == 0 ? "Burst off (C# again)"
-                : $"Burst NOT compiled in {pair.standIn} of {pair.compiled + pair.standIn} calls";
+            string kernel = Kernel(pair);
             double speed = pair.burst.Median > 0 ? pair.csharp.Median / pair.burst.Median : 0;
             text.Append($"{name}: C# median {pair.csharp.Median:0} p95 {pair.csharp.P95:0} min {pair.csharp.Min:0} ms, {Kb(pair.csharp)}; ")
                 .Append($"{kernel} median {pair.burst.Median:0} p95 {pair.burst.P95:0} min {pair.burst.Min:0} ms, {Kb(pair.burst)}; ")
