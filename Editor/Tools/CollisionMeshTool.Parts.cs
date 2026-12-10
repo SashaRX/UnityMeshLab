@@ -11,6 +11,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -1300,10 +1301,14 @@ namespace SashaRX.UnityMeshLab
                 BuildPart(all[indices[slot]], target, worker, done => Progress(slot, done));
                 Progress(slot, 1f);
             }
+            // Every part is built beside the others, the wraps started first: theirs are the longest builds. Their
+            // voxel fill, native and over a large grid, takes one wrap at a time (CollisionWrap's own gate); the rest
+            // of a wrap runs beside the other parts.
             var together = new List<int>();
-            var alone = new List<int>();
             for (int slot = 0; slot < indices.Count; slot++)
-                (all[indices[slot]].decision.method == CollisionPlan.Method.Wrap ? alone : together).Add(slot);
+                if (all[indices[slot]].decision.method == CollisionPlan.Method.Wrap) together.Add(slot);
+            for (int slot = 0; slot < indices.Count; slot++)
+                if (all[indices[slot]].decision.method != CollisionPlan.Method.Wrap) together.Add(slot);
             var options = new ParallelOptions
             {
                 CancellationToken = worker.Token,
@@ -1312,7 +1317,7 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 if (together.Count == 1) Build(together[0]);
-                else if (together.Count > 1) Parallel.ForEach(together, options, Build);
+                else if (together.Count > 1) Parallel.ForEach(Partitioner.Create(together, EnumerablePartitionerOptions.NoBuffering), options, Build);
             }
             catch (AggregateException failed)
             {
@@ -1322,7 +1327,6 @@ namespace SashaRX.UnityMeshLab
                 foreach (var e in inner) if (e is OperationCanceledException) { cause = e; break; }
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cause ?? inner[0]).Throw();
             }
-            foreach (int slot in alone) Build(slot);
         }
 
         // The model's triangle limit over the parts as they were built: the proxies loosened for it are the parts' now.
