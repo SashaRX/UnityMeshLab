@@ -174,13 +174,19 @@ namespace SashaRX.UnityMeshLab
                 return result;
             }
             var originals = new List<Repaired>();
-            var repaired = new List<Repaired>();
             foreach (var piece in Pieces(welded.Length, faces))
             {
                 var local = Local(welded, faces, piece, out var piecePoints);
                 originals.Add(new Repaired { positions = piecePoints, indices = local });
-                repaired.Add(Piece(piecePoints, local, mode, maxClosedGap, maxError));
             }
+            // Each piece on its own (pure arrays): on the pool's threads, kept in the pieces' order. A remesh goes
+            // through the native plugin and stays on this thread.
+            var each = new Repaired[originals.Count];
+            if (mode == CollisionMeshBuilder.OpenMeshes.Remesh || each.Length < 2)
+                for (int p = 0; p < each.Length; p++) each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError);
+            else
+                System.Threading.Tasks.Parallel.For(0, each.Length, p => each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError));
+            var repaired = new List<Repaired>(each);
             // A piece's caps were checked against that piece alone: one that cuts another piece goes back to open.
             for (int p = 0; p < repaired.Count; p++)
                 if (repaired[p].pieces.capped > 0 && CapsCutOthers(repaired, originals[p], p))
