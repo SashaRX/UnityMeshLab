@@ -124,8 +124,10 @@ namespace SashaRX.UnityMeshLab
                 this.positions = positions ?? Array.Empty<Vector3>();
                 this.indices = indices ?? Array.Empty<int>();
                 this.mode = mode;
-                this.maxClosedGap = maxClosedGap;
-                this.maxError = maxError;
+                // The gap and the error steer only a remesh: in another mode a repair is the same whatever they are.
+                bool remesh = mode == CollisionMeshBuilder.OpenMeshes.Remesh;
+                this.maxClosedGap = remesh ? maxClosedGap : 0;
+                this.maxError = remesh ? maxError : 0;
                 ulong h = 14695981039346656037UL;
                 foreach (var p in this.positions)
                 {
