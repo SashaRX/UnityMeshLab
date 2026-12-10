@@ -62,5 +62,22 @@ namespace SashaRX.UnityMeshLab
         // Whether the reference index lists this asset: a file of a listed kind under Assets/ (a package's are not read).
         internal static bool Indexed(string path)
             => !string.IsNullOrEmpty(path) && path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && IsTextAssetPath(path);
+
+        // Whether the index alone answers which assets path reaches: it is listed, and no chain from it passes through a
+        // scene, prefab or asset the index does not list (one in a package). Main thread (asks the asset database for the
+        // paths of the GUIDs the chain names outside the index: a few for one prefab).
+        internal static bool IndexAnswers(string path)
+        {
+            if (!Indexed(path)) return false;
+            var outside = ReferenceIndex.With(index => index.TryGet(path, out _) ? index.NamesOutside(path) : null);
+            if (outside == null) return false;
+            foreach (string g in outside)
+            {
+                string other = UnityEditor.AssetDatabase.GUIDToAssetPath(g);
+                if (!string.IsNullOrEmpty(other) && !other.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && IsTextAssetPath(other))
+                    return false;
+            }
+            return true;
+        }
     }
 }
