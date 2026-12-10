@@ -500,6 +500,22 @@ namespace SashaRX.UnityMeshLab
                     foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                         yield return step;
             }
+            // The ground's supports last: what the rounds, the passes across the sun's shadow and the merge left taking light
+            // through a wall or a slab.
+            int supportsBefore = Positions(candidates).Count;
+            foreach (string step in GroundSupports(candidates))
+                yield return step;
+            // The supports out of the colliders too (Solid: a trigger or a collider with no mesh the geometry holds), and the
+            // set measured again when one moved.
+            if (Positions(candidates).Count > supportsBefore)
+            {
+                int beforeSupportsClear = Cleared + ClearedOut;
+                foreach (string step in Clear(candidates))
+                    yield return step;
+                if (Cleared + ClearedOut > beforeSupportsClear)
+                    foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
+                        yield return step;
+            }
             // Last, the whole set: supports in the rooms against light through their walls.
             foreach (string step in Compose(candidates))
                 yield return step;
@@ -1160,6 +1176,53 @@ namespace SashaRX.UnityMeshLab
 
         // Another round: the target not reached or a place outside the probes, the budget not spent, and the last round gained
         // enough for its probes.
+        // Passes of supports alone at the end of the run.
+        private const int SupportPasses = 4;
+        private bool _supportsOnly;
+
+        // A place still taking light from behind a wall or a slab when the rounds stopped gaining (a round's spacing held its
+        // support off behind another's, or a later pass made the tetrahedron through the slab) gets its support: passes of
+        // supports alone, each measured, while one adds any and the places leaking grow fewer.
+        private IEnumerable<string> GroundSupports(List<ProbeCandidate> candidates)
+        {
+            if (!_settings.Optimize || !_settings.Corners || Places.Count == 0 || Curve.Count == 0)
+                yield break;
+            for (int pass = 0; pass < SupportPasses; pass++)
+            {
+                int leaking = Curve[Curve.Count - 1].Leaking;
+                if (leaking == 0)
+                    yield break;
+                var had = new HashSet<ProbeCandidate>(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted));
+                int added = 0;
+                // No headroom over the budget here: no Trim comes after this step (Cap as the budget's fill has it).
+                _supportsOnly = true;
+                _filling = true;
+                try
+                {
+                    foreach (string step in AddChecked(candidates, $"adding supports against light through walls, pass {pass + 1}", n => added = n))
+                        yield return step;
+                }
+                finally
+                {
+                    _supportsOnly = false;
+                    _filling = false;
+                }
+                if (added == 0)
+                    yield break;
+                if (Curve[Curve.Count - 1].Leaking < leaking)
+                    continue;
+                // A pass that leaves no fewer places leaking is taken back: its probes would only change the light elsewhere.
+                foreach (var candidate in candidates)
+                    if (candidate.status == ProbeCandidateStatus.Accepted && !had.Contains(candidate))
+                        ProbeCandidateGenerator.Reject(candidate, SupportPassTakenBack);
+                foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
+                    yield return step;
+                yield break;
+            }
+        }
+
+        private const string SupportPassTakenBack = "Taken back: the pass of supports it came with left no fewer places taking light through a wall";
+
         private bool Worth(int round)
         {
             var now = Curve[Curve.Count - 1];
@@ -1291,7 +1354,7 @@ namespace SashaRX.UnityMeshLab
                 budget = Math.Min(budget, Cap - Positions(candidates).Count);
             if (budget <= 0)
                 return 0;
-            int nearUsers = AddNearUsers(candidates, budget);
+            int nearUsers = _supportsOnly ? 0 : AddNearUsers(candidates, budget);
             budget -= nearUsers;
             // The ground's target reached (a round runs on for an object outside the probes): no pairs for the ground.
             var now = Curve[Curve.Count - 1];
@@ -1309,6 +1372,8 @@ namespace SashaRX.UnityMeshLab
                     wanted.Add((support, false, place.score));
                     continue;
                 }
+                if (_supportsOnly)
+                    continue;
                 // Beside a pair an earlier round put: it was the help a probe there could give (outside the probes, no pair
                 // stood there: such a place still gets one).
                 if (place.inside && NearRoundPair(place.position))
