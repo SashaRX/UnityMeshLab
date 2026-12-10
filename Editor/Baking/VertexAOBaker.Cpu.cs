@@ -191,7 +191,10 @@ namespace SashaRX.UnityMeshLab
                             float weight = cosW ? ndot : 1f;
                             totalWeight += weight;
 
-                            var hit = bvh.Raycast(origin, jitteredDir, maxDist);
+                            // Hits nearer than minHitDist are the faces beside the vertex (an edge, a corner): the ray
+                            // goes on past them, so a sharp edge's own faces neither stop it nor hide what stands behind.
+                            // Without it Embree and the tree split the tie where the ray starts on a neighbour's plane.
+                            var hit = bvh.Raycast(origin, jitteredDir, maxDist, minHitDist, null);
                             if (hit.triangleIndex >= 0 && hit.t > minHitDist)
                             {
                                 // Backface culling: skip if ray hit the back side of a triangle
