@@ -165,13 +165,19 @@ namespace SashaRX.UnityMeshLab
             for (int i = start; i < start + count; i++)
             {
                 int f = triIndices[i];
-                bMin = Vector2.Min(bMin, uvA[f]);
-                bMin = Vector2.Min(bMin, uvB[f]);
-                bMin = Vector2.Min(bMin, uvC[f]);
-                bMax = Vector2.Max(bMax, uvA[f]);
-                bMax = Vector2.Max(bMax, uvB[f]);
-                bMax = Vector2.Max(bMax, uvC[f]);
+                Grow(ref bMin, ref bMax, in uvA[f]);
+                Grow(ref bMin, ref bMax, in uvB[f]);
+                Grow(ref bMin, ref bMax, in uvC[f]);
             }
+        }
+
+        // Vector2.Min / Vector2.Max in place, compared as Mathf.Min / Mathf.Max do (a < b ? a : b),
+        // so the box is the same floats without the copies. Taking a corner into both at once
+        // keeps them as the three Min calls, then the three Max calls, made them.
+        static void Grow(ref Vector2 min, ref Vector2 max, in Vector2 p)
+        {
+            min.x = min.x < p.x ? min.x : p.x; min.y = min.y < p.y ? min.y : p.y;
+            max.x = max.x > p.x ? max.x : p.x; max.y = max.y > p.y ? max.y : p.y;
         }
 
         // ─── Query: standard nearest ───
