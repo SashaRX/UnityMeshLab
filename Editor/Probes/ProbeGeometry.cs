@@ -100,14 +100,34 @@ namespace SashaRX.UnityMeshLab
 
         // Embree's scene, or null when the plugin is missing (or turned off): then the tree answers everything.
         private readonly TriangleRays _rays;
-        private readonly Lazy<TriangleBvh> _tree;
+        // The managed tree: given when Embree is missing, else built on the first query that needs it (_build).
+        private TriangleBvh _tree;
+        private readonly Func<CancellationToken, TriangleBvh> _build;
+        private readonly CancellationToken _cancel;
+        private readonly object _treeLock = new object();
         private readonly Vector3[] _normals;
         private readonly int[] _sources;
         // The sources met in the triangles, each once, and their span; read by a filter's table.
         private readonly int[] _sourceSet;
         private readonly int _firstSource, _lastSource;
 
-        private TriangleBvh Tree => _tree.Value;
+        // Built within the run, its cancel stops the build; a build that stopped is not kept, and a query after the run (the
+        // result's index, asked by the tab once the run's token is cancelled) builds it whole.
+        private TriangleBvh Tree
+        {
+            get
+            {
+                var tree = Volatile.Read(ref _tree);
+                if (tree != null)
+                    return tree;
+                lock (_treeLock)
+                {
+                    if (_tree == null)
+                        Volatile.Write(ref _tree, _build(_cancel.IsCancellationRequested ? CancellationToken.None : _cancel));
+                    return _tree;
+                }
+            }
+        }
 
         /// <summary>Whether the queries run in Embree (the meshlab-rays plugin).</summary>
         internal bool Native => _rays != null;
@@ -133,14 +153,13 @@ namespace SashaRX.UnityMeshLab
             if (rays.Native)
             {
                 _rays = rays;
-                // Built on the first query that needs it (a ray along an axis, a one-off filter), within the run: its cancel stops the
-                // build, and the index, cancelled with the run, is not asked again.
-                _tree = new Lazy<TriangleBvh>(() => new TriangleBvh(vertices, indices, cancel), LazyThreadSafetyMode.ExecutionAndPublication);
+                // Built on the first query that needs it (a ray along an axis, a one-off filter): Tree.
+                _build = token => new TriangleBvh(vertices, indices, token);
+                _cancel = cancel;
             }
             else
             {
-                var managed = rays.Managed;
-                _tree = new Lazy<TriangleBvh>(() => managed);
+                _tree = rays.Managed;
             }
             _sourceSet = new HashSet<int>(_sources).ToArray();
             _firstSource = _sourceSet.Length > 0 ? _sourceSet.Min() : 0;
