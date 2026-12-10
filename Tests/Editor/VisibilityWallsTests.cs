@@ -32,6 +32,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void DisposeFreesTheWallsSceneAtOnce()
+        {
+            if (!TriangleRays.NativeAvailable) Assert.Ignore("meshlab-rays is not loaded here: the walls are a managed tree.");
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                int before = NativeRays.LiveScenes;
+                var walls = Walls(_ => true, wall.GetComponent<Collider>());
+                Assert.AreEqual(before + 1, NativeRays.LiveScenes, "the walls hold one Embree scene");
+                walls.Dispose();
+                Assert.AreEqual(before, NativeRays.LiveScenes, "freed by Dispose, not left to the finalizer");
+                walls.Dispose();
+                Assert.AreEqual(before, NativeRays.LiveScenes, "a second Dispose frees nothing more");
+            }
+            finally { Object.DestroyImmediate(wall); }
+        }
+
+        [Test]
         public void AColliderTheTestLeavesOutIsNoWall()
         {
             var door = GameObject.CreatePrimitive(PrimitiveType.Cube);

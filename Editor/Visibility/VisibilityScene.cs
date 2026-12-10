@@ -58,6 +58,11 @@ namespace SashaRX.UnityMeshLab
         public bool render = true;
         // Pixels a side of each of the six views of an eye.
         public int renderSize = 256;
+        // An object no view showed (and not narrower than a few pixels, no glass or open door) is tried from its nearest
+        // eyes alone and called hidden when none sees it, the remaining eyes in reach left untried: far faster on a large
+        // level, where proving an object hidden casts its points' lines to every eye, but a sliver seen only from far
+        // through a gap no pixel caught is missed. Off: every eye in reach is tried first.
+        public bool trustViews;
         // A level's own NavMesh (a bots' A* graph, a bake) often stops at a building's door: the rooms past it, walked on a
         // NavMesh built from the colliders with the doors open, are added where they join the level's walking.
         public bool walkIntoRooms = true;
@@ -87,6 +92,24 @@ namespace SashaRX.UnityMeshLab
         public readonly List<string> notes = new List<string>();
         // The settings it was read for, as Key words them.
         public string key;
+        // The region each scene's NavMesh was built over, where one was (VisibilityWalkingChanges: a renderer reaching past it
+        // changes the walking; in a scene with none, renderers play no part).
+        public readonly List<Region> regions = new List<Region>();
+
+        internal struct Region
+        {
+            // VisibilityWalkingChanges.SceneKey: the scene's path, or an unsaved one's handle.
+            public string scene;
+            // NaN: the scene had nothing to build over, and any renderer of it reaches past.
+            public Bounds bounds;
+            // The scene's handle in this editor session (not kept on disk): a save under a new path renames the region.
+            public int handle;
+        }
+
+        // Taken from a file another editor session wrote: the meshes it was built from are not known here.
+        [NonSerialized] public bool fromDisk;
+        // VisibilityWalkingCache's count of disk drops when the file was read.
+        [NonSerialized] internal int diskDrops;
 
         // The settings the walking depends on: the region's objects, the player's lowest pose and radius, the rooms behind doors, the doors,
         // the parkour reach.
@@ -828,11 +851,16 @@ namespace SashaRX.UnityMeshLab
         // any thread (a wall test answered on the main thread through MainCalls): the result is the same either way.
         internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach,
             Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default,
-            int workers = 1)
+            int workers = 1, VisibilityCellHashes wallCells = null)
         {
             var result = new List<ProbeTriangle>();
             if (built.Count == 0 || level.Count == 0)
                 return result;
+            // A triangle's answer hangs on the level's floors and the walls within reach of it alone: kept across reads under
+            // their hashes (VisibilityWalkingMemo), when the walls tested are known by theirs (or none are tested).
+            bool memo = blocked == null || wallCells != null;
+            var floorCells = memo ? new VisibilityCellHashes(VisibilityCellHashes.FloorCell, level) : null;
+            ulong setting = VisibilityCellHashes.Mix(0x4A4F494Eul ^ VisibilityCellHashes.Of(reach) ^ (blocked == null ? 1ul : 2ul));
             if (unwalkable != null && unwalkable.Count > 0)
                 built = OffUnwalkable(built, unwalkable, cancel);
             var near = new TriangleCells(level, reach);
@@ -851,15 +879,37 @@ namespace SashaRX.UnityMeshLab
             var anyNear = new bool[built.Count];
             ForEach(built.Count, workers, cancel, i =>
             {
+                var t = built[i];
+                VisibilityWalkingMemo.Key key = default;
+                bool keyed = false;
+                if (memo)
+                {
+                    var box = t.Bounds;
+                    var grow = new Vector3(reach + .05f, 0f, reach + .05f);
+                    ulong walls = 0;
+                    keyed = floorCells.Around(box.min - grow, box.max + grow, out ulong floors)
+                        && (wallCells == null || wallCells.Around(box.min - grow, box.max + grow, out walls));
+                    if (keyed)
+                    {
+                        key = new VisibilityWalkingMemo.Key(setting ^ VisibilityCellHashes.Triangle(t.a, t.b, t.c), floors, walls);
+                        if (VisibilityWalkingMemo.TryGet(key, out byte answer))
+                        {
+                            known[i] = (answer & 1) != 0;
+                            anyNear[i] = (answer & 2) != 0;
+                            return;
+                        }
+                    }
+                }
                 // No cap below a reach a step: the builder's tiles keep a triangle's edges to tens of metres.
                 bool all = true, any = false;
-                foreach (var p in Samples(built[i], reach))
+                foreach (var p in Samples(t, reach))
                 {
                     if (Near(p)) any = true;
                     else all = false;
                 }
                 known[i] = all;
                 anyNear[i] = any;
+                if (keyed) VisibilityWalkingMemo.Put(key, (byte)((all ? 1 : 0) | (any ? 2 : 0)));
             });
             for (int i = 0; i < built.Count; i++)
                 if (anyNear[i]) touches[labels[i]] = true;

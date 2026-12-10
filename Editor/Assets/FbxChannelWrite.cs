@@ -45,6 +45,10 @@ namespace SashaRX.UnityMeshLab
         internal const FbxExportIntent Supported = ChannelsOnly | FbxExportIntent.Normals | FbxExportIntent.Tangents;
         const string TempFolder = "Assets/__MeshLabTemp";
 
+        /// <summary>Whether <paramref name="assetPath"/> is one of the temporary copies a write imports and deletes.</summary>
+        internal static bool IsTemporary(string assetPath)
+            => !string.IsNullOrEmpty(assetPath) && (assetPath == TempFolder || assetPath.StartsWith(TempFolder + "/", StringComparison.Ordinal));
+
         // A save imports several trial copies one after another (lightmap UV baseline, corner
         // tags): the folder stays between them, instead of an asset refresh to delete it and
         // another to make it again, and goes once the outermost hold ends.
@@ -82,6 +86,46 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>True when every bit of <paramref name="intent"/> is a channel this path writes.</summary>
         internal static bool Handles(FbxExportIntent intent) => intent != FbxExportIntent.None && (intent & ~Supported) == 0;
+
+        // A document a worker piece may still be writing into when the job stops: released by whichever ends last.
+        sealed class SharedDocument : IDisposable
+        {
+            readonly FbxSourceDocument document;
+            readonly object gate = new object();
+            bool working, released;
+
+            internal SharedDocument(FbxSourceDocument document) => this.document = document;
+
+            /// <summary>False when the document was already let go: the work must not touch it.</summary>
+            internal bool TryStartWork()
+            {
+                lock (gate)
+                {
+                    if (released) return false;
+                    working = true;
+                    return true;
+                }
+            }
+
+            internal void WorkEnded()
+            {
+                lock (gate)
+                {
+                    working = false;
+                    if (released) document?.Dispose();
+                }
+            }
+
+            public void Dispose()
+            {
+                lock (gate)
+                {
+                    if (released) return;
+                    released = true;
+                    if (!working) document?.Dispose();
+                }
+            }
+        }
 
         // The working mesh's data, read before anything is imported.
         sealed class Donor
@@ -215,6 +259,8 @@ namespace SashaRX.UnityMeshLab
             internal FbxWriteOutcome outcome = FbxWriteOutcome.NotWritten;
             /// <summary>Whether the steps ran to their end (false: stopped before the file was touched, or an error).</summary>
             internal bool over;
+            /// <summary>Whether the file on disk was replaced: what follows (its import) must not be stopped.</summary>
+            internal bool written;
         }
 
         /// <summary>
@@ -250,7 +296,8 @@ namespace SashaRX.UnityMeshLab
             // The meshes are read one a step when sliced: a model of many meshes is read while the editor draws.
             var entryList = entries as IList<MeshEntry> ?? entries.ToList();
             Hash128? savedContent = null;
-            if (!validationOnly && !hasStructure && shadingSelection == null)
+            // Not a variant: a caller of a variant export asks for the file and takes "unchanged" for a file not made.
+            if (!validationOnly && !hasStructure && shadingSelection == null && !isVariant)
             {
                 var content = new Hash128();
                 using (var read = SavedContentSteps(sourceFbxPath, entryList, intent, h => content = h))
@@ -343,14 +390,16 @@ namespace SashaRX.UnityMeshLab
                 while (load.MoveNext()) yield return load.Current;
             }
             else loaded = FbxSourceDocument.Load(fullSource);
-            using var document = loaded;
+            // Released by this iterator, or by a worker piece still writing into it when the job stopped.
+            using var held = new SharedDocument(loaded);
+            var document = loaded;
             FbxSavePhases.Mark("load FBX");
             if (sliced) yield return 0.35f;
             Dictionary<string, Tagged> tagged = null;
             HashSet<string> importedNames = null;
             using (var tagging = ImportTaggedSteps(sourceFbxPath, swapUv, false, sliced, (t, n) => { tagged = t; importedNames = n; }))
                 while (tagging.MoveNext()) if (sliced) yield return tagging.Current;
-            FbxSavePhases.Mark("tagged copy import");
+            FbxSavePhases.Mark("reading the tags");
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, Path.GetFileName(sourceFbxPath));
             // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
             // has them unwrapped again instead (WriteRegeneratedUv1).
@@ -365,46 +414,64 @@ namespace SashaRX.UnityMeshLab
             var written = new HashSet<int>();
             var channelsWritten = new HashSet<string>();
             var regenerate = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var donor in donors)
+            // The channels into the document: FBX SDK and arrays alone, on a worker in a job's steps.
+            void WriteDonors()
             {
-                if (!tagged.TryGetValue(donor.name, out var tag))
+                foreach (var donor in donors)
                 {
-                    if (unloaded.Contains(donor.name))
+                    if (!tagged.TryGetValue(donor.name, out var tag))
                     {
-                        regenerate[donor.name] = "its corner tags did not survive the import's mesh compression";
+                        if (unloaded.Contains(donor.name))
+                        {
+                            regenerate[donor.name] = "its corner tags did not survive the import's mesh compression";
+                            continue;
+                        }
+                        if (shadingSelection != null)
+                            throw new InvalidOperationException($"'{donor.name}': no exact FBX corner mapping was found; foliage export was refused.");
+                        if (importedNames.Contains(donor.name))
+                            throw new InvalidOperationException(
+                                $"'{donor.name}': the corner tags could not be decoded safely after import. " +
+                                $"Mesh Compression may need to be reduced for '{sourceFbxPath}'; nothing was written.");
+                        UvtLog.Warn($"[FBX Export] '{donor.name}' is not a mesh of '{sourceFbxPath}'; skipped.");
                         continue;
                     }
-                    if (shadingSelection != null)
-                        throw new InvalidOperationException($"'{donor.name}': no exact FBX corner mapping was found; foliage export was refused.");
-                    if (importedNames.Contains(donor.name))
-                        throw new InvalidOperationException(
-                            $"'{donor.name}': the corner tags could not be decoded safely after import. " +
-                            $"Mesh Compression may need to be reduced for '{sourceFbxPath}'; nothing was written.");
-                    UvtLog.Warn($"[FBX Export] '{donor.name}' is not a mesh of '{sourceFbxPath}'; skipped.");
-                    continue;
+                    if (tag.ambiguous)
+                        throw new FbxStructureRefusalException($"'{donor.name}': several meshes of '{Path.GetFileName(sourceFbxPath)}' import under that name; which one it is cannot be told");
+                    var mesh = document.Meshes[tag.ordinal];
+                    RequireSelectedInstances(mesh, donor.name, shadingSelection);
+                    if (unloaded.Contains(donor.name) && !PairUnloadedUv1)
+                    {
+                        regenerate[donor.name] = "pairing is off";
+                        continue;
+                    }
+                    int corners;
+                    try { corners = WriteMesh(mesh, donor, tag, swapUv, document.HasSmoothing(mesh.GetName()) == false, channelsWritten); }
+                    catch (CornerPairingException ex) when (unloaded.Contains(donor.name))
+                    {
+                        regenerate[donor.name] = ex.reason;
+                        continue;
+                    }
+                    if (corners == 0) continue;
+                    if (!written.Add(tag.ordinal))
+                        throw new InvalidOperationException($"FBX mesh '{mesh.GetName()}' is instanced by several Unity meshes; it cannot take edits from more than one.");
+                    meshesWritten++;
+                    cornersWritten += corners;
                 }
-                if (tag.ambiguous)
-                    throw new FbxStructureRefusalException($"'{donor.name}': several meshes of '{Path.GetFileName(sourceFbxPath)}' import under that name; which one it is cannot be told");
-                var mesh = document.Meshes[tag.ordinal];
-                RequireSelectedInstances(mesh, donor.name, shadingSelection);
-                if (unloaded.Contains(donor.name) && !PairUnloadedUv1)
-                {
-                    regenerate[donor.name] = "pairing is off";
-                    continue;
-                }
-                int corners;
-                try { corners = WriteMesh(mesh, donor, tag, swapUv, document.HasSmoothing(mesh.GetName()) == false, channelsWritten); }
-                catch (CornerPairingException ex) when (unloaded.Contains(donor.name))
-                {
-                    regenerate[donor.name] = ex.reason;
-                    continue;
-                }
-                if (corners == 0) continue;
-                if (!written.Add(tag.ordinal))
-                    throw new InvalidOperationException($"FBX mesh '{mesh.GetName()}' is instanced by several Unity meshes; it cannot take edits from more than one.");
-                meshesWritten++;
-                cornersWritten += corners;
             }
+            if (sliced)
+            {
+                string file = Path.GetFileName(sourceFbxPath);
+                using (var writing = UiJob.Wait("Writing the channels of " + file, _ =>
+                    {
+                        if (!held.TryStartWork()) return false;
+                        try { WriteDonors(); }
+                        finally { held.WorkEnded(); }
+                        return true;
+                    }, _ => { }, 0.55f))
+                    while (writing.MoveNext()) yield return writing.Current;
+                yield return 0.6f;
+            }
+            else WriteDonors();
             if (regenerate.Count > 0)
             {
                 cornersWritten += WriteRegeneratedUv1(document, sourceFbxPath, swapUv, regenerate, channelsWritten, out int regeneratedSplits);
@@ -494,9 +561,10 @@ namespace SashaRX.UnityMeshLab
             // replacement failed keeps it, so the import that follows skips the stale sidecar.
             FbxSavePhases.Mark("edit");
             try { document.SaveAtomic(Path.GetFullPath(targetFbxPath), shadingSelection?.mediaOwnership); }
-            catch (FbxExport.PostCommitException) { FbxSavePhases.Written(); throw; }
+            catch (FbxExport.PostCommitException) { run.written = true; FbxSavePhases.Written(); throw; }
             catch (Exception) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
             finally { FbxSavePhases.Mark("write FBX"); }
+            run.written = true;
             FbxSavePhases.Written();
             // The file is written: what follows (its import, the scene relinked to it) is no longer stopped by a Cancel,
             // which waits for the file's last step. Each is a step of its own, so the editor draws between them.
@@ -1659,7 +1727,16 @@ namespace SashaRX.UnityMeshLab
         internal static IEnumerator<float> ImportTaggedSteps(string sourceFbxPath, bool swapUv, bool uncompressed, bool sliced,
             Action<Dictionary<string, Tagged>, HashSet<string>> take)
         {
-            string key = FbxImportCache.Key(sourceFbxPath, $"tagged|swap={swapUv}|uncompressed={uncompressed}");
+            string kind = $"tagged|swap={swapUv}|uncompressed={uncompressed}";
+            string key = null;
+            // The file's bytes hashed on a worker in a job's steps: a large model is read while the editor draws.
+            if (sliced)
+            {
+                using var hashing = UiJob.Wait("Reading " + Path.GetFileName(sourceFbxPath), _ => FbxImportCache.Key(sourceFbxPath, kind),
+                    k => key = k, 0.37f);
+                while (hashing.MoveNext()) yield return hashing.Current;
+            }
+            else key = FbxImportCache.Key(sourceFbxPath, kind);
             if (FbxImportCache.TryGet(key, out TaggedImport cached))
             {
                 take(CloneTagged(cached.tagged), new HashSet<string>(cached.importedNames, StringComparer.Ordinal));
@@ -1701,7 +1778,9 @@ namespace SashaRX.UnityMeshLab
             {
                 // Same settings as the source so vertices land where the working meshes'
                 // are; nothing else is needed from this import.
-                var importer = FbxTempImport.Import(tempPath, sourceFbxPath, new FbxTempImport.Needs { uncompressed = uncompressed, noSecondaryUv = true });
+                FbxSavePhases.Mark("tagging the copy");
+                var importer = FbxTempImport.Import(tempPath, sourceFbxPath, new FbxTempImport.Needs { uncompressed = uncompressed, noSecondaryUv = true },
+                    "tagged copy import");
                 if (sliced) yield return 0.45f;
                 if (importer.meshCompression == ModelImporterMeshCompression.Off)
                     ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged);
@@ -1719,6 +1798,7 @@ namespace SashaRX.UnityMeshLab
                         importer = (ModelImporter)AssetImporter.GetAtPath(tempPath);
                         importer.meshCompression = ModelImporterMeshCompression.Off;
                         importer.SaveAndReimport();
+                        FbxSavePhases.Mark("tagged copy import, uncompressed");
                         if (sliced) yield return 0.49f;
                         ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged, compressed);
                     }

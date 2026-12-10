@@ -77,12 +77,11 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(predictionVerdicts);
             UiStatus.Note(prediction.hasOcclusion ? "Probe occlusion (Shadowmask from Mixed lights) is measured too."
                 : "No varying probe occlusion was found: only the light in the probes is measured.");
-            UiStatus.Line(gaps.Count > 0 ? UiState.Warning : UiState.Ok, $"{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing, "
-                + $"{gaps.Count(gap => gap.shadowmask)} across Shadowmask ({gaps.Count(gap => gap.sun)} confirmed as the sun's shadow); the most smeared first.",
+            UiStatus.Line(gaps.Count > 0 ? UiState.Warning : UiState.Ok, GapsLine(),
                 $"A gap is an edge between probes lit very differently, no wall between them, its middle at most {GapReach:0.#} m over a floor.");
             DrawPredictionMarks();
             DrawGapRoom();
-            var shown = ShownGaps().ToList();
+            var shown = ShownGapList();
             DrawPredictionDraftEdits(shown);
             foreach (var gap in shown.Take(GapsShown))
                 DrawGapRow(gap);
@@ -111,16 +110,27 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Every room a measured probe or a gap is in, each with its gaps: a room with none may still have probes to take out.
+        // Made once per judgement (each makes a new list of gaps, the probes' rooms set before it), not per event over every probe.
+        List<(BakedProbeCheck.Room room, int count)> gapRooms;
+        string[] gapRoomLabels;
+        object gapRoomsFor;
+
         void DrawGapRoom()
         {
-            var gapsIn = gaps.GroupBy(gap => gap.room.id).ToDictionary(group => group.Key, group => group.Count());
-            var rooms = prediction.probes.Select(probe => probe.room).Concat(gaps.Select(gap => gap.room)).GroupBy(room => room.id)
-                .Select(group => (room: group.First(), count: gapsIn.TryGetValue(group.Key, out int count) ? count : 0))
-                .OrderByDescending(row => row.count).ThenBy(row => row.room.label, System.StringComparer.Ordinal).ToList();
+            if (gapRoomsFor != gaps)
+            {
+                var gapsIn = gaps.GroupBy(gap => gap.room.id).ToDictionary(group => group.Key, group => group.Count());
+                gapRooms = prediction.probes.Select(probe => probe.room).Concat(gaps.Select(gap => gap.room)).GroupBy(room => room.id)
+                    .Select(group => (room: group.First(), count: gapsIn.TryGetValue(group.Key, out int count) ? count : 0))
+                    .OrderByDescending(row => row.count).ThenBy(row => row.room.label, System.StringComparer.Ordinal).ToList();
+                gapRoomLabels = new[] { $"Every room ({gaps.Count})" }.Concat(gapRooms.Select(row => $"{row.room.label} ({row.count})")).ToArray();
+                gapRoomsFor = gaps;
+            }
+            var rooms = gapRooms;
             int picked = rooms.FindIndex(row => row.room.id == gapRoom?.id) + 1;
             if (picked == 0)
                 gapRoom = null;
-            var labels = new[] { $"Every room ({gaps.Count})" }.Concat(rooms.Select(row => $"{row.room.label} ({row.count})")).ToArray();
+            var labels = gapRoomLabels;
             int chosen = UiFields.Popup("Room", "Narrow the list, the Scene view's marks and what the draft takes to one room's box", picked, labels);
             if (chosen == picked)
                 return;
@@ -344,6 +354,34 @@ namespace SashaRX.UnityMeshLab
                 draft.predictionAddedGaps.Clear();
             }
             return draft;
+        }
+
+        // The gaps' line and the gaps of the room chosen, made once per list of gaps (a judgement makes a new one, nothing changes
+        // it in place) and room, not on every event the panel draws.
+        string gapsLine;
+        object gapsLineFor;
+        List<ProbeBakedPrediction.Gap> shownGapList;
+        (object gaps, BakedProbeCheck.Room? room) shownGapListFor;
+
+        string GapsLine()
+        {
+            if (gapsLineFor != gaps)
+            {
+                gapsLine = $"{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing, "
+                    + $"{gaps.Count(gap => gap.shadowmask)} across Shadowmask ({gaps.Count(gap => gap.sun)} confirmed as the sun's shadow); the most smeared first.";
+                gapsLineFor = gaps;
+            }
+            return gapsLine;
+        }
+
+        List<ProbeBakedPrediction.Gap> ShownGapList()
+        {
+            if (shownGapList == null || shownGapListFor.gaps != gaps || shownGapListFor.room?.id != gapRoom?.id)
+            {
+                shownGapList = ShownGaps().ToList();
+                shownGapListFor = (gaps, gapRoom);
+            }
+            return shownGapList;
         }
 
         IEnumerable<ProbeBakedPrediction.Gap> ShownGaps() => gaps.Where(gap => gapRoom == null || gap.room.id == gapRoom.Value.id);

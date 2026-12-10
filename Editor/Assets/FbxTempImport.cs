@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.Presets;
@@ -25,36 +27,71 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Imports the model file at <paramref name="tempPath"/> (an Assets path not yet imported) with the
-        /// settings of <paramref name="sourcePath"/>, readable, without animation or materials, and
-        /// <paramref name="needs"/>. Returns its importer. The caller keeps the path out of the sidecar replay.
+        /// settings of <paramref name="sourcePath"/>, readable, without animation, materials, colliders, cameras,
+        /// lights, visibility or constraints, and <paramref name="needs"/>. Returns its importer. The caller keeps the
+        /// path out of the sidecar replay.
         /// </summary>
-        internal static ModelImporter Import(string tempPath, string sourcePath, Needs needs)
+        /// The copy is imported a second time only when a setting its meshes depend on (readable, uncompressed, no
+        /// lightmap UVs) did not take because the .meta could not carry it. One the .meta carried and the import still
+        /// lacks was changed by a postprocessor of the project, which would change it again: another import costs as
+        /// much as the first and changes nothing. A setting that only makes the import lighter never asks for another.
+        /// <paramref name="phase"/>, when given, names the import in the save's timing line (<see cref="FbxSavePhases"/>), a
+        /// second import as "again".
+        internal static ModelImporter Import(string tempPath, string sourcePath, Needs needs, string phase = null)
         {
-            bool metaWritten = WriteMeta(sourcePath, tempPath, needs);
+            var carried = new HashSet<string>(StringComparer.Ordinal);
+            bool metaWritten = WriteMeta(sourcePath, tempPath, needs, carried);
             AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport);
+            if (phase != null) FbxSavePhases.Mark(phase);
             var importer = AssetImporter.GetAtPath(tempPath) as ModelImporter
                 ?? throw new InvalidOperationException($"The temporary copy '{tempPath}' did not import as a model.");
-            if (Settled(importer, needs)) return importer;
+            var unsettled = Unsettled(importer, needs);
+            if (unsettled.Count == 0) return importer;
+            if (metaWritten && unsettled.All(carried.Contains))
+            {
+                NoteForced(sourcePath, unsettled);
+                return importer;
+            }
 
             // The .meta did not carry the settings (none written, or a field not found): set them and import again.
             if (!metaWritten && AssetImporter.GetAtPath(sourcePath) is ModelImporter source) new Preset(source).ApplyTo(importer);
             Apply(importer, needs);
             importer.SaveAndReimport();
-            UvtLog.Verbose($"[FBX Export] '{tempPath}' imported twice: its settings could not be written before the import.");
+            if (phase != null) FbxSavePhases.Mark(phase + " again");
+            UvtLog.Verbose($"[FBX Export] '{tempPath}' imported twice: its settings ({string.Join(", ", unsettled)}) could not be written before the import.");
             return importer;
         }
 
-        static bool Settled(ModelImporter importer, Needs needs) =>
-            importer.isReadable && !importer.importAnimation
-            && importer.materialImportMode == ModelImporterMaterialImportMode.None
-            && (!needs.uncompressed || importer.meshCompression == ModelImporterMeshCompression.Off)
-            && (!needs.noSecondaryUv || !importer.generateSecondaryUV);
+        // The settings the copy's meshes depend on that the import does not have.
+        static List<string> Unsettled(ModelImporter importer, Needs needs)
+        {
+            var unsettled = new List<string>();
+            if (!importer.isReadable) unsettled.Add("isReadable");
+            if (needs.uncompressed && importer.meshCompression != ModelImporterMeshCompression.Off) unsettled.Add("meshCompression");
+            if (needs.noSecondaryUv && importer.generateSecondaryUV) unsettled.Add("generateSecondaryUV");
+            return unsettled;
+        }
+
+        static readonly HashSet<string> forcedNoted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Said once a session per model: the save goes on with the import as the project's postprocessors made it.
+        static void NoteForced(string sourcePath, List<string> unsettled)
+        {
+            if (!forcedNoted.Add(sourcePath)) return;
+            UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourcePath)}': a postprocessor of the project sets {string.Join(", ", unsettled)} " +
+                "on the temporary copy against its .meta; the copy is not imported again for it.");
+        }
 
         static void Apply(ModelImporter importer, Needs needs)
         {
             importer.isReadable = true;
             importer.importAnimation = false;
             importer.materialImportMode = ModelImporterMaterialImportMode.None;
+            importer.addCollider = false;
+            importer.importCameras = false;
+            importer.importLights = false;
+            importer.importVisibility = false;
+            importer.importConstraints = false;
             if (needs.uncompressed) importer.meshCompression = ModelImporterMeshCompression.Off;
             if (needs.noSecondaryUv) importer.generateSecondaryUV = false;
         }
@@ -63,12 +100,12 @@ namespace SashaRX.UnityMeshLab
         /// The source's .meta with a new GUID and the needed fields set, written beside the copy. False (nothing
         /// written) when the source has none or its GUID line is not found; a field not found is left as it is.
         /// </summary>
-        static bool WriteMeta(string sourcePath, string tempPath, Needs needs)
+        static bool WriteMeta(string sourcePath, string tempPath, Needs needs, HashSet<string> carried)
         {
             string sourceMeta = Path.GetFullPath(sourcePath + ".meta");
             string targetMeta = Path.GetFullPath(tempPath + ".meta");
             if (!File.Exists(sourceMeta) || File.Exists(targetMeta)) return false;
-            string text = MetaText(File.ReadAllText(sourceMeta), needs, Guid.NewGuid().ToString("N"));
+            string text = MetaText(File.ReadAllText(sourceMeta), needs, Guid.NewGuid().ToString("N"), carried);
             if (text == null) return false;
             // The copy and its .meta are temporary; WholeFile is for the files the user keeps.
             File.WriteAllText(targetMeta, text);
@@ -77,17 +114,31 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// <paramref name="sourceMeta"/> with <paramref name="guid"/> and the fields of <paramref name="needs"/> set (a field
-        /// not found left as it is); null when it has no one top-level GUID line.
+        /// not found left as it is); null when it has no one top-level GUID line. <paramref name="carried"/>, when given,
+        /// gets the fields set.
         /// </summary>
-        internal static string MetaText(string sourceMeta, Needs needs, string guid)
+        internal static string MetaText(string sourceMeta, Needs needs, string guid, HashSet<string> carried = null)
         {
             string text = Field(sourceMeta, "guid", guid, topLevel: true);
             if (text == null) return null;
-            text = Field(text, "isReadable", "1") ?? text;
-            text = Field(text, "importAnimation", "0") ?? text;
-            text = Field(text, "materialImportMode", "0") ?? text;
-            if (needs.uncompressed) text = Field(text, "meshCompression", "0") ?? text;
-            if (needs.noSecondaryUv) text = Field(text, "generateSecondaryUV", "0") ?? text;
+            void Set(string key, string value)
+            {
+                string changed = Field(text, key, value);
+                if (changed == null) return;
+                text = changed;
+                carried?.Add(key);
+            }
+            Set("isReadable", "1");
+            Set("importAnimation", "0");
+            Set("materialImportMode", "0");
+            // Lighter: nothing of these reaches the copy's meshes.
+            Set("addColliders", "0");
+            Set("importCameras", "0");
+            Set("importLights", "0");
+            Set("importVisibility", "0");
+            Set("importConstraints", "0");
+            if (needs.uncompressed) Set("meshCompression", "0");
+            if (needs.noSecondaryUv) Set("generateSecondaryUV", "0");
             return text;
         }
 

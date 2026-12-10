@@ -69,6 +69,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheSameMeshAskedAgain_ComesToTheSameRepair_AndNothingAskerChangesReachesTheNext()
+        {
+            CollisionOpenRepair.ForgetRepairs();
+            Wall(false, out var positions, out var indices);
+            var first = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+            var kept = (Vector3[])first.positions.Clone();
+            first.positions[0] = new Vector3(99, 99, 99);
+            first.indices[0] = first.indices[1];
+            var again = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+            Assert.AreEqual(first.outcome, again.outcome);
+            Assert.AreEqual(first.capsAdded, again.capsAdded);
+            CollectionAssert.AreEqual(kept, again.positions, "A repair handed out is a copy: changing it changes nothing kept.");
+            Assert.IsTrue(CollisionCoacd.Closed(again.indices));
+
+            // The mesh changed in place, or other settings: a repair of its own.
+            positions[0] += Vector3.up * .25f;
+            var moved = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+            CollectionAssert.AreNotEqual(kept, moved.positions);
+            var left = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.Leave, .5f);
+            Assert.AreEqual(CollisionOpenRepair.Outcome.Open, left.outcome);
+
+            // Outside a remesh the gap and the error change nothing: another gap and error give the same repair.
+            var capped = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f, .1f);
+            var otherSettings = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, 2f, .3f);
+            Assert.AreEqual(capped.outcome, otherSettings.outcome);
+            CollectionAssert.AreEqual(capped.positions, otherSettings.positions);
+            CollectionAssert.AreEqual(capped.indices, otherSettings.indices);
+        }
+
+        [Test]
         public void LeaveOpenLeavesThePartOpen()
         {
             Wall(false, out var positions, out var indices);

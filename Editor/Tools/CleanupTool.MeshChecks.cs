@@ -427,6 +427,10 @@ namespace SashaRX.UnityMeshLab
             int total = Math.Max(1, meshes.Count + files.Count), done = 0;
             foreach (var entry in meshes)
             {
+                // The rows that may keep a mesh's faces ask its FBX whether it deforms: read on a worker.
+                if (only == null || only == MeshCheck.EmptySubmeshes || only == MeshCheck.Degenerate || only == MeshCheck.Duplicates)
+                    using (var deformers = UvTransferWorkflow.ReadDeformersSteps(entry.fbxMesh, done / (float)total))
+                        while (deformers.MoveNext()) yield return deformers.Current;
                 ReadMesh(entry, only, tmpUv);
                 yield return ++done / (float)total;
             }

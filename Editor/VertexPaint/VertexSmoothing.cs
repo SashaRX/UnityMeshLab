@@ -2,6 +2,7 @@
 // edges (stopping at hard edges and UV seams unless told to cross them), and in space within a
 // radius, crossing everything. Pure arrays in and out, safe on a worker. The Vertex AO bake's
 // post-processing (VertexAOBaker.BlurAO / BlurAO3D) and the layer stack's blurs both use these.
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -93,11 +94,16 @@ namespace SashaRX.UnityMeshLab
                     int bz = Mathf.RoundToInt(p.z / cellSize);
                     int matched = 0;
                     int examined = 0;
+                    // A cell beside the vertex's own along an axis can hold a vertex within posEps only
+                    // when the vertex is that near the boundary between them (with room for rounding):
+                    // the others are not looked into, which leaves every match and its order as it was.
+                    int nearX = Near(p.x / cellSize, bx), nearY = Near(p.y / cellSize, by), nearZ = Near(p.z / cellSize, bz);
 
                     // The 27 cells around, x slowest and z fastest.
                     for (int k = 0; k < 27 && matched < MaxSeamCandidatesPerVertex
                                            && examined < MaxSeamComparisonsPerVertex; k++)
                     {
+                        if (!Reaches(nearX, k / 9 - 1) || !Reaches(nearY, k / 3 % 3 - 1) || !Reaches(nearZ, k % 3 - 1)) continue;
                         var nkey = new Vector3Int(bx + k / 9 - 1, by + k / 3 % 3 - 1, bz + k % 3 - 1);
                         if (!posMap.TryGetValue(nkey, out var group)) continue;
 
@@ -120,18 +126,21 @@ namespace SashaRX.UnityMeshLab
             float[] src = (float[])ao.Clone();
             float[] dst = new float[vertexCount];
 
+            // Each pass reads the last one and writes a vertex's own value: on the cores, the same values.
+            var cores = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) };
             for (int iter = 0; iter < iterations; iter++)
             {
-                for (int v = 0; v < vertexCount; v++)
+                float[] from = src, to = dst;
+                Parallel.For(0, vertexCount, cores, v =>
                 {
                     var nb = neighbors[v];
-                    if (nb.Count == 0) { dst[v] = src[v]; continue; }
+                    if (nb.Count == 0) { to[v] = from[v]; return; }
                     float avg = 0;
                     for (int n = 0; n < nb.Count; n++)
-                        avg += src[nb[n]];
+                        avg += from[nb[n]];
                     avg /= nb.Count;
-                    dst[v] = Mathf.Lerp(src[v], avg, strength);
-                }
+                    to[v] = Mathf.Lerp(from[v], avg, strength);
+                });
                 var tmp = src; src = dst; dst = tmp;
             }
             return src;
@@ -272,6 +281,19 @@ namespace SashaRX.UnityMeshLab
 
             return true;
         }
+
+        // Where a vertex stands in its seam cell (offset from the cell's centre, in cells, -0.5 to 0.5):
+        // -1 near the lower side, +1 near the upper, 0 near neither, 2 both where the float is too coarse
+        // to tell (far from the origin). posEps is a tenth of a cell, and a fifth is taken so that
+        // rounding never leaves out a cell a match is in.
+        const float SeamReach = 0.2f;
+        static int Near(float scaled, int cell)
+        {
+            if (!(Mathf.Abs(scaled) < 1e5f)) return 2;
+            float offset = scaled - cell;
+            return offset <= -0.5f + SeamReach ? -1 : offset >= 0.5f - SeamReach ? 1 : 0;
+        }
+        static bool Reaches(int near, int step) => step == 0 || near == 2 || step == near;
 
         static void AddNeighbor(List<int>[] neighbors, int a, int b)
         {

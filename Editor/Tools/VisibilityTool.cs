@@ -319,7 +319,11 @@ namespace SashaRX.UnityMeshLab
         {
             bool watched = Running || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
             if (!watched || !VisibilityScene.Outdated(ref stream, ownToggles)) return;
-            preview.SceneChanged();
+            // The places shown stand while the change does not touch where the player walks (a working mesh swapped in, a
+            // light); a read under way has no region yet to tell by, and a failed one is tried again.
+            if (preview.Reading || preview.Failed || preview.Walking == null
+                || VisibilityWalkingChanges.Touch(ref stream, ownToggles, new[] { preview.Walking }))
+                preview.SceneChanged();
             if (!Running && (results == null || stale)) { Repaint(); return; }
             // The result shown goes stale either way; a run in flight gives a stale one too.
             if (results != null) stale = true;
@@ -353,7 +357,7 @@ namespace SashaRX.UnityMeshLab
             var finished = task;
             var scene = running;
             long rays = progress.rays;
-            int byRender = progress.byRender;
+            int byRender = progress.byRender, trustedHidden = progress.trustedHidden;
             string timing = Timing(progress);
             EndRun();
             if (finished.IsCanceled) { SetStatus("Cancelled.", false); return; }
@@ -378,7 +382,9 @@ namespace SashaRX.UnityMeshLab
             seenFor = null;
             listDirty = true;
             Count();
-            string rendered = byRender > 0 ? $", {byRender} shown in no rendered view, verified from all eyes in reach" : "";
+            int verified = byRender - trustedHidden;
+            string rendered = (verified > 0 ? $", {verified} shown in no rendered view, verified from all eyes in reach" : "")
+                + (trustedHidden > 0 ? $", {trustedHidden} shown in no rendered view, taken as hidden from their nearest eyes" : "");
             string message = $"{results.Count} objects from {scene.ground.Length} places in {clock.Elapsed.TotalSeconds:0.0} s ({rays:N0} rays{rendered}): " +
                 $"{hiddenCount} never seen ({underCount} under the ground), {mostlyCount} mostly hidden.";
             UvtLog.Info("[Visibility] " + message + " " + timing);
@@ -675,7 +681,7 @@ namespace SashaRX.UnityMeshLab
         {
             var d = new VisibilitySettings();
             bool isDefault = s.maxViewpoints == d.maxViewpoints && s.samplesPerObject == d.samplesPerObject && s.backFaces == d.backFaces
-                && s.render == d.render && s.renderSize == d.renderSize;
+                && s.render == d.render && s.renderSize == d.renderSize && s.trustViews == d.trustViews;
             void Reset()
             {
                 s.maxViewpoints = d.maxViewpoints;
@@ -683,6 +689,7 @@ namespace SashaRX.UnityMeshLab
                 s.backFaces = d.backFaces;
                 s.render = d.render;
                 s.renderSize = d.renderSize;
+                s.trustViews = d.trustViews;
             }
             if (!UiSection.Tuning(ref state.showTuning, isDefault, Reset)) return;
             UiSection.Draw(null, () =>
@@ -698,6 +705,12 @@ namespace SashaRX.UnityMeshLab
                 if (s.render)
                     s.renderSize = Mathf.Clamp(UiFields.Int("View size, px",
                         "Pixels a side of each of the six views. An object narrower than 3 pixels from its nearest eye is checked by rays anyway.", s.renderSize), 32, 1024);
+                if (s.render)
+                    s.trustViews = UiFields.Check("Trust the views",
+                        "An object no view shows is tried from its 256 nearest eyes only and called Never seen when none sees it, " +
+                        "instead of from every eye in reach. Far faster on a large level, where that proof takes most of the time; " +
+                        "a sliver seen only from far away through a gap no pixel caught is then missed. Narrow objects, glass and " +
+                        "open doors are still checked from every eye.", s.trustViews);
             });
         }
 

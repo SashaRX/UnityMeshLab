@@ -120,6 +120,12 @@ namespace SashaRX.UnityMeshLab
         readonly PreviewLines lineRibbons = new PreviewLines();
         readonly PreviewPoints pointSprites = new PreviewPoints();
         readonly List<Mesh> frameMeshes = new List<Mesh>();   // transient meshes built for this frame
+        // The overlay lines of the frames before, kept while a frame draws the same segments again: an orbit or a hover
+        // repaints every frame, and building the ribbons (each segment checked against the others) is the slow part.
+        // An entry holds a copy of the segments it was built from and is taken only when every one is the same, so a
+        // frame draws exactly what it would have built; one no frame drew is let go after it.
+        sealed class LineEntry { internal Vector3[] pairs; internal Color32[] colors; internal Mesh mesh; internal bool drawn; }
+        readonly List<LineEntry> lineEntries = new List<LineEntry>();
         readonly Dictionary<(Material, int), Material> materialLayerMaterials = new Dictionary<(Material, int), Material>();
         Mesh gridMesh, axesMesh;
         (Vector3 size, float radius, Projection plane, bool perspective) gridKey;
@@ -218,6 +224,7 @@ namespace SashaRX.UnityMeshLab
                 GUI.DrawTexture(rect, utility.EndPreview(), ScaleMode.StretchToFill, false);
                 foreach (var mesh in frameMeshes) if (mesh) Object.DestroyImmediate(mesh);
                 frameMeshes.Clear();
+                ReleaseUndrawnLines();
             }
         }
 
@@ -531,10 +538,8 @@ namespace SashaRX.UnityMeshLab
         internal void DrawLines(IList<Vector3> pairs, Matrix4x4 matrix, Color color, float width)
         {
             if (!drawing || pairs == null || pairs.Count < 2) return;
-            var indices = new int[pairs.Count - pairs.Count % 2];
-            for (int i = 0; i < indices.Length; ++i) indices[i] = i;
-            var mesh = PreviewLines.Build(pairs, indices, null).Upload();
-            frameMeshes.Add(mesh);
+            int count = pairs.Count - pairs.Count % 2;
+            var mesh = LineMesh(pairs, count, null);
             DrawRibbons(mesh, matrix, color, width);
         }
 
@@ -543,11 +548,56 @@ namespace SashaRX.UnityMeshLab
         {
             if (!drawing || pairs == null || pairs.Count < 2) return;
             int count = pairs.Count - pairs.Count % 2;
-            var vertexColors = new Color32[count]; var indices = new int[count];
-            for (int i = 0; i < count; ++i) { vertexColors[i] = colors != null && i / 2 < colors.Count ? colors[i / 2] : Color.white; indices[i] = i; }
-            var mesh = PreviewLines.Build(pairs, indices, vertexColors).Upload();
-            frameMeshes.Add(mesh);
+            var vertexColors = new Color32[count];
+            for (int i = 0; i < count; ++i) vertexColors[i] = colors != null && i / 2 < colors.Count ? colors[i / 2] : Color.white;
+            var mesh = LineMesh(pairs, count, vertexColors);
             DrawRibbons(mesh, matrix, Color.white);
+        }
+
+        // The ribbons of the first `count` points of `pairs` (with `colors` per point, or none): an earlier frame's
+        // when it drew the very same segments, else built now and kept.
+        Mesh LineMesh(IList<Vector3> pairs, int count, Color32[] colors)
+        {
+            foreach (var entry in lineEntries)
+                if (entry.mesh && SameLines(entry, pairs, count, colors)) { entry.drawn = true; return entry.mesh; }
+            var indices = new int[count];
+            var copy = new Vector3[count];
+            for (int i = 0; i < count; ++i) { indices[i] = i; copy[i] = pairs[i]; }
+            var mesh = PreviewLines.Build(copy, indices, colors).Upload();
+            lineEntries.Add(new LineEntry { pairs = copy, colors = colors, mesh = mesh, drawn = true });
+            return mesh;
+        }
+
+        static bool SameLines(LineEntry entry, IList<Vector3> pairs, int count, Color32[] colors)
+        {
+            if (entry.pairs.Length != count || (entry.colors == null) != (colors == null)) return false;
+            for (int i = 0; i < count; ++i)
+                if (!entry.pairs[i].Equals(pairs[i])) return false;
+            if (colors != null)
+                for (int i = 0; i < count; ++i)
+                {
+                    Color32 a = entry.colors[i], b = colors[i];
+                    if (a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a) return false;
+                }
+            return true;
+        }
+
+        // At a frame's end: the lines it did not draw go; the rest wait for the next frame.
+        void ReleaseUndrawnLines()
+        {
+            for (int i = lineEntries.Count - 1; i >= 0; --i)
+            {
+                var entry = lineEntries[i];
+                if (entry.drawn && entry.mesh) { entry.drawn = false; continue; }
+                if (entry.mesh) Object.DestroyImmediate(entry.mesh);
+                lineEntries.RemoveAt(i);
+            }
+        }
+
+        void ReleaseLines()
+        {
+            foreach (var entry in lineEntries) if (entry.mesh) Object.DestroyImmediate(entry.mesh);
+            lineEntries.Clear();
         }
 
         // A ground grid under the content: cells at a round step near a tenth of the
@@ -947,7 +997,7 @@ namespace SashaRX.UnityMeshLab
                 AppendEdges(pairs, submeshes[sub], topology[sub]);
             }
             var unique = new List<int>();
-            var seen = new HashSet<ulong>();
+            var seen = new HashSet<ulong>(PackedKeyComparer.Instance);
             for (int i = 0; i + 1 < pairs.Count; i += 2) {
                 if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
                 uint a = (uint)Mathf.Min(pairs[i], pairs[i + 1]), b = (uint)Mathf.Max(pairs[i], pairs[i + 1]);
@@ -1016,6 +1066,7 @@ namespace SashaRX.UnityMeshLab
         {
             VertexChannels.Changed -= InvalidateMesh;
             InvalidateCaches();
+            ReleaseLines();
             utility?.Cleanup(); utility = null;
             foreach (var material in materialLayerMaterials.Values) if (material) Object.DestroyImmediate(material);
             materialLayerMaterials.Clear();

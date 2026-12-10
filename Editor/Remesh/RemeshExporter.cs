@@ -79,37 +79,110 @@ namespace SashaRX.UnityMeshLab
         /// returns the status line. Throws after rolling the folder back on failure.</summary>
         public static string Export(RemeshPipeline pipeline, RemeshSettings settings, string parentFolder, string outputFbxPath = null, bool fbxModel = false)
         {
-            if (pipeline.Nodes.Count == 0 || !pipeline.Has(RemeshPipeline.Stage.Bake)) throw new InvalidOperationException("Nothing to save: run the bake first.");
-            string clean = SafeName(pipeline.ResultName, "Remesh");
-            string folder = AssetDatabase.GenerateUniqueAssetPath(parentFolder + "/" + clean + "_Remesh");
-            bool createdFolder = false, sourceCommitted = false;
-            bool sourceOverwrite = !string.IsNullOrEmpty(outputFbxPath) && System.IO.File.Exists(outputFbxPath);
-            var temporary = new List<Object>();
-            try {
-                var model = new SavedModel(pipeline, settings, sourceOverwrite);
-                string guid = AssetDatabase.CreateFolder(parentFolder, Path.GetFileName(folder));
-                if (string.IsNullOrEmpty(guid)) throw new IOException("Could not create " + folder + ".");
-                createdFolder = true;
-                folder = AssetDatabase.GUIDToAssetPath(guid);
+            string status = null;
+            using var steps = ExportSteps(pipeline, settings, parentFolder, outputFbxPath, fbxModel, said => status = said, sliced: false);
+            while (steps.MoveNext()) { }
+            return status;
+        }
 
-                var names = ExportNames(pipeline.Nodes, model.hierarchy, sourceOverwrite, outputFbxPath);
-                var paths = WriteNodeMaps(folder, pipeline.Nodes, names, model.hierarchy);
-                BuildResultModel(model, pipeline, settings, names, paths, sourceOverwrite, temporary);
-                var ping = WriteResultModel(model, folder, clean, names, outputFbxPath, fbxModel,
-                    () => sourceCommitted = sourceOverwrite);
-                AssetDatabase.SaveAssets();
-                EditorGUIUtility.PingObject(ping);
-                string status = ExportStatus(pipeline, folder, model);
-                UvtLog.Info("[Remesh export] " + status);
-                return status;
-            }
-            catch (Exception e) {
-                ReportFailure(folder, createdFolder, sourceCommitted, e);
-                throw;
+        /// <summary>
+        /// <see cref="Export"/> in the steps of a job: the folder, the maps of each node encoded (on a worker when
+        /// <paramref name="sliced"/>) then written and imported one map a step, the model a node a step, the materials,
+        /// the FBX through <see cref="MeshAssetOperations.WriteModelResultSteps"/> (or the meshes), the prefab and the
+        /// save, each a step. <paramref name="done"/> takes the status line. A failure throws after the folder is rolled
+        /// back; a job cancelled before the FBX write rolls it back too, and from the write on Cancel waits for the end.
+        /// The pipeline's nodes must stand still until the steps end.
+        /// </summary>
+        internal static IEnumerator<float> ExportSteps(RemeshPipeline pipeline, RemeshSettings settings, string parentFolder,
+            string outputFbxPath, bool fbxModel, Action<string> done, bool sliced)
+        {
+            if (pipeline.Nodes.Count == 0 || !pipeline.Has(RemeshPipeline.Stage.Bake)) throw new InvalidOperationException("Nothing to save: run the bake first.");
+            var run = new ExportRun {
+                clean = SafeName(pipeline.ResultName, "Remesh"),
+                sourceOverwrite = !string.IsNullOrEmpty(outputFbxPath) && System.IO.File.Exists(outputFbxPath),
+            };
+            run.folder = AssetDatabase.GenerateUniqueAssetPath(parentFolder + "/" + run.clean + "_Remesh");
+            bool ended = false, failed = false;
+            try {
+                using var body = ExportBody(run, pipeline, settings, parentFolder, outputFbxPath, fbxModel, sliced);
+                while (true)
+                {
+                    bool more;
+                    try { more = body.MoveNext(); }
+                    catch (Exception e) {
+                        failed = true;
+                        ReportFailure(run.folder, run.createdFolder, run.sourceCommitted, e);
+                        throw;
+                    }
+                    if (!more) break;
+                    yield return body.Current;
+                }
+                ended = true;
+                done?.Invoke(run.status);
             }
             finally {
-                DestroyTemporary(temporary);
+                // Left before the end without a failure: the job was cancelled; the steps hold Cancel from the FBX
+                // write on, so nothing of the source was replaced yet.
+                if (!ended && !failed) RollBack(run);
+                DestroyTemporary(run.temporary);
+                if (run.model != null && run.model.scene.IsValid())
+                    UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(run.model.scene);
             }
+        }
+
+        sealed class ExportRun
+        {
+            public string clean, folder, status;
+            public bool sourceOverwrite, createdFolder, sourceCommitted;
+            public readonly List<Object> temporary = new List<Object>();
+            public SavedModel model;
+        }
+
+        static IEnumerator<float> ExportBody(ExportRun run, RemeshPipeline pipeline, RemeshSettings settings, string parentFolder,
+            string outputFbxPath, bool fbxModel, bool sliced)
+        {
+            var model = run.model = new SavedModel(pipeline, settings, run.sourceOverwrite);
+            string guid = AssetDatabase.CreateFolder(parentFolder, Path.GetFileName(run.folder));
+            if (string.IsNullOrEmpty(guid)) throw new IOException("Could not create " + run.folder + ".");
+            run.createdFolder = true;
+            run.folder = AssetDatabase.GUIDToAssetPath(guid);
+            var names = ExportNames(pipeline.Nodes, model.hierarchy, run.sourceOverwrite, outputFbxPath);
+            yield return .02f;
+
+            var nodes = pipeline.Nodes;
+            var paths = new string[nodes.Count][];
+            for (int i = 0; i < nodes.Count; ++i)
+            {
+                int node = i;
+                using (var maps = WriteNodeMapsSteps(run.folder, model.hierarchy ? names[i] + "_" : "", nodes[i].maps, written => paths[node] = written,
+                           sliced, .02f + .3f * i / nodes.Count, .3f / nodes.Count))
+                    while (maps.MoveNext()) yield return maps.Current;
+            }
+
+            if (settings.normalizeSize && model.hierarchy)
+                UvtLog.Warn("[Remesh export] Keep-hierarchy saves keep the source root's scale on the prefab root; 'Normalize saved transform' applies to the single-mesh weld only.");
+            BeginResultModel(model, pipeline, names, run.sourceOverwrite, run.temporary);
+            for (int i = 0; i < nodes.Count; ++i)
+            {
+                CreateNodeAssets(model, nodes[i], i, names[i], paths[i], run.sourceOverwrite, run.temporary);
+                yield return .35f + .1f * (i + 1) / nodes.Count;
+            }
+
+            Object ping = null;
+            using (var result = WriteResultModelSteps(model, run.folder, run.clean, names, outputFbxPath, fbxModel,
+                       () => run.sourceCommitted = run.sourceOverwrite, written => ping = written, sliced))
+                while (result.MoveNext()) yield return .45f + .5f * result.Current;
+            AssetDatabase.SaveAssets();
+            EditorGUIUtility.PingObject(ping);
+            // No step after this one: the files are kept, and a Cancel held through the write finds the steps over.
+            run.status = ExportStatus(pipeline, run.folder, model);
+            UvtLog.Info("[Remesh export] " + run.status);
+        }
+
+        static void RollBack(ExportRun run)
+        {
+            if (run.createdFolder && !run.sourceCommitted && AssetDatabase.IsValidFolder(run.folder)) AssetDatabase.DeleteAsset(run.folder);
+            UvtLog.Info("[Remesh export] Cancelled: nothing saved.");
         }
 
         sealed class SavedModel
@@ -119,6 +192,7 @@ namespace SashaRX.UnityMeshLab
             public readonly Material[] materials;
             public readonly Mesh[] meshes;
             public GameObject root;
+            public UnityEngine.SceneManagement.Scene scene;
             public bool twoSidedWarned;
 
             public SavedModel(RemeshPipeline pipeline, RemeshSettings settings, bool sourceOverwrite)
@@ -144,30 +218,44 @@ namespace SashaRX.UnityMeshLab
             return names;
         }
 
-        static string[][] WriteNodeMaps(string folder, IReadOnlyList<RemeshPipeline.Node> nodes, string[] names, bool hierarchy)
+        // One node's maps: encoded (on a worker when sliced), then each written and imported in a step, then each
+        // importer configured in a step (its own reimport).
+        static IEnumerator<float> WriteNodeMapsSteps(string folder, string prefix, RemeshBaker.Maps maps, Action<string[]> written,
+            bool sliced, float from, float span)
         {
-            // Close the write/import batch before looking up and configuring importers.
-            var paths = new string[nodes.Count][];
-            using (new AssetDatabase.AssetEditingScope())
-                for (int i = 0; i < nodes.Count; ++i)
-                    paths[i] = WriteMaps(folder, hierarchy ? names[i] + "_" : "", nodes[i].maps);
-            using (new AssetDatabase.AssetEditingScope())
-                for (int i = 0; i < nodes.Count; ++i) ConfigureMaps(paths[i], nodes[i].maps.size);
-            return paths;
+            byte[][] encoded = null;
+            if (sliced)
+            {
+                using var wait = UiJob.Wait("Encoding the maps", _ => EncodeAll(maps, onWorker: true), bytes => encoded = bytes, from);
+                while (wait.MoveNext()) yield return wait.Current;
+            }
+            else encoded = EncodeAll(maps, onWorker: false);
+            var paths = new string[MapNames.Length];
+            for (int i = 0; i < paths.Length; ++i)
+            {
+                paths[i] = WriteMap(folder, prefix, i, encoded[i]);
+                yield return from + span * (i + 1) / (2f * paths.Length);
+            }
+            for (int i = 0; i < paths.Length; ++i)
+            {
+                ConfigureMap(paths[i], i, maps.size);
+                yield return from + span * (paths.Length + i + 1) / (2f * paths.Length);
+            }
+            written(paths);
         }
 
-        static void BuildResultModel(SavedModel model, RemeshPipeline pipeline, RemeshSettings settings,
-            string[] names, string[][] paths, bool sourceOverwrite, List<Object> temporary)
+        // Starts the model: its root; the nodes are added by CreateNodeAssets one at a time.
+        static void BeginResultModel(SavedModel model, RemeshPipeline pipeline, string[] names, bool sourceOverwrite, List<Object> temporary)
         {
-            if (settings.normalizeSize && model.hierarchy)
-                UvtLog.Warn("[Remesh export] Keep-hierarchy saves keep the source root's scale on the prefab root; 'Normalize saved transform' applies to the single-mesh weld only.");
             string clean = SafeName(pipeline.ResultName, "Remesh");
             model.root = new GameObject(sourceOverwrite && !model.hierarchy ? names[0] : clean + "_LOD0");
             temporary.Add(model.root);
+            // The steps yield while the model stands: it waits in a preview scene of its own, never in the user's
+            // scene, where a save meanwhile would keep it. Its nodes join it there as they are parented to it.
+            model.scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(model.root, model.scene);
             model.root.transform.localScale = model.normalize || sourceOverwrite ? Vector3.one : pipeline.RootScale;
             model.root.transform.localRotation = model.normalize || sourceOverwrite ? Quaternion.identity : pipeline.RootRotation;
-            for (int i = 0; i < pipeline.Nodes.Count; ++i)
-                CreateNodeAssets(model, pipeline.Nodes[i], i, names[i], paths[i], sourceOverwrite, temporary);
         }
 
         static void CreateNodeAssets(SavedModel model, RemeshPipeline.Node node, int index, string name,
@@ -213,24 +301,37 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static Object WriteResultModel(SavedModel model, string folder, string clean, string[] names,
-            string outputFbxPath, bool fbxModel, Action committed)
+        static IEnumerator<float> WriteResultModelSteps(SavedModel model, string folder, string clean, string[] names,
+            string outputFbxPath, bool fbxModel, Action committed, Action<Object> written, bool sliced)
         {
             string prefabPath = Path.Combine(folder, clean + ".prefab").Replace('\\', '/');
-            using (new AssetDatabase.AssetEditingScope())
-                for (int i = 0; i < names.Length; ++i)
-                    AssetDatabase.CreateAsset(model.materials[i], Path.Combine(folder, names[i] + ".mat").Replace('\\', '/'));
+            for (int i = 0; i < names.Length; ++i)
+            {
+                AssetDatabase.CreateAsset(model.materials[i], Path.Combine(folder, names[i] + ".mat").Replace('\\', '/'));
+                yield return .1f * (i + 1) / names.Length;
+            }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (!model.hierarchy || outputFbxPath != null || fbxModel)
-                return ExportFbx(outputFbxPath ?? Path.Combine(folder, clean + ".fbx").Replace('\\', '/'), model.root, model.materials, prefabPath,
-                    model.normalize || model.sourceOverwrite, committed);
+            {
+                // From the write on, Cancel waits for the end: a replaced source with no prefab or a half-saved folder is worse than a wait.
+                using (UiJob.HoldCancel())
+                using (var fbx = ExportFbxSteps(outputFbxPath ?? Path.Combine(folder, clean + ".fbx").Replace('\\', '/'), model.root, model.materials, prefabPath,
+                           model.normalize || model.sourceOverwrite, committed, written, sliced))
+                    while (fbx.MoveNext()) yield return .1f + .9f * fbx.Current;
+                yield break;
+            }
 #endif
-            using (new AssetDatabase.AssetEditingScope())
+            using (UiJob.HoldCancel())
+            {
                 for (int i = 0; i < names.Length; ++i)
+                {
                     AssetDatabase.CreateAsset(model.meshes[i], Path.Combine(folder, names[i] + "_LOD0.asset").Replace('\\', '/'));
-            PrefabUtility.SaveAsPrefabAsset(model.root, prefabPath, out bool success);
-            if (!success) throw new IOException("Prefab save failed.");
-            return AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                    yield return .1f + .6f * (i + 1) / names.Length;
+                }
+                PrefabUtility.SaveAsPrefabAsset(model.root, prefabPath, out bool success);
+                if (!success) throw new IOException("Prefab save failed.");
+                written(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath));
+            }
         }
 
         static string ExportStatus(RemeshPipeline pipeline, string folder, SavedModel model)
@@ -261,10 +362,12 @@ namespace SashaRX.UnityMeshLab
         // channel re-save of a source FBX, so the isolated-export core's same-vertex-
         // count snapshot contract does not apply; a failed export still rolls the
         // whole folder back.
-        static Object ExportFbx(string fbxPath, GameObject root, Material[] materials, string prefabPath,
-            bool normalizedTransforms, Action committed)
+        static IEnumerator<float> ExportFbxSteps(string fbxPath, GameObject root, Material[] materials, string prefabPath,
+            bool normalizedTransforms, Action committed, Action<Object> written, bool sliced)
         {
-            MeshAssetOperations.WriteModelResult(fbxPath, root, materials, normalizedTransforms, committed);
+            using (var write = MeshAssetOperations.WriteModelResultSteps(fbxPath, root, materials, normalizedTransforms, committed, null, sliced))
+                while (write.MoveNext()) yield return .9f * write.Current;
+            yield return .9f;
             var fbxRoot = AssetDatabase.LoadMainAssetAtPath(fbxPath) as GameObject;
             if (!fbxRoot) throw new IOException("FBX reimport failed.");
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(fbxRoot);
@@ -276,7 +379,7 @@ namespace SashaRX.UnityMeshLab
                 if (!success) throw new IOException("Prefab save failed.");
             }
             finally { Object.DestroyImmediate(instance); }
-            return fbxRoot;
+            written(fbxRoot);
         }
 #endif
 
@@ -319,26 +422,19 @@ namespace SashaRX.UnityMeshLab
             return string.IsNullOrWhiteSpace(clean) ? fallback : clean;
         }
 
-        // Writes and imports the five maps; call inside an AssetEditingScope. These are
-        // new exports in a uniquely created folder, never source-asset writes.
-        static string[] WriteMaps(string folder, string prefix, RemeshBaker.Maps maps)
+        // Writes and imports one of the five maps. These are new exports in a uniquely
+        // created folder, never source-asset writes.
+        static string WriteMap(string folder, string prefix, int index, byte[] bytes)
         {
-            var paths = new string[MapNames.Length];
-            for (int i = 0; i < paths.Length; ++i) {
-                paths[i] = folder + "/" + prefix + MapNames[i] + (i == EmissionMap ? ".exr" : ".png");
-                File.WriteAllBytes(paths[i], Encode(maps, i));
-                AssetDatabase.ImportAsset(paths[i]);
-            }
-            return paths;
+            string path = folder + "/" + prefix + MapNames[index] + (index == EmissionMap ? ".exr" : ".png");
+            File.WriteAllBytes(path, bytes);
+            AssetDatabase.ImportAsset(path);
+            return path;
         }
 
         // Base color is sRGB, the normal map a normal map, the rest linear data.
-        static void ConfigureMaps(string[] paths, int size)
-        {
-            for (int i = 0; i < paths.Length; ++i)
-                TextureAssets.Configure(paths[i],
-                    i == 0 ? TextureAssets.Kind.Color : i == 1 ? TextureAssets.Kind.NormalMap : TextureAssets.Kind.Linear, size);
-        }
+        static void ConfigureMap(string path, int index, int size) =>
+            TextureAssets.Configure(path, index == 0 ? TextureAssets.Kind.Color : index == 1 ? TextureAssets.Kind.NormalMap : TextureAssets.Kind.Linear, size);
 
         static Material CreateMaterial(Shader shader, bool urp, bool unlit, string name, string[] paths)
         {
@@ -392,11 +488,20 @@ namespace SashaRX.UnityMeshLab
             MeshTransform.BakeMatrix(mesh, Matrix4x4.Scale(scale));
         }
 
-        static byte[] Encode(RemeshBaker.Maps maps, int index)
+        // The five maps' files. onWorker: straight from the buffers, no texture (safe on a worker thread).
+        static byte[][] EncodeAll(RemeshBaker.Maps maps, bool onWorker)
         {
+            var bytes = new byte[MapNames.Length][];
+            for (int i = 0; i < bytes.Length; ++i) bytes[i] = Encode(maps, i, onWorker);
+            return bytes;
+        }
+
+        static byte[] Encode(RemeshBaker.Maps maps, int index, bool onWorker)
+        {
+            var pixels = index == 0 ? maps.color : index == 1 ? maps.normal : index == 2 ? maps.metal : maps.ao;
             var bytes = index == EmissionMap
-                ? TextureAssets.EncodeExr(maps.emission, maps.size, maps.size)
-                : TextureAssets.EncodePng(index == 0 ? maps.color : index == 1 ? maps.normal : index == 2 ? maps.metal : maps.ao, maps.size, maps.size);
+                ? onWorker ? TextureAssets.EncodeExrPixels(maps.emission, maps.size, maps.size) : TextureAssets.EncodeExr(maps.emission, maps.size, maps.size)
+                : onWorker ? TextureAssets.EncodePngPixels(pixels, maps.size, maps.size) : TextureAssets.EncodePng(pixels, maps.size, maps.size);
             // A missing or mis-sized buffer is a bake bug; say which map, and let the
             // export roll its folder back as it does for every other failure.
             if (bytes == null) throw new InvalidOperationException($"Map '{MapNames[index]}' has no {maps.size}×{maps.size} pixel buffer to write.");

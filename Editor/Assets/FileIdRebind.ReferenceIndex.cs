@@ -156,6 +156,31 @@ namespace SashaRX.UnityMeshLab
                 return users;
             }
 
+            /// <summary>
+            /// The GUIDs <paramref name="file"/> names, directly or through the indexed files it names, that the index
+            /// lists no file for (scripts, textures, and a package's prefabs and assets): the chain past them is not in it.
+            /// Null when the chain reaches a binary file whose names the index does not hold (<see cref="BinaryToAsk"/>).
+            /// </summary>
+            internal HashSet<string> NamesOutside(string file)
+            {
+                Index();
+                var outside = new HashSet<string>(StringComparer.Ordinal);
+                var seen = new HashSet<string>(StringComparer.Ordinal) { file };
+                var pending = new Queue<string>();
+                pending.Enqueue(file);
+                while (pending.Count > 0)
+                {
+                    if (!entries.TryGetValue(pending.Dequeue(), out var entry)) continue;
+                    if (entry.binary && (!entry.namesRead || entry.reachesOutside)) return null;
+                    foreach (string g in entry.names)
+                    {
+                        if (fileOf.TryGetValue(g, out string next)) { if (seen.Add(next)) pending.Enqueue(next); }
+                        else outside.Add(g);
+                    }
+                }
+                return outside;
+            }
+
             void Index()
             {
                 if (namedBy != null) return;

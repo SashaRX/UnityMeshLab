@@ -62,7 +62,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // Inside the compiler's test scope. Ignored without com.unity.burst or with its compilation off; with it on, the kernel
         // must run compiled.
-        private static void RequireCompiledBurst()
+        internal static void RequireCompiledBurst()
         {
             var sees = VisibilityRayAcceleration.sees;
             var enabled = VisibilityRayAcceleration.enabled;

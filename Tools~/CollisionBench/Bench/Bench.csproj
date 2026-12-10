@@ -30,6 +30,8 @@
     <Compile Include="../../../Tests/Editor/CollisionPartCacheTests.cs" LinkBase="Tests" />
     <Compile Include="../../../Tests/Editor/CollisionTestShapes.cs" LinkBase="Tests" />
     <Compile Include="../../../Tests/Editor/CollisionReportTests.cs" LinkBase="Tests" />
+    <Compile Include="../../../Tests/Editor/CollisionOpenRepairTests.cs" LinkBase="Tests" />
+    <Compile Include="../../../Tests/Editor/TriangleBvhBuildTests.cs" LinkBase="Tests" />
     <PackageReference Include="NUnit" Version="3.13.3" />
     <PackageReference Include="NUnitLite" Version="3.13.3" />
   </ItemGroup>

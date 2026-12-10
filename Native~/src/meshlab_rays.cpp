@@ -48,6 +48,7 @@ struct Scene
     RTCScene scene = nullptr;
     const V3* vertices = nullptr;   // Embree's own copies, alive with the scene
     const int* indices = nullptr;
+    int triangleCount = 0;
     // The holes, when any: per triangle its mask (-1 solid), per vertex its UV, the masks and their texels.
     std::vector<int> maskOf;
     std::vector<Uv> uvs;
@@ -118,12 +119,36 @@ bool Occluded(const Scene& s, const Ray& q)
     return r.tfar < 0;
 }
 
-Hit Intersect(const Scene& s, const Ray& q)
+// A query's own choice of triangles: allowed[t] != 0 takes triangle t, 0 leaves it out (null: every triangle).
+struct AllowContext { RTCRayQueryContext base; const uint8_t* allowed; };
+
+void AllowFilter(const RTCFilterFunctionNArguments* args)
+{
+    const auto* c = reinterpret_cast<const AllowContext*>(args->context);
+    for (unsigned lane = 0; lane < args->N; lane++)
+        if (args->valid[lane] == -1 && !c->allowed[RTCHitN_primID(args->hit, args->N, lane)]) args->valid[lane] = 0;
+}
+
+// The closest hit at minDistance or farther, on the allowed triangles.
+Hit Intersect(const Scene& s, const Ray& q, float minDistance = 0, const uint8_t* allowed = nullptr)
 {
     if (!(q.maxDistance > 0)) return { -1, 0, 0, 0 };
     RTCRayHit rh; SetRay(rh.ray, q);
+    if (minDistance > 0) rh.ray.tnear = minDistance;
     rh.hit.geomID = RTC_INVALID_GEOMETRY_ID; rh.hit.primID = RTC_INVALID_GEOMETRY_ID; rh.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
-    rtcIntersect1(s.scene, &rh);
+    if (allowed)
+    {
+        AllowContext c;
+        rtcInitRayQueryContext(&c.base);
+        c.allowed = allowed;
+        RTCIntersectArguments a;
+        rtcInitIntersectArguments(&a);
+        a.context = &c.base;
+        a.filter = AllowFilter;
+        a.flags = RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER;
+        rtcIntersect1(s.scene, &rh, &a);
+    }
+    else rtcIntersect1(s.scene, &rh);
     if (rh.hit.geomID == RTC_INVALID_GEOMETRY_ID) return { -1, 0, 0, 0 };
     return { (int)rh.hit.primID, rh.ray.tfar, rh.hit.u, rh.hit.v };
 }
@@ -158,11 +183,12 @@ V3 Closest(V3 p, V3 a, V3 b, V3 c)
     return Mad(Mad(a, vb * denom, ab), vc * denom, ac);
 }
 
-struct NearContext { const Scene* scene; Near best; };
+struct NearContext { const Scene* scene; Near best; const uint8_t* allowed; };
 
 bool NearPrimitive(RTCPointQueryFunctionArguments* args)
 {
     auto& c = *static_cast<NearContext*>(args->userPtr);
+    if (c.allowed && !c.allowed[args->primID]) return false;
     const int* t = c.scene->indices + (size_t)args->primID * 3;
     V3 p { args->query->x, args->query->y, args->query->z };
     V3 q = Closest(p, c.scene->vertices[t[0]], c.scene->vertices[t[1]], c.scene->vertices[t[2]]);
@@ -178,11 +204,11 @@ bool NearPrimitive(RTCPointQueryFunctionArguments* args)
     return false;
 }
 
-Near Nearest(const Scene& s, V3 p, float maxDistance)
+Near Nearest(const Scene& s, V3 p, float maxDistance, const uint8_t* allowed = nullptr)
 {
     bool bounded = maxDistance > 0 && maxDistance < 1e18f;
     RTCPointQuery q { p.x, p.y, p.z, 0, bounded ? maxDistance : INFINITY };
-    NearContext c { &s, { -1, bounded ? maxDistance * maxDistance : FLT_MAX, { 0, 0, 0 } } };
+    NearContext c { &s, { -1, bounded ? maxDistance * maxDistance : FLT_MAX, { 0, 0, 0 } }, allowed };
     RTCPointQueryContext context;
     rtcInitPointQueryContext(&context);
     rtcPointQuery(s.scene, &q, &context, NearPrimitive, &c);
@@ -192,7 +218,7 @@ Near Nearest(const Scene& s, V3 p, float maxDistance)
 } // namespace
 
 // The ABI's version: the managed side refuses a library that answers another.
-MESHLAB_RAYS_API int meshLabRaysVersion() { return 2; }
+MESHLAB_RAYS_API int meshLabRaysVersion() { return 3; }
 
 // A scene of the triangles, or null (no device, bad input, Embree's error). The arrays are copied: the caller's may go.
 // An index out of range is taken as 0 (a triangle on the first vertex), as the managed side refuses such input first.
@@ -253,6 +279,9 @@ MESHLAB_RAYS_API void* meshLabRaysCreateClipped(const V3* vertices, int vertexCo
         }
         else s->maskOf.clear();
     }
+    // A query may bring its own filter (the triangles it takes: meshLabRaysIntersectAllowed1).
+    rtcSetGeometryEnableFilterFunctionFromArguments(g, true);
+    s->triangleCount = triangleCount;
     rtcCommitGeometry(g);
     rtcAttachGeometry(s->scene, g);
     rtcReleaseGeometry(g);
@@ -278,6 +307,29 @@ MESHLAB_RAYS_API int meshLabRaysIntersect1(const void* scene, const Ray* ray, Hi
 {
     if (!scene || !ray || !hit) return 0;
     *hit = Intersect(*static_cast<const Scene*>(scene), *ray);
+    return 1;
+}
+
+// The closest hit at minDistance or farther among the triangles allowed takes (allowed[t] != 0; allowedCount at least the
+// scene's triangles, else nothing is answered: 0).
+MESHLAB_RAYS_API int meshLabRaysIntersectAllowed1(const void* scene, const Ray* ray, float minDistance, const uint8_t* allowed,
+    int allowedCount, Hit* hit)
+{
+    if (!scene || !ray || !hit) return 0;
+    const auto& s = *static_cast<const Scene*>(scene);
+    if (allowed && allowedCount < s.triangleCount) return 0;
+    *hit = Intersect(s, *ray, minDistance, allowed);
+    return 1;
+}
+
+// The nearest point among the triangles allowed takes; maxDistance as meshLabRaysNearest1.
+MESHLAB_RAYS_API int meshLabRaysNearestAllowed1(const void* scene, const V3* point, float maxDistance, const uint8_t* allowed,
+    int allowedCount, Near* nearest)
+{
+    if (!scene || !point || !nearest) return 0;
+    const auto& s = *static_cast<const Scene*>(scene);
+    if (allowed && allowedCount < s.triangleCount) return 0;
+    *nearest = Nearest(s, *point, maxDistance, allowed);
     return 1;
 }
 

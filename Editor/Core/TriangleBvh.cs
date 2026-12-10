@@ -47,11 +47,8 @@ namespace SashaRX.UnityMeshLab
         const int MAX_LEAF = 8, MIN_SPLIT = 3, BINS = 8;
         const float C_TRAV = 1f, C_INT = 1f;
 
-        // Per face, for the build only: bounds and centroid; plus the SAH bin scratch.
+        // Per face, for the build only: bounds and centroid (each builder keeps its SAH bin scratch).
         readonly Vector3[] faceMin, faceMax, faceCentroid;
-        readonly int[] binCount = new int[BINS], leftCount = new int[BINS - 1], rightCount = new int[BINS - 1];
-        readonly float[] leftArea = new float[BINS - 1], rightArea = new float[BINS - 1];
-        readonly Vector3[] binMin = new Vector3[BINS], binMax = new Vector3[BINS];
 
         // Checked at every node of the build, so a caller on a worker can give a large build up.
         readonly System.Threading.CancellationToken buildCancel;
@@ -80,7 +77,8 @@ namespace SashaRX.UnityMeshLab
             nodes = new Node[Math.Max(1, faceCount * 2)];
             nodeCount = 0;
             if (faceCount == 0) { nodes[nodeCount++] = new Node { left = -1, right = -1, triStart = 0, triCount = 0 }; }
-            else BuildRecursive(0, faceCount);
+            else if (BuildOnCores && faceCount >= ParallelFaces && Environment.ProcessorCount > 1) BuildParallel(faceCount);
+            else { var builder = new Builder(this, nodes); builder.Build(0, faceCount); nodeCount = builder.count; }
             faceMin = faceMax = faceCentroid = null;
         }
         // Broad phase for proposed LOD faces. Returns local triangle IDs.
@@ -152,6 +150,71 @@ namespace SashaRX.UnityMeshLab
             var best = new HitResult { triangleIndex = -1, distSq = maxDist * maxDist };
             FindNearestRecursive(0, queryPoint, ref best);
             return best;
+        }
+
+        /// <summary>Whether some triangle comes nearer to the point than the square root of
+        /// <paramref name="distanceSq"/>: what <see cref="FindNearest(Vector3, float)"/> finds a triangle
+        /// for, answered at the first such triangle instead of the nearest.</summary>
+        internal bool AnyWithin(Vector3 point, float distanceSq) => nodes != null && nodes.Length > 0 && AnyWithinRecursive(0, point, distanceSq);
+
+        /// <summary>
+        /// <see cref="AnyWithin(Vector3, float)"/> for a walk of points one after another: the triangle the
+        /// last answer found (<paramref name="hint"/>, -1 for none) is tried first, and the one found is kept
+        /// there, so a point beside the last one is mostly answered by one triangle. Same answer.
+        /// </summary>
+        internal bool AnyWithin(Vector3 point, float distanceSq, ref int hint)
+        {
+            if (nodes == null || nodes.Length == 0) return false;
+            if (hint >= 0 && hint * 3 + 2 < tris.Length)
+            {
+                int i0 = tris[hint * 3], i1 = tris[hint * 3 + 1], i2 = tris[hint * 3 + 2];
+                if ((ClosestPointOnTriangle(point, verts[i0], verts[i1], verts[i2], out _) - point).sqrMagnitude < distanceSq) return true;
+            }
+            int found = AnyWithinFound(0, point, distanceSq);
+            if (found >= 0) hint = found;
+            return found >= 0;
+        }
+
+        int AnyWithinFound(int index, Vector3 point, float distanceSq)
+        {
+            ref Node node = ref nodes[index];
+            if (AabbDistSq(node.bMin, node.bMax, point) >= distanceSq) return -1;
+            if (node.left != -1)
+            {
+                int near = node.left, far = node.right;
+                if (AabbDistSq(nodes[far].bMin, nodes[far].bMax, point) < AabbDistSq(nodes[near].bMin, nodes[near].bMax, point))
+                    (near, far) = (far, near);
+                int found = AnyWithinFound(near, point, distanceSq);
+                return found >= 0 ? found : AnyWithinFound(far, point, distanceSq);
+            }
+            for (int i = node.triStart; i < node.triStart + node.triCount; i++)
+            {
+                int f = triIndices[i];
+                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
+                if ((ClosestPointOnTriangle(point, verts[i0], verts[i1], verts[i2], out _) - point).sqrMagnitude < distanceSq) return f;
+            }
+            return -1;
+        }
+
+        bool AnyWithinRecursive(int index, Vector3 point, float distanceSq)
+        {
+            ref Node node = ref nodes[index];
+            if (AabbDistSq(node.bMin, node.bMax, point) >= distanceSq) return false;
+            if (node.left != -1)
+            {
+                // The nearer box first: a triangle there ends the search soonest.
+                int near = node.left, far = node.right;
+                if (AabbDistSq(nodes[far].bMin, nodes[far].bMax, point) < AabbDistSq(nodes[near].bMin, nodes[near].bMax, point))
+                    (near, far) = (far, near);
+                return AnyWithinRecursive(near, point, distanceSq) || AnyWithinRecursive(far, point, distanceSq);
+            }
+            for (int i = node.triStart; i < node.triStart + node.triCount; i++)
+            {
+                int f = triIndices[i];
+                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
+                if ((ClosestPointOnTriangle(point, verts[i0], verts[i1], verts[i2], out _) - point).sqrMagnitude < distanceSq) return true;
+            }
+            return false;
         }
 
         internal HitResult FindNearestExceptTriangle(Vector3 queryPoint, int excludedTriangle)
@@ -359,7 +422,8 @@ namespace SashaRX.UnityMeshLab
             preferredT = Mathf.Min(preferredT, maxDist);
             float distance = Mathf.Max(preferredT, maxDist - preferredT);
             var frame = new RayFrame(direction);
-            RaycastTargetRecursive(0, origin, direction, in frame, maxDist, preferredT,
+            if (!RayTargetAabb(origin, direction, nodes[0].bMin, nodes[0].bMax, maxDist, preferredT, out float rootBound)) return best;
+            RaycastTargetRecursive(0, rootBound, origin, direction, in frame, maxDist, preferredT,
                 faceNormals, eitherSide, ref distance, ref best);
             return best;
         }
@@ -381,30 +445,157 @@ namespace SashaRX.UnityMeshLab
         // the cheapest plane by surface-area heuristic; the split only happens when it
         // beats testing the whole node. A midpoint split keeps the tree balanced where
         // the SAH finds nothing (coincident centroids).
-        int BuildRecursive(int start, int count)
+        // A large build: the top levels split on this thread, the subtrees below them built on
+        // the cores, each by its own builder over its own range of faces (a split only reorders
+        // the faces of its range), then laid out in the order one thread gives them. Every split
+        // is the one a single thread would make, so the tree is the same node for node.
+        const int ParallelFaces = 1 << 16, ParallelDepth = 4, JobFaces = 1 << 13;
+
+        // Off: every build on the calling thread (the tests compare the two trees).
+        internal static bool BuildOnCores { get; set; } = true;
+
+        sealed class Part
         {
-            buildCancel.ThrowIfCancellationRequested();
+            internal int start, count, topIndex = -1;
+            internal Part left, right;
+            internal Builder job;
+        }
+
+        void BuildParallel(int faceCount)
+        {
+            var top = new Builder(this, new Node[64]);
+            var jobs = new System.Collections.Generic.List<Part>();
+            var root = Plan(top, 0, faceCount, 0, jobs);
+            var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) };
+            try
+            {
+                System.Threading.Tasks.Parallel.ForEach(jobs, options, part =>
+                {
+                    part.job = new Builder(this, new Node[part.count]);
+                    part.job.Build(part.start, part.count);
+                });
+            }
+            catch (AggregateException e)
+            {
+                // A cancel reads as on one thread: the OperationCanceledException itself.
+                Exception first = e.InnerExceptions[0];
+                foreach (var inner in e.InnerExceptions) if (inner is OperationCanceledException) { first = inner; break; }
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
+            }
+            nodeCount = 0;
+            Emit(root, top);
+        }
+
+        Part Plan(Builder top, int start, int count, int depth, System.Collections.Generic.List<Part> jobs)
+        {
+            var part = new Part { start = start, count = count };
+            if (depth >= ParallelDepth || count < JobFaces) { jobs.Add(part); return part; }
+            part.topIndex = top.Alloc();
+            if (!top.Split(part.topIndex, start, count, out int mid)) return part;
+            part.left = Plan(top, start, mid - start, depth + 1, jobs);
+            part.right = Plan(top, mid, start + count - mid, depth + 1, jobs);
+            return part;
+        }
+
+        int Emit(Part part, Builder top)
+        {
+            if (part.job != null)
+            {
+                int offset = nodeCount;
+                var built = part.job.nodes;
+                for (int i = 0; i < part.job.count; i++)
+                {
+                    Node node = built[i];
+                    if (node.left != -1) { node.left += offset; node.right += offset; }
+                    nodes[offset + i] = node;
+                }
+                nodeCount += part.job.count;
+                return offset;
+            }
             int idx = nodeCount++;
+            nodes[idx] = top.nodes[part.topIndex];
+            if (part.left != null)
+            {
+                int left = Emit(part.left, top);
+                int right = Emit(part.right, top);
+                nodes[idx].left = left; nodes[idx].right = right;
+            }
+            return idx;
+        }
+
+        // One builder per thread of the build: its own SAH scratch and its own nodes, numbered
+        // from 0 in the order a build from its range alone would give them (depth first, a node
+        // before its left subtree, the left before the right).
+        sealed class Builder
+        {
+            internal Node[] nodes;
+            internal int count;
+            readonly int[] triIndices;
+            readonly Vector3[] faceMin, faceMax, faceCentroid;
+            readonly System.Threading.CancellationToken cancel;
+            readonly int[] binCount = new int[BINS], leftCount = new int[BINS - 1], rightCount = new int[BINS - 1];
+            readonly float[] leftArea = new float[BINS - 1], rightArea = new float[BINS - 1];
+            readonly Vector3[] binMin = new Vector3[BINS], binMax = new Vector3[BINS];
+            readonly int[] axisCount = new int[3 * BINS];
+            readonly Vector3[] axisMin = new Vector3[3 * BINS], axisMax = new Vector3[3 * BINS];
+
+            internal Builder(TriangleBvh tree, Node[] nodes)
+            {
+                this.nodes = nodes;
+                triIndices = tree.triIndices;
+                faceMin = tree.faceMin; faceMax = tree.faceMax; faceCentroid = tree.faceCentroid;
+                cancel = tree.buildCancel;
+            }
+
+            internal int Alloc()
+            {
+                if (count == nodes.Length) Array.Resize(ref nodes, nodes.Length * 2);
+                return count++;
+            }
+
+            internal int Build(int start, int count)
+            {
+                int idx = Alloc();
+                if (!Split(idx, start, count, out int mid)) return idx;
+                int left = Build(start, mid - start);
+                int right = Build(mid, start + count - mid);
+                nodes[idx].left = left; nodes[idx].right = right;
+                return idx;
+            }
+
+            // Node idx over the faces [start, start + count): its bounds, and either a leaf (false)
+            // or, its faces partitioned, the split at mid with its children still to build (true).
+            internal bool Split(int idx, int start, int count, out int mid)
+            {
+            cancel.ThrowIfCancellationRequested();
             ref Node node = ref nodes[idx];
             ComputeBounds(start, count, out node.bMin, out node.bMax, out Vector3 cMin, out Vector3 cMax);
             node.left = -1; node.right = -1;
-            if (count < MIN_SPLIT) { node.triStart = start; node.triCount = count; return idx; }
+            mid = start;
+            if (count < MIN_SPLIT) { node.triStart = start; node.triCount = count; return false; }
 
             int bestAxis = -1, bestBin = -1; float bestCost = float.MaxValue;
             Vector3 cExtent = cMax - cMin;
+            // The faces binned along the three axes in one pass over them: each axis's bins take
+            // the faces in the same order as a pass of their own would, so every bin is as it was.
+            bool binX = cExtent.x > 0f, binY = cExtent.y > 0f, binZ = cExtent.z > 0f;
+            float scaleX = BINS / cExtent.x, scaleY = BINS / cExtent.y, scaleZ = BINS / cExtent.z;
+            for (int b = 0; b < 3 * BINS; b++) { axisCount[b] = 0; axisMin[b] = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue); axisMax[b] = new Vector3(float.MinValue, float.MinValue, float.MinValue); }
+            for (int i = start; i < start + count; i++)
+            {
+                int f = triIndices[i];
+                Vector3 centroid = faceCentroid[f], fMin = faceMin[f], fMax = faceMax[f];
+                if (binX) Bin(Math.Min(BINS - 1, (int)((centroid.x - cMin.x) * scaleX)), in fMin, in fMax);
+                if (binY) Bin(BINS + Math.Min(BINS - 1, (int)((centroid.y - cMin.y) * scaleY)), in fMin, in fMax);
+                if (binZ) Bin(2 * BINS + Math.Min(BINS - 1, (int)((centroid.z - cMin.z) * scaleZ)), in fMin, in fMax);
+            }
             for (int axis = 0; axis < 3; axis++)
             {
                 float extent = GetComponent(cExtent, axis);
                 if (extent <= 0f) continue;
-                float scale = BINS / extent, origin = GetComponent(cMin, axis);
-                for (int b = 0; b < BINS; b++) { binCount[b] = 0; binMin[b] = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue); binMax[b] = new Vector3(float.MinValue, float.MinValue, float.MinValue); }
-                for (int i = start; i < start + count; i++)
-                {
-                    int f = triIndices[i];
-                    int b = Math.Min(BINS - 1, (int)((GetComponent(faceCentroid[f], axis) - origin) * scale));
-                    binCount[b]++;
-                    binMin[b] = Vector3.Min(binMin[b], faceMin[f]); binMax[b] = Vector3.Max(binMax[b], faceMax[f]);
-                }
+                Array.Copy(axisCount, axis * BINS, binCount, 0, BINS);
+                Array.Copy(axisMin, axis * BINS, binMin, 0, BINS);
+                Array.Copy(axisMax, axis * BINS, binMax, 0, BINS);
                 // Sweep from both ends: area and count of everything left / right of each plane.
                 Vector3 lMin = binMin[0], lMax = binMax[0]; int lCount = 0;
                 for (int b = 0; b < BINS - 1; b++)
@@ -430,7 +621,6 @@ namespace SashaRX.UnityMeshLab
 
             float nodeArea = HalfArea(node.bMin, node.bMax);
             bool split = bestAxis >= 0 && nodeArea > 0f && C_TRAV + C_INT * bestCost / nodeArea < C_INT * count;
-            int mid = start;
             if (split)
             {
                 float plane = GetComponent(cMin, bestAxis) + (bestBin + 1) * GetComponent(cExtent, bestAxis) / BINS;
@@ -439,7 +629,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (!split)
             {
-                if (count <= MAX_LEAF) { node.triStart = start; node.triCount = count; return idx; }
+                if (count <= MAX_LEAF) { node.triStart = start; node.triCount = count; return false; }
                 // Forced split for oversize leaves the SAH would not cut: the middle of
                 // the longest centroid axis, or the middle of the range when all coincide.
                 int axis = 0;
@@ -449,16 +639,13 @@ namespace SashaRX.UnityMeshLab
                 if (mid == start || mid == start + count) mid = start + count / 2;
             }
             node.triStart = -1; node.triCount = 0;
-            int left = BuildRecursive(start, mid - start);
-            int right = BuildRecursive(mid, start + count - mid);
-            nodes[idx].left = left; nodes[idx].right = right;   // `node` may be stale after recursion (no realloc, but be explicit)
-            return idx;
+            return true;
         }
 
-        static float HalfArea(Vector3 min, Vector3 max)
+        void Bin(int b, in Vector3 fMin, in Vector3 fMax)
         {
-            Vector3 e = max - min;
-            return e.x * e.y + e.y * e.z + e.z * e.x;
+            axisCount[b]++;
+            Grow(ref axisMin[b], ref axisMax[b], in fMin, in fMax);
         }
 
         int Partition(int start, int count, int axis, float splitVal)
@@ -487,9 +674,24 @@ namespace SashaRX.UnityMeshLab
             for (int i = start; i < start + count; i++)
             {
                 int f = triIndices[i];
-                bMin = Vector3.Min(bMin, faceMin[f]); bMax = Vector3.Max(bMax, faceMax[f]);
-                cMin = Vector3.Min(cMin, faceCentroid[f]); cMax = Vector3.Max(cMax, faceCentroid[f]);
+                Grow(ref bMin, ref bMax, in faceMin[f], in faceMax[f]);
+                Grow(ref cMin, ref cMax, in faceCentroid[f], in faceCentroid[f]);
             }
+        }
+        }
+
+        // Vector3.Min / Vector3.Max in place, component by component as Mathf.Min / Mathf.Max
+        // compare (a < b ? a : b), so a box grows to the same floats, NaN included, without the copies.
+        static void Grow(ref Vector3 min, ref Vector3 max, in Vector3 lo, in Vector3 hi)
+        {
+            min.x = min.x < lo.x ? min.x : lo.x; min.y = min.y < lo.y ? min.y : lo.y; min.z = min.z < lo.z ? min.z : lo.z;
+            max.x = max.x > hi.x ? max.x : hi.x; max.y = max.y > hi.y ? max.y : hi.y; max.z = max.z > hi.z ? max.z : hi.z;
+        }
+
+        static float HalfArea(Vector3 min, Vector3 max)
+        {
+            Vector3 e = max - min;
+            return e.x * e.y + e.y * e.z + e.z * e.x;
         }
 
         void FindNearestRecursive(int nodeIdx, Vector3 q, ref HitResult best, int excludedTriangle = -1)
@@ -730,12 +932,13 @@ namespace SashaRX.UnityMeshLab
             if (second >= 0) RaycastFacingRecursive(second, origin, dir, in frame, fNrm, eitherSide, ref best);
         }
 
-        void RaycastTargetRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame,
+        // bound: the node's RayTargetAabb distance, as its parent (or the caller, for the root) worked it out
+        // for the node's box, which the ray enters: the test is the same on the way in, so it is not made twice.
+        void RaycastTargetRecursive(int nodeIdx, float bound, Vector3 origin, Vector3 dir, in RayFrame frame,
             float maxT, float preferredT, Vector3[] fNrm, bool[] eitherSide, ref float distance, ref RayHit best)
         {
             ref Node node = ref nodes[nodeIdx];
-            if (!RayTargetAabb(origin, dir, node.bMin, node.bMax, maxT, preferredT, out float bound)
-                || bound > distance) return;
+            if (bound > distance) return;
             if (node.left == -1) {
                 for (int i = node.triStart; i < node.triStart + node.triCount; ++i) {
                     int f = triIndices[i];
@@ -758,10 +961,13 @@ namespace SashaRX.UnityMeshLab
             ref Node left = ref nodes[node.left]; ref Node right = ref nodes[node.right];
             bool hitL = RayTargetAabb(origin, dir, left.bMin, left.bMax, maxT, preferredT, out float dl);
             bool hitR = RayTargetAabb(origin, dir, right.bMin, right.bMax, maxT, preferredT, out float dr);
-            int first = node.left, second = node.right;
-            if ((!hitL && hitR) || (hitL && hitR && dr < dl)) { first = node.right; second = node.left; }
-            if (hitL || hitR) RaycastTargetRecursive(first, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
-            if (hitL && hitR) RaycastTargetRecursive(second, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
+            if (hitL && hitR) {
+                bool rightFirst = dr < dl;
+                RaycastTargetRecursive(rightFirst ? node.right : node.left, rightFirst ? dr : dl, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
+                RaycastTargetRecursive(rightFirst ? node.left : node.right, rightFirst ? dl : dr, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
+            }
+            else if (hitL) RaycastTargetRecursive(node.left, dl, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
+            else if (hitR) RaycastTargetRecursive(node.right, dr, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
         }
 
         // A box covers an interval on the segment; its lower bound is the distance
@@ -774,18 +980,21 @@ namespace SashaRX.UnityMeshLab
         {
             float loT = 0f, hiT = maxT;
             distance = 0f;
-            for (int axis = 0; axis < 3; ++axis) {
-                float o = GetComponent(origin, axis), d = GetComponent(dir, axis);
-                float lo = GetComponent(bMin, axis), hi = GetComponent(bMax, axis);
-                if (d == 0f) { if (o < lo || o > hi) return false; }
-                else {
-                    float a = (lo - o) / d, b = (hi - o) / d;
-                    loT = Mathf.Max(loT, Mathf.Min(a, b)); hiT = Mathf.Min(hiT, Mathf.Max(a, b));
-                    if (loT > hiT) return false;
-                }
-            }
+            // The three slabs in turn, each as the others: the same arithmetic as a loop over the axes, unrolled.
+            if (!TargetSlab(origin.x, dir.x, bMin.x, bMax.x, ref loT, ref hiT)
+                || !TargetSlab(origin.y, dir.y, bMin.y, bMax.y, ref loT, ref hiT)
+                || !TargetSlab(origin.z, dir.z, bMin.z, bMax.z, ref loT, ref hiT)) return false;
             distance = Mathf.Max(0f, Mathf.Max(loT - preferredT, preferredT - hiT));
             return true;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static bool TargetSlab(float o, float d, float lo, float hi, ref float loT, ref float hiT)
+        {
+            if (d == 0f) return !(o < lo || o > hi);
+            float a = (lo - o) / d, b = (hi - o) / d;
+            loT = Mathf.Max(loT, Mathf.Min(a, b)); hiT = Mathf.Min(hiT, Mathf.Max(a, b));
+            return !(loT > hiT);
         }
 
         // The children the ray enters, nearer entry first; -1 for a child the ray misses
@@ -818,33 +1027,27 @@ namespace SashaRX.UnityMeshLab
             float tmin = 0f;
             float tmax = maxT;
             tEnter = 0f;
-
-            for (int i = 0; i < 3; i++)
-            {
-                float o = GetComponent(origin, i);
-                float d = GetComponent(dir, i);
-                float lo = GetComponent(bMin, i);
-                float hi = GetComponent(bMax, i);
-
-                if (Mathf.Abs(d) < 1e-8f)
-                {
-                    // Ray parallel to slab — check if origin is within
-                    if (o < lo || o > hi) return false;
-                }
-                else
-                {
-                    // In double, as Mono evaluates it: the Burst kernel calls this too (see Watertight).
-                    float invD = 1f / d;
-                    float t1 = (float)(((double)lo - o) * invD);
-                    float t2 = (float)(((double)hi - o) * invD);
-                    if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
-                    tmin = Mathf.Max(tmin, t1);
-                    tmax = Mathf.Min(tmax, t2);
-                    if (tmin > tmax) return false;
-                }
-            }
+            // The three slabs in turn: the same arithmetic as a loop over the axes, unrolled.
+            if (!EnterSlab(origin.x, dir.x, bMin.x, bMax.x, ref tmin, ref tmax)
+                || !EnterSlab(origin.y, dir.y, bMin.y, bMax.y, ref tmin, ref tmax)
+                || !EnterSlab(origin.z, dir.z, bMin.z, bMax.z, ref tmin, ref tmax)) return false;
             tEnter = tmin;
             return true;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static bool EnterSlab(float o, float d, float lo, float hi, ref float tmin, ref float tmax)
+        {
+            // Ray parallel to slab — check if origin is within
+            if (Mathf.Abs(d) < 1e-8f) return !(o < lo || o > hi);
+            // In double, as Mono evaluates it: the Burst kernel calls this too (see Watertight).
+            float invD = 1f / d;
+            float t1 = (float)(((double)lo - o) * invD);
+            float t2 = (float)(((double)hi - o) * invD);
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            tmin = Mathf.Max(tmin, t1);
+            tmax = Mathf.Min(tmax, t2);
+            return !(tmin > tmax);
         }
 
         /// <summary>

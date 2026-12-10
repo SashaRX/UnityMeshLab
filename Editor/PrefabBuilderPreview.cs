@@ -423,18 +423,44 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Draw edge wireframe in scene view. Call from OnSceneGUI.</summary>
         public void DrawEdgeWireframe(SceneView sv)
         {
-            if (edgeOverlays == null) return;
+            if (edgeOverlays == null || Event.current.type != EventType.Repaint) return;
+            if (sceneEdgeRunsFor != edgeOverlays) BuildSceneEdgeRuns();
+            // The segments in their own order, each run of one colour in one call: what a line per segment drew.
+            foreach (var (color, points) in sceneEdgeRuns)
+            {
+                Handles.color = color;
+                Handles.DrawLines(points);
+            }
+        }
 
+        // The edge overlays in world space, as runs of consecutive segments of one colour, made once per set of overlays
+        // (each holds its placement): the Scene view repaints often, and a call and two transforms per segment held it.
+        readonly List<(Color color, Vector3[] points)> sceneEdgeRuns = new List<(Color, Vector3[])>();
+        object sceneEdgeRunsFor;
+
+        void BuildSceneEdgeRuns()
+        {
+            sceneEdgeRuns.Clear();
+            sceneEdgeRunsFor = edgeOverlays;
+            var points = new List<Vector3>();
+            Color current = default;
+            void Flush()
+            {
+                if (points.Count > 0) sceneEdgeRuns.Add((current, points.ToArray()));
+                points.Clear();
+            }
             foreach (var (segments, matrix, _) in edgeOverlays)
             {
                 foreach (var seg in segments)
                 {
-                    Handles.color = GetEdgeColor(seg.flags);
-                    Vector3 a = matrix.MultiplyPoint3x4(seg.a);
-                    Vector3 b = matrix.MultiplyPoint3x4(seg.b);
-                    Handles.DrawLine(a, b);
+                    var color = GetEdgeColor(seg.flags);
+                    if (points.Count > 0 && color != current) Flush();
+                    current = color;
+                    points.Add(matrix.MultiplyPoint3x4(seg.a));
+                    points.Add(matrix.MultiplyPoint3x4(seg.b));
                 }
             }
+            Flush();
         }
 
         /// <summary>The same edge wireframe in the shared 3D canvas.</summary>

@@ -7,25 +7,72 @@
 // excluded area, it is no open door), on every layer, as the physics rays it replaces queried. Its triangles are hit from
 // either side (a physics ray misses a mesh collider's back faces and a primitive it starts in): a thin wall stops the
 // player whichever way they come.
+// A collider's mesh is read once and kept across reads while the mesh stands as it was (its dirty count and vertex count),
+// its hull too: a read after an edit copies only the meshes that changed. The walls' triangles are also hashed by columns
+// of the ground (Cells), so a test that was answered before is known to stand where no wall changed (VisibilityWalkingMemo).
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal sealed class VisibilityWalls
+    // Owns its tree: Dispose frees the Embree scene at once (VisibilityScene.Reading disposes it when the read ends, after
+    // the last worker that tests it), not when the finalizer finds it.
+    internal sealed class VisibilityWalls : IDisposable
     {
         readonly TriangleRays tree;
 
-        VisibilityWalls(TriangleRays tree, int triangles, int colliders)
+        /// <summary>Frees the tree; Crossed must not be asked after it.</summary>
+        public void Dispose() => tree?.Dispose();
+
+        VisibilityWalls(TriangleRays tree, int triangles, int colliders, VisibilityCellHashes cells)
         {
             this.tree = tree;
             Triangles = triangles;
             Colliders = colliders;
+            Cells = cells;
         }
+
+        /// <summary>The walls' triangles hashed by columns of the ground: what changed between two reads, and where.</summary>
+        internal VisibilityCellHashes Cells { get; }
+
+        // A collider mesh's buffers as read, kept across reads by the mesh's instance while its dirty count and vertex count
+        // stand: main thread. Dropped whole past MostKeptVertices, and when an asset a collider is made of is imported.
+        static readonly Dictionary<int, (int dirty, int vertexCount, Bounds bounds, Vector3[] vertices, int[] indices)> MeshReads =
+            new Dictionary<int, (int dirty, int vertexCount, Bounds bounds, Vector3[] vertices, int[] indices)>();
+        static long keptVertices;
+        const long MostKeptVertices = 16L << 20;
+        // A convex mesh's hull, by the buffers it was made of: any thread.
+        static readonly ConditionalWeakTable<Vector3[], Tuple<Vector3[], int[]>> Hulls = new ConditionalWeakTable<Vector3[], Tuple<Vector3[], int[]>>();
+
+        /// <summary>Whether the mesh was read as a collider's: an edit of it touches the walls (main thread).</summary>
+        internal static bool ReadColliderMesh(Mesh mesh) => mesh != null && MeshReads.ContainsKey(mesh.GetInstanceID());
+
+        /// <summary>Forgets the meshes read (an asset a collider is made of was imported): main thread.</summary>
+        internal static void ForgetMeshes()
+        {
+            MeshReads.Clear();
+            keptVertices = 0;
+        }
+
+        /// <summary>
+        /// Marks one mesh's read out of date: it was edited in memory (main thread). The entry stays, so ReadColliderMesh
+        /// still says the walls were read from it, whichever handler of the same change asks first.
+        /// </summary>
+        internal static void ForgetMesh(Mesh mesh)
+        {
+            if (mesh == null || !MeshReads.TryGetValue(mesh.GetInstanceID(), out var kept)) return;
+            kept.dirty = Stale;
+            MeshReads[mesh.GetInstanceID()] = kept;
+        }
+
+        // A dirty count no mesh has: the kept read is out of date.
+        const int Stale = int.MinValue;
 
         /// <summary>How many triangles the walls are made of.</summary>
         internal int Triangles { get; }
@@ -48,16 +95,18 @@ namespace SashaRX.UnityMeshLab
         {
             // A convex collider is its mesh's hull (an open or dented mesh would let a test through where PhysX stops).
             // One hull per mesh: a mesh read once gives the same buffers to every collider using it (keyed by the array).
-            var hulls = new Dictionary<Vector3[], (Vector3[] vertices, int[] indices)>();
+            // Kept across reads with the buffers (MeshOf gives the same arrays while the mesh stands).
             foreach (var (meshVertices, meshIndices, matrix) in capture.convex)
             {
                 cancel.ThrowIfCancellationRequested();
-                if (!hulls.TryGetValue(meshVertices, out var hull))
+                if (!Hulls.TryGetValue(meshVertices, out var hull))
                 {
-                    hull = ConvexHull.Build(meshVertices, out var hv, out var ht) ? (hv, ht) : (meshVertices, meshIndices);
-                    hulls.Add(meshVertices, hull);
+                    hull = ConvexHull.Build(meshVertices, out var hv, out var ht) ? Tuple.Create(hv, ht) : Tuple.Create(meshVertices, meshIndices);
+                    // Another worker may have made it meanwhile: either is the same hull.
+                    try { Hulls.Add(meshVertices, hull); }
+                    catch (ArgumentException) { /* made by another read */ }
                 }
-                capture.meshes.Add((hull.vertices, hull.indices, matrix));
+                capture.meshes.Add((hull.Item1, hull.Item2, matrix));
             }
             capture.convex.Clear();
             int vertexCount = capture.primitives.Count * 3, indexCount = capture.primitives.Count * 3;
@@ -84,7 +133,13 @@ namespace SashaRX.UnityMeshLab
                 foreach (int index in part.indices) indices[i++] = first + index;
             }
             var tree = indices.Length > 0 ? TriangleRays.Build(vertices, indices, cancel) : null;
-            return new VisibilityWalls(tree, indices.Length / 3, capture.Colliders);
+            var cells = new VisibilityCellHashes(VisibilityCellHashes.WallCell);
+            for (int t = 0; t + 2 < indices.Length; t += 3)
+            {
+                if ((t & 16383) == 0) cancel.ThrowIfCancellationRequested();
+                cells.Add(vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]]);
+            }
+            return new VisibilityWalls(tree, indices.Length / 3, capture.Colliders, cells);
         }
 
         /// <summary>
@@ -97,7 +152,6 @@ namespace SashaRX.UnityMeshLab
             const int TerrainSamples = 257;
 
             readonly Func<Collider, bool> blocks;
-            readonly Dictionary<Mesh, (Vector3[] vertices, int[] indices)> read = new Dictionary<Mesh, (Vector3[] vertices, int[] indices)>();
             internal readonly List<ProbeTriangle> primitives = new List<ProbeTriangle>();
             internal readonly List<(Vector3[] vertices, int[] indices, Matrix4x4 matrix)> meshes = new List<(Vector3[] vertices, int[] indices, Matrix4x4 matrix)>();
             // The meshes of convex colliders: PhysX walls them in by their hull, made on the worker (Build), once per mesh.
@@ -105,6 +159,22 @@ namespace SashaRX.UnityMeshLab
 
             /// <summary>blocks: whether a collider is a wall (main thread).</summary>
             internal Capture(Func<Collider, bool> blocks) => this.blocks = blocks;
+
+            // A collider mesh's buffers: the ones kept while the mesh stands as it was, else read now (main thread).
+            static (Vector3[] vertices, int[] indices) MeshOf(Mesh mesh)
+            {
+                int id = mesh.GetInstanceID(), dirty = EditorUtility.GetDirtyCount(mesh), count = mesh.vertexCount;
+                var bounds = mesh.bounds;
+                // The dirty count alone can come back to a kept value after a save: the vertex count and bounds must match too.
+                if (MeshReads.TryGetValue(id, out var kept) && kept.dirty == dirty && kept.vertexCount == count && kept.bounds == bounds)
+                    return (kept.vertices, kept.indices);
+                var read = ProbeMeshReader.ReadFlat(mesh);
+                if (kept.vertices != null) keptVertices -= kept.vertices.Length;
+                if (keptVertices + read.vertices.Length > MostKeptVertices) ForgetMeshes();
+                MeshReads[id] = (dirty, count, bounds, read.vertices, read.indices);
+                keptVertices += read.vertices.Length;
+                return read;
+            }
 
             /// <summary>How many colliders are walls.</summary>
             internal int Colliders { get; private set; }
@@ -144,11 +214,7 @@ namespace SashaRX.UnityMeshLab
                 switch (collider)
                 {
                     case MeshCollider meshCollider when meshCollider.sharedMesh != null:
-                        if (!read.TryGetValue(meshCollider.sharedMesh, out var mesh))
-                        {
-                            mesh = ProbeMeshReader.ReadFlat(meshCollider.sharedMesh);
-                            read.Add(meshCollider.sharedMesh, mesh);
-                        }
+                        var mesh = MeshOf(meshCollider.sharedMesh);
                         if (meshCollider.convex) convex.Add((mesh.vertices, mesh.indices, matrix));
                         else meshes.Add((mesh.vertices, mesh.indices, matrix));
                         break;

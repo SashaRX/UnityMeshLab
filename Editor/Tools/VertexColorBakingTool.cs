@@ -257,7 +257,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Work behind another tab ──
 
-        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null || cpuJob != null;
+        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null || cpuJob != null || queuedCpu != null;
 
         // The GPU bake and the texture bake are the tab's own runs (the CPU bake is its job): the strip at the
         // bottom of the window shows them, with Cancel.
@@ -483,9 +483,19 @@ namespace SashaRX.UnityMeshLab
             float listHeight = Mathf.Min(hierarchyEntries.Count, listVisibleRows) * UiTheme.RowHeight + UiTheme.RowGap * 2f;
             hierarchyEntriesScroll = EditorGUILayout.BeginScrollView(hierarchyEntriesScroll, false, false,
                 GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(listHeight));
+            // Only the rows in view are drawn (the FBX name of each is an asset lookup), with the space of the rest
+            // above and below them, as UiList.Rows lays out a long list.
+            int shown = 0;
+            foreach (var e in hierarchyEntries)
+                if (e != null && e.renderer != null) shown++;
+            UiList.InView(hierarchyEntriesScroll.y, listHeight, shown, out int first, out int last);
+            GUILayout.Space(first * UiTheme.RowHeight);
+            int index = -1;
             foreach (var e in hierarchyEntries)
             {
                 if (e == null || e.renderer == null) continue;
+                if (++index < first) continue;
+                if (index >= last) break;
                 string fbxName = e.fbxMesh != null ? System.IO.Path.GetFileName(AssetDatabase.GetAssetPath(e.fbxMesh)) : null;
                 string tooltip = string.IsNullOrEmpty(fbxName) ? "Click to select it" : fbxName + "\nClick to select it";
                 using (UiList.Row())
@@ -498,6 +508,7 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+            GUILayout.Space((shown - last) * UiTheme.RowHeight);
             EditorGUILayout.EndScrollView();
         }
 
@@ -518,6 +529,7 @@ namespace SashaRX.UnityMeshLab
 
         void CancelGpuJob()
         {
+            CancelQueuedCpu();
             // The CPU job's own end disposes the meshes it read from (StartCpuJob).
             var cpu = cpuJob;
             cpuJob = null;
@@ -1870,45 +1882,39 @@ namespace SashaRX.UnityMeshLab
         {
             seedRaw = seedRaw ?? new Dictionary<Mesh, float[]>();
             seedFace = seedFace ?? new Dictionary<Mesh, float[]>();
-            if (UiJob.BusyReason == null)
+            if (UiJob.BusyReason is string busy)
             {
-                StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+                // The strip is taken (a GPU bake failed while another job ran): the bake waits for it, never holding
+                // the editor, and starts once it is free; CancelGpuJob (refresh, closing, a new bake) drops it.
+                UvtLog.Info("[Vertex AO] The CPU bake waits: " + busy);
+                CancelQueuedCpu();
+                queuedCpuBatches = batches;
+                queuedCpu = () =>
+                {
+                    if (UiJob.BusyReason != null) return;
+                    EditorApplication.update -= queuedCpu;
+                    queuedCpu = null;
+                    queuedCpuBatches = null;
+                    StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+                };
+                EditorApplication.update += queuedCpu;
                 return;
             }
+            StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+        }
 
-            // The strip is taken (an older operation): the bake runs here, holding the editor, as it always did.
-            bakedRawAO = seedRaw;
-            bakedFaceAreaAO = seedFace;
-            try
-            {
-                foreach (var batch in batches)
-                {
-                    LogCpuBatch(batch);
-                    try
-                    {
-                        var batchSettings = SettingsFor(batch, settings);
-                        var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, batchSettings);
-                        var face = VertexAOBaker.ApplyFaceAreaCorrection(raw, batch.targetMeshes, batch.occluderMeshes, batchSettings);
-                        foreach (var kvp in raw)
-                            bakedRawAO[kvp.Key] = kvp.Value;
-                        foreach (var kvp in face)
-                            bakedFaceAreaAO[kvp.Key] = kvp.Value;
-                    }
-                    finally
-                    {
-                        DisposeBatchTemporaryMeshes(batch);
-                    }
-                }
-            }
-            finally
-            {
-                // A bake that throws leaves the loop: the batches after it still hold the
-                // temporary occluder meshes made for them. A batch already disposed has none left.
-                foreach (var batch in batches)
+        // A CPU bake waiting for the strip, and the batches it holds.
+        EditorApplication.CallbackFunction queuedCpu;
+        List<LodBakeBatch> queuedCpuBatches;
+
+        void CancelQueuedCpu()
+        {
+            if (queuedCpu != null) EditorApplication.update -= queuedCpu;
+            queuedCpu = null;
+            if (queuedCpuBatches != null)
+                foreach (var batch in queuedCpuBatches)
                     DisposeBatchTemporaryMeshes(batch);
-            }
-
-            FinalizeBake(entries);
+            queuedCpuBatches = null;
         }
 
         static void LogCpuBatch(LodBakeBatch batch) => UvtLog.Info(
@@ -1937,13 +1943,20 @@ namespace SashaRX.UnityMeshLab
                     {
                         var read = reads[index];
                         if (read == null) return;
-                        if (!read.Bake(() => worker.Cancelled,
-                                (vertices, total) => worker.Report(total > 0 ? (float)vertices / total : -1f, "rays")))
-                            worker.ThrowIfCancelled();
-                        if (!read.Correct(() => worker.Cancelled))
-                            worker.ThrowIfCancelled();
-                        // One batch's geometry and tree at a time: the next batch builds its own.
-                        read.Release();
+                        try
+                        {
+                            if (!read.Bake(() => worker.Cancelled,
+                                    (vertices, total) => worker.Report(total > 0 ? (float)vertices / total : -1f, "rays")))
+                                worker.ThrowIfCancelled();
+                            if (!read.Correct(() => worker.Cancelled))
+                                worker.ThrowIfCancelled();
+                        }
+                        finally
+                        {
+                            // One batch's geometry and tree at a time, also when cancelled or failed: the worker that
+                            // built the tree frees it, after its last query (never the job's end, which may come first).
+                            read.Release();
+                        }
                     });
             }
             job.InSlices("Taking the result", () => TakeCpuResult(reads, seedRaw, seedFace, () => ReferenceEquals(cpuJob, job)))

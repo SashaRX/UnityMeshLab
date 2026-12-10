@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -81,14 +82,7 @@ namespace SashaRX.UnityMeshLab
             var tree = new TriangleBvh(levelPositions, level);
             float worstSq = 0;
             if (piecesMayGo)
-            {
-                var nearest = NearestSq(tree, sourcePoints);
-                var pieceSq = new float[pieceRadius.Length];
-                for (int i = 0; i < sourcePoints.Length; i++)
-                    pieceSq[pointPiece[i]] = Mathf.Max(pieceSq[pointPiece[i]], nearest[i]);
-                for (int p = 0; p < pieceSq.Length; p++)
-                    worstSq = Mathf.Max(worstSq, Mathf.Min(pieceSq[p], pieceRadius[p] * pieceRadius[p]));
-            }
+                worstSq = WorstCappedSq(tree);
             else
                 worstSq = WorstSq(tree, sourcePoints);
             var levelPoints = new List<Vector3>();
@@ -101,29 +95,34 @@ namespace SashaRX.UnityMeshLab
         const int Chunk = 2048;
 
         /// <summary>
-        /// Each point's squared distance to the tree, on the cores (the tree is only read). The
-        /// same numbers as one point after another: each is its own query.
+        /// The largest squared distance of the source points to the tree, each piece's points
+        /// counting at most its radius squared: the largest of the pieces' capped maxima is the
+        /// largest of the points' capped distances, a maximum the cores take in any order. A point
+        /// whose cap, or whose distance (the tree answers that sooner), is below the largest so
+        /// far cannot raise it and is not measured in full, so the result is the same, to the bit.
         /// </summary>
-        static float[] NearestSq(TriangleBvh tree, Vector3[] points)
-        {
-            var distances = new float[points.Length];
-            Parallel.ForEach(Partitioner.Create(0, points.Length, Chunk), range =>
-            {
-                for (int i = range.Item1; i < range.Item2; i++) distances[i] = tree.FindNearest(points[i]).distSq;
-            });
-            return distances;
-        }
+        float WorstCappedSq(TriangleBvh tree) => Worst(tree, sourcePoints, pieceRadius, pointPiece);
 
         /// <summary>The largest squared distance of the points to the tree, on the cores: a maximum, so the
-        /// same as one point after another, whatever the order the ranges end in.</summary>
-        internal static float WorstSq(TriangleBvh tree, Vector3[] points)
+        /// same as one point after another, whatever the order the ranges end in. A point with the surface
+        /// nearer than the largest found so far (by any range) cannot raise it, and the tree answers that
+        /// sooner than the nearest point: only a point farther off is measured in full, so the maximum is
+        /// the same, to the bit.</summary>
+        internal static float WorstSq(TriangleBvh tree, Vector3[] points) => Worst(tree, points, null, null);
+
+        /// <summary>
+        /// The largest of the points' squared distances to the tree (each capped by its piece's radius squared where radius is
+        /// given), on the cores, a range at a time through <see cref="TriangleBvhAcceleration"/>: Burst where the project has
+        /// it, else the C# walk, the same number either way. A range starts from the largest any range has found so far.
+        /// </summary>
+        static float Worst(TriangleBvh tree, Vector3[] points, float[] radius, int[] pieceOf)
         {
             float worst = 0;
             var gate = new object();
+            var measure = TriangleBvhAcceleration.Worst;
             Parallel.ForEach(Partitioner.Create(0, points.Length, Chunk), range =>
             {
-                float local = 0;
-                for (int i = range.Item1; i < range.Item2; i++) local = Mathf.Max(local, tree.FindNearest(points[i]).distSq);
+                float local = measure(tree, points, range.Item1, range.Item2, Volatile.Read(ref worst), radius, pieceOf);
                 lock (gate) worst = Mathf.Max(worst, local);
             });
             return worst;

@@ -11,25 +11,26 @@ namespace SashaRX.UnityMeshLab
     {
         // ── CPU Fallback ──
 
+        // The bake in the caller's call, for code and tests: the tab bakes through CpuBake in a job. It owns no
+        // progress: under an operation that does, it reports to it and stops at its Cancel.
         static Dictionary<Mesh, float[]> BakeMultiMeshCPU(
             List<(Mesh mesh, Matrix4x4 transform)> targets,
             List<(Mesh mesh, Matrix4x4 transform)> occluders,
             VertexAOSettings settings)
         {
             UvtLog.Info("[Vertex AO] Using CPU mode (BVH ray tracing).");
-            bool ownsProgress = !UvProgress.IsActive;
-            if (ownsProgress)
-                UvProgress.Begin("Vertex AO (CPU, parallel)", cancelable: true);
+            bool reports = UvProgress.IsActive;
+            var bake = CpuBake.Read(targets, occluders, settings);
             try
             {
-                var bake = CpuBake.Read(targets, occluders, settings);
-                bake.Bake(() => UvProgress.CancelRequested,
-                    (done, total) => UvProgress.Report((float)done / Mathf.Max(1, total), $"Mesh {done}/{total} vertices"));
+                bake.Bake(() => reports && UvProgress.CancelRequested,
+                    (done, total) => { if (reports) UvProgress.Report((float)done / Mathf.Max(1, total), $"Mesh {done}/{total} vertices"); });
                 return bake.Raw();
             }
             finally
             {
-                if (ownsProgress) UvProgress.End();
+                // The tree (a native scene with Embree) goes now, cancelled, failed or done: only the answers stay.
+                bake.Release();
             }
         }
 
@@ -55,7 +56,7 @@ namespace SashaRX.UnityMeshLab
             Vector3[] allVerts;
             int[] allTris;
             Bounds bounds;
-            TriangleBvh bvh;
+            TriangleRays bvh;
             Vector3[] directions;
 
             CpuBake(VertexAOSettings settings) { this.settings = settings; }
@@ -131,7 +132,11 @@ namespace SashaRX.UnityMeshLab
             internal bool Bake(Func<bool> stop, Action<int, int> report = null)
             {
                 if (Empty) return true;
-                bvh = new TriangleBvh(allVerts, allTris);
+                // Embree (meshlab-rays) when the plugin loads, else TriangleBvh. A bake run again builds a new tree and
+                // frees the one before at once.
+                bvh?.Dispose();
+                bvh = null;
+                bvh = TriangleRays.Build(allVerts, allTris);
                 directions = MeshGeometry.SphereDirections(settings.sampleCount);
                 // Face normals for backface culling
                 Vector3[] faceNormals = settings.backfaceCulling ? MeshGeometry.FaceNormals(allVerts, allTris) : null;
@@ -254,12 +259,15 @@ namespace SashaRX.UnityMeshLab
                 return true;
             }
 
-            /// <summary>The baked AO by mesh (a mesh given twice keeps its last). Main thread.</summary>
-            /// <summary>Drops the geometry and the tree once Bake and Correct are done: only the results stay. Any thread.</summary>
+            /// <summary>
+            /// Drops the geometry and the tree once Bake and Correct are done, or after either stopped or threw: only the
+            /// results stay. Any thread, once no Bake or Correct of this bake is running; a second call does nothing.
+            /// </summary>
             internal void Release()
             {
                 allVerts = null;
                 allTris = null;
+                bvh?.Dispose();
                 bvh = null;
                 directions = null;
                 foreach (var target in targets)
@@ -269,6 +277,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            /// <summary>The baked AO by mesh (a mesh given twice keeps its last). Main thread.</summary>
             internal Dictionary<Mesh, float[]> Raw() => ByMesh(t => t.raw);
 
             /// <summary>The corrected AO by mesh. Main thread.</summary>

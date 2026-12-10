@@ -44,7 +44,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [TestCase(false)] [TestCase(true)]
-        public void RawModelSnapshotFallbackRestoresImporterAndPreservesLayout(bool incomplete)
+        public void RawModelSnapshotUnavailable_IsRefusedWithoutAnImport(bool incomplete)
         {
             string folder = "Assets/__MeshLabRawFallback_" + System.Guid.NewGuid().ToString("N");
             string path = folder + "/probe.obj"; Mesh copy = null;
@@ -56,19 +56,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 var importer = (ModelImporter)AssetImporter.GetAtPath(path);
                 importer.isReadable = false; importer.SaveAndReimport();
                 var source = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponentInChildren<MeshFilter>().sharedMesh;
-                var layout = source.GetVertexAttributes();
                 var assetBytes = System.IO.File.ReadAllBytes(path); var metaBytes = System.IO.File.ReadAllBytes(path + ".meta");
                 MeshAccessImportWatch.Path = path; MeshAccessImportWatch.Count = 0;
-                copy = MeshAccess.RawReadableCopy(source, (mesh, destination) => {
+                var refused = Assert.Throws<System.InvalidOperationException>(() => copy = MeshAccess.RawReadableCopy(source, (mesh, destination) => {
                     if (!incomplete) throw new System.NotSupportedException("Simulated unavailable Editor snapshot");
                     using var data = MeshUtility.AcquireReadOnlyMeshData(empty);
                     MeshAccess.ValidateMeshData(mesh, data[0]);
                     return destination;
-                });
-                Assert.AreEqual(2, MeshAccessImportWatch.Count);
+                }));
+                StringAssert.Contains("turn on Read/Write", refused.Message);
+                Assert.AreEqual(0, MeshAccessImportWatch.Count, "the model is not imported to read it");
                 Assert.IsFalse(((ModelImporter)AssetImporter.GetAtPath(path)).isReadable);
-                CollectionAssert.AreEqual(layout, copy.GetVertexAttributes());
-                Assert.AreEqual(3, copy.vertexCount); Assert.AreEqual(3, copy.triangles.Length);
                 CollectionAssert.AreEqual(assetBytes, System.IO.File.ReadAllBytes(path));
                 CollectionAssert.AreEqual(metaBytes, System.IO.File.ReadAllBytes(path + ".meta"));
             }

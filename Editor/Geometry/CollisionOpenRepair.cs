@@ -70,6 +70,102 @@ namespace SashaRX.UnityMeshLab
         /// <param name="maxError">How far a remesh may move the surface, voxels and simplification together (model units, 0: no limit).</param>
         internal static Repaired Repair(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError = 0)
         {
+            // A part's mesh is repaired by each shape asked of it (Auto's hull, then the proxy; the budget's steps): the
+            // same mesh and settings come to the same repair, so it is made once and handed out as a copy.
+            if (indices != null && indices.Length > 3 * MaxKeptTriangles) return RepairAnew(positions, indices, mode, maxClosedGap, maxError);
+            var key = new RepairKey(positions, indices, mode, maxClosedGap, maxError);
+            lock (Memo)
+                for (int m = 0; m < Memo.Count; m++)
+                    if (Memo[m].key.Same(key))
+                    {
+                        var hit = Memo[m];
+                        Memo.RemoveAt(m);
+                        Memo.Add(hit);
+                        return Copy(hit.repaired);
+                    }
+            var repaired = RepairAnew(positions, indices, mode, maxClosedGap, maxError);
+            lock (Memo)
+            {
+                Memo.Add((new RepairKey(key), Copy(repaired)));
+                if (Memo.Count > MemoSize) Memo.RemoveAt(0);
+            }
+            return repaired;
+        }
+
+        /// <summary>How many repairs are kept, the last ones asked: a model's parts as one build asks them, a few each.</summary>
+        internal const int MemoSize = 8;
+
+        /// <summary>A mesh larger is repaired each time it is asked: its copies would weigh more than the repair takes.</summary>
+        internal const int MaxKeptTriangles = 100000;
+
+        static readonly List<(RepairKey key, Repaired repaired)> Memo = new List<(RepairKey, Repaired)>();
+
+        /// <summary>Forgets every kept repair (tests).</summary>
+        internal static void ForgetRepairs() { lock (Memo) Memo.Clear(); }
+
+        static Repaired Copy(Repaired repaired)
+        {
+            repaired.positions = (Vector3[])repaired.positions?.Clone();
+            repaired.indices = (int[])repaired.indices?.Clone();
+            return repaired;
+        }
+
+        /// <summary>A repair's input: the mesh by its contents (a hash to look by, the arrays to be sure) and the settings.</summary>
+        readonly struct RepairKey
+        {
+            readonly Vector3[] positions;
+            readonly int[] indices;
+            readonly CollisionMeshBuilder.OpenMeshes mode;
+            readonly float maxClosedGap, maxError;
+            readonly ulong hash;
+
+            internal RepairKey(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError)
+            {
+                this.positions = positions ?? Array.Empty<Vector3>();
+                this.indices = indices ?? Array.Empty<int>();
+                this.mode = mode;
+                // The gap and the error steer only a remesh: in another mode a repair is the same whatever they are.
+                bool remesh = mode == CollisionMeshBuilder.OpenMeshes.Remesh;
+                this.maxClosedGap = remesh ? maxClosedGap : 0;
+                this.maxError = remesh ? maxError : 0;
+                ulong h = 14695981039346656037UL;
+                foreach (var p in this.positions)
+                {
+                    h = (h ^ (uint)BitConverter.SingleToInt32Bits(p.x)) * 1099511628211UL;
+                    h = (h ^ (uint)BitConverter.SingleToInt32Bits(p.y)) * 1099511628211UL;
+                    h = (h ^ (uint)BitConverter.SingleToInt32Bits(p.z)) * 1099511628211UL;
+                }
+                foreach (int i in this.indices) h = (h ^ (uint)i) * 1099511628211UL;
+                hash = h;
+            }
+
+            /// <summary>The key kept: its own copy of the arrays, so a caller that changes its mesh afterwards changes nothing kept.</summary>
+            internal RepairKey(RepairKey key)
+            {
+                this = key;
+                positions = (Vector3[])key.positions.Clone();
+                indices = (int[])key.indices.Clone();
+            }
+
+            internal bool Same(RepairKey other)
+            {
+                if (hash != other.hash || mode != other.mode || positions.Length != other.positions.Length || indices.Length != other.indices.Length
+                    || BitConverter.SingleToInt32Bits(maxClosedGap) != BitConverter.SingleToInt32Bits(other.maxClosedGap)
+                    || BitConverter.SingleToInt32Bits(maxError) != BitConverter.SingleToInt32Bits(other.maxError)) return false;
+                for (int v = 0; v < positions.Length; v++)
+                {
+                    Vector3 a = positions[v], b = other.positions[v];
+                    if (BitConverter.SingleToInt32Bits(a.x) != BitConverter.SingleToInt32Bits(b.x)
+                        || BitConverter.SingleToInt32Bits(a.y) != BitConverter.SingleToInt32Bits(b.y)
+                        || BitConverter.SingleToInt32Bits(a.z) != BitConverter.SingleToInt32Bits(b.z)) return false;
+                }
+                for (int i = 0; i < indices.Length; i++) if (indices[i] != other.indices[i]) return false;
+                return true;
+            }
+        }
+
+        static Repaired RepairAnew(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError)
+        {
             CollisionCoacd.Weld(positions, indices, out var welded, out var faces);
             var result = new Repaired { outcome = Outcome.Open, positions = welded, indices = faces };
             if (faces.Length == 0) { result.reason = "no faces with area"; return result; }
@@ -80,13 +176,19 @@ namespace SashaRX.UnityMeshLab
                 return result;
             }
             var originals = new List<Repaired>();
-            var repaired = new List<Repaired>();
             foreach (var piece in Pieces(welded.Length, faces))
             {
                 var local = Local(welded, faces, piece, out var piecePoints);
                 originals.Add(new Repaired { positions = piecePoints, indices = local });
-                repaired.Add(Piece(piecePoints, local, mode, maxClosedGap, maxError));
             }
+            // Each piece on its own (pure arrays): on the pool's threads, kept in the pieces' order. A remesh goes
+            // through the native plugin and stays on this thread.
+            var each = new Repaired[originals.Count];
+            if (mode == CollisionMeshBuilder.OpenMeshes.Remesh || each.Length < 2)
+                for (int p = 0; p < each.Length; p++) each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError);
+            else
+                System.Threading.Tasks.Parallel.For(0, each.Length, p => each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError));
+            var repaired = new List<Repaired>(each);
             // A piece's caps were checked against that piece alone: one that cuts another piece goes back to open.
             for (int p = 0; p < repaired.Count; p++)
                 if (repaired[p].pieces.capped > 0 && CapsCutOthers(repaired, originals[p], p))

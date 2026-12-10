@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
@@ -70,7 +71,22 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>The pair prepared with its source packed by xatlas off the main thread, the editor drawing meanwhile (the benchmark).</summary>
+        internal static Task<TransferBenchmark.Input> PrepareAsync(Pair pair) => PrepareCore(pair, inline: false);
+
+        /// <summary>
+        /// The pair prepared in this call, the source packed by the sync xatlas wrapper (tests, which run outside the
+        /// editor's frames): nothing awaited is pending, so the task is over when it returns and is read without a wait.
+        /// </summary>
         internal static TransferBenchmark.Input Prepare(Pair pair)
+        {
+            var prepared = PrepareCore(pair, inline: true);
+            if (!prepared.IsCompleted) throw new InvalidOperationException("The inline preparation did not finish in its call.");
+            if (prepared.IsFaulted) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(prepared.Exception.GetBaseException()).Throw();
+            return prepared.Result;
+        }
+
+        static async Task<TransferBenchmark.Input> PrepareCore(Pair pair, bool inline)
         {
             var settings = pair.settings;
             var input = new TransferBenchmark.Input { name = pair.name,
@@ -95,7 +111,8 @@ namespace SashaRX.UnityMeshLab
                 try {
                     var options = RepackOptions.Default; options.resolution = (uint)settings.resolution;
                     options.normalizeTexelDensity = settings.normalizeDensity; options.reparameterizeStretchedShells = settings.arap;
-                    var packed = XatlasRepack.RepackSingle(input.source, options);
+                    var packed = inline ? XatlasRepack.RepackSingle(input.source, options)
+                        : await XatlasRepack.RepackSingleAsync(input.source, options);
                     if (!packed.ok) throw new InvalidDataException("Source repack failed: " + packed.error);
                     uint side = SourceTextureUvMetric.NormalizePackedLightmap(input.source, packed.atlasWidth, packed.atlasHeight);
                     input.atlasWidth = input.atlasHeight = (int)side;

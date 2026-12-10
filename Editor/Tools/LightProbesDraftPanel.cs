@@ -147,13 +147,30 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndScrollView();
         }
 
+        // The draft's probes counted by origin and pin, once per edit (every edit bumps its version), not five passes per event.
+        string draftCounts;
+        object draftCountsOf;
+        int draftCountsVersion = -1, draftCountsTotal = -1;
+
+        string DraftCounts()
+        {
+            if (draftCountsOf != draft || draftCountsVersion != draft.version || draftCountsTotal != draft.probes.Count)
+            {
+                draftCounts = $"From the calculation {draft.Count(ProbeDraftOrigin.Generated)}, moved {draft.Count(ProbeDraftOrigin.Moved)}, "
+                    + $"added {draft.Count(ProbeDraftOrigin.Added)}, from a group {draft.Count(ProbeDraftOrigin.Imported)}; "
+                    + $"pinned {draft.probes.Count(probe => probe.pinned)}; ";
+                draftCountsOf = draft;
+                draftCountsVersion = draft.version;
+                draftCountsTotal = draft.probes.Count;
+            }
+            return draftCounts;
+        }
+
         void DrawDraft()
         {
             GUILayout.Label($"Draft: {MeshValidation.Plural(draft.probes.Count, Probe, Probes)}", EditorStyles.boldLabel);
             if (draft.probes.Count > 0)
-                UiStatus.Note($"From the calculation {draft.Count(ProbeDraftOrigin.Generated)}, moved {draft.Count(ProbeDraftOrigin.Moved)}, "
-                    + $"added {draft.Count(ProbeDraftOrigin.Added)}, from a group {draft.Count(ProbeDraftOrigin.Imported)}; "
-                    + $"pinned {draft.probes.Count(probe => probe.pinned)}; places kept empty {draft.deleted.Count}. "
+                UiStatus.Note(DraftCounts() + $"places kept empty {draft.deleted.Count}. "
                     + (string.IsNullOrEmpty(draft.scenePath) ? "The scene is not saved yet: the draft is in memory only, save the scene to keep it."
                         : "Kept in Library/, it survives a restart."));
             if (ResultNotTaken)
@@ -232,6 +249,40 @@ namespace SashaRX.UnityMeshLab
             }, "The probe selected in the Scene view");
         }
 
+        // The draft's issues by kind, as the rows list them: grouped, ordered and worded once for the issues and probes as they
+        // stand, not on every event the panel draws (a draft holds thousands of probes).
+        sealed class IssueGroup
+        {
+            internal ProbeDraftIssueKind kind;
+            internal List<int> indices;
+            internal List<Vector3> places;
+            internal string text;
+        }
+        List<IssueGroup> issueGroups;
+        (Dictionary<int, ProbeDraftIssue> issues, int count, int version) issueGroupsFor;
+
+        List<IssueGroup> IssueGroups()
+        {
+            var key = (draftIssues, draftIssues.Count, draft.version);
+            if (issueGroups != null && issueGroupsFor.issues == key.draftIssues && issueGroupsFor.count == key.Count
+                && issueGroupsFor.version == key.version)
+                return issueGroups;
+            issueGroupsFor = key;
+            issueGroups = new List<IssueGroup>();
+            foreach (var kind in draftIssues.GroupBy(pair => pair.Value.kind).OrderBy(group => group.Key))
+            {
+                var indices = kind.Select(pair => pair.Key).OrderBy(index => index).ToList();
+                issueGroups.Add(new IssueGroup
+                {
+                    kind = kind.Key,
+                    indices = indices,
+                    places = indices.Select(index => draft.probes[index].position).ToList(),
+                    text = $"{indices.Count} {ProbeDraftChecks.KindNames[(int)kind.Key]} (a red ring in the Scene view). {ProbeDraftChecks.KindAdvice[(int)kind.Key]}",
+                });
+            }
+            return issueGroups;
+        }
+
         void DrawDraftIssues()
         {
             // The checks follow the draft's version: a probe deleted or a group loaded by a button above, in this same event,
@@ -244,11 +295,10 @@ namespace SashaRX.UnityMeshLab
                       + "surface and where the player cannot be, and its coverage can be measured.");
             if (draftIssues.Count == 0)
                 UiStatus.Line(UiState.Ok, "The draft's probes: no problems found.");
-            foreach (var kind in draftIssues.GroupBy(pair => pair.Value.kind).OrderBy(group => group.Key))
+            foreach (var group in IssueGroups())
             {
-                var indices = kind.Select(pair => pair.Key).OrderBy(index => index).ToList();
-                StepRow("draft/" + kind.Key, $"{indices.Count} {ProbeDraftChecks.KindNames[(int)kind.Key]} (a red ring in the Scene view). {ProbeDraftChecks.KindAdvice[(int)kind.Key]}",
-                    indices.Select(index => draft.probes[index].position).ToList(), at =>
+                var indices = group.indices;
+                StepRow("draft/" + group.kind, group.text, group.places, at =>
                     {
                         draftSelection.Clear();
                         draftSelection.Add(indices[at]);
