@@ -126,6 +126,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 "With no door by it the basement stays out.");
         }
 
+        // A triangle that passes a corner of the door's reach opens its piece, though its point nearest the door lies outside.
+        [Test]
+        public void UnwalkablePieceAtCornerOfDoorReachIsOpened()
+        {
+            var door = new Bounds(new Vector3(0f, .5f, 0f), new Vector3(.1f, 2f, 1.1f)); // grown: x ±1.55, z ±2.05
+            // Its edge runs along x + z = 3.3: nearest the door at (1.65, 1.65), outside; at x 1.4 it is at z 1.9, inside.
+            var piece = new List<ProbeTriangle> { T(new Vector3(.8f, -.5f, 2.5f), new Vector3(3.3f, -.5f, 0f), new Vector3(6f, -.5f, 6f)) };
+            Assert.IsEmpty(VisibilityScene.OpenedByDoors(piece, new[] { door }, out float opened));
+            Assert.Greater(opened, 0f);
+        }
+
         [Test]
         public void NothingJoinedWithoutLevelWalking()
         {

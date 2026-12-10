@@ -1135,8 +1135,9 @@ namespace SashaRX.UnityMeshLab
                         foreach (int d in list)
                         {
                             if (!grown[d].Intersects(new Bounds(box.Center, box.Size))) continue;
-                            // The triangle itself, not only its box, within reach of the door's.
-                            if (grown[d].SqrDistance(TriangleBvh.ClosestPointOnTriangle(grown[d].center, t.a, t.b, t.c, out _)) > 0f) continue;
+                            // The triangle itself, not only its box, within reach of the door's: its point nearest the door, or
+                            // one of its points a quarter metre apart (a corner of the grown box the nearest point passes by).
+                            if (!Within(grown[d], t)) continue;
                             open[labels[i]] = true;
                             break;
                         }
@@ -1148,6 +1149,15 @@ namespace SashaRX.UnityMeshLab
                 (open[labels[i]] ? let : kept).Add(unwalkable[i]);
             opened = Area(let);
             return kept;
+        }
+
+        // Whether a point of the triangle lies in the box: the point nearest its centre, else one of points a quarter metre apart.
+        static bool Within(Bounds box, ProbeTriangle t)
+        {
+            if (box.Contains(TriangleBvh.ClosestPointOnTriangle(box.center, t.a, t.b, t.c, out _))) return true;
+            foreach (var p in Samples(t, .25f))
+                if (box.Contains(p)) return true;
+            return false;
         }
 
         // The built triangles none of whose points comes near the level's unwalkable part.
