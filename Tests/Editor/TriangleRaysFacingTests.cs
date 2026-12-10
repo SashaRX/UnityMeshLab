@@ -111,6 +111,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASurfaceJustBehindTheOriginIsNotOnTheSegment()
+        {
+            // A triangle crossing the ray's line a hair behind its origin: the tree misses it, and so must the ray cast back.
+            var vertices = new[] { new Vector3(-1, -1, -0.000005f), new Vector3(1, -1, -0.000005f), new Vector3(0, 1, -0.000005f) };
+            var triangles = new[] { 0, 1, 2 };
+            using var rays = Native(vertices, triangles);
+            var bvh = new TriangleBvh(vertices, triangles);
+            Assert.AreEqual(-1, bvh.RaycastClosestToTarget(Vector3.zero, Vector3.forward, 2f, 1f).triangleIndex);
+            Assert.AreEqual(-1, rays.RaycastClosestToTarget(Vector3.zero, Vector3.forward, 2f, 1f, null).triangleIndex);
+        }
+
+        [Test]
         public void WithoutThePluginTheManagedTreeAnswers()
         {
             TriangleRaysTests.Scene(out var vertices, out var triangles);

@@ -230,15 +230,18 @@ namespace SashaRX.UnityMeshLab
             if (!(maxDist > 0f)) return new TriangleBvh.RayHit { triangleIndex = -1, t = maxDist };
             preferredT = Mathf.Min(preferredT, maxDist);
             // The target is rounded, and a surface through it would fall between the two queries: a third, a hair's breadth
-            // long around it, takes it. The ray back reaches a little past the origin, which the tree's [0, maxDist) holds.
+            // long around it, takes it. The ray back stops at the origin: nothing behind it is on the segment.
             float hair = Mathf.Max(preferredT, 1e-3f) * 1e-5f;
             var target = origin + direction * preferredT;
-            float backReach = preferredT + hair;
             var ahead = Intersect(origin, direction, maxDist, preferredT, facing, direction);
-            var back = Intersect(target, -direction, backReach, 0f, facing, direction);
+            var back = Intersect(target, -direction, preferredT, 0f, facing, direction);
             var around = Intersect(origin, direction, Mathf.Min(maxDist, preferredT + hair), Mathf.Max(0f, preferredT - hair), facing, direction);
             GC.KeepAlive(owner);
-            if (back.triangle >= 0) back.distance = Mathf.Max(0f, preferredT - back.distance);
+            if (back.triangle >= 0)
+            {
+                if (back.distance > preferredT) back.triangle = -1;
+                else back.distance = preferredT - back.distance;
+            }
             var best = ahead;
             // Nearer the target wins; at a tie, the hit nearer the origin, as the tree's.
             if (Better(back, best, preferredT)) best = back;
