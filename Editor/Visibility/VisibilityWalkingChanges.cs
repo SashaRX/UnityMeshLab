@@ -92,7 +92,7 @@ namespace SashaRX.UnityMeshLab
                     case ObjectChangeKind.ChangeAssetObjectProperties:
                     {
                         stream.GetChangeAssetObjectPropertiesEvent(i, out var e);
-                        if (AssetTouches(EditorUtility.InstanceIDToObject(e.instanceId))) return true;
+                        if (AssetTouches(EditorUtility.InstanceIDToObject(e.instanceId), read ?? (read = List(walkings)))) return true;
                         break;
                     }
                     case ObjectChangeKind.CreateAssetObject:
@@ -190,12 +190,46 @@ namespace SashaRX.UnityMeshLab
         }
 
         // An asset a collider or a NavMesh is made of, edited in memory (an import counts on its own: AssetChanges).
-        static bool AssetTouches(Object asset)
+        // A walking taken from disk (or none known) was read by another editor session: which meshes it was built from is
+        // not known here, and any mesh edit may touch it.
+        static bool AssetTouches(Object asset, List<VisibilityWalking> walkings)
         {
             if (asset == null) return false;
             if (asset is TerrainData) return true;
-            if (asset is Mesh mesh) return VisibilityWalls.ReadColliderMesh(mesh) || ColliderMeshes.Contains(mesh.GetInstanceID());
+            if (asset is Mesh mesh)
+                return walkings == null || walkings.Exists(w => w.fromDisk)
+                    || VisibilityWalls.ReadColliderMesh(mesh) || ColliderMeshes.Contains(mesh.GetInstanceID());
             return asset.GetType().Name == "NavMeshData";
+        }
+
+        /// <summary>
+        /// A scene was saved, perhaps under a new path (Save As) or for the first time: the regions read for it by its handle
+        /// take its name now (main thread).
+        /// </summary>
+        internal static void Saved(Scene scene, IEnumerable<VisibilityWalking> walkings)
+        {
+            string key = SceneKey(scene);
+            foreach (var walking in walkings)
+                for (int i = 0; i < walking.regions.Count; i++)
+                {
+                    var region = walking.regions[i];
+                    if (region.handle != scene.handle || region.scene == key) continue;
+                    region.scene = key;
+                    walking.regions[i] = region;
+                }
+        }
+
+        /// <summary>A walking taken from disk: its regions get the handles of the open scenes at their paths (main thread).</summary>
+        internal static void Opened(VisibilityWalking walking)
+        {
+            for (int i = 0; i < walking.regions.Count; i++)
+            {
+                var region = walking.regions[i];
+                var scene = SceneManager.GetSceneByPath(region.scene);
+                if (!scene.IsValid()) continue;
+                region.handle = scene.handle;
+                walking.regions[i] = region;
+            }
         }
 
         /// <summary>A scene as a walking's region names it: its path, or for an unsaved one its handle.</summary>

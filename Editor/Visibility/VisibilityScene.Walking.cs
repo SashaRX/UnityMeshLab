@@ -293,6 +293,7 @@ namespace SashaRX.UnityMeshLab
                 regions.Add(new VisibilityWalking.Region
                 {
                     scene = VisibilityWalkingChanges.SceneKey(scene),
+                    handle = scene.handle,
                     bounds = any ? bounds : new Bounds(new Vector3(float.NaN, float.NaN, float.NaN), Vector3.zero),
                 });
 

@@ -95,6 +95,7 @@ namespace SashaRX.UnityMeshLab
         static void Saved(Scene scene)
         {
             if (Memory.Count == 0) return;
+            VisibilityWalkingChanges.Saved(scene, Memory.Values);
             string stamp = ScenesStamp();
             if (stamp == null) return;
             foreach (var walking in Memory.Values.ToList())
@@ -156,6 +157,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool Adopt(VisibilityWalking walking, int generation)
         {
             if (walking?.key == null || generation != Generation) return false;
+            VisibilityWalkingChanges.Opened(walking);
             Memory[walking.key] = walking;
             VisibilityWalkingChanges.Read();
             return true;
@@ -429,7 +431,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (reader.ReadInt32() != Magic || reader.ReadInt32() != Version) return null;
             if (reader.ReadString() != stamp || reader.ReadString() != key) return null;
-            var walking = new VisibilityWalking { key = key };
+            var walking = new VisibilityWalking { key = key, fromDisk = true };
             int notes = reader.ReadInt32();
             for (int i = 0; i < notes; i++) walking.notes.Add(reader.ReadString());
             int regions = reader.ReadInt32();

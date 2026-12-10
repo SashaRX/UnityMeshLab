@@ -97,7 +97,12 @@ namespace SashaRX.UnityMeshLab
             public string scene;
             // NaN: the scene had nothing to build over, and any renderer of it reaches past.
             public Bounds bounds;
+            // The scene's handle in this editor session (not kept on disk): a save under a new path renames the region.
+            public int handle;
         }
+
+        // Taken from a file another editor session wrote: the meshes it was built from are not known here.
+        [NonSerialized] public bool fromDisk;
 
         // The settings the walking depends on: the region's objects, the player's lowest pose and radius, the rooms behind doors, the doors,
         // the parkour reach.

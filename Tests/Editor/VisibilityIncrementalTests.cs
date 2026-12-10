@@ -187,6 +187,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASavedScenesRegionsTakeItsNewName()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var walking = new VisibilityWalking();
+            walking.regions.Add(new VisibilityWalking.Region { scene = "#unsaved", handle = scene.handle, bounds = new Bounds(Vector3.zero, Vector3.one) });
+            walking.regions.Add(new VisibilityWalking.Region { scene = "Other.unity", handle = scene.handle + 1, bounds = new Bounds(Vector3.zero, Vector3.one) });
+            VisibilityWalkingChanges.Saved(scene, new[] { walking });
+            Assert.AreEqual(VisibilityWalkingChanges.SceneKey(scene), walking.regions[0].scene, "Found by its handle, named as the scene is now.");
+            Assert.AreEqual("Other.unity", walking.regions[1].scene, "Another scene's region is left.");
+        }
+
+        [Test]
         public void OnlyEditsThatTouchWhereThePlayerWalksCount()
         {
             var made = new List<GameObject>();
