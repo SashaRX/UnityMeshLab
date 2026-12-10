@@ -7,7 +7,8 @@ namespace SashaRX.UnityMeshLab.Tests
     // LOD Gen's level distance (LodDistance through TriangleBvhAcceleration): the walk used when the kernel cannot be
     // (no Burst package, compilation off, switched off), the same number on any number of threads, the Burst kernel
     // running compiled where Burst is on, the LOD Gen core giving the same levels either way, and the benchmark's
-    // median / p95.
+    // median / p95 and its verdict, a positive control (a compiled kernel that agrees passes) beside negative ones (Burst
+    // off or absent, the C# stand-in, a number one bit off, a thread count where the kernel never ran: each fails).
     public sealed class LodDistanceFallbackTests
     {
         static void Wavy(int n, int step, float lift, out Vector3[] vertices, out int[] triangles)
@@ -133,6 +134,117 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(BitConverter.SingleToInt32Bits(managed[i].error), BitConverter.SingleToInt32Bits(kernel[i].error),
                     $"LOD{managed[i].lod} error {managed[i].error:R} vs {kernel[i].error:R}");
             }
+        }
+
+        // The benchmark's verdict against stand-in kernels: the managed walk answering, counted as compiled, as Burst's C#
+        // stand-in, or not counted at all, or answering a number off by one bit. Small surfaces, no LOD Gen.
+        static LodDistanceBench.Settings Small() => new LodDistanceBench.Settings
+        {
+            samples = 3, threadSamples = 2, lodGen = false, sourceGrid = 60, levelGrid = 12, levelStep = 5,
+        };
+
+        static LodDistanceBench.Result Bench(TriangleBvhAcceleration.WorstFunc kernel, Func<bool> enabled, LodDistanceBench.Settings settings = null)
+        {
+            var worst = TriangleBvhAcceleration.worst;
+            var on = TriangleBvhAcceleration.enabled;
+            bool off = TriangleBvhAcceleration.off;
+            try
+            {
+                TriangleBvhAcceleration.worst = kernel;
+                TriangleBvhAcceleration.enabled = enabled;
+                TriangleBvhAcceleration.off = false;
+                return LodDistanceBench.Measure(null, settings ?? Small());
+            }
+            finally
+            {
+                TriangleBvhAcceleration.worst = worst;
+                TriangleBvhAcceleration.enabled = on;
+                TriangleBvhAcceleration.off = off;
+            }
+        }
+
+        static TriangleBvhAcceleration.WorstFunc Counted(bool compiled) => (tree, points, start, end, largest, radius, pieceOf) =>
+        {
+            TriangleBvhAcceleration.Ran(compiled);
+            return TriangleBvhAcceleration.WorstManaged(tree, points, start, end, largest, radius, pieceOf);
+        };
+
+        [Test]
+        public void PositiveControl_ACompiledKernelThatAgreesPasses()
+        {
+            var result = Bench(Counted(true), () => true);
+            Assert.IsNull(result.Failure, result.Text);
+            Assert.Greater(result.Compiled, 0);
+            Assert.AreEqual(0, result.StandIn);
+            StringAssert.Contains("PASS", result.Text);
+            // Every measure: both surfaces at all threads and each thread count, each with its samples timed and weighed.
+            Assert.GreaterOrEqual(result.measured.Count, 3);
+            foreach (var m in result.measured)
+            {
+                Assert.Greater(m.pair.compiled, 0, m.name);
+                int samples = m.name.EndsWith("all threads") ? 3 : 2;
+                Assert.AreEqual(samples, m.pair.csharp.ms.Count, m.name);
+                Assert.AreEqual(samples, m.pair.burst.ms.Count, m.name);
+                Assert.AreEqual(samples, m.pair.burst.bytes.Count, m.name);
+                Assert.GreaterOrEqual(m.pair.csharp.P95, m.pair.csharp.Median, m.name);
+            }
+        }
+
+        [Test]
+        public void NegativeControl_BurstOffFails()
+        {
+            var result = Bench(Counted(true), () => false);
+            Assert.IsNotNull(result.Failure);
+            StringAssert.Contains("Burst compilation off", result.Failure);
+            StringAssert.Contains("Burst off (C# again)", result.Text);
+            StringAssert.Contains("FAIL", result.Text);
+            Assert.AreEqual(0, result.Compiled);
+        }
+
+        [Test]
+        public void NegativeControl_BurstAbsentFails()
+        {
+            var result = Bench(null, null);
+            Assert.IsNotNull(result.Failure);
+            StringAssert.Contains("Burst absent", result.Failure);
+        }
+
+        [Test]
+        public void NegativeControl_TheCSharpStandInFails()
+        {
+            var result = Bench(Counted(false), () => true);
+            Assert.IsNotNull(result.Failure);
+            StringAssert.Contains("stand-in", result.Failure);
+            Assert.Greater(result.StandIn, 0);
+        }
+
+        [Test]
+        public void NegativeControl_ANumberOffByOneBitFails()
+        {
+            TriangleBvhAcceleration.WorstFunc wrong = (tree, points, start, end, largest, radius, pieceOf) =>
+            {
+                TriangleBvhAcceleration.Ran(true);
+                float value = TriangleBvhAcceleration.WorstManaged(tree, points, start, end, largest, radius, pieceOf);
+                return value > 0 ? BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(value) + 1) : value;
+            };
+            var result = Bench(wrong, () => true);
+            Assert.IsNotNull(result.Failure);
+            StringAssert.Contains("different", result.Failure);
+        }
+
+        [Test]
+        public void NegativeControl_AThreadCountThatNeverReachesTheKernelFails()
+        {
+            // Counted only on the pool's own count of threads: the 1, 2, 4 thread measures run uncounted.
+            TriangleBvhAcceleration.WorstFunc onlyAllThreads = (tree, points, start, end, largest, radius, pieceOf) =>
+            {
+                if (LodDistance.MaxThreads == -1) TriangleBvhAcceleration.Ran(true);
+                return TriangleBvhAcceleration.WorstManaged(tree, points, start, end, largest, radius, pieceOf);
+            };
+            var result = Bench(onlyAllThreads, () => true);
+            Assert.IsNotNull(result.Failure, result.Text);
+            StringAssert.Contains("no compiled kernel call in: whole, 1 thread", result.Failure);
+            Assert.IsFalse(result.Failure.Contains("all threads"), result.Failure);
         }
 
         [Test]
