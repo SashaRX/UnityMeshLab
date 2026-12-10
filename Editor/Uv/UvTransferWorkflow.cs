@@ -2046,6 +2046,7 @@ namespace SashaRX.UnityMeshLab
             // new faces on a deformed mesh): the trial keeps the target's triangles and
             // splits only UV seams, unless splitFacesAtDonorSeams allows new faces on a
             // static target.
+            if (seamTrial && splitFacesAtDonorSeams && useAsync) await ReadDeformersAsync(tgt.fbxMesh);
             bool keepFaces=seamTrial && (!splitFacesAtDonorSeams || KeepsFaces(tgt));
             if (keepFaces && splitFacesAtDonorSeams)
                 UvtLog.Info($"[Transfer] '{tgt.renderer.name}': skinned or has blend shapes; donor seam trial keeps its faces and splits only UV seams.");
@@ -2257,6 +2258,34 @@ namespace SashaRX.UnityMeshLab
                 || FbxStructureWrite.FileDeforms(target.fbxMesh)
 #endif
             ;
+
+        /// <summary>
+        /// Reads, on a worker, what <see cref="KeepsFaces"/> asks the target's FBX, so the
+        /// call after it finds the answer kept and holds no frame. Nothing when it is known.
+        /// </summary>
+        internal static async Task ReadDeformersAsync(Mesh mesh)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (!FbxStructureWrite.DeformsAsked(mesh, out string full, out var stamp, out _)) return;
+            var names = await Task.Run(() => FbxStructureWrite.DeformedNames(full));
+            FbxStructureWrite.Remember(full, stamp, names);
+#else
+            await Task.CompletedTask;
+#endif
+        }
+
+        /// <summary><see cref="ReadDeformersAsync"/> as steps of a job's sliced stage.</summary>
+        internal static IEnumerator<float> ReadDeformersSteps(Mesh mesh, float progress)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (!FbxStructureWrite.DeformsAsked(mesh, out string full, out var stamp, out _)) yield break;
+            using var wait = UiJob.Wait("Reading the deformers of " + System.IO.Path.GetFileName(full),
+                _ => FbxStructureWrite.DeformedNames(full), names => FbxStructureWrite.Remember(full, stamp, names), progress);
+            while (wait.MoveNext()) yield return wait.Current;
+#else
+            yield break;
+#endif
+        }
 
         static bool HasSourceUvChannels(Mesh source)
         {

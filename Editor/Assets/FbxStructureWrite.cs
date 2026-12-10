@@ -422,28 +422,60 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool FileDeforms(Mesh mesh)
         {
+            if (!DeformsAsked(mesh, out string full, out var stamp, out bool deforms)) return deforms;
+            var names = DeformedNames(full);
+            if (names == null) return false;
+            Remember(full, stamp, names);
+            return names.Contains(mesh.name);
+        }
+
+        /// <summary>
+        /// Whether <see cref="FileDeforms"/> would read the file: true with the file and its
+        /// write time when the answer is not known yet; false with the answer otherwise.
+        /// </summary>
+        internal static bool DeformsAsked(Mesh mesh, out string full, out DateTime stamp, out bool deforms)
+        {
+            full = null; stamp = default; deforms = false;
             string path = mesh ? AssetDatabase.GetAssetPath(mesh) : null;
             if (string.IsNullOrEmpty(path) || !path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return false;
-            string full = PhysicalPath(path);
-            var stamp = System.IO.File.GetLastWriteTimeUtc(full);
-            if (!deformedNames.TryGetValue(full, out var cached) || cached.stamp != stamp)
-            {
-                var names = new HashSet<string>(StringComparer.Ordinal);
-                try
+            full = PhysicalPath(path);
+            stamp = System.IO.File.GetLastWriteTimeUtc(full);
+            lock (deformedNames)
+                if (deformedNames.TryGetValue(full, out var cached) && cached.stamp == stamp)
                 {
-                    using var document = FbxSourceDocument.Load(full);
-                    foreach (var fileMesh in document.Meshes)
-                    {
-                        if (!FbxStructureEdit.HasDeformers(fileMesh)) continue;
-                        names.Add(fileMesh.GetName());
-                        for (int i = 0; i < fileMesh.GetNodeCount(); i++)
-                            if (fileMesh.GetNode(i) is FbxNode node) names.Add(node.GetName());
-                    }
+                    deforms = cached.names.Contains(mesh.name);
+                    return false;
                 }
-                catch (Exception error) when (error is InvalidOperationException || error is System.IO.IOException) { return false; }
-                deformedNames[full] = cached = (stamp, names);
+            return true;
+        }
+
+        /// <summary>
+        /// The names of the file's deformed meshes and of their nodes, read through the FBX
+        /// SDK: no Unity object, safe on a worker. Null for a file the SDK cannot read.
+        /// </summary>
+        internal static HashSet<string> DeformedNames(string full)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                using var document = FbxSourceDocument.Load(full);
+                foreach (var fileMesh in document.Meshes)
+                {
+                    if (!FbxStructureEdit.HasDeformers(fileMesh)) continue;
+                    names.Add(fileMesh.GetName());
+                    for (int i = 0; i < fileMesh.GetNodeCount(); i++)
+                        if (fileMesh.GetNode(i) is FbxNode node) names.Add(node.GetName());
+                }
             }
-            return cached.names.Contains(mesh.name);
+            catch (Exception error) when (error is InvalidOperationException || error is System.IO.IOException) { return null; }
+            return names;
+        }
+
+        /// <summary>Keeps what <see cref="DeformedNames"/> read for the file at that write time.</summary>
+        internal static void Remember(string full, DateTime stamp, HashSet<string> names)
+        {
+            if (names == null) return;
+            lock (deformedNames) deformedNames[full] = (stamp, names);
         }
 
         // Faces differ from the import: per submesh, the same faces (as position loops, any
