@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-Run the Visibility/NavMesh and Walk into rooms regressions in a new, isolated Unity 6000.2.6f2 project.
+Run the Visibility/NavMesh, Walk into rooms and walking cache regressions in a new, isolated Unity 6000.2.6f2 project.
 .PARAMETER PackagePath
 UnityMeshLab checkout containing the patch. Defaults to this script's package.
 The code, fixtures, plugins and shaders are copied to the temporary project.
@@ -44,6 +44,8 @@ $navExpectedCases = [ordered]@{
     'SashaRX.UnityMeshLab.Tests.VisibilityParkourTests' = 12
     'SashaRX.UnityMeshLab.Tests.VisibilityWalkingReadTests' = 10
     'SashaRX.UnityMeshLab.Tests.VisibilityWallsTests' = 3
+    'SashaRX.UnityMeshLab.Tests.VisibilityIncrementalTests' = 8
+    'SashaRX.UnityMeshLab.Tests.VisibilityCacheIntegrationTests' = 6
 }
 foreach ($navFixture in $navExpectedCases.Keys) {
     $navName = $navFixture.Split('.')[-1]

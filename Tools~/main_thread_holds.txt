@@ -30,24 +30,18 @@ Editor/Remesh/RemeshExporter.cs | refresh | 1 | Only when the export folder was 
 Editor/Framework/UvToolHub.cs | import | 1 | Backup from main: the one backup file written, imported.
 
 # --- Debug UI only (Diagnostics tab, Show Debug UI) ---------------------------------------
-Editor/Bench/BenchmarkRunner.cs | sync-run | 1 | DEBT (debug UI): benchmark suite run in one call.
 Editor/Bench/ReverseUvBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
-Editor/Bench/SweepRunner.cs | sync-run | 1 | DEBT (debug UI): sweep matrix run in one call.
 Editor/Bench/TransferBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
 Editor/Diagnostics/TransferCaseReplay.cs | sync-run | 1 | DEBT (debug UI): replay of a captured case in one call.
-Editor/Probes/ProbeLightDebug.cs | modal-bar | 1 | DEBT (debug UI): light debug export with a modal progress bar.
 Editor/HierarchicalApply.cs | sync-run | 1 | DEBT (debug UI): hierarchical UV2 apply in one call.
 Editor/HierarchicalRepack.cs | block-wait | 1 | DEBT (debug UI): sync wrapper of the hierarchical repack, for HierarchicalApply and tests.
 
 # --- Debt: work that holds the editor today, to move to a worker or to slices -------------
-Editor/Tools/PivotTool.cs | at-once | 3 | DEBT: reStruct faces read, pivot check and pivot write (PivotMove) in one call each.
 Editor/LodPipelineOps.cs | at-once | 2 | "Writing levels" / "Writing meshes": objects, renderers and the LODGroup in one Undo step that must not stop half way; the meshes are built a mesh a slice before it (Building meshes).
 Editor/LodPipelineOps.cs | sync-run | 1 | Generate() for tests and callers that run no job; the tab runs Job().
 Editor/Tools/LightProbesPrediction.cs | at-once | 1 | LightProbes.CalculateInterpolatedLightAndOcclusionProbes: one editor call over all baked probes, cannot be split.
-Editor/Baking/VertexAOBaker.Cpu.cs | sync-run | 1 | DEBT: the CPU fallback of Vertex AO bakes in the caller's frame.
 Editor/Uv/ReverseUvWorkflow.cs | sync-run | 2 | DEBT: Reverse UV owns progress in the caller's frame; its heavy parts await Task.Run.
 Editor/Uv/UvTransferWorkflow.cs | sync-run | 3 | DEBT: Auto-tune, Repack, Transfer own progress in the caller's frame; heavy parts await workers, the rest runs between awaits.
-Editor/Uv/UvTransferWorkflow.cs | block-wait | 1 | DEBT: ExecFullPipeline, the sync path of the pipeline (benchmarks, tests).
 Editor/Uv/ForwardUvSeamPreparation.cs | block-wait | 1 | DEBT: sync wrapper of the seam preparation.
 Editor/XatlasRepack.cs | block-wait | 3 | DEBT: sync wrappers of the xatlas repack (tests, sweeps).
 Editor/XatlasRepack.cs | sleep | 1 | DEBT: the sync wrappers' wait for the native packer.
@@ -69,7 +63,7 @@ Editor/Assets/FbxModelScale.cs | import | 2 | A holder prefab opened and saved o
 Editor/Assets/FbxNodeAlign.cs | save-assets | 1 | Before an align write, so the rebind's reimport keeps unsaved asset edits.
 Editor/Assets/FbxNodeRename.cs | fbx-load | 1 | On a worker (EditFile in the Edit stage).
 Editor/Assets/FbxNodeRename.cs | import | 3 | Commit: the model's reimport and the rebound files' imports, in one call that must not stop half way.
-Editor/Assets/FbxNodeRename.cs | project-scan | 2 | DEBT (reStruct thread): Uses asks a binary asset's dependencies (one asset, cached per change); OpenWorkRefusal asks the open Prefab Mode asset's. Scenes are walked a few ms a step (SceneWalk).
+Editor/Assets/FbxNodeRename.cs | project-scan | 1 | DEBT (reStruct thread): Uses asks the dependencies of one asset the project read does not answer (a binary file the index cannot, or any outside a staged change), cached per change. Scenes are walked a few ms a step (SceneWalk).
 Editor/Assets/FbxNodeRename.cs | save-assets | 3 | SaveAssets before a write, so the rebind's reimport keeps unsaved asset edits; OpenScene to rebind a scene that is not open.
 Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | Prepare's concave-polygon read runs on a worker in a job's run (the tab, the menu, Run on Import: ModelFileReads.Prefetch), inline only in batch mode; DEBT: a save's quad count (LargePolygons) loads the file on the main thread.
 Editor/Assets/FbxStructureWrite.cs | fbx-load | 1 | the deformed-mesh names (DeformedNames), read on a worker by UV2 Transfer and Cleanup (UvTransferWorkflow.ReadDeformersAsync / ReadDeformersSteps) and kept per file version; FileDeforms reads inline only for a caller with no job (a sync transfer, a tool drain).
@@ -93,7 +87,6 @@ Editor/LodPipelineOps.cs | save-assets | 1 | After the generated LOD meshes are 
 Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved collision mesh, opened and saved once each.
 Editor/Mesh/CollisionConsumers.cs | project-scan | 2 | DependentPrefabs: FindAssets of the prefabs once, then the dependency graph a prefab a step.
 Editor/Mesh/CollisionRootPlacement.cs | import | 1 | The model's import after its collision placement changed: Unity's import cannot be split.
-Editor/Mesh/MeshAccess.cs | import | 2 | DEBT: a mesh whose data Unity will not hand out is read by switching Read/Write on and back, two imports of the user's model.
 Editor/Prepare/MaterialStep.cs | project-scan | 1 | FindAssets of a material by its slot's name.
 Editor/Prepare/PrefabStep.cs | import | 2 | The variant opened and saved once (Prepare Apply).
 Editor/Prepare/PrepareBatch.cs | project-scan | 1 | Batch mode (-executeMethod): the models of the folders given.

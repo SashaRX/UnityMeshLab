@@ -45,6 +45,10 @@ namespace SashaRX.UnityMeshLab
         internal const FbxExportIntent Supported = ChannelsOnly | FbxExportIntent.Normals | FbxExportIntent.Tangents;
         const string TempFolder = "Assets/__MeshLabTemp";
 
+        /// <summary>Whether <paramref name="assetPath"/> is one of the temporary copies a write imports and deletes.</summary>
+        internal static bool IsTemporary(string assetPath)
+            => !string.IsNullOrEmpty(assetPath) && (assetPath == TempFolder || assetPath.StartsWith(TempFolder + "/", StringComparison.Ordinal));
+
         // A save imports several trial copies one after another (lightmap UV baseline, corner
         // tags): the folder stays between them, instead of an asset refresh to delete it and
         // another to make it again, and goes once the outermost hold ends.
@@ -255,6 +259,8 @@ namespace SashaRX.UnityMeshLab
             internal FbxWriteOutcome outcome = FbxWriteOutcome.NotWritten;
             /// <summary>Whether the steps ran to their end (false: stopped before the file was touched, or an error).</summary>
             internal bool over;
+            /// <summary>Whether the file on disk was replaced: what follows (its import) must not be stopped.</summary>
+            internal bool written;
         }
 
         /// <summary>
@@ -393,7 +399,7 @@ namespace SashaRX.UnityMeshLab
             HashSet<string> importedNames = null;
             using (var tagging = ImportTaggedSteps(sourceFbxPath, swapUv, false, sliced, (t, n) => { tagged = t; importedNames = n; }))
                 while (tagging.MoveNext()) if (sliced) yield return tagging.Current;
-            FbxSavePhases.Mark("tagged copy import");
+            FbxSavePhases.Mark("reading the tags");
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, Path.GetFileName(sourceFbxPath));
             // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
             // has them unwrapped again instead (WriteRegeneratedUv1).
@@ -553,9 +559,10 @@ namespace SashaRX.UnityMeshLab
             // replacement failed keeps it, so the import that follows skips the stale sidecar.
             FbxSavePhases.Mark("edit");
             try { document.SaveAtomic(Path.GetFullPath(targetFbxPath), shadingSelection?.mediaOwnership); }
-            catch (FbxExport.PostCommitException) { FbxSavePhases.Written(); throw; }
+            catch (FbxExport.PostCommitException) { run.written = true; FbxSavePhases.Written(); throw; }
             catch (Exception) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
             finally { FbxSavePhases.Mark("write FBX"); }
+            run.written = true;
             FbxSavePhases.Written();
             // The file is written: what follows (its import, the scene relinked to it) is no longer stopped by a Cancel,
             // which waits for the file's last step. Each is a step of its own, so the editor draws between them.
@@ -1758,7 +1765,9 @@ namespace SashaRX.UnityMeshLab
             {
                 // Same settings as the source so vertices land where the working meshes'
                 // are; nothing else is needed from this import.
-                var importer = FbxTempImport.Import(tempPath, sourceFbxPath, new FbxTempImport.Needs { uncompressed = uncompressed, noSecondaryUv = true });
+                FbxSavePhases.Mark("tagging the copy");
+                var importer = FbxTempImport.Import(tempPath, sourceFbxPath, new FbxTempImport.Needs { uncompressed = uncompressed, noSecondaryUv = true },
+                    "tagged copy import");
                 if (sliced) yield return 0.45f;
                 if (importer.meshCompression == ModelImporterMeshCompression.Off)
                     ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged);
@@ -1776,6 +1785,7 @@ namespace SashaRX.UnityMeshLab
                         importer = (ModelImporter)AssetImporter.GetAtPath(tempPath);
                         importer.meshCompression = ModelImporterMeshCompression.Off;
                         importer.SaveAndReimport();
+                        FbxSavePhases.Mark("tagged copy import, uncompressed");
                         if (sliced) yield return 0.49f;
                         ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged, compressed);
                     }

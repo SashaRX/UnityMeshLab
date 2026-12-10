@@ -263,6 +263,9 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("Logging (per-user)", EditorStyles.boldLabel);
             UvtLog.Current = (UvtLog.Level)EditorGUILayout.EnumPopup("Log Level", UvtLog.Current);
 
+            EditorGUILayout.Space(12);
+            RayBackendSetting.Draw();
+
             // Maintenance
             EditorGUILayout.Space(12);
             EditorGUILayout.LabelField("Maintenance", EditorStyles.boldLabel);

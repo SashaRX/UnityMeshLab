@@ -1350,7 +1350,8 @@ namespace SashaRX.UnityMeshLab
                     : $"the scene '{scene.name}' holds the model and has unsaved changes; save it first";
             }
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
-            if (stage != null && AssetDatabase.GetDependencies(stage.assetPath, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase))
+            // Through the project's files a staged change read (no dependency walk of the asset); else its dependencies.
+            if (stage != null && Uses(stage.assetPath, modelPath, new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)))
                 return $"the prefab '{System.IO.Path.GetFileNameWithoutExtension(stage.assetPath)}' that uses the model is open; close it first";
             return null;
         }
@@ -1376,8 +1377,9 @@ namespace SashaRX.UnityMeshLab
             var project = current;
             var files = project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase) ? project.files : null;
             string g = files != null ? AssetDatabase.AssetPathToGUID(asset) : null;
-            // A binary asset whose dependencies the index has not read is asked about by itself.
-            uses = files != null && !files.BinaryUnread.Contains(asset) && !string.IsNullOrEmpty(g)
+            // An asset the index does not list (a package's), one whose chain passes through a package's prefab or asset, or
+            // a binary one whose dependencies it has not read, is asked about by itself.
+            uses = files != null && FileIdRebind.IndexAnswers(asset) && !files.BinaryUnread.Contains(asset) && !string.IsNullOrEmpty(g)
                 ? files.Covers(g)
                 : AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
             known[asset] = uses;

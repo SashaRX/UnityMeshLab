@@ -12,9 +12,9 @@ namespace SashaRX.UnityMeshLab
     /// classic vertex getters log "Not allowed to access" and return EMPTY arrays on a
     /// Read/Write-disabled import; the Editor's <see cref="MeshUtility.AcquireReadOnlyMeshData(Mesh)"/>
     /// can read imported buffers without enabling Read/Write. Only when the Editor
-    /// snapshot is unavailable does the compatibility fallback temporarily reimport
-    /// the model, restoring the importer even when reimport fails. No tool
-    /// toggles Read/Write on an importer for its own reading any more. Main thread.
+    /// snapshot is unavailable is the mesh refused, with the reason: nothing toggles
+    /// Read/Write on an importer for its own reading, which would import the model
+    /// twice in the caller's frame. Main thread.
     /// </summary>
     internal static class MeshAccess
     {
@@ -52,7 +52,7 @@ namespace SashaRX.UnityMeshLab
             try {
                 try { return (readSnapshot ?? CopyRawMeshData)(src, dst); }
                 catch (Exception error) when (!src.isReadable && SnapshotUnavailable(error)) {
-                    return ReadThroughImporter(src, dst, CopyRawMeshData, error);
+                    throw Refused(src, error);
                 }
             }
             catch { UnityEngine.Object.DestroyImmediate(dst); throw; }
@@ -101,21 +101,11 @@ namespace SashaRX.UnityMeshLab
             => error is MeshDataUnavailableException || error is NotSupportedException
                 || (error.Message != null && error.Message.IndexOf("isReadable", StringComparison.OrdinalIgnoreCase) >= 0);
 
-        static Mesh ReadThroughImporter(Mesh src, Mesh dst, Func<Mesh, Mesh, Mesh> read, Exception cause)
-        {
-            string path = AssetDatabase.GetAssetPath(src);
-            if (!(AssetImporter.GetAtPath(path) is ModelImporter model))
-                throw new InvalidOperationException(src.name + " is Read/Write-disabled with no importer to read it through; enable Read/Write on its import or drop it from the capture.", cause);
-            bool wasReadable = model.isReadable;
-            model.isReadable = true;
-            try { model.SaveAndReimport(); return read(src, dst); }
-            finally {
-                if (AssetImporter.GetAtPath(path) is ModelImporter restore) {
-                    restore.isReadable = wasReadable;
-                    restore.SaveAndReimport();
-                }
-            }
-        }
+        // The editor's snapshot of a Read/Write-disabled mesh is not there: the mesh is not read. Turning Read/Write
+        // on for a moment would import the user's model twice in the caller's frame, which holds the editor.
+        static InvalidOperationException Refused(Mesh src, Exception cause)
+            => new InvalidOperationException(src.name + " is Read/Write-disabled and the editor gives no copy of its data; "
+                + "turn on Read/Write in its model's import settings to work on it.", cause);
 
         static Mesh ReadableCopyCore(Mesh src, Mesh dst)
         {
@@ -140,9 +130,7 @@ namespace SashaRX.UnityMeshLab
                     return MakeReadableCopyFromMeshData(src, dst);
                 }
                 catch (Exception error) when (SnapshotUnavailable(error)) {
-                    return ReadThroughImporter(src, dst, (source, destination) => {
-                        FillReadableCopy(source, destination); return destination;
-                    }, error);
+                    throw Refused(src, error);
                 }
             }
             FillReadableCopy(src, dst);

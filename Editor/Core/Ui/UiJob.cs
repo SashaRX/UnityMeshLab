@@ -458,6 +458,23 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether a Cancel of this job waits for a HoldCancel scope to end: its steps past a point of no return go on.</summary>
         internal bool CancelHeld => IsRunning && cancelHolds > 0;
 
+        /// <summary>
+        /// Whether a Cancel of this job waits for a HoldCancel scope to end. A step holding it over work that stops on its
+        /// own at <see cref="UvProgress.CancelRequested"/> (an awaited pipeline) passes the Cancel on with
+        /// <see cref="PassCancelOn"/>, so that work ends and the hold with it.
+        /// </summary>
+        internal bool CancelWaiting => IsRunning && cancelWaiting;
+
+        /// <summary>
+        /// Called by a step that holds Cancel over work that watches <see cref="UvProgress.CancelRequested"/> and not the
+        /// job: a Cancel the hold keeps waiting is asked of that work too. Nothing happens with no job or no Cancel waiting.
+        /// </summary>
+        internal static void PassCancelOn()
+        {
+            var job = Current;
+            if (job != null && job.CancelWaiting && !UvProgress.CancelRequested) UvProgress.RequestCancel();
+        }
+
         sealed class CancelHold : IDisposable
         {
             UiJob job;
