@@ -9,7 +9,7 @@ namespace SashaRX.UnityMeshLab.Tests
     public sealed class TriangleRaysTests
     {
         // Boxes and bent sheets scattered over a 40 m square: walls, gaps, faces at every angle.
-        static void Scene(out Vector3[] vertices, out int[] triangles)
+        internal static void Scene(out Vector3[] vertices, out int[] triangles)
         {
             var rnd = new System.Random(11);
             var v = new System.Collections.Generic.List<Vector3>();
@@ -36,7 +36,7 @@ namespace SashaRX.UnityMeshLab.Tests
             triangles = t.ToArray();
         }
 
-        static Vector3 Direction(System.Random rnd)
+        internal static Vector3 Direction(System.Random rnd)
         {
             while (true)
             {

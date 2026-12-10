@@ -64,12 +64,15 @@ namespace SashaRX.UnityMeshLab
             RemeshSettings settings, CancellationToken token, RemeshBeauty beauty = null, RemeshPlanarCap.Support support = null)
         {
             var ctx = Prepare(source, target, tangents, settings, token, beauty, support);
-            var band = new Band(ctx);
-            for (int pixel = 0; pixel < ctx.owners.Length; pixel = band.nextPixel) {
-                BuildRequests(ctx, band, pixel, token);
-                ResolveCpu(ctx, band, token);
-                EvaluateBand(ctx, band, token);
+            try {
+                var band = new Band(ctx);
+                for (int pixel = 0; pixel < ctx.owners.Length; pixel = band.nextPixel) {
+                    BuildRequests(ctx, band, pixel, token);
+                    ResolveCpu(ctx, band, token);
+                    EvaluateBand(ctx, band, token);
+                }
             }
+            finally { ctx.ReleaseRays(); }
             return Finish(ctx, token);
         }
 
@@ -143,7 +146,7 @@ namespace SashaRX.UnityMeshLab
                 result.gpuFinishMs = timer.Elapsed.TotalMilliseconds;
                 return result;
             }
-            finally { aoGpu?.Dispose(); gpu?.Dispose(); }
+            finally { aoGpu?.Dispose(); gpu?.Dispose(); ctx.ReleaseRays(); }
         }
 
         // Two bounded query bands, one CPU producer and one GPU query at a time.
@@ -235,6 +238,33 @@ namespace SashaRX.UnityMeshLab
             public bool[] twoSided;         // source faces whose back counts (null = none)
             public bool facingFilter;
             public bool[] emptyTexels;
+            // The CPU resolver's rays in Embree (meshlab-rays), made on the first CPU band and freed by the bake that made them;
+            // null where the plugin is missing or off: the resolver walks bvh. Answers agree with bvh's up to ties.
+            TriangleRays rays; TriangleRays.Facing facing; bool raysTried;
+            readonly object raysLock = new object();
+
+            internal TriangleRays NativeRays(out TriangleRays.Facing facingOut)
+            {
+                lock (raysLock) {
+                    if (!raysTried) {
+                        raysTried = true;
+                        if (TriangleRays.UseNative && TriangleRays.NativeAvailable) {
+                            var built = TriangleRays.Build(source.positions, source.indices);
+                            if (built.Native) {
+                                rays = built;
+                                facing = facingFilter ? new TriangleRays.Facing(faceNormals, twoSided) : null;
+                            }
+                        }
+                    }
+                    facingOut = facing;
+                    return rays;
+                }
+            }
+
+            internal void ReleaseRays()
+            {
+                lock (raysLock) { rays?.Dispose(); rays = null; facing?.Dispose(); facing = null; }
+            }
             internal bool[] capFaces;
             public int misses, rayFallbacks, empties, partialMisses, gutterMisses, surfaceSamples, boundarySamples;
             public double missedSampleArea;
@@ -480,6 +510,8 @@ namespace SashaRX.UnityMeshLab
         // the TriangleBvh, in parallel.
         static void ResolveCpu(Context ctx, Band band, CancellationToken token)
         {
+            var rays = ctx.NativeRays(out var nativeFacing);
+            if (rays != null) { ResolveNative(ctx, band, rays, nativeFacing, token); return; }
             var bvh = ctx.bvh; var facing = ctx.facingFilter ? ctx.faceNormals : null; var either = ctx.facingFilter ? ctx.twoSided : null;
             Parallel.For(0, band.count, new ParallelOptions { CancellationToken = token,
                 MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, i => {
@@ -490,6 +522,21 @@ namespace SashaRX.UnityMeshLab
                 if (hit.triangleIndex >= 0) { band.nearest[i].tri = -1; return; }
                 Vector4 q = band.point[i]; Vector3 qn = band.pointNormal[i];
                 var near = facing != null ? bvh.FindNearestNormalFiltered(q, qn, facing, 0f, q.w, either) : bvh.FindNearest(q, q.w);
+                band.nearest[i] = new GpuBvh.NearestHit { tri = near.triangleIndex, distSq = near.distSq, point = near.point, bary = near.barycentric };
+            });
+        }
+
+        // The same two queries through Embree: the projection ray, and the nearest facing point where it finds nothing.
+        static void ResolveNative(Context ctx, Band band, TriangleRays rays, TriangleRays.Facing facing, CancellationToken token)
+        {
+            Parallel.For(0, band.count, new ParallelOptions { CancellationToken = token,
+                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, i => {
+                Vector4 o = band.rayOrigin[i]; Vector3 d = band.rayDir[i];
+                var hit = ctx.proxy ? rays.Raycast(o, d, o.w, facing) : rays.RaycastClosestToTarget(o, d, o.w, band.rayDir[i].w, facing);
+                band.rayHit[i] = new GpuBvh.RayHit { tri = hit.triangleIndex, t = hit.t, u = hit.barycentric.y, v = hit.barycentric.z };
+                if (hit.triangleIndex >= 0) { band.nearest[i].tri = -1; return; }
+                Vector4 q = band.point[i]; Vector3 qn = band.pointNormal[i];
+                var near = rays.FindNearest(q, qn, 0f, q.w, facing);
                 band.nearest[i] = new GpuBvh.NearestHit { tri = near.triangleIndex, distSq = near.distSq, point = near.point, bary = near.barycentric };
             });
         }
