@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
             nodes = new Node[Math.Max(1, faceCount * 2)];
             nodeCount = 0;
             if (faceCount == 0) { nodes[nodeCount++] = new Node { left = -1, right = -1, triStart = 0, triCount = 0 }; }
-            else if (faceCount >= ParallelFaces && Environment.ProcessorCount > 1) BuildParallel(faceCount);
+            else if (BuildOnCores && faceCount >= ParallelFaces && Environment.ProcessorCount > 1) BuildParallel(faceCount);
             else { var builder = new Builder(this, nodes); builder.Build(0, faceCount); nodeCount = builder.count; }
             faceMin = faceMax = faceCentroid = null;
         }
@@ -410,6 +410,9 @@ namespace SashaRX.UnityMeshLab
         // the faces of its range), then laid out in the order one thread gives them. Every split
         // is the one a single thread would make, so the tree is the same node for node.
         const int ParallelFaces = 1 << 16, ParallelDepth = 4, JobFaces = 1 << 13;
+
+        // Off: every build on the calling thread (the tests compare the two trees).
+        internal static bool BuildOnCores = true;
 
         sealed class Part
         {
