@@ -356,20 +356,20 @@ namespace SashaRX.UnityMeshLab
                 all.Add(best.joined);
                 alive.Add(true);
                 left--;
-                for (int k = 0; k < index; k++) if (alive[k]) Try(k, index);
+                // The new piece against every piece left, measured on the pool's threads (the measures are the
+                // join's time) and added in the pieces' order, so the pick among equals stays as it was.
+                near.Clear();
+                for (int k = 0; k < index; k++) if (alive[k] && MayJoin(all[k], all[index])) near.Add((k, index));
+                var next = new Pair[near.Count];
+                if (next.Length == 1) next[0] = Joined(near[0].Item1, near[0].Item2);
+                else Each(next.Length, cancel, n => next[n] = Joined(near[n].Item1, near[n].Item2));
+                foreach (var pair in next) if (pair != null) pairs.Add(pair);
             }
             pieces.Clear();
             for (int i = 0; i < all.Count; i++) if (alive[i]) pieces.Add(all[i]);
 
             bool MayJoin(CollisionPiece a, CollisionPiece b) =>
                 Gap(a, b) <= limit * 2 && !(detail > 0 && (a.Diagonal < detail) != (b.Diagonal < detail));
-
-            void Try(int i, int j)
-            {
-                if (!MayJoin(all[i], all[j])) return;
-                var pair = Joined(i, j);
-                if (pair != null) pairs.Add(pair);
-            }
 
             Pair Joined(int i, int j)
             {

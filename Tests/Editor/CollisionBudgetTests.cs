@@ -80,6 +80,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ThePartsStepsAreKept_AndAFitUnderAnotherLimitTakesThem_ComingToWhatAFreshFitComesTo()
+        {
+            var first = new[] { Row(6), Fixed(30) };
+            CollisionBudget.Fit(60, first);
+            var steps = first[0].steps;
+            Assert.That(steps, Is.Not.Null);
+            Assert.That(System.Array.FindAll(steps, s => s != null), Is.Not.Empty);
+
+            // The same part again, its steps given: nothing is built, every step is the one kept.
+            var again = new[] { Row(6), Fixed(30) };
+            again[0].steps = steps;
+            var result = CollisionBudget.Fit(50, again);
+            for (int i = 0; i < steps.Length; i++)
+                if (steps[i] != null) Assert.That(again[0].steps[i], Is.SameAs(steps[i]));
+            Assert.That(again[0].proxy, Is.SameAs(System.Array.Find(steps, s => s == again[0].proxy)));
+
+            var fresh = new[] { Row(6), Fixed(30) };
+            var freshResult = CollisionBudget.Fit(50, fresh);
+            Assert.That(result.after, Is.EqualTo(freshResult.after));
+            Assert.That(again[0].proxy.triangles, Is.EqualTo(fresh[0].proxy.triangles));
+            Assert.That(again[0].proxy.raisedTo, Is.EqualTo(fresh[0].proxy.raisedTo));
+        }
+
+        [Test]
         public void ALimitThatCannotBeMet_IsSaid_AndThePartsAreAsLooseAsTheyGo()
         {
             var parts = new[] { Row(6), Fixed(30) };

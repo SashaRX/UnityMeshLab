@@ -218,7 +218,7 @@ namespace SashaRX.UnityMeshLab
             int faceCount = triangles.Length / 3;
             report.flipped = new bool[faceCount];
             var slots = MeshGeometry.WeldPositions(positions, out _);
-            var edges = new Dictionary<long, EdgeFaces>(triangles.Length, PackedKeyComparer.Instance);
+            var edges = new Dictionary<long, EdgeFaces>(triangles.Length / 2 + 1, PackedKeyComparer.Instance);
             var valid = new bool[faceCount];
             for (int f = 0; f < faceCount; ++f)
             {
@@ -233,15 +233,18 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Neighbours across edges of exactly two faces: same = they run it the same way.
-            var links = new List<(int other, bool same)>[faceCount];
+            // A face has three edges, so at most three such neighbours: three slots a face, in edge order.
+            var linkOther = new int[faceCount * 3];
+            var linkSame = new bool[faceCount * 3];
+            var linkCount = new byte[faceCount];
             foreach (var e in edges.Values)
             {
                 if (e.count == 1) { report.open.Add((e.va, e.vb)); continue; }
                 if (e.count > 2) { report.nonManifold.Add((e.va, e.vb)); continue; }
                 if (e.f0 == e.f1) continue;
                 bool same = e.forward0 == e.forward1;
-                (links[e.f0] ??= new List<(int, bool)>()).Add((e.f1, same));
-                (links[e.f1] ??= new List<(int, bool)>()).Add((e.f0, same));
+                Link(linkOther, linkSame, linkCount, e.f0, e.f1, same);
+                Link(linkOther, linkSame, linkCount, e.f1, e.f0, same);
             }
 
             // Each piece wound from its first face: side 1 faces run against it.
@@ -262,9 +265,10 @@ namespace SashaRX.UnityMeshLab
                     int f = stack.Pop();
                     piece.Add(f);
                     if (side[f] == 1) against++;
-                    if (links[f] == null) continue;
-                    foreach (var (other, same) in links[f])
+                    for (int l = f * 3, end = l + linkCount[f]; l < end; ++l)
                     {
+                        int other = linkOther[l];
+                        bool same = linkSame[l];
                         sbyte want = (sbyte)(same ? 1 - side[f] : side[f]);
                         if (side[other] < 0) { side[other] = want; stack.Push(other); }
                         else if (side[other] != want) orientable = false;
@@ -276,6 +280,13 @@ namespace SashaRX.UnityMeshLab
                 foreach (int f in piece) report.flipped[f] = side[f] == wrong;
             }
             return report;
+        }
+
+        static void Link(int[] other, bool[] same, byte[] count, int face, int to, bool alike)
+        {
+            int slot = face * 3 + count[face]++;
+            other[slot] = to;
+            same[slot] = alike;
         }
 
         static void AddEdge(Dictionary<long, EdgeFaces> edges, int face, int a, int b, int va, int vb)
