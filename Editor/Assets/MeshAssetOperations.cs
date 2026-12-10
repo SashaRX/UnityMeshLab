@@ -1092,7 +1092,9 @@ namespace SashaRX.UnityMeshLab
                         sourceFbxPath, list, intent, outputFbxPathOverride,
                         FbxExport.FirstRealMaterial(refreshContext ? ctx?.MeshEntries : list),
                         isVariantExport || !refreshContext ? null : ctx?.LodGroup);
-                    exported = outcome == FbxWriteOutcome.Written;
+                    // A variant file that already holds what this export would write (nothing changed since its last
+                    // save) is the variant asked for: its prefab is made over it as over a file just written.
+                    exported = outcome == FbxWriteOutcome.Written || (isVariantExport && outcome == FbxWriteOutcome.Unchanged);
                     channelsWrittenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
                 }
             }

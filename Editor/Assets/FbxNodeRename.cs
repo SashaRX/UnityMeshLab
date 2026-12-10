@@ -977,10 +977,61 @@ namespace SashaRX.UnityMeshLab
                 using (var serialized = new SerializedObject(component))
                 {
                     var property = serialized.GetIterator();
-                    while (property.Next(true))
+                    bool enter = true;
+                    while (property.Next(enter))
+                    {
                         if (property.propertyType == SerializedPropertyType.ObjectReference && Named(property.objectReferenceValue)) return true;
+                        enter = !HoldsNoReference(property);
+                    }
                 }
                 return false;
+            }
+
+            // An array whose elements hold no object reference is stepped over whole: a component's large data (a
+            // pathfinding graph's bytes, a point cloud) walked element by element held the editor in one object. Judged
+            // by the kinds of the first element's properties, never by a type name (a user type may be called Bounds).
+            static readonly HashSet<SerializedPropertyType> PlainKinds = new HashSet<SerializedPropertyType>
+            {
+                SerializedPropertyType.Integer, SerializedPropertyType.Boolean, SerializedPropertyType.Float,
+                SerializedPropertyType.String, SerializedPropertyType.Color, SerializedPropertyType.LayerMask,
+                SerializedPropertyType.Enum, SerializedPropertyType.Vector2, SerializedPropertyType.Vector3,
+                SerializedPropertyType.Vector4, SerializedPropertyType.Rect, SerializedPropertyType.ArraySize,
+                SerializedPropertyType.Character, SerializedPropertyType.AnimationCurve, SerializedPropertyType.Bounds,
+                SerializedPropertyType.Gradient, SerializedPropertyType.Quaternion, SerializedPropertyType.FixedBufferSize,
+                SerializedPropertyType.Vector2Int, SerializedPropertyType.Vector3Int, SerializedPropertyType.RectInt,
+                SerializedPropertyType.BoundsInt, SerializedPropertyType.Hash128,
+            };
+
+            static bool HoldsNoReference(SerializedProperty property)
+            {
+                if (property.propertyType == SerializedPropertyType.String) return true;
+                if (!property.isArray) return false;
+                if (property.arraySize == 0) return true;
+                return Plain(property.GetArrayElementAtIndex(0));
+            }
+
+            // Whether a value holds no reference of any kind: its own kind is plain, and so is every property under it,
+            // the first element standing for its array (every element of an array is of one type).
+            static bool Plain(SerializedProperty value)
+            {
+                if (value.propertyType != SerializedPropertyType.Generic) return PlainKinds.Contains(value.propertyType);
+                var end = value.GetEndProperty();
+                var it = value.Copy();
+                bool enter = true;
+                while (it.Next(enter) && !SerializedProperty.EqualContents(it, end))
+                {
+                    if (it.propertyType == SerializedPropertyType.String) { enter = false; continue; }
+                    if (it.isArray)
+                    {
+                        // An empty array in the first element tells nothing of the same array in the others.
+                        if (it.arraySize == 0 || !Plain(it.GetArrayElementAtIndex(0))) return false;
+                        enter = false;
+                        continue;
+                    }
+                    if (it.propertyType != SerializedPropertyType.Generic && !PlainKinds.Contains(it.propertyType)) return false;
+                    enter = true;
+                }
+                return true;
             }
 
             // An asset referred to that is the model or uses it (a scene object referred to is walked in its own place).
@@ -1275,11 +1326,25 @@ namespace SashaRX.UnityMeshLab
             if (!FileIdRebind.ProjectIsText)
                 return "the project does not save its assets as text (Project Settings > Editor > Asset Serialization: Force Text), " +
                     "so the scenes and prefabs that use the model could not follow the rename";
-            var binary = FileIdRebind.BinaryDependents(modelPath);
+            // A scene's baked lighting (LightingData.asset, binary by design) is made again by the next light bake.
+            var dependents = FileIdRebind.BinaryDependents(modelPath);
+            var binary = dependents.Where(f => !FileIdRebind.RemadeByUnity(f)).ToList();
+            NoteBakedLighting(modelPath, dependents.Where(FileIdRebind.RemadeByUnity).ToList());
             if (binary.Count > 0)
                 return $"{binary.Count} scene/prefab file(s) that use the model are saved as binary ({string.Join(", ", binary.Take(3))}); " +
                     "they could not follow the rename. Reserialize them as text first";
             return null;
+        }
+
+        static readonly HashSet<string> lightingNoted = new HashSet<string>(StringComparer.Ordinal);
+
+        // Baked lighting that uses the model keeps what it baked for the model's objects as they were: said once a session
+        // per model and scenes, since only a light bake writes it again (it is binary by design, never rewritten here).
+        static void NoteBakedLighting(string modelPath, List<string> lighting)
+        {
+            if (lighting.Count == 0 || !lightingNoted.Add(modelPath + "|" + string.Join("|", lighting))) return;
+            UvtLog.Warn($"[reStruct] '{System.IO.Path.GetFileName(modelPath)}' is used by the baked lighting of {lighting.Count} scene(s) " +
+                $"({string.Join(", ", lighting.Take(3))}): after this change their lightmaps may not match the model until the lighting is baked again.");
         }
 
         static string ChangeRefusal(Transform root, Change change, Dictionary<Transform, string> names)
