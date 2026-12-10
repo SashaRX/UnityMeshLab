@@ -969,7 +969,8 @@ namespace SashaRX.UnityMeshLab
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        static void ExportFile(string path, GameObject root, FbxWriteSettings settings, bool normalizedTransforms)
+        // seams: the lightmap-seam pass over the written file in this call (the sync writes); the steps run it on a worker.
+        static void ExportFile(string path, GameObject root, FbxWriteSettings settings, bool normalizedTransforms, bool seams = true)
         {
             GameObject exportRoot = root;
             var copies = new List<Mesh>();
@@ -998,7 +999,7 @@ namespace SashaRX.UnityMeshLab
                         EmbedTextures = settings.EmbedTextures });
                 if (string.IsNullOrEmpty(exported))
                     throw new IOException($"FBX Exporter did not write '{path}'.");
-                PreserveExportedLightmapSeams(path, settings);
+                if (seams) PreserveExportedLightmapSeams(path, settings);
             }
             finally {
                 if (exportRoot != root) Object.DestroyImmediate(exportRoot);
@@ -1085,46 +1086,130 @@ namespace SashaRX.UnityMeshLab
             string polygonsOf = null, Dictionary<string, string> renames = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            var settings = FbxWriteSettings.FromProject();
-            // A re-export builds every polygon from Unity's mesh: the quads and n-gons the file had
-            // are counted before it is replaced, to say afterwards which of them are triangles now.
-            var before = polygonsOf != null ? RenamedCounts(LargePolygonsOrNull(polygonsOf), renames) : null;
-            Dictionary<string, (int quads, int ngons)> after = null;
-            // Said once the file is the target's: on a failure after that, in the finally.
-            bool replaced = false;
-            try
-            {
-                ReplaceAtomically(targetFbxPath, tmpRelPath =>
-                {
-                    ExportFile(tmpRelPath, root, settings, normalizedTransforms);
-                    if (normalizedTransforms) ConvertNormalizedFile(Path.GetFullPath(tmpRelPath), settings);
-                    if (before != null) after = LargePolygonsOrNull(tmpRelPath);
-                }, committed);
-                replaced = true;
-            }
-            catch (PostCommitException) { replaced = true; throw; }
-            finally { if (replaced) WarnOfTriangulation(targetFbxPath, before, after); }
+            using var steps = WriteAtomicSteps(targetFbxPath, root, normalizedTransforms, committed, polygonsOf, renames, sliced: false);
+            while (steps.MoveNext()) { }
 #else
             throw new InvalidOperationException("FBX Exporter package not installed.");
 #endif
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        // The count is only for a warning: a file that is not there or cannot be read gives none.
-        internal static Dictionary<string, (int quads, int ngons)> LargePolygonsOrNull(string fbxPath)
+        /// <summary>
+        /// <see cref="WriteAtomic"/> in steps: the file's polygons counted, the export through Unity's FBX Exporter (one
+        /// main-thread step, which cannot be split), the lightmap-seam pass, the unit conversion and the count of the
+        /// written polygons over the written file, then the replace. <paramref name="sliced"/>: the reads and edits of
+        /// the files run on a worker (<see cref="UiJob.Wait"/>), the editor drawing meanwhile; else in the call that
+        /// drains the steps. The root's objects are only read in the export step.
+        /// </summary>
+        internal static IEnumerator<float> WriteAtomicSteps(string targetFbxPath, GameObject root, bool normalizedTransforms, Action committed,
+            string polygonsOf, Dictionary<string, string> renames, bool sliced)
         {
-            try
+            var settings = FbxWriteSettings.FromProject();
+            // A re-export builds every polygon from Unity's mesh: the quads and n-gons the file had
+            // are counted before it is replaced, to say afterwards which of them are triangles now.
+            Dictionary<string, (int quads, int ngons)> before = null, after = null;
+            if (polygonsOf != null)
             {
-                string full = AssetFilePath.Physical(fbxPath);
-                if (!File.Exists(full)) return null;
-                return FbxPolygonChecks.LargePolygons(full);
+                string source = PhysicalOrNull(polygonsOf);
+                using var count = Piece(sliced, "Counting the file's polygons", () => CountOrNull(source, polygonsOf),
+                    counted => before = RenamedCounts(counted, renames), .1f);
+                while (count.MoveNext()) yield return count.Current;
             }
+            using var steps = ReplaceAtomicallySteps(targetFbxPath,
+                tmpRelPath => WrittenSteps(tmpRelPath, root, settings, normalizedTransforms, before != null, counted => after = counted, sliced),
+                committed);
+            while (true)
+            {
+                bool more;
+                // Said once the file is the target's: also on a failure after that.
+                try { more = steps.MoveNext(); }
+                catch (PostCommitException) { WarnOfTriangulation(targetFbxPath, before, after); throw; }
+                if (!more) break;
+                yield return steps.Current;
+            }
+            WarnOfTriangulation(targetFbxPath, before, after);
+        }
+
+        /// <summary>
+        /// <see cref="Write"/> in steps, for a new file (no replace): the source's polygons counted
+        /// (<paramref name="polygonsOf"/>, null for none), the export, the seam pass and the count over the written file
+        /// on a worker when <paramref name="sliced"/>; the quads and n-gons that became triangles warned of.
+        /// </summary>
+        internal static IEnumerator<float> WriteSteps(string fbxPath, GameObject root, string polygonsOf, bool sliced)
+        {
+            var settings = FbxWriteSettings.FromProject();
+            Dictionary<string, (int quads, int ngons)> before = null, after = null;
+            if (polygonsOf != null)
+            {
+                string source = PhysicalOrNull(polygonsOf);
+                using var count = Piece(sliced, "Counting the file's polygons", () => CountOrNull(source, polygonsOf), counted => before = counted, .1f);
+                while (count.MoveNext()) yield return count.Current;
+            }
+            using (var steps = WrittenSteps(fbxPath, root, settings, false, before != null, counted => after = counted, sliced))
+                while (steps.MoveNext()) yield return steps.Current;
+            RequireFbxFile(fbxPath);
+            WarnOfTriangulation(fbxPath, before, after);
+        }
+
+        // The export to path in one main-thread step, then the passes over the written file (seams kept apart, units
+        // converted, its polygons counted when asked) as one piece of pure file work.
+        static IEnumerator<float> WrittenSteps(string path, GameObject root, FbxWriteSettings settings, bool normalizedTransforms,
+            bool countAfter, Action<Dictionary<string, (int quads, int ngons)>> counted, bool sliced)
+        {
+            ExportFile(path, root, settings, normalizedTransforms, seams: false);
+            yield return .5f;
+            string full = Path.GetFullPath(path);
+            using var passes = Piece(sliced, "Keeping the lightmap seams", () =>
+            {
+                PreserveExportedLightmapSeams(full, settings);
+                if (normalizedTransforms) ConvertNormalizedFile(full, settings);
+                return countAfter ? CountOrNull(full, path) : null;
+            }, counted, .7f);
+            while (passes.MoveNext()) yield return passes.Current;
+        }
+
+        // A piece of pure work on files: on a worker inside a job's sliced step, else in this call.
+        static IEnumerator<float> Piece<T>(bool sliced, string phase, Func<T> work, Action<T> take, float progress)
+        {
+            if (!sliced)
+            {
+                take(work());
+                yield break;
+            }
+            using var wait = UiJob.Wait(phase, _ => work(), take, progress);
+            while (wait.MoveNext()) yield return wait.Current;
+        }
+
+        static string PhysicalOrNull(string assetPath)
+        {
+            try { return AssetFilePath.Physical(assetPath); }
             catch (Exception ex)
             {
-                UvtLog.Verbose($"[FBX Export] '{fbxPath}': its polygons could not be counted: {ex.Message}");
+                UvtLog.Verbose($"[FBX Export] '{assetPath}': its polygons could not be counted: {ex.Message}");
                 return null;
             }
         }
+
+        // The count is only for a warning: a file that is not there or cannot be read gives none. Pure: safe on a worker.
+        static Dictionary<string, (int quads, int ngons)> CountOrNull(string fullPath, string label)
+        {
+            try
+            {
+                if (fullPath == null || !File.Exists(fullPath)) return null;
+                return FbxPolygonChecks.LargePolygons(fullPath);
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Verbose($"[FBX Export] '{label}': its polygons could not be counted: {ex.Message}");
+                return null;
+            }
+        }
+#endif
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // The count is only for a warning: a file that is not there or cannot be read gives none.
+        internal static Dictionary<string, (int quads, int ngons)> LargePolygonsOrNull(string fbxPath)
+            => CountOrNull(PhysicalOrNull(fbxPath), fbxPath);
 
         // The source's counts under the names the export gives its meshes.
         static Dictionary<string, (int quads, int ngons)> RenamedCounts(Dictionary<string, (int quads, int ngons)> counts,
@@ -1184,6 +1269,18 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void ReplaceAtomically(string targetFbxPath, Action<string> write, Action committed = null)
         {
+            using var steps = ReplaceAtomicallySteps(targetFbxPath, tmpRelPath => { write(tmpRelPath); return Written(); }, committed);
+            while (steps.MoveNext()) { }
+        }
+
+        static IEnumerator<float> Written() { yield break; }
+
+        /// <summary>
+        /// <see cref="ReplaceAtomically"/> with the write in steps (<paramref name="write"/>'s, run to their end before the
+        /// file is checked and replaced); the replace and what follows it in the last step.
+        /// </summary>
+        internal static IEnumerator<float> ReplaceAtomicallySteps(string targetFbxPath, Func<string, IEnumerator<float>> write, Action committed = null)
+        {
             string fullPath = Path.GetFullPath(targetFbxPath);
             // Hash the full path so two FBX files with the same filename get distinct
             // backup names. unchecked cast rather than Math.Abs — Math.Abs(int.MinValue) throws.
@@ -1196,9 +1293,11 @@ namespace SashaRX.UnityMeshLab
             string tmpAbsPath = Path.GetFullPath(tmpRelPath);
             string fbxBak = null;
             if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); // leftover from a crashed run
+            bool installed = false;
             try
             {
-                write(tmpRelPath);
+                using (var steps = write(tmpRelPath))
+                    while (steps.MoveNext()) yield return steps.Current;
                 RequireFbxFile(tmpRelPath);
 
                 // File.Replace needs an existing target (overwrite + backup); a fresh path
@@ -1213,14 +1312,17 @@ namespace SashaRX.UnityMeshLab
                 {
                     File.Move(tmpAbsPath, fullPath);
                 }
+                installed = true;
             }
-            catch
+            finally
             {
-                // Best-effort: drop a leftover .tmp so a retry is not blocked. The original
-                // error matters, so this never throws.
-                try { if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); }
-                catch { /* the leftover .tmp is cosmetic; the exception below is the real error */ }
-                throw;
+                // A write that failed or was stopped: best-effort, drop a leftover .tmp so a retry is not blocked.
+                // The original error matters, so this never throws.
+                if (!installed)
+                {
+                    try { if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); }
+                    catch { /* the leftover .tmp is cosmetic; the exception is the real error */ }
+                }
             }
             // The target holds the new file from here on: nothing below can un-write it, so every
             // step runs; every failure is named in the one exception thrown at the end (the first
