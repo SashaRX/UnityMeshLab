@@ -85,7 +85,8 @@ namespace SashaRX.UnityMeshLab
 
     // The probes' view of the package's triangle trees: hits carry the triangle's normal and source, and a query can be limited
     // to some sources (e.g. the room shell) without a second tree. Queries run in Embree when the meshlab-rays plugin loads
-    // (TriangleRays: the answers agree with the tree's up to ties and the last bits of a distance), else in the Burst kernel
+    // (TriangleRays: the answers agree with the tree's up to ties and the last bits of a distance; a ray along an axis stays
+    // on the tree, which counts a face's edge as the face), else in the Burst kernel
     // when com.unity.burst is in the project (ProbeRayAcceleration), with the managed walk's answers bit for bit, else in C#.
     // A one-off filter (a Func, not a ProbeSourceFilter) walks the managed tree, built on its first such query when Embree
     // answers the rest.
@@ -238,7 +239,10 @@ namespace SashaRX.UnityMeshLab
 
         public bool Ray(Vector3 origin, Vector3 direction, float distance, out ProbeSurfaceHit hit, ProbeSourceFilter filter)
         {
-            if (_rays != null)
+            // A ray along an axis (a column cast down, a wall looked for across the grid) runs on the grid the geometry is
+            // modelled on, through the edges of its faces: the tree takes a face's edge as part of it, Embree may let the ray
+            // pass between a top face and the wall standing in the ray's own plane, and a building's edge would be no floor.
+            if (_rays != null && !AlongAnAxis(direction))
             {
                 var near = _rays.Raycast(origin, direction, distance, MinRayDistance, filter?.TrianglesFor(this));
                 return RayHit(origin, direction, distance, near.triangleIndex, near.t, out hit);
@@ -257,6 +261,10 @@ namespace SashaRX.UnityMeshLab
             var answer = kernel(Tree, _sources, accept, in query);
             return RayHit(origin, direction, distance, answer.triangle, answer.t, out hit);
         }
+
+        // Two of the direction's components are zero: the ray runs along an axis.
+        internal static bool AlongAnAxis(Vector3 direction) =>
+            (direction.x == 0f ? 1 : 0) + (direction.y == 0f ? 1 : 0) + (direction.z == 0f ? 1 : 0) >= 2;
 
         private bool RayHit(Vector3 origin, Vector3 direction, float distance, int triangle, float t, out ProbeSurfaceHit hit)
         {
