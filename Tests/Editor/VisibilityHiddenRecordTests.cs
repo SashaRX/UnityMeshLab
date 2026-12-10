@@ -136,6 +136,8 @@ namespace SashaRX.UnityMeshLab.Tests
             // A scene of its own, never saved (an additive one is refused while the runner's untitled scene is unsaved);
             // the scenes open before it come back after, where they were saved.
             var setup = EditorSceneManager.GetSceneManagerSetup();
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+                Assume.That(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).isDirty, Is.False, "an open scene has unsaved changes a new scene would drop");
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var go = new GameObject("Unsaved");
             try
