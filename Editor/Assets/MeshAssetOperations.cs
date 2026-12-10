@@ -367,8 +367,9 @@ namespace SashaRX.UnityMeshLab
                     {
                         int one = next++;
                         writingFile = true;
+                        FbxSavePhases.StepStarts();
                         try { if (saveOne(one)) written++; }
-                        finally { writingFile = false; }
+                        finally { writingFile = false; FbxSavePhases.StepEnds(); }
                         yield return (float)next / count;
                         continue;
                     }
@@ -381,8 +382,9 @@ namespace SashaRX.UnityMeshLab
                         {
                             bool more;
                             writingFile = true;
+                            FbxSavePhases.StepStarts();
                             try { more = file.MoveNext(); }
-                            finally { writingFile = false; }
+                            finally { writingFile = false; FbxSavePhases.StepEnds(); }
                             if (!more) break;
                             yield return (i + Mathf.Clamp01(file.Current)) / count;
                         }
