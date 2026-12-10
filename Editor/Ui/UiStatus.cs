@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab
         {
             var previous = GUI.contentColor;
             GUI.contentColor = UiTheme.StateColor(state);
-            GUILayout.Label(new GUIContent(UiTheme.Glyph(state), tooltip), IconStyle, GUILayout.Width(UiTheme.StateIconWidth));
+            GUILayout.Label(UiContent.Temp(UiTheme.Glyph(state), tooltip), IconStyle, GUILayout.Width(UiTheme.StateIconWidth));
             GUI.contentColor = previous;
         }
 
@@ -71,7 +71,7 @@ namespace SashaRX.UnityMeshLab
         {
             var previous = GUI.contentColor;
             GUI.contentColor = UiTheme.StateColor(state);
-            GUI.Label(cell, new GUIContent(text, tooltip), EditorStyles.miniLabel);
+            GUI.Label(cell, UiContent.Temp(text, tooltip), EditorStyles.miniLabel);
             GUI.contentColor = previous;
         }
 
@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab
             Rect cell = GUILayoutUtility.GetRect(side, EditorGUIUtility.singleLineHeight, GUILayout.Width(side));
             if (Event.current.type == EventType.Repaint)
                 EditorGUI.DrawRect(new Rect(cell.x, cell.y + (cell.height - side) * .5f, side, side), colour);
-            GUILayout.Label(new GUIContent(text, tooltip), small ? EditorStyles.miniLabel : EditorStyles.label, GUILayout.ExpandWidth(false));
+            GUILayout.Label(UiContent.Temp(text, tooltip), small ? EditorStyles.miniLabel : EditorStyles.label, GUILayout.ExpandWidth(false));
         }
 
         /// <summary>An icon and a line of small text: what a step or a check found.</summary>
@@ -104,7 +104,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Icon(state, tooltip);
-                GUILayout.Label(new GUIContent(text, tooltip), IconLineStyle);
+                GUILayout.Label(UiContent.Temp(text, tooltip), IconLineStyle);
             }
         }
 
@@ -117,7 +117,7 @@ namespace SashaRX.UnityMeshLab
         {
             var previous = GUI.contentColor;
             GUI.contentColor = UiTheme.StateColor(state);
-            GUILayout.Label(new GUIContent(text, tooltip), GUILayout.Width(width));
+            GUILayout.Label(UiContent.Temp(text, tooltip), GUILayout.Width(width));
             GUI.contentColor = previous;
         }
 

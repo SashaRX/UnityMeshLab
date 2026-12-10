@@ -246,28 +246,67 @@ namespace SashaRX.UnityMeshLab
             if (tech.hierarchicalRepack)
             {
                 yield return .8f;
+                Task<HierarchicalRepack.Result> build = null;
                 try
                 {
                     Directory.CreateDirectory(hierDir);
-                    var result = HierarchicalRepack.BuildAndWriteForCase(lg, HierarchicalRepack.Options.Default, hierDir);
-                    if (!string.IsNullOrEmpty(result.error)) UvtLog.Warn(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' repack: {result.error}");
-                    else didAnything = true;
+                    build = HierarchicalRepack.BuildAndWriteForCaseAsync(lg, HierarchicalRepack.Options.Default, hierDir);
                 }
                 catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' repack threw: {ex.Message}"); }
+                if (build != null)
+                {
+                    using (var wait = Awaiting(build, .8f, inFlight))
+                        while (wait.MoveNext()) yield return wait.Current;
+                    if (build.IsFaulted)
+                        UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' repack threw: {build.Exception.GetBaseException().Message}");
+                    else if (!build.IsCanceled)
+                    {
+                        // Complete here: read without a wait.
+                        var result = build.Result;
+                        if (!string.IsNullOrEmpty(result.error)) UvtLog.Warn(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' repack: {result.error}");
+                        else didAnything = true;
+                    }
+                }
             }
-            if (tech.stageDSweep)
+            if (tech.stageDSweep && !UvProgress.CancelRequested)
             {
                 yield return .9f;
+                Task<HierarchicalRepack.Result> sweepD = null;
                 try
                 {
                     Directory.CreateDirectory(hierDir);
-                    HierarchicalRepack.BuildStageDSweep(lg, HierarchicalRepack.Options.Default,
+                    sweepD = HierarchicalRepack.BuildStageDSweepAsync(lg, HierarchicalRepack.Options.Default,
                         tech.cascadeMatchFracVariants, tech.cascadeMinHitsVariants, hierDir, tech.stageDSweepEmitPngs);
-                    didAnything = true;
                 }
                 catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' Stage D sweep threw: {ex.Message}"); }
+                if (sweepD != null)
+                {
+                    using (var wait = Awaiting(sweepD, .9f, inFlight))
+                        while (wait.MoveNext()) yield return wait.Current;
+                    if (sweepD.IsFaulted)
+                        UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' Stage D sweep threw: {sweepD.Exception.GetBaseException().Message}");
+                    else if (!sweepD.IsCanceled) didAnything = true;
+                }
             }
             ran(didAnything);
+        }
+
+        // A hierarchical build awaited a frame at a time, the job kept until it is over: a Cancel meanwhile is passed on
+        // to the build (it watches UvProgress.CancelRequested) and takes the job once the build has stopped.
+        static IEnumerator<float> Awaiting(Task task, float progress, SweepRunner.InFlight inFlight)
+        {
+            inFlight.run = task;
+            using (UiJob.HoldCancel())
+            {
+                while (!task.IsCompleted)
+                {
+                    UiJob.PassCancelOn();
+                    // The build's continuations run between the editor's frames: this frame's slice ends here.
+                    UiJob.RestOfFrame();
+                    yield return progress;
+                }
+            }
+            inFlight.run = null;
         }
 
         /// <summary>
