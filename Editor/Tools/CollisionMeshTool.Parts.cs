@@ -833,8 +833,8 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Warning, WrapUnavailable);
             if (row.facts.handMade && blocked == null && resolved.method != CollisionPlan.Method.Keep)
                 UiStatus.Note(resolved.method == CollisionPlan.Method.None
-                    ? "None makes no collider for it; the collision mesh made by hand that is in the model stays there."
-                    : "The collision mesh made by hand that is in the model leaves the FBX with the save, once a collider is made in its place for every part it is of.");
+                    ? "None makes no collider for it, and the collision mesh made by hand that is in the model leaves the FBX with the save, once every part it is of has a collider made or is None."
+                    : "The collision mesh made by hand that is in the model leaves the FBX with the save, once every part it is of has a collider made or is None.");
         }
 
         // The settings a method reads, each at what the row comes to.
@@ -1859,16 +1859,19 @@ namespace SashaRX.UnityMeshLab
             partRowsStale = true;
         }
 
-        // The collision meshes made by hand a part of which has a collider made now. One whose every part has one
-        // leaves the file with the next save; one that is also the collision of a part that keeps it, has no
-        // collider, was not built or is left out of the generation stays beside what was made, and the result
-        // says so. A mesh is a part with a collider only when nothing of it is None: its own part, or one of the
+        // The collision meshes made by hand a part of which has a collider made now or is named None. One whose
+        // every part has one or is None leaves the file with the next save: None says the part has no collision,
+        // the one made by hand neither. One that is also the collision of a part that keeps it, came to no
+        // collider of its own, was not built or is left out of the generation stays, and the result says so.
+        // A mesh is done with its hand-made mesh when every piece of it is: its own part, and each of the
         // elements taken out of it.
         void RememberHandMade(List<Source> parts)
         {
             if (ctx?.LodGroup == null) return;
             var root = ctx.LodGroup.transform;
             var made = new HashSet<PartMember>();
+            // The meshes of a part named None: what was made by hand for them leaves as for a part made.
+            var none = new HashSet<PartMember>();
             var held = new Dictionary<PartMember, string>();
             var members = new List<PartMember>();
             foreach (var part in parts)
@@ -1877,12 +1880,16 @@ namespace SashaRX.UnityMeshLab
                 var its = part.element ? new List<PartMember> { Owner(part) } : part.members;
                 string holds = CollisionReport.Failed(part.node) ? "was not built"
                     : part.node.built == CollisionReport.Built.Kept ? "keeps it"
-                    : part.node.built != CollisionReport.Built.None ? null
-                    : part.element ? "has an element with no collider" : "has no collider";
+                    : null;
+                // Named None, on its row or one above: Auto's None for a part too small is no word on what was made by hand.
+                bool named = holds == null && part.node.built == CollisionReport.Built.None && part.row.method == CollisionPlan.Method.None;
+                if (holds == null && part.node.built == CollisionReport.Built.None && !named)
+                    holds = part.element ? "has an element with no collider" : "has no collider";
                 foreach (var member in its)
                 {
                     if (!part.element && !members.Contains(member)) members.Add(member);
                     if (holds != null) { if (!held.ContainsKey(member)) held[member] = holds; }
+                    else if (named) none.Add(member);
                     else if (!CollisionReport.Empty(part.node)) made.Add(member);
                 }
             }
@@ -1905,9 +1912,10 @@ namespace SashaRX.UnityMeshLab
                 bool whole = !keys.Contains(hand.key);
                 bool Its(string key, Transform parent) => whole || IsHandMadeOf((hand.parent, hand.key), places, key, parent);
                 var its = members.FindAll(member => Its(KeyOf(member), ParentOf(member)));
-                if (!its.Exists(made.Contains)) continue;
+                bool Done(PartMember member) => made.Contains(member) || none.Contains(member);
+                if (!its.Exists(Done)) continue;
                 var words = new CollisionReport.HandMade { name = hand.node.name };
-                var other = its.Find(member => !made.Contains(member) || held.ContainsKey(member));
+                var other = its.Find(member => !Done(member) || held.ContainsKey(member));
                 int outside = leftOut.FindIndex(part => Its(part.key, part.parent));
                 if (other != null)
                 {
