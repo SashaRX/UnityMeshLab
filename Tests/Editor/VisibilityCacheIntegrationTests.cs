@@ -63,7 +63,6 @@ namespace SashaRX.UnityMeshLab.Tests
             SessionState.SetString(FolderKey, folder);
             VisibilityWalkingMemo.Clear();
             VisibilityWalls.ForgetMeshes();
-            Undo.ClearAll();
         }
 
         // The rules the walking is read under (and its file keyed by): set in memory only, so a domain reload gives the saved
@@ -85,7 +84,6 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var item in owned)
                 if (item != null) Object.DestroyImmediate(item);
             owned.Clear();
-            Undo.ClearAll();
             // After a domain reload the fields are gone: the folder and the scenes to give back are in SessionState.
             folder = folder ?? SessionState.GetString(FolderKey, null);
             RestoreScenes(SessionState.GetString(SetupKey, ""));
@@ -361,7 +359,10 @@ namespace SashaRX.UnityMeshLab.Tests
             string withRoom = Hash(preview.Walking);
 
             int drops = VisibilityWalkingCache.Drops;
+            // A group of its own, so Undo takes back the delete alone; the user's undo history is never cleared.
+            Undo.IncrementCurrentGroup();
             Undo.DestroyObjectImmediate(room);
+            Undo.IncrementCurrentGroup();
             yield return Frames(3);
             Assert.Greater(VisibilityWalkingCache.Drops, drops, "Deleting a collider drops the walking.");
             var afterDelete = new VisibilityPlacePreview();
