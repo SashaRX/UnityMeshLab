@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
@@ -26,8 +27,11 @@ namespace SashaRX.UnityMeshLab
         SymmetrySplitShells.ThresholdMode SymmetrySplitMode { get; set; }
         /// <summary>Restores the FBX meshes on every renderer and drops the working copies.</summary>
         void ResetWorkingCopies();
-        /// <summary>Runs the whole pipeline once, synchronously, recording under <paramref name="runLabel"/>.</summary>
-        void RunPipeline(string runLabel);
+        /// <summary>
+        /// Starts the whole pipeline once, recording under <paramref name="runLabel"/>; the task ends with whether it
+        /// completed. Its heavy parts run on workers and its continuations between the editor's frames.
+        /// </summary>
+        Task<bool> RunPipelineAsync(string runLabel);
     }
 
     internal static class SweepRunner
@@ -185,24 +189,57 @@ namespace SashaRX.UnityMeshLab
 
         // ── the run ──
 
+        /// <summary>The pipeline run a sweep is waiting for, so that what holds the cell (a benchmark's spawn) goes only after it.</summary>
+        internal sealed class InFlight
+        {
+            public Task run;
+            public bool Running => run != null && !run.IsCompleted;
+        }
+
         /// <summary>
-        /// Runs the pipeline once per cell of <paramref name="sm"/> on <paramref name="host"/>.
-        /// Each cell writes its own CSV/JSON under the sweep directory
-        /// (<paramref name="sweepDirOverride"/>, else a new `BenchmarkReports/sweep_&lt;stamp&gt;/`);
-        /// the aggregate (summary.csv, winner.json, index.html) is rewritten after every
-        /// cell so a crash leaves usable reports, and the manifest and archive are written
-        /// at the end. The context's settings and the host's symmetry mode are restored
-        /// whatever happens. Returns the cells completed, or -1 when the matrix is invalid.
+        /// Starts the sweep of <paramref name="sm"/> on <paramref name="host"/> as a job (<see cref="Cells"/>): the editor
+        /// draws between the pipeline's steps and Cancel stops it after the cell in flight. False when the matrix is
+        /// invalid (said in a dialog) or another job runs.
         /// </summary>
-        internal static int Run(ISweepHost host, TestSuiteAsset.SweepMatrix sm, string sweepDirOverride = null)
+        internal static bool Start(ISweepHost host, TestSuiteAsset.SweepMatrix sm)
         {
             var ctx = host?.Context;
-            if (ctx == null || ctx.LodGroup == null || sm == null) return 0;
+            if (ctx == null || ctx.LodGroup == null || sm == null) return false;
             if (!TryValidate(sm, ctx, host.SymmetrySplitMode, out int total, out string validationError))
             {
                 UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] {validationError}");
                 UiDialogs.Ask("Invalid sweep", validationError, "OK");
-                return -1;
+                return false;
+            }
+            string busy = UiJob.BusyReason;
+            if (busy != null)
+            {
+                UvtLog.Warn(UvtLog.Category.Benchmark, $"[Sweep] Not started: {busy}");
+                return false;
+            }
+            return new UiJob($"Pipeline Sweep ({total} cells)")
+                .InSlices("Running the cells", () => Cells(host, sm, null, new InFlight(), null))
+                .Start();
+        }
+
+        /// <summary>
+        /// The sweep as the steps of a job's sliced stage: the pipeline once per cell of <paramref name="sm"/> on
+        /// <paramref name="host"/>, each run awaited a frame at a time. Each cell writes its own CSV/JSON under the
+        /// sweep directory (<paramref name="sweepDirOverride"/>, else a new `BenchmarkReports/sweep_&lt;stamp&gt;/`);
+        /// the aggregate (summary.csv, winner.json, index.html) is rewritten after every cell so a crash leaves usable
+        /// reports, and the manifest and archive are written at the end. The context's settings and the host's
+        /// symmetry mode are restored whatever happens; stopped while a pipeline runs, it is asked to stop and the
+        /// restore waits for it (<paramref name="inFlight"/> holds the run). <paramref name="over"/> gets the cells completed.
+        /// </summary>
+        internal static IEnumerator<float> Cells(ISweepHost host, TestSuiteAsset.SweepMatrix sm, string sweepDirOverride,
+            InFlight inFlight, Action<int> over)
+        {
+            var ctx = host?.Context;
+            if (ctx == null || ctx.LodGroup == null || sm == null) yield break;
+            if (!TryValidate(sm, ctx, host.SymmetrySplitMode, out int total, out string validationError))
+            {
+                UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] {validationError}");
+                yield break;
             }
             var axes = Resolve(sm, ctx, host.SymmetrySplitMode);
 
@@ -234,22 +271,32 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(sweepDir)) BenchmarkRecorder.OutputDirectoryOverride = sweepDir;
 
             int done = 0;
-            bool cancelled = false;
-            UvProgress.Begin($"Pipeline Sweep ({total} cells)", cancelable: true);
+            bool cancelled = false, finished = false;
             try
             {
                 foreach (var cell in axes.Cells())
                 {
-                    UvProgress.Report((float)done / Mathf.Max(1, total), $"cell {done + 1}/{total}: {cell}");
                     if (UvProgress.CancelRequested) { cancelled = true; break; }
-                    UvtLog.Verbose(UvtLog.Category.Benchmark, $"[Sweep] cell {done + 1}/{total}: GC heap {GC.GetTotalMemory(false) / (1024 * 1024)} MB");
+                    UvtLog.Verbose(UvtLog.Category.Benchmark, $"[Sweep] cell {done + 1}/{total} {cell}: GC heap {GC.GetTotalMemory(false) / (1024 * 1024)} MB");
 
                     Apply(ctx, host, cell);
                     if (sm.resetBetweenRuns) host.ResetWorkingCopies();
 
                     string csvBefore = BenchmarkRecorder.LastWrittenCsvPath;
-                    try { host.RunPipeline(cell.Label); }
+                    Task<bool> run = null;
+                    try { run = host.RunPipelineAsync(cell.Label); }
                     catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Cell {done + 1}/{total} threw: {ex.Message}"); }
+                    inFlight.run = run;
+                    float share = (float)done / Mathf.Max(1, total);
+                    while (run != null && !run.IsCompleted)
+                    {
+                        // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
+                        UiJob.RestOfFrame();
+                        yield return share;
+                    }
+                    inFlight.run = null;
+                    if (run != null && run.IsFaulted)
+                        UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Cell {done + 1}/{total} threw: {run.Exception.GetBaseException().Message}");
                     // The CSV the recorder just wrote; null when the pipeline aborted first.
                     string csvAfter = BenchmarkRecorder.LastWrittenCsvPath;
                     writtenCsvPaths.Add(csvAfter != null && csvAfter != csvBefore ? csvAfter : null);
@@ -266,29 +313,41 @@ namespace SashaRX.UnityMeshLab
                     // and the managed heap do not balloon across dozens of cells.
                     try { GC.Collect(); Resources.UnloadUnusedAssets(); }
                     catch (Exception ex) { UvtLog.Verbose(UvtLog.Category.Benchmark, $"[Sweep] Between-cell cleanup hiccup: {ex.Message}"); }
+                    yield return (float)done / Mathf.Max(1, total);
                 }
+                finished = true;
             }
             finally
             {
-                BenchmarkRecorder.OutputDirectoryOverride = prevRecorderOverride;
-                if (cancelled) UvProgress.Cancel(); else UvProgress.End();
-                ctx.AtlasResolution = origRes; ctx.ShellPaddingPx = origPad; ctx.BorderPaddingPx = origBdr;
-                ctx.ReparameterizeStretchedShells = origArapOn; ctx.ArapIterations = origArapIters;
-                ctx.StretchThreshold = origStretch; ctx.InternalOversample = origOversample;
-                ctx.RepackResolutionMode = origResMode;
-                host.SymmetrySplitMode = origSymMode;
-                SymmetrySplitShells.CurrentThresholdMode = origSymMode;
-                UvtLog.Info(UvtLog.Category.Benchmark, $"Sweep complete: {done}/{total} cells{(cancelled ? " (cancelled)" : "")}");
-
-                if (writtenCsvPaths.Count >= 1)
+                void Restore()
                 {
-                    try { BenchmarkSweep.WriteAggregateReport(writtenCsvPaths, cellConfigs, sweepDir); }
-                    catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Aggregate report failed: {ex.Message}"); }
+                    BenchmarkRecorder.OutputDirectoryOverride = prevRecorderOverride;
+                    ctx.AtlasResolution = origRes; ctx.ShellPaddingPx = origPad; ctx.BorderPaddingPx = origBdr;
+                    ctx.ReparameterizeStretchedShells = origArapOn; ctx.ArapIterations = origArapIters;
+                    ctx.StretchThreshold = origStretch; ctx.InternalOversample = origOversample;
+                    ctx.RepackResolutionMode = origResMode;
+                    host.SymmetrySplitMode = origSymMode;
+                    SymmetrySplitShells.CurrentThresholdMode = origSymMode;
+                    bool stopped = cancelled || !finished;
+                    UvtLog.Info(UvtLog.Category.Benchmark, $"Sweep complete: {done}/{total} cells{(stopped ? " (cancelled)" : "")}");
+
+                    if (writtenCsvPaths.Count >= 1)
+                    {
+                        try { BenchmarkSweep.WriteAggregateReport(writtenCsvPaths, cellConfigs, sweepDir); }
+                        catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Aggregate report failed: {ex.Message}"); }
+                    }
+                    if (!string.IsNullOrEmpty(sweepDir) && Directory.Exists(sweepDir))
+                        WriteManifestAndArchive(sweepDir, sm, ctx.LodGroup != null ? ctx.LodGroup.name : "standalone", writtenCsvPaths.Count);
+                    over?.Invoke(done);
                 }
-                if (!string.IsNullOrEmpty(sweepDir) && Directory.Exists(sweepDir))
-                    WriteManifestAndArchive(sweepDir, sm, ctx.LodGroup != null ? ctx.LodGroup.name : "standalone", writtenCsvPaths.Count);
+                if (inFlight.Running)
+                {
+                    // Stopped while a cell's pipeline runs (Cancel): it is asked to stop, and the settings come back once it has.
+                    UvProgress.RequestCancel();
+                    inFlight.run.ContinueWith(_ => Restore(), TaskScheduler.FromCurrentSynchronizationContext());
+                }
+                else Restore();
             }
-            return done;
         }
 
         static void Apply(UvToolContext ctx, ISweepHost host, in Cell cell)

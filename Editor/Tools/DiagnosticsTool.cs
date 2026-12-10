@@ -80,18 +80,19 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.HelpBox("Select a LODGroup for Run Sweep; Run Benchmark spawns the suite's own models.", MessageType.Info);
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUI.DisabledScope(sweepSuite == null || cells == 0 || ctx == null || ctx.LodGroup == null))
+                bool busy = UiJob.BusyReason != null;
+                using (new EditorGUI.DisabledScope(busy || sweepSuite == null || cells == 0 || ctx == null || ctx.LodGroup == null))
                 {
                     if (GUILayout.Button($"Run Sweep ({cells})", GUILayout.Height(22)))
-                        SweepRunner.Run(host, sweepSuite.sweep);
+                        SweepRunner.Start(host, sweepSuite.sweep);
                 }
-                using (new EditorGUI.DisabledScope(sweepSuite == null || caseCount == 0))
+                using (new EditorGUI.DisabledScope(busy || sweepSuite == null || caseCount == 0))
                 {
                     if (GUILayout.Button(new GUIContent($"Run Benchmark ({caseCount} cases)",
                             "Every TestSuiteAsset.cases[] model is spawned and every technique in suite.techniques " +
                             "(legacyXatlasSweep, hierarchicalProbe, hierarchicalRepack, stageDSweep) runs on it. " +
                             "Artefacts: BenchmarkReports/bench_<ts>/<idx>_<label>/{legacy,hier}/."), GUILayout.Height(22)))
-                        BenchmarkRunner.Run(host, sweepSuite);
+                        BenchmarkRunner.Start(host, sweepSuite);
                 }
                 if (GUILayout.Button(new GUIContent("Rebuild Report",
                         "Pick a BenchmarkReports/ folder and rebuild summary.csv / winner.json / index.html " +
