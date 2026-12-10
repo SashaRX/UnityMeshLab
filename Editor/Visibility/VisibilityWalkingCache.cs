@@ -80,12 +80,30 @@ namespace SashaRX.UnityMeshLab
 
         static void Changed(ref ObjectChangeEventStream stream)
         {
-            // With nothing in memory, a walking may still be on disk, its regions not known here.
-            if (stream.length == 0 || !VisibilityWalkingChanges.Touch(ref stream, OwnToggles, Memory.Count > 0 ? Memory.Values : null)) return;
-            // What is on disk was kept for the scenes as they stood: with unsaved changes it would be taken back after a
-            // reload, so it goes too.
-            Drop(forgetFiles: true);
+            if (stream.length == 0) return;
+            if (Memory.Count > 0 && VisibilityWalkingChanges.Touch(ref stream, OwnToggles, Memory.Values))
+            {
+                // What is on disk was kept for the scenes as they stood: with unsaved changes it would be taken back after a
+                // reload, so it goes too.
+                Drop(forgetFiles: true);
+                return;
+            }
+            // Files of other settings may be on disk, their regions not known here: they go when the change may touch them
+            // (what is in memory stands, and is written again at the next save).
+            if (!filesMayHold || !VisibilityWalkingChanges.Touch(ref stream, OwnToggles, null)) return;
+            if (Memory.Count == 0)
+            {
+                Drop(forgetFiles: true);
+                return;
+            }
+            DiskDrops++;
+            string stamp = ScenesStamp();
+            if (stamp != null) DeleteStamp(stamp, new HashSet<string>(Memory.Keys.Select(key => FileOf(stamp, key)), StringComparer.Ordinal));
+            filesMayHold = false;
         }
+
+        // Counts the files of other settings dropped while memory stood: a load started before is not taken.
+        static int DiskDrops;
 
         static void Opened(Scene scene, OpenSceneMode mode) => Drop(forgetFiles: false);
         static void Closed(Scene scene) => Drop(forgetFiles: false);
@@ -138,10 +156,16 @@ namespace SashaRX.UnityMeshLab
             string stamp = ScenesStamp();
             if (stamp == null || key == null) return null;
             string path = FileOf(stamp, key);
+            int drops = DiskDrops;
             return InLine(() =>
             {
                 if (!File.Exists(path)) return null;
-                try { return ReadFile(path, stamp, key); }
+                try
+                {
+                    var read = ReadFile(path, stamp, key);
+                    if (read != null) read.diskDrops = drops;
+                    return read;
+                }
                 catch (Exception error)
                 {
                     UvtLog.Warn($"Visibility: the places kept in {path} could not be read ({error.Message}); they are read from the scenes again.");
@@ -156,7 +180,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool Adopt(VisibilityWalking walking, int generation)
         {
-            if (walking?.key == null || generation != Generation) return false;
+            if (walking?.key == null || generation != Generation || walking.fromDisk && walking.diskDrops != DiskDrops) return false;
             VisibilityWalkingChanges.Opened(walking);
             Memory[walking.key] = walking;
             VisibilityWalkingChanges.Read();
@@ -330,7 +354,8 @@ namespace SashaRX.UnityMeshLab
         // A file per scene set and settings: the scene set's hash first, so the scenes' files are found without the settings.
         internal static string FileOf(string stamp, string key) => Path.Combine(Folder, Hash(stamp) + "-" + Hash(key) + ".walk");
 
-        static void DeleteStamp(string stamp)
+        // Every file of these scenes as they stand, but those kept (full paths).
+        static void DeleteStamp(string stamp, HashSet<string> keep = null)
         {
             string folderNow = Folder;
             string prefix = Hash(stamp) + "-";
@@ -338,7 +363,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Directory.Exists(folderNow)) return;
                 foreach (var file in Directory.GetFiles(folderNow, prefix + "*.walk"))
-                    TryDelete(file);
+                    if (keep == null || !keep.Contains(Path.GetFullPath(file)))
+                        TryDelete(file);
             });
         }
 

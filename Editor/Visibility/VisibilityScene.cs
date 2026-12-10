@@ -103,6 +103,8 @@ namespace SashaRX.UnityMeshLab
 
         // Taken from a file another editor session wrote: the meshes it was built from are not known here.
         [NonSerialized] public bool fromDisk;
+        // VisibilityWalkingCache's count of disk drops when the file was read.
+        [NonSerialized] internal int diskDrops;
 
         // The settings the walking depends on: the region's objects, the player's lowest pose and radius, the rooms behind doors, the doors,
         // the parkour reach.
