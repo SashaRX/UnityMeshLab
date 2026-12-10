@@ -186,6 +186,8 @@ namespace SashaRX.UnityMeshLab
             float normalOffset, VertexAOSettings settings, float groundY, Func<bool> stop)
         {
             int vertCount = verts.Length;
+            // The bake's minHitDist: a sample on an edge starts on the plane of the face beside it, which is no occluder.
+            float skip = 3f * normalOffset;
 
             // Per-vertex correction accumulator (weighted sum) — use double for atomic add
             var correction  = new double[vertCount];
@@ -252,7 +254,7 @@ namespace SashaRX.UnityMeshLab
                         if (ndot <= 0) continue;
                         totW += ndot;
                         // Only whether something is in the way counts: an occlusion query, which stops at the first hit.
-                        if (bvh.Occluded(origin, directions[d], maxDist)) { occW += ndot; continue; }
+                        if (bvh.Occluded(origin + directions[d] * skip, directions[d], maxDist - skip)) { occW += ndot; continue; }
                         if (settings.groundPlane && directions[d].y < -0.001f)
                         {
                             float tt = (groundY - origin.y) / directions[d].y;
