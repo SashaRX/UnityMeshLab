@@ -19,6 +19,10 @@ ModelImporter:
     importAnimation: 1
   meshes:
     meshCompression: 3
+    addColliders: 1
+    importVisibility: 1
+    importCameras: 1
+    importLights: 1
     isReadable: 0
     generateSecondaryUV: 1
 ";
@@ -35,6 +39,26 @@ ModelImporter:
             StringAssert.Contains("    meshCompression: 0\n", text);
             StringAssert.Contains("    isReadable: 1\n", text);
             StringAssert.Contains("    generateSecondaryUV: 0\n", text);
+        }
+
+        [Test]
+        public void TheCopyLeavesOutWhatItsMeshesDoNotNeed()
+        {
+            string text = FbxTempImport.MetaText(Source.Replace("\r\n", "\n"), default, "11111111111111111111111111111111");
+            StringAssert.Contains("    addColliders: 0\n", text);
+            StringAssert.Contains("    importVisibility: 0\n", text);
+            StringAssert.Contains("    importCameras: 0\n", text);
+            StringAssert.Contains("    importLights: 0\n", text);
+        }
+
+        [Test]
+        public void TheFieldsSetAreNamedAndOnesNotFoundAreNot()
+        {
+            var carried = new System.Collections.Generic.HashSet<string>();
+            FbxTempImport.MetaText(Source.Replace("\r\n", "\n"), new FbxTempImport.Needs { uncompressed = true, noSecondaryUv = true },
+                "11111111111111111111111111111111", carried);
+            CollectionAssert.IsSupersetOf(carried, new[] { "isReadable", "meshCompression", "generateSecondaryUV", "materialImportMode", "addColliders" });
+            CollectionAssert.DoesNotContain(carried, "importConstraints", "a field the source's .meta does not have is not carried");
         }
 
         [Test]

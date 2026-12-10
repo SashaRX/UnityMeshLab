@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
             public List<Row> rows = new List<Row>();
             [NonSerialized] internal TransferCaseCapture.Manifest corpus;
         }
-        sealed class Job { internal string name; internal Func<Input> load; }
+        sealed class Job { internal string name; internal Func<Task<Input>> load; }
 
         internal static void Validate(Config config)
         {
@@ -162,7 +162,7 @@ namespace SashaRX.UnityMeshLab
             var jobs = new List<Job>();
             if (config.includeSynthetic)
                 foreach (string fixture in TransferBenchmarkFixtures.Names)
-                    jobs.Add(new Job { name = fixture, load = () => TransferBenchmarkFixtures.Create(fixture) });
+                    jobs.Add(new Job { name = fixture, load = () => Task.FromResult(TransferBenchmarkFixtures.Create(fixture)) });
             AddCaptureJobs(config, jobs);
             AddAssetJobs(config, jobs);
             if (jobs.Count == 0 || jobs.Count > config.maxPairs) throw new InvalidDataException("Invalid benchmark case count.");
@@ -188,7 +188,7 @@ namespace SashaRX.UnityMeshLab
                 if (jobs.Count >= config.maxPairs) throw new InvalidDataException("Selected captures exceed maxPairs; select a smaller corpus or raise the limit.");
                 var captured = pair;
                 jobs.Add(new Job { name = Path.GetFileName(file.DirectoryName) + "/" + pair.index + "/" + pair.target,
-                    load = () => LoadCapture(file, manifest.schema, captured) });
+                    load = () => Task.FromResult(LoadCapture(file, manifest.schema, captured)) });
                 ++added;
             }
             if (added == 0) throw new InvalidDataException("Capture has no completed transfer pairs. Use Capture next run, then Transfer or Full Pipeline: " + path);
@@ -200,7 +200,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var pair in TransferBenchmarkAssets.Pairs(assetCase)) {
                     if (jobs.Count >= config.maxPairs) throw new InvalidDataException("Imported assets exceed maxPairs.");
                     var assetPair = pair;
-                    jobs.Add(new Job { name = pair.name, load = () => TransferBenchmarkAssets.Prepare(assetPair) });
+                    jobs.Add(new Job { name = pair.name, load = () => TransferBenchmarkAssets.PrepareAsync(assetPair) });
                 }
         }
 
@@ -229,7 +229,7 @@ namespace SashaRX.UnityMeshLab
         static async Task RunCase(Job job, Config config, Report report)
         {
             Input input = null;
-            try { input = job.load(); ValidateInput(input); }
+            try { input = await job.load(); ValidateInput(input); }
             catch (Exception error) {
                 input?.Dispose();
                 report.rows.Add(new Row { name = job.name, method = "input", error = error.ToString() });
