@@ -236,33 +236,52 @@ namespace SashaRX.UnityMeshLab
             var done = new List<PrepareStepResult>();
             using (var pass = ImporterPass(ModelContext(target, null), steps, sliced, done, over))
                 while (pass.MoveNext()) yield return pass.Current;
-            over(ModelHierarchy(target, steps, plans, done));
+            using (var rest = ModelHierarchySteps(target, steps, plans, done, over))
+                while (rest.MoveNext()) yield return rest.Current;
         }
 
-        // After a model's importer steps: its variant opened on the reimported model for the rest.
-        static PrepareResult ModelHierarchy(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> plans, List<PrepareStepResult> done)
+        // After a model's importer steps, its variant opened on the reimported model for the rest,
+        // in steps: the variant opened and the checks that waited in one, each step that changes
+        // the hierarchy in its own, the save in the last (a run that is not sliced drains them in
+        // one call). Stopped on the way, the variant is closed unsaved and the result says so.
+        static IEnumerator<float> ModelHierarchySteps(PrepareTarget target, IReadOnlyList<IPrepareStep> steps,
+            List<PrepareStepResult> plans, List<PrepareStepResult> done, Action<PrepareResult> over)
         {
-            using (var output = OpenOutput(target, steps))
+            bool told = false;
+            void Over(PrepareResult result) { told = true; over(result); }
+            try
             {
+                yield return 1f;
+                using var output = OpenOutput(target, steps);
                 var context = ModelContext(target, output);
                 var rest = steps.Where(s => !(s is IImporterStep)).ToList();
-                // The checks that waited for the reimport check the reimported model; an error stops the rest.
                 var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
                 var rechecked = Pass(context, waited, false);
                 string blocked = Refusal(rechecked);
+                done.AddRange(rechecked);
                 if (blocked != null)
                 {
-                    done.AddRange(rechecked);
                     done.AddRange(rest.Except(waited).Select(s => new PrepareStepResult(s, "not applied: " + blocked, new PrepareReport(target.Display))));
-                    return NotSaved(new PrepareResult(target, Ordered(steps, done), true), $"the model's importer was changed, but {blocked}");
+                    Over(NotSaved(new PrepareResult(target, Ordered(steps, done), true), $"the model's importer was changed, but {blocked}"));
+                    yield break;
                 }
-                var hierarchy = Pass(context, rest.Except(waited).ToList(), true);
-                done.AddRange(rechecked);
-                done.AddRange(hierarchy);
-                var result = new PrepareResult(target, Ordered(steps, done), true);
-                if (output == null || !HasChanges(hierarchy) || output.Save(out string error)) return result;
-                string imported = HasChanges(done.Except(hierarchy)) ? "the model's importer was changed, but " : "";
-                return NotSaved(result, $"{imported}the prefab variant could not be saved: {error}; apply again to finish");
+                var hierarchy = new List<PrepareStepResult>();
+                foreach (var step in rest.Except(waited))
+                {
+                    yield return 1f;
+                    // Kept out of done until the result: a stop before the save leaves these unsaved.
+                    hierarchy.AddRange(Pass(context, new[] { step }, true));
+                }
+                var result = new PrepareResult(target, Ordered(steps, done.Concat(hierarchy).ToList()), true);
+                if (output == null || !HasChanges(hierarchy)) { Over(result); yield break; }
+                yield return 1f;
+                if (output.Save(out string error)) { Over(result); yield break; }
+                string imported = HasChanges(done.Except(rechecked)) ? "the model's importer was changed, but " : "";
+                Over(NotSaved(result, $"{imported}the prefab variant could not be saved: {error}; apply again to finish"));
+            }
+            finally
+            {
+                if (!told) over(Stopped(target, steps, done));
             }
         }
 
@@ -283,8 +302,24 @@ namespace SashaRX.UnityMeshLab
             var closed = new PrepareContext(target, null, false, "the prefab's contents are closed while its model is changed");
             using (var pass = ImporterPass(closed, steps, sliced, done, over))
                 while (pass.MoveNext()) yield return pass.Current;
-            over(InContents(target, context =>
+            using (var rest = PrefabHierarchySteps(target, steps, plans, done, over))
+                while (rest.MoveNext()) yield return rest.Current;
+        }
+
+        // RunPrefab's second half in steps: the contents opened and the checks that waited in one,
+        // each step that changes the hierarchy in its own, the save in the last; the contents
+        // are unloaded however it ends, unsaved when it was stopped on the way.
+        static IEnumerator<float> PrefabHierarchySteps(PrepareTarget target, IReadOnlyList<IPrepareStep> steps,
+            List<PrepareStepResult> plans, List<PrepareStepResult> done, Action<PrepareResult> over)
+        {
+            bool told = false;
+            void Over(PrepareResult result) { told = true; over(result); }
+            GameObject root = null;
+            try
             {
+                yield return 1f;
+                root = OpenContents(target);
+                var context = new PrepareContext(target, root, false);
                 var rest = steps.Where(s => !(s is IImporterStep)).ToList();
                 var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
                 var rechecked = Pass(context, waited, false);
@@ -294,20 +329,35 @@ namespace SashaRX.UnityMeshLab
                 {
                     done.AddRange(rest.Except(waited).Select(s => new PrepareStepResult(s, "not applied: " + blocked, new PrepareReport(target.Display))));
                     string changed = HasChanges(done) ? "the model was changed, but " : "";
-                    return NotSaved(new PrepareResult(target, Ordered(steps, done), true), changed + blocked);
+                    Over(NotSaved(new PrepareResult(target, Ordered(steps, done), true), changed + blocked));
+                    yield break;
                 }
-                var hierarchy = Pass(context, rest.Except(waited).ToList(), true);
-                done.AddRange(hierarchy);
-                var result = new PrepareResult(target, Ordered(steps, done), true);
-                if (!HasChanges(hierarchy)) return result;
+                var hierarchy = new List<PrepareStepResult>();
+                foreach (var step in rest.Except(waited))
+                {
+                    yield return 1f;
+                    // Kept out of done until the result: a stop before the save leaves these unsaved.
+                    hierarchy.AddRange(Pass(context, new[] { step }, true));
+                }
+                var result = new PrepareResult(target, Ordered(steps, done.Concat(hierarchy).ToList()), true);
+                if (!HasChanges(hierarchy)) { Over(result); yield break; }
+                yield return 1f;
                 PrefabUtility.SaveAsPrefabAsset(context.Root, target.AssetPath, out bool saved);
-                return saved ? result : NotSaved(result, "Unity refused to save the prefab");
-            }));
+                Over(saved ? result : NotSaved(result, "Unity refused to save the prefab"));
+            }
+            finally
+            {
+                if (root != null) PrefabUtility.UnloadPrefabContents(root);
+                if (!told) over(Stopped(target, steps, done));
+            }
         }
+
+        // A prefab's contents, opened for its plan and for its steps after the model's.
+        static GameObject OpenContents(PrepareTarget target) => PrefabUtility.LoadPrefabContents(target.AssetPath);
 
         static T InContents<T>(PrepareTarget target, Func<PrepareContext, T> body)
         {
-            var root = PrefabUtility.LoadPrefabContents(target.AssetPath);
+            var root = OpenContents(target);
             try { return body(new PrepareContext(target, root, false)); }
             finally { PrefabUtility.UnloadPrefabContents(root); }
         }
