@@ -35,7 +35,6 @@ Editor/Bench/ReverseUvBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark i
 Editor/Bench/SweepRunner.cs | sync-run | 1 | DEBT (debug UI): sweep matrix run in one call.
 Editor/Bench/TransferBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
 Editor/Diagnostics/TransferCaseReplay.cs | sync-run | 1 | DEBT (debug UI): replay of a captured case in one call.
-Editor/HierarchicalApply.cs | sync-run | 1 | DEBT (debug UI): hierarchical UV2 apply in one call.
 Editor/HierarchicalRepack.cs | block-wait | 1 | DEBT (debug UI): sync wrapper of the hierarchical repack, for HierarchicalApply and tests.
 
 # --- Debt: work that holds the editor today, to move to a worker or to slices -------------

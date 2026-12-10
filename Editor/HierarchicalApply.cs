@@ -16,7 +16,7 @@
 //      apply.
 
 using System;
-using System.Threading.Tasks;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -46,23 +46,50 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            // Fire-and-forget async build: the xatlas packs inside Build run off
-            // the main thread (XatlasRepack.RunNativePackAsync), so the editor
-            // keeps repainting and the Background Tasks strip's Cancel stays
-            // reachable — the old sync Build froze both for the whole pack.
-            // Continuations resume on the main thread through Unity's
-            // synchronization context, so the Undo group and dialogs below stay
-            // on the right thread.
-            UvProgress.Begin($"Hier UV2 ({lg.name})", cancelable: true);
-            _ = ApplyAsync(lg);
+            string busy = UiJob.BusyReason;
+            if (busy != null)
+            {
+                UiDialogs.Ask("Hier UV2", busy, "OK");
+                return;
+            }
+            // A job: the xatlas packs inside the build run off the main thread
+            // (XatlasRepack.RunNativePackAsync) and its step waits for them a frame
+            // at a time, so the editor keeps repainting and the strip's Cancel stays
+            // reachable. The meshes are swapped in one step at the end, under one
+            // Undo group.
+            new UiJob($"Hier UV2 ({lg.name})")
+                .InSlices("Building the atlas", () => Applying(lg))
+                .Start();
         }
 
-        static async Task ApplyAsync(LODGroup lg)
+        static IEnumerator<float> Applying(LODGroup lg)
         {
-            bool failed = false;
+            var build = HierarchicalRepack.BuildAsync(lg, HierarchicalRepack.Options.Default);
             try
             {
-                var result = await HierarchicalRepack.BuildAsync(lg, HierarchicalRepack.Options.Default);
+                while (!build.IsCompleted)
+                {
+                    // The build's continuations run between the editor's frames: this frame's slice ends here.
+                    UiJob.RestOfFrame();
+                    yield return .5f;
+                }
+            }
+            finally
+            {
+                // Stopped while the build runs (Cancel): it is asked to stop; what it made is never applied.
+                if (!build.IsCompleted) UvProgress.RequestCancel();
+            }
+            Apply(lg, build);
+        }
+
+        static void Apply(LODGroup lg, System.Threading.Tasks.Task<HierarchicalRepack.Result> build)
+        {
+            try
+            {
+                if (build.IsFaulted) throw build.Exception.GetBaseException();
+                if (build.IsCanceled || lg == null) return;
+                // Complete here: read without a wait.
+                var result = build.Result;
 
                 // A cancelled pack makes later stages skip with warnings but no
                 // error string — never apply a partial atlas to the scene.
@@ -121,17 +148,11 @@ namespace SashaRX.UnityMeshLab
             }
             catch (Exception ex)
             {
-                failed = true;
                 UvtLog.Error($"[HierRepack] Apply failed on '{lg.name}': {ex.Message}");
                 UiDialogs.Ask("Hier UV2",
                     $"Apply failed on '{lg.name}':\n{ex.Message}",
                     "OK");
-            }
-            finally
-            {
-                if (failed) UvProgress.Fail("Hier UV2 apply failed");
-                else if (UvProgress.CancelRequested) UvProgress.Cancel();
-                else UvProgress.End();
+                throw;
             }
         }
 
