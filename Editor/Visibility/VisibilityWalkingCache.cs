@@ -4,9 +4,11 @@
 //
 // Kept in memory by the settings the walking depends on (VisibilityWalking.Key) and, for saved scenes, under Library/ by
 // the open scenes as they stand (their paths, saved files, baked NavMesh folders and whether they hold unsaved changes) and
-// the same settings. Any change to the objects of the open scenes (ObjectChangeEvents, watched here always, also with the
-// window closed), a scene opened, closed or created drops what was kept for the scenes as they were: the walking is read
-// again only when something it is read from has changed. A save keeps it: the scene's content is the same, under its new
+// the same settings. A change to the objects of the open scenes that touches where the player walks (ObjectChangeEvents,
+// watched here always, also with the window closed; VisibilityWalkingChanges says which do: a collider, a NavMesh, a
+// renderer reaching past the region built over, not a working mesh swapped in or a light), a scene opened, closed or
+// created drops what was kept for the scenes as they were: the walking is read again only when something it is read from
+// has changed, and the read then makes again only the tests near what changed (VisibilityWalkingMemo). A save keeps it: the scene's content is the same, under its new
 // file. The files are read and written on a worker.
 
 using System;
@@ -29,7 +31,7 @@ namespace SashaRX.UnityMeshLab
         // The most files kept: the oldest go first.
         const int MaxFiles = 12;
         const int Magic = 0x4B4C5756; // "VWLK"
-        const int Version = 1;
+        const int Version = 2;
 
         static readonly Dictionary<string, VisibilityWalking> Memory = new Dictionary<string, VisibilityWalking>();
         static string folder;
@@ -78,11 +80,39 @@ namespace SashaRX.UnityMeshLab
 
         static void Changed(ref ObjectChangeEventStream stream)
         {
-            if (stream.length == 0 || !VisibilityScene.Outdated(ref stream, OwnToggles)) return;
-            // What is on disk was kept for the scenes as they stood: with unsaved changes it would be taken back after a
-            // reload, so it goes too.
-            Drop(forgetFiles: true);
+            if (stream.length == 0) return;
+            // A mesh edited in memory is read again whatever its dirty count says: a save resets the count, and
+            // SaveAssetIfDirty tells no AssetModificationProcessor (AssetSaves) and needs no import. Its read is only marked
+            // out of date, so Touch here or in the tab still knows the walls were read from it.
+            VisibilityWalkingChanges.ForgetEditedMeshes(ref stream);
+            if (Memory.Count > 0 && VisibilityWalkingChanges.Touch(ref stream, OwnToggles, Memory.Values))
+            {
+                // What is on disk was kept for the scenes as they stood: with unsaved changes it would be taken back after a
+                // reload, so it goes too.
+                Drop(forgetFiles: true);
+                return;
+            }
+            // Files of other settings may be on disk, their regions not known here: they go when the change may touch them
+            // (what is in memory stands, and is written again at the next save).
+            if (!filesMayHold || !othersMayHold || !VisibilityWalkingChanges.Touch(ref stream, OwnToggles, null)) return;
+            if (Memory.Count == 0)
+            {
+                Drop(forgetFiles: true);
+                return;
+            }
+            DiskDrops++;
+            string stamp = ScenesStamp();
+            if (stamp != null) DeleteStamp(stamp, new HashSet<string>(Memory.Keys.Select(key => FileOf(stamp, key)), StringComparer.Ordinal));
+            // The memory's own files stay (filesMayHold: a later change that touches them deletes them); files of other
+            // settings come back only with other scenes, or with a read, which goes into memory.
+            othersMayHold = false;
         }
+
+        // Files of settings not in memory may be on disk for the scenes as they stand.
+        static bool othersMayHold = true;
+
+        // Counts the files of other settings dropped while memory stood: a load started before is not taken.
+        static int DiskDrops;
 
         static void Opened(Scene scene, OpenSceneMode mode) => Drop(forgetFiles: false);
         static void Closed(Scene scene) => Drop(forgetFiles: false);
@@ -91,7 +121,10 @@ namespace SashaRX.UnityMeshLab
         // A save changes no object: what is kept in memory is kept on disk again under the scenes as they now stand.
         static void Saved(Scene scene)
         {
+            // A save sets the dirty counts of what it wrote back to zero: a mesh read before is read again.
+            VisibilityWalls.ForgetMeshes();
             if (Memory.Count == 0) return;
+            VisibilityWalkingChanges.Saved(scene, Memory.Values);
             string stamp = ScenesStamp();
             if (stamp == null) return;
             foreach (var walking in Memory.Values.ToList())
@@ -103,7 +136,7 @@ namespace SashaRX.UnityMeshLab
         static void Drop(bool forgetFiles)
         {
             // Other scenes now (opened, closed): their own files may be on disk.
-            if (!forgetFiles) filesMayHold = true;
+            if (!forgetFiles) filesMayHold = othersMayHold = true;
             bool files = forgetFiles && filesMayHold;
             Generation++;
             if (Memory.Count == 0 && !files) return;
@@ -134,10 +167,16 @@ namespace SashaRX.UnityMeshLab
             string stamp = ScenesStamp();
             if (stamp == null || key == null) return null;
             string path = FileOf(stamp, key);
+            int drops = DiskDrops;
             return InLine(() =>
             {
                 if (!File.Exists(path)) return null;
-                try { return ReadFile(path, stamp, key); }
+                try
+                {
+                    var read = ReadFile(path, stamp, key);
+                    if (read != null) read.diskDrops = drops;
+                    return read;
+                }
                 catch (Exception error)
                 {
                     UvtLog.Warn($"Visibility: the places kept in {path} could not be read ({error.Message}); they are read from the scenes again.");
@@ -152,8 +191,10 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool Adopt(VisibilityWalking walking, int generation)
         {
-            if (walking?.key == null || generation != Generation) return false;
+            if (walking?.key == null || generation != Generation || walking.fromDisk && walking.diskDrops != DiskDrops) return false;
+            VisibilityWalkingChanges.Opened(walking);
             Memory[walking.key] = walking;
+            VisibilityWalkingChanges.Read();
             return true;
         }
 
@@ -162,6 +203,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (walking?.key == null) return;
             Memory[walking.key] = walking;
+            VisibilityWalkingChanges.Read();
             string stamp = ScenesStamp();
             if (stamp != null) Write(stamp, walking);
         }
@@ -273,12 +315,25 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // An asset saved without an import (a mesh in a .asset written by SaveAssets) sets its dirty count back to zero as a
+        // scene save does: the mesh reads kept by dirty count are read again. Nothing else is dropped: a save changes no mesh.
+        sealed class AssetSaves : UnityEditor.AssetModificationProcessor
+        {
+            static string[] OnWillSaveAssets(string[] paths)
+            {
+                if (paths != null && paths.Any(p => !string.IsNullOrEmpty(p) && !p.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)))
+                    VisibilityWalls.ForgetMeshes();
+                return paths;
+            }
+        }
+
         /// <summary>Counts an import, move or deletion among these paths of an asset a collider can be made of.</summary>
         internal static bool CountAssetChanges(IEnumerable<string> paths)
         {
             if (!paths.Any(p => !string.IsNullOrEmpty(p) && ColliderAssetKinds.Contains(Path.GetExtension(p)))) return false;
             long now = AssetChanges + 1;
             assetChanges = now;
+            VisibilityWalls.ForgetMeshes();
             Generation++;
             Memory.Clear();
             string path = Path.Combine(Folder, "asset-changes.txt");
@@ -322,7 +377,8 @@ namespace SashaRX.UnityMeshLab
         // A file per scene set and settings: the scene set's hash first, so the scenes' files are found without the settings.
         internal static string FileOf(string stamp, string key) => Path.Combine(Folder, Hash(stamp) + "-" + Hash(key) + ".walk");
 
-        static void DeleteStamp(string stamp)
+        // Every file of these scenes as they stand, but those kept (full paths).
+        static void DeleteStamp(string stamp, HashSet<string> keep = null)
         {
             string folderNow = Folder;
             string prefix = Hash(stamp) + "-";
@@ -330,7 +386,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Directory.Exists(folderNow)) return;
                 foreach (var file in Directory.GetFiles(folderNow, prefix + "*.walk"))
-                    TryDelete(file);
+                    if (keep == null || !keep.Contains(Path.GetFullPath(file)))
+                        TryDelete(file);
             });
         }
 
@@ -357,8 +414,13 @@ namespace SashaRX.UnityMeshLab
             catch (UnauthorizedAccessException) { /* read-only: left */ }
         }
 
-        static void Write(string stamp, VisibilityWalking walking)
+        static void Write(string stamp, VisibilityWalking kept)
         {
+            // What is written is the walking as it stands now: a later rename of its regions (a Save As) is not written
+            // under this stamp. The geometry is never changed once read, and is shared.
+            var walking = new VisibilityWalking { key = kept.key, vertices = kept.vertices, indices = kept.indices };
+            walking.notes.AddRange(kept.notes);
+            walking.regions.AddRange(kept.regions);
             filesMayHold = true;
             string path = FileOf(stamp, walking.key);
             string folderNow = Folder;
@@ -398,6 +460,15 @@ namespace SashaRX.UnityMeshLab
             writer.Write(walking.key);
             writer.Write(walking.notes.Count);
             foreach (var note in walking.notes) writer.Write(note ?? "");
+            writer.Write(walking.regions.Count);
+            foreach (var region in walking.regions)
+            {
+                writer.Write(region.scene ?? "");
+                var center = region.bounds.center;
+                var size = region.bounds.size;
+                writer.Write(center.x); writer.Write(center.y); writer.Write(center.z);
+                writer.Write(size.x); writer.Write(size.y); writer.Write(size.z);
+            }
             writer.Write(walking.vertices.Length);
             foreach (var v in walking.vertices)
             {
@@ -414,9 +485,18 @@ namespace SashaRX.UnityMeshLab
         {
             if (reader.ReadInt32() != Magic || reader.ReadInt32() != Version) return null;
             if (reader.ReadString() != stamp || reader.ReadString() != key) return null;
-            var walking = new VisibilityWalking { key = key };
+            var walking = new VisibilityWalking { key = key, fromDisk = true };
             int notes = reader.ReadInt32();
             for (int i = 0; i < notes; i++) walking.notes.Add(reader.ReadString());
+            int regions = reader.ReadInt32();
+            if (regions < 0) return null;
+            for (int i = 0; i < regions; i++)
+            {
+                string scene = reader.ReadString();
+                var center = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                var size = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                walking.regions.Add(new VisibilityWalking.Region { scene = scene, bounds = new Bounds(center, size) });
+            }
             int vertices = reader.ReadInt32();
             if (vertices < 0) return null;
             walking.vertices = new Vector3[vertices];

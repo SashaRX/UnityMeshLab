@@ -172,6 +172,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>How many colliders went into the build.</summary>
         internal int Sources { get; private set; }
 
+        /// <summary>The instances of the meshes the build's mesh colliders are made of: an edit of one changes the build.</summary>
+        internal readonly HashSet<int> SourceMeshes = new HashSet<int>();
+
         /// <summary>Whether data was built: Before and After then hold the NavMesh without and with it.</summary>
         internal bool Built { get; private set; }
 
@@ -221,7 +224,11 @@ namespace SashaRX.UnityMeshLab
                     if (ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) && region.Intersects(collider.bounds)
                         && !(rules.Areas != null && rules.Areas.IsExcluded(collider.transform)) && (walls == null || walls(collider))
                         && ProbeNavMeshCapture.Source(collider) is NavMeshBuildSource source)
+                    {
                         colliders.Add(source);
+                        if (collider is MeshCollider meshCollider && meshCollider.sharedMesh != null)
+                            SourceMeshes.Add(meshCollider.sharedMesh.GetInstanceID());
+                    }
                     if (due != null && due()) yield return 0f;
                 }
             }
