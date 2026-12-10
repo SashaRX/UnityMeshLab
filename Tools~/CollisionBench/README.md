@@ -27,7 +27,7 @@ and after, the parts loosened and `OVER` when it is not met), `compound` (a mesh
 elements, `CollisionCompound.Build`: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`, `MAX_VERTICES`), `shapes` (the collision shapes
 pipeline, `CollisionShapes.Build`: `TOLERANCE`, `MAX_SHAPES`, `MIN_DETAIL`), `simplified`
 (`CollisionSimplifier.Simplify`: `TRIANGLES`, `MAX_ERROR`, `FEATURE_ANGLE`) and `convex` (the
-convex decomposition, through `CollisionMeshBuilder`). Several are given comma separated.
+convex decomposition, through `CollisionMeshBuilder`). Several are given comma separated. With `PARTS_PARALLEL=1` a model's source meshes are built side by side, as the tab builds its parts (not `budget`); the time of a line is then the model's on the cores.
 
 A model is one OBJ; its groups (`g`, or objects `o`) are its meshes. A group named as a
 collision mesh (`_COL`, `_Collider`, `_Collision`, read by `MeshNaming`) is the hand-made

@@ -57,6 +57,22 @@ namespace Bench
                     var watch = Stopwatch.StartNew();
                     budgetParts = method == "budget" ? new List<CollisionBudget.Part>() : null;
                     budgetNames = method == "budget" ? new List<string>() : null;
+                    if (budgetParts == null && Environment.GetEnvironmentVariable("PARTS_PARALLEL") == "1")
+                    {
+                        // The parts side by side as the tab builds them (its Parallel.ForEach), each in its own list,
+                        // put back in their order.
+                        var parts = new List<Group>[sources.Count];
+                        var said = new string[sources.Count];
+                        System.Threading.Tasks.Parallel.For(0, sources.Count,
+                            new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, i =>
+                            {
+                                parts[i] = new List<Group>();
+                                try { said[i] = Run(method, sources[i], parts[i]); }
+                                catch (Exception e) { said[i] = "EXCEPTION " + e.GetType().Name + ": " + e.Message.Split('\n')[0]; }
+                            });
+                        for (int i = 0; i < sources.Count; i++) { made.AddRange(parts[i]); notes.Add(said[i]); }
+                    }
+                    else
                     foreach (var source in sources)
                     {
                         try { notes.Add(Run(method, source, made)); }
