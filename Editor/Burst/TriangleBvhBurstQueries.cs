@@ -26,7 +26,10 @@ namespace SashaRX.UnityMeshLab
         static void WarmUp()
         {
             var bvh = new TriangleBvh(new[] { Vector3.zero, Vector3.right, Vector3.up }, new[] { 0, 1, 2 });
+            long compiled = TriangleBvhAcceleration.CompiledCalls;
             Worst(bvh, new[] { new Vector3(.2f, .2f, -1f), new Vector3(2f, 0, 0) }, 0, 2, 0, null, null);
+            if (TriangleBvhAcceleration.CompiledCalls == compiled)
+                UvtLog.Warn("[LOD distance] The Burst kernel did not compile; LOD Gen measures levels in C#.");
         }
 
         internal unsafe struct Tree
@@ -65,6 +68,7 @@ namespace SashaRX.UnityMeshLab
                 range.pieceOf = radius == null ? null : pieces;
                 Kernel.Worst(&t, &range);
             }
+            TriangleBvhAcceleration.Ran(range.native != 0);
             return range.largest;
         }
 

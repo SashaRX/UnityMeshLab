@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
 using UnityEditor;
 using UnityEngine;
 
@@ -9,24 +10,37 @@ namespace SashaRX.UnityMeshLab
     /// Diagnostics: LOD Gen's level distance (<see cref="LodDistance"/>) measured with the C# walk and with the Burst kernel
     /// (<see cref="TriangleBvhAcceleration"/>), one after the other on the same generated surface (a wavy grid of 500,000
     /// triangles against a level of 20,000, and the same split into separate parts), on a job's worker. Logs both times and
-    /// whether the numbers agree to the bit.
+    /// whether the numbers agree to the bit. The two run in turns (C#, Burst, Burst, C#), each its best of two, and the line
+    /// says whether the Burst calls ran compiled.
     /// </summary>
     internal static class LodDistanceBench
     {
         const string MenuPath = "Tools/Mesh Lab/Diagnostics/LOD Distance Timing (C# vs Burst)";
 
+        // 1 from the start until the worker itself is over: a cancelled job leaves its worker behind, and that worker still
+        // turns the kernel off and on (TriangleBvhAcceleration.off), so no second run starts beside it.
+        static int running;
+
         [MenuItem(MenuPath, validate = true)]
-        static bool CanRun() => UiJob.BusyReason == null;
+        static bool CanRun() => UiJob.BusyReason == null && Volatile.Read(ref running) == 0;
 
         [MenuItem(MenuPath)]
         static void Run()
         {
             if (UiJob.BusyReason != null) { UvtLog.Warn("[LOD distance bench] " + UiJob.BusyReason); return; }
+            if (Interlocked.CompareExchange(ref running, 1, 0) != 0) { UvtLog.Warn("[LOD distance bench] The last run is still measuring."); return; }
             string report = null;
+            int started = 0;
             new UiJob("LOD distance bench")
-                .OnWorker("Measuring", worker => report = Measure(worker), stallSeconds: 0)
+                .OnWorker("Measuring", worker =>
+                {
+                    Volatile.Write(ref started, 1);
+                    try { report = Measure(worker); }
+                    finally { Volatile.Write(ref running, 0); }
+                }, stallSeconds: 0)
                 .Then((outcome, error) =>
                 {
+                    if (Volatile.Read(ref started) == 0) Volatile.Write(ref running, 0);   // over before its worker began
                     if (error != null) UvtLog.Error("[LOD distance bench] " + error.Message);
                     else if (report != null) UvtLog.Info("[LOD distance bench] " + report);
                 })
@@ -42,17 +56,25 @@ namespace SashaRX.UnityMeshLab
             var whole = new LodDistance(source, sourceTriangles);
             var parted = new LodDistance(pieces, pieceTriangles);
             string line = "";
-            bool kernel = TriangleBvhAcceleration.worst != null && TriangleBvhAcceleration.enabled != null && TriangleBvhAcceleration.enabled();
             foreach (var (name, distance, piecesMayGo) in new[] { ("whole", whole, false), ("parts", parted, true) })
             {
                 worker?.Token.ThrowIfCancellationRequested();
                 worker?.Report(piecesMayGo ? .6f : .2f, "Measuring " + name);
-                float managed = Time(distance, level, levelTriangles, piecesMayGo, true, out double managedMs);
-                float burst = Time(distance, level, levelTriangles, piecesMayGo, false, out double burstMs);
-                line += $"{name}: C# {managedMs:0} ms, {(kernel ? "Burst" : "Burst off, C# again")} {burstMs:0} ms, " +
+                distance.Measure(level, levelTriangles, piecesMayGo);   // warm the tree and the caches
+                long compiled = TriangleBvhAcceleration.CompiledCalls, standIn = TriangleBvhAcceleration.StandInCalls;
+                // In turns, so neither always runs on the cache the other warmed.
+                float managed = Time(distance, level, levelTriangles, piecesMayGo, true, out double managed1);
+                float burst = Time(distance, level, levelTriangles, piecesMayGo, false, out double burst1);
+                Time(distance, level, levelTriangles, piecesMayGo, false, out double burst2);
+                Time(distance, level, levelTriangles, piecesMayGo, true, out double managed2);
+                long ranCompiled = TriangleBvhAcceleration.CompiledCalls - compiled, ranStandIn = TriangleBvhAcceleration.StandInCalls - standIn;
+                string kernel = ranCompiled > 0 && ranStandIn == 0 ? "Burst"
+                    : ranCompiled + ranStandIn == 0 ? "Burst off, C# again"
+                    : $"Burst NOT compiled in {ranStandIn} of {ranCompiled + ranStandIn} calls";
+                line += $"{name}: C# {Math.Min(managed1, managed2):0} ms ({managed1:0}, {managed2:0}), {kernel} {Math.Min(burst1, burst2):0} ms ({burst1:0}, {burst2:0}), " +
                     $"{(BitConverter.SingleToInt32Bits(managed) == BitConverter.SingleToInt32Bits(burst) ? "same to the bit" : $"DIFFERENT {managed:R} vs {burst:R}")}. ";
             }
-            return line.TrimEnd();
+            return line.TrimEnd() + " Order: C#, Burst, Burst, C#.";
         }
 
         static float Time(LodDistance distance, Vector3[] level, int[] triangles, bool piecesMayGo, bool managed, out double ms)
@@ -61,7 +83,6 @@ namespace SashaRX.UnityMeshLab
             TriangleBvhAcceleration.off = managed;
             try
             {
-                distance.Measure(level, triangles, piecesMayGo);   // warm
                 var watch = Stopwatch.StartNew();
                 float value = distance.Measure(level, triangles, piecesMayGo);
                 ms = watch.Elapsed.TotalMilliseconds;

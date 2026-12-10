@@ -4,6 +4,7 @@
 // then TriangleBvh.FindNearest) and measures a point's distance to a triangle as the editor's Mono rounds it.
 
 using System;
+using System.Threading;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -22,6 +23,17 @@ namespace SashaRX.UnityMeshLab
         internal static Func<bool> enabled { get; set; }
         // Tests and benchmarks: the managed walk, to compare with the kernel.
         internal static bool off { get; set; }
+
+        // Calls of the kernel that ran compiled, and that ran as Burst's plain C# stand-in (compilation not done or failed):
+        // the bench and the tests tell from them what they timed.
+        static long compiledCalls, standInCalls;
+        internal static long CompiledCalls => Interlocked.Read(ref compiledCalls);
+        internal static long StandInCalls => Interlocked.Read(ref standInCalls);
+        internal static void Ran(bool compiled)
+        {
+            if (compiled) Interlocked.Increment(ref compiledCalls);
+            else Interlocked.Increment(ref standInCalls);
+        }
 
         /// <summary>The kernel to use now, or the managed walk.</summary>
         internal static WorstFunc Worst => !off && worst != null && enabled != null && enabled() ? worst : WorstManaged;
