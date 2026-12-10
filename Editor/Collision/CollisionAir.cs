@@ -125,19 +125,20 @@ namespace SashaRX.UnityMeshLab
                 Corner(ref a, ref b, ref c);
                 int rows = Steps(b - a, step);
                 float across = (c - a).magnitude;
+                // Each row stands for its strip of the face, whose share of the area falls towards b: a row's
+                // average counts by that share, so a thin face with a point a row is still averaged over its area.
                 double face = 0;
-                int points = 0;
                 for (int u = 0; u < rows; u++)
                 {
                     float s = (u + .5f) / rows;
                     int count = Steps((1 - s) * across, step);
+                    double row = 0;
                     for (int v = 0; v < count; v++)
-                    {
-                        face += At(a + (b - a) * s + (c - a) * ((1 - s) * (v + .5f) / count), normal, reach, true);
-                        points++;
-                    }
+                        row += At(a + (b - a) * s + (c - a) * ((1 - s) * (v + .5f) / count), normal, reach, true);
+                    double near = 1 - (double)u / rows, far = 1 - (double)(u + 1) / rows;
+                    face += row / count * (near * near - far * far);
                 }
-                sum += face / points * (length * .5);
+                sum += face * (length * .5);
             }
             return (float)(sum / area);
         }

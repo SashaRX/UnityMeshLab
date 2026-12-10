@@ -398,7 +398,8 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var order in new[] { new[] { 0, 1, 2 }, new[] { 0, 2, 1 } })
             {
                 Assert.That(air.Measure(face, order, .1f, 100, whole: true), Is.GreaterThan(4.5f), "the far end of the face is measured");
-                Assert.That(air.Mean(face, order, .1f), Is.GreaterThan(.2f), "the far half counts in the mean");
+                // Over the area: ∫(x - 5.1)(10 - x) dx from 5.1 to 10 over ∫(10 - x) dx from 0 to 10 = 4.9³ / 6 / 50 ≈ 0.392.
+                Assert.That(air.Mean(face, order, .1f), Is.EqualTo(.392f).Within(.03f), "the mean is over the face's area, the far end included");
             }
         }
     }
