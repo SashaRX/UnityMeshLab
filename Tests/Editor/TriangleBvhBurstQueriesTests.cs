@@ -24,6 +24,7 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var (distance, piecesMayGo) in new[] { (whole, false), (whole, true), (parted, true), (parted, false) })
             {
                 float managed, kernel;
+                long compiled = TriangleBvhAcceleration.CompiledCalls;
                 bool off = TriangleBvhAcceleration.off;
                 try
                 {
@@ -33,6 +34,8 @@ namespace SashaRX.UnityMeshLab.Tests
                     kernel = distance.Measure(level, levelTriangles, piecesMayGo);
                 }
                 finally { TriangleBvhAcceleration.off = off; }
+                if (TriangleBvhAcceleration.CompiledCalls == compiled)
+                    Assert.Inconclusive("The Burst kernel ran as its C# stand-in, not compiled: nothing to compare.");
                 Assert.AreEqual(BitConverter.SingleToInt32Bits(managed), BitConverter.SingleToInt32Bits(kernel),
                     $"parts {distance == parted}, pieces may go {piecesMayGo}: C# {managed:R}, kernel {kernel:R}");
             }
