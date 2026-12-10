@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             if (!PluginShips) Assert.Ignore("meshlab-rays does not ship for " + Application.platform + ".");
             Assert.IsTrue(TriangleRays.NativeAvailable, "meshlab-rays did not load: the bakes would fall back to the managed tree.");
-            Assert.AreEqual(2, NativeRays.ExpectedVersion, "this side speaks ABI 2 (#786: cutout holes in the plugin).");
+            Assert.AreEqual(3, NativeRays.ExpectedVersion, "this side speaks ABI 3 (#786 cutout holes, #788 allowed triangles).");
         }
 
         [TestCase(AOBakeType.AmbientOcclusion)]
