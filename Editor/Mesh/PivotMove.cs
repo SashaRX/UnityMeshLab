@@ -813,8 +813,8 @@ namespace SashaRX.UnityMeshLab
         FbxWriteOutcome outcome;
         bool relinkFailed;
         bool watching, changedMeanwhile;
-        // While the file is written: only a change of an open scene's objects counts (the write imports temporary copies).
-        bool scenesOnly;
+        // While the file is written: a change of an asset counts unless it is one of the write's temporary copies.
+        bool writingFile;
 
         /// <summary>What happened, once the write is over; null while it goes on.</summary>
         internal string Line { get; private set; }
@@ -856,9 +856,31 @@ namespace SashaRX.UnityMeshLab
         }
 
         // An asset made, moved, duplicated, deleted or imported meanwhile (a prefab that may hold the model).
+        // While the file is written the write's own temporary imports change the project: the asset events, which
+        // name their asset, tell the others.
         void ProjectChanged()
         {
-            if (!scenesOnly) changedMeanwhile = true;
+            if (!writingFile) changedMeanwhile = true;
+        }
+
+        // The temporary copies seen while the file is written, by GUID: one deleted has no path left to tell it by.
+        readonly HashSet<UnityEditor.GUID> temporary = new HashSet<UnityEditor.GUID>();
+
+        // An asset event of one of the write's temporary copies, which do not count.
+        bool Temporary(ref ObjectChangeEventStream stream, int i)
+        {
+            UnityEditor.GUID guid;
+            switch (stream.GetEventType(i))
+            {
+                case ObjectChangeKind.CreateAssetObject: { stream.GetCreateAssetObjectEvent(i, out var e); guid = e.guid; break; }
+                case ObjectChangeKind.ChangeAssetObjectProperties: { stream.GetChangeAssetObjectPropertiesEvent(i, out var e); guid = e.guid; break; }
+                case ObjectChangeKind.DestroyAssetObject: { stream.GetDestroyAssetObjectEvent(i, out var e); guid = e.guid; break; }
+                default: return false;
+            }
+            if (temporary.Contains(guid)) return true;
+            if (!FbxChannelWrite.IsTemporary(AssetDatabase.GUIDToAssetPath(guid.ToString()))) return false;
+            temporary.Add(guid);
+            return true;
         }
 
         static bool IsAssetChange(ObjectChangeKind kind)
@@ -873,7 +895,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (IsAssetChange(stream.GetEventType(i)))
                 {
-                    if (scenesOnly) continue;
+                    if (writingFile && Temporary(ref stream, i)) continue;
                     changedMeanwhile = true;
                     break;
                 }
@@ -997,9 +1019,9 @@ namespace SashaRX.UnityMeshLab
                 End(NotWritten("objects changed while its instances were read. Apply again"), UiState.Warning);
                 yield break;
             }
-            // While the file is written the instances read stay watched, the scenes only: the write's own temporary
-            // imports change assets, which do not count.
-            scenesOnly = true;
+            // While the file is written the instances read stay watched, the assets too, but for the write's own
+            // temporary copies, whose imports do not count.
+            writingFile = true;
             var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
             var run = new FbxChannelWrite.WriteRun();
             Exception failure = null;
@@ -1009,8 +1031,9 @@ namespace SashaRX.UnityMeshLab
                 using var steps = FbxChannelWrite.WriteSteps(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan, null, false, null, run, sliced);
                 while (true)
                 {
-                    // Checked before each step, the last (the save and its import) included.
-                    if (changedMeanwhile)
+                    // Checked before each step up to the save. Once the file is replaced, its import and the
+                    // instances' compensation follow in this same step, without a yield: nothing may stop them.
+                    if (changedMeanwhile && !run.written)
                     {
                         stopped = true;
                         break;
@@ -1023,13 +1046,13 @@ namespace SashaRX.UnityMeshLab
                         break;
                     }
                     if (!more) break;
-                    yield return steps.Current;
+                    if (!run.written) yield return steps.Current;
                 }
             }
             finally
             {
                 Watch(false);
-                scenesOnly = false;
+                writingFile = false;
                 // A relink that fails after the file was replaced must not stop the instances being kept in place.
                 try { bindings?.Relink(target.fbxPath); }
                 catch (Exception ex) when (failure is FbxExport.PostCommitException || run.outcome == FbxWriteOutcome.Written || run.outcome == FbxWriteOutcome.WrittenUnconfigured)
