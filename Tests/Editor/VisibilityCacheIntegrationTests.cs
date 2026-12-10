@@ -41,14 +41,15 @@ namespace SashaRX.UnityMeshLab.Tests
         public void SetUp()
         {
             originalRules = MeshLabProjectSettings.Instance.probeScene;
-            MeshLabProjectSettings.Instance.probeScene = new ProbeSceneRules { playerLayer = FixtureLayer, referenceRoot = "" };
+            MeshLabProjectSettings.Instance.probeScene = FixtureRules();
             originalLayerIgnore = Physics.GetIgnoreLayerCollision(FixtureLayer, FixtureLayer);
             Physics.IgnoreLayerCollision(FixtureLayer, FixtureLayer, false);
             Assert.Greater(NavMesh.GetSettingsCount(), 0, "The isolated test project needs a NavMesh agent setting.");
             Assert.IsNull(UiJob.BusyReason, "No other job may hold the strip.");
-            // The open scenes are given back as they were; an unsaved one cannot be, and the test does not run over it.
+            // The open scenes are given back as they were: unsaved changes cannot be, and the test does not run over them. A
+            // clean untitled scene (an isolated runner project's) has nothing to lose and is given back as a new empty one.
             var setup = EditorSceneManager.GetSceneManagerSetup();
-            if (setup.Any(s => string.IsNullOrEmpty(s.path)) || Enumerable.Range(0, SceneManager.sceneCount).Any(i => SceneManager.GetSceneAt(i).isDirty))
+            if (Enumerable.Range(0, SceneManager.sceneCount).Any(i => SceneManager.GetSceneAt(i).isDirty))
                 Assert.Ignore("Open scenes have unsaved changes: the cache integration tests open a fixture scene in their place.");
             SessionState.SetString(SetupKey, string.Join("\n", setup.Select(s => (s.isActive ? "*" : "") + (s.isLoaded ? "" : "~") + s.path)));
             string name = "__MeshLabVisibilityCache_" + Guid.NewGuid().ToString("N");
@@ -59,6 +60,10 @@ namespace SashaRX.UnityMeshLab.Tests
             VisibilityWalls.ForgetMeshes();
             Undo.ClearAll();
         }
+
+        // The rules the walking is read under (and its file keyed by): set in memory only, so a domain reload gives the saved
+        // ones back and the test sets these again.
+        static ProbeSceneRules FixtureRules() => new ProbeSceneRules { playerLayer = FixtureLayer, referenceRoot = "" };
 
         [TearDown]
         public void TearDown()
@@ -96,7 +101,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 isLoaded = !p.TrimStart('*').StartsWith("~", StringComparison.Ordinal),
                 path = p.TrimStart('*', '~'),
             }).ToArray();
-            if (setup.Length > 0 && setup.All(s => System.IO.File.Exists(s.path))) EditorSceneManager.RestoreSceneManagerSetup(setup);
+            if (setup.Length > 0 && setup.All(s => !string.IsNullOrEmpty(s.path) && System.IO.File.Exists(s.path))) EditorSceneManager.RestoreSceneManagerSetup(setup);
             else EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         }
 
@@ -487,7 +492,10 @@ namespace SashaRX.UnityMeshLab.Tests
             EditorUtility.RequestScriptReload();
             yield return new WaitForDomainReload();
 
-            // Everything of this instance is gone but what SessionState kept.
+            // Everything of this instance is gone but what SessionState kept. The project settings were loaded again from
+            // their file: the original rules are those, and the fixture's are set again before the cache is looked in.
+            originalRules = MeshLabProjectSettings.Instance.probeScene;
+            MeshLabProjectSettings.Instance.probeScene = FixtureRules();
             var again = Settings();
             Assert.IsNull(VisibilityWalkingCache.Find(Key(again)), "Memory does not outlive the reload.");
             var shown = new VisibilityPlacePreview();
