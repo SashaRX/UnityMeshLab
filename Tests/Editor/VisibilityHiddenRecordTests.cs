@@ -133,7 +133,9 @@ namespace SashaRX.UnityMeshLab.Tests
             record.Save(folder);
             Assert.IsFalse(Directory.Exists(folder) && Directory.GetFiles(folder).Length > 0);
 
-            // A scene of its own, never saved (an additive one is refused while the runner's untitled scene is unsaved).
+            // A scene of its own, never saved (an additive one is refused while the runner's untitled scene is unsaved);
+            // the scenes open before it come back after, where they were saved.
+            var setup = EditorSceneManager.GetSceneManagerSetup();
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var go = new GameObject("Unsaved");
             try
@@ -145,6 +147,8 @@ namespace SashaRX.UnityMeshLab.Tests
             finally
             {
                 Object.DestroyImmediate(go);
+                if (setup.Length > 0 && setup.All(s => !string.IsNullOrEmpty(s.path) && File.Exists(s.path)))
+                    EditorSceneManager.RestoreSceneManagerSetup(setup);
             }
         }
     }
