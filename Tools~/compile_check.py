@@ -138,6 +138,7 @@ namespace UnityEngine.TestTools
     public sealed class UnityTearDownAttribute : System.Attribute { }
     public sealed class EnterPlayMode { }
     public sealed class ExitPlayMode { }
+    public sealed class WaitForDomainReload { }
     public static class LogAssert
     {
         public static void Expect(UnityEngine.LogType type, string message) { }
