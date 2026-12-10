@@ -25,7 +25,13 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ALargeMeshWeldsToTheManagedSlots() => AssertSameAsManaged(Points(20000, 1f));
+        public void ALargeMeshWeldsToTheManagedSlots()
+        {
+            AssertSameAsManaged(Points(20000, 1f));
+            // The plugin ships for Windows and Linux; there the answer must have come from it, not the fallback.
+            if (!System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX))
+                Assert.IsTrue(MeshGeometry.NativeWeldRan, "the plugin's meshoptPositionRemap was not reached");
+        }
 
         [Test]
         public void NegativeZeroAndNaNKeepTheWeldByBits()

@@ -276,6 +276,9 @@ namespace SashaRX.UnityMeshLab
         // Tests: the managed weld alone, to compare with the plugin's.
         internal static bool NativeWeldAllowed { get; set; } = true;
 
+        // Tests: whether the plugin's remap has answered (not the managed weld standing in for a missing entry point).
+        internal static bool NativeWeldRan => Volatile.Read(ref nativeWeld) > 0;
+
         static bool OnlyPlainCoordinates(Vector3[] positions)
         {
             foreach (var p in positions)
@@ -290,7 +293,10 @@ namespace SashaRX.UnityMeshLab
             count = 0;
             if (Volatile.Read(ref nativeWeld) < 0) return null;
             var first = new uint[positions.Length];
-            try { meshopt_generatePositionRemap(first, positions, (UIntPtr)positions.Length, (UIntPtr)12); }
+            try
+            {
+                if (meshoptPositionRemap(positions, (uint)positions.Length, first) != 0) return null;
+            }
             catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException)
             {
                 Volatile.Write(ref nativeWeld, -1);
@@ -305,8 +311,10 @@ namespace SashaRX.UnityMeshLab
             return slots;
         }
 
+        // The plugin's own export (Native~/xatlas-unity-bridge.cpp): meshopt_* itself is not exported on Windows. A plugin
+        // built before it has no such entry point, and the weld stays managed.
         [System.Runtime.InteropServices.DllImport("xatlas-unity")]
-        static extern void meshopt_generatePositionRemap(uint[] destination, Vector3[] positions, UIntPtr vertexCount, UIntPtr stride);
+        static extern int meshoptPositionRemap(Vector3[] positions, uint vertexCount, uint[] destination);
 
         internal static int[] WeldPositionsManaged(Vector3[] positions, out int count)
         {
