@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
         {
             var previous = GUI.contentColor;
             if (state.HasValue) GUI.contentColor = UiTheme.StateColor(state.Value);
-            bool now = GUILayout.Toggle(on, new GUIContent(label, tooltip), EditorStyles.miniButton,
+            bool now = GUILayout.Toggle(on, UiContent.Temp(label, tooltip), EditorStyles.miniButton,
                 GUILayout.Height(UiTheme.RowButtonHeight), width > 0f ? GUILayout.Width(width) : GUILayout.ExpandWidth(false));
             GUI.contentColor = previous;
             if (now == on) return false;
@@ -104,7 +104,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool Pick(bool on, string label, string tooltip)
         {
-            bool now = GUILayout.Toggle(on, new GUIContent(label, tooltip), PickStyle,
+            bool now = GUILayout.Toggle(on, UiContent.Temp(label, tooltip), PickStyle,
                 GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.MinWidth(UiTheme.SwatchSize), GUILayout.ExpandWidth(true));
             return now != on;
         }
@@ -148,7 +148,7 @@ namespace SashaRX.UnityMeshLab
 
         internal static string Tooltip(string tooltip, string blockedBy) => string.IsNullOrEmpty(blockedBy) ? tooltip : blockedBy;
 
-        static GUIContent Content(string label, string tooltip, string blockedBy) => new GUIContent(label, Tooltip(tooltip, blockedBy));
+        static GUIContent Content(string label, string tooltip, string blockedBy) => UiContent.Temp(label, Tooltip(tooltip, blockedBy));
 
         static GUILayoutOption[] WithHeight(GUILayoutOption[] options, float height)
         {

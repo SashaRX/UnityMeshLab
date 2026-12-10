@@ -23,7 +23,18 @@ namespace SashaRX.UnityMeshLab
         readonly Stopwatch total = Stopwatch.StartNew();
         readonly Stopwatch since = Stopwatch.StartNew();
         readonly List<(string phase, double seconds)> phases = new List<(string, double)>();
+        // Every mark in order, and the main-thread steps of a job that went over its budget, with the marks made in them.
+        readonly List<string> marks = new List<string>();
+        readonly List<string> heldSteps = new List<string>();
         bool written;
+
+        // The job step running now (StepStarts .. StepEnds): the save timed when it began and its marks then.
+        static readonly Stopwatch stepClock = new Stopwatch();
+        static FbxSavePhases stepOwner;
+        static int stepFrom;
+        // A save that ended inside a step: its line waits for the step's end, which may have held the editor.
+        static FbxSavePhases finished;
+        string endedLine;
 
         FbxSavePhases(string file) => this.file = file;
 
@@ -52,8 +63,59 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        /// <summary>A main-thread step of the save's job begins: <see cref="StepEnds"/> notes it in the line when it held the editor too long.</summary>
+        internal static void StepStarts()
+        {
+            Flush();
+            stepOwner = current;
+            stepFrom = current?.marks.Count ?? 0;
+            stepClock.Restart();
+        }
+
+        /// <summary>
+        /// The step begun by <see cref="StepStarts"/> is over: one longer than <see cref="UiJob.StepBudgetSeconds"/> goes into
+        /// the save's line with the phases marked in it, so the log says which phase holds the editor, not only the stage.
+        /// </summary>
+        internal static void StepEnds()
+        {
+            if (!stepClock.IsRunning) return;
+            double seconds = stepClock.Elapsed.TotalSeconds;
+            stepClock.Reset();
+            var phases = current ?? finished;
+            if (phases != null && seconds > UiJob.StepBudgetSeconds)
+            {
+                int from = stepOwner == phases ? stepFrom : 0;
+                phases.heldSteps.Add(FormattableString.Invariant($"{seconds:F2} s ({HeldIn(phases.marks, from)})"));
+            }
+            Flush();
+        }
+
+        // The line of a save that ended inside the step just over.
+        static void Flush()
+        {
+            var ended = finished;
+            finished = null;
+            ended?.Log();
+        }
+
+        void Log()
+        {
+            string line = endedLine;
+            if (heldSteps.Count > 0) line += $" Steps that held the editor: {string.Join("; ", heldSteps)}.";
+            UvtLog.Info(line);
+        }
+
+        // The phases a step marked, or the one it ran inside when it marked none.
+        static string HeldIn(List<string> marks, int from)
+        {
+            var inStep = marks.Skip(from).Distinct().ToList();
+            if (inStep.Count > 0) return string.Join(", ", inStep);
+            return marks.Count > 0 ? "after " + marks[marks.Count - 1] : "start";
+        }
+
         void Add(string phase)
         {
+            marks.Add(phase);
             double seconds = since.Elapsed.TotalSeconds;
             since.Restart();
             int at = phases.FindIndex(p => p.phase == phase);
@@ -75,7 +137,14 @@ namespace SashaRX.UnityMeshLab
         {
             if (!End(this)) return;
             Add("rest");
-            UvtLog.Info(Line(file, phases, total.Elapsed.TotalSeconds, written));
+            endedLine = Line(file, phases, total.Elapsed.TotalSeconds, written);
+            // Ended inside a job's step: the line waits for that step's end (StepEnds), so a step that held the editor is in it.
+            if (stepClock.IsRunning)
+            {
+                Flush();
+                finished = this;
+            }
+            else Log();
         }
     }
 }

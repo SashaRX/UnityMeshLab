@@ -58,6 +58,11 @@ namespace SashaRX.UnityMeshLab
         public bool render = true;
         // Pixels a side of each of the six views of an eye.
         public int renderSize = 256;
+        // An object no view showed (and not narrower than a few pixels, no glass or open door) is tried from its nearest
+        // eyes alone and called hidden when none sees it, the remaining eyes in reach left untried: far faster on a large
+        // level, where proving an object hidden casts its points' lines to every eye, but a sliver seen only from far
+        // through a gap no pixel caught is missed. Off: every eye in reach is tried first.
+        public bool trustViews;
         // A level's own NavMesh (a bots' A* graph, a bake) often stops at a building's door: the rooms past it, walked on a
         // NavMesh built from the colliders with the doors open, are added where they join the level's walking.
         public bool walkIntoRooms = true;

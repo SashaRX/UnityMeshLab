@@ -367,8 +367,9 @@ namespace SashaRX.UnityMeshLab
                     {
                         int one = next++;
                         writingFile = true;
+                        FbxSavePhases.StepStarts();
                         try { if (saveOne(one)) written++; }
-                        finally { writingFile = false; }
+                        finally { writingFile = false; FbxSavePhases.StepEnds(); }
                         yield return (float)next / count;
                         continue;
                     }
@@ -381,8 +382,9 @@ namespace SashaRX.UnityMeshLab
                         {
                             bool more;
                             writingFile = true;
+                            FbxSavePhases.StepStarts();
                             try { more = file.MoveNext(); }
-                            finally { writingFile = false; }
+                            finally { writingFile = false; FbxSavePhases.StepEnds(); }
                             if (!more) break;
                             yield return (i + Mathf.Clamp01(file.Current)) / count;
                         }
@@ -1873,7 +1875,11 @@ namespace SashaRX.UnityMeshLab
             if (refusalMessage != null)
             {
                 UnmarkSceneEditsSaved(sourceFbxPath);
-                written = ExportAfterRefusal(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusalMessage, rebuilds);
+                bool rebuilt = false;
+                using (var steps = ExportAfterRefusalSteps(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusalMessage, rebuilds,
+                    r => rebuilt = r, sliced))
+                    while (steps.MoveNext()) yield return steps.Current;
+                written = rebuilt;
                 if (!written) MarkUnsaved(kv.Value);
                 done(written);
                 yield break;
@@ -2061,14 +2067,15 @@ namespace SashaRX.UnityMeshLab
         // The document edit refused the structure (the file is untouched): say why and let the
         // user pick the rebuild, the channels alone, or nothing.
         // A rebuild goes into rebuilds; the caller finishes them after its last file.
-        bool ExportAfterRefusal(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, List<MeshEntry> entries,
-            string outputFbxPath, bool overwriteSource, string reason, HierarchyExportBatch rebuilds)
+        IEnumerator<float> ExportAfterRefusalSteps(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, List<MeshEntry> entries,
+            string outputFbxPath, bool overwriteSource, string reason, HierarchyExportBatch rebuilds, Action<bool> done, bool sliced)
         {
             UvtLog.Warn($"[FBX Export] '{sourceFbxPath}': {reason}.");
             if (asksNothing)
             {
                 UvtLog.Warn($"[FBX Export] '{sourceFbxPath}' is left as it was: a save that asks nothing does not rebuild a file. Save it from its tab to choose.");
-                return false;
+                done(false);
+                yield break;
             }
             int choice = UiDialogs.Choose("Rebuild FBX?",
                 $"'{System.IO.Path.GetFileName(sourceFbxPath)}' cannot take this save as an edit of the file:\n\n{reason}.\n\n" +
@@ -2076,13 +2083,15 @@ namespace SashaRX.UnityMeshLab
                 "vertices are split at seams, vertex colours are stored as 8-bit, and the hierarchy is normalised.\n\n" +
                 "'Save channels only' writes the changed UV sets and vertex colours into the existing file and leaves the rest of it untouched.",
                 "Rebuild", CancelButton, "Save channels only");
-            if (choice == 1) return false;
-            if (choice == 2) return ExportFbxIsolatedCore(sourceFbxPath, entries, FbxChannelWrite.ChannelsOnly, outputFbxPath);
+            if (choice == 1) { done(false); yield break; }
+            if (choice == 2) { done(ExportFbxIsolatedCore(sourceFbxPath, entries, FbxChannelWrite.ChannelsOnly, outputFbxPath)); yield break; }
             // A save-as rebuild writes to the path chosen before the save began, never asks for another one.
-            bool ok = ExportHierarchyGroup(sourceFbxPath, group, overwriteSource, rebuilds, outputFbxPath);
+            bool ok = false;
+            using (var steps = ExportHierarchyGroupSteps(sourceFbxPath, group, overwriteSource, rebuilds, outputFbxPath, r => ok = r, sliced))
+                while (steps.MoveNext()) yield return steps.Current;
             rebuilds.Groups++;
             rebuilds.AllSucceeded &= ok;
-            return ok;
+            done(ok);
         }
 
         internal void FinishHierarchyExports(HierarchyExportBatch batch, bool overwriteSource, bool allGroupsSucceeded)
@@ -2205,9 +2214,25 @@ namespace SashaRX.UnityMeshLab
         bool ExportHierarchyGroup(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> entries, bool overwriteSource, HierarchyExportBatch batch,
             string chosenPath = null)
         {
+            bool ok = false;
+            using var steps = ExportHierarchyGroupSteps(sourceFbxPath, entries, overwriteSource, batch, chosenPath, r => ok = r, sliced: false);
+            while (steps.MoveNext()) { }
+            return ok;
+        }
+
+        // A rebuild of one file through Unity's FBX Exporter, in steps (sliced: the passes over the files on a worker).
+        IEnumerator<float> ExportHierarchyGroupSteps(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> entries, bool overwriteSource,
+            HierarchyExportBatch batch, string chosenPath, Action<bool> done, bool sliced)
+        {
             if (!TryPrepareHierarchyExportPath(sourceFbxPath, overwriteSource, approvedOverwrites, chosenPath,
-                    out string exportPath, out string tempDir, out string fullSourcePath, out string fbxBakName)) return false;
-            return ExportHierarchyGroupPrepared(sourceFbxPath, entries, overwriteSource, batch, exportPath, tempDir, fullSourcePath, fbxBakName);
+                    out string exportPath, out string tempDir, out string fullSourcePath, out string fbxBakName))
+            {
+                done(false);
+                yield break;
+            }
+            using var steps = ExportHierarchyGroupPreparedSteps(sourceFbxPath, entries, overwriteSource, batch, exportPath, tempDir, fullSourcePath,
+                fbxBakName, done, sliced);
+            while (steps.MoveNext()) yield return steps.Current;
         }
 
         internal Action<string, GameObject> HierarchyWriter;
@@ -2216,12 +2241,27 @@ namespace SashaRX.UnityMeshLab
         internal bool ExportHierarchyGroupPrepared(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> entries,
             bool overwriteSource, HierarchyExportBatch batch, string exportPath, string tempDir, string fullSourcePath, string backupName)
         {
+            bool ok = false;
+            using var steps = ExportHierarchyGroupPreparedSteps(sourceFbxPath, entries, overwriteSource, batch, exportPath, tempDir, fullSourcePath,
+                backupName, r => ok = r, sliced: false);
+            while (steps.MoveNext()) { }
+            return ok;
+        }
+
+        IEnumerator<float> ExportHierarchyGroupPreparedSteps(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> entries,
+            bool overwriteSource, HierarchyExportBatch batch, string exportPath, string tempDir, string fullSourcePath, string backupName,
+            Action<bool> done, bool sliced)
+        {
             bool written = false, failed = false, madeReadable = false, importReady = false;
             GameObject tempRoot = null;
             ModelImporter importer = null;
             var tempMeshes = new List<Mesh>();
+            int collisions = 0;
+            IEnumerator<float> write = null;
             try
             {
+              try
+              {
                 // Every import below recreates the file's meshes, the importer preparation's included:
                 // the renderers showing them are noted first, by name, to take the recreated ones
                 // after the last one (FinishHierarchyExports).
@@ -2243,19 +2283,38 @@ namespace SashaRX.UnityMeshLab
                 tempRoot = UnityEngine.Object.Instantiate(prefab);
                 tempRoot.name = prefab.name;
                 FbxExport.PromoteRootMeshToLod0Child(tempRoot);
-                int collisions = PrepareExportHierarchy(tempRoot, sourceFbxPath, entries, tempMeshes, batch);
-                try { WriteHierarchyExport(exportPath, tempRoot, overwriteSource, sourceFbxPath); }
-                catch (FbxExport.PostCommitException ex)
+                collisions = PrepareExportHierarchy(tempRoot, sourceFbxPath, entries, tempMeshes, batch);
+                write = WriteHierarchyExportSteps(exportPath, tempRoot, overwriteSource, sourceFbxPath, sliced);
+              }
+              catch (Exception ex) { UvtLog.Error("[FBX Export] Export failed: " + ex); failed = true; }
+              if (write != null)
+              {
+                // Past the export the file is being replaced: a Cancel waits for the write to end.
+                using (UiJob.HoldCancel())
+                using (write)
+                    while (true)
+                    {
+                        bool more;
+                        try { more = write.MoveNext(); }
+                        catch (FbxExport.PostCommitException ex)
+                        {
+                            // The file is written; the .meta backup restored below covers a failed .meta restore.
+                            UvtLog.Warn("[FBX Export] " + ex.Message);
+                            more = false;
+                        }
+                        catch (Exception ex) { UvtLog.Error("[FBX Export] Export failed: " + ex); failed = true; more = false; }
+                        if (!more) break;
+                        yield return write.Current;
+                    }
+                if (!failed)
                 {
-                    // The file is written; the .meta backup restored below covers a failed .meta restore.
-                    UvtLog.Warn("[FBX Export] " + ex.Message);
+                    written = true;
+                    FbxSavePhases.Written();
+                    if (overwriteSource) batch.OverwrittenFbxPaths.Add(sourceFbxPath);
+                    UvtLog.Info($"[FBX Export] Exported ({FbxWriteSettings.FromProject().FormatName}) {entries.Count + collisions} mesh(es) -> {exportPath}");
                 }
-                written = true;
-                FbxSavePhases.Written();
-                if (overwriteSource) batch.OverwrittenFbxPaths.Add(sourceFbxPath);
-                UvtLog.Info($"[FBX Export] Exported ({FbxWriteSettings.FromProject().FormatName}) {entries.Count + collisions} mesh(es) -> {exportPath}");
+              }
             }
-            catch (Exception ex) { UvtLog.Error("[FBX Export] Export failed: " + ex); failed = true; }
             finally
             {
                 if (tempRoot != null) UnityEngine.Object.DestroyImmediate(tempRoot);
@@ -2278,7 +2337,7 @@ namespace SashaRX.UnityMeshLab
             if (overwriteSource && !(written && !failed)) UnmarkSceneEditsSaved(sourceFbxPath);
             // A new file outside the project is not an asset; nothing imports it.
             if (importReady && IsProjectAssetPath(exportPath)) batch.ImportReadyFbxPaths.Add(exportPath);
-            return written && !failed;
+            done(written && !failed);
         }
 
         static bool IsProjectAssetPath(string path) =>
@@ -2288,16 +2347,17 @@ namespace SashaRX.UnityMeshLab
         // A source is replaced in one rename once its new file is complete and checked
         // (FbxExport.WriteAtomic); a new file is written in place. Either way the rebuild is
         // compared with the source's polygons, to warn of those that became triangles.
-        void WriteHierarchyExport(string path, GameObject root, bool overwriteSource, string sourceFbxPath)
+        IEnumerator<float> WriteHierarchyExportSteps(string path, GameObject root, bool overwriteSource, string sourceFbxPath, bool sliced)
         {
-            if (HierarchyWriter != null) HierarchyWriter(path, root);
-            else if (overwriteSource) FbxExport.WriteAtomic(path, root, polygonsOf: sourceFbxPath);
-            else
+            if (HierarchyWriter != null)
             {
-                var before = FbxExport.LargePolygonsOrNull(sourceFbxPath);
-                FbxExport.Write(path, root);
-                FbxExport.WarnOfTriangulation(path, before);
+                HierarchyWriter(path, root);
+                yield break;
             }
+            using var steps = overwriteSource
+                ? FbxExport.WriteAtomicSteps(path, root, false, null, sourceFbxPath, null, sliced)
+                : FbxExport.WriteSteps(path, root, sourceFbxPath, sliced);
+            while (steps.MoveNext()) yield return steps.Current;
         }
 
         static bool RestoreHierarchyReadability(ModelImporter importer, string path)
