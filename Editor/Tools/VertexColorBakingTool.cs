@@ -257,7 +257,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Work behind another tab ──
 
-        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null || cpuJob != null;
+        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null || cpuJob != null || queuedCpu != null;
 
         // The GPU bake and the texture bake are the tab's own runs (the CPU bake is its job): the strip at the
         // bottom of the window shows them, with Cancel.
@@ -518,6 +518,7 @@ namespace SashaRX.UnityMeshLab
 
         void CancelGpuJob()
         {
+            CancelQueuedCpu();
             // The CPU job's own end disposes the meshes it read from (StartCpuJob).
             var cpu = cpuJob;
             cpuJob = null;
@@ -1873,19 +1874,36 @@ namespace SashaRX.UnityMeshLab
             if (UiJob.BusyReason is string busy)
             {
                 // The strip is taken (a GPU bake failed while another job ran): the bake waits for it, never holding
-                // the editor, and starts once it is free.
+                // the editor, and starts once it is free; CancelGpuJob (refresh, closing, a new bake) drops it.
                 UvtLog.Info("[Vertex AO] The CPU bake waits: " + busy);
-                EditorApplication.CallbackFunction waiting = null;
-                waiting = () =>
+                CancelQueuedCpu();
+                queuedCpuBatches = batches;
+                queuedCpu = () =>
                 {
                     if (UiJob.BusyReason != null) return;
-                    EditorApplication.update -= waiting;
+                    EditorApplication.update -= queuedCpu;
+                    queuedCpu = null;
+                    queuedCpuBatches = null;
                     StartCpuJob(batches, settings, entries, seedRaw, seedFace);
                 };
-                EditorApplication.update += waiting;
+                EditorApplication.update += queuedCpu;
                 return;
             }
             StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+        }
+
+        // A CPU bake waiting for the strip, and the batches it holds.
+        EditorApplication.CallbackFunction queuedCpu;
+        List<LodBakeBatch> queuedCpuBatches;
+
+        void CancelQueuedCpu()
+        {
+            if (queuedCpu != null) EditorApplication.update -= queuedCpu;
+            queuedCpu = null;
+            if (queuedCpuBatches != null)
+                foreach (var batch in queuedCpuBatches)
+                    DisposeBatchTemporaryMeshes(batch);
+            queuedCpuBatches = null;
         }
 
         static void LogCpuBatch(LodBakeBatch batch) => UvtLog.Info(
