@@ -410,7 +410,7 @@ namespace SashaRX.UnityMeshLab
             weldClock.Stop();
             if (sliced) yield return 0.5f;
 
-            int meshesWritten = 0, cornersWritten = 0;
+            int meshesWritten = 0, cornersWritten = 0, donorsFound = 0;
             var written = new HashSet<int>();
             var channelsWritten = new HashSet<string>();
             var regenerate = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -435,6 +435,7 @@ namespace SashaRX.UnityMeshLab
                         UvtLog.Warn($"[FBX Export] '{donor.name}' is not a mesh of '{sourceFbxPath}'; skipped.");
                         continue;
                     }
+                    donorsFound++;
                     if (tag.ambiguous)
                         throw new FbxStructureRefusalException($"'{donor.name}': several meshes of '{Path.GetFileName(sourceFbxPath)}' import under that name; which one it is cannot be told");
                     var mesh = document.Meshes[tag.ordinal];
@@ -536,6 +537,9 @@ namespace SashaRX.UnityMeshLab
                 if (points > 0) UvtLog.Info($"[FBX Export] Preserved nearby lightmap seams with {points} duplicate control points; positions and UVs unchanged.");
             }
 
+            // A variant none of whose meshes is in its source would be the source copied under the variant's name.
+            if (isVariant && donors.Count > 0 && donorsFound == 0 && regenerate.Count == 0 && structural == 0)
+                throw new InvalidOperationException($"None of the meshes is a mesh of '{Path.GetFileName(sourceFbxPath)}'; the variant was not written.");
             // A variant written to another file is written whatever matches its source: the target may hold another
             // variant, and only a target this session saved as is (SavedAsIs, above) is left untouched.
             if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null && !isVariant)

@@ -19,10 +19,12 @@ namespace SashaRX.UnityMeshLab.Tests
     {
         string folder;
         string model;
+        UiJob runningBefore;
 
         [SetUp]
         public void SetUp()
         {
+            runningBefore = UiJob.Current != null && UiJob.Current.IsRunning ? UiJob.Current : null;
             folder = "Assets/MeshLabRename_" + Guid.NewGuid().ToString("N");
             AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
             model = folder + "/model.fbx";
@@ -34,9 +36,10 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TearDown()
         {
             // A test that failed with its job still running would leave it holding the progress strip, and every
-            // job of the tests after it would be refused ("Wait for ... to finish").
+            // job of the tests after it would be refused ("Wait for ... to finish"). A job running before the test
+            // (the test then skipped) is not the test's to stop.
             var running = UiJob.Current;
-            if (running != null && running.IsRunning)
+            if (running != null && running != runningBefore && running.IsRunning)
             {
                 running.Cancel();
                 var stop = System.Diagnostics.Stopwatch.StartNew();
