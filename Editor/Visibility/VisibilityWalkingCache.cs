@@ -117,6 +117,8 @@ namespace SashaRX.UnityMeshLab
         // A save changes no object: what is kept in memory is kept on disk again under the scenes as they now stand.
         static void Saved(Scene scene)
         {
+            // A save sets the dirty counts of what it wrote back to zero: a mesh read before is read again.
+            VisibilityWalls.ForgetMeshes();
             if (Memory.Count == 0) return;
             VisibilityWalkingChanges.Saved(scene, Memory.Values);
             string stamp = ScenesStamp();
@@ -396,8 +398,13 @@ namespace SashaRX.UnityMeshLab
             catch (UnauthorizedAccessException) { /* read-only: left */ }
         }
 
-        static void Write(string stamp, VisibilityWalking walking)
+        static void Write(string stamp, VisibilityWalking kept)
         {
+            // What is written is the walking as it stands now: a later rename of its regions (a Save As) is not written
+            // under this stamp. The geometry is never changed once read, and is shared.
+            var walking = new VisibilityWalking { key = kept.key, vertices = kept.vertices, indices = kept.indices };
+            walking.notes.AddRange(kept.notes);
+            walking.regions.AddRange(kept.regions);
             filesMayHold = true;
             string path = FileOf(stamp, walking.key);
             string folderNow = Folder;

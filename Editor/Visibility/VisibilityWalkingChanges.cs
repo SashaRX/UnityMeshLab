@@ -86,7 +86,9 @@ namespace SashaRX.UnityMeshLab
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
                     {
                         stream.GetDestroyGameObjectHierarchyEvent(i, out var e);
-                        if (!CreatedApart.Remove(e.instanceId)) return true;
+                        // Looked up, not taken out: one batch is judged more than once (the cache, the tab), and an
+                        // instance id is never given again in a session; the set empties at the next read.
+                        if (!CreatedApart.Contains(e.instanceId)) return true;
                         break;
                     }
                     case ObjectChangeKind.ChangeAssetObjectProperties:
