@@ -64,20 +64,39 @@ namespace SashaRX.UnityMeshLab
                 float length = normal.magnitude;
                 if (!(length > 0)) continue;
                 normal /= length;
-                float longest = Mathf.Max((b - a).magnitude, Mathf.Max((c - b).magnitude, (a - c).magnitude));
-                int k = Mathf.Clamp(Mathf.CeilToInt(longest / step), 1, 48);
-                float inv = 1f / k;
-                for (int u = 0; u < k; u++)
-                    for (int v = 0; u + v < k; v++)
+                Corner(ref a, ref b, ref c);
+                int rows = Steps(b - a, step);
+                float across = (c - a).magnitude;
+                for (int u = 0; u < rows; u++)
+                {
+                    float s = (u + .5f) / rows;
+                    int points = Steps((1 - s) * across, step);
+                    for (int v = 0; v < points; v++)
                     {
-                        worst = Mathf.Max(worst, At(a + (b - a) * ((u + 1f / 3) * inv) + (c - a) * ((v + 1f / 3) * inv), normal, limit, whole));
-                        if (u + v < k - 1)
-                            worst = Mathf.Max(worst, At(a + (b - a) * ((u + 2f / 3) * inv) + (c - a) * ((v + 2f / 3) * inv), normal, limit, whole));
+                        float t = (1 - s) * (v + .5f) / points;
+                        worst = Mathf.Max(worst, At(a + (b - a) * s + (c - a) * t, normal, limit, whole));
                         if (worst > limit && !whole) return worst;
                     }
+                }
             }
             return worst;
         }
+
+        // The points on a face are laid in rows from the corner across its longest side: rows at the spacing along
+        // one side from it, each row as many points at the spacing as its length holds, at least one. A long thin
+        // face (the side of a hull over a whole fence) takes as many points as its area holds, where one count along
+        // its longest side in both directions took that count squared; and no part of it is left without a point.
+        static void Corner(ref Vector3 a, ref Vector3 b, ref Vector3 c)
+        {
+            float ab = (b - a).sqrMagnitude, bc = (c - b).sqrMagnitude, ca = (a - c).sqrMagnitude;
+            if (ab >= bc && ab >= ca) (a, b, c) = (c, a, b);
+            else if (ca >= ab && ca >= bc) (a, b, c) = (b, c, a);
+        }
+
+        static int Steps(Vector3 side, float step) => Steps(side.magnitude, step);
+        static int Steps(float length, float step) => Mathf.Clamp(Mathf.CeilToInt(length / (step * Dense)), 1, 64);
+        // Rows and points along them a little closer than the spacing: as many points over a face as a grid of two to a cell gave.
+        const float Dense = .7071f;
 
         /// <summary>
         /// The air under the shape's faces on average over their area, sampled every
@@ -99,20 +118,21 @@ namespace SashaRX.UnityMeshLab
                 float length = normal.magnitude;
                 if (!(length > 0)) continue;
                 normal /= length;
-                float longest = Mathf.Max((b - a).magnitude, Mathf.Max((c - b).magnitude, (a - c).magnitude));
-                int k = Mathf.Clamp(Mathf.CeilToInt(longest / step), 1, 48);
-                float inv = 1f / k;
+                Corner(ref a, ref b, ref c);
+                int rows = Steps(b - a, step);
+                float across = (c - a).magnitude;
                 double face = 0;
                 int points = 0;
-                for (int u = 0; u < k; u++)
-                    for (int v = 0; u + v < k; v++)
+                for (int u = 0; u < rows; u++)
+                {
+                    float s = (u + .5f) / rows;
+                    int count = Steps((1 - s) * across, step);
+                    for (int v = 0; v < count; v++)
                     {
-                        face += At(a + (b - a) * ((u + 1f / 3) * inv) + (c - a) * ((v + 1f / 3) * inv), normal, reach, true);
-                        points++;
-                        if (u + v >= k - 1) continue;
-                        face += At(a + (b - a) * ((u + 2f / 3) * inv) + (c - a) * ((v + 2f / 3) * inv), normal, reach, true);
+                        face += At(a + (b - a) * s + (c - a) * ((1 - s) * (v + .5f) / count), normal, reach, true);
                         points++;
                     }
+                }
                 sum += face / points * (length * .5);
             }
             return (float)(sum / area);
