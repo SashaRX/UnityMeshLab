@@ -129,7 +129,8 @@ namespace SashaRX.UnityMeshLab
             if (allVerts.Count == 0 || allTris.Count == 0)
                 return rawAO;
 
-            var bvh = new TriangleBvh(allVerts.ToArray(), allTris.ToArray());
+            // Embree (meshlab-rays) when the plugin loads, else TriangleBvh.
+            using var bvh = TriangleRays.Build(allVerts.ToArray(), allTris.ToArray());
             var directions = MeshGeometry.SphereDirections(settings.sampleCount);
 
             Bounds combinedBounds = ComputeCombinedBounds(targets);
@@ -143,8 +144,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!rawAO.ContainsKey(mesh))
                     continue;
-                result[mesh] = FaceAreaCorrection(rawAO[mesh], mesh, xform, bvh,
-                    directions, maxDist, normalOffset, settings, groundY);
+                result[mesh] = FaceAreaCorrection(rawAO[mesh], mesh.vertices, mesh.triangles, xform, bvh,
+                    directions, maxDist, normalOffset, settings, groundY, () => UvProgress.CancelRequested);
             }
             return result;
             }
@@ -172,8 +173,8 @@ namespace SashaRX.UnityMeshLab
             float[] ao, Mesh mesh, Matrix4x4 xform,
             TriangleBvh bvh, Vector3[] directions, float maxDist,
             float normalOffset, VertexAOSettings settings, float groundY)
-            => FaceAreaCorrection(ao, mesh.vertices, mesh.triangles, xform, bvh, directions, maxDist, normalOffset, settings, groundY,
-                () => UvProgress.CancelRequested);
+            => FaceAreaCorrection(ao, mesh.vertices, mesh.triangles, xform, TriangleRays.Of(bvh), directions, maxDist, normalOffset, settings,
+                groundY, () => UvProgress.CancelRequested);
 
         /// <summary>
         /// The correction over the mesh's arrays: no Unity object is read, so it runs on a worker. <paramref name="stop"/> is
@@ -181,7 +182,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static float[] FaceAreaCorrection(
             float[] ao, Vector3[] verts, int[] tris, Matrix4x4 xform,
-            TriangleBvh bvh, Vector3[] directions, float maxDist,
+            TriangleRays bvh, Vector3[] directions, float maxDist,
             float normalOffset, VertexAOSettings settings, float groundY, Func<bool> stop)
         {
             int vertCount = verts.Length;
@@ -250,8 +251,8 @@ namespace SashaRX.UnityMeshLab
                         float ndot = Vector3.Dot(directions[d], faceNorm);
                         if (ndot <= 0) continue;
                         totW += ndot;
-                        var hit = bvh.Raycast(origin, directions[d], maxDist);
-                        if (hit.triangleIndex >= 0) { occW += ndot; continue; }
+                        // Only whether something is in the way counts: an occlusion query, which stops at the first hit.
+                        if (bvh.Occluded(origin, directions[d], maxDist)) { occW += ndot; continue; }
                         if (settings.groundPlane && directions[d].y < -0.001f)
                         {
                             float tt = (groundY - origin.y) / directions[d].y;

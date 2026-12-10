@@ -855,9 +855,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path), "Apply / Save Project must not write the FBX.");
                 var entry = asset.SaveEntry(tool, channel);
                 expected.AssertMatches(entry.originalMesh);
-                // The clone equals the clean imported mesh. Only the tool's mark must
-                // let it through, including when neither mesh is readable (#507/#508).
+                // The clone equals the clean imported mesh. Only the tool's marks must
+                // let it through, including when neither mesh is readable (#507/#508):
+                // the entry's, and the one kept on a mesh written in place (VertexChannels).
                 entry.writtenChannels = FbxExportIntent.None;
+                VertexChannels.ForgetWritten(entry.fbxMesh);
+                VertexChannels.ForgetWritten(entry.originalMesh);
                 Assert.IsFalse(FbxChannelWrite.HasEdits(entry, AoIntent(channel)));
                 entry.writtenChannels = AoIntent(channel);
                 asset.AssertCaptured(entry, AoIntent(channel));

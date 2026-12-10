@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
         readonly int[] binCount = new int[BINS], leftCount = new int[BINS - 1], rightCount = new int[BINS - 1];
         readonly float[] leftArea = new float[BINS - 1], rightArea = new float[BINS - 1];
         readonly Vector3[] binMin = new Vector3[BINS], binMax = new Vector3[BINS];
+        readonly int[] axisCount = new int[3 * BINS];
+        readonly Vector3[] axisMin = new Vector3[3 * BINS], axisMax = new Vector3[3 * BINS];
 
         // Checked at every node of the build, so a caller on a worker can give a large build up.
         readonly System.Threading.CancellationToken buildCancel;
@@ -152,6 +154,32 @@ namespace SashaRX.UnityMeshLab
             var best = new HitResult { triangleIndex = -1, distSq = maxDist * maxDist };
             FindNearestRecursive(0, queryPoint, ref best);
             return best;
+        }
+
+        /// <summary>Whether some triangle comes nearer to the point than the square root of
+        /// <paramref name="distanceSq"/>: what <see cref="FindNearest(Vector3, float)"/> finds a triangle
+        /// for, answered at the first such triangle instead of the nearest.</summary>
+        internal bool AnyWithin(Vector3 point, float distanceSq) => nodes != null && nodes.Length > 0 && AnyWithinRecursive(0, point, distanceSq);
+
+        bool AnyWithinRecursive(int index, Vector3 point, float distanceSq)
+        {
+            ref Node node = ref nodes[index];
+            if (AabbDistSq(node.bMin, node.bMax, point) >= distanceSq) return false;
+            if (node.left != -1)
+            {
+                // The nearer box first: a triangle there ends the search soonest.
+                int near = node.left, far = node.right;
+                if (AabbDistSq(nodes[far].bMin, nodes[far].bMax, point) < AabbDistSq(nodes[near].bMin, nodes[near].bMax, point))
+                    (near, far) = (far, near);
+                return AnyWithinRecursive(near, point, distanceSq) || AnyWithinRecursive(far, point, distanceSq);
+            }
+            for (int i = node.triStart; i < node.triStart + node.triCount; i++)
+            {
+                int f = triIndices[i];
+                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
+                if ((ClosestPointOnTriangle(point, verts[i0], verts[i1], verts[i2], out _) - point).sqrMagnitude < distanceSq) return true;
+            }
+            return false;
         }
 
         internal HitResult FindNearestExceptTriangle(Vector3 queryPoint, int excludedTriangle)
@@ -392,19 +420,26 @@ namespace SashaRX.UnityMeshLab
 
             int bestAxis = -1, bestBin = -1; float bestCost = float.MaxValue;
             Vector3 cExtent = cMax - cMin;
+            // The faces binned along the three axes in one pass over them: each axis's bins take
+            // the faces in the same order as a pass of their own would, so every bin is as it was.
+            bool binX = cExtent.x > 0f, binY = cExtent.y > 0f, binZ = cExtent.z > 0f;
+            float scaleX = BINS / cExtent.x, scaleY = BINS / cExtent.y, scaleZ = BINS / cExtent.z;
+            for (int b = 0; b < 3 * BINS; b++) { axisCount[b] = 0; axisMin[b] = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue); axisMax[b] = new Vector3(float.MinValue, float.MinValue, float.MinValue); }
+            for (int i = start; i < start + count; i++)
+            {
+                int f = triIndices[i];
+                Vector3 centroid = faceCentroid[f], fMin = faceMin[f], fMax = faceMax[f];
+                if (binX) Bin(Math.Min(BINS - 1, (int)((centroid.x - cMin.x) * scaleX)), in fMin, in fMax);
+                if (binY) Bin(BINS + Math.Min(BINS - 1, (int)((centroid.y - cMin.y) * scaleY)), in fMin, in fMax);
+                if (binZ) Bin(2 * BINS + Math.Min(BINS - 1, (int)((centroid.z - cMin.z) * scaleZ)), in fMin, in fMax);
+            }
             for (int axis = 0; axis < 3; axis++)
             {
                 float extent = GetComponent(cExtent, axis);
                 if (extent <= 0f) continue;
-                float scale = BINS / extent, origin = GetComponent(cMin, axis);
-                for (int b = 0; b < BINS; b++) { binCount[b] = 0; binMin[b] = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue); binMax[b] = new Vector3(float.MinValue, float.MinValue, float.MinValue); }
-                for (int i = start; i < start + count; i++)
-                {
-                    int f = triIndices[i];
-                    int b = Math.Min(BINS - 1, (int)((GetComponent(faceCentroid[f], axis) - origin) * scale));
-                    binCount[b]++;
-                    binMin[b] = Vector3.Min(binMin[b], faceMin[f]); binMax[b] = Vector3.Max(binMax[b], faceMax[f]);
-                }
+                Array.Copy(axisCount, axis * BINS, binCount, 0, BINS);
+                Array.Copy(axisMin, axis * BINS, binMin, 0, BINS);
+                Array.Copy(axisMax, axis * BINS, binMax, 0, BINS);
                 // Sweep from both ends: area and count of everything left / right of each plane.
                 Vector3 lMin = binMin[0], lMax = binMax[0]; int lCount = 0;
                 for (int b = 0; b < BINS - 1; b++)
@@ -455,6 +490,20 @@ namespace SashaRX.UnityMeshLab
             return idx;
         }
 
+        void Bin(int b, in Vector3 fMin, in Vector3 fMax)
+        {
+            axisCount[b]++;
+            Grow(ref axisMin[b], ref axisMax[b], in fMin, in fMax);
+        }
+
+        // Vector3.Min / Vector3.Max in place, component by component as Mathf.Min / Mathf.Max
+        // compare (a < b ? a : b), so a box grows to the same floats, NaN included, without the copies.
+        static void Grow(ref Vector3 min, ref Vector3 max, in Vector3 lo, in Vector3 hi)
+        {
+            min.x = min.x < lo.x ? min.x : lo.x; min.y = min.y < lo.y ? min.y : lo.y; min.z = min.z < lo.z ? min.z : lo.z;
+            max.x = max.x > hi.x ? max.x : hi.x; max.y = max.y > hi.y ? max.y : hi.y; max.z = max.z > hi.z ? max.z : hi.z;
+        }
+
         static float HalfArea(Vector3 min, Vector3 max)
         {
             Vector3 e = max - min;
@@ -487,8 +536,8 @@ namespace SashaRX.UnityMeshLab
             for (int i = start; i < start + count; i++)
             {
                 int f = triIndices[i];
-                bMin = Vector3.Min(bMin, faceMin[f]); bMax = Vector3.Max(bMax, faceMax[f]);
-                cMin = Vector3.Min(cMin, faceCentroid[f]); cMax = Vector3.Max(cMax, faceCentroid[f]);
+                Grow(ref bMin, ref bMax, in faceMin[f], in faceMax[f]);
+                Grow(ref cMin, ref cMax, in faceCentroid[f], in faceCentroid[f]);
             }
         }
 
