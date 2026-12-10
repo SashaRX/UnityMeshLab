@@ -85,7 +85,8 @@ namespace SashaRX.UnityMeshLab
 
     // The probes' view of the package's triangle trees: hits carry the triangle's normal and source, and a query can be limited
     // to some sources (e.g. the room shell) without a second tree. Queries run in Embree when the meshlab-rays plugin loads
-    // (TriangleRays: the answers agree with the tree's up to ties and the last bits of a distance), else in the Burst kernel
+    // (TriangleRays: the answers agree with the tree's up to ties and the last bits of a distance; a ray with a zero component
+    // stays on the tree, which counts a face's edge as the face), else in the Burst kernel
     // when com.unity.burst is in the project (ProbeRayAcceleration), with the managed walk's answers bit for bit, else in C#.
     // A one-off filter (a Func, not a ProbeSourceFilter) walks the managed tree, built on its first such query when Embree
     // answers the rest.
@@ -99,14 +100,34 @@ namespace SashaRX.UnityMeshLab
 
         // Embree's scene, or null when the plugin is missing (or turned off): then the tree answers everything.
         private readonly TriangleRays _rays;
-        private readonly Lazy<TriangleBvh> _tree;
+        // The managed tree: given when Embree is missing, else built on the first query that needs it (_build).
+        private TriangleBvh _tree;
+        private readonly Func<CancellationToken, TriangleBvh> _build;
+        private readonly CancellationToken _cancel;
+        private readonly object _treeLock = new object();
         private readonly Vector3[] _normals;
         private readonly int[] _sources;
         // The sources met in the triangles, each once, and their span; read by a filter's table.
         private readonly int[] _sourceSet;
         private readonly int _firstSource, _lastSource;
 
-        private TriangleBvh Tree => _tree.Value;
+        // Built within the run, its cancel stops the build; a build that stopped is not kept, and a query after the run (the
+        // result's index, asked by the tab once the run's token is cancelled) builds it whole.
+        private TriangleBvh Tree
+        {
+            get
+            {
+                var tree = Volatile.Read(ref _tree);
+                if (tree != null)
+                    return tree;
+                lock (_treeLock)
+                {
+                    if (_tree == null)
+                        Volatile.Write(ref _tree, _build(_cancel.IsCancellationRequested ? CancellationToken.None : _cancel));
+                    return _tree;
+                }
+            }
+        }
 
         /// <summary>Whether the queries run in Embree (the meshlab-rays plugin).</summary>
         internal bool Native => _rays != null;
@@ -132,12 +153,13 @@ namespace SashaRX.UnityMeshLab
             if (rays.Native)
             {
                 _rays = rays;
-                _tree = new Lazy<TriangleBvh>(() => new TriangleBvh(vertices, indices), LazyThreadSafetyMode.ExecutionAndPublication);
+                // Built on the first query that needs it (a ray along an axis, a one-off filter): Tree.
+                _build = token => new TriangleBvh(vertices, indices, token);
+                _cancel = cancel;
             }
             else
             {
-                var managed = rays.Managed;
-                _tree = new Lazy<TriangleBvh>(() => managed);
+                _tree = rays.Managed;
             }
             _sourceSet = new HashSet<int>(_sources).ToArray();
             _firstSource = _sourceSet.Length > 0 ? _sourceSet.Min() : 0;
@@ -238,9 +260,16 @@ namespace SashaRX.UnityMeshLab
 
         public bool Ray(Vector3 origin, Vector3 direction, float distance, out ProbeSurfaceHit hit, ProbeSourceFilter filter)
         {
-            if (_rays != null)
+            // A ray with a zero component (a column cast down, a wall looked for across the grid, a line level with a floor)
+            // can run in the plane of a face of geometry modelled on the axes, through the edges of the faces beside it: the
+            // tree takes a face's edge as part of it, Embree may let the ray pass between that face and the one in the ray's
+            // plane (a building's edge no floor, a slab's rim no wall). Those stay on the tree.
+            if (_rays != null && !InAnAxisPlane(direction))
             {
                 var near = _rays.Raycast(origin, direction, distance, MinRayDistance, filter?.TrianglesFor(this));
+                // The tree takes no hit at the ray's end (a line to a point on a surface reaches it unblocked); Embree does.
+                if (near.triangleIndex >= 0 && near.t >= distance)
+                    near.triangleIndex = -1;
                 return RayHit(origin, direction, distance, near.triangleIndex, near.t, out hit);
             }
             var kernel = ProbeRayAcceleration.Ray;
@@ -257,6 +286,10 @@ namespace SashaRX.UnityMeshLab
             var answer = kernel(Tree, _sources, accept, in query);
             return RayHit(origin, direction, distance, answer.triangle, answer.t, out hit);
         }
+
+        // One of the direction's components is zero: the ray runs in a plane of two axes (along one when two are).
+        internal static bool InAnAxisPlane(Vector3 direction) =>
+            direction.x == 0f || direction.y == 0f || direction.z == 0f;
 
         private bool RayHit(Vector3 origin, Vector3 direction, float distance, int triangle, float t, out ProbeSurfaceHit hit)
         {
