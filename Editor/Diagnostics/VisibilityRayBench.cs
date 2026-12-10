@@ -219,7 +219,13 @@ namespace SashaRX.UnityMeshLab
                 var s = scene;
                 var set = settings;
                 clock = Stopwatch.StartNew();
-                working = Task.Run(() => VisibilityAnalysis.Run(s, set, p, CancellationToken.None));
+                var started = clock;
+                // The run's time stops on the worker as it ends, not at the next editor update that sees it done.
+                working = Task.Run(() =>
+                {
+                    try { return VisibilityAnalysis.Run(s, set, p, CancellationToken.None); }
+                    finally { started.Stop(); }
+                });
             }
 
             static void Sample(Run run)
@@ -239,7 +245,7 @@ namespace SashaRX.UnityMeshLab
 
             void Finish()
             {
-                double total = clock.Elapsed.TotalMilliseconds;
+                double total = clock.Elapsed.TotalMilliseconds; // stopped by the worker
                 sampler.Dispose();
                 sampler = null;
                 Sample(current);
