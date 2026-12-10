@@ -38,8 +38,8 @@ namespace SashaRX.UnityMeshLab
 
         // A collider mesh's buffers as read, kept across reads by the mesh's instance while its dirty count and vertex count
         // stand: main thread. Dropped whole past MostKeptVertices, and when an asset a collider is made of is imported.
-        static readonly Dictionary<int, (int dirty, int vertexCount, Vector3[] vertices, int[] indices)> MeshReads =
-            new Dictionary<int, (int dirty, int vertexCount, Vector3[] vertices, int[] indices)>();
+        static readonly Dictionary<int, (int dirty, int vertexCount, Bounds bounds, Vector3[] vertices, int[] indices)> MeshReads =
+            new Dictionary<int, (int dirty, int vertexCount, Bounds bounds, Vector3[] vertices, int[] indices)>();
         static long keptVertices;
         const long MostKeptVertices = 16L << 20;
         // A convex mesh's hull, by the buffers it was made of: any thread.
@@ -55,13 +55,19 @@ namespace SashaRX.UnityMeshLab
             keptVertices = 0;
         }
 
-        /// <summary>Forgets one mesh's read: it was edited in memory (main thread).</summary>
+        /// <summary>
+        /// Marks one mesh's read out of date: it was edited in memory (main thread). The entry stays, so ReadColliderMesh
+        /// still says the walls were read from it, whichever handler of the same change asks first.
+        /// </summary>
         internal static void ForgetMesh(Mesh mesh)
         {
             if (mesh == null || !MeshReads.TryGetValue(mesh.GetInstanceID(), out var kept)) return;
-            MeshReads.Remove(mesh.GetInstanceID());
-            if (kept.vertices != null) keptVertices -= kept.vertices.Length;
+            kept.dirty = Stale;
+            MeshReads[mesh.GetInstanceID()] = kept;
         }
+
+        // A dirty count no mesh has: the kept read is out of date.
+        const int Stale = int.MinValue;
 
         /// <summary>How many triangles the walls are made of.</summary>
         internal int Triangles { get; }
@@ -153,12 +159,14 @@ namespace SashaRX.UnityMeshLab
             static (Vector3[] vertices, int[] indices) MeshOf(Mesh mesh)
             {
                 int id = mesh.GetInstanceID(), dirty = EditorUtility.GetDirtyCount(mesh), count = mesh.vertexCount;
-                if (MeshReads.TryGetValue(id, out var kept) && kept.dirty == dirty && kept.vertexCount == count)
+                var bounds = mesh.bounds;
+                // The dirty count alone can come back to a kept value after a save: the vertex count and bounds must match too.
+                if (MeshReads.TryGetValue(id, out var kept) && kept.dirty == dirty && kept.vertexCount == count && kept.bounds == bounds)
                     return (kept.vertices, kept.indices);
                 var read = ProbeMeshReader.ReadFlat(mesh);
                 if (kept.vertices != null) keptVertices -= kept.vertices.Length;
                 if (keptVertices + read.vertices.Length > MostKeptVertices) ForgetMeshes();
-                MeshReads[id] = (dirty, count, read.vertices, read.indices);
+                MeshReads[id] = (dirty, count, bounds, read.vertices, read.indices);
                 keptVertices += read.vertices.Length;
                 return read;
             }

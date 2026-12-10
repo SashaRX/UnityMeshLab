@@ -82,7 +82,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (stream.length == 0) return;
             // A mesh edited in memory is read again whatever its dirty count says: a save resets the count, and
-            // SaveAssetIfDirty tells no AssetModificationProcessor (AssetSaves) and needs no import.
+            // SaveAssetIfDirty tells no AssetModificationProcessor (AssetSaves) and needs no import. Its read is only marked
+            // out of date, so Touch here or in the tab still knows the walls were read from it.
             VisibilityWalkingChanges.ForgetEditedMeshes(ref stream);
             if (Memory.Count > 0 && VisibilityWalkingChanges.Touch(ref stream, OwnToggles, Memory.Values))
             {
