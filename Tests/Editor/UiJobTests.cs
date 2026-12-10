@@ -723,5 +723,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.LessOrEqual(UiJob.SliceSeconds, 0.008, "A frame's slices hold the editor at most 8 ms");
             Assert.LessOrEqual(UiJob.StepBudgetSeconds, 0.05);
         }
+
+        [Test]
+        public void AnAdaptiveSliceGrowsWithTheEditorsFramesUpToItsLimit()
+        {
+            Assert.AreEqual(0.006, UiJob.AdaptiveSlice(0.006, -1), 1e-9, "no frame seen yet: its own slice");
+            Assert.AreEqual(0.006, UiJob.AdaptiveSlice(0.006, 0.004), 1e-9, "a light editor: its own slice");
+            Assert.AreEqual(0.02, UiJob.AdaptiveSlice(0.006, 0.04), 1e-9, "half of a 40 ms frame");
+            Assert.AreEqual(UiJob.AdaptiveMaxSeconds, UiJob.AdaptiveSlice(0.006, 2.0), 1e-9, "never more than its limit");
+            Assert.Less(UiJob.AdaptiveMaxSeconds, UiJob.StepBudgetSeconds);
+        }
     }
 }

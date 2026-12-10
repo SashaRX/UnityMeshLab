@@ -204,10 +204,12 @@ namespace SashaRX.UnityMeshLab
             if (VisibilityWalkingCache.RulesChanged(now: true)) preview.Refresh();
             var walking = preview.Current(runSettings) ?? VisibilityWalkingCache.Find(VisibilityWalking.Key(runSettings));
             var reading = new VisibilityScene.Reading(runSettings, walking);
-            var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects);
+            // Adaptive: in a heavy level the editor's own frames are long, and the steps take a larger part of each.
+            var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects, UiJob.SliceSeconds, null, adaptive: true);
             // In short main-thread steps, its plain-data work on a worker and a NavMesh built by Unity's asynchronous build.
             if (walking == null)
-                read.InSlices("Reading where the player walks", reading.WalkingSteps, VisibilityScene.WalkingRead.SliceSeconds, () => reading.WalkingDoing);
+                read.InSlices("Reading where the player walks", reading.WalkingSteps, VisibilityScene.WalkingRead.SliceSeconds,
+                    () => reading.WalkingDoing, adaptive: true);
             // The layout reads its token but gives no sign of life yet: no stall limit until it does.
             read.OnWorker("Laying out the places", worker => reading.Places(worker.Token), stallSeconds: 0)
                 .Then((outcome, error) => Calculate(reading, outcome, error));
