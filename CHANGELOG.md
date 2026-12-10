@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+- UV island outlines in the UV canvas and on the 3D view, and the wireframe edge lists, took minutes on a large mesh: their edge maps were keyed by the two vertices packed in a `ulong`, whose own hash folds the halves together, so the edges of neighbouring vertices fell into a few buckets. They take `PackedKeyComparer` now, which `long` keys already took. The same edges come out in the same order. Outside Unity, 180,000 triangles: 90 s → 0.1 s for the outline. Not run in Unity yet.
+
 ### Changed
 - Vertex paint / Vertex AO blur along edges: finding the vertices on one point (a seam's two sides) looks only into the cells around a vertex that a match can be in, instead of all 27, and each pass runs on the cores, a core left to the editor. Every match is found as before and in the same order, so the values are the same bit for bit. Outside Unity, a million vertices on seams, five passes: 5.4 s → 0.8 s; ten passes over half a million vertices: 3.1 s → 0.6 s. Not run in Unity yet.
 

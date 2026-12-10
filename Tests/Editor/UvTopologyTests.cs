@@ -68,6 +68,34 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void BoundaryOfALargeGridIsItsOutlineAndQuick()
+        {
+            // A grid's edges join vertices numbered close together, the keys a folded hash put in a few buckets.
+            const int n = 200;
+            var positions = new Vector3[(n + 1) * (n + 1)];
+            var uv = new Vector2[positions.Length];
+            for (int y = 0; y <= n; ++y)
+                for (int x = 0; x <= n; ++x)
+                {
+                    positions[y * (n + 1) + x] = new Vector3(x, 0, y);
+                    uv[y * (n + 1) + x] = new Vector2(x / (float)n, y / (float)n);
+                }
+            var triangles = new int[n * n * 6];
+            int k = 0;
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x)
+                {
+                    int a = y * (n + 1) + x, b = a + 1, c = a + n + 1, d = c + 1;
+                    triangles[k++] = a; triangles[k++] = c; triangles[k++] = b;
+                    triangles[k++] = b; triangles[k++] = c; triangles[k++] = d;
+                }
+            var clock = Stopwatch.StartNew();
+            var pairs = UvTopology.UvBoundaryEdgePairs(positions, uv, triangles);
+            Assert.AreEqual(4 * n * 2, pairs.Length, "the outline: four sides of n edges, two indices each");
+            Assert.Less(clock.ElapsedMilliseconds, 5000, "80,000 faces take a moment, not minutes");
+        }
+
+        [Test]
         public void PointInTriangleAcceptsEitherWindingAndTheEdges()
         {
             Vector2 a = new Vector2(0, 0), b = new Vector2(1, 0), c = new Vector2(0, 1);
