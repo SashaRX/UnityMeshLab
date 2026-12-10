@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
+- Collision: the air measure (`CollisionAir.Measure`) skips a point whose model surface lies nearer than the largest distance found so far on the shape: the tree answers that at the first triangle it finds within it (`TriangleBvh.AnyWithin`), where the nearest triangle took the whole search, and such a point changes nothing. Every collider is the same bit for bit. On 14 models of the game outside Unity: Compound 3.4 s → 2.3 s, the model limit 4.5 s → 3.4 s, Auto 3.2 s → 2.9 s. Not run in Unity yet.
 - Collision: the air measure (`CollisionAir`) lays its points on a face in rows from the corner across its longest side, as many as the face's area holds at the spacing. A long thin face (the side of a hull over a whole fence or a railing) took the count along its longest side squared, up to 48² points, nearly all of the joins' time. On 14 real models: Auto 8.0 → 4.8 s, the model's triangle limit 18.3 → 8.0 s, Compound 10.9 → 3.8 s; the colliders measure as before on average (Auto miss p95 0.71 → 0.73 %, air p95 0.82 → 0.85 %, within the measure's own noise), a few join differently at the margin. Not run in Unity yet.
 
 ### Fixed

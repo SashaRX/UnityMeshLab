@@ -74,7 +74,11 @@ namespace SashaRX.UnityMeshLab
                     for (int v = 0; v < points; v++)
                     {
                         float t = (1 - s) * (v + .5f) / points;
-                        worst = Mathf.Max(worst, At(a + (b - a) * s + (c - a) * t, normal, limit, whole));
+                        var point = a + (b - a) * s + (c - a) * t;
+                        // A point with the surface nearer than the largest distance so far changes nothing: the tree
+                        // answers that at the first such triangle, where the nearest one takes the whole search.
+                        if (worst > 0 && surface.AnyWithin(point, worst * worst)) continue;
+                        worst = Mathf.Max(worst, At(point, normal, limit, whole));
                         if (worst > limit && !whole) return worst;
                     }
                 }
