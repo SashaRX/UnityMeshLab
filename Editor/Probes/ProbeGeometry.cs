@@ -133,7 +133,9 @@ namespace SashaRX.UnityMeshLab
             if (rays.Native)
             {
                 _rays = rays;
-                _tree = new Lazy<TriangleBvh>(() => new TriangleBvh(vertices, indices), LazyThreadSafetyMode.ExecutionAndPublication);
+                // Built on the first query that needs it (a ray along an axis, a one-off filter), within the run: its cancel stops the
+                // build, and the index, cancelled with the run, is not asked again.
+                _tree = new Lazy<TriangleBvh>(() => new TriangleBvh(vertices, indices, cancel), LazyThreadSafetyMode.ExecutionAndPublication);
             }
             else
             {
