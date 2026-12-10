@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
             }
             // Files of other settings may be on disk, their regions not known here: they go when the change may touch them
             // (what is in memory stands, and is written again at the next save).
-            if (!filesMayHold || !VisibilityWalkingChanges.Touch(ref stream, OwnToggles, null)) return;
+            if (!filesMayHold || !othersMayHold || !VisibilityWalkingChanges.Touch(ref stream, OwnToggles, null)) return;
             if (Memory.Count == 0)
             {
                 Drop(forgetFiles: true);
@@ -99,8 +99,13 @@ namespace SashaRX.UnityMeshLab
             DiskDrops++;
             string stamp = ScenesStamp();
             if (stamp != null) DeleteStamp(stamp, new HashSet<string>(Memory.Keys.Select(key => FileOf(stamp, key)), StringComparer.Ordinal));
-            filesMayHold = false;
+            // The memory's own files stay (filesMayHold: a later change that touches them deletes them); files of other
+            // settings come back only with other scenes, or with a read, which goes into memory.
+            othersMayHold = false;
         }
+
+        // Files of settings not in memory may be on disk for the scenes as they stand.
+        static bool othersMayHold = true;
 
         // Counts the files of other settings dropped while memory stood: a load started before is not taken.
         static int DiskDrops;
@@ -125,7 +130,7 @@ namespace SashaRX.UnityMeshLab
         static void Drop(bool forgetFiles)
         {
             // Other scenes now (opened, closed): their own files may be on disk.
-            if (!forgetFiles) filesMayHold = true;
+            if (!forgetFiles) filesMayHold = othersMayHold = true;
             bool files = forgetFiles && filesMayHold;
             Generation++;
             if (Memory.Count == 0 && !files) return;
