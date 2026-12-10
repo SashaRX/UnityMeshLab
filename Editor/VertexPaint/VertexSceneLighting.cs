@@ -9,6 +9,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -177,6 +178,9 @@ namespace SashaRX.UnityMeshLab
                 meshLods, casters, Summary);
         }
 
+        // Vertices below this are lit on the calling thread: spreading them costs more than it saves.
+        const int ParallelFrom = 2048;
+
         public Color[] Light(VertexPaintMesh mesh, VertexLightParts parts)
         {
             if (mesh == null) return null;
@@ -197,7 +201,8 @@ namespace SashaRX.UnityMeshLab
             bool hasNormals = mesh.normals != null && mesh.normals.Length == mesh.VertexCount;
 
             var result = new Color[mesh.VertexCount];
-            for (int v = 0; v < result.Length; v++)
+            // Each vertex on its own (the capture answers from any thread): spread over the cores, the answer as one by one.
+            void At(int v)
             {
                 var p = mesh.positions[v];
                 var n = hasNormals ? mesh.normals[v] : Vector3.up;
@@ -209,6 +214,10 @@ namespace SashaRX.UnityMeshLab
                 c.a = 1f;
                 result[v] = c;
             }
+            if (result.Length >= ParallelFrom)
+                Parallel.For(0, result.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, At);
+            else
+                for (int v = 0; v < result.Length; v++) At(v);
             lock (gate) kept[(mesh, parts)] = result;
             return result;
         }
