@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
+- Cleanup / Prepare mesh checks: the non-manifold edge check keeps an edge's count and first face in one map made big enough at once (it kept two and filtered them afterwards), and the flipped-face check keeps a face's neighbours in three fixed slots instead of a list per face. The duplicate-face and short-edge checks make their sets big enough at once. Each check finds the same edges and faces in the same order. Outside Unity, a mesh of a million triangles: non-manifold edges 675 → 268 ms, flipped faces 518 → 378 ms. Not run in Unity yet.
+
+### Changed
 - Vertex paint's match across LODs (each vertex of a LOD finds the nearest place on LOD0) Foliage Normals' query on the CPU (where no GPU takes it) and the remeshed proxy's distance check both ways ask the tree for every vertex on the cores, a core left to the editor, instead of one vertex after another. Each vertex's query stands alone and writes only its own answer, so the results are the same. Not run in Unity yet.
 
 ### Changed
