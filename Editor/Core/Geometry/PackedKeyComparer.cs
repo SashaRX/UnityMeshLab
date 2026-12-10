@@ -9,9 +9,10 @@ namespace SashaRX.UnityMeshLab
     /// edges of a mesh, whose two vertices are numbered close together, land in a handful of buckets
     /// and every lookup walks the same long chain: a 40,000-vertex chart's edges took 4 s to count.
     /// This one mixes all 64 bits (SplitMix64's finaliser). Which keys are equal, and the order a
-    /// collection holds its entries in, stay as they were: only the speed changes.
+    /// collection holds its entries in, stay as they were: only the speed changes. A key packed
+    /// in a <see cref="ulong"/> takes the same comparer.
     /// </summary>
-    internal sealed class PackedKeyComparer : IEqualityComparer<long>
+    internal sealed class PackedKeyComparer : IEqualityComparer<long>, IEqualityComparer<ulong>
     {
         internal static readonly PackedKeyComparer Instance = new PackedKeyComparer();
 
@@ -26,5 +27,9 @@ namespace SashaRX.UnityMeshLab
             z = (z ^ (z >> 27)) * 0x94D049BB133111EBul;
             return (int)(z ^ (z >> 31));
         }
+
+        public bool Equals(ulong x, ulong y) => x == y;
+
+        public int GetHashCode(ulong key) => GetHashCode((long)key);
     }
 }
