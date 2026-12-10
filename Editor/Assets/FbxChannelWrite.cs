@@ -410,7 +410,7 @@ namespace SashaRX.UnityMeshLab
             weldClock.Stop();
             if (sliced) yield return 0.5f;
 
-            int meshesWritten = 0, cornersWritten = 0, donorsFound = 0;
+            int meshesWritten = 0, cornersWritten = 0, donorsFound = 0, donorsMissing = 0;
             var written = new HashSet<int>();
             var channelsWritten = new HashSet<string>();
             var regenerate = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -433,6 +433,7 @@ namespace SashaRX.UnityMeshLab
                                 $"'{donor.name}': the corner tags could not be decoded safely after import. " +
                                 $"Mesh Compression may need to be reduced for '{sourceFbxPath}'; nothing was written.");
                         UvtLog.Warn($"[FBX Export] '{donor.name}' is not a mesh of '{sourceFbxPath}'; skipped.");
+                        donorsMissing++;
                         continue;
                     }
                     donorsFound++;
@@ -538,8 +539,11 @@ namespace SashaRX.UnityMeshLab
             }
 
             // A variant none of whose meshes is in its source would be the source copied under the variant's name.
+            // One asked for and not in it would be left out of the variant without a word: refused too.
             if (isVariant && donors.Count > 0 && donorsFound == 0 && regenerate.Count == 0 && structural == 0)
                 throw new InvalidOperationException($"None of the meshes is a mesh of '{Path.GetFileName(sourceFbxPath)}'; the variant was not written.");
+            if (isVariant && donorsMissing > 0)
+                throw new InvalidOperationException($"{donorsMissing} of the meshes are not meshes of '{Path.GetFileName(sourceFbxPath)}'; the variant was not written.");
             // A variant written to another file is written whatever matches its source: the target may hold another
             // variant, and only a target this session saved as is (SavedAsIs, above) is left untouched.
             if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null && !isVariant)

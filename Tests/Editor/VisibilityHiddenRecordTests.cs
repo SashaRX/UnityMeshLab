@@ -149,8 +149,14 @@ namespace SashaRX.UnityMeshLab.Tests
             finally
             {
                 Object.DestroyImmediate(go);
-                if (setup.Length > 0 && setup.All(s => !string.IsNullOrEmpty(s.path) && File.Exists(s.path)))
-                    EditorSceneManager.RestoreSceneManagerSetup(setup);
+                // An untitled scene has no path to open again; every saved one comes back, one of them active.
+                var saved = setup.Where(s => !string.IsNullOrEmpty(s.path) && File.Exists(s.path)).ToArray();
+                if (saved.Length > 0)
+                {
+                    if (!saved.Any(s => s.isActive)) saved[0].isActive = true;
+                    saved.First(s => s.isActive).isLoaded = true;
+                    EditorSceneManager.RestoreSceneManagerSetup(saved);
+                }
             }
         }
     }
