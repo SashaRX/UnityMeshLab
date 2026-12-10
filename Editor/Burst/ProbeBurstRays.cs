@@ -194,7 +194,7 @@ namespace SashaRX.UnityMeshLab
         // to float where Mono stores it (a local, a field, an argument, a return value). A single operation on two floats gives
         // the same float either way; a sum of products does not, so those are written in double here. Burst rounds every float
         // operation to float, which is why the kernel cannot call TriangleBvh.ClosestPointOnTriangle itself.
-        static class MonoMath
+        internal static class MonoMath
         {
             internal static float Dot(Vector3 a, Vector3 b) => (float)((double)a.x * b.x + (double)a.y * b.y + (double)a.z * b.z);
 
