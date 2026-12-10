@@ -87,7 +87,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var lods = context.LodGroup.GetLODs();
             Assert.That(lods, Has.Length.EqualTo(3));
             int lod1 = LodMeshData.TriangleCount(lods[1].renderers[0].GetComponent<MeshFilter>().sharedMesh);
-            Assert.That(lod1, Is.LessThan(reducedTris), "a level is lighter than the reduced source level");
+            // The barrier reaches its simplest shape (52 triangles) within the source level's pixel error already: a level
+            // can then be no lighter, only never heavier.
+            Assert.That(lod1, Is.LessThanOrEqualTo(reducedTris), "a level is never heavier than the reduced source level");
             Assert.That(result.perLod.Find(info => info.lodLevel == 1).core.sourceTriangles, Is.EqualTo(fullTris), "the levels come from the full mesh");
 
             Assert.That(LodSourceReductions.FullOf(reduced), Is.SameAs(full));

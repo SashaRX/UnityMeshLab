@@ -3048,7 +3048,7 @@ namespace SashaRX.UnityMeshLab.Tests
             try {
                 if (mode == UvCanvasView.PreviewMode.Lightmap) AssignLightmap(renderer);
                 Call(hub, "CollectCanvasEntries"); SetPreviewFrame(); Call(hub, "ApplyPreviewMode", mode);
-                if (change == "reset") CallWorkflow("ResetWorkingMeshesToFbx");
+                if (change == "reset") CallWorkflow("ResetWorkingMeshesToFbx", false);
                 else if (change == "working-reset") CallWorkflow("ResetWorkingCopies");
                 else if (change == "undo") Call(hub, "OnUndoRedo");
                 else ctx.Refresh(group);

@@ -133,18 +133,30 @@ namespace SashaRX.UnityMeshLab.Tests
             record.Save(folder);
             Assert.IsFalse(Directory.Exists(folder) && Directory.GetFiles(folder).Length > 0);
 
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            // A scene of its own, never saved (an additive one is refused while the runner's untitled scene is unsaved);
+            // the scenes open before it come back after, where they were saved.
+            var setup = EditorSceneManager.GetSceneManagerSetup();
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+                Assume.That(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).isDirty, Is.False, "an open scene has unsaved changes a new scene would drop");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var go = new GameObject("Unsaved");
             try
             {
-                var go = new GameObject("Unsaved");
-                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
                 var renderer = go.AddComponent<MeshRenderer>();
                 Assert.IsNull(VisibilityHiddenRecord.IdOf(go));
                 Assert.IsNull(VisibilityHiddenRecord.EntryFor(go, new List<Renderer> { renderer }, "Unsaved", "Never seen"));
             }
             finally
             {
-                EditorSceneManager.CloseScene(scene, true);
+                Object.DestroyImmediate(go);
+                // An untitled scene has no path to open again; every saved one comes back, one of them active.
+                var saved = setup.Where(s => !string.IsNullOrEmpty(s.path) && File.Exists(s.path)).ToArray();
+                if (saved.Length > 0)
+                {
+                    if (!saved.Any(s => s.isActive)) saved[0].isActive = true;
+                    saved.First(s => s.isActive).isLoaded = true;
+                    EditorSceneManager.RestoreSceneManagerSetup(saved);
+                }
             }
         }
     }

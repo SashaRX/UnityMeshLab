@@ -23,15 +23,27 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
             job = null;
+            // Workers an earlier test left behind are counted until the editor's update looks at them again,
+            // which no update does inside a run of tests: look now, so a count here is this test's own.
+            DrainLeftBehind();
         }
+
+        static void DrainLeftBehind() => Assert.IsTrue(SpinWait.SpinUntil(() =>
+        {
+            UiJob.WatchLeftBehind();
+            return UiJob.LeftBehind == 0;
+        }, TimeoutMs), $"{UiJob.LeftBehind} worker(s) left behind by an earlier test had not ended");
 
         [TearDown]
         public void TearDown()
         {
             LogAssert.ignoreFailingMessages = false;
-            if (job == null || !job.IsRunning) return;
-            job.Cancel();
-            Pump(job);
+            if (job != null && job.IsRunning)
+            {
+                job.Cancel();
+                Pump(job);
+            }
+            DrainLeftBehind();
         }
 
         // Editor frames until the job is over; the number of frames it took.

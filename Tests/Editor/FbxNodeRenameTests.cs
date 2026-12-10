@@ -19,10 +19,12 @@ namespace SashaRX.UnityMeshLab.Tests
     {
         string folder;
         string model;
+        UiJob runningBefore;
 
         [SetUp]
         public void SetUp()
         {
+            runningBefore = UiJob.Current != null && UiJob.Current.IsRunning ? UiJob.Current : null;
             folder = "Assets/MeshLabRename_" + Guid.NewGuid().ToString("N");
             AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
             model = folder + "/model.fbx";
@@ -33,6 +35,16 @@ namespace SashaRX.UnityMeshLab.Tests
         [TearDown]
         public void TearDown()
         {
+            // A test that failed with its job still running would leave it holding the progress strip, and every
+            // job of the tests after it would be refused ("Wait for ... to finish"). A job running before the test
+            // (the test then skipped) is not the test's to stop.
+            var running = UiJob.Current;
+            if (running != null && running != runningBefore && running.IsRunning)
+            {
+                running.Cancel();
+                var stop = System.Diagnostics.Stopwatch.StartNew();
+                while (running.IsRunning && stop.ElapsedMilliseconds < 60000) { running.Advance(); System.Threading.Thread.Yield(); }
+            }
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             AssetDatabase.DeleteAsset(folder);
         }
@@ -341,9 +353,22 @@ namespace SashaRX.UnityMeshLab.Tests
                 job.Advance();
                 System.Threading.Thread.Yield();
             }
-            // Another program saves the file meanwhile: the same bytes, a newer time.
-            File.SetLastWriteTimeUtc(file, File.GetLastWriteTimeUtc(file).AddSeconds(5));
-            byte[] before = File.ReadAllBytes(file);
+            // Another program saves the file meanwhile: the same bytes, a newer time. On Windows the worker may hold
+            // the file open for a moment: the other program tries again, as the job goes on.
+            byte[] before = null;
+            while (before == null)
+            {
+                try
+                {
+                    File.SetLastWriteTimeUtc(file, File.GetLastWriteTimeUtc(file).AddSeconds(5));
+                    before = File.ReadAllBytes(file);
+                }
+                catch (IOException) when (clock.ElapsedMilliseconds < 60000)
+                {
+                    if (job.IsRunning) job.Advance();
+                    System.Threading.Thread.Yield();
+                }
+            }
             while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
             Assert.IsNotNull(outcome);
             Assert.IsFalse(outcome.Done, "Refused at the commit");

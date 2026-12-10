@@ -47,17 +47,18 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AFalseSeamBesideASliverIsStillWelded()
         {
-            // Two triangles over a false seam (duplicated corners, same UV0) and a sliver at the far corner.
+            // Two triangles over a false seam (duplicated corners, same UV0) and a sliver apart from them. The halves
+            // lie side by side in UV: halves whose UV bounds overlap are read as instance copies and never welded.
             var vertices = new[]
             {
-                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),        // 0..2: left
-                new Vector3(1, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 1, 0),        // 3..5: right, 3 and 5 duplicate 1 and 2
+                new Vector3(0, 0.5f, 0), new Vector3(1, 0, 0), new Vector3(1, 1, 0),     // 0..2: left
+                new Vector3(1, 0, 0), new Vector3(2, 0.5f, 0), new Vector3(1, 1, 0),     // 3..5: right, 3 and 5 duplicate 1 and 2
                 new Vector3(0, 3, 0), new Vector3(2e-6f, 3, 0), new Vector3(1, 4, 0),   // 6..8: a sliver apart from them
             };
             var uv0 = new[]
             {
-                new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 1),
-                new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1),
+                new Vector2(0, 0.5f), new Vector2(1, 0), new Vector2(1, 1),
+                new Vector2(1, 0), new Vector2(2, 0.5f), new Vector2(1, 1),
                 new Vector2(0, 3), new Vector2(0, 3), new Vector2(1, 4),
             };
             var mesh = Build("Seam and sliver", vertices, uv0, new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 });

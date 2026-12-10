@@ -241,8 +241,9 @@ namespace SashaRX.UnityMeshLab.Tests
 
             context.IsolatedMeshGroup = 2;
             Assert.IsNull(Call("IsolatedGroupKey"), "An absent group does not filter the preview.");
-            context.IsolatedMeshGroup = 1;
-            context.RepackPerMesh = false;
+            // The previews filter by the picked group whatever Atlas per mesh says; the hub drops the pick
+            // when it hides the list it was made in, and then nothing is filtered.
+            context.IsolatedMeshGroup = -1;
             Assert.IsNull(Call("IsolatedGroupKey"));
         }
 
