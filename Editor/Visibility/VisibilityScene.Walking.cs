@@ -609,6 +609,9 @@ namespace SashaRX.UnityMeshLab
                     if (target.gameObject == null || target.gameObject.scene != scene) continue;
                     if (any) bounds.Encapsulate(target.bounds);
                     else { bounds = target.bounds; any = true; }
+                    // An edit of its mesh that moves the bounds moves the region (VisibilityWalkingChanges).
+                    VisibilityWalkingChanges.NoteRegionMeshes(target.gameObject);
+                    if (Due()) yield return progress;
                 }
                 var colliders = new List<Collider>();
                 var walk = ProbeHierarchyWalk.Components(scene.GetRootGameObjects(), false, colliders, Due);

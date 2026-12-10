@@ -243,5 +243,38 @@ namespace SashaRX.UnityMeshLab.Tests
                 foreach (var o in made) if (o != null) Object.DestroyImmediate(o);
             }
         }
+
+        [Test]
+        public void AMeshEditCountsWhereItMovesTheBoundsOfARegionsRenderer()
+        {
+            var model = new GameObject("Model");
+            var mesh = new Mesh();
+            try
+            {
+                mesh.SetVertices(new List<Vector3> { Vector3.zero, Vector3.right, Vector3.forward });
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                model.AddComponent<MeshFilter>().sharedMesh = mesh;
+                model.AddComponent<MeshRenderer>();
+                var walking = new VisibilityWalking();
+                walking.regions.Add(new VisibilityWalking.Region
+                {
+                    scene = VisibilityWalkingChanges.SceneKey(model.scene),
+                    bounds = new Bounds(Vector3.zero, Vector3.one * 10),
+                });
+                var walkings = new List<VisibilityWalking> { walking };
+                VisibilityWalkingChanges.NoteRegionMeshes(model);
+
+                Assert.IsFalse(VisibilityWalkingChanges.AssetTouches(mesh, walkings), "Nothing changed yet.");
+                mesh.SetColors(new List<Color> { Color.red, Color.green, Color.blue });
+                Assert.IsFalse(VisibilityWalkingChanges.AssetTouches(mesh, walkings), "Colours leave the region as it was.");
+                mesh.SetVertices(new List<Vector3> { Vector3.zero, Vector3.right * 30, Vector3.forward });
+                Assert.IsTrue(VisibilityWalkingChanges.AssetTouches(mesh, walkings), "Bounds moved: the region built over moves.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(model);
+                Object.DestroyImmediate(mesh);
+            }
+        }
     }
 }

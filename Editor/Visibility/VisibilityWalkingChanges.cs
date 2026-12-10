@@ -39,6 +39,27 @@ namespace SashaRX.UnityMeshLab
             ColliderMeshes.UnionWith(meshes);
         }
 
+        // The meshes of the renderers a build region was made of, with their bounds as read: an edit that moves a mesh's
+        // bounds moves the region (WalkingRead.NavigationRegionSteps); one that keeps them (colours, UVs) does not.
+        static readonly Dictionary<int, Bounds> RegionMeshes = new Dictionary<int, Bounds>();
+
+        /// <summary>Notes the meshes of an object's renderers that set a build region, with their bounds (main thread).</summary>
+        internal static void NoteRegionMeshes(GameObject gameObject)
+        {
+            if (gameObject == null) return;
+            if (RegionMeshes.Count >= MostMeshes) RegionMeshes.Clear();
+            foreach (var renderer in gameObject.GetComponentsInChildren<Renderer>(false))
+            {
+                Mesh mesh = renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+                    : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                if (mesh != null) RegionMeshes[mesh.GetInstanceID()] = mesh.bounds;
+            }
+        }
+
+        // Whether a mesh that set a build region has bounds other than those read.
+        static bool RegionMeshMoved(Mesh mesh) =>
+            RegionMeshes.TryGetValue(mesh.GetInstanceID(), out var bounds) && bounds != mesh.bounds;
+
         /// <summary>
         /// A walking was read or taken anew (main thread): objects created before it are judged by what they are now, so a
         /// created object that has since got a collider is no longer let go when it is destroyed.
@@ -191,16 +212,18 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // An asset a collider or a NavMesh is made of, edited in memory (an import counts on its own: AssetChanges).
+        // An asset a collider or a NavMesh is made of, or a mesh whose renderer set a build region and whose bounds moved,
+        // edited in memory (an import counts on its own: AssetChanges).
         // A walking taken from disk (or none known) was read by another editor session: which meshes it was built from is
         // not known here, and any mesh edit may touch it.
-        static bool AssetTouches(Object asset, List<VisibilityWalking> walkings)
+        internal static bool AssetTouches(Object asset, List<VisibilityWalking> walkings)
         {
             if (asset == null) return false;
             if (asset is TerrainData) return true;
             if (asset is Mesh mesh)
                 return walkings == null || walkings.Exists(w => w.fromDisk)
-                    || VisibilityWalls.ReadColliderMesh(mesh) || ColliderMeshes.Contains(mesh.GetInstanceID());
+                    || VisibilityWalls.ReadColliderMesh(mesh) || ColliderMeshes.Contains(mesh.GetInstanceID())
+                    || RegionMeshMoved(mesh);
             return asset.GetType().Name == "NavMeshData";
         }
 
