@@ -609,7 +609,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AHandMadeMeshOfTheWholeModel_LeavesOnlyWhenEveryPartHasAColliderMade()
+        public void AHandMadeMeshOfTheWholeModel_LeavesOnlyWhenEveryPartHasAColliderMadeOrIsNone()
         {
             Model(2);
             Parts(CollisionPlan.Method.Proxy);
@@ -618,12 +618,11 @@ namespace SashaRX.UnityMeshLab.Tests
             RunToEnd(tool.GenerateJob());
             CollectionAssert.AreEqual(new[] { "Blocks_COL" }, tool.ReplacedHandMade);
 
+            // A part named None is done with it too.
             CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.None;
             RunToEnd(tool.GenerateJob());
-            Assert.IsEmpty(tool.ReplacedHandMade);
-            Assert.IsTrue(tool.HandMadeReport[0].stays);
-            Assert.AreEqual("has no collider", tool.HandMadeReport[0].why);
-            StringAssert.Contains("Block1", tool.HandMadeReport[0].part);
+            CollectionAssert.AreEqual(new[] { "Blocks_COL" }, tool.ReplacedHandMade);
+            Assert.IsFalse(tool.HandMadeReport[0].stays);
 
             CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Keep;
             RunToEnd(tool.GenerateJob());
@@ -806,8 +805,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Model(2);
             Parts(CollisionPlan.Method.Proxy);
-            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.None;
-            // The second block's collision mesh stands under the first one's: taking the first out would take it too.
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Keep;
+            // The second block keeps its collision mesh, which stands under the first one's: taking the first out would take it too.
             var hand = HandMade("Block0_COL", Ctx.LodGroup.transform);
             HandMade("Block1_COL", hand.transform);
             RunToEnd(tool.GenerateJob());
