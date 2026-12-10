@@ -416,16 +416,41 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>Each mesh's points and triangles as read on the main thread, with where they stand in the node's space.</summary>
+        internal sealed class FacesRead
+        {
+            internal readonly List<(Vector3[] vertices, int[] triangles, Matrix4x4 toNode)> meshes = new List<(Vector3[], int[], Matrix4x4)>();
+
+            /// <summary>The meshes in the node's space, as one list of points and triangles. Any thread.</summary>
+            internal (Vector3[] positions, int[] indices) Combine()
+            {
+                int vertexCount = 0, indexCount = 0;
+                foreach (var (vertices, triangles, _) in meshes)
+                {
+                    vertexCount += vertices.Length;
+                    indexCount += triangles.Length;
+                }
+                var positions = new Vector3[vertexCount];
+                var indices = new int[indexCount];
+                int v = 0, t = 0;
+                foreach (var (vertices, triangles, toNode) in meshes)
+                {
+                    int start = v;
+                    foreach (var p in vertices) positions[v++] = toNode.MultiplyPoint3x4(p);
+                    foreach (int i in triangles) indices[t++] = start + i;
+                }
+                return (positions, indices);
+            }
+        }
+
         /// <summary>
-        /// The triangles of the meshes at node <paramref name="index"/> and below it, in its space, read on the
-        /// main thread for a calculation on a worker; empty when the node shows none.
+        /// The triangles of the meshes at node <paramref name="index"/> and below it (none when it shows none) read into <paramref name="into"/> a mesh a step (main thread: a mesh's arrays are
+        /// a Unity call); <see cref="FacesRead.Combine"/> puts them in the node's space on a worker.
         /// </summary>
-        internal static (Vector3[] positions, int[] indices) Faces(PivotTarget target, int index)
+        internal static IEnumerator<float> ReadingFaces(PivotTarget target, int index, FacesRead into)
         {
             var node = target.nodes[index];
-            var positions = new List<Vector3>();
-            var indices = new List<int>();
-            if (Mathf.Abs(node.shown.determinant) < 1e-12f) return (positions.ToArray(), indices.ToArray());
+            if (Mathf.Abs(node.shown.determinant) < 1e-12f) yield break;
             var nodeFromRoot = node.shown.inverse;
             for (int k = 0; k < target.shown.Count; k++)
             {
@@ -433,19 +458,13 @@ namespace SashaRX.UnityMeshLab
                 var (mesh, placed, _) = target.shown[k];
                 if (mesh == null || source == null || !source.IsChildOf(node.model)) continue;
                 var readable = MeshAccess.Readable(mesh, out bool copy);
-                try
-                {
-                    var toNode = nodeFromRoot * placed;
-                    int start = positions.Count;
-                    foreach (var v in readable.vertices) positions.Add(toNode.MultiplyPoint3x4(v));
-                    foreach (int i in readable.triangles) indices.Add(start + i);
-                }
+                try { into.meshes.Add((readable.vertices, readable.triangles, nodeFromRoot * placed)); }
                 finally
                 {
                     if (copy) UnityEngine.Object.DestroyImmediate(readable);
                 }
+                yield return (k + 1f) / target.shown.Count;
             }
-            return (positions.ToArray(), indices.ToArray());
         }
 
         /// <summary>The box's minimum (0), centre (1) or maximum (2) along an axis.</summary>
@@ -531,11 +550,28 @@ namespace SashaRX.UnityMeshLab
         // A point shift per mesh: the mesh's own offset, and the points its import must have after it.
         internal static string PlanShifts(PivotTarget target, Vector3 pivot, FbxStructurePlan plan)
         {
-            foreach (var group in target.meshes.GroupBy(m => m.mesh))
+            string refused = null;
+            using (var steps = PlanningShifts(target, pivot, plan, why => refused = why))
+                while (steps.MoveNext()) { /* a mesh a step */ }
+            return refused;
+        }
+
+        /// <summary>
+        /// <see cref="PlanShifts"/> a mesh a step (each mesh's points are read for what its import must give back);
+        /// <paramref name="refused"/> hears why the shifts cannot be planned, and the steps end there.
+        /// </summary>
+        internal static IEnumerator<float> PlanningShifts(PivotTarget target, Vector3 pivot, FbxStructurePlan plan, Action<string> refused)
+        {
+            var groups = target.meshes.GroupBy(m => m.mesh).ToList();
+            for (int g = 0; g < groups.Count; g++)
             {
+                var group = groups[g];
                 var mesh = group.Key;
                 if (plan.pointShifts.Any(s => s.name == mesh.name))
-                    return $"Two meshes of the model are named '{mesh.name}': the FBX cannot tell which is which";
+                {
+                    refused($"Two meshes of the model are named '{mesh.name}': the FBX cannot tell which is which");
+                    yield break;
+                }
                 var offset = MeshOffset(group.First().rootFromNode, pivot);
                 var readable = MeshAccess.Readable(mesh, out bool copy);
                 try
@@ -545,8 +581,8 @@ namespace SashaRX.UnityMeshLab
                     plan.pointShifts.Add(new FbxStructurePlan.PointShift { name = mesh.name, offset = offset, expected = expected });
                 }
                 finally { if (copy) Object.DestroyImmediate(readable); }
+                yield return (g + 1f) / groups.Count;
             }
-            return null;
         }
 
         /// <summary>
@@ -777,6 +813,8 @@ namespace SashaRX.UnityMeshLab
         FbxWriteOutcome outcome;
         bool relinkFailed;
         bool watching, changedMeanwhile;
+        // While the file is written: only a change of an open scene's objects counts (the write imports temporary copies).
+        bool scenesOnly;
 
         /// <summary>What happened, once the write is over; null while it goes on.</summary>
         internal string Line { get; private set; }
@@ -818,7 +856,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // An asset made, moved, duplicated, deleted or imported meanwhile (a prefab that may hold the model).
-        void ProjectChanged() => changedMeanwhile = true;
+        void ProjectChanged()
+        {
+            if (!scenesOnly) changedMeanwhile = true;
+        }
 
         static bool IsAssetChange(ObjectChangeKind kind)
             => kind == ObjectChangeKind.CreateAssetObject || kind == ObjectChangeKind.ChangeAssetObjectProperties
@@ -832,6 +873,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (IsAssetChange(stream.GetEventType(i)))
                 {
+                    if (scenesOnly) continue;
                     changedMeanwhile = true;
                     break;
                 }
@@ -859,14 +901,24 @@ namespace SashaRX.UnityMeshLab
             State = state;
         }
 
-        /// <summary>The blocks, and each mesh's shift with the points its import must have after it.</summary>
+        /// <summary>The blocks, and each mesh's shift with the points its import must have after it, at once.</summary>
         internal void Check()
         {
-            if (Over) return;
+            using var steps = Checking();
+            while (steps.MoveNext()) { /* a mesh a step */ }
+        }
+
+        /// <summary><see cref="Check"/> in steps: the blocks, then a mesh's shift a step.</summary>
+        internal IEnumerator<float> Checking()
+        {
+            if (Over) yield break;
+            // From here on the meshes and the instances read are watched: the editor runs between the steps.
+            changedMeanwhile = false;
+            Watch(true);
             if (target.blockedBy != null)
             {
                 End(target.blockedBy);
-                return;
+                yield break;
             }
             // A part's pivot is in its own space: measured against its own size.
             var size = part != null ? target.nodes.FirstOrDefault(n => n.model == part && n.shaped)?.bounds ?? target.bounds : target.bounds;
@@ -881,7 +933,13 @@ namespace SashaRX.UnityMeshLab
             {
                 // The pivot is placed on the instance; the file takes it where it falls in the model's space.
                 inModel = target.modelFromShown.MultiplyPoint3x4(pivot);
-                string refused = PivotMove.StageBlock() ?? PivotMove.UnsavedBlock(target) ?? PivotMove.PlanShifts(target, inModel, plan);
+                string refused = PivotMove.StageBlock() ?? PivotMove.UnsavedBlock(target);
+                if (refused == null)
+                {
+                    yield return 0.05f;
+                    using var shifts = PivotMove.PlanningShifts(target, inModel, plan, why => refused = why);
+                    while (shifts.MoveNext()) yield return 0.05f + 0.95f * shifts.Current;
+                }
                 if (refused != null) End(refused);
             }
         }
@@ -890,8 +948,11 @@ namespace SashaRX.UnityMeshLab
         internal IEnumerator<float> Scanning()
         {
             if (Over) yield break;
-            changedMeanwhile = false;
-            Watch(true);
+            if (!watching)
+            {
+                changedMeanwhile = false;
+                Watch(true);
+            }
             consumers = part != null
                 ? PivotConsumers.BeginPart(target.model, target.fbxPath, part, pivot, PivotMove.Carried(part))
                 : PivotConsumers.Begin(target.model, target.fbxPath, inModel, target.reference);
@@ -909,50 +970,102 @@ namespace SashaRX.UnityMeshLab
             End(why);
         }
 
-        /// <summary>The FBX written and imported: the one call that holds the editor.</summary>
+        /// <summary>The FBX written and imported, then its instances kept in place, at once (<see cref="PivotMove.Write"/>).</summary>
         internal void WriteFile()
         {
-            Watch(false);
-            if (Over) return;
+            using var steps = Writing(sliced: false);
+            while (steps.MoveNext()) { /* each step does its work */ }
+        }
+
+        /// <summary>
+        /// The FBX written and imported in the steps of a job's sliced stage when <paramref name="sliced"/> (the meshes read,
+        /// the FBX loaded and edited on a worker while the editor draws, the trial imports a step each:
+        /// <see cref="FbxChannelWrite.WriteSteps"/>), and the instances kept in place in the same step as the save and its
+        /// import, so nothing can change between the two. An object of an open scene changed before that last step stops
+        /// the write, the file as it was; a job stopped before it (Cancel) leaves the file as it was too.
+        /// </summary>
+        internal IEnumerator<float> Writing(bool sliced)
+        {
+            if (Over)
+            {
+                Watch(false);
+                yield break;
+            }
             if (changedMeanwhile)
             {
+                Watch(false);
                 End(NotWritten("objects changed while its instances were read. Apply again"), UiState.Warning);
-                return;
+                yield break;
             }
+            // While the file is written the instances read stay watched, the scenes only: the write's own temporary
+            // imports change assets, which do not count.
+            scenesOnly = true;
             var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
+            var run = new FbxChannelWrite.WriteRun();
+            Exception failure = null;
+            bool stopped = false;
             try
             {
-                outcome = FbxChannelWrite.WriteOutcome(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan);
-                Committed = outcome == FbxWriteOutcome.Written || outcome == FbxWriteOutcome.WrittenUnconfigured;
-            }
-            catch (FbxStructureRefusalException ex)
-            {
-                UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was not written: {ex.Message}");
-                End(NotWritten(ex.Message));
-            }
-            catch (FbxExport.PostCommitException ex)
-            {
-                // The file is replaced; what followed failed. Its meshes are moved from its next import on,
-                // so the objects that show them follow now.
-                UvtLog.Error($"{LogPrefix}{ex.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
-                UvtLog.Verbose(ex.ToString());
-                outcome = FbxWriteOutcome.WrittenUnconfigured;
-                Committed = true;
+                using var steps = FbxChannelWrite.WriteSteps(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan, null, false, null, run, sliced);
+                while (true)
+                {
+                    // Checked before each step, the last (the save and its import) included.
+                    if (changedMeanwhile)
+                    {
+                        stopped = true;
+                        break;
+                    }
+                    bool more;
+                    try { more = steps.MoveNext(); }
+                    catch (Exception ex) when (ex is FbxStructureRefusalException || ex is FbxExport.PostCommitException)
+                    {
+                        failure = ex;
+                        break;
+                    }
+                    if (!more) break;
+                    yield return steps.Current;
+                }
             }
             finally
             {
+                Watch(false);
+                scenesOnly = false;
                 // A relink that fails after the file was replaced must not stop the instances being kept in place.
                 try { bindings?.Relink(target.fbxPath); }
-                catch (Exception ex) when (Committed)
+                catch (Exception ex) when (failure is FbxExport.PostCommitException || run.outcome == FbxWriteOutcome.Written || run.outcome == FbxWriteOutcome.WrittenUnconfigured)
                 {
                     UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
                     UvtLog.Verbose(ex.ToString());
                     relinkFailed = true;
                 }
             }
-            if (Over) return;
+            if (stopped)
+            {
+                End(NotWritten("objects of an open scene changed while it was written. Apply again"), UiState.Warning);
+                yield break;
+            }
+            switch (failure)
+            {
+                case FbxStructureRefusalException refusal:
+                    UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was not written: {refusal.Message}");
+                    End(NotWritten(refusal.Message));
+                    yield break;
+                case FbxExport.PostCommitException late:
+                    // The file is replaced; what followed failed. Its meshes are moved from its next import on,
+                    // so the objects that show them follow now.
+                    UvtLog.Error($"{LogPrefix}{late.Message} '{target.fbxPath}' holds the moved pivot; the objects that show it are kept in place, and the file needs a reimport once the cause is fixed.");
+                    UvtLog.Verbose(late.ToString());
+                    outcome = FbxWriteOutcome.WrittenUnconfigured;
+                    break;
+                default:
+                    outcome = run.over ? run.outcome : FbxWriteOutcome.NotWritten;
+                    break;
+            }
+            Committed = outcome == FbxWriteOutcome.Written || outcome == FbxWriteOutcome.WrittenUnconfigured;
             if (outcome == FbxWriteOutcome.NotWritten) End($"'{file}' was not written (see the Console)");
             else if (outcome == FbxWriteOutcome.Unchanged) End($"'{file}' did not change", UiState.NotRun);
+            // In the same step as the save and its import: the instances follow the file before the editor runs again.
+            if (Committed) FinishApplying();
         }
 
         /// <summary>The instances kept in place, a prefab asset a step, then the scenes; yields the share done.</summary>
