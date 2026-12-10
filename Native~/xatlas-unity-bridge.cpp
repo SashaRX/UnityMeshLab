@@ -566,6 +566,16 @@ EXPORT int meshoptFilterFaces(
         positions, vertexCount, sizeof(float) * 3, sizeof(float) * 3));
 }
 
+// meshopt_generatePositionRemap on float3 positions (tightly packed): destination[i] is the first
+// vertex at i's position, i itself when no earlier one has it. Coordinates are compared as floats.
+// 0 when done, -1 on a null pointer.
+EXPORT int meshoptPositionRemap(const float* positions, uint32_t vertexCount, uint32_t* destination)
+{
+    if (!positions || !destination) return -1;
+    meshopt_generatePositionRemap(destination, positions, vertexCount, sizeof(float) * 3);
+    return 0;
+}
+
 // meshopt_simplifyWithUpdate with the constrained call's checks: positions (float3, tightly
 // packed), attributes (attributeCount floats a vertex) and indices are updated in place.
 // The kept vertices move to where they fit the source best; a Locked vertex stays put.

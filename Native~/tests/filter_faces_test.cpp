@@ -3,6 +3,7 @@
 #include <iostream>
 
 extern "C" int meshoptFilterFaces(const float*, uint32_t, const uint32_t*, uint32_t, uint32_t*);
+extern "C" int meshoptPositionRemap(const float*, uint32_t, uint32_t*);
 
 static void check(bool value, const char* message)
 {
@@ -23,4 +24,13 @@ int main()
     check(meshoptFilterFaces(square, 4, outOfRange, 3, out) == -1, "filter: an index out of range is refused");
     check(meshoptFilterFaces(square, 4, faces, 14, out) == -1, "filter: a count not a multiple of 3 is refused");
     std::cout << "Filter faces: degenerate and repeated faces go, a reversed face stays\n";
+
+    // Vertices 3 and 4 repeat 0 and 2; -0 meets +0.
+    const float points[] = {0,0,0, 1,0,0, 1,1,0, -0.0f,0,0, 1,1,0};
+    uint32_t first[5];
+    check(meshoptPositionRemap(points, 5, first) == 0, "remap: done");
+    const uint32_t firstExpected[] = {0,1,2,0,2};
+    for (int i = 0; i < 5; ++i) check(first[i] == firstExpected[i], "remap: each vertex points at the first at its position");
+    check(meshoptPositionRemap(nullptr, 5, first) == -1, "remap: a null pointer is refused");
+    std::cout << "Position remap: repeated positions point at the first\n";
 }

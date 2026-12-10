@@ -642,12 +642,12 @@ namespace SashaRX.UnityMeshLab
             if (support == null || support.addedFaces == 0) return null;
             var bvh = new TriangleBvh(support.positions, support.indices);
             var result = new bool[target.indices.Length / 3];
-            for (int f = 0; f < result.Length; ++f) {
-                if ((f & 1023) == 0) token.ThrowIfCancellationRequested();
+            Parallel.For(0, result.Length, new ParallelOptions { CancellationToken = token,
+                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, f => {
                 var centroid = (target.positions[target.indices[f * 3]] + target.positions[target.indices[f * 3 + 1]] +
                     target.positions[target.indices[f * 3 + 2]]) / 3f;
                 result[f] = bvh.FindNearest(centroid).triangleIndex >= support.originalFaces;
-            }
+            });
             return result;
         }
 
@@ -1064,29 +1064,33 @@ namespace SashaRX.UnityMeshLab
             // the bake casts inward from the outer cage. Reversing only the
             // outward search's filter normals keeps that eligibility fixed.
             Vector3[] outwardNormals = sourceNormals == null ? null : Array.ConvertAll(sourceNormals, normal => -normal);
-            for (int c = 0; c < cage.side.Length; ++c) {
-                if ((c & 255) == 0) token.ThrowIfCancellationRequested();
-                int sd = cage.side[c];
+            // Each corner's distance on the cores (the tree is only read), then the sides' maxima in corner order, as
+            // one corner after another gives them.
+            var found = new float[cage.side.Length];
+            Parallel.For(0, found.Length, new ParallelOptions { CancellationToken = token,
+                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, c => {
                 Vector3 d = cage.directions[c];
                 Vector3 p = positions[indices[c]];
-                float found = -1f;
+                float at = -1f;
                 if (d.sqrMagnitude > 1e-20f) {
                     float eps = distance * 1e-3f;
                     var outward = sourceNormals == null ? source.Raycast(p + d * eps, d, range) :
                         source.RaycastFacingFiltered(p + d * eps, d, range, outwardNormals, eitherSide);
                     var inward = sourceNormals == null ? source.Raycast(p - d * eps, -d, range) :
                         source.RaycastFacingFiltered(p - d * eps, -d, range, sourceNormals, eitherSide);
-                    if (outward.triangleIndex >= 0) found = outward.t + eps;
-                    if (inward.triangleIndex >= 0 && (found < 0f || inward.t + eps < found)) found = inward.t + eps;
+                    if (outward.triangleIndex >= 0) at = outward.t + eps;
+                    if (inward.triangleIndex >= 0 && (at < 0f || inward.t + eps < at)) at = inward.t + eps;
                 }
-                if (found < 0f) {
+                if (at < 0f) {
                     var nearest = sourceNormals == null ? source.FindNearest(p, range) :
                         source.FindNearestNormalFiltered(p, d, sourceNormals, 0f, range, eitherSide);
-                    if (nearest.triangleIndex >= 0) found = Mathf.Sqrt(nearest.distSq);
+                    if (nearest.triangleIndex >= 0) at = Mathf.Sqrt(nearest.distSq);
                 }
-                if (found >= 0f)
-                    need[sd] = Mathf.Max(need[sd], Mathf.Clamp(found * Cage.FitMargin, distance, range));
-            }
+                found[c] = at;
+            });
+            for (int c = 0; c < found.Length; ++c)
+                if (found[c] >= 0f)
+                    need[cage.side[c]] = Mathf.Max(need[cage.side[c]], Mathf.Clamp(found[c] * Cage.FitMargin, distance, range));
             var reach = (float[])need.Clone();
             var sum = new float[sides]; var count = new int[sides];
             var side = cage.side;

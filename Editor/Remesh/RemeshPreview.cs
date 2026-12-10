@@ -567,12 +567,13 @@ namespace SashaRX.UnityMeshLab
         {
             int corners = geometry.indices.Length;
             var vertices = new Vector3[corners];
-            for (int c = 0; c < corners; ++c) {
-                if ((c & 255) == 0) token.ThrowIfCancellationRequested();
+            // A ray a corner, each on its own: on the cores (the tree is only read).
+            System.Threading.Tasks.Parallel.For(0, corners, new System.Threading.Tasks.ParallelOptions { CancellationToken = token,
+                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, c => {
                 Vector3 p = geometry.positions[geometry.indices[c]];
                 Vector3 dir = cage.directions[c] * sign;
                 vertices[c] = p + dir * FoldLimitedOffset(folds, p, dir, cage.reach[c]);
-            }
+            });
             return vertices;
         }
 
