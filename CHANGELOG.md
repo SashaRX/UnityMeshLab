@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
-- The triangle tree every ray and nearest-point query of the C# path goes through (`TriangleBvh`: Visibility, Light Probes, UV transfer, LOD measures, Foliage, collision checks) is built twice as fast: a box grows in place instead of through `Vector3.Min` / `Vector3.Max` copies, and the faces are binned along the three axes in one pass. The tree is the same node for node, so every answer is the same bit for bit. Outside Unity, a million triangles: 6.3 s → 3.2 s.
+- The triangle tree every ray and nearest-point query of the C# path goes through (`TriangleBvh`: Visibility, Light Probes, UV transfer, LOD measures, Foliage, collision checks) is built twice as fast: a box grows in place instead of through `Vector3.Min` / `Vector3.Max` copies, and the faces are binned along the three axes in one pass. The UV layout's tree (`TriangleBvh2D`: picking in the UV canvas, UV transfer) grows its boxes the same way. Each tree is the same node for node, so every answer is the same bit for bit. Outside Unity, a million triangles: 6.3 s → 3.2 s, and the UV tree 2.0 s → 0.3 s.
 - LOD Gen's measures of a level: the outline is drawn in its six views on the cores, and the two-sided distance asks the tree only whether the surface is within the largest distance so far before measuring a point in full (`TriangleBvh.AnyWithin`). The numbers are the same bit for bit. Outside Unity, a million triangles against a level of 62,000: outline 4.0 s → 1.4 s, distance 10.6 s → 5.0 s. Not run in Unity yet.
 
 ### Fixed
