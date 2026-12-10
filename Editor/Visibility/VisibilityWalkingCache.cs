@@ -311,6 +311,18 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // An asset saved without an import (a mesh in a .asset written by SaveAssets) sets its dirty count back to zero as a
+        // scene save does: the mesh reads kept by dirty count are read again. Nothing else is dropped: a save changes no mesh.
+        sealed class AssetSaves : UnityEditor.AssetModificationProcessor
+        {
+            static string[] OnWillSaveAssets(string[] paths)
+            {
+                if (paths != null && paths.Any(p => !string.IsNullOrEmpty(p) && !p.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)))
+                    VisibilityWalls.ForgetMeshes();
+                return paths;
+            }
+        }
+
         /// <summary>Counts an import, move or deletion among these paths of an asset a collider can be made of.</summary>
         internal static bool CountAssetChanges(IEnumerable<string> paths)
         {
