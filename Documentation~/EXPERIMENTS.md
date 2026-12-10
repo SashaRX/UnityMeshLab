@@ -1,5 +1,68 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Transfer checks against a synthetic reference (measurement only) — 2026-12-10
+
+Step 1.0 of the plan for a detector of faces that read the wrong part of LOD0:
+before any network, measure what the existing checks already catch. Nothing in the
+transfer changes; the harness lives in `Tests/Editor/SyntheticLodReference.cs`.
+
+A level is reduced from LOD0 by the LOD core with lightmap seams kept
+(`reachRatio` off). Every vertex of the level is then a LOD0 vertex, and LOD0's
+UV2 at that vertex is the reference: it does not come from the transfer. LOD0's
+UV2 is transferred onto the level by `GroupedShellTransfer.TransferWithDiagnostics`
+(no hints, clamped) and each face is classed by its farthest corner: aligned
+≤ 0.25 texel, shifted ≤ 1, wrong region beyond. Faces across two LOD0 charts or
+folded in the reference are counted apart. Three profiles: `lod0` (LOD0 onto
+itself), `kept` (vertices in place, `update` off), `moved` (LOD Gen's default,
+vertices moved, channels from the source vertex). Checks counted per face: the
+validator and each of its issues, shell status not `Accepted`, face anisotropy
+past `AutoTuneScore.PerfectAnisotropy`, the `LightmapUvQuality.CompareLods`
+match per face (three samples, 1 % of the diagonal, 0.01 of LOD0's UV2 box), and
+as a candidate the same projection past 1 texel.
+
+Found while building it:
+
+- `LodChain` takes a level as light as its error allows; `ratios` are ceilings.
+  At 2 % of the diagonal the first level of a box goes 1200 → 12 triangles and of
+  the barrier 1546 → 52, and later levels are no lighter. The levels here are
+  therefore set apart by error (0.2 / 0.5 / 1 / 2 % of the diagonal, one chain
+  run each, ratio 1); flat shapes still give one level.
+- Six test shapes (barrier, box, cylinder, sphere, sphere with small pieces, two
+  boxes sharing one UV0), atlas 1024. `lod0`: 16648 faces measured, all aligned
+  (worst 9.2e-5 texel); 2 barrier faces have no reference (folded in LOD0's own
+  UV2). `kept`, 14 levels: 8289 faces, all aligned to the bit. `moved`, 14
+  levels: 6682 faces, 5 in the wrong region (worst 1.9 texels), all on one level
+  (sphere with small pieces at 2 %). Two boxes on one UV0 do not confuse the
+  transfer. A level that keeps LOD0's vertices and UV0 is the easy case for a
+  transfer that matches by UV0: these shapes give almost no wrong faces to catch.
+- False alarms are what the shapes do show. On `lod0` 11516 of 16648 aligned
+  faces are raised by some check. `Inverted` tests UV2 winding alone and the
+  cylinder's and spheres' own UV2 is wound that way (544 of 576, 3968 of 3968,
+  6960 of 6960 on LOD0 onto itself). On the plain sphere every face sits in a shell
+  that is not `Accepted` although its UV2 is exact. The per-face LOD0 match raises aligned
+  faces of coarse curved levels (sphere at 2 %: 49 of 194 kept, 109 of 182 moved),
+  where a flat face's interior is far from the LOD0 surface it is projected to.
+- The 5 wrong faces were raised by `Inverted` and shell status, which raise every
+  face of that level, by the LOD0 match on 3 and by the 1-texel candidate on 2.
+  None was missed by all, on a sample too small to read.
+
+Not answered: the share of wrong-region faces the checks miss on real models.
+That needs `SyntheticLodReferenceCorpusTests` on the private furniture corpus
+(`Tools~/FurnitureCorpus/README.md`, "Synthetic reference") and
+`synthetic_reference.py` over its capture. If the corpus also gives next to no
+wrong faces on these profiles, the synthetic levels are too easy and the
+measurement needs targets whose UV0 differs from LOD0's, as hand-made LODs' does;
+no such profile is built here. The thresholds (0.25 and 1 texel) and the 10 %
+stop rule are proposals.
+
+Validation: `compile_check.py` passes for both FBX-define variants. The 27 tests
+of `SyntheticLodReferenceTests` (9 on arrays, 18 over the shapes) passed outside
+Unity in a throwaway NUnitLite runner built like `Tools~/CollisionBench`, with
+stand-ins for `Mesh` and the native xatlas library loaded; the runner is not part
+of this change and the numbers above come from it. `Tools~/FurnitureCorpus`
+unittest passes (7 new tests). Native Unity EditMode execution is pending; the
+corpus test has not been run anywhere.
+
 ## Repack: charts partly collapsed in UV0 reach the density — 2026-12-06
 
 Univer_Interior_Core LOD0 (log v1.2.243, SM_Univer_A_Interior_Blocking): the

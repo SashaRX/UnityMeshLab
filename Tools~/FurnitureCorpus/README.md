@@ -123,6 +123,55 @@ python Tools~/FurnitureCorpus/oversample.py D:/private-results/oversample.jsonl 
 
 It names no models and can be posted as a summary.
 
+## Synthetic reference
+
+The audit above has no truth labels: a map can look undistorted and still sample
+the wrong part of LOD0. `SyntheticLodReferenceCorpusTests.MeasureChecksOnPrivateFurnitureCorpus`
+measures the tool's checks against a reference instead. It reads only the `Name_LOD0`
+meshes of each FBX, prepares each as the audit does (UV0 edge weld, triangle
+pre-optimization, lightmap packed at 512) and transfers its UV2 onto:
+
+- `lod0`: LOD0 itself, the control;
+- `kept`: levels the LOD core reduces from it with the kept vertices left in place;
+- `moved`: the same levels as LOD Gen makes them by default, kept vertices moved to
+  hold the shape.
+
+Levels are set apart by the error they may make (0.2, 0.5, 1 and 2 % of the
+diagonal), since the LOD core takes a level as light as its error allows and a
+ratio is only a ceiling. Every vertex of a level is a LOD0 vertex, so LOD0's UV2 at
+that vertex is the reference; lightmap seams are kept, so a face does not join two
+charts. In `moved` the reference is the UV2 LOD Gen itself gives the level, not a
+point of LOD0's surface. A face is aligned when its farthest corner is within a
+quarter of a texel of the reference, shifted up to one texel, in the wrong region
+beyond that. Faces whose corners come from two LOD0 charts, or which are collapsed
+or turned over in the reference, are counted apart and not measured.
+
+Counted per face against that truth: the transfer validator (as one check and per
+issue), a target shell that was not accepted, stretch past the auto-tune bound, and
+the LOD0 match of the UV2 quality report (per face here; the tool reports its
+worst). `candidate:lod0-match-1-texel` is the same projection read in texels: it is
+not in the tool and is not counted among the existing checks.
+
+```powershell
+$env:MESHLAB_FURNITURE_CORPUS = 'D:/private-fixtures/Furniture'
+$env:MESHLAB_SYNTHETIC_REFERENCE_OUTPUT = 'D:/private-results/synthetic-reference.jsonl'
+# Optional: per-face error, truth and check flags in every row (large files).
+$env:MESHLAB_SYNTHETIC_REFERENCE_FACES = '1'
+# Run the EditMode test above in the isolated project, then:
+python Tools~/FurnitureCorpus/synthetic_reference.py D:/private-results/synthetic-reference.jsonl --out D:/private-results/synthetic-reference
+```
+
+`synthetic_reference.md` names no models: faces per profile, then for each check how
+many wrong-region, shifted and aligned faces it raised, and the share of wrong-region
+faces no existing check raised. A check that raises most aligned faces says nothing
+by catching the wrong ones, so read both columns. With no wrong-region faces in the
+capture the shares are `n/a`: such a run says nothing about what the checks miss.
+The 10 % stop rule it prints is the plan's proposal, not a decision. The levels keep
+LOD0's UV0 at every vertex, which hand-made LODs do not; a clean result here does not
+carry over to them.
+
+The shapes in `SyntheticLodReferenceTests` run the same measure without the corpus.
+
 ## Optional SLIM control
 
 Reuse the separately installed libigl/NumPy/SciPy/Matplotlib environment described
