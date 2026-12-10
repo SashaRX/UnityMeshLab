@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Changed
+- Vertex paint / Vertex AO blur along edges: finding the vertices on one point (a seam's two sides) looks only into the cells around a vertex that a match can be in, instead of all 27, and each pass runs on the cores, a core left to the editor. Every match is found as before and in the same order, so the values are the same bit for bit. Outside Unity, a million vertices on seams, five passes: 5.4 s → 0.8 s; ten passes over half a million vertices: 3.1 s → 0.6 s. Not run in Unity yet.
+
+### Changed
 - Cleanup / Prepare mesh checks: the non-manifold edge check keeps an edge's count and first face in one map made big enough at once (it kept two and filtered them afterwards), and the flipped-face check keeps a face's neighbours in three fixed slots instead of a list per face. The duplicate-face and short-edge checks make their sets big enough at once. Each check finds the same edges and faces in the same order. Outside Unity, a mesh of a million triangles: non-manifold edges 675 → 268 ms, flipped faces 518 → 378 ms. Not run in Unity yet.
 
 ### Changed
