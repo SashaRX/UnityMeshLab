@@ -179,6 +179,45 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TrustedViewsStopAtTheNearestEyesAfterGpuMiss()
+        {
+            var scene = VisibilityGpuFixture.Scene();
+            var settings = VisibilityGpuFixture.Settings();
+            settings.trustViews = true;
+            var gpu = VisibilityGpuFixture.RunMiss(scene, settings, out var progress);
+
+            Assert.AreEqual(VisibilityState.Hidden, gpu.state, "Only the far eye sees it through the slit: trusting the views misses it.");
+            Assert.AreEqual(8192L, progress.rays, "256 nearest eyes x 32 points, the far eye untried.");
+            Assert.AreEqual(1, progress.byRender);
+            Assert.AreEqual(1, progress.trustedHidden);
+        }
+
+        [Test]
+        public void TrustedViewsStillTryEveryEyeForSeeThroughAndNarrowTargets()
+        {
+            foreach (var scene in new[] { VisibilityGpuFixture.Scene(seeThrough: true), VisibilityGpuFixture.Scene(targetHalfSize: .05f) })
+            {
+                var settings = VisibilityGpuFixture.Settings();
+                settings.trustViews = true;
+                var gpu = VisibilityGpuFixture.RunMiss(scene, settings, out var progress);
+                Assert.AreEqual(1, gpu.seen, "Glass and narrow objects are not trusted to the views.");
+                Assert.AreEqual(8224L, progress.rays);
+                Assert.AreEqual(0, progress.trustedHidden);
+            }
+        }
+
+        [Test]
+        public void TrustedViewsLeaveARunWithoutViewsAsItWas()
+        {
+            var scene = VisibilityGpuFixture.Scene();
+            var settings = VisibilityGpuFixture.Settings();
+            settings.trustViews = true;
+            var rays = VisibilityGpuFixture.Run(scene, settings, out var progress);
+            Assert.AreEqual(1, rays.seen, "No views: every eye is tried.");
+            Assert.AreEqual(8224L, progress.rays);
+        }
+
+        [Test]
         public void SeeThroughTargetStillUsesAllEyesAfterGpuMiss()
         {
             var scene = VisibilityGpuFixture.Scene(seeThrough: true);
