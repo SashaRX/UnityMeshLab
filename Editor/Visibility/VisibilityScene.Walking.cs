@@ -576,10 +576,9 @@ namespace SashaRX.UnityMeshLab
                 string name = scene.name;
                 if (SceneManager.sceneCount > 1)
                 {
-                    Begin(name, "A* graph: read");
                     var astar = new List<ProbeTriangle>();
                     string named = null;
-                    var read = ProbeAstarCapture.Capturing(scene, astarType, astar, unwalkable, found => named = found, Due);
+                    var read = AstarRead(scene, astarType, astar, unwalkable, found => named = found);
                     while (read.MoveNext()) yield return progress;
                     // Unity's triangulation is of every open scene together and says no triangle's scene: with others open it
                     // is not taken (the run builds the walking from this scene's colliders instead).
@@ -603,9 +602,16 @@ namespace SashaRX.UnityMeshLab
                     source("Unity's baked NavMesh");
                     yield break;
                 }
-                Begin(name, "A* graph: read");
-                var graph = ProbeAstarCapture.Capturing(scene, astarType, local, unwalkable, source, Due);
+                var graph = AstarRead(scene, astarType, local, unwalkable, source);
                 while (graph.MoveNext()) yield return progress;
+            }
+
+            // A scene's A* graph in steps, each part of it timed as its own (its cache is read on a worker).
+            IEnumerator<float> AstarRead(Scene scene, Type astarType, List<ProbeTriangle> into, List<ProbeTriangle> unwalkable, Action<string> source)
+            {
+                var part = Begin(scene.name, "A* graph: read");
+                return ProbeAstarCapture.Capturing(scene, astarType, into, unwalkable, source, Due,
+                    stage => part = Begin(scene.name, stage), ms => Timings.Worker(part, ms), cancel.Token);
             }
 
             // HasOwnBake in steps: a NavMeshSurface with data (the hierarchy walked, inactive objects too), else the scene file
