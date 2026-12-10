@@ -1872,12 +1872,17 @@ namespace SashaRX.UnityMeshLab
             seedFace = seedFace ?? new Dictionary<Mesh, float[]>();
             if (UiJob.BusyReason is string busy)
             {
-                // The strip is taken: the bake waits for it rather than hold the editor.
-                foreach (var batch in batches)
-                    DisposeBatchTemporaryMeshes(batch);
-                bakeStopwatch = null;
-                UvtLog.Warn("[Vertex AO] The CPU bake did not start: " + busy);
-                Repaint();
+                // The strip is taken (a GPU bake failed while another job ran): the bake waits for it, never holding
+                // the editor, and starts once it is free.
+                UvtLog.Info("[Vertex AO] The CPU bake waits: " + busy);
+                EditorApplication.CallbackFunction waiting = null;
+                waiting = () =>
+                {
+                    if (UiJob.BusyReason != null) return;
+                    EditorApplication.update -= waiting;
+                    StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+                };
+                EditorApplication.update += waiting;
                 return;
             }
             StartCpuJob(batches, settings, entries, seedRaw, seedFace);
