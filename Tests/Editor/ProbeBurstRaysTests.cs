@@ -14,6 +14,19 @@ namespace SashaRX.UnityMeshLab.Tests
     {
         private static IDisposable CompilerScope() => ProbeRayAcceleration.beginTestScope?.Invoke();
 
+        // The indexes here hold the kernel to the managed walk: Embree, which answers first where its plugin loads, stays off.
+        private bool _useNative;
+
+        [SetUp]
+        public void PinManagedTree()
+        {
+            _useNative = TriangleRays.UseNative;
+            TriangleRays.UseNative = false;
+        }
+
+        [TearDown]
+        public void RestoreTree() => TriangleRays.UseNative = _useNative;
+
         // Inside the compiler's test scope. Ignored without com.unity.burst or with its compilation off; with it on, the kernels
         // must run compiled.
         private static void RequireCompiledBurst()

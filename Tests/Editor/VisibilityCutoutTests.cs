@@ -147,9 +147,16 @@ namespace SashaRX.UnityMeshLab.Tests
                 foreach (bool useNative in new[] { true, false })
                 {
                     TriangleRays.UseNative = useNative;
-                    var through = VisibilityAnalysis.Run(WallWithHole(true), NoJump(), new VisibilityProgress(), CancellationToken.None)[0];
+                    // A pass through the managed tree where Embree was asked would pass this test twice on one path:
+                    // the run says which path it took, and it is the one asked wherever the plugin ships.
+                    bool embree = useNative && PluginShips;
+                    var throughProgress = new VisibilityProgress();
+                    var through = VisibilityAnalysis.Run(WallWithHole(true), NoJump(), throughProgress, CancellationToken.None)[0];
+                    Assert.AreEqual(embree, throughProgress.embreeOn, "native " + useNative + ": the path the run took");
                     Assert.AreEqual(VisibilityState.Visible, through.state, "native " + useNative);
-                    var solid = VisibilityAnalysis.Run(WallWithHole(false), NoJump(), new VisibilityProgress(), CancellationToken.None)[0];
+                    var solidProgress = new VisibilityProgress();
+                    var solid = VisibilityAnalysis.Run(WallWithHole(false), NoJump(), solidProgress, CancellationToken.None)[0];
+                    Assert.AreEqual(embree, solidProgress.embreeOn, "native " + useNative + ": the path the run took");
                     Assert.AreEqual(VisibilityState.Hidden, solid.state, "native " + useNative);
                 }
             }
@@ -159,7 +166,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void EmbreeOpensTheHolesAsTheManagedTreeDoes()
         {
-            if (!TriangleRays.NativeAvailable) Assert.Ignore("The meshlab-rays plugin is not in this package.");
+            RequireEmbree();
             var (vertices, uvs, triangles) = Wall(1f, 1f);
             // A 4 × 4 mask with scattered holes, tiled twice and offset, Mirror on one axis: every part of Texel is used.
             var texels = new byte[16];
@@ -180,6 +187,151 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(m, rays.Occluded(from, Vector3.forward, 5f), $"line from {from}");
             }
             Assert.Greater(open, 400, "the holes let lines through");
+        }
+
+        // The editors the meshlab-rays plugin ships for (Windows, Linux): there a missing plugin is a failure, not a pass
+        // on the managed tree. Elsewhere (macOS) Embree is not expected.
+        static bool PluginShips =>
+            Application.platform == RuntimePlatform.WindowsEditor || Application.platform == RuntimePlatform.LinuxEditor;
+
+        internal static void RequireEmbree()
+        {
+            if (!PluginShips) Assert.Ignore("meshlab-rays ships for Windows and Linux only; " + Application.platform + " runs the managed tree.");
+            Assert.IsTrue(TriangleRays.NativeAvailable,
+                "meshlab-rays does not load on " + Application.platform + " (missing, or another ABI): " +
+                "every Embree answer would come from the managed tree.");
+        }
+
+        // A cutout wall with many holes over a row of panels: some seen through holes, some behind solid texels, some in part.
+        internal static VisibilityScene ScreenOfHoles(int seed)
+        {
+            var (wall, wallUvs, wallTriangles) = Wall(10f, 20f, 1.7f);
+            var vertices = new List<Vector3>(wall);
+            var uvs = new List<Vector2>(wallUvs);
+            var occluders = new List<int>(wallTriangles);
+            var rnd = new System.Random(seed);
+            const int side = 16;
+            var texels = new byte[side * side];
+            for (int i = 0; i < texels.Length; i++) texels[i] = (byte)(rnd.NextDouble() < .3 ? 0 : 255);
+            var panels = new List<(int first, int[] triangles)>();
+            for (int i = 0; i < 9; i++)
+            {
+                float x = -6f + 1.5f * i, y = .8f + .3f * (i % 4);
+                int first = vertices.Count;
+                vertices.AddRange(new[] { new Vector3(x - .4f, y, 14f), new Vector3(x + .4f, y, 14f), new Vector3(x + .4f, y + .8f, 14f), new Vector3(x - .4f, y + .8f, 14f) });
+                uvs.AddRange(new Vector2[4]);
+                var triangles = new[] { first, first + 2, first + 1, first, first + 3, first + 2 };
+                occluders.AddRange(triangles);
+                panels.Add((first, triangles));
+            }
+            var clip = Clip(occluders.Count / 3, uvs.ToArray(), texels, side, side);
+            for (int t = 2; t < clip.maskOf.Length; t++) clip.maskOf[t] = -1;
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = occluders.ToArray(), clip = clip,
+                ground = new[] { new Vector3(-1f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(0f, 0f, 2f) }, spacingUsed = 2f,
+            };
+            for (int i = 0; i < panels.Count; i++)
+            {
+                var (first, triangles) = panels[i];
+                var centre = (vertices[first] + vertices[first + 2]) * .5f;
+                scene.targets.Add(new VisibilityTarget
+                {
+                    name = "panel " + i, path = "panel " + i, triangles = triangles, triangleCount = 2,
+                    bounds = new Bounds(centre, new Vector3(.8f, .8f, .01f)), renderers = new Renderer[0],
+                    vertexStart = first, vertexEnd = first + 4,
+                });
+            }
+            return scene;
+        }
+
+        static (List<VisibilityResult> results, VisibilityProgress progress) RunOn(VisibilityRayBench.RayPath path, VisibilityScene scene)
+        {
+            using (VisibilityRayBench.Use(path))
+            {
+                var progress = new VisibilityProgress();
+                var results = VisibilityAnalysis.Run(scene, NoJump(), progress, CancellationToken.None);
+                Assert.IsNull(VisibilityRayBench.Invalid(path, progress), path + " ran another path");
+                return (results, progress);
+            }
+        }
+
+        [Test]
+        public void EmbreeAndBurstSeeThroughTheSameHoles()
+        {
+            RequireEmbree();
+            using var compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
+            VisibilityBurstRaysTests.RequireCompiledBurst();
+            foreach (int seed in new[] { 3, 11, 29 })
+            {
+                var (embree, embreeProgress) = RunOn(VisibilityRayBench.RayPath.Embree, ScreenOfHoles(seed));
+                var (burst, burstProgress) = RunOn(VisibilityRayBench.RayPath.Burst, ScreenOfHoles(seed));
+                Assert.IsTrue(embreeProgress.embreeOn && !embreeProgress.burstOn, "Embree run in Embree");
+                Assert.IsTrue(!burstProgress.embreeOn && burstProgress.burstOn && burstProgress.burstObjects > 0, "Burst run compiled");
+                Assert.AreEqual(embree.Count, burst.Count);
+                int seen = 0, hidden = 0;
+                for (int i = 0; i < embree.Count; i++)
+                {
+                    // The two trees may part on a line through an edge or a texel border (ties): a sample or two, never
+                    // a state of its own. Same samples, same state.
+                    string what = $"seed {seed}, {embree[i].target.name}";
+                    Assert.AreEqual(burst[i].samples, embree[i].samples, what);
+                    Assert.LessOrEqual(Mathf.Abs(burst[i].seen - embree[i].seen), Mathf.Max(1, embree[i].samples / 50), what + ": points seen");
+                    if (burst[i].seen == embree[i].seen) Assert.AreEqual(burst[i].state, embree[i].state, what);
+                    Assert.AreEqual(burst[i].underGround, embree[i].underGround, what);
+                    if (embree[i].state == VisibilityState.Hidden) hidden++;
+                    else seen++;
+                }
+                Assert.Greater(seen + hidden, 0);
+            }
+        }
+
+        [Test]
+        public void TheEmbreeAndBurstPathsSeeTheCutoutWallsHoleAlike()
+        {
+            RequireEmbree();
+            using var compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
+            VisibilityBurstRaysTests.RequireCompiledBurst();
+            foreach (var path in new[] { VisibilityRayBench.RayPath.Embree, VisibilityRayBench.RayPath.Burst, VisibilityRayBench.RayPath.Managed })
+            {
+                Assert.AreEqual(VisibilityState.Visible, RunOn(path, WallWithHole(true)).results[0].state, path + " through the hole");
+                Assert.AreEqual(VisibilityState.Hidden, RunOn(path, WallWithHole(false)).results[0].state, path + " behind solid texels");
+            }
+        }
+
+        [Test]
+        public void TheBenchRejectsARunThroughAFallback()
+        {
+            var embree = new VisibilityProgress { embreeOn = true };
+            var burst = new VisibilityProgress { burstOn = true, burstObjects = 3 };
+            var burstHalfManaged = new VisibilityProgress { burstOn = true, burstObjects = 3, burstManaged = 1 };
+            var managed = new VisibilityProgress();
+            Assert.IsNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Embree, embree));
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Embree, managed), "Embree asked, the managed tree answered");
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Embree, burst), "Embree asked, Burst answered");
+            Assert.IsNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, burst));
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, embree), "Burst asked, Embree answered");
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, managed), "Burst asked, no kernel");
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, burstHalfManaged), "Burst asked, its managed copy ran");
+            Assert.IsNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Managed, managed));
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Managed, embree));
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Managed, burst));
+            CollectionAssert.AreEqual(new[] { VisibilityRayBench.RayPath.Burst, VisibilityRayBench.RayPath.Embree },
+                VisibilityRayBench.ParsePaths(" burst, EMBREE "));
+            Assert.Throws<System.ArgumentException>(() => VisibilityRayBench.ParsePaths("embree,optix"));
+        }
+
+        [Test]
+        public void TheBenchPathSwitchesComeBackAsTheyWere()
+        {
+            bool native = TriangleRays.UseNative, off = VisibilityRayAcceleration.off;
+            using (VisibilityRayBench.Use(VisibilityRayBench.RayPath.Managed))
+            {
+                Assert.IsFalse(TriangleRays.UseNative);
+                Assert.IsTrue(VisibilityRayAcceleration.off);
+            }
+            Assert.AreEqual(native, TriangleRays.UseNative);
+            Assert.AreEqual(off, VisibilityRayAcceleration.off);
         }
 
         [Test]

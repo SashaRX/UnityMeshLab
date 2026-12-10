@@ -54,6 +54,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         private Table _table;
+        private Table _triangles;
 
         public ProbeSourceFilter(Func<int, bool> accepts) => Accepts = accepts ?? throw new ArgumentNullException(nameof(accepts));
 
@@ -69,11 +70,25 @@ namespace SashaRX.UnityMeshLab
             Volatile.Write(ref _table, table);
             return table.accept;
         }
+
+        // The verdict per triangle of this index, for the Embree scene (TriangleRays' allowed), built on its first query.
+        internal byte[] TrianglesFor(ProbeGeometryIndex index)
+        {
+            var table = Volatile.Read(ref _triangles);
+            if (table != null && table.index == index)
+                return table.accept;
+            table = new Table(index, index.TriangleTable(Accepts));
+            Volatile.Write(ref _triangles, table);
+            return table.accept;
+        }
     }
 
-    // The probes' view of the package's TriangleBvh: hits carry the triangle's normal and source, and a query can be limited to
-    // some sources (e.g. the room shell) without a second tree. Queries run in the Burst kernel when com.unity.burst is in the
-    // project (ProbeRayAcceleration), with the managed walk's answers.
+    // The probes' view of the package's triangle trees: hits carry the triangle's normal and source, and a query can be limited
+    // to some sources (e.g. the room shell) without a second tree. Queries run in Embree when the meshlab-rays plugin loads
+    // (TriangleRays: the answers agree with the tree's up to ties and the last bits of a distance), else in the Burst kernel
+    // when com.unity.burst is in the project (ProbeRayAcceleration), with the managed walk's answers bit for bit, else in C#.
+    // A one-off filter (a Func, not a ProbeSourceFilter) walks the managed tree, built on its first such query when Embree
+    // answers the rest.
     internal sealed class ProbeGeometryIndex
     {
         // A ray starts on or next to a surface often (a probe candidate on a wall): hits nearer than this are that surface.
@@ -82,13 +97,19 @@ namespace SashaRX.UnityMeshLab
         // Sources spread wider than this get no table: a filtered query stays managed.
         private const int MaxTableSpan = 1 << 24;
 
-        private readonly TriangleBvh _bvh;
+        // Embree's scene, or null when the plugin is missing (or turned off): then the tree answers everything.
+        private readonly TriangleRays _rays;
+        private readonly Lazy<TriangleBvh> _tree;
         private readonly Vector3[] _normals;
         private readonly int[] _sources;
         // The sources met in the triangles, each once, and their span; read by a filter's table.
         private readonly int[] _sourceSet;
         private readonly int _firstSource, _lastSource;
-        private readonly int _pathNodes;
+
+        private TriangleBvh Tree => _tree.Value;
+
+        /// <summary>Whether the queries run in Embree (the meshlab-rays plugin).</summary>
+        internal bool Native => _rays != null;
 
         public ProbeGeometryIndex(ProbeTriangle[] triangles, CancellationToken cancel)
         {
@@ -107,8 +128,17 @@ namespace SashaRX.UnityMeshLab
             }
             for (int i = 0; i < indices.Length; i++)
                 indices[i] = i;
-            _bvh = new TriangleBvh(vertices, indices, cancel);
-            _pathNodes = _bvh.PathNodes;
+            var rays = TriangleRays.Build(vertices, indices, cancel);
+            if (rays.Native)
+            {
+                _rays = rays;
+                _tree = new Lazy<TriangleBvh>(() => new TriangleBvh(vertices, indices), LazyThreadSafetyMode.ExecutionAndPublication);
+            }
+            else
+            {
+                var managed = rays.Managed;
+                _tree = new Lazy<TriangleBvh>(() => managed);
+            }
             _sourceSet = new HashSet<int>(_sources).ToArray();
             _firstSource = _sourceSet.Length > 0 ? _sourceSet.Min() : 0;
             _lastSource = _sourceSet.Length > 0 ? _sourceSet.Max() : -1;
@@ -126,6 +156,27 @@ namespace SashaRX.UnityMeshLab
             return table;
         }
 
+        // A filter's verdict per triangle of this index.
+        internal byte[] TriangleTable(Func<int, bool> accepts)
+        {
+            var bySource = SourceTable(accepts);
+            Dictionary<int, bool> verdicts = null;
+            if (bySource == null)
+            {
+                verdicts = new Dictionary<int, bool>(_sourceSet.Length);
+                foreach (int source in _sourceSet)
+                    verdicts[source] = accepts(source);
+            }
+            var table = new byte[_sources.Length];
+            for (int i = 0; i < table.Length; i++)
+            {
+                int source = _sources[i];
+                bool takes = bySource != null ? bySource[source - _firstSource] != 0 : verdicts[source];
+                table[i] = takes ? (byte)1 : (byte)0;
+            }
+            return table;
+        }
+
         public bool Nearest(Vector3 p, float radius, out ProbeSurfaceHit hit) => Nearest(p, radius, out hit, (ProbeSourceFilter)null);
 
         // A one-off filter stays managed; a filter used for many queries goes as a ProbeSourceFilter.
@@ -133,21 +184,26 @@ namespace SashaRX.UnityMeshLab
         {
             if (sourceFilter == null)
                 return Nearest(p, radius, out hit);
-            var found = _bvh.FindNearestInGroups(p, radius, _sources, sourceFilter);
+            var found = Tree.FindNearestInGroups(p, radius, _sources, sourceFilter);
             return NearestHit(radius, found.triangleIndex, found.point, found.distSq, out hit);
         }
 
         public bool Nearest(Vector3 p, float radius, out ProbeSurfaceHit hit, ProbeSourceFilter filter)
         {
+            if (_rays != null)
+            {
+                var near = _rays.FindNearest(p, radius, filter?.TrianglesFor(this));
+                return NearestHit(radius, near.triangleIndex, near.point, near.distSq, out hit);
+            }
             var kernel = ProbeRayAcceleration.Nearest;
             var accept = kernel != null && filter != null ? filter.TableFor(this) : null;
             if (kernel == null || (filter != null && accept == null))
             {
-                var found = _bvh.FindNearestInGroups(p, radius, _sources, filter?.Accepts);
+                var found = Tree.FindNearestInGroups(p, radius, _sources, filter?.Accepts);
                 return NearestHit(radius, found.triangleIndex, found.point, found.distSq, out hit);
             }
-            var query = new ProbeRayAcceleration.Query { origin = p, reach = radius, pathNodes = _pathNodes, firstSource = _firstSource };
-            var answer = kernel(_bvh, _sources, accept, in query);
+            var query = new ProbeRayAcceleration.Query { origin = p, reach = radius, pathNodes = Tree.PathNodes, firstSource = _firstSource };
+            var answer = kernel(Tree, _sources, accept, in query);
             return NearestHit(radius, answer.triangle, answer.point, answer.distSq, out hit);
         }
 
@@ -176,24 +232,29 @@ namespace SashaRX.UnityMeshLab
         {
             if (sourceFilter == null)
                 return Ray(origin, direction, distance, out hit);
-            var found = _bvh.RaycastInGroups(origin, direction, distance, MinRayDistance, _sources, sourceFilter);
+            var found = Tree.RaycastInGroups(origin, direction, distance, MinRayDistance, _sources, sourceFilter);
             return RayHit(origin, direction, distance, found.triangleIndex, found.t, out hit);
         }
 
         public bool Ray(Vector3 origin, Vector3 direction, float distance, out ProbeSurfaceHit hit, ProbeSourceFilter filter)
         {
+            if (_rays != null)
+            {
+                var near = _rays.Raycast(origin, direction, distance, MinRayDistance, filter?.TrianglesFor(this));
+                return RayHit(origin, direction, distance, near.triangleIndex, near.t, out hit);
+            }
             var kernel = ProbeRayAcceleration.Ray;
             var accept = kernel != null && filter != null ? filter.TableFor(this) : null;
             if (kernel == null || (filter != null && accept == null))
             {
-                var found = _bvh.RaycastInGroups(origin, direction, distance, MinRayDistance, _sources, filter?.Accepts);
+                var found = Tree.RaycastInGroups(origin, direction, distance, MinRayDistance, _sources, filter?.Accepts);
                 return RayHit(origin, direction, distance, found.triangleIndex, found.t, out hit);
             }
             var query = new ProbeRayAcceleration.Query
             {
-                origin = origin, direction = direction, reach = distance, minDistance = MinRayDistance, pathNodes = _pathNodes, firstSource = _firstSource,
+                origin = origin, direction = direction, reach = distance, minDistance = MinRayDistance, pathNodes = Tree.PathNodes, firstSource = _firstSource,
             };
-            var answer = kernel(_bvh, _sources, accept, in query);
+            var answer = kernel(Tree, _sources, accept, in query);
             return RayHit(origin, direction, distance, answer.triangle, answer.t, out hit);
         }
 

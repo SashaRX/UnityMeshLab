@@ -178,6 +178,49 @@ namespace SashaRX.UnityMeshLab.Tests
             return triangles[0].normal;
         }
 
+        // Embree (where the meshlab-rays plugin loads) and the managed tree on the same soup: the same distances, filtered by
+        // source and not, rays starting on a surface included.
+        [Test]
+        public void EmbreeAnswersAsTheManagedTree()
+        {
+            if (!TriangleRays.NativeAvailable) Assert.Ignore("The meshlab-rays plugin is not loaded here.");
+            var random = new System.Random(19);
+            var triangles = RandomSoup(random, 800);
+            bool useNative = TriangleRays.UseNative;
+            ProbeGeometryIndex embree, managed;
+            try
+            {
+                TriangleRays.UseNative = true;
+                embree = new ProbeGeometryIndex(triangles, CancellationToken.None);
+                TriangleRays.UseNative = false;
+                managed = new ProbeGeometryIndex(triangles, CancellationToken.None);
+            }
+            finally { TriangleRays.UseNative = useNative; }
+            Assert.IsTrue(embree.Native);
+            Assert.IsFalse(managed.Native);
+            var odd = new ProbeSourceFilter(source => (source & 1) == 1);
+            foreach (var filter in new[] { null, odd })
+            {
+                for (int i = 0; i < 400; i++)
+                {
+                    var origin = i % 4 == 0 ? triangles[random.Next(triangles.Length)].Center : RandomPoint(random, 6f);
+                    var direction = RandomPoint(random, 1f).normalized;
+                    bool a = embree.Ray(origin, direction, 20f, out var hitA, filter);
+                    bool b = managed.Ray(origin, direction, 20f, out var hitB, filter);
+                    Assert.AreEqual(b, a, "ray {0}", i);
+                    if (a) Assert.AreEqual(hitB.distance, hitA.distance, Epsilon, "ray {0}", i);
+                    if (a && filter != null) Assert.IsTrue(filter.Accepts(hitA.source), "ray {0} met a source the filter leaves out", i);
+
+                    var p = RandomPoint(random, 6f);
+                    a = embree.Nearest(p, 3f, out hitA, filter);
+                    b = managed.Nearest(p, 3f, out hitB, filter);
+                    Assert.AreEqual(b, a, "point {0}", i);
+                    if (a) Assert.AreEqual(hitB.distance, hitA.distance, Epsilon, "point {0}", i);
+                    if (a && filter != null) Assert.IsTrue(filter.Accepts(hitA.source), "point {0} found a source the filter leaves out", i);
+                }
+            }
+        }
+
         private static ProbeTriangle[] RandomSoup(System.Random random, int count) =>
             Enumerable.Range(0, count).Select(i =>
             {

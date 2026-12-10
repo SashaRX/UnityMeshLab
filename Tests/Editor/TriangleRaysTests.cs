@@ -173,9 +173,11 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AnIndexOutOfRangeStaysOnTheManagedTree()
         {
+            // The plugin never takes it: the managed tree gets it and refuses it as it always has.
             var vertices = new[] { Vector3.zero, Vector3.right, Vector3.forward };
-            using var rays = TriangleRays.Build(vertices, new[] { 0, 1, 2, 0, 2, 7 });
-            Assert.IsFalse(rays.Native, "the native scene takes no index past the vertices");
+            var triangles = new[] { 0, 1, 2, 0, 2, 7 };
+            Assert.Throws<System.IndexOutOfRangeException>(() => new TriangleBvh(vertices, triangles));
+            Assert.Throws<System.IndexOutOfRangeException>(() => TriangleRays.Build(vertices, triangles));
         }
 
         [Test]
