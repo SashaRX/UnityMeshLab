@@ -97,12 +97,11 @@ namespace SashaRX.UnityMeshLab
             int tiles = n / 4;
             vertices = new Vector3[tiles * tiles * 25];
             triangles = new int[tiles * tiles * 96];
-            var rnd = new System.Random(5);
             int v = 0, k = 0;
             for (int ty = 0; ty < tiles; ty++)
                 for (int tx = 0; tx < tiles; tx++)
                 {
-                    float lift = (float)rnd.NextDouble() * .02f;
+                    float lift = ((tx * 73856093 ^ ty * 19349663) & 1023) / 1023f * .02f;   // a fixed lift per tile
                     int first = v;
                     for (int y = 0; y <= 4; y++)
                         for (int x = 0; x <= 4; x++)
