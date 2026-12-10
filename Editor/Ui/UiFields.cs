@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab
         internal static void EndColumn(float outer) => column = outer;
 
         internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth) =>
-            GUILayout.Label(new GUIContent(label, tooltip), GUILayout.Width(width));
+            GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(width));
 
         internal static float Float(string label, string tooltip, float value)
         {

@@ -85,6 +85,9 @@ namespace SashaRX.UnityMeshLab
         /// The eye in the gutter: drawn while the object is hidden (or holds hidden objects) or the row is under the cursor;
         /// answers a click. Visibility.None draws nothing and takes no click.
         /// </summary>
+        const string EyeTooltipEnd = " in the Scene view, with everything below it (Alt + click: the object alone)";
+        const string ShowTooltip = "Show" + EyeTooltipEnd, HideTooltip = "Hide" + EyeTooltipEnd;
+
         internal static bool Eye(Rect rect, Visibility state, bool hovered)
         {
             if (state == Visibility.None) return false;
@@ -103,8 +106,7 @@ namespace SashaRX.UnityMeshLab
                 image = Icon(overEye ? icon + "_hover" : icon);
             }
             bool hidden = state == Visibility.Hidden || state == Visibility.HiddenMixed;
-            return GUI.Button(rect, new GUIContent(image, (hidden ? "Show" : "Hide") +
-                " in the Scene view, with everything below it (Alt + click: the object alone)"), GUIStyle.none);
+            return GUI.Button(rect, UiContent.Temp(image, hidden ? ShowTooltip : HideTooltip), GUIStyle.none);
         }
 
         /// <summary>An object's scene visibility, Mixed when the objects below it are not all as it is.</summary>
