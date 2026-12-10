@@ -45,6 +45,8 @@ namespace SashaRX.UnityMeshLab
             internal int voxelTriangles, triangles;
         }
 
+        static readonly object VoxelGate = new object();
+
         internal const int MinResolution = 8;
         internal const int MaxResolution = 256;
 
@@ -63,6 +65,13 @@ namespace SashaRX.UnityMeshLab
             result.tolerance = settings.tolerance * diagonal;
 
             RemeshNative.IndexedMesh voxels;
+            // One shell is filled at a time: the native voxel remesh is not known to be safe from two threads and holds
+            // a large grid. The rest of a wrap, the simplification and its checks, runs beside other parts' builds.
+            while (!Monitor.TryEnter(VoxelGate, 100))
+            {
+                cancel.ThrowIfCancellationRequested();
+                progress?.Invoke(0); // waiting is no stall
+            }
             try
             {
                 RemeshNative.CheckAvailable(() => { });
@@ -72,6 +81,10 @@ namespace SashaRX.UnityMeshLab
             {
                 result.error = "The voxel shell could not be made: " + e.Message;
                 return result;
+            }
+            finally
+            {
+                Monitor.Exit(VoxelGate);
             }
             cancel.ThrowIfCancellationRequested();
             progress?.Invoke(.5f);
