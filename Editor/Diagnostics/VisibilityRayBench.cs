@@ -285,7 +285,7 @@ namespace SashaRX.UnityMeshLab
                     .Append(",\"objects\":").Append(scene.targets.Count)
                     .Append(",\"eyes\":").Append(scene.eyes?.Length ?? 0).Append("}");
                 json.Append(",\"runs\":[").Append(string.Join(",", runs.Select(RunJson))).Append("]");
-                json.Append(",\"paths\":{").Append(string.Join(",", paths.Select(p => VisibilityWalkingBench.Quote(p.ToString()) + ":" + Summary(measured.Where(r => r.path == p).ToList())))).Append("}");
+                json.Append(",\"paths\":{").Append(string.Join(",", paths.Select(p => VisibilityWalkingBench.Quote(p.ToString()) + ":" + Summary(measured.Where(r => r.path == p && r.invalid == null).ToList())))).Append("}");
                 var first = paths.ToDictionary(p => p, p => measured.FirstOrDefault(r => r.path == p && r.invalid == null));
                 var pairs = new List<string>();
                 var csvPaths = paths.Where(p => first[p] != null).ToArray();
