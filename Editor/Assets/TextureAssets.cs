@@ -69,6 +69,25 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The pixels as a PNG straight from the buffer (bottom row first, as <see cref="EncodePng"/> takes them), with
+        /// no texture: <see cref="ImageConversion.EncodeArrayToPNG"/> is safe on a worker. Null for a missing or
+        /// mis-sized buffer.
+        /// </summary>
+        internal static byte[] EncodePngPixels(Color32[] pixels, int width, int height)
+        {
+            if (pixels == null || pixels.Length != width * height) return null;
+            return ImageConversion.EncodeArrayToPNG(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
+        }
+
+        /// <summary>The HDR pixels as a float EXR straight from the buffer, as <see cref="EncodeExr"/> writes them; safe on a worker.</summary>
+        internal static byte[] EncodeExrPixels(Color[] pixels, int width, int height)
+        {
+            if (pixels == null || pixels.Length != width * height) return null;
+            return ImageConversion.EncodeArrayToEXR(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32B32A32_SFloat,
+                (uint)width, (uint)height, 0, Texture2D.EXRFlags.OutputAsFloat);
+        }
+
+        /// <summary>
         /// The pixels as a run-length encoded true-colour TGA: image type 10, 24-bit BGR, bottom-left origin.
         /// Packets stay within scanlines and hold at most 128 pixels; no gamma conversion and no alpha. Pure
         /// data, safe on a worker; <paramref name="token"/> is looked at once per scanline.

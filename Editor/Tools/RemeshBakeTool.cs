@@ -490,7 +490,8 @@ namespace SashaRX.UnityMeshLab
                 else if (node.syntheticFaces[f] < 0) ++mixed;
             }
             EditorGUILayout.LabelField($"{synthetic} closure · {mixed} mixed · {selected} selected", EditorStyles.wordWrappedMiniLabel);
-            using (new EditorGUI.DisabledScope(pipeline.IsRunning)) {
+            // The save job reads the nodes' meshes and maps: nothing here changes them while it runs.
+            using (new EditorGUI.DisabledScope(pipeline.IsRunning || Busy)) {
                 maximumClosureArea = Mathf.Max(0,EditorGUILayout.FloatField(new GUIContent("Max region area (m²)","Select connected masked regions by their total surface area in model coordinates, not by triangle count. Mixed regions require manual inspection."),maximumClosureArea));
                 if (GUILayout.Button("Select closure regions by area")) {
                     Array.Clear(node.selectedSyntheticFaces,0,node.selectedSyntheticFaces.Length);
@@ -858,6 +859,7 @@ namespace SashaRX.UnityMeshLab
         void DrawSave()
         {
             var result = pipeline.ResultMesh;
+            using var saving = new EditorGUI.DisabledScope(Busy);
             UiSection.Draw("Result", () =>
             {
                 UiStatus.Line(UiState.Ok, pipeline.IsHierarchy
@@ -909,7 +911,7 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        public bool CanExportFbx => !pipeline.IsRunning && !UvProgress.IsActive && pipeline.Has(RemeshPipeline.Stage.Bake);
+        public bool CanExportFbx => !pipeline.IsRunning && !Busy && !UvProgress.IsActive && UiJob.BusyReason == null && pipeline.Has(RemeshPipeline.Stage.Bake);
 
         internal static string SourceFbx(GameObject capturedSource) => MeshAssetOperations.ResolveModelFbx(capturedSource);
 
@@ -932,8 +934,17 @@ namespace SashaRX.UnityMeshLab
             string parent = (pipeline.CapturedFbxPath != null ? RemeshExporter.ResolveDefaultFolder(pipeline.CapturedFbxPath)
                 : RemeshExporter.ResolveDefaultFolder(pipeline.CapturedSource)) ?? RemeshExporter.PickFolder(out saveStatus);
             if (parent == null) return;
-            try { saveStatus = RemeshExporter.Export(pipeline, settings, parent, outputFbxPath, fbxModel: true); }
-            catch (Exception e) { saveStatus = e.Message; }
+            // The save as a job: the maps encoded on a worker, every file written and imported in a step of its own,
+            // the editor drawing meanwhile. The stages wait for it (UvProgress is busy), so the nodes stand still.
+            saveStatus = null;
+            var save = new UiJob("Save Remesh result").InSlices("Saving the result",
+                () => RemeshExporter.ExportSteps(pipeline, settings, parent, outputFbxPath, fbxModel: true, said => saveStatus = said, sliced: true));
+            save.Then((outcome, error) => {
+                if (error != null) saveStatus = error.Message;
+                else if (saveStatus == null) saveStatus = "Save cancelled: nothing saved.";
+                Repaint();
+            });
+            if (!Run(save)) saveStatus = UiJob.BusyReason ?? "Another operation is running.";
             Repaint();
         }
     }
