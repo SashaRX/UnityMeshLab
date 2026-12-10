@@ -174,7 +174,7 @@ namespace SashaRX.UnityMeshLab
                 compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
                 for (int round = -1; round < repeat; round++)
                     foreach (var path in paths) todo.Enqueue((path, round));
-                EditorApplication.update += Step;
+                Listen(Step, true);
             }
 
             void Step()
@@ -188,7 +188,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (todo.Count == 0)
                     {
-                        EditorApplication.update -= Step;
+                        Listen(Step, false);
                         End();
                         return;
                     }
@@ -196,19 +196,25 @@ namespace SashaRX.UnityMeshLab
                 }
                 catch (Exception error)
                 {
-                    EditorApplication.update -= Step;
+                    Listen(Step, false);
                     Cleanup();
                     Fail(output, error.ToString());
                 }
             }
 
+            static void Listen(EditorApplication.CallbackFunction step, bool on)
+            {
+                if (on) EditorApplication.update += step;
+                else EditorApplication.update -= step;
+            }
+
             void Begin((RayPath path, int round) next)
             {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
+                // The managed base after a full collection (GetTotalMemory(true) collects and waits for the finalizers), so
+                // the previous run's garbage is not counted against this one.
+                long baseManaged = GC.GetTotalMemory(true);
                 using (var process = Process.GetCurrentProcess())
-                    current = new Run { path = next.path, round = next.round, basePrivate = process.PrivateMemorySize64, baseManaged = GC.GetTotalMemory(false) };
+                    current = new Run { path = next.path, round = next.round, basePrivate = process.PrivateMemorySize64, baseManaged = baseManaged };
                 current.peakPrivate = current.basePrivate;
                 current.peakManaged = current.baseManaged;
                 var run = current;
@@ -240,7 +246,10 @@ namespace SashaRX.UnityMeshLab
                         run.peakManaged = Math.Max(run.peakManaged, managed);
                     }
                 }
-                catch (InvalidOperationException) { }
+                catch (InvalidOperationException)
+                {
+                    // The process's numbers could not be read this time: the next sample takes them.
+                }
             }
 
             void Finish()
@@ -293,12 +302,8 @@ namespace SashaRX.UnityMeshLab
                 json.Append(",\"runs\":[").Append(string.Join(",", runs.Select(RunJson))).Append("]");
                 json.Append(",\"paths\":{").Append(string.Join(",", paths.Select(p => VisibilityWalkingBench.Quote(p.ToString()) + ":" + Summary(measured.Where(r => r.path == p && r.invalid == null).ToList())))).Append("}");
                 var first = paths.ToDictionary(p => p, p => measured.FirstOrDefault(r => r.path == p && r.invalid == null));
-                var pairs = new List<string>();
                 var csvPaths = paths.Where(p => first[p] != null).ToArray();
-                for (int a = 0; a < paths.Length; a++)
-                    for (int b = a + 1; b < paths.Length; b++)
-                        if (first[paths[a]] != null && first[paths[b]] != null)
-                            pairs.Add(Compare(paths[a], first[paths[a]].results, paths[b], first[paths[b]].results));
+                var pairs = Pairs(first);
                 json.Append(",\"comparisons\":[").Append(string.Join(",", pairs)).Append("]");
                 json.Append(",\"repeatable\":{").Append(string.Join(",", paths.Select(p => VisibilityWalkingBench.Quote(p.ToString()) + ":" + Repeatable(measured.Where(r => r.path == p && r.invalid == null).ToList())))).Append("}");
                 json.Append("}");
@@ -306,6 +311,16 @@ namespace SashaRX.UnityMeshLab
                 VisibilityWalkingBench.Write(System.IO.Path.Combine(output, "objects.csv"), Csv(csvPaths, first));
                 UvtLog.Info("[Visibility ray bench] Report: " + System.IO.Path.GetFullPath(System.IO.Path.Combine(output, "report.json")) + (valid ? "" : " (INVALID runs: see the report)"));
                 if (Application.isBatchMode) EditorApplication.Exit(valid ? 0 : 1);
+            }
+
+            List<string> Pairs(Dictionary<RayPath, Run> first)
+            {
+                var pairs = new List<string>();
+                for (int a = 0; a < paths.Length; a++)
+                    for (int b = a + 1; b < paths.Length; b++)
+                        if (first[paths[a]] != null && first[paths[b]] != null)
+                            pairs.Add(Compare(paths[a], first[paths[a]].results, paths[b], first[paths[b]].results));
+                return pairs;
             }
 
             static string RunJson(Run r) =>
