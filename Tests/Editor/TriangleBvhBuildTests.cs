@@ -55,6 +55,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnyWithinFromTheLastTriangleFound_AnswersAsTheWholeSearch()
+        {
+            Mesh(40, out var vertices, out var triangles);
+            var tree = new TriangleBvh(vertices, triangles);
+            var rnd = new System.Random(7);
+            int hint = -1, hits = 0;
+            var point = new Vector3(.2f, .1f, .2f);
+            for (int i = 0; i < 4000; i++)
+            {
+                // A walk of points one beside the last, now and then a jump, at radii from none to far.
+                point = i % 97 == 0
+                    ? new Vector3((float)rnd.NextDouble() * 3, (float)rnd.NextDouble() * 1.2f - .1f, (float)rnd.NextDouble() * 3)
+                    : point + new Vector3((float)rnd.NextDouble() - .5f, (float)rnd.NextDouble() - .5f, (float)rnd.NextDouble() - .5f) * .02f;
+                float radius = (float)rnd.NextDouble() * .1f;
+                bool whole = tree.AnyWithin(point, radius * radius);
+                Assert.AreEqual(whole, tree.AnyWithin(point, radius * radius, ref hint), $"point {i}");
+                if (whole) { hits++; Assert.That(hint, Is.InRange(0, triangles.Length / 3 - 1)); }
+            }
+            Assert.That(hits, Is.GreaterThan(100), "the walk must find triangles often enough to try the hint");
+            hint = triangles.Length; // a hint past the triangles is not taken
+            Assert.IsFalse(tree.AnyWithin(new Vector3(-50, -50, -50), 1, ref hint));
+        }
+
+        [Test]
         public void ACancelledBuildOnTheCoresThrowsOperationCanceled()
         {
             Mesh(220, out var vertices, out var triangles);

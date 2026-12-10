@@ -87,7 +87,13 @@ namespace SashaRX.UnityMeshLab
             lock (Memo)
             {
                 Memo.Add((new RepairKey(key), Copy(repaired)));
-                if (Memo.Count > MemoSize) Memo.RemoveAt(0);
+                int kept = 0;
+                foreach (var m in Memo) kept += m.key.Triangles;
+                while (Memo.Count > 1 && (Memo.Count > MemoSize || kept > MaxKeptInAll))
+                {
+                    kept -= Memo[0].key.Triangles;
+                    Memo.RemoveAt(0);
+                }
             }
             return repaired;
         }
@@ -96,7 +102,11 @@ namespace SashaRX.UnityMeshLab
         internal const int MemoSize = 8;
 
         /// <summary>A mesh larger is repaired each time it is asked: its copies would weigh more than the repair takes.</summary>
-        internal const int MaxKeptTriangles = 100000;
+        internal const int MaxKeptTriangles = 250000;
+
+        /// <summary>How many triangles the kept repairs hold together at most, the oldest forgotten first: a Wrap's
+        /// voxel shell, asked over every try of its simplification, is kept; a few of them are not kept at once.</summary>
+        internal const int MaxKeptInAll = 500000;
 
         static readonly List<(RepairKey key, Repaired repaired)> Memo = new List<(RepairKey, Repaired)>();
 
@@ -119,13 +129,18 @@ namespace SashaRX.UnityMeshLab
             readonly float maxClosedGap, maxError;
             readonly ulong hash;
 
+            /// <summary>The triangles of the mesh asked.</summary>
+            internal int Triangles => indices.Length / 3;
+
             internal RepairKey(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError)
             {
                 this.positions = positions ?? Array.Empty<Vector3>();
                 this.indices = indices ?? Array.Empty<int>();
                 this.mode = mode;
-                this.maxClosedGap = maxClosedGap;
-                this.maxError = maxError;
+                // The gap and the error steer only a remesh: in another mode a repair is the same whatever they are.
+                bool remesh = mode == CollisionMeshBuilder.OpenMeshes.Remesh;
+                this.maxClosedGap = remesh ? maxClosedGap : 0;
+                this.maxError = remesh ? maxError : 0;
                 ulong h = 14695981039346656037UL;
                 foreach (var p in this.positions)
                 {
@@ -174,13 +189,19 @@ namespace SashaRX.UnityMeshLab
                 return result;
             }
             var originals = new List<Repaired>();
-            var repaired = new List<Repaired>();
             foreach (var piece in Pieces(welded.Length, faces))
             {
                 var local = Local(welded, faces, piece, out var piecePoints);
                 originals.Add(new Repaired { positions = piecePoints, indices = local });
-                repaired.Add(Piece(piecePoints, local, mode, maxClosedGap, maxError));
             }
+            // Each piece on its own (pure arrays): on the pool's threads, kept in the pieces' order. A remesh goes
+            // through the native plugin and stays on this thread.
+            var each = new Repaired[originals.Count];
+            if (mode == CollisionMeshBuilder.OpenMeshes.Remesh || each.Length < 2)
+                for (int p = 0; p < each.Length; p++) each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError);
+            else
+                System.Threading.Tasks.Parallel.For(0, each.Length, p => each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError));
+            var repaired = new List<Repaired>(each);
             // A piece's caps were checked against that piece alone: one that cuts another piece goes back to open.
             for (int p = 0; p < repaired.Count; p++)
                 if (repaired[p].pieces.capped > 0 && CapsCutOthers(repaired, originals[p], p))

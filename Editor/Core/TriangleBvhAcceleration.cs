@@ -40,12 +40,17 @@ namespace SashaRX.UnityMeshLab
 
         internal static float WorstManaged(TriangleBvh tree, Vector3[] points, int start, int end, float largest, float[] radius, int[] pieceOf)
         {
+            // The triangle that last answered is tried first: points come in surface order, so the next one is mostly
+            // within reach of it. The answers are the tree's own.
+            int hint = -1;
             for (int i = start; i < end; i++)
             {
                 float cap = float.PositiveInfinity;
                 if (radius != null) { float r = radius[pieceOf[i]]; cap = r * r; }
-                if (cap <= largest || largest > 0 && tree.AnyWithin(points[i], largest)) continue;
-                float distSq = tree.FindNearest(points[i]).distSq;
+                if (cap <= largest || largest > 0 && tree.AnyWithin(points[i], largest, ref hint)) continue;
+                var nearest = tree.FindNearest(points[i]);
+                if (nearest.triangleIndex >= 0) hint = nearest.triangleIndex;
+                float distSq = nearest.distSq;
                 largest = Mathf.Max(largest, radius != null ? Mathf.Min(distSq, cap) : distSq);
             }
             return largest;

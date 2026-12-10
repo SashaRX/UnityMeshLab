@@ -30,8 +30,9 @@ namespace SashaRX.UnityMeshLab
             var normals = MeshGeometry.FaceNormals(sourcePositions, sourceIndices);
             var weights = new[] { new Vector3(1f/3, 1f/3, 1f/3), new Vector3(.8f, .1f, .1f),
                 new Vector3(.1f, .8f, .1f), new Vector3(.1f, .1f, .8f) };
-            for (int f = 0; f < labels.Length; ++f) {
-                token.ThrowIfCancellationRequested();
+            // A face's samples on their own: the faces on the cores (the tree is only read).
+            System.Threading.Tasks.Parallel.For(0, labels.Length, new System.Threading.Tasks.ParallelOptions { CancellationToken = token,
+                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, f => {
                 var a = positions[indices[f*3]]; var b = positions[indices[f*3+1]]; var c = positions[indices[f*3+2]];
                 var normal = Vector3.Cross(b-a, c-a).normalized;
                 int label = int.MinValue;
@@ -42,7 +43,7 @@ namespace SashaRX.UnityMeshLab
                     else if (sample != label) { label = -1; break; }
                 }
                 labels[f] = label;
-            }
+            });
             return labels;
         }
 

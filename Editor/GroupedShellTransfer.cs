@@ -1118,6 +1118,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        static readonly ParallelOptions ShellTreeOptions = new ParallelOptions { MaxDegreeOfParallelism = System.Math.Max(1, System.Environment.ProcessorCount - 1) };
+
         static TransferResult TransferCore(
             Vector3[] srcVerts, int[] srcTris,
             Vector2[] srcUv0, Vector2[] srcUv2,
@@ -1404,16 +1406,19 @@ namespace SashaRX.UnityMeshLab
             var globalUv0Bvh = new TriangleBvh2D(triUv0A, triUv0B, triUv0C);
 
             // Per-source-shell UV0 2D BVH
+            // Each shell's trees are its own (built from shared arrays read only), so the shells are built on the cores;
+            // a tree is the same whichever thread builds it.
             var shellUv0Bvh = new TriangleBvh2D[srcShells.Count];
-            for (int si = 0; si < srcShells.Count; si++)
+            Parallel.For(0, srcShells.Count, ShellTreeOptions, si => {
                 if (srcShells[si].faceIndices.Count > kMinFacesForShellBvh)
                     shellUv0Bvh[si] = new TriangleBvh2D(triUv0A, triUv0B, triUv0C,
                                                           srcShells[si].faceIndices.ToArray());
+            });
 
             // Per-source-shell 3D BVH (for FindBestSourceShell)
             var shellBvh3D = new TriangleBvh[srcShells.Count];
             var shellBvh3DFaceMap = new int[srcShells.Count][];
-            for (int si = 0; si < srcShells.Count; si++)
+            Parallel.For(0, srcShells.Count, ShellTreeOptions, si =>
             {
                 var faces = srcShells[si].faceIndices;
                 if (faces.Count > kMinFacesForShellBvh || srcPartitions[si].hasOverlap)
@@ -1434,7 +1439,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     shellBvh3D[si] = new TriangleBvh(sv, st);
                 }
-            }
+            });
 
             // Per-shell local face normals for 3D BVH normal-filtered queries
             // Used by overlap projection and clean-chart geometric fallbacks.

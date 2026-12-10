@@ -81,21 +81,29 @@ namespace SashaRX.UnityMeshLab
                 range->native = BurstBvh.Native();
                 int* stack = stackalloc int[tree->pathNodes + 2];
                 float largest = range->largest;
+                int hint = -1;   // the triangle that last answered, tried first (TriangleBvhAcceleration.WorstManaged)
                 for (int i = range->start; i < range->end; i++)
                 {
                     var p = range->points[i];
                     float cap = float.PositiveInfinity;
                     if (range->radius != null) { float r = range->radius[range->pieceOf[i]]; cap = r * r; }
-                    if (cap <= largest || largest > 0 && AnyWithin(tree, stack, p, largest)) continue;
-                    float distSq = Nearest(tree, stack, p);
+                    if (cap <= largest || largest > 0 && AnyWithin(tree, stack, p, largest, ref hint)) continue;
+                    float distSq = Nearest(tree, stack, p, out int nearest);
+                    if (nearest >= 0) hint = nearest;
                     largest = Mathf.Max(largest, range->radius != null ? Mathf.Min(distSq, cap) : distSq);
                 }
                 range->largest = largest;
             }
 
-            // TriangleBvh.AnyWithin: whether a triangle's nearest point is strictly within distanceSq.
-            static bool AnyWithin(Tree* tree, int* stack, Vector3 p, float distanceSq)
+            // TriangleBvh.AnyWithin(point, distanceSq, ref hint): whether a triangle's nearest point is strictly within
+            // distanceSq, the hinted triangle tried first and the one found kept as the hint.
+            static bool AnyWithin(Tree* tree, int* stack, Vector3 p, float distanceSq, ref int hint)
             {
+                if (hint >= 0)
+                {
+                    var near = ProbeBurstRays.MonoMath.Closest(p, Vertex(tree, hint, 0), Vertex(tree, hint, 1), Vertex(tree, hint, 2));
+                    if (ProbeBurstRays.MonoMath.SqrMagnitude(near - p) < distanceSq) return true;
+                }
                 int top = 0;
                 stack[top++] = 0;
                 while (top > 0)
@@ -119,7 +127,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         int f = tree->order[i];
                         var closest = ProbeBurstRays.MonoMath.Closest(p, Vertex(tree, f, 0), Vertex(tree, f, 1), Vertex(tree, f, 2));
-                        if (ProbeBurstRays.MonoMath.SqrMagnitude(closest - p) < distanceSq) return true;
+                        if (ProbeBurstRays.MonoMath.SqrMagnitude(closest - p) < distanceSq) { hint = f; return true; }
                     }
                 }
                 return false;
@@ -127,9 +135,10 @@ namespace SashaRX.UnityMeshLab
 
             // TriangleBvh.FindNearest's squared distance: a node pruned when its box is no nearer than the best so far, the
             // child with the nearer box first.
-            static float Nearest(Tree* tree, int* stack, Vector3 p)
+            static float Nearest(Tree* tree, int* stack, Vector3 p, out int triangle)
             {
                 float best = float.MaxValue;
+                triangle = -1;
                 int top = 0;
                 stack[top++] = 0;
                 while (top > 0)
@@ -143,7 +152,7 @@ namespace SashaRX.UnityMeshLab
                             int f = tree->order[i];
                             var closest = ProbeBurstRays.MonoMath.Closest(p, Vertex(tree, f, 0), Vertex(tree, f, 1), Vertex(tree, f, 2));
                             float dSq = ProbeBurstRays.MonoMath.SqrMagnitude(closest - p);
-                            if (dSq < best) best = dSq;
+                            if (dSq < best) { best = dSq; triangle = f; }
                         }
                         continue;
                     }
