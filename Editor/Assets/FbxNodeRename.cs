@@ -1000,7 +1000,29 @@ namespace SashaRX.UnityMeshLab
 
             static bool HoldsNoReference(SerializedProperty property)
                 => property.propertyType == SerializedPropertyType.String
-                    || (property.isArray && PlainElements.Contains(property.arrayElementType));
+                    || (property.isArray && (PlainElements.Contains(property.arrayElementType) || PlainStructs(property)));
+
+            // A long array of a struct whose first element holds no reference, no managed reference and no array of
+            // anything but plain values: every element is of that struct, so none holds one either.
+            static bool PlainStructs(SerializedProperty array)
+            {
+                if (array.propertyType != SerializedPropertyType.Generic || array.arraySize < 64) return false;
+                var element = array.GetArrayElementAtIndex(0);
+                if (element.propertyType != SerializedPropertyType.Generic) return false;
+                var end = element.GetEndProperty();
+                var it = element.Copy();
+                bool enter = true;
+                while (it.Next(enter) && !SerializedProperty.EqualContents(it, end))
+                {
+                    if (it.propertyType == SerializedPropertyType.ObjectReference || it.propertyType == SerializedPropertyType.ManagedReference
+                        || it.propertyType == SerializedPropertyType.ExposedReference)
+                        return false;
+                    bool plain = it.propertyType == SerializedPropertyType.String || (it.isArray && PlainElements.Contains(it.arrayElementType));
+                    if (it.isArray && !plain) return false;
+                    enter = !plain;
+                }
+                return true;
+            }
 
             // An asset referred to that is the model or uses it (a scene object referred to is walked in its own place).
             bool Named(UnityEngine.Object obj)
@@ -1295,11 +1317,24 @@ namespace SashaRX.UnityMeshLab
                 return "the project does not save its assets as text (Project Settings > Editor > Asset Serialization: Force Text), " +
                     "so the scenes and prefabs that use the model could not follow the rename";
             // A scene's baked lighting (LightingData.asset, binary by design) is made again by the next light bake.
-            var binary = FileIdRebind.BinaryDependents(modelPath).Where(f => !FileIdRebind.RemadeByUnity(f)).ToList();
+            var dependents = FileIdRebind.BinaryDependents(modelPath);
+            var binary = dependents.Where(f => !FileIdRebind.RemadeByUnity(f)).ToList();
+            NoteBakedLighting(modelPath, dependents.Where(FileIdRebind.RemadeByUnity).ToList());
             if (binary.Count > 0)
                 return $"{binary.Count} scene/prefab file(s) that use the model are saved as binary ({string.Join(", ", binary.Take(3))}); " +
                     "they could not follow the rename. Reserialize them as text first";
             return null;
+        }
+
+        static readonly HashSet<string> lightingNoted = new HashSet<string>(StringComparer.Ordinal);
+
+        // Baked lighting that uses the model keeps what it baked for the model's objects as they were: said once a session
+        // per model and scenes, since only a light bake writes it again (it is binary by design, never rewritten here).
+        static void NoteBakedLighting(string modelPath, List<string> lighting)
+        {
+            if (lighting.Count == 0 || !lightingNoted.Add(modelPath + "|" + string.Join("|", lighting))) return;
+            UvtLog.Warn($"[reStruct] '{System.IO.Path.GetFileName(modelPath)}' is used by the baked lighting of {lighting.Count} scene(s) " +
+                $"({string.Join(", ", lighting.Take(3))}): after this change their lightmaps may not match the model until the lighting is baked again.");
         }
 
         static string ChangeRefusal(Transform root, Change change, Dictionary<Transform, string> names)
