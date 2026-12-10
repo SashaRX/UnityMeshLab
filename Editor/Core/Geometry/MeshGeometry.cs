@@ -259,6 +259,65 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public static int[] WeldPositions(Vector3[] positions, out int count)
         {
+            if (positions.Length >= NativeWeldVertices && NativeWeldAllowed && OnlyPlainCoordinates(positions))
+            {
+                var weld = WeldPositionsNative(positions, out count);
+                if (weld != null) return weld;
+            }
+            return WeldPositionsManaged(positions, out count);
+        }
+
+        // meshoptimizer's position remap (in the xatlas-unity plugin) on a large mesh: it compares coordinates as floats,
+        // so -0 meets +0 and NaN meets nothing, where the weld above goes by bits. With neither in the mesh the two are one
+        // test and give the same slots; a mesh with either stays with the managed weld.
+        const int NativeWeldVertices = 4096;
+        static int nativeWeld;   // 0 untried, 1 loaded, -1 missing
+
+        // Tests: the managed weld alone, to compare with the plugin's.
+        internal static bool NativeWeldAllowed { get; set; } = true;
+
+        // Tests: whether the plugin's remap has answered (not the managed weld standing in for a missing entry point).
+        internal static bool NativeWeldRan => Volatile.Read(ref nativeWeld) > 0;
+
+        static bool OnlyPlainCoordinates(Vector3[] positions)
+        {
+            foreach (var p in positions)
+                if (!Plain(p.x) || !Plain(p.y) || !Plain(p.z)) return false;
+            return true;
+        }
+
+        static bool Plain(float value) => !float.IsNaN(value) && BitConverter.SingleToInt32Bits(value) != int.MinValue;
+
+        static int[] WeldPositionsNative(Vector3[] positions, out int count)
+        {
+            count = 0;
+            if (Volatile.Read(ref nativeWeld) < 0) return null;
+            var first = new uint[positions.Length];
+            try
+            {
+                if (meshoptPositionRemap(positions, (uint)positions.Length, first) != 0) return null;
+            }
+            catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException)
+            {
+                Volatile.Write(ref nativeWeld, -1);
+                return null;
+            }
+            Volatile.Write(ref nativeWeld, 1);
+            // first[i]: the first vertex at i's position (i itself when new), so slots number the positions in the order
+            // they first appear, as the managed weld does.
+            var slots = new int[positions.Length];
+            for (int i = 0; i < positions.Length; ++i)
+                slots[i] = first[i] == (uint)i ? count++ : slots[first[i]];
+            return slots;
+        }
+
+        // The plugin's own export (Native~/xatlas-unity-bridge.cpp): meshopt_* itself is not exported on Windows. A plugin
+        // built before it has no such entry point, and the weld stays managed.
+        [System.Runtime.InteropServices.DllImport("xatlas-unity")]
+        static extern int meshoptPositionRemap(Vector3[] positions, uint vertexCount, uint[] destination);
+
+        internal static int[] WeldPositionsManaged(Vector3[] positions, out int count)
+        {
             var slots = new int[positions.Length];
             var map = new Dictionary<(int, int, int), int>(positions.Length);
             for (int i = 0; i < positions.Length; ++i) {
