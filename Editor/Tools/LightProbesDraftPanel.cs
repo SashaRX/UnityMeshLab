@@ -147,13 +147,30 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndScrollView();
         }
 
+        // The draft's probes counted by origin and pin, once per edit (every edit bumps its version), not five passes per event.
+        string draftCounts;
+        object draftCountsOf;
+        int draftCountsVersion = -1, draftCountsTotal = -1;
+
+        string DraftCounts()
+        {
+            if (draftCountsOf != draft || draftCountsVersion != draft.version || draftCountsTotal != draft.probes.Count)
+            {
+                draftCounts = $"From the calculation {draft.Count(ProbeDraftOrigin.Generated)}, moved {draft.Count(ProbeDraftOrigin.Moved)}, "
+                    + $"added {draft.Count(ProbeDraftOrigin.Added)}, from a group {draft.Count(ProbeDraftOrigin.Imported)}; "
+                    + $"pinned {draft.probes.Count(probe => probe.pinned)}; ";
+                draftCountsOf = draft;
+                draftCountsVersion = draft.version;
+                draftCountsTotal = draft.probes.Count;
+            }
+            return draftCounts;
+        }
+
         void DrawDraft()
         {
             GUILayout.Label($"Draft: {MeshValidation.Plural(draft.probes.Count, Probe, Probes)}", EditorStyles.boldLabel);
             if (draft.probes.Count > 0)
-                UiStatus.Note($"From the calculation {draft.Count(ProbeDraftOrigin.Generated)}, moved {draft.Count(ProbeDraftOrigin.Moved)}, "
-                    + $"added {draft.Count(ProbeDraftOrigin.Added)}, from a group {draft.Count(ProbeDraftOrigin.Imported)}; "
-                    + $"pinned {draft.probes.Count(probe => probe.pinned)}; places kept empty {draft.deleted.Count}. "
+                UiStatus.Note(DraftCounts() + $"places kept empty {draft.deleted.Count}. "
                     + (string.IsNullOrEmpty(draft.scenePath) ? "The scene is not saved yet: the draft is in memory only, save the scene to keep it."
                         : "Kept in Library/, it survives a restart."));
             if (ResultNotTaken)
