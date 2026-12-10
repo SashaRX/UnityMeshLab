@@ -41,13 +41,13 @@ namespace SashaRX.UnityMeshLab.Tests
             TriangleRays.UseNative = native;
             var shadows = new RemeshBeauty.SceneShadows(TwoWalls());
             Vector3 origin = Vector3.zero, forward = Vector3.forward;
-            Assert.IsTrue(shadows.Occluded(origin, forward, 3f, ~0), "every layer: the first wall");
-            Assert.IsTrue(shadows.Occluded(origin, forward, 3f, 1 << 3), "layer 3: the first wall");
-            Assert.IsTrue(shadows.Occluded(origin, forward, 3f, 1 << 5), "layer 5: through the first wall onto the second");
-            Assert.IsFalse(shadows.Occluded(origin, forward, 1.5f, 1 << 5), "layer 5: the segment ends before the second wall");
-            Assert.IsFalse(shadows.Occluded(origin, forward, 3f, 1 << 7), "a layer no caster is on");
-            Assert.IsFalse(shadows.Occluded(origin, -forward, 3f, ~0), "away from both walls");
-            Assert.IsTrue(shadows.Occluded(origin, forward, float.MaxValue, 1 << 5), "a directional light's endless segment");
+            Assert.IsTrue(shadows.Blocks(origin, forward, 3f, ~0), "every layer: the first wall");
+            Assert.IsTrue(shadows.Blocks(origin, forward, 3f, 1 << 3), "layer 3: the first wall");
+            Assert.IsTrue(shadows.Blocks(origin, forward, 3f, 1 << 5), "layer 5: through the first wall onto the second");
+            Assert.IsFalse(shadows.Blocks(origin, forward, 1.5f, 1 << 5), "layer 5: the segment ends before the second wall");
+            Assert.IsFalse(shadows.Blocks(origin, forward, 3f, 1 << 7), "a layer no caster is on");
+            Assert.IsFalse(shadows.Blocks(origin, -forward, 3f, ~0), "away from both walls");
+            Assert.IsTrue(shadows.Blocks(origin, forward, float.MaxValue, 1 << 5), "a directional light's endless segment");
         }
 
         [TestCase(true)] [TestCase(false)]
@@ -55,9 +55,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             TriangleRays.UseNative = native;
             var shadows = new RemeshBeauty.SceneShadows(TwoWalls(layered: false));
-            Assert.IsTrue(shadows.Occluded(Vector3.zero, Vector3.forward, 3f, 1 << 0), "a mask with layer 0");
-            Assert.IsFalse(shadows.Occluded(Vector3.zero, Vector3.forward, 3f, 1 << 7), "a mask without layer 0");
-            Assert.IsFalse(shadows.Occluded(Vector3.zero, Vector3.forward, .5f, ~0), "the segment ends before the first wall");
+            Assert.IsTrue(shadows.Blocks(Vector3.zero, Vector3.forward, 3f, 1 << 0), "a mask with layer 0");
+            Assert.IsFalse(shadows.Blocks(Vector3.zero, Vector3.forward, 3f, 1 << 7), "a mask without layer 0");
+            Assert.IsFalse(shadows.Blocks(Vector3.zero, Vector3.forward, .5f, ~0), "the segment ends before the first wall");
         }
     }
 }

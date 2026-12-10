@@ -386,7 +386,7 @@ namespace SashaRX.UnityMeshLab
         float Shadow(Vector3 origin, Vector3 dir, float maxDist, Vector3 originWorld, Vector3 dirWorld, float maxWorld, int cullingMask)
         {
             if (Occluded(bvh, sourceGeometry, origin, dir, maxDist, cullingMask, shadowEpsilon)) return 1f;
-            if (occluders != null && occluders.Occluded(originWorld, dirWorld, maxWorld, cullingMask)) return 1f;
+            if (occluders != null && occluders.Blocks(originWorld, dirWorld, maxWorld, cullingMask)) return 1f;
             return 0f;
         }
 
@@ -409,7 +409,7 @@ namespace SashaRX.UnityMeshLab
                     System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
             }
 
-            internal bool Occluded(Vector3 origin, Vector3 dir, float maxDist, int cullingMask)
+            internal bool Blocks(Vector3 origin, Vector3 dir, float maxDist, int cullingMask)
             {
                 var allowed = Taken(cullingMask);
                 if (allowed == null) return false;
@@ -424,7 +424,8 @@ namespace SashaRX.UnityMeshLab
                 var allowed = new byte[count];
                 for (int t = 0; t < count; ++t)
                     if ((mask & (1 << (FaceLayer(geometry, t) & 31))) != 0) { allowed[t] = 1; ++kept; }
-                return kept == count ? Every : kept == 0 ? null : allowed;
+                if (kept == 0) return null;
+                return kept == count ? Every : allowed;
             });
         }
 
@@ -501,12 +502,8 @@ namespace SashaRX.UnityMeshLab
             var chosen = new List<Renderer>(casters.Count);
             long triangles = 0; int skipped = 0;
             foreach (var renderer in casters) {
-                Mesh mesh = renderer is SkinnedMeshRenderer skin ? skin.sharedMesh
-                    : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
-                if (!mesh) continue;
-                long count = 0;
-                for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                    if (mesh.GetTopology(sub) == MeshTopology.Triangles) count += (long)mesh.GetIndexCount(sub) / 3;
+                long count = TriangleCount(renderer);
+                if (count < 0) continue;
                 if (triangles + count > OccluderTriangleBudget) { ++skipped; continue; }
                 triangles += count; chosen.Add(renderer);
             }
@@ -517,6 +514,19 @@ namespace SashaRX.UnityMeshLab
             summary = $"{chosen.Count:N0} scene shadow caster(s) within reach, {occluded.indices.Length / 3:N0} triangles" +
                 (skipped > 0 ? $" ({skipped:N0} farthest renderer(s) over the {OccluderTriangleBudget / 1_000_000}M-triangle budget left out)" : "");
             return occluded;
+        }
+
+        // A renderer's triangles as its mesh counts them; -1 without a mesh.
+        static long TriangleCount(Renderer renderer)
+        {
+            Mesh mesh = null;
+            if (renderer is SkinnedMeshRenderer skin) mesh = skin.sharedMesh;
+            else if (renderer.TryGetComponent<MeshFilter>(out var filter)) mesh = filter.sharedMesh;
+            if (!mesh) return -1;
+            long count = 0;
+            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
+                if (mesh.GetTopology(sub) == MeshTopology.Triangles) count += (long)mesh.GetIndexCount(sub) / 3;
+            return count;
         }
 
         static Vector2 EquirectUV(Vector3 dir)
