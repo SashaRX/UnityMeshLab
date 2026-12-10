@@ -10,9 +10,13 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("diagnostics", MeshLabLibraries.Bench, MeshLabLibraries.Assets)]
-    public sealed class DiagnosticsTool : IUvTool, IUvToolDebugOnly
+    public sealed class DiagnosticsTool : IUvTool, IUvToolDebugOnly, IUvToolBusy
     {
         UvToolContext ctx;
+        // The sweep or benchmark in flight: the model stays while it runs (the hub asks Busy before a selection
+        // refresh), and what waits for its end runs when it is over.
+        UiJob benchJob;
+        readonly List<Action> whenIdle = new List<Action>();
         UvTransferWorkflow workflow;
         UvCanvasView workflowCanvas;
 
@@ -34,9 +38,47 @@ namespace SashaRX.UnityMeshLab
         }
         public void OnDeactivate()
         {
-            workflow?.OnDeactivate();
-            workflowCanvas?.Cleanup();
+            var shownWorkflow = workflow;
+            var shownCanvas = workflowCanvas;
             workflow = null; workflowCanvas = null;
+            void Release()
+            {
+                shownWorkflow?.OnDeactivate();
+                shownCanvas?.Cleanup();
+            }
+            // A sweep or benchmark runs on the workflow: it is stopped, and the workflow goes once it has.
+            if (benchJob != null)
+            {
+                benchJob.Cancel();
+                whenIdle.Add(Release);
+            }
+            else Release();
+        }
+
+        bool IUvToolBusy.Busy => benchJob != null;
+
+        void IUvToolBusy.WhenIdle(Action action)
+        {
+            if (benchJob != null) whenIdle.Add(action);
+            else action();
+        }
+
+        void Run(UiJob job)
+        {
+            if (job == null) return;
+            job.Then((outcome, error) =>
+            {
+                if (benchJob == job) benchJob = null;
+                if (outcome == UiJobOutcome.Failed && error != null)
+                    UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] {job.Title} failed: {error.Message}");
+                var waiting = whenIdle.ToArray();
+                whenIdle.Clear();
+                foreach (var action in waiting) action();
+                RequestRepaint?.Invoke();
+            });
+            // Set first: a job that ends in its first step (Then already called) leaves it null again.
+            benchJob = job;
+            if (!job.Start() && benchJob == job) benchJob = null;
         }
         public void OnRefresh() => workflow?.OnRefresh();
         public void OnDrawToolbarExtra() { }
@@ -84,7 +126,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUI.DisabledScope(busy || sweepSuite == null || cells == 0 || ctx == null || ctx.LodGroup == null))
                 {
                     if (GUILayout.Button($"Run Sweep ({cells})", GUILayout.Height(22)))
-                        SweepRunner.Start(host, sweepSuite.sweep);
+                        Run(SweepRunner.Job(host, sweepSuite.sweep));
                 }
                 using (new EditorGUI.DisabledScope(busy || sweepSuite == null || caseCount == 0))
                 {
@@ -92,7 +134,7 @@ namespace SashaRX.UnityMeshLab
                             "Every TestSuiteAsset.cases[] model is spawned and every technique in suite.techniques " +
                             "(legacyXatlasSweep, hierarchicalProbe, hierarchicalRepack, stageDSweep) runs on it. " +
                             "Artefacts: BenchmarkReports/bench_<ts>/<idx>_<label>/{legacy,hier}/."), GUILayout.Height(22)))
-                        BenchmarkRunner.Start(host, sweepSuite);
+                        Run(BenchmarkRunner.Job(host, sweepSuite));
                 }
                 if (GUILayout.Button(new GUIContent("Rebuild Report",
                         "Pick a BenchmarkReports/ folder and rebuild summary.csv / winner.json / index.html " +

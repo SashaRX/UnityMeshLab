@@ -197,29 +197,28 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Starts the sweep of <paramref name="sm"/> on <paramref name="host"/> as a job (<see cref="Cells"/>): the editor
-        /// draws between the pipeline's steps and Cancel stops it after the cell in flight. False when the matrix is
-        /// invalid (said in a dialog) or another job runs.
+        /// The sweep of <paramref name="sm"/> on <paramref name="host"/> as a job, not started (<see cref="Cells"/>): the
+        /// editor draws between the pipeline's steps and Cancel stops it once the cell in flight has. Null when the
+        /// matrix is invalid (said in a dialog) or another job runs.
         /// </summary>
-        internal static bool Start(ISweepHost host, TestSuiteAsset.SweepMatrix sm)
+        internal static UiJob Job(ISweepHost host, TestSuiteAsset.SweepMatrix sm)
         {
             var ctx = host?.Context;
-            if (ctx == null || ctx.LodGroup == null || sm == null) return false;
+            if (ctx == null || ctx.LodGroup == null || sm == null) return null;
             if (!TryValidate(sm, ctx, host.SymmetrySplitMode, out int total, out string validationError))
             {
                 UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] {validationError}");
                 UiDialogs.Ask("Invalid sweep", validationError, "OK");
-                return false;
+                return null;
             }
             string busy = UiJob.BusyReason;
             if (busy != null)
             {
                 UvtLog.Warn(UvtLog.Category.Benchmark, $"[Sweep] Not started: {busy}");
-                return false;
+                return null;
             }
             return new UiJob($"Pipeline Sweep ({total} cells)")
-                .InSlices("Running the cells", () => Cells(host, sm, null, new InFlight(), null))
-                .Start();
+                .InSlices("Running the cells", () => Cells(host, sm, null, new InFlight(), null));
         }
 
         /// <summary>
@@ -288,11 +287,17 @@ namespace SashaRX.UnityMeshLab
                     catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Cell {done + 1}/{total} threw: {ex.Message}"); }
                     inFlight.run = run;
                     float share = (float)done / Mathf.Max(1, total);
-                    while (run != null && !run.IsCompleted)
+                    // The job stays until the pipeline is over (its reload lock, its busy state): a Cancel meanwhile is
+                    // passed on to the pipeline, which stops at its next look, and takes the job once it has.
+                    using (UiJob.HoldCancel())
                     {
-                        // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
-                        UiJob.RestOfFrame();
-                        yield return share;
+                        while (run != null && !run.IsCompleted)
+                        {
+                            UiJob.PassCancelOn();
+                            // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
+                            UiJob.RestOfFrame();
+                            yield return share;
+                        }
                     }
                     inFlight.run = null;
                     if (run != null && run.IsFaulted)
@@ -342,7 +347,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (inFlight.Running)
                 {
-                    // Stopped while a cell's pipeline runs (Cancel): it is asked to stop, and the settings come back once it has.
+                    // Stopped while a cell's pipeline runs (a failure: a Cancel waits for the pipeline): it is asked to
+                    // stop, and the settings come back once it has.
                     UvProgress.RequestCancel();
                     inFlight.run.ContinueWith(_ => Restore(), TaskScheduler.FromCurrentSynchronizationContext());
                 }

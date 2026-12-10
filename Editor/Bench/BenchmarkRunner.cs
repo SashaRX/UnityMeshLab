@@ -23,23 +23,22 @@ namespace SashaRX.UnityMeshLab
     internal static class BenchmarkRunner
     {
         /// <summary>
-        /// Starts every case of <paramref name="suite"/> with every technique in `suite.techniques` as a job
+        /// Every case of <paramref name="suite"/> with every technique in `suite.techniques` as a job, not started
         /// (<see cref="Cases"/>). Artefacts land under
-        /// `BenchmarkReports/bench_&lt;stamp&gt;/&lt;idx&gt;_&lt;label&gt;/{legacy,hier}/`. False when there is nothing
+        /// `BenchmarkReports/bench_&lt;stamp&gt;/&lt;idx&gt;_&lt;label&gt;/{legacy,hier}/`. Null when there is nothing
         /// to run or another job runs.
         /// </summary>
-        internal static bool Start(IBenchmarkHost host, TestSuiteAsset suite)
+        internal static UiJob Job(IBenchmarkHost host, TestSuiteAsset suite)
         {
-            if (!Runnable(host, suite, out _)) return false;
+            if (!Runnable(host, suite, out _)) return null;
             string busy = UiJob.BusyReason;
             if (busy != null)
             {
                 UvtLog.Warn(UvtLog.Category.Benchmark, $"[Bench] Not started: {busy}");
-                return false;
+                return null;
             }
             return new UiJob($"Benchmark ({suite.cases.Count} models)")
-                .InSlices("Running the cases", () => Cases(host, suite, null))
-                .Start();
+                .InSlices("Running the cases", () => Cases(host, suite, null));
         }
 
         static bool Runnable(IBenchmarkHost host, TestSuiteAsset suite, out TestSuiteAsset.BenchTechniques tech)
