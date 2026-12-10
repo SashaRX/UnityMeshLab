@@ -486,8 +486,9 @@ namespace SashaRX.UnityMeshLab
                                 {
                                     if (wallTree == null)
                                     {
-                                        var reading = Walls(Blocks, read => wallTree = read);
-                                        while (reading.MoveNext()) yield return progress;
+                                        // Disposed when the read is left mid-way, so a tree it was still building is freed too.
+                                        using (var reading = Walls(Blocks, read => wallTree = read))
+                                            while (reading.MoveNext()) yield return progress;
                                     }
                                     List<ProbeTriangle> joined = null;
                                     var built2 = climbable;
@@ -512,8 +513,9 @@ namespace SashaRX.UnityMeshLab
                     {
                         if (wallTree == null)
                         {
-                            var reading = Walls(Blocks, read => wallTree = read);
-                            while (reading.MoveNext()) yield return progress;
+                            // Disposed when the read is left mid-way, so a tree it was still building is freed too.
+                            using (var reading = Walls(Blocks, read => wallTree = read))
+                                while (reading.MoveNext()) yield return progress;
                         }
                         List<ProbeTriangle> climbed = null;
                         var climb = Pure("", "Parkour: floors climbed (wall rays on workers)",
