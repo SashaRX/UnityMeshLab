@@ -301,16 +301,21 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static int CountValidRenderers(LODGroup lg)
+        static int CountValidRenderers(LODGroup lg) => lg == null ? 0 : CountValidRenderers(lg.GetLODs());
+
+        static int CountValidRenderers(LOD[] lods)
         {
-            if (lg == null) return 0;
             int count = 0;
-            foreach (var lod in lg.GetLODs())
+            foreach (var lod in lods)
                 if (lod.renderers != null)
                     foreach (var r in lod.renderers)
                         if (r != null) count++;
             return count;
         }
+
+        // Whether the canvas entries were collected since the window opened: an event before the first layout pass
+        // (none is expected) still finds them.
+        bool canvasEntriesCollected;
 
         // A selection change that arrived while a tool's operation was in flight; taken when it ends.
         bool selectionChangePending;
@@ -414,12 +419,13 @@ namespace SashaRX.UnityMeshLab
             reapplyPreview = true;
         }
 
-        static int LodRendererKey(LODGroup group)
+        static int LodRendererKey(LODGroup group) => group ? LodRendererKey(group.GetLODs()) : 0;
+
+        static int LodRendererKey(LOD[] lods)
         {
             int key = 0;
-            if (!group) return key;
             unchecked {
-                foreach (var lod in group.GetLODs()) {
+                foreach (var lod in lods) {
                     key = key * 31 + 1;
                     if (lod.renderers == null) continue;
                     foreach (var renderer in lod.renderers) key = key * 31 + (renderer ? renderer.GetInstanceID() : 0);
@@ -431,9 +437,10 @@ namespace SashaRX.UnityMeshLab
         void RefreshLodStructure()
         {
             if (!ctx.LodGroup || ToolBusy()) return;
-            int rendererCount = CountValidRenderers(ctx.LodGroup);
-            if (ctx.LodCount == _cachedLodCount && rendererCount == _cachedRendererCount
-                && LodRendererKey(ctx.LodGroup) == cachedLodRendererKey) return;
+            // One read of the LODs for both checks: GetLODs copies every level and its renderers.
+            var lods = ctx.LodGroup.GetLODs();
+            if (ctx.LodCount == _cachedLodCount && CountValidRenderers(lods) == _cachedRendererCount
+                && LodRendererKey(lods) == cachedLodRendererKey) return;
             ctx.Refresh(ctx.LodGroup);
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = CountValidRenderers(ctx.LodGroup);
@@ -485,8 +492,11 @@ namespace SashaRX.UnityMeshLab
             // The selection that changed during a tool's operation, now that it is over.
             if (selectionChangePending && !ToolBusy()) OnSelectionChange();
 
-            // Detect LODGroup structural changes (e.g. LOD deleted externally, renderer removed)
-            RefreshLodStructure();
+            // Detect LODGroup structural changes (e.g. LOD deleted externally, renderer removed). Read on the layout
+            // pass only: Unity lays out before every event, so the event after it sees the same state, and a mouse
+            // move (the window wants them) no longer reads the LODGroup twice.
+            bool layoutPass = Event.current.type == EventType.Layout;
+            if (layoutPass) RefreshLodStructure();
 
             canvas.SyncSnapshotVersion(ctx);
             DrawHubToolbar();
@@ -538,7 +548,14 @@ namespace SashaRX.UnityMeshLab
             // Middle column with explicit Width so it's the first thing to
             // shrink when the window is too narrow.
             GUILayout.BeginArea(canvasRect);
-            CollectCanvasEntries();
+            // The entries the canvas and the 3D view show, collected on the layout pass and kept for the event that
+            // follows it, so a mouse move or a repaint collects them once instead of twice. An event something over the
+            // canvas already took (a tab switched, a button pressed) collects them again, as every event did before.
+            if (layoutPass || Event.current.type == EventType.Used || !canvasEntriesCollected)
+            {
+                CollectCanvasEntries();
+                canvasEntriesCollected = true;
+            }
             DrawCanvasToolbar();
             DrawInspectionToolbar();
             canvas.InspectionShading = viewport.Mode;
@@ -822,7 +839,18 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.DrawRect(HubTabBar.ProgressGlint(track, time), UiTheme.TabProgressGlint);
         }
 
-        static float TabWidth(IUvTool tool) => Mathf.Max(80, EditorStyles.toolbarButton.CalcSize(new GUIContent(tool.ToolName)).x);
+        // A tab's width by its name and the style's font, measured once: the row measures every tab on every event
+        // of the window. A font of another size (the editor's text size changed) measures again.
+        static readonly Dictionary<(string name, int size, int font), float> tabWidths = new Dictionary<(string, int, int), float>();
+
+        static float TabWidth(IUvTool tool)
+        {
+            var style = EditorStyles.toolbarButton;
+            var key = (tool.ToolName ?? "", style.fontSize, style.font ? style.font.GetInstanceID() : 0);
+            if (!tabWidths.TryGetValue(key, out float width))
+                tabWidths[key] = width = Mathf.Max(80, style.CalcSize(new GUIContent(key.Item1)).x);
+            return width;
+        }
 
         // Every tab by name, the active one ticked: what the row cannot show is one click away.
         void DrawTabMenu(Rect rect, bool debug)
