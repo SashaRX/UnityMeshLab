@@ -51,12 +51,13 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [TestCase(true)] [TestCase(false)]
-        public void CastersWithNoLayersShadowForEveryMask(bool native)
+        public void CastersWithNoLayersAreOnLayerZero(bool native)
         {
             TriangleRays.UseNative = native;
             var shadows = new RemeshBeauty.SceneShadows(TwoWalls(layered: false));
-            Assert.IsTrue(shadows.Occluded(Vector3.zero, Vector3.forward, 3f, 1 << 7));
-            Assert.IsFalse(shadows.Occluded(Vector3.zero, Vector3.forward, .5f, ~0));
+            Assert.IsTrue(shadows.Occluded(Vector3.zero, Vector3.forward, 3f, 1 << 0), "a mask with layer 0");
+            Assert.IsFalse(shadows.Occluded(Vector3.zero, Vector3.forward, 3f, 1 << 7), "a mask without layer 0");
+            Assert.IsFalse(shadows.Occluded(Vector3.zero, Vector3.forward, .5f, ~0), "the segment ends before the first wall");
         }
     }
 }
