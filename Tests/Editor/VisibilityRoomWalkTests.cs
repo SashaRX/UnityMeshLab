@@ -100,6 +100,43 @@ namespace SashaRX.UnityMeshLab.Tests
                 "A far unwalkable part keeps every triangle.");
         }
 
+        // A bots' graph scanned with the doors shut marks the basement past a door unwalkable: the open door lets it in.
+        [Test]
+        public void UnwalkableRoomBehindOpenDoorIsWalked()
+        {
+            var street = new List<ProbeTriangle>(Quad(0, 0, 10, 10));
+            var built = new List<ProbeTriangle>();
+            built.AddRange(Quad(9, 4, 11, 6));              // through the doorway
+            built.AddRange(Quad(11, 0, 20, 4));             // the basement, in strips meeting the doorway's corners
+            built.AddRange(Quad(11, 4, 20, 6));
+            built.AddRange(Quad(11, 6, 20, 10));
+            var basement = new List<ProbeTriangle>(Quad(11.2f, .2f, 19.8f, 9.8f));
+            var door = new Bounds(new Vector3(10.5f, 1f, 5f), new Vector3(.1f, 2f, 1.1f));
+            var shut = VisibilityScene.OpenedByDoors(basement, new[] { door }, out float opened);
+            Assert.IsEmpty(shut, "The door opens the piece behind it.");
+            Assert.That(opened, Is.EqualTo(8.6f * 9.6f).Within(.01f));
+            Assert.IsTrue(VisibilityScene.Joined(built, street, VisibilityScene.RoomReach, null, shut).Exists(t => t.Center.x > 15f),
+                "The basement is walked.");
+
+            var far = new Bounds(new Vector3(40f, 1f, 5f), new Vector3(.1f, 2f, 1.1f));
+            var kept = VisibilityScene.OpenedByDoors(basement, new[] { far }, out float none);
+            Assert.AreEqual(basement.Count, kept.Count, "A door far off opens nothing.");
+            Assert.AreEqual(0f, none);
+            Assert.IsEmpty(VisibilityScene.Joined(built, street, VisibilityScene.RoomReach, null, kept).FindAll(t => t.Center.x > 15f),
+                "With no door by it the basement stays out.");
+        }
+
+        // A triangle that passes a corner of the door's reach opens its piece, though its point nearest the door lies outside.
+        [Test]
+        public void UnwalkablePieceAtCornerOfDoorReachIsOpened()
+        {
+            var door = new Bounds(new Vector3(0f, .5f, 0f), new Vector3(.1f, 2f, 1.1f)); // grown: x ±1.55, z ±2.05
+            // Its edge runs along x + z = 3.3: nearest the door at (1.65, 1.65), outside; at x 1.4 it is at z 1.9, inside.
+            var piece = new List<ProbeTriangle> { T(new Vector3(.8f, -.5f, 2.5f), new Vector3(3.3f, -.5f, 0f), new Vector3(6f, -.5f, 6f)) };
+            Assert.IsEmpty(VisibilityScene.OpenedByDoors(piece, new[] { door }, out float opened));
+            Assert.Greater(opened, 0f);
+        }
+
         [Test]
         public void NothingJoinedWithoutLevelWalking()
         {
