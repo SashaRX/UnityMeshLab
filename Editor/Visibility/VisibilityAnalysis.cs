@@ -49,6 +49,8 @@ namespace SashaRX.UnityMeshLab
         public bool embreeOn, burstOn;
         // Objects no rendered view showed, confirmed hidden by checking every eye in reach.
         public int byRender;
+        // Of those, the ones called hidden from their nearest eyes alone (VisibilitySettings.trustViews).
+        public int trustedHidden;
         public float Fraction => total <= 0 ? 0f : Mathf.Clamp01(done / (float)total);
     }
 
@@ -180,7 +182,9 @@ namespace SashaRX.UnityMeshLab
             // continue with the other eyes without casting any of the prefix's rays twice. Positive results keep their
             // sampled share; a Hidden result has the same eye coverage as rays alone.
             bool shown = seen != null && !unshown && shownFrom != null;
-            if (result.seen == 0 && shownFrom != null && shownFrom.Length < eyes.Length)
+            // Trust the views: an object none of them showed is hidden once its nearest eyes see none of its points.
+            bool trusted = unshown && settings.trustViews;
+            if (result.seen == 0 && !trusted && shownFrom != null && shownFrom.Length < eyes.Length)
                 result.seen = Cast(points, normals, eyes, null, centre, radius, maxDistance, settings.backFaces, bvh, cancel,
                     ref rays, ref nearest, from, shownFrom);
             result.state = result.seen == 0 ? VisibilityState.Hidden
@@ -202,6 +206,7 @@ namespace SashaRX.UnityMeshLab
             if (result.state == VisibilityState.Hidden) Interlocked.Add(ref progress.hiddenRays, rays);
             if (nearest < float.MaxValue) result.nearestSeen = nearest;
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
+            if (trusted && result.seen == 0) Interlocked.Increment(ref progress.trustedHidden);
             return result;
         }
 
