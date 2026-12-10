@@ -39,6 +39,8 @@ namespace SashaRX.UnityMeshLab
         public long blockerHits, hiddenRays;
         // Seconds spent rendering the views and casting the rays.
         public double renderSeconds, castSeconds;
+        // Seconds spent building the tree of the blocking triangles (Embree's scene or TriangleBvh).
+        public double buildSeconds;
         // Objects whose lines ran in the Burst kernel, and those where it fell back to its managed copy (an object with no line
         // in reach is in neither).
         public int burstObjects, burstManaged;
@@ -65,7 +67,9 @@ namespace SashaRX.UnityMeshLab
             progress.stage = "Indexing the scene's triangles";
             // Embree (meshlab-rays) when the plugin loads, else TriangleBvh for the Burst kernel or the C# loop.
             // Released when the run ends: Parallel.For returns (or throws) only after every query is over.
+            var buildClock = System.Diagnostics.Stopwatch.StartNew();
             using var bvh = TriangleRays.Build(scene.vertices, scene.occluders, scene.clip, cancel);
+            progress.buildSeconds = buildClock.Elapsed.TotalSeconds;
             cancel.ThrowIfCancellationRequested();
 
             progress.stage = "Placing the eyes";

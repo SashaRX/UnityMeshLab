@@ -49,6 +49,27 @@ The first wrapper passed a `SafeHandle` on every call: its reference count, shar
 a third of their speed and more (55 ms became 322 ms). The queries now pass the bare pointer and keep the owner alive
 around the call (`GC.KeepAlive`); `Dispose` must come after the last query.
 
+## Embree against Burst in Unity (Visibility, real levels)
+
+The table above sets Embree against the managed walk. In the editor, without the plugin, Visibility casts its lines in
+the Burst kernel over `TriangleBvh` (`VisibilityBurstRays`), so that is the comparison that decides. `VisibilityRayBench`
+(`Editor/Diagnostics/`) runs the analysis on one captured scene over each path, the same eyes, points and settings, the
+GPU views off so every line is a ray: per run the tree's build, the casting, the whole run and the process's memory peak;
+per path the class of every object (Visible, Mostly hidden, Never seen, Under the ground), and between two paths the objects
+judged differently, a false Never seen first. A run that did not take the path asked (the plugin missing, the Burst kernel
+not compiled or falling to its managed copy) is marked invalid and fails the bench: a fallback never counts as a result.
+
+`Tools~/run-visibility-ray-bench.ps1` runs it in batch on copies of the levels (the originals hashed before and after,
+the copies deleted at the end):
+
+```
+pwsh -File Tools~/run-visibility-ray-bench.ps1 -ProjectPath <game project> `
+  -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' `
+  -SceneSet 'Assets/…/Level_Plan.unity', 'Assets/…/<police station>.unity' -Output D:\Temp\VisibilityRayBench
+```
+
+No results yet: the levels are only on the game project's machine.
+
 ## Where it helps, and where not
 
 The query itself is only part of a tool's time. The earlier experiment (`REVERSE_QUERY_BACKEND.md`, 2026-10) found Embree
