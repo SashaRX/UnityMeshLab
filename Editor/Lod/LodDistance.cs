@@ -101,41 +101,28 @@ namespace SashaRX.UnityMeshLab
         /// whose cap, or whose distance (the tree answers that sooner), is below the largest so
         /// far cannot raise it and is not measured in full, so the result is the same, to the bit.
         /// </summary>
-        float WorstCappedSq(TriangleBvh tree)
-        {
-            float worst = 0;
-            var gate = new object();
-            Parallel.ForEach(Partitioner.Create(0, sourcePoints.Length, Chunk), range =>
-            {
-                float local = Volatile.Read(ref worst);
-                for (int i = range.Item1; i < range.Item2; i++)
-                {
-                    float radius = pieceRadius[pointPiece[i]], cap = radius * radius;
-                    if (cap <= local || local > 0 && tree.AnyWithin(sourcePoints[i], local)) continue;
-                    local = Mathf.Max(local, Mathf.Min(tree.FindNearest(sourcePoints[i]).distSq, cap));
-                }
-                lock (gate) worst = Mathf.Max(worst, local);
-            });
-            return worst;
-        }
+        float WorstCappedSq(TriangleBvh tree) => Worst(tree, sourcePoints, pieceRadius, pointPiece);
 
         /// <summary>The largest squared distance of the points to the tree, on the cores: a maximum, so the
         /// same as one point after another, whatever the order the ranges end in. A point with the surface
         /// nearer than the largest found so far (by any range) cannot raise it, and the tree answers that
         /// sooner than the nearest point: only a point farther off is measured in full, so the maximum is
         /// the same, to the bit.</summary>
-        internal static float WorstSq(TriangleBvh tree, Vector3[] points)
+        internal static float WorstSq(TriangleBvh tree, Vector3[] points) => Worst(tree, points, null, null);
+
+        /// <summary>
+        /// The largest of the points' squared distances to the tree (each capped by its piece's radius squared where radius is
+        /// given), on the cores, a range at a time through <see cref="TriangleBvhAcceleration"/>: Burst where the project has
+        /// it, else the C# walk, the same number either way. A range starts from the largest any range has found so far.
+        /// </summary>
+        static float Worst(TriangleBvh tree, Vector3[] points, float[] radius, int[] pieceOf)
         {
             float worst = 0;
             var gate = new object();
+            var measure = TriangleBvhAcceleration.Worst;
             Parallel.ForEach(Partitioner.Create(0, points.Length, Chunk), range =>
             {
-                float local = Volatile.Read(ref worst);
-                for (int i = range.Item1; i < range.Item2; i++)
-                {
-                    if (local > 0 && tree.AnyWithin(points[i], local)) continue;
-                    local = Mathf.Max(local, tree.FindNearest(points[i]).distSq);
-                }
+                float local = measure(tree, points, range.Item1, range.Item2, Volatile.Read(ref worst), radius, pieceOf);
                 lock (gate) worst = Mathf.Max(worst, local);
             });
             return worst;
