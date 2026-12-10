@@ -3,6 +3,9 @@
 // threads at once: occlusion (is anything on the segment), the closest hit, the nearest point. Triangles are hit from
 // either side, as TriangleBvh hits them. One Embree device serves the whole process (made on first use, never released:
 // Unity reloads its scripts but keeps the plugin loaded, and a device per reload would leave its threads behind).
+// A scene can carry alpha-tested holes (TriangleAlphaClip: a mask per triangle, read at the corners' UVs): an occlusion
+// ray crossing a triangle where its mask is below the cutoff passes on, as TriangleBvh.Occluded and the Visibility Burst
+// kernel let it; the closest hit ignores the holes, as TriangleBvh.Raycast does.
 // A plain C ABI of blittable structs; every entry checks its pointers and counts and answers 0 on a bad call.
 
 #if defined(_WIN32)
@@ -16,6 +19,7 @@
 #include <cstdint>
 #include <mutex>
 #include <new>
+#include <vector>
 
 namespace {
 
@@ -23,7 +27,11 @@ struct V3 { float x, y, z; };
 struct Ray { V3 origin, direction; float maxDistance; };      // 28 bytes
 struct Hit { int triangle; float distance, u, v; };           // 16 bytes: u, v weigh the triangle's 2nd and 3rd corners
 struct Near { int triangle; float distSq; V3 point; };        // 20 bytes
-static_assert(sizeof(Ray) == 28 && sizeof(Hit) == 16 && sizeof(Near) == 20, "managed ABI");
+// TriangleAlphaClip.Mask: the first texel, the image's size, the threshold (a texel below it is a hole), uv * (x, y) + (z, w),
+// the wrap of each axis (0 Repeat, 1 Clamp, 2 Mirror, 3 MirrorOnce).
+struct Mask { int start, width, height, threshold; float scaleOffset[4]; int wrapU, wrapV; };   // 40 bytes
+struct Uv { float u, v; };
+static_assert(sizeof(Ray) == 28 && sizeof(Hit) == 16 && sizeof(Near) == 20 && sizeof(Mask) == 40, "managed ABI");
 
 std::mutex deviceLock;
 RTCDevice device = nullptr;
@@ -40,8 +48,60 @@ struct Scene
     RTCScene scene = nullptr;
     const V3* vertices = nullptr;   // Embree's own copies, alive with the scene
     const int* indices = nullptr;
+    // The holes, when any: per triangle its mask (-1 solid), per vertex its UV, the masks and their texels.
+    std::vector<int> maskOf;
+    std::vector<Uv> uvs;
+    std::vector<Mask> masks;
+    std::vector<uint8_t> texels;
     ~Scene() { if (scene) rtcReleaseScene(scene); }
 };
+
+// A coordinate addressed as the GPU addresses it, in double, step for step as TriangleAlphaClip.Address.
+double Address(double coordinate, int wrap)
+{
+    if (wrap == 1) return std::fmin(std::fmax(coordinate, 0.0), 1.0);
+    if (wrap == 3) return std::fmin(std::fabs(coordinate), 1.0);
+    if (wrap != 2) return coordinate - std::floor(coordinate);
+    double t = coordinate - 2.0 * std::floor(coordinate * 0.5);
+    return t > 1.0 ? 2.0 - t : t;
+}
+
+int Index(double coordinate, int size, int wrap)
+{
+    double at = Address(coordinate, wrap);
+    int i = (int)(at * size);
+    if (i >= size) i = size - 1;
+    if (i < 0) i = 0;
+    return i;
+}
+
+// Whether the triangle is open at the point of weights (wa, wb, wc) of its corners: TriangleAlphaClip.Hole and Texel.
+bool Hole(const Scene& s, unsigned triangle, float wa, float wb, float wc)
+{
+    int m = triangle < s.maskOf.size() ? s.maskOf[triangle] : -1;
+    if (m < 0) return false;
+    const Mask& mask = s.masks[(size_t)m];
+    const int* t = s.indices + (size_t)triangle * 3;
+    const Uv &ua = s.uvs[(size_t)t[0]], &ub = s.uvs[(size_t)t[1]], &uc = s.uvs[(size_t)t[2]];
+    double u = (double)ua.u * wa + (double)ub.u * wb + (double)uc.u * wc;
+    double v = (double)ua.v * wa + (double)ub.v * wb + (double)uc.v * wc;
+    u = u * mask.scaleOffset[0] + mask.scaleOffset[2];
+    v = v * mask.scaleOffset[1] + mask.scaleOffset[3];
+    size_t texel = (size_t)mask.start + (size_t)Index(v, mask.height, mask.wrapV) * (size_t)mask.width + (size_t)Index(u, mask.width, mask.wrapU);
+    return texel < s.texels.size() && s.texels[texel] < mask.threshold;
+}
+
+// The occlusion filter: a hit on a hole is no hit, and the ray goes on.
+void OccludedFilter(const RTCFilterFunctionNArguments* args)
+{
+    const auto& s = *static_cast<const Scene*>(args->geometryUserPtr);
+    for (unsigned lane = 0; lane < args->N; lane++)
+    {
+        if (args->valid[lane] != -1) continue;
+        float u = RTCHitN_u(args->hit, args->N, lane), v = RTCHitN_v(args->hit, args->N, lane);
+        if (Hole(s, RTCHitN_primID(args->hit, args->N, lane), 1.0f - u - v, u, v)) args->valid[lane] = 0;
+    }
+}
 
 void SetRay(RTCRay& r, const Ray& q)
 {
@@ -132,13 +192,24 @@ Near Nearest(const Scene& s, V3 p, float maxDistance)
 } // namespace
 
 // The ABI's version: the managed side refuses a library that answers another.
-MESHLAB_RAYS_API int meshLabRaysVersion() { return 1; }
+MESHLAB_RAYS_API int meshLabRaysVersion() { return 2; }
 
 // A scene of the triangles, or null (no device, bad input, Embree's error). The arrays are copied: the caller's may go.
 // An index out of range is taken as 0 (a triangle on the first vertex), as the managed side refuses such input first.
-MESHLAB_RAYS_API void* meshLabRaysCreate(const V3* vertices, int vertexCount, const int* indices, int triangleCount)
+// The holes (all null or all given): maskOf per triangle (-1 solid), uvs per vertex, the masks and their texels; a mask
+// whose texels would lie outside them makes no scene.
+MESHLAB_RAYS_API void* meshLabRaysCreateClipped(const V3* vertices, int vertexCount, const int* indices, int triangleCount,
+    const int* maskOf, const Uv* uvs, const Mask* masks, int maskCount, const uint8_t* texels, int texelCount)
 {
     if (!vertices || !indices || vertexCount <= 0 || triangleCount <= 0) return nullptr;
+    bool clipped = maskOf != nullptr;
+    if (clipped && (!uvs || maskCount < 0 || texelCount < 0 || (maskCount > 0 && (!masks || !texels)))) return nullptr;
+    if (clipped)
+        for (int m = 0; m < maskCount; m++)
+        {
+            const Mask& k = masks[m];
+            if (k.width <= 0 || k.height <= 0 || k.start < 0 || (long long)k.start + (long long)k.width * k.height > texelCount) return nullptr;
+        }
     RTCDevice d = Device();
     if (!d) return nullptr;
     auto* s = new (std::nothrow) Scene();
@@ -162,12 +233,37 @@ MESHLAB_RAYS_API void* meshLabRaysCreate(const V3* vertices, int vertexCount, co
     }
     s->vertices = vb;
     s->indices = ib;
+    if (clipped)
+    {
+        bool any = false;
+        s->maskOf.resize((size_t)triangleCount);
+        for (int f = 0; f < triangleCount; f++)
+        {
+            int m = maskOf[f];
+            s->maskOf[(size_t)f] = m >= 0 && m < maskCount ? m : -1;
+            any |= s->maskOf[(size_t)f] >= 0;
+        }
+        if (any)
+        {
+            s->uvs.assign(uvs, uvs + vertexCount);
+            s->masks.assign(masks, masks + maskCount);
+            s->texels.assign(texels, texels + texelCount);
+            rtcSetGeometryUserData(g, s);
+            rtcSetGeometryOccludedFilterFunction(g, OccludedFilter);
+        }
+        else s->maskOf.clear();
+    }
     rtcCommitGeometry(g);
     rtcAttachGeometry(s->scene, g);
     rtcReleaseGeometry(g);
     rtcCommitScene(s->scene);
     if (rtcGetDeviceError(d) != RTC_ERROR_NONE) { delete s; return nullptr; }
     return s;
+}
+
+MESHLAB_RAYS_API void* meshLabRaysCreate(const V3* vertices, int vertexCount, const int* indices, int triangleCount)
+{
+    return meshLabRaysCreateClipped(vertices, vertexCount, indices, triangleCount, nullptr, nullptr, nullptr, 0, nullptr, 0);
 }
 
 MESHLAB_RAYS_API void meshLabRaysDestroy(void* scene) { delete static_cast<Scene*>(scene); }

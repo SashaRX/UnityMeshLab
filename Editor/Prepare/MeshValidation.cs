@@ -5,8 +5,8 @@
 // reads a readable mesh (the caller supplies a readable copy and destroys it).
 
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
+using System.Globalization;
 using UnityEngine;
 using UnityEngine.Rendering;
 using static SashaRX.UnityMeshLab.FiniteValues;
@@ -56,17 +56,20 @@ namespace SashaRX.UnityMeshLab
         internal static List<(int a, int b)> NonManifoldEdgeList(Vector3[] positions, int[] triangles)
         {
             var slots = MeshGeometry.WeldPositions(positions, out _);
-            var faces = new Dictionary<long, int>(PackedKeyComparer.Instance);
-            var first = new Dictionary<long, (int a, int b)>(PackedKeyComparer.Instance);
+            // An edge's face count and its first face's two vertices in one entry, room for every edge at once.
+            var edges = new Dictionary<long, (int count, int a, int b)>(triangles.Length / 2 + 1, PackedKeyComparer.Instance);
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
                 int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
                 if (!InRange(i0, positions) || !InRange(i1, positions) || !InRange(i2, positions)) continue;
                 int a = slots[i0], b = slots[i1], c = slots[i2];
                 if (a == b || b == c || a == c) continue;
-                Count(faces, first, a, b, i0, i1); Count(faces, first, b, c, i1, i2); Count(faces, first, c, a, i2, i0);
+                Count(edges, a, b, i0, i1); Count(edges, b, c, i1, i2); Count(edges, c, a, i2, i0);
             }
-            return faces.Where(kv => kv.Value > 2).Select(kv => first[kv.Key]).ToList();
+            var result = new List<(int a, int b)>();
+            foreach (var e in edges.Values)
+                if (e.count > 2) result.Add((e.a, e.b));
+            return result;
         }
 
         /// <summary>Faces with area whose three vertex normals all point against the winding's normal.</summary>
@@ -221,7 +224,7 @@ namespace SashaRX.UnityMeshLab
         {
             var mask = new bool[triangles.Length / 3];
             var slots = MeshGeometry.WeldPositions(positions, out _);
-            var seen = new HashSet<(int, int, int)>();
+            var seen = new HashSet<(int, int, int)>(mask.Length);
             for (int f = 0; f < mask.Length; ++f)
             {
                 int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
@@ -242,7 +245,7 @@ namespace SashaRX.UnityMeshLab
         internal static (int edges, int zero, bool[] vertices) ShortEdges(Vector3[] positions, int[] triangles, double maxLength)
         {
             var slots = MeshGeometry.WeldPositions(positions, out _);
-            var seen = new HashSet<long>(PackedKeyComparer.Instance);
+            var seen = new HashSet<long>(triangles.Length / 2 + 1, PackedKeyComparer.Instance);
             var on = new bool[positions.Length];
             int edges = 0, zero = 0;
             double max2 = maxLength * maxLength;
@@ -417,12 +420,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One more face on the edge of slots a, b; its first face's own vertices are kept to draw it by.
-        static void Count(Dictionary<long, int> faces, Dictionary<long, (int a, int b)> first, int a, int b, int va, int vb)
+        static void Count(Dictionary<long, (int count, int a, int b)> edges, int a, int b, int va, int vb)
         {
             long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
-            faces.TryGetValue(key, out int n);
-            faces[key] = n + 1;
-            if (n == 0) first[key] = (va, vb);
+            if (edges.TryGetValue(key, out var e)) edges[key] = (e.count + 1, e.a, e.b);
+            else edges.Add(key, (1, va, vb));
         }
 
         static bool InRange(int index, Vector3[] positions) => index >= 0 && index < positions.Length;

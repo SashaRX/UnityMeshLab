@@ -86,8 +86,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (triangles == null || triangles.Length < 3) return Array.Empty<int>();
             int faceCount = faces != null ? faces.Count : triangles.Length / 3;
-            var counts = new Dictionary<ulong, int>(faceCount * 3);
-            var orient = new Dictionary<ulong, (int a, int b)>(faceCount * 3);
+            var counts = new Dictionary<ulong, int>(faceCount * 3, PackedKeyComparer.Instance);
+            var orient = new Dictionary<ulong, (int a, int b)>(faceCount * 3, PackedKeyComparer.Instance);
             for (int k = 0; k < faceCount; k++)
             {
                 int f = faces != null ? faces[k] : k;
@@ -141,7 +141,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (triangles == null) return null;
             if (triangles.Length / 3 > maxFaces) return null;
-            var seen = new HashSet<ulong>();
+            var seen = new HashSet<ulong>(PackedKeyComparer.Instance);
             var indices = new List<int>(triangles.Length);
             for (int i = 0; i + 2 < triangles.Length; i += 3)
                 for (int k = 0; k < 3; ++k)

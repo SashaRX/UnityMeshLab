@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -761,26 +762,29 @@ namespace SashaRX.UnityMeshLab
         }
         static float Deviation(RemeshNative.IndexedMesh mesh, TriangleBvh reference, CancellationToken token)
         {
+            // The farthest of the vertices and the triangle middles from the reference, on the cores:
+            // each query stands alone and the largest is the same in any order.
+            int vertices = mesh.positions.Length;
+            int count = vertices + mesh.indices.Length / 3;
             float maximum = 0;
-            for (int i = 0; i < mesh.positions.Length; i++)
-            {
-                if ((i & 1023) == 0)
+            object gate = new object();
+            Parallel.For(0, count, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) },
+                () => 0f,
+                (i, _, local) =>
                 {
-                    token.ThrowIfCancellationRequested();
-                }
-
-                maximum = Math.Max(maximum, reference.FindNearest(mesh.positions[i]).distSq);
-            }
-            for (int k = 0; k < mesh.indices.Length; k += 3)
-            {
-                if ((k & 1023) == 0)
-                {
-                    token.ThrowIfCancellationRequested();
-                }
-
-                var p = (mesh.positions[mesh.indices[k]] + mesh.positions[mesh.indices[k + 1]] + mesh.positions[mesh.indices[k + 2]]) / 3;
-                maximum = Math.Max(maximum, reference.FindNearest(p).distSq);
-            }
+                    Vector3 p;
+                    if (i < vertices)
+                    {
+                        p = mesh.positions[i];
+                    }
+                    else
+                    {
+                        int k = (i - vertices) * 3;
+                        p = (mesh.positions[mesh.indices[k]] + mesh.positions[mesh.indices[k + 1]] + mesh.positions[mesh.indices[k + 2]]) / 3;
+                    }
+                    return Math.Max(local, reference.FindNearest(p).distSq);
+                },
+                local => { lock (gate) maximum = Math.Max(maximum, local); });
             return Mathf.Sqrt(maximum);
         }
     }

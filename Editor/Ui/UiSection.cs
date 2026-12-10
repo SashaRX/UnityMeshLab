@@ -2,10 +2,13 @@
 // says what is inside while it is closed, Fine-tuning with "(changed)" and Defaults,
 // and the Debug fold that only shows with Show Debug UI on.
 //
-// A fold opened or closed by key stays so between sessions (UiFolds); a fold by
-// `ref bool` leaves keeping it to the tab's own preferences.
+// Every titled box folds by a click on its title. A fold opened or closed by key
+// stays so between sessions (UiFolds); a fold by `ref bool` leaves keeping it to
+// the tab's own preferences.
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 
@@ -19,15 +22,59 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A group of settings in a box under its title (no title: the box alone);
         /// <paramref name="tooltip"/> says on the title what the group decides.
+        /// A titled box folds: a click on its title closes it to the title alone, and it
+        /// stays as the user left it, per project (<see cref="UiFolds"/>), under
+        /// <paramref name="foldKey"/> or, without one, under the place it is drawn from
+        /// and its title (<see cref="BoxKey"/>). A box whose title names a changing thing
+        /// (an object, a count past its colon is fine) passes a <paramref name="foldKey"/>.
         /// </summary>
-        internal static void Draw(string title, Action body, string tooltip = null)
+        internal static void Draw(string title, Action body, string tooltip = null, string foldKey = null,
+            [CallerFilePath] string file = "", [CallerMemberName] string member = "")
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                if (!string.IsNullOrEmpty(title)) GUILayout.Label(new GUIContent(title, tooltip), EditorStyles.boldLabel);
-                body();
+                if (string.IsNullOrEmpty(title)) { body(); return; }
+                string key = foldKey ?? BoxKey(file, member, title);
+                BoxFold(key, new GUIContent(title, tooltip), UiFolds.Get(key, true), body);
             }
         }
+
+        /// <summary>A box's title as a fold, inside the box; open, the body under it.</summary>
+        static bool BoxFold(string key, GUIContent header, bool open, Action body)
+        {
+            bool now = EditorGUILayout.Foldout(open, header, true, BoxTitleStyle);
+            UiFolds.Set(key, now);
+            if (now) body();
+            return now;
+        }
+
+        static GUIStyle boxTitleStyle;
+
+        /// <summary>A box's title: bold as a section's title, with the fold's arrow before it.</summary>
+        static GUIStyle BoxTitleStyle => boxTitleStyle ??= new GUIStyle(EditorStyles.foldout) { fontStyle = FontStyle.Bold };
+
+        /// <summary>
+        /// Where a box's fold is kept when the caller names no key: the file and member
+        /// that draw it and the title's fixed part (what stands before a colon or a ▸,
+        /// without digits), so "Areas: 3" and "Areas: 4" are one fold.
+        /// </summary>
+        internal static string BoxKey(string file, string member, string title)
+        {
+            string name = file ?? "";
+            int slash = Math.Max(name.LastIndexOf('/'), name.LastIndexOf('\\'));
+            if (slash >= 0) name = name.Substring(slash + 1);
+            if (name.EndsWith(".cs", StringComparison.Ordinal)) name = name.Substring(0, name.Length - 3);
+
+            string fixedPart = title ?? "";
+            int cut = fixedPart.IndexOfAny(TitleBreaks);
+            if (cut >= 0) fixedPart = fixedPart.Substring(0, cut);
+            var sb = new StringBuilder(fixedPart.Length);
+            foreach (char c in fixedPart)
+                if (!char.IsDigit(c)) sb.Append(c);
+            return "Box." + name + "." + member + "." + sb.ToString().Trim();
+        }
+
+        static readonly char[] TitleBreaks = { ':', '\u25B8' };
 
         /// <summary>The space between two sections.</summary>
         internal static void Gap() => EditorGUILayout.Space(UiTheme.SectionGap);
@@ -54,13 +101,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool FoldBox(string key, string title, Func<string> summary, Action body, bool openByDefault = true)
         {
-            bool open = UiFolds.Get(key, openByDefault);
-            if (Fold(key, title, openByDefault, open ? null : summary?.Invoke()))
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                Draw(null, body);
-                return true;
+                bool open = UiFolds.Get(key, openByDefault);
+                return BoxFold(key, new GUIContent(HeaderText(title, open ? null : summary?.Invoke(), open)), open, body);
             }
-            return false;
         }
 
         /// <summary>

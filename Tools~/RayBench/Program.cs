@@ -125,6 +125,47 @@ static class Program
         }
         var (mv, mt) = Model(400, 250, rnd);
         Bench("model 0.2M", mv, mt, threads, rnd, false);
+        Cutouts(threads, rnd);
+    }
+
+    // Visibility's lines through a level whose props are alpha-tested (TriangleAlphaClip): a 16 × 16 mask with holes, read at
+    // UVs from the positions, tiled, Mirror on one axis.
+    static void Cutouts(int threads, System.Random rnd)
+    {
+        var (verts, tris) = Level(900, rnd);
+        int tc = tris.Length / 3;
+        var texels = new byte[256];
+        for (int i = 0; i < texels.Length; i++) texels[i] = (byte)(rnd.Next(3) == 0 ? 20 : 230);
+        var clip = new TriangleAlphaClip
+        {
+            maskOf = new int[tc], uvs = new Vector2[verts.Length], texels = texels,
+            masks = new[] { new TriangleAlphaClip.Mask { width = 16, height = 16, threshold = TriangleAlphaClip.Threshold(.5f),
+                scaleOffset = new Vector4(1.5f, 2f, .1f, 0f), wrapV = TriangleAlphaClip.Mirror } },
+        };
+        // The ground and the rooms stay solid; the props (after them) take the mask.
+        int firstProp = 200 * 200 * 2 + 14 * 14 * 7 * 12;
+        for (int f = 0; f < tc; f++) clip.maskOf[f] = f >= firstProp ? 0 : -1;
+        for (int v = 0; v < verts.Length; v++) clip.uvs[v] = new Vector2(verts[v].x + verts[v].y * .37f, verts[v].z - verts[v].y * .21f);
+        TriangleRays managed = null, native = null;
+        TriangleRays.UseNative = false;
+        double bm = Ms(() => managed = TriangleRays.Build(verts, tris, clip));
+        TriangleRays.UseNative = true;
+        double bn = Ms(() => native = TriangleRays.Build(verts, tris, clip));
+        string name = "level 0.4M cutouts";
+        Console.WriteLine($"| {name} ({tc:N0} tris) | build | {bm:F0} ms | {bn:F0} ms | {bm / bn:F1} | | | | {(native.Native ? "" : "NOT NATIVE")} |");
+        const int n = 1_000_000;
+        var o = new Vector3[n]; var d = new Vector3[n]; var l = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            var a = new Vector3((float)rnd.NextDouble() * 200, (float)rnd.NextDouble() * 3, (float)rnd.NextDouble() * 200);
+            var b = a + new Vector3((float)rnd.NextDouble() * 60 - 30, 0, (float)rnd.NextDouble() * 60 - 30);
+            b.y = 1.7f;
+            var s = b - a; l[i] = s.magnitude; o[i] = a; d[i] = s / l[i];
+        }
+        var om = new bool[n]; var on = new bool[n];
+        Row(name, "occluded", n, threads, i => om[i] = managed.Occluded(o[i], d[i], l[i]), i => on[i] = native.Occluded(o[i], d[i], l[i]),
+            () => Compare(n, i => om[i] == on[i]));
+        native.Dispose();
     }
 
     static void Bench(string name, Vector3[] verts, int[] tris, int threads, System.Random rnd, bool level)
