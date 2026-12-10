@@ -87,30 +87,41 @@ namespace SashaRX.UnityMeshLab
             EditorUtility.RevealInFinder(outDir);
         }
 
+        // A job: a renderer a step, never the editor held for every file at once.
         static void Run(List<string> fbxPaths)
         {
+            if (UiJob.BusyReason is string busy) { UvtLog.Warn("FBX metrics: " + busy); return; }
             string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
             string outDir = PrepareOutDir(stamp);
             string pngDir = Path.Combine(outDir, "png");
             Directory.CreateDirectory(pngDir);
 
             var rows = new List<Row>();
+            new UiJob($"Export FBX Metrics ({fbxPaths.Count} files)")
+                .InSlices("Measuring the models", () => Measuring(fbxPaths, rows, pngDir))
+                .Then((outcome, error) =>
+                {
+                    if (error != null) UvtLog.Error(UvtLog.Category.Benchmark, "FBX metrics: " + error.Message);
+                    WriteCsv(outDir, stamp, rows);
+                    UvtLog.Info(UvtLog.Category.Benchmark,
+                        $"FBX metrics: {rows.Count} row(s) from {fbxPaths.Count} FBX ({outcome}) → {outDir}");
+                    EditorUtility.RevealInFinder(outDir);
+                })
+                .Start();
+        }
+
+        static IEnumerator<float> Measuring(List<string> fbxPaths, List<Row> rows, string pngDir)
+        {
             int total = fbxPaths.Count;
-            UvProgress.Begin($"Export FBX Metrics ({total} files)", cancelable: true);
-            try
-            {
             for (int i = 0; i < total; i++)
             {
                 string path = fbxPaths[i];
-                UvProgress.Report((float)i / Mathf.Max(1, total),
-                    $"{i + 1}/{total}: {Path.GetFileName(path)}");
-                if (UvProgress.CancelRequested) break;
-
                 var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 if (root == null) continue;
                 string modelName = Path.GetFileNameWithoutExtension(path);
 
                 // Collect renderers (either under a LODGroup or loose).
+                var found = new List<(Renderer r, string group, int lod)>();
                 var lodGroups = root.GetComponentsInChildren<LODGroup>(true);
                 if (lodGroups != null && lodGroups.Length > 0)
                 {
@@ -120,7 +131,7 @@ namespace SashaRX.UnityMeshLab
                         foreach (var level in lg.GetLODs())
                         {
                             foreach (var r in level.renderers ?? new Renderer[0])
-                                AnalyzeAndDump(r, modelName, lg.name, lodIdx, rows, pngDir);
+                                found.Add((r, lg.name, lodIdx));
                             lodIdx++;
                         }
                     }
@@ -128,16 +139,15 @@ namespace SashaRX.UnityMeshLab
                 else
                 {
                     foreach (var r in root.GetComponentsInChildren<Renderer>(true))
-                        AnalyzeAndDump(r, modelName, root.name, 0, rows, pngDir);
+                        found.Add((r, root.name, 0));
                 }
+                for (int k = 0; k < found.Count; k++)
+                {
+                    AnalyzeAndDump(found[k].r, modelName, found[k].group, found[k].lod, rows, pngDir);
+                    yield return (i + (k + 1f) / found.Count) / Mathf.Max(1, total);
+                }
+                yield return (i + 1f) / Mathf.Max(1, total);
             }
-            }
-            finally { UvProgress.End(); }
-
-            WriteCsv(outDir, stamp, rows);
-            UvtLog.Info(UvtLog.Category.Benchmark,
-                $"FBX metrics: {rows.Count} row(s) from {fbxPaths.Count} FBX → {outDir}");
-            EditorUtility.RevealInFinder(outDir);
         }
 
         static void AnalyzeAndDump(Renderer r, string modelName, string lodGroupName,
