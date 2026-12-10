@@ -647,11 +647,15 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Build ordered list of unique mesh group keys for a LOD.</summary>
         public List<string> BuildGroupKeys(int lod)
         {
+            // In the order first met; a set beside the list, since a LOD of hundreds of meshes made List.Contains quadratic
+            // on every event the hub draws.
             var keys = new List<string>();
-            foreach (var e in MeshEntries.Where(me => me.lodIndex == lod && me.include))
+            var seen = new HashSet<string>(System.StringComparer.Ordinal);
+            foreach (var e in MeshEntries)
             {
+                if (e.lodIndex != lod || !e.include) continue;
                 string key = e.meshGroupKey ?? e.renderer.name;
-                if (!keys.Contains(key)) keys.Add(key);
+                if (seen.Add(key)) keys.Add(key);
             }
             return keys;
         }
