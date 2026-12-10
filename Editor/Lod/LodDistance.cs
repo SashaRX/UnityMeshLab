@@ -115,12 +115,15 @@ namespace SashaRX.UnityMeshLab
         /// given), on the cores, a range at a time through <see cref="TriangleBvhAcceleration"/>: Burst where the project has
         /// it, else the C# walk, the same number either way. A range starts from the largest any range has found so far.
         /// </summary>
+        // Benchmarks and tests: the threads a measure may use (-1: as many as the pool gives). The number is the same for any.
+        internal static int MaxThreads { get; set; } = -1;
+
         static float Worst(TriangleBvh tree, Vector3[] points, float[] radius, int[] pieceOf)
         {
             float worst = 0;
             var gate = new object();
             var measure = TriangleBvhAcceleration.Worst;
-            Parallel.ForEach(Partitioner.Create(0, points.Length, Chunk), range =>
+            Parallel.ForEach(Partitioner.Create(0, points.Length, Chunk), new ParallelOptions { MaxDegreeOfParallelism = MaxThreads }, range =>
             {
                 float local = measure(tree, points, range.Item1, range.Item2, Volatile.Read(ref worst), radius, pieceOf);
                 lock (gate) worst = Mathf.Max(worst, local);
