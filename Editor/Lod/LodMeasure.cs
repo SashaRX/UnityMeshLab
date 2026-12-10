@@ -46,18 +46,27 @@ namespace SashaRX.UnityMeshLab
                         for (int j = 0; i + j <= n; j++)
                         {
                             float u = (float)i / n, v = (float)j / n;
-                            var point = a + (b - a) * u + (c - a) * v;
-                            float distance = Mathf.Sqrt(tree.FindNearest(point).distSq);
-                            if (distance > local) local = distance;
+                            local = Farther(a + (b - a) * u + (c - a) * v, local);
                         }
                     // However small the triangle, its edges' midpoints and its centre are measured.
-                    local = Mathf.Max(local, Nearest((a + b) * .5f), Nearest((b + c) * .5f), Nearest((c + a) * .5f), Nearest((a + b + c) / 3));
+                    local = Farther((a + b) * .5f, local);
+                    local = Farther((b + c) * .5f, local);
+                    local = Farther((c + a) * .5f, local);
+                    local = Farther((a + b + c) / 3, local);
                 }
                 lock (gate) worst = Mathf.Max(worst, local);
             });
             return worst;
 
-            float Nearest(Vector3 point) => Mathf.Sqrt(tree.FindNearest(point).distSq);
+            // The larger of the point's distance and the largest so far. A point with the surface within
+            // that largest cannot raise it, and the tree answers that sooner than the nearest point:
+            // only a point farther off is measured in full, so the maximum is the same, to the bit.
+            float Farther(Vector3 point, float largest)
+            {
+                if (largest > 0 && tree.AnyWithin(point, largest * largest)) return largest;
+                float distance = Mathf.Sqrt(tree.FindNearest(point).distSq);
+                return distance > largest ? distance : largest;
+            }
         }
 
         static float Area(Vector3 a, Vector3 b, Vector3 c) => Vector3.Cross(b - a, c - a).magnitude * .5f;
@@ -151,8 +160,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static float SilhouetteDeviation(Vector3[] sourcePositions, int[] source, Vector3[] levelPositions, int[] level, int resolution = 256)
         {
+            // The views on the cores: each is drawn and measured on its own, and the answer is their largest.
+            var each = new float[Views.Length];
+            Parallel.For(0, Views.Length, v => each[v] = Silhouette(sourcePositions, source, levelPositions, level, Views[v], resolution));
             float worst = 0;
-            foreach (var view in Views) worst = Mathf.Max(worst, Silhouette(sourcePositions, source, levelPositions, level, view, resolution));
+            foreach (float deviation in each) worst = Mathf.Max(worst, deviation);
             return worst;
         }
 
