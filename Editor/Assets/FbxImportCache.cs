@@ -36,8 +36,8 @@ namespace SashaRX.UnityMeshLab
             {
                 string full = Path.GetFullPath(assetPath);
                 using var sha = SHA256.Create();
-                using (var file = File.OpenRead(full))
-                    sha.TransformBlock(Hash(file), 0, 32, null, 0);
+                byte[] digest = FileDigest(full);
+                sha.TransformBlock(digest, 0, digest.Length, null, 0);
                 string meta = full + ".meta";
                 byte[] settings = File.Exists(meta) ? File.ReadAllBytes(meta) : Array.Empty<byte>();
                 sha.TransformBlock(settings, 0, settings.Length, null, 0);
@@ -47,6 +47,29 @@ namespace SashaRX.UnityMeshLab
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
+        }
+
+        // The digest of a file's bytes, kept by its size and time: one save asks it for several imports, and the
+        // file is read once while it stands. Any thread.
+        static readonly object digestGate = new object();
+        static readonly Dictionary<string, (long length, long written, byte[] digest)> digests =
+            new Dictionary<string, (long, long, byte[])>(StringComparer.OrdinalIgnoreCase);
+
+        static byte[] FileDigest(string full)
+        {
+            var info = new FileInfo(full);
+            long length = info.Length, written = info.LastWriteTimeUtc.Ticks;
+            lock (digestGate)
+                if (digests.TryGetValue(full, out var known) && known.length == length && known.written == written)
+                    return known.digest;
+            byte[] digest;
+            using (var file = File.OpenRead(full)) digest = Hash(file);
+            lock (digestGate)
+            {
+                if (digests.Count >= 64) digests.Clear();
+                digests[full] = (length, written, digest);
+            }
+            return digest;
         }
 
         static byte[] Hash(Stream stream)
