@@ -627,6 +627,17 @@ namespace SashaRX.UnityMeshLab
             IEnumerator<float> Build(string scene, string what, ProbeNavMeshBuild build)
             {
                 builds.Add(build);
+                try
+                {
+                    var inner = BuildSteps(scene, what, build);
+                    while (inner.MoveNext()) yield return inner.Current;
+                }
+                // An edit of a mesh the build read changes the walking (VisibilityWalkingChanges).
+                finally { VisibilityWalkingChanges.NoteColliderMeshes(build.SourceMeshes); }
+            }
+
+            IEnumerator<float> BuildSteps(string scene, string what, ProbeNavMeshBuild build)
+            {
                 string doing = null;
                 var steps = build.Run(Due);
                 while (true)

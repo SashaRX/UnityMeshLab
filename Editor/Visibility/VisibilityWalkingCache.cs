@@ -80,7 +80,8 @@ namespace SashaRX.UnityMeshLab
 
         static void Changed(ref ObjectChangeEventStream stream)
         {
-            if (stream.length == 0 || !VisibilityWalkingChanges.Touch(ref stream, OwnToggles, Memory.Values)) return;
+            // With nothing in memory, a walking may still be on disk, its regions not known here.
+            if (stream.length == 0 || !VisibilityWalkingChanges.Touch(ref stream, OwnToggles, Memory.Count > 0 ? Memory.Values : null)) return;
             // What is on disk was kept for the scenes as they stood: with unsaved changes it would be taken back after a
             // reload, so it goes too.
             Drop(forgetFiles: true);
@@ -156,6 +157,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (walking?.key == null || generation != Generation) return false;
             Memory[walking.key] = walking;
+            VisibilityWalkingChanges.Read();
             return true;
         }
 
@@ -164,6 +166,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (walking?.key == null) return;
             Memory[walking.key] = walking;
+            VisibilityWalkingChanges.Read();
             string stamp = ScenesStamp();
             if (stamp != null) Write(stamp, walking);
         }

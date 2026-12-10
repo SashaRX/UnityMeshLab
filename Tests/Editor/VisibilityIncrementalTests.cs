@@ -223,6 +223,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 wall.transform.SetParent(parent.transform);
                 Assert.IsTrue(VisibilityWalkingChanges.Changed(parent, walkings), "An object with a collider under it, renamed or turned off.");
                 Assert.IsTrue(VisibilityWalkingChanges.Changed(null, walkings), "What is gone cannot be told.");
+                Assert.IsTrue(VisibilityWalkingChanges.Changed(meshRenderer, null),
+                    "Regions not known (a walking kept on disk only): any renderer may reach past one.");
             }
             finally
             {

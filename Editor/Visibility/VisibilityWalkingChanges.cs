@@ -28,9 +28,27 @@ namespace SashaRX.UnityMeshLab
         static readonly HashSet<int> CreatedApart = new HashSet<int>();
         const int MostCreated = 4096;
 
+        // The meshes NavMesh builds of a walking read were made of (the walls read keeps its own: VisibilityWalls).
+        static readonly HashSet<int> ColliderMeshes = new HashSet<int>();
+        const int MostMeshes = 1 << 16;
+
+        /// <summary>Notes the meshes a NavMesh build read from its mesh colliders (main thread).</summary>
+        internal static void NoteColliderMeshes(IEnumerable<int> meshes)
+        {
+            if (ColliderMeshes.Count >= MostMeshes) ColliderMeshes.Clear();
+            ColliderMeshes.UnionWith(meshes);
+        }
+
+        /// <summary>
+        /// A walking was read or taken anew (main thread): objects created before it are judged by what they are now, so a
+        /// created object that has since got a collider is no longer let go when it is destroyed.
+        /// </summary>
+        internal static void Read() => CreatedApart.Clear();
+
         /// <summary>
         /// Whether a batch of changes touches the walkings read (their regions say where a renderer may stand); toggled: the
         /// renderers the Visibility tab turned on or off itself, with what of them bears on the view (no change then).
+        /// walkings null: their regions are not known (kept on disk only), and any renderer may touch them.
         /// </summary>
         internal static bool Touch(ref ObjectChangeEventStream stream, Dictionary<int, string> toggled, IEnumerable<VisibilityWalking> walkings)
         {
@@ -92,6 +110,7 @@ namespace SashaRX.UnityMeshLab
 
         static List<VisibilityWalking> List(IEnumerable<VisibilityWalking> walkings)
         {
+            if (walkings == null) return null;
             var list = new List<VisibilityWalking>();
             if (walkings != null)
                 foreach (var walking in walkings)
@@ -156,10 +175,13 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Whether bounds of an object of the scene reach past the region a walking read for it was built over: no walking
-        /// built one for the scene (its own NavMesh was read whole), and the objects play no part.
+        /// built one for the scene (its own NavMesh was read whole), and the objects play no part; no walkings known (null),
+        /// and they may.
         /// </summary>
         internal static bool Outside(Bounds bounds, string scene, List<VisibilityWalking> walkings)
         {
+            // Regions not known: any renderer may reach past one.
+            if (walkings == null) return true;
             foreach (var walking in walkings)
                 foreach (var region in walking.regions)
                     if (region.scene == scene && !(region.bounds.Contains(bounds.min) && region.bounds.Contains(bounds.max)))
@@ -172,7 +194,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (asset == null) return false;
             if (asset is TerrainData) return true;
-            if (asset is Mesh mesh) return VisibilityWalls.ReadColliderMesh(mesh);
+            if (asset is Mesh mesh) return VisibilityWalls.ReadColliderMesh(mesh) || ColliderMeshes.Contains(mesh.GetInstanceID());
             return asset.GetType().Name == "NavMeshData";
         }
 
