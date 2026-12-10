@@ -23,9 +23,17 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 var bake = CpuBake.Read(targets, occluders, settings);
-                bake.Bake(() => UvProgress.CancelRequested,
-                    (done, total) => UvProgress.Report((float)done / Mathf.Max(1, total), $"Mesh {done}/{total} vertices"));
-                return bake.Raw();
+                try
+                {
+                    bake.Bake(() => UvProgress.CancelRequested,
+                        (done, total) => UvProgress.Report((float)done / Mathf.Max(1, total), $"Mesh {done}/{total} vertices"));
+                    return bake.Raw();
+                }
+                finally
+                {
+                    // The tree (a native scene with Embree) goes now, cancelled, failed or done: only the answers stay.
+                    bake.Release();
+                }
             }
             finally
             {
@@ -131,7 +139,10 @@ namespace SashaRX.UnityMeshLab
             internal bool Bake(Func<bool> stop, Action<int, int> report = null)
             {
                 if (Empty) return true;
-                // Embree (meshlab-rays) when the plugin loads, else TriangleBvh.
+                // Embree (meshlab-rays) when the plugin loads, else TriangleBvh. A bake run again builds a new tree and
+                // frees the one before at once.
+                bvh?.Dispose();
+                bvh = null;
                 bvh = TriangleRays.Build(allVerts, allTris);
                 directions = MeshGeometry.SphereDirections(settings.sampleCount);
                 // Face normals for backface culling
@@ -255,8 +266,10 @@ namespace SashaRX.UnityMeshLab
                 return true;
             }
 
-            /// <summary>The baked AO by mesh (a mesh given twice keeps its last). Main thread.</summary>
-            /// <summary>Drops the geometry and the tree once Bake and Correct are done: only the results stay. Any thread.</summary>
+            /// <summary>
+            /// Drops the geometry and the tree once Bake and Correct are done, or after either stopped or threw: only the
+            /// results stay. Any thread, once no Bake or Correct of this bake is running; a second call does nothing.
+            /// </summary>
             internal void Release()
             {
                 allVerts = null;
@@ -271,6 +284,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            /// <summary>The baked AO by mesh (a mesh given twice keeps its last). Main thread.</summary>
             internal Dictionary<Mesh, float[]> Raw() => ByMesh(t => t.raw);
 
             /// <summary>The corrected AO by mesh. Main thread.</summary>
