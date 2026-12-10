@@ -1870,45 +1870,17 @@ namespace SashaRX.UnityMeshLab
         {
             seedRaw = seedRaw ?? new Dictionary<Mesh, float[]>();
             seedFace = seedFace ?? new Dictionary<Mesh, float[]>();
-            if (UiJob.BusyReason == null)
+            if (UiJob.BusyReason is string busy)
             {
-                StartCpuJob(batches, settings, entries, seedRaw, seedFace);
-                return;
-            }
-
-            // The strip is taken (an older operation): the bake runs here, holding the editor, as it always did.
-            bakedRawAO = seedRaw;
-            bakedFaceAreaAO = seedFace;
-            try
-            {
-                foreach (var batch in batches)
-                {
-                    LogCpuBatch(batch);
-                    try
-                    {
-                        var batchSettings = SettingsFor(batch, settings);
-                        var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, batchSettings);
-                        var face = VertexAOBaker.ApplyFaceAreaCorrection(raw, batch.targetMeshes, batch.occluderMeshes, batchSettings);
-                        foreach (var kvp in raw)
-                            bakedRawAO[kvp.Key] = kvp.Value;
-                        foreach (var kvp in face)
-                            bakedFaceAreaAO[kvp.Key] = kvp.Value;
-                    }
-                    finally
-                    {
-                        DisposeBatchTemporaryMeshes(batch);
-                    }
-                }
-            }
-            finally
-            {
-                // A bake that throws leaves the loop: the batches after it still hold the
-                // temporary occluder meshes made for them. A batch already disposed has none left.
+                // The strip is taken: the bake waits for it rather than hold the editor.
                 foreach (var batch in batches)
                     DisposeBatchTemporaryMeshes(batch);
+                bakeStopwatch = null;
+                UvtLog.Warn("[Vertex AO] The CPU bake did not start: " + busy);
+                Repaint();
+                return;
             }
-
-            FinalizeBake(entries);
+            StartCpuJob(batches, settings, entries, seedRaw, seedFace);
         }
 
         static void LogCpuBatch(LodBakeBatch batch) => UvtLog.Info(

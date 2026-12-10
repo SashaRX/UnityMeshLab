@@ -11,33 +11,26 @@ namespace SashaRX.UnityMeshLab
     {
         // ── CPU Fallback ──
 
+        // The bake in the caller's call, for code and tests: the tab bakes through CpuBake in a job. It owns no
+        // progress: under an operation that does, it reports to it and stops at its Cancel.
         static Dictionary<Mesh, float[]> BakeMultiMeshCPU(
             List<(Mesh mesh, Matrix4x4 transform)> targets,
             List<(Mesh mesh, Matrix4x4 transform)> occluders,
             VertexAOSettings settings)
         {
             UvtLog.Info("[Vertex AO] Using CPU mode (BVH ray tracing).");
-            bool ownsProgress = !UvProgress.IsActive;
-            if (ownsProgress)
-                UvProgress.Begin("Vertex AO (CPU, parallel)", cancelable: true);
+            bool reports = UvProgress.IsActive;
+            var bake = CpuBake.Read(targets, occluders, settings);
             try
             {
-                var bake = CpuBake.Read(targets, occluders, settings);
-                try
-                {
-                    bake.Bake(() => UvProgress.CancelRequested,
-                        (done, total) => UvProgress.Report((float)done / Mathf.Max(1, total), $"Mesh {done}/{total} vertices"));
-                    return bake.Raw();
-                }
-                finally
-                {
-                    // The tree (a native scene with Embree) goes now, cancelled, failed or done: only the answers stay.
-                    bake.Release();
-                }
+                bake.Bake(() => reports && UvProgress.CancelRequested,
+                    (done, total) => { if (reports) UvProgress.Report((float)done / Mathf.Max(1, total), $"Mesh {done}/{total} vertices"); });
+                return bake.Raw();
             }
             finally
             {
-                if (ownsProgress) UvProgress.End();
+                // The tree (a native scene with Embree) goes now, cancelled, failed or done: only the answers stay.
+                bake.Release();
             }
         }
 
