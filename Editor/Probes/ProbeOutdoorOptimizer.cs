@@ -1192,8 +1192,11 @@ namespace SashaRX.UnityMeshLab
                 int leaking = Curve[Curve.Count - 1].Leaking;
                 if (leaking == 0)
                     yield break;
+                var had = new HashSet<ProbeCandidate>(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted));
                 int added = 0;
+                // No headroom over the budget here: no Trim comes after this step (Cap as the budget's fill has it).
                 _supportsOnly = true;
+                _filling = true;
                 try
                 {
                     foreach (string step in AddChecked(candidates, $"adding supports against light through walls, pass {pass + 1}", n => added = n))
@@ -1202,11 +1205,23 @@ namespace SashaRX.UnityMeshLab
                 finally
                 {
                     _supportsOnly = false;
+                    _filling = false;
                 }
-                if (added == 0 || Curve[Curve.Count - 1].Leaking >= leaking)
+                if (added == 0)
                     yield break;
+                if (Curve[Curve.Count - 1].Leaking < leaking)
+                    continue;
+                // A pass that leaves no fewer places leaking is taken back: its probes would only change the light elsewhere.
+                foreach (var candidate in candidates)
+                    if (candidate.status == ProbeCandidateStatus.Accepted && !had.Contains(candidate))
+                        ProbeCandidateGenerator.Reject(candidate, SupportPassTakenBack);
+                foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
+                    yield return step;
+                yield break;
             }
         }
+
+        private const string SupportPassTakenBack = "Taken back: the pass of supports it came with left no fewer places taking light through a wall";
 
         private bool Worth(int round)
         {
