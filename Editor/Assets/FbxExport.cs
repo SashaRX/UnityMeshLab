@@ -1011,8 +1011,9 @@ namespace SashaRX.UnityMeshLab
         // Unity can merge nearby UV values even with weld and compression disabled.
         static void PreserveExportedLightmapSeams(string path, FbxWriteSettings settings)
         {
-            using var document = FbxSourceDocument.Load(Path.GetFullPath(path));
-            if (document.PreserveSmallUvSeams(document.Meshes, 1) > 0) document.Save(Path.GetFullPath(path), settings);
+            string full = Path.GetFullPath(path);
+            using var document = SeamsKeptApart(full);
+            document?.Save(full, settings);
         }
 
         // Unity's exporter always writes centimeters/Y-up. A meter-based Max scene
@@ -1151,32 +1152,62 @@ namespace SashaRX.UnityMeshLab
             WarnOfTriangulation(fbxPath, before, after);
         }
 
-        // The export to path in one main-thread step, then the passes over the written file (seams kept apart, units
-        // converted, its polygons counted when asked) as one piece of pure file work.
+        // The export to path in one main-thread step, then the passes over the written file: the seams kept apart (the
+        // document read and edited as pure work, its save on the main thread, which resolves and imports the file's
+        // media through the AssetDatabase), then the units converted and its polygons counted as pure file work.
         static IEnumerator<float> WrittenSteps(string path, GameObject root, FbxWriteSettings settings, bool normalizedTransforms,
             bool countAfter, Action<Dictionary<string, (int quads, int ngons)>> counted, bool sliced)
         {
             ExportFile(path, root, settings, normalizedTransforms, seams: false);
             yield return .5f;
             string full = Path.GetFullPath(path);
-            using var passes = Piece(sliced, "Keeping the lightmap seams", () =>
+            FbxSourceDocument seams = null;
+            try
             {
-                PreserveExportedLightmapSeams(full, settings);
+                using (var edit = Piece(sliced, "Keeping the lightmap seams", () => SeamsKeptApart(full), kept => seams = kept, .6f,
+                           abandoned => abandoned?.Dispose()))
+                    while (edit.MoveNext()) yield return edit.Current;
+                if (seams != null)
+                {
+                    seams.Save(full, settings);
+                    yield return .65f;
+                }
+            }
+            finally { seams?.Dispose(); }
+            using var passes = Piece(sliced, "Converting the written file", () =>
+            {
                 if (normalizedTransforms) ConvertNormalizedFile(full, settings);
                 return countAfter ? CountOrNull(full, path) : null;
             }, counted, .7f);
             while (passes.MoveNext()) yield return passes.Current;
         }
 
+        // The written file with its small lightmap seams kept apart, unsaved; null when it has none to keep. Pure: safe on a worker.
+        static FbxSourceDocument SeamsKeptApart(string fullPath)
+        {
+            var document = FbxSourceDocument.Load(fullPath);
+            try
+            {
+                if (document.PreserveSmallUvSeams(document.Meshes, 1) > 0) return document;
+            }
+            catch
+            {
+                document.Dispose();
+                throw;
+            }
+            document.Dispose();
+            return null;
+        }
+
         // A piece of pure work on files: on a worker inside a job's sliced step, else in this call.
-        static IEnumerator<float> Piece<T>(bool sliced, string phase, Func<T> work, Action<T> take, float progress)
+        static IEnumerator<float> Piece<T>(bool sliced, string phase, Func<T> work, Action<T> take, float progress, Action<T> abandon = null)
         {
             if (!sliced)
             {
                 take(work());
                 yield break;
             }
-            using var wait = UiJob.Wait(phase, _ => work(), take, progress);
+            using var wait = UiJob.Wait(phase, _ => work(), take, progress, abandon);
             while (wait.MoveNext()) yield return wait.Current;
         }
 
