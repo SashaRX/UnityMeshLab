@@ -262,11 +262,16 @@ namespace SashaRX.UnityMeshLab
         internal static bool Covers(CollisionPiece element, Vector3[] positions, int[] indices, float reach)
         {
             var surface = new TriangleBvh(positions, indices);
+            // Only whether some triangle stands within reach matters, not which is nearest:
+            // the first one found does, and the last one found is tried first for the next
+            // point, which most often stands beside it.
+            float reachSq = reach * reach;
+            int hint = -1;
             foreach (var p in element.points)
-                if (surface.FindNearest(p, reach).triangleIndex < 0) return false;
+                if (!surface.AnyWithin(p, reachSq, ref hint)) return false;
             var t = element.triangles;
             for (int i = 0; i + 2 < t.Length; i += 3)
-                if (surface.FindNearest((element.points[t[i]] + element.points[t[i + 1]] + element.points[t[i + 2]]) / 3f, reach).triangleIndex < 0) return false;
+                if (!surface.AnyWithin((element.points[t[i]] + element.points[t[i + 1]] + element.points[t[i + 2]]) / 3f, reachSq, ref hint)) return false;
             return true;
         }
 

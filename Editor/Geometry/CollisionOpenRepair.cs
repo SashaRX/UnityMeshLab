@@ -87,7 +87,13 @@ namespace SashaRX.UnityMeshLab
             lock (Memo)
             {
                 Memo.Add((new RepairKey(key), Copy(repaired)));
-                if (Memo.Count > MemoSize) Memo.RemoveAt(0);
+                int kept = 0;
+                foreach (var m in Memo) kept += m.key.Triangles;
+                while (Memo.Count > 1 && (Memo.Count > MemoSize || kept > MaxKeptInAll))
+                {
+                    kept -= Memo[0].key.Triangles;
+                    Memo.RemoveAt(0);
+                }
             }
             return repaired;
         }
@@ -96,7 +102,11 @@ namespace SashaRX.UnityMeshLab
         internal const int MemoSize = 8;
 
         /// <summary>A mesh larger is repaired each time it is asked: its copies would weigh more than the repair takes.</summary>
-        internal const int MaxKeptTriangles = 100000;
+        internal const int MaxKeptTriangles = 250000;
+
+        /// <summary>How many triangles the kept repairs hold together at most, the oldest forgotten first: a Wrap's
+        /// voxel shell, asked over every try of its simplification, is kept; a few of them are not kept at once.</summary>
+        internal const int MaxKeptInAll = 500000;
 
         static readonly List<(RepairKey key, Repaired repaired)> Memo = new List<(RepairKey, Repaired)>();
 
@@ -118,6 +128,9 @@ namespace SashaRX.UnityMeshLab
             readonly CollisionMeshBuilder.OpenMeshes mode;
             readonly float maxClosedGap, maxError;
             readonly ulong hash;
+
+            /// <summary>The triangles of the mesh asked.</summary>
+            internal int Triangles => indices.Length / 3;
 
             internal RepairKey(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError)
             {
