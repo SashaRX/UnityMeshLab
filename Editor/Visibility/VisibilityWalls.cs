@@ -55,20 +55,6 @@ namespace SashaRX.UnityMeshLab
             keptVertices = 0;
         }
 
-        // A collider mesh's buffers: the ones kept while the mesh stands as it was, else read now (main thread).
-        static (Vector3[] vertices, int[] indices) MeshOf(Mesh mesh)
-        {
-            int id = mesh.GetInstanceID(), dirty = EditorUtility.GetDirtyCount(mesh), count = mesh.vertexCount;
-            if (MeshReads.TryGetValue(id, out var kept) && kept.dirty == dirty && kept.vertexCount == count)
-                return (kept.vertices, kept.indices);
-            var read = ProbeMeshReader.ReadFlat(mesh);
-            if (kept.vertices != null) keptVertices -= kept.vertices.Length;
-            if (keptVertices + read.vertices.Length > MostKeptVertices) ForgetMeshes();
-            MeshReads[id] = (dirty, count, read.vertices, read.indices);
-            keptVertices += read.vertices.Length;
-            return read;
-        }
-
         /// <summary>How many triangles the walls are made of.</summary>
         internal int Triangles { get; }
 
@@ -154,6 +140,20 @@ namespace SashaRX.UnityMeshLab
 
             /// <summary>blocks: whether a collider is a wall (main thread).</summary>
             internal Capture(Func<Collider, bool> blocks) => this.blocks = blocks;
+
+            // A collider mesh's buffers: the ones kept while the mesh stands as it was, else read now (main thread).
+            static (Vector3[] vertices, int[] indices) MeshOf(Mesh mesh)
+            {
+                int id = mesh.GetInstanceID(), dirty = EditorUtility.GetDirtyCount(mesh), count = mesh.vertexCount;
+                if (MeshReads.TryGetValue(id, out var kept) && kept.dirty == dirty && kept.vertexCount == count)
+                    return (kept.vertices, kept.indices);
+                var read = ProbeMeshReader.ReadFlat(mesh);
+                if (kept.vertices != null) keptVertices -= kept.vertices.Length;
+                if (keptVertices + read.vertices.Length > MostKeptVertices) ForgetMeshes();
+                MeshReads[id] = (dirty, count, read.vertices, read.indices);
+                keptVertices += read.vertices.Length;
+                return read;
+            }
 
             /// <summary>How many colliders are walls.</summary>
             internal int Colliders { get; private set; }
