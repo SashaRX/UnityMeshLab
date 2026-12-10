@@ -13,7 +13,7 @@
 //
 // PUBLIC API still exposed:
 //   • Build(LODGroup, Options) → Result
-//   • BuildAndWriteForCase(LODGroup, Options, string) → Result
+//   • BuildAndWriteForCaseAsync(LODGroup, Options, string) → Result
 //   • BuildFinalMeshes(LODGroup, Result)  (consumes finalUv2/Tris/
 //     SourceVertexIdx — currently null until Stage E re-populates)
 //
@@ -531,12 +531,18 @@ namespace SashaRX.UnityMeshLab
         /// Single-renderer-per-LOD only in PR-2. Multi-renderer support
         /// deferred to PR-3 or later.
         /// </summary>
-        // Sync entry — each native xatlas pack blocks the calling thread
-        // (benchmark sweeps, tests). The interactive Apply menu uses
-        // <see cref="BuildAsync"/> so the editor main thread keeps repainting
-        // and the progress strip's Cancel stays reachable while packs run.
+        // Inline entry — each native xatlas pack runs in the call (tests). With
+        // interactive off every awaited stage is over when it returns, so the
+        // build's task is complete here and is read without a wait. The editor
+        // (the Apply menu, the benchmark) uses <see cref="BuildAsync"/> so the
+        // main thread keeps repainting and Cancel stays reachable while packs run.
         public static Result Build(LODGroup lg, Options opts)
-            => BuildCoreAsync(lg, opts, interactive: false).GetAwaiter().GetResult();
+        {
+            var build = BuildCoreAsync(lg, opts, interactive: false);
+            if (!build.IsCompleted) throw new InvalidOperationException("The inline build did not finish in its call.");
+            if (build.IsFaulted) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(build.Exception.GetBaseException()).Throw();
+            return build.Result;
+        }
 
         /// <summary>Async variant — main thread free during xatlas native packs.</summary>
         public static Task<Result> BuildAsync(LODGroup lg, Options opts)
@@ -1132,9 +1138,9 @@ namespace SashaRX.UnityMeshLab
         /// the entry point used by <c>LightmapTransferTool.ExecBenchmark</c>;
         /// stand-alone single-model dry-runs are no longer wired to a
         /// dedicated menu — the unified benchmark covers that workflow.</summary>
-        public static Result BuildAndWriteForCase(LODGroup lg, Options opts, string outputDir)
+        public static async Task<Result> BuildAndWriteForCaseAsync(LODGroup lg, Options opts, string outputDir)
         {
-            var result = Build(lg, opts);
+            var result = await BuildAsync(lg, opts);
             if (!string.IsNullOrEmpty(result.error)) return result;
             // Diagnostic PNG outputs:
             //  • Stage 1   — proxy_uv2_clean/raw/auto.png
@@ -1179,13 +1185,13 @@ namespace SashaRX.UnityMeshLab
         /// writes at the default thresholds. Flip the flag for a deep visual
         /// dive (cells × LODs PNGs).
         ///
-        /// Each cell is a full <see cref="Build"/> on a fresh
+        /// Each cell is a full <see cref="BuildAsync"/> on a fresh
         /// <see cref="Result"/>, so there is zero cross-cell contamination;
         /// the cost is that the cascade-independent stages (xatlas unwraps,
         /// sampling) re-run per cell — acceptable for an opt-in diagnostic on
         /// a small grid. Returns the last cell's Result (or the error Result
         /// if the very first cell failed).</summary>
-        public static Result BuildStageDSweep(LODGroup lg, Options baseOpts,
+        public static async Task<Result> BuildStageDSweepAsync(LODGroup lg, Options baseOpts,
             float[] matchFracGrid, int[] minHitsGrid, string outputDir,
             bool emitPerCellPngs = false)
         {
@@ -1210,7 +1216,7 @@ namespace SashaRX.UnityMeshLab
                 opts.cascadeMinHits   = mh;
 
                 Result r;
-                try { r = Build(lg, opts); }
+                try { r = await BuildAsync(lg, opts); }
                 catch (Exception ex)
                 {
                     UvtLog.Warn(UvtLog.Category.Benchmark,
