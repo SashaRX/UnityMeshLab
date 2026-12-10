@@ -68,7 +68,7 @@ Editor/Assets/FbxModelScale.cs | import | 2 | A holder prefab opened and saved o
 Editor/Assets/FbxNodeAlign.cs | save-assets | 1 | Before an align write, so the rebind's reimport keeps unsaved asset edits.
 Editor/Assets/FbxNodeRename.cs | fbx-load | 1 | On a worker (EditFile in the Edit stage).
 Editor/Assets/FbxNodeRename.cs | import | 3 | Commit: the model's reimport and the rebound files' imports, in one call that must not stop half way.
-Editor/Assets/FbxNodeRename.cs | project-scan | 2 | DEBT (reStruct thread): Uses asks a binary asset's dependencies (one asset, cached per change); OpenWorkRefusal asks the open Prefab Mode asset's. Scenes are walked a few ms a step (SceneWalk).
+Editor/Assets/FbxNodeRename.cs | project-scan | 1 | DEBT (reStruct thread): Uses asks the dependencies of one asset the project read does not answer (a binary file the index cannot, or any outside a staged change), cached per change. Scenes are walked a few ms a step (SceneWalk).
 Editor/Assets/FbxNodeRename.cs | save-assets | 3 | SaveAssets before a write, so the rebind's reimport keeps unsaved asset edits; OpenScene to rebind a scene that is not open.
 Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | Prepare's concave-polygon read runs on a worker in a job's run (the tab, the menu, Run on Import: ModelFileReads.Prefetch), inline only in batch mode; DEBT: a save's quad count (LargePolygons) loads the file on the main thread.
 Editor/Assets/FbxStructureWrite.cs | fbx-load | 1 | the deformed-mesh names (DeformedNames), read on a worker by UV2 Transfer and Cleanup (UvTransferWorkflow.ReadDeformersAsync / ReadDeformersSteps) and kept per file version; FileDeforms reads inline only for a caller with no job (a sync transfer, a tool drain).

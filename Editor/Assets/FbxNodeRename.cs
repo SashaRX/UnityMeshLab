@@ -1350,7 +1350,8 @@ namespace SashaRX.UnityMeshLab
                     : $"the scene '{scene.name}' holds the model and has unsaved changes; save it first";
             }
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
-            if (stage != null && AssetDatabase.GetDependencies(stage.assetPath, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase))
+            // Through the project's files a staged change read (no dependency walk of the asset); else its dependencies.
+            if (stage != null && Uses(stage.assetPath, modelPath, new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)))
                 return $"the prefab '{System.IO.Path.GetFileNameWithoutExtension(stage.assetPath)}' that uses the model is open; close it first";
             return null;
         }
