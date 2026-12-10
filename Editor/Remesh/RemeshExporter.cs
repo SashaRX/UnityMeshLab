@@ -125,6 +125,8 @@ namespace SashaRX.UnityMeshLab
                 // write on, so nothing of the source was replaced yet.
                 if (!ended && !failed) RollBack(run);
                 DestroyTemporary(run.temporary);
+                if (run.model != null && run.model.scene.IsValid())
+                    UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(run.model.scene);
             }
         }
 
@@ -133,12 +135,13 @@ namespace SashaRX.UnityMeshLab
             public string clean, folder, status;
             public bool sourceOverwrite, createdFolder, sourceCommitted;
             public readonly List<Object> temporary = new List<Object>();
+            public SavedModel model;
         }
 
         static IEnumerator<float> ExportBody(ExportRun run, RemeshPipeline pipeline, RemeshSettings settings, string parentFolder,
             string outputFbxPath, bool fbxModel, bool sliced)
         {
-            var model = new SavedModel(pipeline, settings, run.sourceOverwrite);
+            var model = run.model = new SavedModel(pipeline, settings, run.sourceOverwrite);
             string guid = AssetDatabase.CreateFolder(parentFolder, Path.GetFileName(run.folder));
             if (string.IsNullOrEmpty(guid)) throw new IOException("Could not create " + run.folder + ".");
             run.createdFolder = true;
@@ -189,6 +192,7 @@ namespace SashaRX.UnityMeshLab
             public readonly Material[] materials;
             public readonly Mesh[] meshes;
             public GameObject root;
+            public UnityEngine.SceneManagement.Scene scene;
             public bool twoSidedWarned;
 
             public SavedModel(RemeshPipeline pipeline, RemeshSettings settings, bool sourceOverwrite)
@@ -246,6 +250,10 @@ namespace SashaRX.UnityMeshLab
             string clean = SafeName(pipeline.ResultName, "Remesh");
             model.root = new GameObject(sourceOverwrite && !model.hierarchy ? names[0] : clean + "_LOD0");
             temporary.Add(model.root);
+            // The steps yield while the model stands: it waits in a preview scene of its own, never in the user's
+            // scene, where a save meanwhile would keep it. Its nodes join it there as they are parented to it.
+            model.scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(model.root, model.scene);
             model.root.transform.localScale = model.normalize || sourceOverwrite ? Vector3.one : pipeline.RootScale;
             model.root.transform.localRotation = model.normalize || sourceOverwrite ? Quaternion.identity : pipeline.RootRotation;
         }

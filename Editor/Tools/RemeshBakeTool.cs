@@ -490,7 +490,8 @@ namespace SashaRX.UnityMeshLab
                 else if (node.syntheticFaces[f] < 0) ++mixed;
             }
             EditorGUILayout.LabelField($"{synthetic} closure · {mixed} mixed · {selected} selected", EditorStyles.wordWrappedMiniLabel);
-            using (new EditorGUI.DisabledScope(pipeline.IsRunning)) {
+            // The save job reads the nodes' meshes and maps: nothing here changes them while it runs.
+            using (new EditorGUI.DisabledScope(pipeline.IsRunning || Busy)) {
                 maximumClosureArea = Mathf.Max(0,EditorGUILayout.FloatField(new GUIContent("Max region area (m²)","Select connected masked regions by their total surface area in model coordinates, not by triangle count. Mixed regions require manual inspection."),maximumClosureArea));
                 if (GUILayout.Button("Select closure regions by area")) {
                     Array.Clear(node.selectedSyntheticFaces,0,node.selectedSyntheticFaces.Length);
