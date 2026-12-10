@@ -56,7 +56,7 @@ namespace SashaRX.UnityMeshLab
         // part (an A* graph's nodes that are not Walkable) is never climbed onto: a built triangle near it is dropped first.
         internal static List<ProbeTriangle> Climbed(List<ProbeTriangle> built, List<ProbeTriangle> level, Parkour reach,
             Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default,
-            int workers = 1)
+            int workers = 1, VisibilityCellHashes wallCells = null)
         {
             var result = new List<ProbeTriangle>();
             if (built == null || level == null || built.Count == 0 || level.Count == 0 || reach.climb <= 0f && reach.gap <= 0f && reach.drop <= 0f
@@ -117,18 +117,66 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
 
+            // A piece's answer hangs on the floors it is climbed from and the walls within reach of it alone: kept across reads
+            // under their hashes (VisibilityWalkingMemo), when the walls tested are known by theirs (or none are tested).
+            bool memo = blocked == null || wallCells != null;
+            ulong setting = VisibilityCellHashes.Mix(0x434C494Dul ^ VisibilityCellHashes.Of(reach.climb) ^ VisibilityCellHashes.Of(reach.drop) * 3
+                ^ VisibilityCellHashes.Of(reach.gap) * 5 ^ VisibilityCellHashes.Of(reach.step) * 7 ^ (blocked == null ? 1ul : 2ul));
+            var pieceHashes = new ulong[count];
+            var pieceBoxes = new ProbeBox[count];
+            if (memo)
+                for (int piece = 0; piece < count; piece++)
+                {
+                    ulong hash = VisibilityCellHashes.Mix((ulong)members[piece].Count);
+                    bool any = false;
+                    foreach (int i in members[piece])
+                    {
+                        var t = built[i];
+                        hash += VisibilityCellHashes.Triangle(t.a, t.b, t.c);
+                        if (any) pieceBoxes[piece].Add(t.Bounds);
+                        else { pieceBoxes[piece] = t.Bounds; any = true; }
+                    }
+                    pieceHashes[piece] = setting ^ VisibilityCellHashes.Mix(hash);
+                }
+            // A point a move is tested from or to stands at most this far from the piece, across the ground.
+            float around = Mathf.Max(far, across) + .05f;
+
             // Each round climbs from what the round before reached (the level first): a piece out of reach of the older floors
             // stays out of their reach.
             var from = level;
             for (int round = 0; round < MaxParkourRounds && from.Count > 0; round++)
             {
                 var cells = new TriangleCells(from, far);
+                var floorCells = memo ? new VisibilityCellHashes(VisibilityCellHashes.FloorCell, from) : null;
                 var next = new List<ProbeTriangle>();
                 // The pieces of a round are tested each on its own (workers at once, see Joined): a piece reached this round
                 // is climbed from only the next round, so the round's answers do not hang on each other's.
                 var now = new bool[count];
                 ForEach(count, workers, cancel, piece =>
-                    now[piece] = !reached[piece] && Reached(members[piece], built, cells, Departs));
+                {
+                    if (reached[piece]) return;
+                    VisibilityWalkingMemo.Key key = default;
+                    bool keyed = false;
+                    if (memo)
+                    {
+                        var grow = new Vector3(around, 0f, around);
+                        var box = pieceBoxes[piece];
+                        ulong walls = 0;
+                        keyed = floorCells.Around(box.min - grow, box.max + grow, out ulong floors)
+                            && (wallCells == null || wallCells.Around(box.min - grow, box.max + grow, out walls));
+                        if (keyed)
+                        {
+                            key = new VisibilityWalkingMemo.Key(pieceHashes[piece], floors, walls);
+                            if (VisibilityWalkingMemo.TryGet(key, out byte answer))
+                            {
+                                now[piece] = answer != 0;
+                                return;
+                            }
+                        }
+                    }
+                    now[piece] = Reached(members[piece], built, cells, Departs);
+                    if (keyed) VisibilityWalkingMemo.Put(key, (byte)(now[piece] ? 1 : 0));
+                });
                 for (int piece = 0; piece < count; piece++)
                 {
                     if (!now[piece]) continue;

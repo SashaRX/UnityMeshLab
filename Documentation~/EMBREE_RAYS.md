@@ -60,7 +60,7 @@ discovery fast in isolation and no faster for Reverse UV as a whole: packing dom
 | Visibility, walking read | wall segments (rooms behind doors, parkour) | `TriangleBvh.Occluded` on workers | **yes** (`VisibilityWalls`) |
 | Visibility, analysis | point-to-eye lines, alpha-tested cutouts | Burst kernel over `TriangleBvh` (`VisibilityBurstRays`), GPU views first | **yes**: each line one occlusion query, holes in the plugin (`meshLabRaysCreateClipped`); Burst stays the path without the plugin |
 | Light Probes | rays and nearest surface for candidates, spaces | Burst kernel over `TriangleBvh` (`ProbeBurstRays`), bit-for-bit rule | **yes** (Sasha dropped the bit-for-bit rule for Embree): `ProbeGeometryIndex` queries a `TriangleRays`, a `ProbeSourceFilter` as a byte per triangle (`meshLabRaysIntersectAllowed1` / `NearestAllowed1`, an argument filter and the point query's callback), the ray's `MinRayDistance` as tnear; a one-off `Func` filter walks the managed tree built on first use; Burst then C# without the plugin |
-| Vertex AO | hemisphere rays | GPU by default; CPU fallback `TriangleBvh.Raycast` | after |
+| Vertex AO | hemisphere rays; the face-area correction after every bake (GPU too) | GPU by default; CPU bake and the correction on `TriangleBvh` | **yes**: the CPU bake's rays and the correction (now an occlusion query: only whether something is in the way counts) |
 | Remesh & Bake | texel rays (facing filters, closest to a target) | `TriangleBvh.Raycast*Filtered` | after (needs Embree filter callbacks) |
 | Transfer, Collision measures, LOD distances | nearest point | `TriangleBvh.FindNearest*` | only 1.4–1.9×: last |
 

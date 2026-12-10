@@ -233,10 +233,11 @@ namespace SashaRX.UnityMeshLab
             int n = shells.Count;
             var overlapping = new DisjointSet(n);
 
-            for (int i = 0; i < n; i++)
-                for (int j = i + 1; j < n; j++)
-                    if (BboxOverlapRatio(shells[i], shells[j]) > threshold)
-                        overlapping.Union(i, j);
+            IntervalSweep.Pairs(n, i => shells[i].boundsMin.x, i => shells[i].boundsMax.x, 0f, (i, j) =>
+            {
+                if (BboxOverlapRatio(shells[i], shells[j]) > threshold)
+                    overlapping.Union(i, j);
+            });
 
             var groups = new Dictionary<int, List<int>>();
             for (int i = 0; i < n; i++)
@@ -267,10 +268,11 @@ namespace SashaRX.UnityMeshLab
         public static int CountAabbOverlaps(List<UvShell> shells, float threshold = 0.25f)
         {
             int count = 0;
-            for (int i = 0; i < shells.Count; i++)
-                for (int j = i + 1; j < shells.Count; j++)
-                    if (BboxOverlapRatio(shells[i], shells[j]) > threshold)
-                        count++;
+            IntervalSweep.Pairs(shells.Count, i => shells[i].boundsMin.x, i => shells[i].boundsMax.x, 0f, (i, j) =>
+            {
+                if (BboxOverlapRatio(shells[i], shells[j]) > threshold)
+                    count++;
+            });
             return count;
         }
 

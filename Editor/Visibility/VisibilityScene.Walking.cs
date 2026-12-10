@@ -46,6 +46,9 @@ namespace SashaRX.UnityMeshLab
             readonly MainCalls calls;
             readonly Stopwatch step = new Stopwatch();
             Task working;
+            // The build region of each scene that needed one: a renderer that reaches past it later changes the walking
+            // (VisibilityWalkingChanges).
+            readonly List<VisibilityWalking.Region> regions = new List<VisibilityWalking.Region>();
             // The NavMesh builds under way: Dispose frees them, wherever the steps were given up.
             readonly List<ProbeNavMeshBuild> builds = new List<ProbeNavMeshBuild>();
             bool scenesChanged, disposed, watching;
@@ -156,6 +159,9 @@ namespace SashaRX.UnityMeshLab
                     UiJob.LeaveBehind("Visibility", "Reading where the player walks", working, cancel);
                 else
                     cancel.Dispose();
+                var (kept, made) = VisibilityWalkingMemo.Take();
+                if (kept + made > 0)
+                    UvtLog.Info($"[Visibility] Reading where the player walks: {kept:N0} tests taken from earlier reads (nothing near them changed), {made:N0} made.");
                 if (inSteps || Timings.Total > 1000)
                     UvtLog.Info(Timings.Report("[Visibility] Reading where the player walks" + (Error != null ? " (" + Error + ")" : Walking == null && Vertices == null ? " (given up)" : "")));
             }
@@ -251,6 +257,7 @@ namespace SashaRX.UnityMeshLab
                 if (Error != null || Vertices == null) yield break;
                 var walking = new VisibilityWalking { vertices = Vertices, indices = Indices, key = VisibilityWalking.Key(settings) };
                 walking.notes.AddRange(region.notes);
+                walking.regions.AddRange(regions);
                 Walking = walking;
                 progress = 1f;
             }
@@ -280,6 +287,15 @@ namespace SashaRX.UnityMeshLab
                     if (Due()) yield return progress;
                 }
             }
+
+            // Notes a scene's build region (none: an empty one, which any renderer of the scene reaches past).
+            void NoteRegion(Scene scene, bool any, Bounds bounds) =>
+                regions.Add(new VisibilityWalking.Region
+                {
+                    scene = VisibilityWalkingChanges.SceneKey(scene),
+                    handle = scene.handle,
+                    bounds = any ? bounds : new Bounds(new Vector3(float.NaN, float.NaN, float.NaN), Vector3.zero),
+                });
 
             // ReadNavMesh's work in steps: Vertices and Indices, or Error.
             IEnumerator<float> NavMesh(VisibilityScene scene, Func<Collider, bool> walls)
@@ -375,7 +391,7 @@ namespace SashaRX.UnityMeshLab
                         while (bake.MoveNext()) yield return progress;
                         if (!ownBake)
                         {
-                            var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; });
+                            var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; NoteRegion(each, any, bounds); });
                             while (regionSteps.MoveNext()) yield return progress;
                             regionRead = true;
                             bool covered = false;
@@ -423,7 +439,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         if (!regionRead)
                         {
-                            var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; });
+                            var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; NoteRegion(each, any, bounds); });
                             while (regionSteps.MoveNext()) yield return progress;
                         }
                         if (hasRegion)
@@ -450,7 +466,7 @@ namespace SashaRX.UnityMeshLab
                                 List<ProbeTriangle> joined = null;
                                 var built2 = climbable;
                                 var join = Pure(name, "Rooms behind doors: pieces joined (wall rays on workers)",
-                                    token => Joined(built2, reach, RoomReach, Walled, unwalkable, token, Workers), result => joined = result);
+                                    token => Joined(built2, reach, RoomReach, Walled, unwalkable, token, Workers, wallTree.Cells), result => joined = result);
                                 while (join.MoveNext()) yield return progress;
                                 if (joined.Count > 0)
                                 {
@@ -475,7 +491,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     List<ProbeTriangle> climbed = null;
                     var climb = Pure("", "Parkour: floors climbed (wall rays on workers)",
-                        token => Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), OverWalled, climbingUnwalkable, token, Workers),
+                        token => Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), OverWalled, climbingUnwalkable, token, Workers, wallTree.Cells),
                         result => climbed = result);
                     while (climb.MoveNext()) yield return progress;
                     if (climbed.Count > 0)
@@ -593,6 +609,9 @@ namespace SashaRX.UnityMeshLab
                     if (target.gameObject == null || target.gameObject.scene != scene) continue;
                     if (any) bounds.Encapsulate(target.bounds);
                     else { bounds = target.bounds; any = true; }
+                    // An edit of its mesh that moves the bounds moves the region (VisibilityWalkingChanges).
+                    VisibilityWalkingChanges.NoteRegionMeshes(target.gameObject);
+                    if (Due()) yield return progress;
                 }
                 var colliders = new List<Collider>();
                 var walk = ProbeHierarchyWalk.Components(scene.GetRootGameObjects(), false, colliders, Due);
@@ -612,6 +631,17 @@ namespace SashaRX.UnityMeshLab
             IEnumerator<float> Build(string scene, string what, ProbeNavMeshBuild build)
             {
                 builds.Add(build);
+                try
+                {
+                    var inner = BuildSteps(scene, what, build);
+                    while (inner.MoveNext()) yield return inner.Current;
+                }
+                // An edit of a mesh the build read changes the walking (VisibilityWalkingChanges).
+                finally { VisibilityWalkingChanges.NoteColliderMeshes(build.SourceMeshes); }
+            }
+
+            IEnumerator<float> BuildSteps(string scene, string what, ProbeNavMeshBuild build)
+            {
                 string doing = null;
                 var steps = build.Run(Due);
                 while (true)

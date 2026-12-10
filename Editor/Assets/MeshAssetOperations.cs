@@ -858,6 +858,20 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
+        // A Cancel hold taken once, at the step that needs it, and let go with the scope.
+        sealed class CancelHoldSlot : IDisposable
+        {
+            IDisposable hold;
+            internal void Take() => hold ??= UiJob.HoldCancel();
+            /// <summary>Held: the steps after it run to the end whatever Cancel, so they may give the editor a frame.</summary>
+            internal bool Held => hold != null;
+            public void Dispose()
+            {
+                hold?.Dispose();
+                hold = null;
+            }
+        }
+
         static void ApplySidecarSync(SidecarSync sync)
         {
             if (sync == null) return;
@@ -1824,6 +1838,9 @@ namespace SashaRX.UnityMeshLab
             var run = new FbxChannelWrite.WriteRun();
             Exception failure = null;
             bool settled = false;
+            // Once the file is written (the write holds Cancel from there), Cancel waits for this save's last step too:
+            // the sidecar, the welds and the scene edits follow the written file in steps of their own.
+            using var pastWrite = new CancelHoldSlot();
             try
             {
                 using var steps = FbxChannelWrite.WriteSteps(sourceFbxPath, entries, FbxChannelWrite.Supported, outputFbxPath,
@@ -1834,6 +1851,7 @@ namespace SashaRX.UnityMeshLab
                     try { more = steps.MoveNext(); }
                     catch (Exception ex) { failure = ex; break; }
                     if (!more) break;
+                    if (sliced && UiJob.Current is { CancelHeld: true }) pastWrite.Take();
                     yield return steps.Current;
                 }
                 settled = true;
@@ -1897,6 +1915,7 @@ namespace SashaRX.UnityMeshLab
                     retriedImport = true;
                 }
             }
+            if (pastWrite.Held) yield return .94f;
             // Written without an import setting it needs: the edits stay unsaved, but the file
             // holds them, and its sidecar follows the file as after a failure past the
             // replacement. Outside the write's try: a sidecar that cannot be saved is its own error.
@@ -1913,11 +1932,14 @@ namespace SashaRX.UnityMeshLab
             if (!written && !retriedImport) { UnmarkSceneEditsSaved(sourceFbxPath); standaloneRelinks.Clear(); MarkUnsaved(kv.Value); done(false); yield break; }
             if (written) ApplySidecarSync(sidecar);
             if (isVariant) { done(written); yield break; }
+            // What follows the written file into the scene, a piece a step: the sidecar, each weld, each entry.
+            if (pastWrite.Held) yield return .95f;
             var keptEdits = new HashSet<Mesh>();
             foreach (var (entry, target) in welds)
             {
                 if (!FinishWeld(sourceFbxPath, entry, target) && entry.sceneEditMesh != null)
                     keptEdits.Add(entry.sceneEditMesh);
+                if (pastWrite.Held) yield return .96f;
             }
             // Duplicated renderers may still share the same scene-edit object.
             if (keptEdits.Count > 0) savedSceneEdits.RemoveAll(saved => keptEdits.Contains(saved.entry.sceneEditMesh));
@@ -1940,6 +1962,7 @@ namespace SashaRX.UnityMeshLab
                         $"({VerticesAgainst(entry.sceneEditMesh, resultMesh)}), so it cannot take them. " +
                         "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
                 else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
+                if (pastWrite.Held) yield return .97f;
             }
             FbxSavePhases.Mark("scene edits");
             consumers?.Apply();

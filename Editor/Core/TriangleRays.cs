@@ -64,12 +64,29 @@ namespace SashaRX.UnityMeshLab
                 var handle = NativeRays.Create(vertices, triangles, clip);
                 if (handle != null)
                 {
-                    cancel.ThrowIfCancellationRequested();
+                    // A cancel that came during the build frees the scene here, not at some later finalization.
+                    try
+                    {
+                        AfterNativeCreate?.Invoke();
+                        cancel.ThrowIfCancellationRequested();
+                    }
+                    catch
+                    {
+                        handle.Dispose();
+                        throw;
+                    }
                     return new TriangleRays(null, handle, vertices, triangles);
                 }
             }
             return new TriangleRays(new TriangleBvh(vertices, triangles, cancel) { Clip = clip }, null, vertices, triangles);
         }
+
+        /// <summary>A TriangleBvh built elsewhere, answered through this type (always managed).</summary>
+        internal static TriangleRays Of(TriangleBvh bvh)
+            => new TriangleRays(bvh ?? throw new ArgumentNullException(nameof(bvh)), null, bvh.Vertices, bvh.Triangles);
+
+        /// <summary>Tests: called right after the native scene is made, before Build hands it on.</summary>
+        internal static Action AfterNativeCreate { get; set; }
 
         /// <summary>Off: every new tree is a TriangleBvh (tests, benchmarks, a comparison by hand).</summary>
         internal static bool UseNative { get; set; } = true;
@@ -226,6 +243,7 @@ namespace SashaRX.UnityMeshLab
                 this.pointer = pointer;
                 this.bytes = Math.Max(1, bytes);
                 GC.AddMemoryPressure(this.bytes);
+                Interlocked.Increment(ref live);
             }
 
             internal IntPtr Pointer => pointer;
@@ -244,10 +262,19 @@ namespace SashaRX.UnityMeshLab
                 if (released == IntPtr.Zero) return;
                 meshLabRaysDestroy(released);
                 GC.RemoveMemoryPressure(bytes);
+                Interlocked.Decrement(ref live);
             }
 
             [DllImport(Library)] static extern void meshLabRaysDestroy(IntPtr scene);
         }
+
+        static int live;
+
+        /// <summary>Native scenes made and not yet freed (tests: every owner gives back what it took).</summary>
+        internal static int LiveScenes => Volatile.Read(ref live);
+
+        /// <summary>The ABI this side speaks; a library that answers another is not used.</summary>
+        internal static int ExpectedVersion => Version;
 
         [DllImport(Library)] static extern int meshLabRaysVersion();
         [DllImport(Library)] static extern IntPtr meshLabRaysCreate(Vector3[] vertices, int vertexCount, int[] indices, int triangleCount);

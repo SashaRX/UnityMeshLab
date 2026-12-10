@@ -947,7 +947,7 @@ namespace SashaRX.UnityMeshLab
                 AppendEdges(pairs, submeshes[sub], topology[sub]);
             }
             var unique = new List<int>();
-            var seen = new HashSet<ulong>();
+            var seen = new HashSet<ulong>(PackedKeyComparer.Instance);
             for (int i = 0; i + 1 < pairs.Count; i += 2) {
                 if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
                 uint a = (uint)Mathf.Min(pairs[i], pairs[i + 1]), b = (uint)Mathf.Max(pairs[i], pairs[i + 1]);

@@ -65,9 +65,10 @@ namespace SashaRX.UnityMeshLab
         internal static string Line(string file, IEnumerable<(string phase, double seconds)> phases, double total, bool written)
         {
             var shown = phases.Where(p => p.seconds >= ShownSeconds).OrderByDescending(p => p.seconds)
-                .Select(p => $"{p.phase} {p.seconds:F2} s");
+                .Select(p => FormattableString.Invariant($"{p.phase} {p.seconds:F2} s"));
             string what = written ? "written" : "not written, the attempt took";
-            return $"[FBX Export] '{file}' {what} {total:F2} s: {string.Join(", ", shown)}.";
+            // Seconds with a point whatever the editor's locale: one log line reads the same on every machine.
+            return FormattableString.Invariant($"[FBX Export] '{file}' {what} {total:F2} s: {string.Join(", ", shown)}.");
         }
 
         public void Dispose()
