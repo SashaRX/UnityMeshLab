@@ -347,6 +347,8 @@ namespace SashaRX.UnityMeshLab
                 // A collider the room build kept as a wall, the same test: it stops the player on any layer (Ignore Raycast too),
                 // is not in an excluded area, and is not open (a door). Main thread: asked once per collider when the walls are read.
                 var references = new Dictionary<Scene, (Transform root, ProbeSceneRules rules)>();
+                // The open doors' colliders, as the walls are read (OpenedByDoors).
+                var doors = new List<Bounds>();
                 bool Blocks(Collider collider)
                 {
                     if (collider == null) return false;
@@ -354,9 +356,13 @@ namespace SashaRX.UnityMeshLab
                     // The rules as they are: room keys (ForScene) play no part in a wall test, and finding them walks a whole scene.
                     if (!references.TryGetValue(owner, out var reference))
                         references[owner] = reference = (ProbeSceneCapture.ReferenceRoot(owner, rules), rules);
-                    return ProbeColliderCapture.StopsPlayer(collider, reference.root, reference.rules.playerLayer)
-                        && !(reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
-                        && (walls == null || walls(collider));
+                    if (!ProbeColliderCapture.StopsPlayer(collider, reference.root, reference.rules.playerLayer)
+                        || reference.rules.Areas != null && reference.rules.Areas.IsExcluded(collider.transform))
+                        return false;
+                    if (walls == null || walls(collider)) return true;
+                    // Would stop the player but stands open: a door, whose room the level's unwalkable part may hold.
+                    doors.Add(collider.bounds);
+                    return false;
                 }
                 // The walls as triangles in a tree, read once when a wall test is first needed: the tests run on the workers,
                 // never a physics ray on the main thread.
@@ -492,9 +498,19 @@ namespace SashaRX.UnityMeshLab
                                     }
                                     List<ProbeTriangle> joined = null;
                                     var built2 = climbable;
+                                    var doorsNow = doors.ToArray();
+                                    float opened = 0f;
                                     var join = Pure(name, "Rooms behind doors: pieces joined (wall rays on workers)",
-                                        token => Joined(built2, reach, RoomReach, Walled, unwalkable, token, Workers, wallTree.Cells), result => joined = result);
+                                        token =>
+                                        {
+                                            var shut = OpenedByDoors(unwalkable, doorsNow, out float let, token);
+                                            return (Joined(built2, reach, RoomReach, Walled, shut, token, Workers, wallTree.Cells), let);
+                                        },
+                                        result => { joined = result.Item1; opened = result.Item2; });
                                     while (join.MoveNext()) yield return progress;
+                                    if (opened > 0f)
+                                        scene.notes.Add($"Rooms in {each.name} its NavMesh marks unwalkable but an open door leads into (its graph " +
+                                            $"scanned with the doors shut) are walked: {opened:0} m².");
                                     if (joined.Count > 0)
                                     {
                                         triangles.AddRange(joined);
@@ -518,8 +534,10 @@ namespace SashaRX.UnityMeshLab
                                 while (reading.MoveNext()) yield return progress;
                         }
                         List<ProbeTriangle> climbed = null;
+                        var doorsAll = doors.ToArray();
                         var climb = Pure("", "Parkour: floors climbed (wall rays on workers)",
-                            token => Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), OverWalled, climbingUnwalkable, token, Workers, wallTree.Cells),
+                            token => Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), OverWalled,
+                                OpenedByDoors(climbingUnwalkable, doorsAll, out _, token), token, Workers, wallTree.Cells),
                             result => climbed = result);
                         while (climb.MoveNext()) yield return progress;
                         if (climbed.Count > 0)

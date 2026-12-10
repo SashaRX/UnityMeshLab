@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab
         // Parkour: the player also gets onto what a NavMesh built from the colliders walks but no walk reaches (a box, a
         // ledge, a roof, the next roof over a gap): climbing up to climbHeight, jumping across up to jumpGap, dropping down
         // up to dropHeight from where the player already is, again from each place so reached (VisibilityScene.Climbed).
-        // The level's unwalkable part stays out.
+        // The level's unwalkable part stays out, but for the rooms an open door leads into (OpenedByDoors).
         public bool parkour = true;
         // Defaults from the game's controller (FPSControllerSettings_Generic, Player health): warp (mantle) up to 2.1 m; a jump
         // of 4 m/s against gravity 10 m/s² stays 0.8 s in the air, 4.4 m at a 5.5 m/s sprint; a fall faster than 9 m/s (4 m)
@@ -1082,6 +1082,73 @@ namespace SashaRX.UnityMeshLab
         // How near the level's unwalkable part a built point must lie for its triangle to be dropped, metres: more than the
         // distance from any point of a triangle to its nearest sample a metre apart, so a strip of any width is found.
         internal const float UnwalkableReach = .75f;
+
+        // How near an open door's collider a piece of the level's unwalkable part must come to be the room behind it, metres:
+        // past the wall the door stands in and the strip a bots' graph leaves free round a shut door.
+        internal const float DoorReach = 1.5f;
+
+        // The level's unwalkable part less its pieces (triangles joined at corners) that an open door's collider (doors: their
+        // world bounds) comes within DoorReach of. A bots' A* graph is scanned with the doors shut, and a tool that marks every
+        // node no bot reaches as unwalkable marks the rooms behind them too (a basement, a house's ground floor): such a room is
+        // the player's, walked through the open door. A piece no door opens (one its author painted off) stays out.
+        // opened: the area of the pieces let in, m². Pure data: safe on a worker.
+        internal static List<ProbeTriangle> OpenedByDoors(List<ProbeTriangle> unwalkable, IReadOnlyList<Bounds> doors, out float opened,
+            System.Threading.CancellationToken cancel = default)
+        {
+            opened = 0f;
+            if (unwalkable == null || unwalkable.Count == 0 || doors == null || doors.Count == 0) return unwalkable;
+            // The doors' boxes, grown by the reach, in cells on the ground.
+            const float size = 4f;
+            var cells = new Dictionary<Vector2Int, List<int>>();
+            var grown = new Bounds[doors.Count];
+            for (int d = 0; d < doors.Count; d++)
+            {
+                var box = doors[d];
+                box.Expand(DoorReach * 2f);
+                grown[d] = box;
+                var lo = Cell(box.min, size);
+                var hi = Cell(box.max, size);
+                if ((long)(hi.x - lo.x + 1) * (hi.y - lo.y + 1) > 64) continue;
+                for (int x = lo.x; x <= hi.x; x++)
+                    for (int z = lo.y; z <= hi.y; z++)
+                    {
+                        var key = new Vector2Int(x, z);
+                        if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                        list.Add(d);
+                    }
+            }
+            if (cells.Count == 0) return unwalkable;
+            var labels = Pieces(unwalkable).Labels(out int count);
+            var open = new bool[count];
+            for (int i = 0; i < unwalkable.Count; i++)
+            {
+                if ((i & 1023) == 0) cancel.ThrowIfCancellationRequested();
+                if (open[labels[i]]) continue;
+                var t = unwalkable[i];
+                var box = t.Bounds;
+                var lo = Cell(box.min, size);
+                var hi = Cell(box.max, size);
+                for (int x = lo.x; x <= hi.x && !open[labels[i]]; x++)
+                    for (int z = lo.y; z <= hi.y && !open[labels[i]]; z++)
+                    {
+                        if (!cells.TryGetValue(new Vector2Int(x, z), out var list)) continue;
+                        foreach (int d in list)
+                        {
+                            if (!grown[d].Intersects(new Bounds(box.Center, box.Size))) continue;
+                            // The triangle itself, not only its box, within reach of the door's.
+                            if (grown[d].SqrDistance(TriangleBvh.ClosestPointOnTriangle(grown[d].center, t.a, t.b, t.c, out _)) > 0f) continue;
+                            open[labels[i]] = true;
+                            break;
+                        }
+                    }
+            }
+            var kept = new List<ProbeTriangle>(unwalkable.Count);
+            var let = new List<ProbeTriangle>();
+            for (int i = 0; i < unwalkable.Count; i++)
+                (open[labels[i]] ? let : kept).Add(unwalkable[i]);
+            opened = Area(let);
+            return kept;
+        }
 
         // The built triangles none of whose points comes near the level's unwalkable part.
         internal static List<ProbeTriangle> OffUnwalkable(List<ProbeTriangle> built, List<ProbeTriangle> unwalkable,

@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
         // The most files kept: the oldest go first.
         const int MaxFiles = 12;
         const int Magic = 0x4B4C5756; // "VWLK"
-        const int Version = 2;
+        const int Version = 3;
 
         static readonly Dictionary<string, VisibilityWalking> Memory = new Dictionary<string, VisibilityWalking>();
         static string folder;
