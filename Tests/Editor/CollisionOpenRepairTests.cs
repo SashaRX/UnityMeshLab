@@ -89,6 +89,13 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreNotEqual(kept, moved.positions);
             var left = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.Leave, .5f);
             Assert.AreEqual(CollisionOpenRepair.Outcome.Open, left.outcome);
+
+            // Outside a remesh the gap and the error change nothing: another gap and error give the same repair.
+            var capped = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f, .1f);
+            var otherSettings = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, 2f, .3f);
+            Assert.AreEqual(capped.outcome, otherSettings.outcome);
+            CollectionAssert.AreEqual(capped.positions, otherSettings.positions);
+            CollectionAssert.AreEqual(capped.indices, otherSettings.indices);
         }
 
         [Test]
