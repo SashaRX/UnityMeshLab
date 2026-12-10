@@ -263,11 +263,15 @@ namespace SashaRX.UnityMeshLab
         {
             int node = edited;
             var source = target;
-            (Vector3[] positions, int[] indices) faces = default;
+            var read = new PivotMove.FacesRead();
             MeshGeometry.OrientedBounds found = default;
             Run(new UiJob("reStruct")
-                .AtOnce($"Reading the faces of '{Node.name}'", () => faces = PivotMove.Faces(source, node))
-                .OnWorker("Finding the least box", worker => found = MinimalBox.Of(faces.positions, faces.indices, worker.Token), stallSeconds: 0)
+                .InSlices($"Reading the faces of '{Node.name}'", () => PivotMove.ReadingFaces(source, node, read))
+                .OnWorker("Finding the least box", worker =>
+                {
+                    var faces = read.Combine();
+                    found = MinimalBox.Of(faces.positions, faces.indices, worker.Token);
+                }, stallSeconds: 0)
                 .Then((outcome, error) =>
                 {
                     // The selection may have moved to another model (or another node) meanwhile: the box is that target's.
@@ -1269,19 +1273,16 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (target == null || WriteBlockedBy() != null) return;
             // In steps, so the editor never waits on all of it: the scenes and the project's prefabs are read a
-            // few a frame (with progress and Cancel); the FBX write, its import and the few prefabs and scene
-            // objects that follow it hold the editor, with nothing in between that could change the instances.
+            // few a frame (with progress and Cancel), the FBX is edited on a worker; its save, its import and the few
+            // prefabs and scene objects that follow it are one step, with nothing in between that could change the instances.
             var writing = new PivotWriting(target, pivot, edited == 0 ? null : Node.model);
             string file = writing.File;
             Run(new UiJob("reStruct")
-                .AtOnce("Checking the model", writing.Check)
+                .InSlices("Checking the model", writing.Checking)
                 .InSlices("Finding the scenes' and prefabs' instances of the model", writing.Scanning)
-                // The instances follow the file in the same call: nothing may change between the two.
-                .AtOnce($"Writing the pivot into {file} and keeping its instances in place (this holds the editor)", () =>
-                {
-                    writing.WriteFile();
-                    writing.FinishApplying();
-                })
+                // The FBX loaded and edited on a worker, the trial imports a step each; the instances follow the file in
+                // the step of its save and import: nothing may change between the two.
+                .InSlices($"Writing the pivot into {file} and keeping its instances in place", () => writing.Writing(sliced: true))
                 .Then((outcome, error) =>
                 {
                     bool committed = writing.Committed;
