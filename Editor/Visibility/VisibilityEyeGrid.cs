@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab
         static float More(float reach) => reach * 1.0001f + 1e-3f;
 
         readonly Vector3[] eyes;
-        readonly float originX, originZ, size;
+        readonly float originX, originZ, size, minY, maxY;
         readonly int columnsX, columnsZ;
         // The eyes of column (x, z), in the order of their index: order[start[x + z * columnsX] .. start[... + 1]).
         readonly int[] start, order;
@@ -31,12 +31,15 @@ namespace SashaRX.UnityMeshLab
         {
             this.eyes = eyes ?? Array.Empty<Vector3>();
             float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
+            minY = float.MaxValue;
+            maxY = float.MinValue;
             foreach (var e in this.eyes)
             {
+                minY = Mathf.Min(minY, e.y); maxY = Mathf.Max(maxY, e.y);
                 minX = Mathf.Min(minX, e.x); maxX = Mathf.Max(maxX, e.x);
                 minZ = Mathf.Min(minZ, e.z); maxZ = Mathf.Max(maxZ, e.z);
             }
-            if (this.eyes.Length == 0) { minX = minZ = 0f; maxX = maxZ = 0f; }
+            if (this.eyes.Length == 0) { minX = minZ = minY = 0f; maxX = maxZ = maxY = 0f; }
             float width = maxX - minX, depth = maxZ - minZ;
             float area = Mathf.Max(width * depth, 1e-6f);
             float columns = Mathf.Max(1f, this.eyes.Length / (float)EyesPerColumn);
@@ -103,10 +106,11 @@ namespace SashaRX.UnityMeshLab
             var min = bounds.min;
             var max = bounds.max;
             int cx = ColumnX(bounds.center.x), cz = ColumnZ(bounds.center.z);
+            float above = Vertical(min.y, max.y);
             for (int r = 0; ; r++)
             {
                 if (!Ring(cx, cz, r, e => best = Mathf.Min(best, Mathf.Sqrt(bounds.SqrDistance(eyes[e]))))) break;
-                if (best <= Less(Beyond(cx - r, cx + r, cz - r, cz + r, min.x, max.x, min.z, max.z))) break;
+                if (best <= Less(Apart(Beyond(cx - r, cx + r, cz - r, cz + r, min.x, max.x, min.z, max.z), above))) break;
             }
             return best;
         }
@@ -124,7 +128,10 @@ namespace SashaRX.UnityMeshLab
             if (count <= 0 || eyes.Length == 0) return Array.Empty<int>();
             float reach = maxDistance + radius;
             bool limited = maxDistance < float.MaxValue;
-            var keys = new List<long>(count * 2);
+            // The count nearest found so far, by key: a max-heap, its root the farthest of them.
+            var heap = new long[count];
+            int n = 0;
+            float above = Vertical(centre.y, centre.y);
             int cx = ColumnX(centre.x), cz = ColumnZ(centre.z);
             for (int r = 0; ; r++)
             {
@@ -132,23 +139,56 @@ namespace SashaRX.UnityMeshLab
                 {
                     float d = (eyes[e] - centre).sqrMagnitude;
                     if (limited && d > reach * reach) return;
-                    keys.Add(Key(d, e));
+                    long key = Key(d, e);
+                    if (n < count) Push(heap, ref n, key);
+                    else if (key < heap[0]) Replace(heap, n, key);
                 });
                 if (!more) break;
-                float beyond = Less(Beyond(cx - r, cx + r, cz - r, cz + r, centre.x, centre.x, centre.z, centre.z));
+                float beyond = Less(Apart(Beyond(cx - r, cx + r, cz - r, cz + r, centre.x, centre.x, centre.z, centre.z), above));
                 // No eye left outside is in reach, or the count found already stand nearer than any of them can.
-                if (limited && beyond > More(reach)) break;
-                if (keys.Count < count) continue;
-                if (beyond == float.MaxValue) break;
-                keys.Sort();
-                if (beyond > 0f && BitConverter.Int32BitsToSingle((int)(keys[count - 1] >> 32)) < beyond * beyond) break;
+                if (beyond == float.MaxValue || limited && beyond > More(reach)) break;
+                if (n == count && beyond > 0f && BitConverter.Int32BitsToSingle((int)(heap[0] >> 32)) < beyond * beyond) break;
             }
-            keys.Sort();
-            int n = Math.Min(count, keys.Count);
+            Array.Sort(heap, 0, n);
             var nearest = new int[n];
-            for (int i = 0; i < n; i++) nearest[i] = Eye(keys[i]);
+            for (int i = 0; i < n; i++) nearest[i] = Eye(heap[i]);
             return nearest;
         }
+
+        static void Push(long[] heap, ref int n, long key)
+        {
+            int i = n++;
+            heap[i] = key;
+            while (i > 0)
+            {
+                int p = (i - 1) / 2;
+                if (heap[p] >= heap[i]) break;
+                (heap[p], heap[i]) = (heap[i], heap[p]);
+                i = p;
+            }
+        }
+
+        static void Replace(long[] heap, int n, long key)
+        {
+            heap[0] = key;
+            int i = 0;
+            while (true)
+            {
+                int l = i * 2 + 1, r = l + 1, top = i;
+                if (l < n && heap[l] > heap[top]) top = l;
+                if (r < n && heap[r] > heap[top]) top = r;
+                if (top == i) break;
+                (heap[top], heap[i]) = (heap[i], heap[top]);
+                i = top;
+            }
+        }
+
+        // How far the heights low..high stand from every eye's height: an object above or below the walking is at least
+        // that far from any eye, however near across.
+        float Vertical(float low, float high) => Mathf.Max(0f, Mathf.Max(minY - high, low - maxY));
+
+        // A distance across and one up joined; across float.MaxValue: no eye left.
+        static float Apart(float across, float up) => across == float.MaxValue ? across : Mathf.Sqrt(across * across + up * up);
 
         /// <summary>
         /// The eyes (all of them when which is null) whose distance from the centre less radius is within maxDistance, the
