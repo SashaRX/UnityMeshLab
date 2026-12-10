@@ -47,13 +47,8 @@ namespace SashaRX.UnityMeshLab
         const int MAX_LEAF = 8, MIN_SPLIT = 3, BINS = 8;
         const float C_TRAV = 1f, C_INT = 1f;
 
-        // Per face, for the build only: bounds and centroid; plus the SAH bin scratch.
+        // Per face, for the build only: bounds and centroid (each builder keeps its SAH bin scratch).
         readonly Vector3[] faceMin, faceMax, faceCentroid;
-        readonly int[] binCount = new int[BINS], leftCount = new int[BINS - 1], rightCount = new int[BINS - 1];
-        readonly float[] leftArea = new float[BINS - 1], rightArea = new float[BINS - 1];
-        readonly Vector3[] binMin = new Vector3[BINS], binMax = new Vector3[BINS];
-        readonly int[] axisCount = new int[3 * BINS];
-        readonly Vector3[] axisMin = new Vector3[3 * BINS], axisMax = new Vector3[3 * BINS];
 
         // Checked at every node of the build, so a caller on a worker can give a large build up.
         readonly System.Threading.CancellationToken buildCancel;
@@ -82,7 +77,8 @@ namespace SashaRX.UnityMeshLab
             nodes = new Node[Math.Max(1, faceCount * 2)];
             nodeCount = 0;
             if (faceCount == 0) { nodes[nodeCount++] = new Node { left = -1, right = -1, triStart = 0, triCount = 0 }; }
-            else BuildRecursive(0, faceCount);
+            else if (BuildOnCores && faceCount >= ParallelFaces && Environment.ProcessorCount > 1) BuildParallel(faceCount);
+            else { var builder = new Builder(this, nodes); builder.Build(0, faceCount); nodeCount = builder.count; }
             faceMin = faceMax = faceCentroid = null;
         }
         // Broad phase for proposed LOD faces. Returns local triangle IDs.
@@ -409,14 +405,134 @@ namespace SashaRX.UnityMeshLab
         // the cheapest plane by surface-area heuristic; the split only happens when it
         // beats testing the whole node. A midpoint split keeps the tree balanced where
         // the SAH finds nothing (coincident centroids).
-        int BuildRecursive(int start, int count)
+        // A large build: the top levels split on this thread, the subtrees below them built on
+        // the cores, each by its own builder over its own range of faces (a split only reorders
+        // the faces of its range), then laid out in the order one thread gives them. Every split
+        // is the one a single thread would make, so the tree is the same node for node.
+        const int ParallelFaces = 1 << 16, ParallelDepth = 4, JobFaces = 1 << 13;
+
+        // Off: every build on the calling thread (the tests compare the two trees).
+        internal static bool BuildOnCores { get; set; } = true;
+
+        sealed class Part
         {
-            buildCancel.ThrowIfCancellationRequested();
+            internal int start, count, topIndex = -1;
+            internal Part left, right;
+            internal Builder job;
+        }
+
+        void BuildParallel(int faceCount)
+        {
+            var top = new Builder(this, new Node[64]);
+            var jobs = new System.Collections.Generic.List<Part>();
+            var root = Plan(top, 0, faceCount, 0, jobs);
+            var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) };
+            try
+            {
+                System.Threading.Tasks.Parallel.ForEach(jobs, options, part =>
+                {
+                    part.job = new Builder(this, new Node[part.count]);
+                    part.job.Build(part.start, part.count);
+                });
+            }
+            catch (AggregateException e)
+            {
+                // A cancel reads as on one thread: the OperationCanceledException itself.
+                Exception first = e.InnerExceptions[0];
+                foreach (var inner in e.InnerExceptions) if (inner is OperationCanceledException) { first = inner; break; }
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
+            }
+            nodeCount = 0;
+            Emit(root, top);
+        }
+
+        Part Plan(Builder top, int start, int count, int depth, System.Collections.Generic.List<Part> jobs)
+        {
+            var part = new Part { start = start, count = count };
+            if (depth >= ParallelDepth || count < JobFaces) { jobs.Add(part); return part; }
+            part.topIndex = top.Alloc();
+            if (!top.Split(part.topIndex, start, count, out int mid)) return part;
+            part.left = Plan(top, start, mid - start, depth + 1, jobs);
+            part.right = Plan(top, mid, start + count - mid, depth + 1, jobs);
+            return part;
+        }
+
+        int Emit(Part part, Builder top)
+        {
+            if (part.job != null)
+            {
+                int offset = nodeCount;
+                var built = part.job.nodes;
+                for (int i = 0; i < part.job.count; i++)
+                {
+                    Node node = built[i];
+                    if (node.left != -1) { node.left += offset; node.right += offset; }
+                    nodes[offset + i] = node;
+                }
+                nodeCount += part.job.count;
+                return offset;
+            }
             int idx = nodeCount++;
+            nodes[idx] = top.nodes[part.topIndex];
+            if (part.left != null)
+            {
+                int left = Emit(part.left, top);
+                int right = Emit(part.right, top);
+                nodes[idx].left = left; nodes[idx].right = right;
+            }
+            return idx;
+        }
+
+        // One builder per thread of the build: its own SAH scratch and its own nodes, numbered
+        // from 0 in the order a build from its range alone would give them (depth first, a node
+        // before its left subtree, the left before the right).
+        sealed class Builder
+        {
+            internal Node[] nodes;
+            internal int count;
+            readonly int[] triIndices;
+            readonly Vector3[] faceMin, faceMax, faceCentroid;
+            readonly System.Threading.CancellationToken cancel;
+            readonly int[] binCount = new int[BINS], leftCount = new int[BINS - 1], rightCount = new int[BINS - 1];
+            readonly float[] leftArea = new float[BINS - 1], rightArea = new float[BINS - 1];
+            readonly Vector3[] binMin = new Vector3[BINS], binMax = new Vector3[BINS];
+            readonly int[] axisCount = new int[3 * BINS];
+            readonly Vector3[] axisMin = new Vector3[3 * BINS], axisMax = new Vector3[3 * BINS];
+
+            internal Builder(TriangleBvh tree, Node[] nodes)
+            {
+                this.nodes = nodes;
+                triIndices = tree.triIndices;
+                faceMin = tree.faceMin; faceMax = tree.faceMax; faceCentroid = tree.faceCentroid;
+                cancel = tree.buildCancel;
+            }
+
+            internal int Alloc()
+            {
+                if (count == nodes.Length) Array.Resize(ref nodes, nodes.Length * 2);
+                return count++;
+            }
+
+            internal int Build(int start, int count)
+            {
+                int idx = Alloc();
+                if (!Split(idx, start, count, out int mid)) return idx;
+                int left = Build(start, mid - start);
+                int right = Build(mid, start + count - mid);
+                nodes[idx].left = left; nodes[idx].right = right;
+                return idx;
+            }
+
+            // Node idx over the faces [start, start + count): its bounds, and either a leaf (false)
+            // or, its faces partitioned, the split at mid with its children still to build (true).
+            internal bool Split(int idx, int start, int count, out int mid)
+            {
+            cancel.ThrowIfCancellationRequested();
             ref Node node = ref nodes[idx];
             ComputeBounds(start, count, out node.bMin, out node.bMax, out Vector3 cMin, out Vector3 cMax);
             node.left = -1; node.right = -1;
-            if (count < MIN_SPLIT) { node.triStart = start; node.triCount = count; return idx; }
+            mid = start;
+            if (count < MIN_SPLIT) { node.triStart = start; node.triCount = count; return false; }
 
             int bestAxis = -1, bestBin = -1; float bestCost = float.MaxValue;
             Vector3 cExtent = cMax - cMin;
@@ -465,7 +581,6 @@ namespace SashaRX.UnityMeshLab
 
             float nodeArea = HalfArea(node.bMin, node.bMax);
             bool split = bestAxis >= 0 && nodeArea > 0f && C_TRAV + C_INT * bestCost / nodeArea < C_INT * count;
-            int mid = start;
             if (split)
             {
                 float plane = GetComponent(cMin, bestAxis) + (bestBin + 1) * GetComponent(cExtent, bestAxis) / BINS;
@@ -474,7 +589,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (!split)
             {
-                if (count <= MAX_LEAF) { node.triStart = start; node.triCount = count; return idx; }
+                if (count <= MAX_LEAF) { node.triStart = start; node.triCount = count; return false; }
                 // Forced split for oversize leaves the SAH would not cut: the middle of
                 // the longest centroid axis, or the middle of the range when all coincide.
                 int axis = 0;
@@ -484,30 +599,13 @@ namespace SashaRX.UnityMeshLab
                 if (mid == start || mid == start + count) mid = start + count / 2;
             }
             node.triStart = -1; node.triCount = 0;
-            int left = BuildRecursive(start, mid - start);
-            int right = BuildRecursive(mid, start + count - mid);
-            nodes[idx].left = left; nodes[idx].right = right;   // `node` may be stale after recursion (no realloc, but be explicit)
-            return idx;
+            return true;
         }
 
         void Bin(int b, in Vector3 fMin, in Vector3 fMax)
         {
             axisCount[b]++;
             Grow(ref axisMin[b], ref axisMax[b], in fMin, in fMax);
-        }
-
-        // Vector3.Min / Vector3.Max in place, component by component as Mathf.Min / Mathf.Max
-        // compare (a < b ? a : b), so a box grows to the same floats, NaN included, without the copies.
-        static void Grow(ref Vector3 min, ref Vector3 max, in Vector3 lo, in Vector3 hi)
-        {
-            min.x = min.x < lo.x ? min.x : lo.x; min.y = min.y < lo.y ? min.y : lo.y; min.z = min.z < lo.z ? min.z : lo.z;
-            max.x = max.x > hi.x ? max.x : hi.x; max.y = max.y > hi.y ? max.y : hi.y; max.z = max.z > hi.z ? max.z : hi.z;
-        }
-
-        static float HalfArea(Vector3 min, Vector3 max)
-        {
-            Vector3 e = max - min;
-            return e.x * e.y + e.y * e.z + e.z * e.x;
         }
 
         int Partition(int start, int count, int axis, float splitVal)
@@ -539,6 +637,21 @@ namespace SashaRX.UnityMeshLab
                 Grow(ref bMin, ref bMax, in faceMin[f], in faceMax[f]);
                 Grow(ref cMin, ref cMax, in faceCentroid[f], in faceCentroid[f]);
             }
+        }
+        }
+
+        // Vector3.Min / Vector3.Max in place, component by component as Mathf.Min / Mathf.Max
+        // compare (a < b ? a : b), so a box grows to the same floats, NaN included, without the copies.
+        static void Grow(ref Vector3 min, ref Vector3 max, in Vector3 lo, in Vector3 hi)
+        {
+            min.x = min.x < lo.x ? min.x : lo.x; min.y = min.y < lo.y ? min.y : lo.y; min.z = min.z < lo.z ? min.z : lo.z;
+            max.x = max.x > hi.x ? max.x : hi.x; max.y = max.y > hi.y ? max.y : hi.y; max.z = max.z > hi.z ? max.z : hi.z;
+        }
+
+        static float HalfArea(Vector3 min, Vector3 max)
+        {
+            Vector3 e = max - min;
+            return e.x * e.y + e.y * e.z + e.z * e.x;
         }
 
         void FindNearestRecursive(int nodeIdx, Vector3 q, ref HitResult best, int excludedTriangle = -1)
