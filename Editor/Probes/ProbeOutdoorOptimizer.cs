@@ -502,8 +502,20 @@ namespace SashaRX.UnityMeshLab
             }
             // The ground's supports last: what the rounds, the passes across the sun's shadow and the merge left taking light
             // through a wall or a slab.
+            int supportsBefore = Positions(candidates).Count;
             foreach (string step in GroundSupports(candidates))
                 yield return step;
+            // The supports out of the colliders too (Solid: a trigger or a collider with no mesh the geometry holds), and the
+            // set measured again when one moved.
+            if (Positions(candidates).Count > supportsBefore)
+            {
+                int beforeSupportsClear = Cleared + ClearedOut;
+                foreach (string step in Clear(candidates))
+                    yield return step;
+                if (Cleared + ClearedOut > beforeSupportsClear)
+                    foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
+                        yield return step;
+            }
             // Last, the whole set: supports in the rooms against light through their walls.
             foreach (string step in Compose(candidates))
                 yield return step;
