@@ -1723,7 +1723,16 @@ namespace SashaRX.UnityMeshLab
         internal static IEnumerator<float> ImportTaggedSteps(string sourceFbxPath, bool swapUv, bool uncompressed, bool sliced,
             Action<Dictionary<string, Tagged>, HashSet<string>> take)
         {
-            string key = FbxImportCache.Key(sourceFbxPath, $"tagged|swap={swapUv}|uncompressed={uncompressed}");
+            string kind = $"tagged|swap={swapUv}|uncompressed={uncompressed}";
+            string key = null;
+            // The file's bytes hashed on a worker in a job's steps: a large model is read while the editor draws.
+            if (sliced)
+            {
+                using var hashing = UiJob.Wait("Reading " + Path.GetFileName(sourceFbxPath), _ => FbxImportCache.Key(sourceFbxPath, kind),
+                    k => key = k, 0.37f);
+                while (hashing.MoveNext()) yield return hashing.Current;
+            }
+            else key = FbxImportCache.Key(sourceFbxPath, kind);
             if (FbxImportCache.TryGet(key, out TaggedImport cached))
             {
                 take(CloneTagged(cached.tagged), new HashSet<string>(cached.importedNames, StringComparer.Ordinal));
