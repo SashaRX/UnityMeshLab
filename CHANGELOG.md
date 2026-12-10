@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+- Visibility: the walls' Embree scene read for the room walk and parkour is freed when the walking read ends (once the last worker testing it is done), and a walls tree a cancelled read was still building is freed when that build ends; before, each read left its scene to the finalizer. Not run in Unity yet.
+
 ### Added
 - Diagnostics: `VisibilityRayBench`, the Visibility analysis A/B over its ray paths (Embree, Burst, C#) on one captured scene with the same eyes, points and settings: BVH build, casting, whole run, memory peak, each object's class and the objects two paths judge differently (false Never seen counted apart); a run that falls back to another path is invalid and fails the bench. `Tools~/run-visibility-ray-bench.ps1` runs it in batch on copies of the levels and checks the originals stay unchanged. `VisibilityProgress.buildSeconds` times the tree's build. VisibilityCutoutTests: on Windows and Linux a missing plugin fails instead of passing on the managed tree, each run asserts the path it took, Embree and Burst see the same holes. Not run in Unity yet.
 

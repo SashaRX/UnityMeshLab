@@ -21,9 +21,14 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal sealed class VisibilityWalls
+    // Owns its tree: Dispose frees the Embree scene at once (VisibilityScene.Reading disposes it when the read ends, after
+    // the last worker that tests it), not when the finalizer finds it.
+    internal sealed class VisibilityWalls : IDisposable
     {
         readonly TriangleRays tree;
+
+        /// <summary>Frees the tree; Crossed must not be asked after it.</summary>
+        public void Dispose() => tree?.Dispose();
 
         VisibilityWalls(TriangleRays tree, int triangles, int colliders, VisibilityCellHashes cells)
         {

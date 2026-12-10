@@ -240,8 +240,32 @@ namespace SashaRX.UnityMeshLab
                 float from = progress;
                 var reading = capture.Run(Due);
                 while (reading.MoveNext()) yield return progress = from;
-                var build = Pure("", "Walls: their triangles in a tree", token => VisibilityWalls.Build(capture, token), take);
-                while (build.MoveNext()) yield return progress;
+                bool taken = false;
+                var build = Pure("", "Walls: their triangles in a tree", token => VisibilityWalls.Build(capture, token), read => { taken = true; take(read); });
+                try
+                {
+                    while (build.MoveNext()) yield return progress;
+                }
+                finally
+                {
+                    // Left before the tree was taken (cancelled, stopped): the build still running frees what it makes.
+                    if (!taken && working is Task<VisibilityWalls> left) DisposeWhenDone(left);
+                }
+            }
+
+            // A tree from a worker the read no longer waits for: freed when that worker ends, never while it runs.
+            static void DisposeWhenDone(Task<VisibilityWalls> task) =>
+                task.ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion) t.Result?.Dispose(); }, TaskScheduler.Default);
+
+            // The walls' tree once the read is over: at once, or when the worker still testing it ends.
+            void Release(VisibilityWalls walls)
+            {
+                if (walls == null) return;
+                var still = working;
+                if (still != null && !still.IsCompleted)
+                    still.ContinueWith(_ => walls.Dispose(), TaskScheduler.Default);
+                else
+                    walls.Dispose();
             }
 
             IEnumerator<float> Steps()
@@ -339,202 +363,211 @@ namespace SashaRX.UnityMeshLab
                 VisibilityWalls wallTree = null;
                 bool Walled(Vector3 from, Vector3 to) => Obstructed(from, to, wallTree.Crossed);
                 bool OverWalled(Vector3 from, Vector3 to) => OverObstructed(from, to, wallTree.Crossed);
-
-                // Every scene's floors a NavMesh built from the colliders walks, and every level's unwalkable part: what parkour
-                // climbs onto, and what it never does.
-                var climbing = new List<ProbeTriangle>();
-                var climbingUnwalkable = new List<ProbeTriangle>();
-                Type astarType = null;
-                bool astarLooked = false;
-                int sceneCount = SceneManager.sceneCount;
-                for (int s = 0; s < SceneManager.sceneCount; s++)
+                try
                 {
-                    var each = SceneManager.GetSceneAt(s);
-                    if (!each.isLoaded) continue;
-                    string name = each.name;
-                    float sceneFrom = .1f + .75f * s / Mathf.Max(1, sceneCount);
-                    progress = sceneFrom;
-                    // The level's unwalkable part, read only from its own NavMesh (a capture passed in has none).
-                    var unwalkable = new List<ProbeTriangle>();
-                    string source = null;
-                    var local = new List<ProbeTriangle>();
-                    if (captureLevel != null)
+
+                    // Every scene's floors a NavMesh built from the colliders walks, and every level's unwalkable part: what parkour
+                    // climbs onto, and what it never does.
+                    var climbing = new List<ProbeTriangle>();
+                    var climbingUnwalkable = new List<ProbeTriangle>();
+                    Type astarType = null;
+                    bool astarLooked = false;
+                    int sceneCount = SceneManager.sceneCount;
+                    for (int s = 0; s < SceneManager.sceneCount; s++)
                     {
-                        Begin(name, "The level's NavMesh (given)");
-                        local = captureLevel(each, out source);
-                    }
-                    else
-                    {
-                        if (!astarLooked)
+                        var each = SceneManager.GetSceneAt(s);
+                        if (!each.isLoaded) continue;
+                        string name = each.name;
+                        float sceneFrom = .1f + .75f * s / Mathf.Max(1, sceneCount);
+                        progress = sceneFrom;
+                        // The level's unwalkable part, read only from its own NavMesh (a capture passed in has none).
+                        var unwalkable = new List<ProbeTriangle>();
+                        string source = null;
+                        var local = new List<ProbeTriangle>();
+                        if (captureLevel != null)
                         {
-                            Begin("", "A* Pathfinding: its type");
-                            astarType = ProbeAstarCapture.AstarType();
-                            astarLooked = true;
+                            Begin(name, "The level's NavMesh (given)");
+                            local = captureLevel(each, out source);
                         }
-                        var level = CaptureLevel(each, astarType, local, unwalkable, named => source = named);
-                        while (level.MoveNext()) yield return progress;
-                    }
-                    // Every level's unwalkable part stays out of parkour, also one from a scene that adds no floors of its own.
-                    climbingUnwalkable.AddRange(unwalkable);
-                    bool built = false;
-                    // Everything a NavMesh built from the colliders walks, reached or not: what parkour climbs onto.
-                    List<ProbeTriangle> climbable = null;
-                    // The scene's build region, read once when first needed.
-                    bool regionRead = false, hasRegion = false;
-                    Bounds sceneRegion = default;
-                    // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
-                    // colliders past where its own bake lets the player walk.
-                    if (local.Count == 0 && ProbeNavMeshCapture.Available)
-                    {
-                        bool ownBake = false;
-                        var bake = OwnBake(each, found => ownBake = found);
-                        while (bake.MoveNext()) yield return progress;
-                        if (!ownBake)
+                        else
                         {
-                            var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; NoteRegion(each, any, bounds); });
-                            while (regionSteps.MoveNext()) yield return progress;
-                            regionRead = true;
-                            bool covered = false;
+                            if (!astarLooked)
+                            {
+                                Begin("", "A* Pathfinding: its type");
+                                astarType = ProbeAstarCapture.AstarType();
+                                astarLooked = true;
+                            }
+                            var level = CaptureLevel(each, astarType, local, unwalkable, named => source = named);
+                            while (level.MoveNext()) yield return progress;
+                        }
+                        // Every level's unwalkable part stays out of parkour, also one from a scene that adds no floors of its own.
+                        climbingUnwalkable.AddRange(unwalkable);
+                        bool built = false;
+                        // Everything a NavMesh built from the colliders walks, reached or not: what parkour climbs onto.
+                        List<ProbeTriangle> climbable = null;
+                        // The scene's build region, read once when first needed.
+                        bool regionRead = false, hasRegion = false;
+                        Bounds sceneRegion = default;
+                        // A scene whose region the baked NavMesh already covers keeps its authored bounds: no NavMesh is built from its
+                        // colliders past where its own bake lets the player walk.
+                        if (local.Count == 0 && ProbeNavMeshCapture.Available)
+                        {
+                            bool ownBake = false;
+                            var bake = OwnBake(each, found => ownBake = found);
+                            while (bake.MoveNext()) yield return progress;
+                            if (!ownBake)
+                            {
+                                var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; NoteRegion(each, any, bounds); });
+                                while (regionSteps.MoveNext()) yield return progress;
+                                regionRead = true;
+                                bool covered = false;
+                                if (hasRegion)
+                                {
+                                    var cover = Pure(name, "Baked NavMesh: covers the region?", _ => Covers(baked, sceneRegion), found => covered = found);
+                                    while (cover.MoveNext()) yield return progress;
+                                }
+                                if (hasRegion && !covered)
+                                {
+                                    // The rules as they are: the build reads the reference root, the player's layer and the areas, never
+                                    // the room keys ForScene would walk the whole scene for.
+                                    using (var build = new ProbeNavMeshBuild(each, sceneRegion, rules, ProbeNavMeshCapture.AgentFor(walk), walls, null, inSteps))
+                                    {
+                                        var building = Build(name, "NavMesh from its colliders", build);
+                                        while (building.MoveNext()) yield return progress;
+                                        var buildRegion = sceneRegion;
+                                        var keep = Pure(name, "NavMesh from its colliders: what it added, the ground kept", token =>
+                                        {
+                                            var added = build.Built ? ProbeNavMeshCapture.Added(build.Before, build.After, buildRegion) : new List<ProbeTriangle>();
+                                            var ground = ProbeNavMeshCapture.KeepGround(added, walk.GroundShare, out _, walk.MaxRaisedFloor, token);
+                                            // A graph whose nodes are all unwalkable gives no places, and the built walking stays off them too.
+                                            if (unwalkable.Count > 0) ground = OffUnwalkable(ground, unwalkable, token);
+                                            return (added, ground);
+                                        }, result => { climbable = result.added; local = result.ground; });
+                                        while (keep.MoveNext()) yield return progress;
+                                        builds.Remove(build);
+                                    }
+                                    source = "a NavMesh built for the player from the colliders";
+                                    built = true;
+                                }
+                            }
+                        }
+                        if (local.Count > 0)
+                        {
+                            triangles.AddRange(local);
+                            scene.notes.Add($"Places in {each.name} read from {source}.");
+                        }
+                        var reach = new List<ProbeTriangle>(local);
+                        if (!built) reach.AddRange(baked);
+                        // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
+                        // extended into the rooms behind its doors, and climbed from.
+                        if (!built && (settings.walkIntoRooms || settings.parkour) && (local.Count > 0 || baked.Count > 0)
+                            && ProbeNavMeshCapture.Available)
+                        {
+                            if (!regionRead)
+                            {
+                                var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; NoteRegion(each, any, bounds); });
+                                while (regionSteps.MoveNext()) yield return progress;
+                            }
                             if (hasRegion)
                             {
-                                var cover = Pure(name, "Baked NavMesh: covers the region?", _ => Covers(baked, sceneRegion), found => covered = found);
-                                while (cover.MoveNext()) yield return progress;
-                            }
-                            if (hasRegion && !covered)
-                            {
-                                // The rules as they are: the build reads the reference root, the player's layer and the areas, never
-                                // the room keys ForScene would walk the whole scene for.
-                                using (var build = new ProbeNavMeshBuild(each, sceneRegion, rules, ProbeNavMeshCapture.AgentFor(walk), walls, null, inSteps))
+                                // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
+                                using (var build = new ProbeNavMeshBuild(each, sceneRegion, rules, ProbeNavMeshCapture.AgentFor(walk), walls, Loaded(), inSteps))
                                 {
-                                    var building = Build(name, "NavMesh from its colliders", build);
+                                    var building = Build(name, "NavMesh of the rooms from the colliders", build);
                                     while (building.MoveNext()) yield return progress;
                                     var buildRegion = sceneRegion;
-                                    var keep = Pure(name, "NavMesh from its colliders: what it added, the ground kept", token =>
-                                    {
-                                        var added = build.Built ? ProbeNavMeshCapture.Added(build.Before, build.After, buildRegion) : new List<ProbeTriangle>();
-                                        var ground = ProbeNavMeshCapture.KeepGround(added, walk.GroundShare, out _, walk.MaxRaisedFloor, token);
-                                        // A graph whose nodes are all unwalkable gives no places, and the built walking stays off them too.
-                                        if (unwalkable.Count > 0) ground = OffUnwalkable(ground, unwalkable, token);
-                                        return (added, ground);
-                                    }, result => { climbable = result.added; local = result.ground; });
-                                    while (keep.MoveNext()) yield return progress;
+                                    var added = Pure(name, "NavMesh of the rooms: what it added",
+                                        _ => build.Built ? ProbeNavMeshCapture.Added(build.Before, build.After, buildRegion) : new List<ProbeTriangle>(),
+                                        result => climbable = result);
+                                    while (added.MoveNext()) yield return progress;
                                     builds.Remove(build);
                                 }
-                                source = "a NavMesh built for the player from the colliders";
-                                built = true;
-                            }
-                        }
-                    }
-                    if (local.Count > 0)
-                    {
-                        triangles.AddRange(local);
-                        scene.notes.Add($"Places in {each.name} read from {source}.");
-                    }
-                    var reach = new List<ProbeTriangle>(local);
-                    if (!built) reach.AddRange(baked);
-                    // The scene's own walking, or with other scenes open the global bake (no triangle says its scene), is
-                    // extended into the rooms behind its doors, and climbed from.
-                    if (!built && (settings.walkIntoRooms || settings.parkour) && (local.Count > 0 || baked.Count > 0)
-                        && ProbeNavMeshCapture.Available)
-                    {
-                        if (!regionRead)
-                        {
-                            var regionSteps = NavigationRegionSteps(scene, each, (any, bounds) => { hasRegion = any; sceneRegion = bounds; NoteRegion(each, any, bounds); });
-                            while (regionSteps.MoveNext()) yield return progress;
-                        }
-                        if (hasRegion)
-                        {
-                            // Every open scene's colliders block: a building of another scene stops this one's walking at its walls.
-                            using (var build = new ProbeNavMeshBuild(each, sceneRegion, rules, ProbeNavMeshCapture.AgentFor(walk), walls, Loaded(), inSteps))
-                            {
-                                var building = Build(name, "NavMesh of the rooms from the colliders", build);
-                                while (building.MoveNext()) yield return progress;
-                                var buildRegion = sceneRegion;
-                                var added = Pure(name, "NavMesh of the rooms: what it added",
-                                    _ => build.Built ? ProbeNavMeshCapture.Added(build.Before, build.After, buildRegion) : new List<ProbeTriangle>(),
-                                    result => climbable = result);
-                                while (added.MoveNext()) yield return progress;
-                                builds.Remove(build);
-                            }
-                            if (settings.walkIntoRooms)
-                            {
-                                if (wallTree == null)
+                                if (settings.walkIntoRooms)
                                 {
-                                    var reading = Walls(Blocks, read => wallTree = read);
-                                    while (reading.MoveNext()) yield return progress;
-                                }
-                                List<ProbeTriangle> joined = null;
-                                var built2 = climbable;
-                                var join = Pure(name, "Rooms behind doors: pieces joined (wall rays on workers)",
-                                    token => Joined(built2, reach, RoomReach, Walled, unwalkable, token, Workers, wallTree.Cells), result => joined = result);
-                                while (join.MoveNext()) yield return progress;
-                                if (joined.Count > 0)
-                                {
-                                    triangles.AddRange(joined);
-                                    reach.AddRange(joined);
-                                    scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {Area(joined):0} m².");
+                                    if (wallTree == null)
+                                    {
+                                        // Disposed when the read is left mid-way, so a tree it was still building is freed too.
+                                        using (var reading = Walls(Blocks, read => wallTree = read))
+                                            while (reading.MoveNext()) yield return progress;
+                                    }
+                                    List<ProbeTriangle> joined = null;
+                                    var built2 = climbable;
+                                    var join = Pure(name, "Rooms behind doors: pieces joined (wall rays on workers)",
+                                        token => Joined(built2, reach, RoomReach, Walled, unwalkable, token, Workers, wallTree.Cells), result => joined = result);
+                                    while (join.MoveNext()) yield return progress;
+                                    if (joined.Count > 0)
+                                    {
+                                        triangles.AddRange(joined);
+                                        reach.AddRange(joined);
+                                        scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {Area(joined):0} m².");
+                                    }
                                 }
                             }
                         }
+                        if (!settings.parkour || climbable == null || climbable.Count == 0) continue;
+                        // Climbed once for every open scene together: a chain of moves crosses from one scene's floors to another's.
+                        climbing.AddRange(climbable);
                     }
-                    if (!settings.parkour || climbable == null || climbable.Count == 0) continue;
-                    // Climbed once for every open scene together: a chain of moves crosses from one scene's floors to another's.
-                    climbing.AddRange(climbable);
-                }
-                progress = .85f;
-                if (climbing.Count > 0 && triangles.Count > 0)
-                {
-                    if (wallTree == null)
+                    progress = .85f;
+                    if (climbing.Count > 0 && triangles.Count > 0)
                     {
-                        var reading = Walls(Blocks, read => wallTree = read);
-                        while (reading.MoveNext()) yield return progress;
+                        if (wallTree == null)
+                        {
+                            // Disposed when the read is left mid-way, so a tree it was still building is freed too.
+                            using (var reading = Walls(Blocks, read => wallTree = read))
+                                while (reading.MoveNext()) yield return progress;
+                        }
+                        List<ProbeTriangle> climbed = null;
+                        var climb = Pure("", "Parkour: floors climbed (wall rays on workers)",
+                            token => Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), OverWalled, climbingUnwalkable, token, Workers, wallTree.Cells),
+                            result => climbed = result);
+                        while (climb.MoveNext()) yield return progress;
+                        if (climbed.Count > 0)
+                        {
+                            triangles.AddRange(climbed);
+                            scene.notes.Add($"Places added where parkour gets the player (climbing up to {settings.climbHeight:0.##} m, " +
+                                $"jumping {settings.jumpGap:0.##} m, dropping {settings.dropHeight:0.##} m): {Area(climbed):0} m².");
+                        }
                     }
-                    List<ProbeTriangle> climbed = null;
-                    var climb = Pure("", "Parkour: floors climbed (wall rays on workers)",
-                        token => Climbed(climbing, triangles, Parkour.For(settings, walk.AgentRadius), OverWalled, climbingUnwalkable, token, Workers, wallTree.Cells),
-                        result => climbed = result);
-                    while (climb.MoveNext()) yield return progress;
-                    if (climbed.Count > 0)
+                    progress = .95f;
+                    if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
                     {
-                        triangles.AddRange(climbed);
-                        scene.notes.Add($"Places added where parkour gets the player (climbing up to {settings.climbHeight:0.##} m, " +
-                            $"jumping {settings.jumpGap:0.##} m, dropping {settings.dropHeight:0.##} m): {Area(climbed):0} m².");
+                        Fail("The open scenes have no A* Pathfinding navmesh graph, and Unity's AI module (com.unity.modules.ai) is off in this project, " +
+                            "so there is no Unity NavMesh to read or build: the tab needs one to know where the player can stand.");
+                        yield break;
                     }
-                }
-                progress = .95f;
-                if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
-                {
-                    Fail("The open scenes have no A* Pathfinding navmesh graph, and Unity's AI module (com.unity.modules.ai) is off in this project, " +
-                        "so there is no Unity NavMesh to read or build: the tab needs one to know where the player can stand.");
-                    yield break;
-                }
-                if (triangles.Count == 0)
-                {
-                    Fail("The open scenes have no NavMesh (Unity's or A* Pathfinding's) and none could be built from their colliders: " +
-                        "bake one (Window ▸ AI ▸ Navigation) or check the player layer in Project Settings ▸ Mesh Lab, so the tab knows where the player can stand.");
-                    yield break;
-                }
-                Vector3[] vertices = null;
-                int[] indices = null;
-                var flat = Pure("", "The walking as one mesh", token =>
-                {
-                    var v = new Vector3[triangles.Count * 3];
-                    var i = new int[triangles.Count * 3];
-                    for (int t = 0; t < triangles.Count; t++)
+                    if (triangles.Count == 0)
                     {
-                        if ((t & 4095) == 0) token.ThrowIfCancellationRequested();
-                        v[t * 3] = triangles[t].a;
-                        v[t * 3 + 1] = triangles[t].b;
-                        v[t * 3 + 2] = triangles[t].c;
-                        i[t * 3] = t * 3;
-                        i[t * 3 + 1] = t * 3 + 1;
-                        i[t * 3 + 2] = t * 3 + 2;
+                        Fail("The open scenes have no NavMesh (Unity's or A* Pathfinding's) and none could be built from their colliders: " +
+                            "bake one (Window ▸ AI ▸ Navigation) or check the player layer in Project Settings ▸ Mesh Lab, so the tab knows where the player can stand.");
+                        yield break;
                     }
-                    return (v, i);
-                }, result => { vertices = result.v; indices = result.i; });
-                while (flat.MoveNext()) yield return progress;
-                Vertices = vertices;
-                Indices = indices;
+                    Vector3[] vertices = null;
+                    int[] indices = null;
+                    var flat = Pure("", "The walking as one mesh", token =>
+                    {
+                        var v = new Vector3[triangles.Count * 3];
+                        var i = new int[triangles.Count * 3];
+                        for (int t = 0; t < triangles.Count; t++)
+                        {
+                            if ((t & 4095) == 0) token.ThrowIfCancellationRequested();
+                            v[t * 3] = triangles[t].a;
+                            v[t * 3 + 1] = triangles[t].b;
+                            v[t * 3 + 2] = triangles[t].c;
+                            i[t * 3] = t * 3;
+                            i[t * 3 + 1] = t * 3 + 1;
+                            i[t * 3 + 2] = t * 3 + 2;
+                        }
+                        return (v, i);
+                    }, result => { vertices = result.v; indices = result.i; });
+                    while (flat.MoveNext()) yield return progress;
+                    Vertices = vertices;
+                    Indices = indices;
+                }
+                finally
+                {
+                    Release(wallTree);
+                }
             }
 
             // CaptureLevel in steps: the scene's own A* graph with other scenes open, else Unity's NavMesh, else its A* graph.
