@@ -65,19 +65,23 @@ namespace SashaRX.UnityMeshLab
         static IEnumerator<float> Applying(LODGroup lg)
         {
             var build = HierarchicalRepack.BuildAsync(lg, HierarchicalRepack.Options.Default);
-            try
+            // The job stays until the build is over (its reload lock, its busy state): a Cancel meanwhile is passed on
+            // to the build, which watches UvProgress.CancelRequested, and takes the job once the build has stopped.
+            using (UiJob.HoldCancel())
             {
                 while (!build.IsCompleted)
                 {
+                    UiJob.PassCancelOn();
                     // The build's continuations run between the editor's frames: this frame's slice ends here.
                     UiJob.RestOfFrame();
                     yield return .5f;
                 }
-            }
-            finally
-            {
-                // Stopped while the build runs (Cancel): it is asked to stop; what it made is never applied.
-                if (!build.IsCompleted) UvProgress.RequestCancel();
+                // A Cancel that waited: what the build made is never applied.
+                if (UiJob.Current?.CancelWaiting == true)
+                {
+                    UvtLog.Warn(UvtLog.Category.Benchmark, $"[HierRepack] Apply cancelled on '{lg.name}' — nothing applied.");
+                    yield break;
+                }
             }
             Apply(lg, build);
         }
