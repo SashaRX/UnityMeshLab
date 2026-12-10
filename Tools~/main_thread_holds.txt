@@ -34,7 +34,6 @@ Editor/Bench/BenchmarkRunner.cs | sync-run | 1 | DEBT (debug UI): benchmark suit
 Editor/Bench/ReverseUvBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
 Editor/Bench/SweepRunner.cs | sync-run | 1 | DEBT (debug UI): sweep matrix run in one call.
 Editor/Bench/TransferBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
-Editor/Diagnostics/FbxMetricsExporter.cs | sync-run | 1 | DEBT (debug UI): metrics of every FBX in one call.
 Editor/Diagnostics/TransferCaseReplay.cs | sync-run | 1 | DEBT (debug UI): replay of a captured case in one call.
 Editor/Probes/ProbeLightDebug.cs | modal-bar | 1 | DEBT (debug UI): light debug export with a modal progress bar.
 Editor/HierarchicalApply.cs | sync-run | 1 | DEBT (debug UI): hierarchical UV2 apply in one call.
