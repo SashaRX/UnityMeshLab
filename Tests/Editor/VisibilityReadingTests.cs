@@ -85,6 +85,33 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(whole.ground, stepped.ground);
         }
 
+        // A judged renderer whose mesh has vertices and no triangle (lines) gives its object nothing, and the rest is read.
+        [Test]
+        public void AMeshOfLinesIsLeftOutAndTheRestIsRead()
+        {
+            var settings = Settings();
+            var lines = new GameObject("Reading fixture lines") { layer = FixtureLayer };
+            var mesh = new Mesh();
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.up, Vector3.right };
+                mesh.SetIndices(new[] { 0, 1, 1, 2 }, MeshTopology.Lines, 0);
+                lines.transform.position = Origin;
+                lines.AddComponent<MeshFilter>().sharedMesh = mesh;
+                lines.AddComponent<MeshRenderer>();
+
+                var scene = VisibilityScene.Capture(settings, Floor(settings), out string error);
+                Assert.IsNotNull(scene, error);
+                Assert.AreEqual(Cubes, scene.targets.Count);
+                Assert.IsTrue(scene.targets.All(t => t.triangles.Length == t.triangleCount * 3));
+            }
+            finally
+            {
+                Object.DestroyImmediate(lines);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
         [Test]
         public void AnObjectDestroyedBetweenTwoStepsIsLeftOut()
         {

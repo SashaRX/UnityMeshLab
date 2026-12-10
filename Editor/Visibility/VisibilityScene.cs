@@ -699,11 +699,8 @@ namespace SashaRX.UnityMeshLab
                     cancel.ThrowIfCancellationRequested();
                     int[] into = null;
                     int intoAt = 0;
-                    if (piece.target != null)
-                    {
-                        into = triangles[piece.target];
-                        intoAt = filled[piece.target];
-                    }
+                    // A renderer with vertices and no triangle (a line or point mesh) gave its object none: no array.
+                    if (piece.target != null && triangles.TryGetValue(piece.target, out into)) intoAt = filled[piece.target];
                     for (int s = 0; s < piece.submeshes.Length; s++)
                     {
                         var surfaces = piece.surfaces[s];
@@ -726,7 +723,7 @@ namespace SashaRX.UnityMeshLab
                             }
                         }
                     }
-                    if (piece.target != null) filled[piece.target] = intoAt;
+                    if (into != null) filled[piece.target] = intoAt;
                 }
                 // A terrain's triangles are solid.
                 foreach (var list in terrainTriangles)
