@@ -30,9 +30,7 @@ Editor/Remesh/RemeshExporter.cs | refresh | 1 | Only when the export folder was 
 Editor/Framework/UvToolHub.cs | import | 1 | Backup from main: the one backup file written, imported.
 
 # --- Debug UI only (Diagnostics tab, Show Debug UI) ---------------------------------------
-Editor/Bench/BenchmarkRunner.cs | sync-run | 1 | DEBT (debug UI): benchmark suite run in one call.
 Editor/Bench/ReverseUvBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
-Editor/Bench/SweepRunner.cs | sync-run | 1 | DEBT (debug UI): sweep matrix run in one call.
 Editor/Bench/TransferBenchmark.cs | sync-run | 1 | DEBT (debug UI): benchmark in one call.
 Editor/Diagnostics/TransferCaseReplay.cs | sync-run | 1 | DEBT (debug UI): replay of a captured case in one call.
 Editor/HierarchicalApply.cs | sync-run | 1 | DEBT (debug UI): hierarchical UV2 apply in one call.
@@ -44,7 +42,6 @@ Editor/LodPipelineOps.cs | sync-run | 1 | Generate() for tests and callers that 
 Editor/Tools/LightProbesPrediction.cs | at-once | 1 | LightProbes.CalculateInterpolatedLightAndOcclusionProbes: one editor call over all baked probes, cannot be split.
 Editor/Uv/ReverseUvWorkflow.cs | sync-run | 2 | DEBT: Reverse UV owns progress in the caller's frame; its heavy parts await Task.Run.
 Editor/Uv/UvTransferWorkflow.cs | sync-run | 3 | DEBT: Auto-tune, Repack, Transfer own progress in the caller's frame; heavy parts await workers, the rest runs between awaits.
-Editor/Uv/UvTransferWorkflow.cs | block-wait | 1 | DEBT: ExecFullPipeline, the sync path of the pipeline (benchmarks, tests).
 Editor/Uv/ForwardUvSeamPreparation.cs | block-wait | 1 | DEBT: sync wrapper of the seam preparation.
 Editor/XatlasRepack.cs | block-wait | 3 | DEBT: sync wrappers of the xatlas repack (tests, sweeps).
 Editor/XatlasRepack.cs | sleep | 1 | DEBT: the sync wrappers' wait for the native packer.

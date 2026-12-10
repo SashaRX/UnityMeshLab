@@ -4,8 +4,10 @@
 // for the hierarchical probe, repack dry-run and Stage D sweep), the spawn destroyed
 // and the operator's own LODGroup restored whatever happens.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
@@ -21,26 +23,51 @@ namespace SashaRX.UnityMeshLab
     internal static class BenchmarkRunner
     {
         /// <summary>
-        /// Runs every case of <paramref name="suite"/> with every technique in
-        /// `suite.techniques`. Artefacts land under
-        /// `BenchmarkReports/bench_&lt;stamp&gt;/&lt;idx&gt;_&lt;label&gt;/{legacy,hier}/`.
-        /// Returns the number of cases that produced anything.
+        /// Every case of <paramref name="suite"/> with every technique in `suite.techniques` as a job, not started
+        /// (<see cref="Cases"/>). Artefacts land under
+        /// `BenchmarkReports/bench_&lt;stamp&gt;/&lt;idx&gt;_&lt;label&gt;/{legacy,hier}/`. Null when there is nothing
+        /// to run or another job runs.
         /// </summary>
-        internal static int Run(IBenchmarkHost host, TestSuiteAsset suite)
+        internal static UiJob Job(IBenchmarkHost host, TestSuiteAsset suite)
         {
-            var ctx = host?.Context;
-            if (ctx == null || suite == null || suite.sweep == null) return 0;
+            if (!Runnable(host, suite, out _)) return null;
+            string busy = UiJob.BusyReason;
+            if (busy != null)
+            {
+                UvtLog.Warn(UvtLog.Category.Benchmark, $"[Bench] Not started: {busy}");
+                return null;
+            }
+            return new UiJob($"Benchmark ({suite.cases.Count} models)")
+                .InSlices("Running the cases", () => Cases(host, suite, null));
+        }
+
+        static bool Runnable(IBenchmarkHost host, TestSuiteAsset suite, out TestSuiteAsset.BenchTechniques tech)
+        {
+            tech = null;
+            if (host?.Context == null || suite == null || suite.sweep == null) return false;
             if (suite.cases == null || suite.cases.Count == 0)
             {
                 UvtLog.Warn(UvtLog.Category.Benchmark, "[Bench] Suite has no cases — nothing to do.");
-                return 0;
+                return false;
             }
-            var tech = suite.techniques ?? new TestSuiteAsset.BenchTechniques();
+            tech = suite.techniques ?? new TestSuiteAsset.BenchTechniques();
             if (!tech.legacyXatlasSweep && !tech.hierarchicalProbe && !tech.hierarchicalRepack && !tech.stageDSweep)
             {
                 UvtLog.Warn(UvtLog.Category.Benchmark, "[Bench] All techniques disabled in suite.techniques — nothing to do.");
-                return 0;
+                return false;
             }
+            return true;
+        }
+
+        /// <summary>
+        /// The benchmark as the steps of a job's sliced stage: a case a step for its spawn and each technique, a
+        /// sweep's pipeline runs awaited a frame at a time. Stopped while a pipeline runs, the spawn goes and the
+        /// operator's LODGroup comes back once that run has stopped. <paramref name="over"/> gets the cases that produced anything.
+        /// </summary>
+        internal static IEnumerator<float> Cases(IBenchmarkHost host, TestSuiteAsset suite, Action<int> over)
+        {
+            if (!Runnable(host, suite, out var tech)) yield break;
+            var ctx = host.Context;
 
             // The operator's LODGroup comes back at the end. Working copies on it are put
             // back first (AGENTS.md LODGroup-lifecycle invariant): a Refresh with repacked
@@ -54,8 +81,8 @@ namespace SashaRX.UnityMeshLab
 
             int caseCount = suite.cases.Count;
             int doneCases = 0;
-            bool cancelled = false;
-            UvProgress.Begin($"Benchmark ({caseCount} models)", cancelable: true);
+            bool cancelled = false, finished = false;
+            var inFlight = new SweepRunner.InFlight();
             try
             {
                 for (int ci = 0; ci < caseCount; ci++)
@@ -68,64 +95,100 @@ namespace SashaRX.UnityMeshLab
                     var prefabRoot = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
                     if (prefabRoot == null) { UvtLog.Warn(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{tc.label}': '{fbxPath}' is not a GameObject prefab, skipping."); continue; }
 
-                    UvProgress.Report((float)ci / caseCount, $"case {ci + 1}/{caseCount}: {tc.label} ({Path.GetFileName(fbxPath)})");
+                    float share = (float)ci / caseCount;
+                    UvtLog.Verbose(UvtLog.Category.Benchmark, $"[Bench] case {ci + 1}/{caseCount}: {tc.label} ({Path.GetFileName(fbxPath)})");
+                    yield return share;
 
                     GameObject spawned = null;
                     try
                     {
-                        spawned = (GameObject)PrefabUtility.InstantiatePrefab(prefabRoot);
-                        if (spawned == null) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{tc.label}': InstantiatePrefab returned null, skipping."); continue; }
-                        spawned.name = $"[Bench] {tc.label}";
-                        // A transient spawn must not dirty the scene or survive a save.
-                        spawned.hideFlags = HideFlags.DontSave;
+                        IEnumerator<float> techniques = null;
+                        LODGroup lg = null;
+                        string caseDir = null;
+                        try
+                        {
+                            spawned = (GameObject)PrefabUtility.InstantiatePrefab(prefabRoot);
+                            if (spawned == null) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{tc.label}': InstantiatePrefab returned null, skipping."); continue; }
+                            spawned.name = $"[Bench] {tc.label}";
+                            // A transient spawn must not dirty the scene or survive a save.
+                            spawned.hideFlags = HideFlags.DontSave;
 
-                        var lg = FindLodGroup(spawned, tc.lodGroupPath);
-                        if (lg == null) { UvtLog.Warn(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{tc.label}': no LODGroup found under '{fbxPath}', skipping."); continue; }
-                        host.Bind(lg);
+                            lg = FindLodGroup(spawned, tc.lodGroupPath);
+                            if (lg == null) { UvtLog.Warn(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{tc.label}': no LODGroup found under '{fbxPath}', skipping."); continue; }
+                            host.Bind(lg);
 
-                        // Case index prefix keeps two labels that sanitize alike apart.
-                        string safeLabel = SweepRunner.SanitizeForPath(string.IsNullOrEmpty(tc.label) ? lg.name : tc.label);
-                        string caseDir = Path.Combine(benchRunDir, $"{ci:D2}_{safeLabel}");
-                        Directory.CreateDirectory(caseDir);
-                        if (RunTechniques(host, lg, tech, suite.sweep, caseDir, ci, tc.label)) doneCases++;
-                    }
-                    catch (Exception ex)
-                    {
-                        UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{tc.label}' threw: {ex.Message}");
+                            // Case index prefix keeps two labels that sanitize alike apart.
+                            string safeLabel = SweepRunner.SanitizeForPath(string.IsNullOrEmpty(tc.label) ? lg.name : tc.label);
+                            caseDir = Path.Combine(benchRunDir, $"{ci:D2}_{safeLabel}");
+                            Directory.CreateDirectory(caseDir);
+                        }
+                        catch (Exception ex)
+                        {
+                            UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{tc.label}' threw: {ex.Message}");
+                            continue;
+                        }
+                        bool didAnything = false;
+                        using (techniques = RunTechniques(host, lg, tech, suite.sweep, caseDir, ci, tc.label, inFlight, any => didAnything = any))
+                        {
+                            while (true)
+                            {
+                                bool more;
+                                try { more = techniques.MoveNext(); }
+                                catch (Exception ex)
+                                {
+                                    UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{tc.label}' threw: {ex.Message}");
+                                    break;
+                                }
+                                if (!more) break;
+                                yield return share + techniques.Current / caseCount;
+                            }
+                        }
+                        if (didAnything) doneCases++;
                     }
                     finally
                     {
                         if (spawned != null)
                         {
-                            // Put the working copies back and unbind BEFORE the spawn goes, or
-                            // the last cell's temporary meshes leak (they are clones, not
-                            // children of the spawn). IsChildOf covers a LODGroup on a
-                            // descendant and on the root itself.
-                            if (ctx.LodGroup != null && ctx.LodGroup.transform.IsChildOf(spawned.transform))
+                            var spawn = spawned;
+                            void Release()
                             {
-                                host.ResetWorkingCopies();
-                                host.Bind(null);
+                                // Put the working copies back and unbind BEFORE the spawn goes, or
+                                // the last cell's temporary meshes leak (they are clones, not
+                                // children of the spawn). IsChildOf covers a LODGroup on a
+                                // descendant and on the root itself.
+                                if (ctx.LodGroup != null && spawn != null && ctx.LodGroup.transform.IsChildOf(spawn.transform))
+                                {
+                                    host.ResetWorkingCopies();
+                                    host.Bind(null);
+                                }
+                                if (spawn != null) UnityEngine.Object.DestroyImmediate(spawn);
                             }
-                            UnityEngine.Object.DestroyImmediate(spawned);
+                            if (inFlight.Running) inFlight.run.ContinueWith(_ => Release(), TaskScheduler.FromCurrentSynchronizationContext());
+                            else Release();
                         }
                     }
                     if (UvProgress.CancelRequested) { cancelled = true; break; }
                 }
+                finished = true;
             }
             finally
             {
-                if (cancelled) UvProgress.Cancel(); else UvProgress.End();
-                host.Bind(origLodGroup);
-                string techList = string.Join("+", new[]
+                void Restore()
                 {
-                    tech.legacyXatlasSweep ? "legacy" : null, tech.hierarchicalProbe ? "probe" : null,
-                    tech.hierarchicalRepack ? "repack" : null, tech.stageDSweep ? "stageDsweep" : null,
-                }.Where(s => s != null));
-                UvtLog.Info(UvtLog.Category.Benchmark,
-                    $"[Bench] complete: {doneCases}/{caseCount} cases [{techList}]" + (cancelled ? " (cancelled)" : "") +
-                    $". Per-case dirs: BenchmarkReports/bench_{runStamp}/<idx>_<label>/{{hier,legacy}}/");
+                    host.Bind(origLodGroup);
+                    string techList = string.Join("+", new[]
+                    {
+                        tech.legacyXatlasSweep ? "legacy" : null, tech.hierarchicalProbe ? "probe" : null,
+                        tech.hierarchicalRepack ? "repack" : null, tech.stageDSweep ? "stageDsweep" : null,
+                    }.Where(s => s != null));
+                    UvtLog.Info(UvtLog.Category.Benchmark,
+                        $"[Bench] complete: {doneCases}/{caseCount} cases [{techList}]" + (cancelled || !finished ? " (cancelled)" : "") +
+                        $". Per-case dirs: BenchmarkReports/bench_{runStamp}/<idx>_<label>/{{hier,legacy}}/");
+                    over?.Invoke(doneCases);
+                }
+                if (inFlight.Running) inFlight.run.ContinueWith(_ => Restore(), TaskScheduler.FromCurrentSynchronizationContext());
+                else Restore();
             }
-            return doneCases;
         }
 
         /// <summary>The LODGroup at <paramref name="path"/> under the spawn, else the first one found.</summary>
@@ -140,8 +203,10 @@ namespace SashaRX.UnityMeshLab
             return lg ?? spawned.GetComponentInChildren<LODGroup>(true);
         }
 
-        // One case, every enabled technique into its own subfolder; true when any ran.
-        static bool RunTechniques(IBenchmarkHost host, LODGroup lg, TestSuiteAsset.BenchTechniques tech, TestSuiteAsset.SweepMatrix sweep, string caseDir, int ci, string label)
+        // One case, every enabled technique into its own subfolder, a step each (the sweep's cells awaited a frame at
+        // a time); ran gets whether any ran.
+        static IEnumerator<float> RunTechniques(IBenchmarkHost host, LODGroup lg, TestSuiteAsset.BenchTechniques tech, TestSuiteAsset.SweepMatrix sweep,
+            string caseDir, int ci, string label, SweepRunner.InFlight inFlight, Action<bool> ran)
         {
             bool didAnything = false;
             string hierDir = Path.Combine(caseDir, "hier");
@@ -152,12 +217,24 @@ namespace SashaRX.UnityMeshLab
                 Directory.CreateDirectory(legacyDir);
                 string prevOverride = BenchmarkRecorder.OutputDirectoryOverride;
                 BenchmarkRecorder.OutputDirectoryOverride = legacyDir;
-                try { SweepRunner.Run(host, sweep, legacyDir); }
-                finally { BenchmarkRecorder.OutputDirectoryOverride = prevOverride; }
+                try
+                {
+                    using var cells = SweepRunner.Cells(host, sweep, legacyDir, inFlight, null);
+                    while (cells.MoveNext()) yield return cells.Current * .7f;
+                }
+                finally
+                {
+                    // The sweep puts its own override back once a run it was stopped in has ended: this one after it.
+                    if (inFlight.Running) inFlight.run.ContinueWith(_ => BenchmarkRecorder.OutputDirectoryOverride = prevOverride,
+                        TaskScheduler.FromCurrentSynchronizationContext());
+                    else BenchmarkRecorder.OutputDirectoryOverride = prevOverride;
+                }
                 didAnything = true;
+                ran(true);
             }
             if (tech.hierarchicalProbe)
             {
+                yield return .7f;
                 try
                 {
                     Directory.CreateDirectory(hierDir);
@@ -168,6 +245,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (tech.hierarchicalRepack)
             {
+                yield return .8f;
                 try
                 {
                     Directory.CreateDirectory(hierDir);
@@ -179,6 +257,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (tech.stageDSweep)
             {
+                yield return .9f;
                 try
                 {
                     Directory.CreateDirectory(hierDir);
@@ -188,7 +267,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' Stage D sweep threw: {ex.Message}"); }
             }
-            return didAnything;
+            ran(didAnything);
         }
 
         /// <summary>
