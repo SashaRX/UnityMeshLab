@@ -139,7 +139,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var m = bvh.RaycastClosestToTarget(o, d, 30f, 10f, facing.normals, facing.either);
                 var e = rays.RaycastClosestToTarget(o, d, 30f, 10f, facing);
                 Assert.AreEqual(m.triangleIndex, e.triangleIndex);
-                Assert.AreEqual(m.t, e.t);
+                Assert.AreEqual(m.t, e.t, 0f, "the managed tree's own distance");
             }
             finally { TriangleRays.UseNative = native; }
         }

@@ -258,7 +258,11 @@ namespace SashaRX.UnityMeshLab
             if (hit.triangle < 0) return false;
             if (best.triangle < 0) return true;
             float a = Mathf.Abs(hit.distance - preferredT), b = Mathf.Abs(best.distance - preferredT);
-            return a < b || (a == b && (hit.distance < best.distance || (hit.distance == best.distance && hit.triangle < best.triangle)));
+            if (a < b) return true;
+            if (a > b) return false;
+            if (hit.distance < best.distance) return true;
+            if (hit.distance > best.distance) return false;
+            return hit.triangle < best.triangle;
         }
 
         /// <summary>The nearest point within maxDist on a triangle facing toward normal (TriangleBvh.FindNearestNormalFiltered).</summary>
