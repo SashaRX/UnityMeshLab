@@ -257,7 +257,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Work behind another tab ──
 
-        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null || cpuJob != null;
+        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null || cpuJob != null || queuedCpu != null;
 
         // The GPU bake and the texture bake are the tab's own runs (the CPU bake is its job): the strip at the
         // bottom of the window shows them, with Cancel.
@@ -518,6 +518,7 @@ namespace SashaRX.UnityMeshLab
 
         void CancelGpuJob()
         {
+            CancelQueuedCpu();
             // The CPU job's own end disposes the meshes it read from (StartCpuJob).
             var cpu = cpuJob;
             cpuJob = null;
@@ -1870,45 +1871,39 @@ namespace SashaRX.UnityMeshLab
         {
             seedRaw = seedRaw ?? new Dictionary<Mesh, float[]>();
             seedFace = seedFace ?? new Dictionary<Mesh, float[]>();
-            if (UiJob.BusyReason == null)
+            if (UiJob.BusyReason is string busy)
             {
-                StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+                // The strip is taken (a GPU bake failed while another job ran): the bake waits for it, never holding
+                // the editor, and starts once it is free; CancelGpuJob (refresh, closing, a new bake) drops it.
+                UvtLog.Info("[Vertex AO] The CPU bake waits: " + busy);
+                CancelQueuedCpu();
+                queuedCpuBatches = batches;
+                queuedCpu = () =>
+                {
+                    if (UiJob.BusyReason != null) return;
+                    EditorApplication.update -= queuedCpu;
+                    queuedCpu = null;
+                    queuedCpuBatches = null;
+                    StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+                };
+                EditorApplication.update += queuedCpu;
                 return;
             }
+            StartCpuJob(batches, settings, entries, seedRaw, seedFace);
+        }
 
-            // The strip is taken (an older operation): the bake runs here, holding the editor, as it always did.
-            bakedRawAO = seedRaw;
-            bakedFaceAreaAO = seedFace;
-            try
-            {
-                foreach (var batch in batches)
-                {
-                    LogCpuBatch(batch);
-                    try
-                    {
-                        var batchSettings = SettingsFor(batch, settings);
-                        var raw = VertexAOBaker.BakeMultiMesh(batch.targetMeshes, batch.occluderMeshes, batchSettings);
-                        var face = VertexAOBaker.ApplyFaceAreaCorrection(raw, batch.targetMeshes, batch.occluderMeshes, batchSettings);
-                        foreach (var kvp in raw)
-                            bakedRawAO[kvp.Key] = kvp.Value;
-                        foreach (var kvp in face)
-                            bakedFaceAreaAO[kvp.Key] = kvp.Value;
-                    }
-                    finally
-                    {
-                        DisposeBatchTemporaryMeshes(batch);
-                    }
-                }
-            }
-            finally
-            {
-                // A bake that throws leaves the loop: the batches after it still hold the
-                // temporary occluder meshes made for them. A batch already disposed has none left.
-                foreach (var batch in batches)
+        // A CPU bake waiting for the strip, and the batches it holds.
+        EditorApplication.CallbackFunction queuedCpu;
+        List<LodBakeBatch> queuedCpuBatches;
+
+        void CancelQueuedCpu()
+        {
+            if (queuedCpu != null) EditorApplication.update -= queuedCpu;
+            queuedCpu = null;
+            if (queuedCpuBatches != null)
+                foreach (var batch in queuedCpuBatches)
                     DisposeBatchTemporaryMeshes(batch);
-            }
-
-            FinalizeBake(entries);
+            queuedCpuBatches = null;
         }
 
         static void LogCpuBatch(LodBakeBatch batch) => UvtLog.Info(
