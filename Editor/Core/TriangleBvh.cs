@@ -412,7 +412,7 @@ namespace SashaRX.UnityMeshLab
         const int ParallelFaces = 1 << 16, ParallelDepth = 4, JobFaces = 1 << 13;
 
         // Off: every build on the calling thread (the tests compare the two trees).
-        internal static bool BuildOnCores = true;
+        internal static bool BuildOnCores { get; set; } = true;
 
         sealed class Part
         {
