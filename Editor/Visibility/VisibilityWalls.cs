@@ -55,6 +55,14 @@ namespace SashaRX.UnityMeshLab
             keptVertices = 0;
         }
 
+        /// <summary>Forgets one mesh's read: it was edited in memory (main thread).</summary>
+        internal static void ForgetMesh(Mesh mesh)
+        {
+            if (mesh == null || !MeshReads.TryGetValue(mesh.GetInstanceID(), out var kept)) return;
+            MeshReads.Remove(mesh.GetInstanceID());
+            if (kept.vertices != null) keptVertices -= kept.vertices.Length;
+        }
+
         /// <summary>How many triangles the walls are made of.</summary>
         internal int Triangles { get; }
 

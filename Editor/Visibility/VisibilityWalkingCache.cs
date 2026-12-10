@@ -81,6 +81,9 @@ namespace SashaRX.UnityMeshLab
         static void Changed(ref ObjectChangeEventStream stream)
         {
             if (stream.length == 0) return;
+            // A mesh edited in memory is read again whatever its dirty count says: a save resets the count, and
+            // SaveAssetIfDirty tells no AssetModificationProcessor (AssetSaves) and needs no import.
+            VisibilityWalkingChanges.ForgetEditedMeshes(ref stream);
             if (Memory.Count > 0 && VisibilityWalkingChanges.Touch(ref stream, OwnToggles, Memory.Values))
             {
                 // What is on disk was kept for the scenes as they stood: with unsaved changes it would be taken back after a

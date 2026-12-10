@@ -212,6 +212,17 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
+        /// <summary>The kept collider mesh reads of the meshes these changes edit in memory are dropped (main thread).</summary>
+        internal static void ForgetEditedMeshes(ref ObjectChangeEventStream stream)
+        {
+            for (int i = 0; i < stream.length; i++)
+            {
+                if (stream.GetEventType(i) != ObjectChangeKind.ChangeAssetObjectProperties) continue;
+                stream.GetChangeAssetObjectPropertiesEvent(i, out var e);
+                if (EditorUtility.InstanceIDToObject(e.instanceId) is Mesh mesh) VisibilityWalls.ForgetMesh(mesh);
+            }
+        }
+
         // An asset a collider or a NavMesh is made of, or a mesh whose renderer set a build region and whose bounds moved,
         // edited in memory (an import counts on its own: AssetChanges).
         // A walking taken from disk (or none known) was read by another editor session: which meshes it was built from is
