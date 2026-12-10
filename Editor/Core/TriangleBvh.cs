@@ -383,7 +383,8 @@ namespace SashaRX.UnityMeshLab
             preferredT = Mathf.Min(preferredT, maxDist);
             float distance = Mathf.Max(preferredT, maxDist - preferredT);
             var frame = new RayFrame(direction);
-            RaycastTargetRecursive(0, origin, direction, in frame, maxDist, preferredT,
+            if (!RayTargetAabb(origin, direction, nodes[0].bMin, nodes[0].bMax, maxDist, preferredT, out float rootBound)) return best;
+            RaycastTargetRecursive(0, rootBound, origin, direction, in frame, maxDist, preferredT,
                 faceNormals, eitherSide, ref distance, ref best);
             return best;
         }
@@ -892,12 +893,13 @@ namespace SashaRX.UnityMeshLab
             if (second >= 0) RaycastFacingRecursive(second, origin, dir, in frame, fNrm, eitherSide, ref best);
         }
 
-        void RaycastTargetRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame,
+        // bound: the node's RayTargetAabb distance, as its parent (or the caller, for the root) worked it out
+        // for the node's box, which the ray enters: the test is the same on the way in, so it is not made twice.
+        void RaycastTargetRecursive(int nodeIdx, float bound, Vector3 origin, Vector3 dir, in RayFrame frame,
             float maxT, float preferredT, Vector3[] fNrm, bool[] eitherSide, ref float distance, ref RayHit best)
         {
             ref Node node = ref nodes[nodeIdx];
-            if (!RayTargetAabb(origin, dir, node.bMin, node.bMax, maxT, preferredT, out float bound)
-                || bound > distance) return;
+            if (bound > distance) return;
             if (node.left == -1) {
                 for (int i = node.triStart; i < node.triStart + node.triCount; ++i) {
                     int f = triIndices[i];
@@ -920,10 +922,13 @@ namespace SashaRX.UnityMeshLab
             ref Node left = ref nodes[node.left]; ref Node right = ref nodes[node.right];
             bool hitL = RayTargetAabb(origin, dir, left.bMin, left.bMax, maxT, preferredT, out float dl);
             bool hitR = RayTargetAabb(origin, dir, right.bMin, right.bMax, maxT, preferredT, out float dr);
-            int first = node.left, second = node.right;
-            if ((!hitL && hitR) || (hitL && hitR && dr < dl)) { first = node.right; second = node.left; }
-            if (hitL || hitR) RaycastTargetRecursive(first, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
-            if (hitL && hitR) RaycastTargetRecursive(second, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
+            if (hitL && hitR) {
+                bool rightFirst = dr < dl;
+                RaycastTargetRecursive(rightFirst ? node.right : node.left, rightFirst ? dr : dl, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
+                RaycastTargetRecursive(rightFirst ? node.left : node.right, rightFirst ? dl : dr, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
+            }
+            else if (hitL) RaycastTargetRecursive(node.left, dl, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
+            else if (hitR) RaycastTargetRecursive(node.right, dr, origin, dir, in frame, maxT, preferredT, fNrm, eitherSide, ref distance, ref best);
         }
 
         // A box covers an interval on the segment; its lower bound is the distance
@@ -936,18 +941,21 @@ namespace SashaRX.UnityMeshLab
         {
             float loT = 0f, hiT = maxT;
             distance = 0f;
-            for (int axis = 0; axis < 3; ++axis) {
-                float o = GetComponent(origin, axis), d = GetComponent(dir, axis);
-                float lo = GetComponent(bMin, axis), hi = GetComponent(bMax, axis);
-                if (d == 0f) { if (o < lo || o > hi) return false; }
-                else {
-                    float a = (lo - o) / d, b = (hi - o) / d;
-                    loT = Mathf.Max(loT, Mathf.Min(a, b)); hiT = Mathf.Min(hiT, Mathf.Max(a, b));
-                    if (loT > hiT) return false;
-                }
-            }
+            // The three slabs in turn, each as the others: the same arithmetic as a loop over the axes, unrolled.
+            if (!TargetSlab(origin.x, dir.x, bMin.x, bMax.x, ref loT, ref hiT)
+                || !TargetSlab(origin.y, dir.y, bMin.y, bMax.y, ref loT, ref hiT)
+                || !TargetSlab(origin.z, dir.z, bMin.z, bMax.z, ref loT, ref hiT)) return false;
             distance = Mathf.Max(0f, Mathf.Max(loT - preferredT, preferredT - hiT));
             return true;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static bool TargetSlab(float o, float d, float lo, float hi, ref float loT, ref float hiT)
+        {
+            if (d == 0f) return !(o < lo || o > hi);
+            float a = (lo - o) / d, b = (hi - o) / d;
+            loT = Mathf.Max(loT, Mathf.Min(a, b)); hiT = Mathf.Min(hiT, Mathf.Max(a, b));
+            return !(loT > hiT);
         }
 
         // The children the ray enters, nearer entry first; -1 for a child the ray misses
@@ -980,33 +988,27 @@ namespace SashaRX.UnityMeshLab
             float tmin = 0f;
             float tmax = maxT;
             tEnter = 0f;
-
-            for (int i = 0; i < 3; i++)
-            {
-                float o = GetComponent(origin, i);
-                float d = GetComponent(dir, i);
-                float lo = GetComponent(bMin, i);
-                float hi = GetComponent(bMax, i);
-
-                if (Mathf.Abs(d) < 1e-8f)
-                {
-                    // Ray parallel to slab — check if origin is within
-                    if (o < lo || o > hi) return false;
-                }
-                else
-                {
-                    // In double, as Mono evaluates it: the Burst kernel calls this too (see Watertight).
-                    float invD = 1f / d;
-                    float t1 = (float)(((double)lo - o) * invD);
-                    float t2 = (float)(((double)hi - o) * invD);
-                    if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
-                    tmin = Mathf.Max(tmin, t1);
-                    tmax = Mathf.Min(tmax, t2);
-                    if (tmin > tmax) return false;
-                }
-            }
+            // The three slabs in turn: the same arithmetic as a loop over the axes, unrolled.
+            if (!EnterSlab(origin.x, dir.x, bMin.x, bMax.x, ref tmin, ref tmax)
+                || !EnterSlab(origin.y, dir.y, bMin.y, bMax.y, ref tmin, ref tmax)
+                || !EnterSlab(origin.z, dir.z, bMin.z, bMax.z, ref tmin, ref tmax)) return false;
             tEnter = tmin;
             return true;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static bool EnterSlab(float o, float d, float lo, float hi, ref float tmin, ref float tmax)
+        {
+            // Ray parallel to slab — check if origin is within
+            if (Mathf.Abs(d) < 1e-8f) return !(o < lo || o > hi);
+            // In double, as Mono evaluates it: the Burst kernel calls this too (see Watertight).
+            float invD = 1f / d;
+            float t1 = (float)(((double)lo - o) * invD);
+            float t2 = (float)(((double)hi - o) * invD);
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            tmin = Mathf.Max(tmin, t1);
+            tmax = Mathf.Min(tmax, t2);
+            return !(tmin > tmax);
         }
 
         /// <summary>
