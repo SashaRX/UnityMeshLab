@@ -1937,13 +1937,20 @@ namespace SashaRX.UnityMeshLab
                     {
                         var read = reads[index];
                         if (read == null) return;
-                        if (!read.Bake(() => worker.Cancelled,
-                                (vertices, total) => worker.Report(total > 0 ? (float)vertices / total : -1f, "rays")))
-                            worker.ThrowIfCancelled();
-                        if (!read.Correct(() => worker.Cancelled))
-                            worker.ThrowIfCancelled();
-                        // One batch's geometry and tree at a time: the next batch builds its own.
-                        read.Release();
+                        try
+                        {
+                            if (!read.Bake(() => worker.Cancelled,
+                                    (vertices, total) => worker.Report(total > 0 ? (float)vertices / total : -1f, "rays")))
+                                worker.ThrowIfCancelled();
+                            if (!read.Correct(() => worker.Cancelled))
+                                worker.ThrowIfCancelled();
+                        }
+                        finally
+                        {
+                            // One batch's geometry and tree at a time, also when cancelled or failed: the worker that
+                            // built the tree frees it, after its last query (never the job's end, which may come first).
+                            read.Release();
+                        }
                     });
             }
             job.InSlices("Taking the result", () => TakeCpuResult(reads, seedRaw, seedFace, () => ReferenceEquals(cpuJob, job)))

@@ -1215,6 +1215,9 @@ namespace SashaRX.UnityMeshLab
         // geometry itself.
         static readonly CollisionPartCache<BuiltPart> BuiltParts = new CollisionPartCache<BuiltPart>();
         static readonly CollisionPartCache<FittedModel> FittedModels = new CollisionPartCache<FittedModel>();
+        // A proxy part's builds at each step of its tolerance (CollisionBudget.Part.steps) by the part's key: another
+        // limit for the model asks for the same steps, so the slider is moved without a build.
+        static readonly CollisionPartCache<CollisionProxy.Result[]> LoosenedParts = new CollisionPartCache<CollisionProxy.Result[]>();
 
         /// <summary>How many parts were built, and how many taken as built before: what a test reads.</summary>
         internal static int PartsBuilt => BuiltParts.Misses;
@@ -1225,6 +1228,7 @@ namespace SashaRX.UnityMeshLab
         {
             BuiltParts.Clear();
             FittedModels.Clear();
+            LoosenedParts.Clear();
         }
 
         static CollisionBudget.Result BuildPartsInTurn(List<Source> parts, CollisionPlan.Model plan, CollisionPlan.Target target, float modelSize, bool wrap, UiJobWorker worker)
@@ -1262,6 +1266,7 @@ namespace SashaRX.UnityMeshLab
             var budget = plan.maxTriangles > 0 ? FitModel(all, plan.maxTriangles, worker) : null;
             BuiltParts.EndRun();
             FittedModels.EndRun();
+            LoosenedParts.EndRun();
             parts.Clear();
             parts.AddRange(all);
             worker.Report(1f);
@@ -1337,6 +1342,7 @@ namespace SashaRX.UnityMeshLab
                         one.indices = part.indices;
                         one.settings = CollisionPlan.Proxy(part.row);
                         one.proxy = part.proxy;
+                        if (LoosenedParts.TryGet(part.key, out var steps)) one.steps = steps;
                         break;
                     case CollisionPlan.Method.Lod:
                         one.triangles = part.indices.Length / 3;
@@ -1363,7 +1369,10 @@ namespace SashaRX.UnityMeshLab
                 fitted = new FittedModel { loosened = new CollisionProxy.Result[counted.Count] };
                 fitted.result = CollisionBudget.Fit(limit, counted, worker.Token, done => worker.Report(done, "the model's triangle limit"));
                 for (int i = 0; i < counted.Count; i++)
+                {
                     if (counted[i].loosened) fitted.loosened[i] = counted[i].proxy;
+                    if (counted[i].steps != null) LoosenedParts.Put(of[i].key, counted[i].steps);
+                }
                 FittedModels.Put(fitKey, fitted);
             }
             for (int i = 0; i < of.Count; i++)
