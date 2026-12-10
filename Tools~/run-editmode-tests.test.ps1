@@ -215,7 +215,7 @@ try {
     Test-Case 'ignored tests do not fail a run' {
         $out = New-Output; $r = Invoke-Runner 'pass-ignored' $out; Expect-Pass $r $out
     }
-    Test-Case 'ignored tests with Unity exit code 2 (result Skipped) do not fail a run' {
+    Test-Case 'ignored tests with Unity exit code 2 (result Skipped:Ignored) do not fail a run' {
         $out = New-Output; $r = Invoke-Runner 'pass-ignored-exit2' $out; Expect-Pass $r $out
     }
     Test-Case 'exit code 2 with a run skipped for another reason than Ignore still fails' {
