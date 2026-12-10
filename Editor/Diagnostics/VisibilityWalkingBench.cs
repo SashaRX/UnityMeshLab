@@ -54,13 +54,7 @@ namespace SashaRX.UnityMeshLab
                 var settings = new VisibilitySettings();
                 string settingsPath = Arg("-walkBenchSettings");
                 if (!string.IsNullOrEmpty(settingsPath)) JsonUtility.FromJsonOverwrite(File.ReadAllText(settingsPath), settings);
-                string scenes = Arg("-walkBenchScenes");
-                if (!string.IsNullOrEmpty(scenes))
-                {
-                    var paths = scenes.Split(';').Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
-                    for (int i = 0; i < paths.Length; i++)
-                        EditorSceneManager.OpenScene(paths[i].Trim(), i == 0 ? OpenSceneMode.Single : OpenSceneMode.Additive);
-                }
+                OpenScenes(Arg("-walkBenchScenes"));
                 double cancelAfter = double.TryParse(Arg("-walkBenchCancelAfter"), NumberStyles.Float, CultureInfo.InvariantCulture, out var c) ? c : 3.0;
                 new Run(settings, output, cancelAfter, batch: true).Start();
             }
@@ -69,6 +63,18 @@ namespace SashaRX.UnityMeshLab
                 TryWrite(output, "{\"error\":" + Quote(error.ToString()) + "}");
                 EditorApplication.Exit(1);
             }
+        }
+
+        /// <summary>
+        /// The scenes a batch bench measures, "a.unity;b.unity": the first Single, the rest Additive; nothing for none. Batch
+        /// only, before the bench starts (VisibilityRayBench opens its scenes here too). Never saves.
+        /// </summary>
+        internal static void OpenScenes(string scenes)
+        {
+            if (string.IsNullOrEmpty(scenes)) return;
+            var paths = scenes.Split(';').Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+            for (int i = 0; i < paths.Length; i++)
+                EditorSceneManager.OpenScene(paths[i].Trim(), i == 0 ? OpenSceneMode.Single : OpenSceneMode.Additive);
         }
 
         // Writes the report; false (the reason in the log) when it cannot be written: a batch run still exits.
@@ -86,7 +92,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static string Arg(string name)
+        internal static string Arg(string name)
         {
             var args = Environment.GetCommandLineArgs();
             for (int i = 0; i + 1 < args.Length; i++)
@@ -94,14 +100,14 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        static void Write(string path, string text)
+        internal static void Write(string path, string text)
         {
             var folder = Path.GetDirectoryName(Path.GetFullPath(path));
             if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
             WholeFile.WriteAllText(path, text);
         }
 
-        static string Quote(string text) => "\"" + (text ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "") + "\"";
+        internal static string Quote(string text) => "\"" + (text ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "") + "\"";
 
         static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
