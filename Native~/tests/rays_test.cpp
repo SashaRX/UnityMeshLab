@@ -21,6 +21,8 @@ int meshLabRaysNearest1(const void*, const V3*, float, Near*);
 int meshLabRaysOccluded(const void*, const Ray*, int, uint8_t*);
 int meshLabRaysIntersectAllowed1(const void*, const Ray*, float, const uint8_t*, int, Hit*);
 int meshLabRaysNearestAllowed1(const void*, const V3*, float, const uint8_t*, int, Near*);
+int meshLabRaysIntersectFacing1(const void*, const Ray*, float, const V3*, int, const uint8_t*, int, const V3*, Hit*);
+int meshLabRaysNearestFacing1(const void*, const V3*, float, const V3*, int, const uint8_t*, int, const V3*, float, Near*);
 }
 
 static int failures = 0;
@@ -28,7 +30,7 @@ static void Check(bool ok, const char* what) { if (!ok) { std::printf("FAIL: %s\
 
 int main()
 {
-    Check(meshLabRaysVersion() == 3, "version");
+    Check(meshLabRaysVersion() == 4, "version");
     const V3 v[] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 } };
     const int t[] = { 0, 2, 1, 0, 3, 2 };
     Check(meshLabRaysCreate(v, 4, t, 0) == nullptr, "no triangles: no scene");
@@ -77,6 +79,22 @@ int main()
     Check(meshLabRaysNearestAllowed1(s, &p, 0, nullptr, 0, &n) == 1 && n.triangle == 0, "nearest, every triangle");
     const uint8_t noneAllowed[] = { 0, 0 };
     Check(meshLabRaysNearestAllowed1(s, &p, 0, noneAllowed, 2, &n) == 1 && n.triangle == -1, "nothing allowed: nothing near");
+
+    // Facing: both triangles face up (+y); a ray takes one only against its normal, or one that counts from either side.
+    const V3 normals[] = { { 0, 1, 0 }, { 0, 1, 0 } };
+    const V3 downDir { 0, -1, 0 }, upDir { 0, 1, 0 };
+    Check(meshLabRaysIntersectFacing1(s, &down, 0, normals, 2, nullptr, 0, &downDir, &h) == 1 && h.triangle == 1, "facing: down ray hits the top");
+    Check(meshLabRaysIntersectFacing1(s, &up, 0, normals, 2, nullptr, 0, &upDir, &h) == 1 && h.triangle == -1, "facing: up ray passes the back");
+    const uint8_t secondEither[] = { 0, 1 };
+    Check(meshLabRaysIntersectFacing1(s, &up, 0, normals, 2, secondEither, 2, &upDir, &h) == 1 && h.triangle == 1, "facing: either side taken from behind");
+    // A ray cast back toward its origin still faces against the projection's direction.
+    Check(meshLabRaysIntersectFacing1(s, &up, 0, normals, 2, nullptr, 0, &downDir, &h) == 1 && h.triangle == 1, "facing: direction apart from the ray's");
+    Check(meshLabRaysIntersectFacing1(s, &up, 0, normals, 1, nullptr, 0, &upDir, &h) == 1 && h.triangle == 1, "facing: past the normals every triangle");
+    V3 above { .75f, .5f, .25f }, below { .75f, -.5f, .25f };
+    Check(meshLabRaysNearestFacing1(s, &above, 0, normals, 2, nullptr, 0, &upDir, 0, &n) == 1 && n.triangle == 0, "nearest facing: normals along");
+    Check(meshLabRaysNearestFacing1(s, &below, 0, normals, 2, nullptr, 0, &downDir, 0, &n) == 1 && n.triangle == -1, "nearest facing: normals against");
+    Check(meshLabRaysNearestFacing1(s, &below, 0, normals, 2, secondEither, 2, &downDir, 0, &n) == 1 && n.triangle == 1, "nearest facing: |dot| either side");
+    Check(meshLabRaysIntersectFacing1(s, &down, 0, nullptr, 2, nullptr, 0, &downDir, &h) == 0, "facing: no normals refused");
 
     meshLabRaysDestroy(s);
 
