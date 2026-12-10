@@ -170,6 +170,119 @@ namespace SashaRX.UnityMeshLab
             return new TriangleBvh.HitResult { triangleIndex = near.triangle, point = closest, barycentric = bary, distSq = (closest - point).sqrMagnitude };
         }
 
+        /// <summary>
+        /// Which triangles a query faces, built once for many queries: the triangles' normals and those that count from either
+        /// side (null: none). A ray takes a triangle only when dot(normal, direction) &lt;= 0, or it counts from either side
+        /// (TriangleBvh.RaycastFacingFiltered); a nearest-point query only when dot(normal, query normal) &gt;= dotMin, |dot| for
+        /// one that counts from either side (TriangleBvh.FindNearestNormalFiltered).
+        /// </summary>
+        internal sealed class Facing : IDisposable
+        {
+            internal readonly Vector3[] normals;
+            internal readonly bool[] either;
+            internal readonly byte[] eitherBytes;
+            // The arrays pinned once for the plugin: an array passed per call is pinned per call, or copied where the runtime
+            // does not take Vector3 as blittable, which costs more than the query.
+            GCHandle normalsPin, eitherPin;
+
+            internal Facing(Vector3[] normals, bool[] either)
+            {
+                this.normals = normals ?? throw new ArgumentNullException(nameof(normals));
+                this.either = either;
+                normalsPin = GCHandle.Alloc(normals, GCHandleType.Pinned);
+                if (either == null) return;
+                eitherBytes = new byte[either.Length];
+                for (int i = 0; i < either.Length; i++) eitherBytes[i] = either[i] ? (byte)1 : (byte)0;
+                eitherPin = GCHandle.Alloc(eitherBytes, GCHandleType.Pinned);
+            }
+
+            internal IntPtr Normals => normalsPin.IsAllocated ? normalsPin.AddrOfPinnedObject() : throw new ObjectDisposedException(nameof(Facing));
+            internal IntPtr Either => eitherPin.IsAllocated ? eitherPin.AddrOfPinnedObject() : IntPtr.Zero;
+
+            /// <summary>Unpins the arrays; only once the last query through them is over.</summary>
+            public void Dispose()
+            {
+                if (normalsPin.IsAllocated) normalsPin.Free();
+                if (eitherPin.IsAllocated) eitherPin.Free();
+            }
+        }
+
+        /// <summary>The closest hit before maxDist on a triangle facing (null: any triangle); TriangleBvh.RaycastFacingFiltered.</summary>
+        internal TriangleBvh.RayHit Raycast(Vector3 origin, Vector3 direction, float maxDist, Facing facing)
+        {
+            if (facing == null) return Raycast(origin, direction, maxDist);
+            if (owner == null) return bvh.RaycastFacingFiltered(origin, direction, maxDist, facing.normals, facing.either);
+            var hit = NativeRays.IntersectFacing(scene, origin, direction, maxDist, 0f, facing, direction);
+            GC.KeepAlive(owner);
+            return RayHitOf(hit, maxDist);
+        }
+
+        /// <summary>
+        /// The hit on [0, maxDist) closest to origin + direction * preferredT (TriangleBvh.RaycastClosestToTarget), on a triangle
+        /// facing (null: any). The returned t is the ray's own. On the plugin three queries answer it: the first hit from the
+        /// target on, the first hit from the target back toward the origin, and the first in a hair's breadth around the target;
+        /// the nearest of them, the one nearer the origin at a tie.
+        /// </summary>
+        internal TriangleBvh.RayHit RaycastClosestToTarget(Vector3 origin, Vector3 direction, float maxDist, float preferredT, Facing facing)
+        {
+            if (owner == null) return bvh.RaycastClosestToTarget(origin, direction, maxDist, preferredT, facing?.normals, facing?.either);
+            if (!(preferredT > 0f)) return Raycast(origin, direction, maxDist, facing);
+            if (!(maxDist > 0f)) return new TriangleBvh.RayHit { triangleIndex = -1, t = maxDist };
+            preferredT = Mathf.Min(preferredT, maxDist);
+            // The target is rounded, and a surface through it would fall between the two queries: a third, a hair's breadth
+            // long around it, takes it. The ray back reaches a little past the origin, which the tree's [0, maxDist) holds.
+            float hair = Mathf.Max(preferredT, 1e-3f) * 1e-5f;
+            var target = origin + direction * preferredT;
+            float backReach = preferredT + hair;
+            var ahead = Intersect(origin, direction, maxDist, preferredT, facing, direction);
+            var back = Intersect(target, -direction, backReach, 0f, facing, direction);
+            var around = Intersect(origin, direction, Mathf.Min(maxDist, preferredT + hair), Mathf.Max(0f, preferredT - hair), facing, direction);
+            GC.KeepAlive(owner);
+            if (back.triangle >= 0) back.distance = Mathf.Max(0f, preferredT - back.distance);
+            var best = ahead;
+            // Nearer the target wins; at a tie, the hit nearer the origin, as the tree's.
+            if (Better(back, best, preferredT)) best = back;
+            if (Better(around, best, preferredT)) best = around;
+            return RayHitOf(best, maxDist);
+        }
+
+        NativeRays.Hit Intersect(Vector3 origin, Vector3 direction, float maxDist, float minDist, Facing facing, Vector3 facingDirection)
+            => facing == null ? NativeRays.Intersect(scene, origin, direction, maxDist, minDist, null)
+                : NativeRays.IntersectFacing(scene, origin, direction, maxDist, minDist, facing, facingDirection);
+
+        static bool Better(NativeRays.Hit hit, NativeRays.Hit best, float preferredT)
+        {
+            if (hit.triangle < 0) return false;
+            if (best.triangle < 0) return true;
+            float a = Mathf.Abs(hit.distance - preferredT), b = Mathf.Abs(best.distance - preferredT);
+            return a < b || (a == b && (hit.distance < best.distance || (hit.distance == best.distance && hit.triangle < best.triangle)));
+        }
+
+        /// <summary>The nearest point within maxDist on a triangle facing toward normal (TriangleBvh.FindNearestNormalFiltered).</summary>
+        internal TriangleBvh.HitResult FindNearest(Vector3 point, Vector3 normal, float dotMin, float maxDist, Facing facing)
+        {
+            if (facing == null) return FindNearest(point, maxDist);
+            if (owner == null) return bvh.FindNearestNormalFiltered(point, normal, facing.normals, dotMin, maxDist, facing.either);
+            if (!(maxDist > 0f)) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist * maxDist };
+            var near = NativeRays.NearestFacing(scene, point, maxDist >= float.MaxValue ? 0f : maxDist, facing, normal, dotMin);
+            GC.KeepAlive(owner);
+            return NearOf(point, near, maxDist);
+        }
+
+        static TriangleBvh.RayHit RayHitOf(NativeRays.Hit hit, float maxDist)
+        {
+            if (hit.triangle < 0) return new TriangleBvh.RayHit { triangleIndex = -1, t = maxDist };
+            return new TriangleBvh.RayHit { triangleIndex = hit.triangle, t = hit.distance, barycentric = new Vector3(1f - hit.u - hit.v, hit.u, hit.v) };
+        }
+
+        TriangleBvh.HitResult NearOf(Vector3 point, NativeRays.Near near, float maxDist)
+        {
+            if (near.triangle < 0) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist >= float.MaxValue ? float.MaxValue : maxDist * maxDist };
+            int f = near.triangle * 3;
+            var closest = TriangleBvh.ClosestPointOnTriangle(point, vertices[triangles[f]], vertices[triangles[f + 1]], vertices[triangles[f + 2]], out var bary);
+            return new TriangleBvh.HitResult { triangleIndex = near.triangle, point = closest, barycentric = bary, distSq = (closest - point).sqrMagnitude };
+        }
+
         int[] Identity()
         {
             var groups = Volatile.Read(ref identity);
@@ -206,7 +319,7 @@ namespace SashaRX.UnityMeshLab
     internal static class NativeRays
     {
         const string Library = "meshlab-rays";
-        const int Version = 3;
+        const int Version = 4;
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Ray
@@ -285,6 +398,10 @@ namespace SashaRX.UnityMeshLab
         [DllImport(Library)] static extern int meshLabRaysNearest1(IntPtr scene, ref Vector3 point, float maxDistance, out Near nearest);
         [DllImport(Library)] static extern int meshLabRaysIntersectAllowed1(IntPtr scene, ref Ray ray, float minDistance, byte[] allowed, int allowedCount, out Hit hit);
         [DllImport(Library)] static extern int meshLabRaysNearestAllowed1(IntPtr scene, ref Vector3 point, float maxDistance, byte[] allowed, int allowedCount, out Near nearest);
+        [DllImport(Library)] static extern int meshLabRaysIntersectFacing1(IntPtr scene, ref Ray ray, float minDistance, IntPtr normals, int normalCount,
+            IntPtr either, int eitherCount, ref Vector3 facing, out Hit hit);
+        [DllImport(Library)] static extern int meshLabRaysNearestFacing1(IntPtr scene, ref Vector3 point, float maxDistance, IntPtr normals, int normalCount,
+            IntPtr either, int eitherCount, ref Vector3 normal, float dotMin, out Near nearest);
 
         static int state; // 0 not tried, 1 available, -1 not
 
@@ -347,5 +464,24 @@ namespace SashaRX.UnityMeshLab
 
         internal static Near Nearest(IntPtr scene, Vector3 point, float maxDistance, byte[] allowed)
             => meshLabRaysNearestAllowed1(scene, ref point, maxDistance, allowed, allowed?.Length ?? 0, out var near) != 0 ? near : new Near { triangle = -1 };
+
+        // facingDirection: the direction the triangles must face against (the ray's own, or the projection's for a ray cast back).
+        internal static Hit IntersectFacing(IntPtr scene, Vector3 origin, Vector3 direction, float maxDistance, float minDistance,
+            TriangleRays.Facing facing, Vector3 facingDirection)
+        {
+            var ray = new Ray { origin = origin, direction = direction, maxDistance = maxDistance };
+            int hits = meshLabRaysIntersectFacing1(scene, ref ray, minDistance, facing.Normals, facing.normals.Length, facing.Either,
+                facing.eitherBytes?.Length ?? 0, ref facingDirection, out var hit);
+            GC.KeepAlive(facing);
+            return hits != 0 ? hit : new Hit { triangle = -1 };
+        }
+
+        internal static Near NearestFacing(IntPtr scene, Vector3 point, float maxDistance, TriangleRays.Facing facing, Vector3 normal, float dotMin)
+        {
+            int found = meshLabRaysNearestFacing1(scene, ref point, maxDistance, facing.Normals, facing.normals.Length, facing.Either,
+                facing.eitherBytes?.Length ?? 0, ref normal, dotMin, out var near);
+            GC.KeepAlive(facing);
+            return found != 0 ? near : new Near { triangle = -1 };
+        }
     }
 }
