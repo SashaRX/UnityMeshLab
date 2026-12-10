@@ -129,7 +129,7 @@ namespace SashaRX.UnityMeshLab
         UvToolContext ISweepHost.Context => ctx;
         public SymmetrySplitShells.ThresholdMode SymmetrySplitMode { get; set; } = SymmetrySplitShells.ThresholdMode.LegacyFixed;
         void ISweepHost.ResetWorkingCopies() => ResetWorkingCopies();
-        void ISweepHost.RunPipeline(string runLabel) => ExecFullPipeline(runLabel);
+        Task<bool> ISweepHost.RunPipelineAsync(string runLabel) => ExecFullPipelineImpl(runLabel, useAsync: true);
         void IBenchmarkHost.Bind(LODGroup lodGroup) { ctx.Refresh(lodGroup); OnRefresh(); }
 
         // ── Internal tab ──
@@ -668,10 +668,6 @@ namespace SashaRX.UnityMeshLab
             }
             if (split > 0) { e.wasSymmetrySplit = true; lastSymmetrySplitLods.Add(e.lodIndex); }
         }
-
-        // Sync entry — used by sweep loops where each cell runs end-to-end
-        // before the loop moves on. Editor blocks for the cell duration.
-        void ExecFullPipeline(string runLabel) => ExecFullPipelineImpl(runLabel, useAsync: false).GetAwaiter().GetResult();
 
         // Async entry — button-click path; editor main thread stays responsive.
         Task ExecFullPipelineAsync() => ExecFullPipelineImpl("FullPipeline", useAsync: true);

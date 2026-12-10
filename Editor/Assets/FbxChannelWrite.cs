@@ -399,7 +399,7 @@ namespace SashaRX.UnityMeshLab
             HashSet<string> importedNames = null;
             using (var tagging = ImportTaggedSteps(sourceFbxPath, swapUv, false, sliced, (t, n) => { tagged = t; importedNames = n; }))
                 while (tagging.MoveNext()) if (sliced) yield return tagging.Current;
-            FbxSavePhases.Mark("tagged copy import");
+            FbxSavePhases.Mark("reading the tags");
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, Path.GetFileName(sourceFbxPath));
             // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
             // has them unwrapped again instead (WriteRegeneratedUv1).
@@ -1723,7 +1723,16 @@ namespace SashaRX.UnityMeshLab
         internal static IEnumerator<float> ImportTaggedSteps(string sourceFbxPath, bool swapUv, bool uncompressed, bool sliced,
             Action<Dictionary<string, Tagged>, HashSet<string>> take)
         {
-            string key = FbxImportCache.Key(sourceFbxPath, $"tagged|swap={swapUv}|uncompressed={uncompressed}");
+            string kind = $"tagged|swap={swapUv}|uncompressed={uncompressed}";
+            string key = null;
+            // The file's bytes hashed on a worker in a job's steps: a large model is read while the editor draws.
+            if (sliced)
+            {
+                using var hashing = UiJob.Wait("Reading " + Path.GetFileName(sourceFbxPath), _ => FbxImportCache.Key(sourceFbxPath, kind),
+                    k => key = k, 0.37f);
+                while (hashing.MoveNext()) yield return hashing.Current;
+            }
+            else key = FbxImportCache.Key(sourceFbxPath, kind);
             if (FbxImportCache.TryGet(key, out TaggedImport cached))
             {
                 take(CloneTagged(cached.tagged), new HashSet<string>(cached.importedNames, StringComparer.Ordinal));
@@ -1765,7 +1774,9 @@ namespace SashaRX.UnityMeshLab
             {
                 // Same settings as the source so vertices land where the working meshes'
                 // are; nothing else is needed from this import.
-                var importer = FbxTempImport.Import(tempPath, sourceFbxPath, new FbxTempImport.Needs { uncompressed = uncompressed, noSecondaryUv = true });
+                FbxSavePhases.Mark("tagging the copy");
+                var importer = FbxTempImport.Import(tempPath, sourceFbxPath, new FbxTempImport.Needs { uncompressed = uncompressed, noSecondaryUv = true },
+                    "tagged copy import");
                 if (sliced) yield return 0.45f;
                 if (importer.meshCompression == ModelImporterMeshCompression.Off)
                     ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged);
@@ -1783,6 +1794,7 @@ namespace SashaRX.UnityMeshLab
                         importer = (ModelImporter)AssetImporter.GetAtPath(tempPath);
                         importer.meshCompression = ModelImporterMeshCompression.Off;
                         importer.SaveAndReimport();
+                        FbxSavePhases.Mark("tagged copy import, uncompressed");
                         if (sliced) yield return 0.49f;
                         ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged, compressed);
                     }

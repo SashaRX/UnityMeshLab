@@ -483,9 +483,19 @@ namespace SashaRX.UnityMeshLab
             float listHeight = Mathf.Min(hierarchyEntries.Count, listVisibleRows) * UiTheme.RowHeight + UiTheme.RowGap * 2f;
             hierarchyEntriesScroll = EditorGUILayout.BeginScrollView(hierarchyEntriesScroll, false, false,
                 GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(listHeight));
+            // Only the rows in view are drawn (the FBX name of each is an asset lookup), with the space of the rest
+            // above and below them, as UiList.Rows lays out a long list.
+            int shown = 0;
+            foreach (var e in hierarchyEntries)
+                if (e != null && e.renderer != null) shown++;
+            UiList.InView(hierarchyEntriesScroll.y, listHeight, shown, out int first, out int last);
+            GUILayout.Space(first * UiTheme.RowHeight);
+            int index = -1;
             foreach (var e in hierarchyEntries)
             {
                 if (e == null || e.renderer == null) continue;
+                if (++index < first) continue;
+                if (index >= last) break;
                 string fbxName = e.fbxMesh != null ? System.IO.Path.GetFileName(AssetDatabase.GetAssetPath(e.fbxMesh)) : null;
                 string tooltip = string.IsNullOrEmpty(fbxName) ? "Click to select it" : fbxName + "\nClick to select it";
                 using (UiList.Row())
@@ -498,6 +508,7 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+            GUILayout.Space((shown - last) * UiTheme.RowHeight);
             EditorGUILayout.EndScrollView();
         }
 
