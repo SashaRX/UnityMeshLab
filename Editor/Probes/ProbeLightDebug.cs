@@ -40,37 +40,72 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             string folder = Path.Combine("Logs", "MeshLabLightDebug", $"{scene.name}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}");
-            try
+            if (UiJob.BusyReason is string busy)
             {
-                string summary = Export(scene, folder, (step, share) => EditorUtility.DisplayCancelableProgressBar("Export Light Debug", step, share));
-                Debug.Log($"Mesh Lab: light debug written to {Path.GetFullPath(folder)}\n{summary}");
-                if (!Application.isBatchMode)
-                    EditorUtility.RevealInFinder(Path.Combine(folder, "summary.txt"));
+                UiDialogs.Ask("Export Light Debug", busy, "OK");
+                return;
             }
-            catch (OperationCanceledException)
-            {
-                Debug.Log("Mesh Lab: light debug export cancelled.");
-            }
-            finally
-            {
-                EditorUtility.ClearProgressBar();
-            }
+            string summary = null;
+            new UiJob("Export Light Debug")
+                .InSlices("Exporting", () => Invariant(Exporting(scene, folder, null, written => summary = written)))
+                .Then((outcome, error) =>
+                {
+                    if (summary == null)
+                    {
+                        if (error != null) UvtLog.Error("Light debug export failed: " + error.Message);
+                        else UvtLog.Info($"Light debug export not finished ({outcome}).");
+                        return;
+                    }
+                    Debug.Log($"Mesh Lab: light debug written to {Path.GetFullPath(folder)}\n{summary}");
+                    if (!Application.isBatchMode)
+                        EditorUtility.RevealInFinder(Path.Combine(folder, "summary.txt"));
+                })
+                .Start();
         }
 
         // Writes the dump of a scene into folder and returns the summary. progress: the step and its share done; true cancels.
         internal static string Export(Scene scene, string folder, Func<string, float, bool> progress = null)
         {
-            var culture = Thread.CurrentThread.CurrentCulture;
-            Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+            string step = "", summary = null;
+            using (var export = Invariant(Exporting(scene, folder, named => step = named, written => summary = written)))
+                while (export.MoveNext())
+                    if (progress != null && progress(step, export.Current))
+                        throw new OperationCanceledException();
+            return summary;
+        }
+
+        // A step's work runs under the invariant culture (the numbers in the files), the editor's between the steps.
+        internal static IEnumerator<float> Invariant(IEnumerator<float> steps)
+        {
+            var thread = Thread.CurrentThread;
+            var culture = thread.CurrentCulture;
+            try
+            {
+                while (true)
+                {
+                    thread.CurrentCulture = CultureInfo.InvariantCulture;
+                    bool more;
+                    try { more = steps.MoveNext(); }
+                    finally { thread.CurrentCulture = culture; }
+                    if (!more) yield break;
+                    yield return steps.Current;
+                }
+            }
+            finally
+            {
+                thread.CurrentCulture = CultureInfo.InvariantCulture;
+                try { steps.Dispose(); }
+                finally { thread.CurrentCulture = culture; }
+            }
+        }
+
+        // The export in steps of a job: stepped names each step, done takes the summary at the end.
+        static IEnumerator<float> Exporting(Scene scene, string folder, Action<string> stepped, Action<string> done)
+        {
             var temporary = new List<UnityEngine.Object>();
             try
             {
                 Directory.CreateDirectory(folder);
-                void Step(string step, float share)
-                {
-                    if (progress != null && progress(step, share))
-                        throw new OperationCanceledException();
-                }
                 var summary = new StringBuilder();
                 summary.AppendLine($"scene {scene.path}");
                 summary.AppendLine($"unity {Application.unityVersion}, render pipeline {GraphicsSettings.currentRenderPipeline?.name ?? "built-in"}, graphics {SystemInfo.graphicsDeviceType}");
@@ -78,7 +113,7 @@ namespace SashaRX.UnityMeshLab
                 var rules = ProbeSceneRules.Project.ForScene(scene);
                 var roots = scene.GetRootGameObjects();
 
-                Step("lights", 0f);
+                { stepped?.Invoke("lights"); yield return 0f; }
                 var lights = roots.SelectMany(root => root.GetComponentsInChildren<Light>(false)).Where(light => light.isActiveAndEnabled).ToList();
                 var sun = RenderSettings.sun != null ? RenderSettings.sun
                     : lights.Where(light => light.type == LightType.Directional).OrderByDescending(light => light.intensity).FirstOrDefault();
@@ -97,7 +132,7 @@ namespace SashaRX.UnityMeshLab
                 summary.AppendLine($"lights on: {lights.Count}; sun {(sun != null ? ProbeSceneCapture.PathOf(sun.transform) + " " + sun.lightmapBakeType : "none")}; "
                     + "point and spot in the bake: " + string.Join(", ", lamps.GroupBy(light => light.type + " " + light.lightmapBakeType).Select(group => $"{group.Key} {group.Count()}")));
 
-                Step("reflection probes", .05f);
+                { stepped?.Invoke("reflection probes"); yield return .05f; }
                 var reflection = roots.SelectMany(root => root.GetComponentsInChildren<ReflectionProbe>(false)).Where(probe => probe.isActiveAndEnabled).ToList();
                 var reflectionRows = new StringBuilder("index\tpath\tmode\tcx\tcy\tcz\tsx\tsy\tsz\timportance\tblend\tbox_projection\tintensity\ttexture\tmean\tr\tg\tb\t+x\t-x\t+y\t-y\t+z\t-z\n");
                 int read = 0;
@@ -122,7 +157,7 @@ namespace SashaRX.UnityMeshLab
                 File.WriteAllText(Path.Combine(folder, "reflection_probes.tsv"), reflectionRows.ToString());
                 summary.AppendLine($"reflection probes on: {reflection.Count}, their baked cubemaps read: {read}");
 
-                Step("the scene's probe groups", .1f);
+                { stepped?.Invoke("the scene's probe groups"); yield return .1f; }
                 var groups = roots.SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(false)).ToList();
                 var placed = new StringBuilder("x\ty\tz\tgroup\n");
                 int placedCount = 0;
@@ -135,7 +170,7 @@ namespace SashaRX.UnityMeshLab
                     }
                 File.WriteAllText(Path.Combine(folder, "scene_probes.tsv"), placed.ToString());
 
-                Step("moving objects", .12f);
+                { stepped?.Invoke("moving objects"); yield return .12f; }
                 var skipped = new List<string>();
                 var centres = ProbeMovingCentres.Find(scene, rules, new ProbeCandidateSettings().MinSpacing, skipped);
                 var zones = ProbeSceneCapture.Zones(scene, rules);
@@ -157,10 +192,11 @@ namespace SashaRX.UnityMeshLab
                 if (positions.Length == 0)
                 {
                     File.WriteAllText(Path.Combine(folder, "summary.txt"), summary.ToString());
-                    return summary.ToString();
+                    done(summary.ToString());
+                    yield break;
                 }
 
-                Step("render geometry round the baked probes", .15f);
+                { stepped?.Invoke("render geometry round the baked probes"); yield return .15f; }
                 var probesBox = new Bounds(positions[0], Vector3.zero);
                 foreach (var at in positions)
                     probesBox.Encapsulate(at);
@@ -233,8 +269,8 @@ namespace SashaRX.UnityMeshLab
                     + "lamps_baked_seen\tlamps_baked_near\tlamps_mixed_seen\tlamps_mixed_near\treflection\tzone\n");
                 for (int p = 0; p < positions.Length; p++)
                 {
-                    if ((p & 255) == 0)
-                        Step($"baked probes {p} of {positions.Length}", .2f + .8f * p / positions.Length);
+                    if ((p & 31) == 0)
+                        { stepped?.Invoke($"baked probes {p} of {positions.Length}"); yield return .2f + .8f * p / positions.Length; }
                     var at = positions[p];
                     float skyOpen = 0f, skyAll = 0f, albedoSum = 0f, albedoCount = 0f, downSum = 0f, downCount = 0f, upSum = 0f, upCount = 0f, distance = 0f;
                     int hits = 0;
@@ -277,7 +313,7 @@ namespace SashaRX.UnityMeshLab
                     + $"{unreadable} with a texture that could not be read and {albedo.Values.Count(value => value < 0f) - unreadable} with an all-transparent clipped one (albedo -1), "
                     + $"{albedo.Values.Count(value => value >= .99f)} white (a shader or texture that did not load reads as white)");
                 File.WriteAllText(Path.Combine(folder, "summary.txt"), summary.ToString());
-                return summary.ToString();
+                done(summary.ToString());
             }
             finally
             {
@@ -287,7 +323,6 @@ namespace SashaRX.UnityMeshLab
                         texture.Release();
                     UnityEngine.Object.DestroyImmediate(created);
                 }
-                Thread.CurrentThread.CurrentCulture = culture;
             }
         }
 
