@@ -234,8 +234,7 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal IEnumerator<float> Objects()
             {
-                var verts = new List<Vector3>(1 << 16);
-                var occluders = new Blocking();
+                var gathered = new Gathered();
                 var unreadable = new List<string>();
                 try
                 {
@@ -257,13 +256,13 @@ namespace SashaRX.UnityMeshLab
                         float steps = Mathf.Max(1, objects.Count + terrains.Count);
                         for (int i = 0; i < objects.Count; i++)
                         {
-                            AddObject(objects[i], verts, occluders, unreadable);
+                            AddObject(objects[i], gathered, unreadable);
                             yield return (i + 1) / steps;
                         }
 
                         for (int t = 0; t < terrains.Count; t++)
                         {
-                            if (TerrainBlocks(terrains[t])) AddTerrain(terrains[t], verts, occluders.indices);
+                            if (TerrainBlocks(terrains[t])) AddTerrain(terrains[t], gathered);
                             yield return (objects.Count + t + 1) / steps;
                         }
                     }
@@ -275,18 +274,21 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 AddNotes(scene, unreadable, reader);
-                scene.vertices = verts.ToArray();
-                scene.occluders = occluders.indices.ToArray();
-                scene.clip = occluders.Clip(reader.cutout, verts.Count);
+                // The triangles are put together on a worker (Places): a level's run to hundreds of megabytes, whose copies
+                // held the editor in one step.
+                this.gathered = gathered;
                 if (scene.targets.Count == 0) Error = "No renderers to judge in the open scenes (check Layers and Static only).";
             }
 
-            void AddObject(Listed listed, List<Vector3> verts, Blocking occluders, List<string> unreadable)
+            // What Objects read, put together by Places.
+            Gathered gathered;
+
+            void AddObject(Listed listed, Gathered gathered, List<string> unreadable)
             {
                 var go = listed.gameObject;
                 if (go == null) return;
                 var target = new VisibilityTarget { name = go.name, path = PathOf(go.transform), gameObject = go, renderers = listed.all };
-                AddTarget(scene, target, listed.judged, listed.isTarget, reader, verts, occluders, unreadable, ref baked);
+                AddTarget(scene, target, listed.judged, listed.isTarget, reader, gathered, unreadable, ref baked);
             }
 
             /// <summary>
@@ -339,6 +341,11 @@ namespace SashaRX.UnityMeshLab
             internal void Places(System.Threading.CancellationToken cancel = default)
             {
                 if (Error != null) return;
+                if (gathered != null)
+                {
+                    gathered.Assemble(scene, reader.cutout, cancel);
+                    gathered = null;
+                }
                 if (walking == null)
                 {
                     Error = "Where the player walks was not read.";
@@ -595,70 +602,236 @@ namespace SashaRX.UnityMeshLab
         // Static only chooses what is judged; a moving object still blocks the view.
         static bool Judged(GameObject go, VisibilitySettings settings) => !settings.staticOnly || go.isStatic;
 
-        // The blocking triangles as they are read: their vertex indices, the mask of each (VisibilityCutout.Solid for none),
-        // and the UVs of the vertices of a cutout material's triangles (zero elsewhere).
-        sealed class Blocking
+        // What the objects' read takes from each renderer and terrain on the main thread (Unity's arrays, the renderer's
+        // matrix, how each submesh blocks), in the order it reads them; Assemble puts the scene's vertices, blocking triangles,
+        // their masks and the targets' triangles together from it, plain data on any thread, in the order a read whole made them.
+        sealed class Gathered
         {
-            public readonly List<int> indices = new List<int>(1 << 16);
-            readonly List<int> maskOf = new List<int>(1 << 14);
-            readonly List<Vector2> uvs = new List<Vector2>();
+            readonly List<Piece> pieces = new List<Piece>();
+            readonly List<TerrainPiece> terrains = new List<TerrainPiece>();
+            // Vertices so far: where the next piece's start.
+            internal int vertexCount;
+            bool anyUv;
 
-            public void Add(int a, int b, int c, int mask)
+            internal sealed class Piece
             {
-                // Triangles added without a mask (a terrain's) are solid.
-                while (maskOf.Count < indices.Count / 3) maskOf.Add(VisibilityCutout.Solid);
-                indices.Add(a); indices.Add(b); indices.Add(c);
-                maskOf.Add(mask);
+                public Vector3[] local;
+                public Matrix4x4 matrix;
+                public bool mirrored;
+                public int first;
+                public int[][] submeshes;
+                // Per submesh: how it blocks (VisibilityScene.SubmeshSurfaces), null for a submesh left out (fewer than 3 indices).
+                public int[][] surfaces;
+                // The first UV channel of a renderer with a cutout submesh; null for none.
+                public Vector2[] uv;
+                // The object the renderer is judged for: its triangles go to its own; null when it is not judged.
+                public VisibilityTarget target;
             }
 
-            /// <summary>The UVs of vertices [first, first + uv.Length).</summary>
-            public void SetUvs(int first, Vector2[] uv)
+            sealed class TerrainPiece
             {
-                while (uvs.Count < first) uvs.Add(Vector2.zero);
-                for (int i = 0; i < uv.Length; i++)
-                    if (first + i < uvs.Count) uvs[first + i] = uv[i];
-                    else uvs.Add(uv[i]);
+                public float[,] heights;
+                public bool[,] solid;
+                public int res;
+                public Vector3 size, origin;
+                public int first;
             }
 
-            public TriangleAlphaClip Clip(VisibilityCutout cutout, int vertexCount)
+            internal void Add(Piece piece)
             {
-                if (cutout.MaskCount == 0) return null;
-                while (maskOf.Count < indices.Count / 3) maskOf.Add(VisibilityCutout.Solid);
-                while (uvs.Count < vertexCount) uvs.Add(Vector2.zero);
-                return cutout.Clip(maskOf.ToArray(), uvs.ToArray());
+                pieces.Add(piece);
+                vertexCount += piece.local.Length;
+                anyUv |= piece.uv != null;
             }
+
+            internal void AddTerrain(float[,] heights, bool[,] solid, int res, Vector3 size, Vector3 origin)
+            {
+                var piece = new TerrainPiece { heights = heights, solid = solid, res = res, size = size, origin = origin, first = vertexCount };
+                vertexCount += TerrainSide(res) * TerrainSide(res);
+                terrains.Add(piece);
+            }
+
+            /// <summary>
+            /// The scene's vertices, blocking triangles and their holes, and each judged object's triangles. Plain data: safe on
+            /// a worker. Throws OperationCanceledException when cancelled.
+            /// </summary>
+            internal void Assemble(VisibilityScene scene, VisibilityCutout cutout, System.Threading.CancellationToken cancel)
+            {
+                var vertices = new Vector3[vertexCount];
+                int blocking = 0;
+                var own = new Dictionary<VisibilityTarget, int>();
+                foreach (var piece in pieces)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    var local = piece.local;
+                    var matrix = piece.matrix;
+                    for (int i = 0; i < local.Length; i++) vertices[piece.first + i] = matrix.MultiplyPoint3x4(local[i]);
+                    for (int s = 0; s < piece.submeshes.Length; s++)
+                    {
+                        if (piece.surfaces[s] == null) continue;
+                        int count = piece.submeshes[s].Length / 3;
+                        foreach (int surface in piece.surfaces[s])
+                            if (surface != VisibilityCutout.Clear) blocking += count;
+                        if (piece.target != null)
+                        {
+                            own.TryGetValue(piece.target, out int had);
+                            own[piece.target] = had + count;
+                        }
+                    }
+                }
+                var terrainTriangles = new List<int>[terrains.Count];
+                for (int t = 0; t < terrains.Count; t++)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    terrainTriangles[t] = Terrain(terrains[t], vertices);
+                    blocking += terrainTriangles[t].Count / 3;
+                }
+
+                var occluders = new int[blocking * 3];
+                bool masked = cutout.MaskCount > 0;
+                var maskOf = masked ? new int[blocking] : null;
+                var triangles = new Dictionary<VisibilityTarget, int[]>();
+                var filled = new Dictionary<VisibilityTarget, int>();
+                foreach (var pair in own) { triangles[pair.Key] = new int[pair.Value * 3]; filled[pair.Key] = 0; }
+                int at = 0;
+                foreach (var piece in pieces)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    int[] into = null;
+                    int intoAt = 0;
+                    if (piece.target != null)
+                    {
+                        into = triangles[piece.target];
+                        intoAt = filled[piece.target];
+                    }
+                    for (int s = 0; s < piece.submeshes.Length; s++)
+                    {
+                        var surfaces = piece.surfaces[s];
+                        if (surfaces == null) continue;
+                        var tris = piece.submeshes[s];
+                        int first = piece.first;
+                        for (int i = 0; i + 2 < tris.Length; i += 3)
+                        {
+                            int a = first + tris[i], b = first + tris[i + 1], c = first + tris[i + 2];
+                            if (piece.mirrored) (b, c) = (c, b);
+                            if (into != null)
+                            {
+                                into[intoAt++] = a; into[intoAt++] = b; into[intoAt++] = c;
+                            }
+                            foreach (int surface in surfaces)
+                            {
+                                if (surface == VisibilityCutout.Clear) continue;
+                                if (masked) maskOf[at / 3] = surface;
+                                occluders[at++] = a; occluders[at++] = b; occluders[at++] = c;
+                            }
+                        }
+                    }
+                    if (piece.target != null) filled[piece.target] = intoAt;
+                }
+                // A terrain's triangles are solid.
+                foreach (var list in terrainTriangles)
+                    foreach (int index in list)
+                    {
+                        if (masked && at % 3 == 0) maskOf[at / 3] = VisibilityCutout.Solid;
+                        occluders[at++] = index;
+                    }
+
+                foreach (var pair in triangles) pair.Key.triangles = pair.Value;
+                scene.vertices = vertices;
+                scene.occluders = occluders;
+                scene.clip = null;
+                if (masked)
+                {
+                    // The UVs of the cutout renderers' vertices, zero elsewhere.
+                    var uvs = new Vector2[vertexCount];
+                    if (anyUv)
+                        foreach (var piece in pieces)
+                            if (piece.uv != null) Array.Copy(piece.uv, 0, uvs, piece.first, piece.uv.Length);
+                    scene.clip = cutout.Clip(maskOf, uvs);
+                }
+            }
+
+            // The heightmap at most TerrainGridMax quads a side; each vertex takes the lowest height of every quad it is a corner
+            // of, so each coarse quad lies under the real terrain everywhere in it (a wrong "hidden" costs more than a wrong
+            // "visible"). Its vertices into vertices from its first on; its triangles returned.
+            static List<int> Terrain(TerrainPiece piece, Vector3[] vertices)
+            {
+                int res = piece.res;
+                var heights = piece.heights;
+                int step = TerrainStep(res);
+                int n = TerrainSide(res);
+                Vector3 size = piece.size, origin = piece.origin;
+                int first = piece.first;
+                int reach = step;
+                for (int z = 0; z < n; z++)
+                {
+                    int hz = Mathf.Min(z * step, res - 1);
+                    for (int x = 0; x < n; x++)
+                    {
+                        int hx = Mathf.Min(x * step, res - 1);
+                        float low = float.MaxValue;
+                        for (int dz = Mathf.Max(0, hz - reach); dz <= Mathf.Min(res - 1, hz + reach); dz++)
+                            for (int dx = Mathf.Max(0, hx - reach); dx <= Mathf.Min(res - 1, hx + reach); dx++)
+                                low = Mathf.Min(low, heights[dz, dx]);
+                        vertices[first + z * n + x] = origin + new Vector3(hx / (float)(res - 1) * size.x, low * size.y, hz / (float)(res - 1) * size.z);
+                    }
+                }
+                var occluders = new List<int>();
+                for (int z = 0; z + 1 < n; z++)
+                    for (int x = 0; x + 1 < n; x++)
+                    {
+                        // A quad over any hole is left out (a coarser quad can only see more, never less).
+                        if (AnyHole(piece.solid, z * step, Mathf.Min((z + 1) * step, res - 1), x * step, Mathf.Min((x + 1) * step, res - 1)))
+                            continue;
+                        int a = first + z * n + x, b = a + 1, c = a + n, d = c + 1;
+                        occluders.Add(a); occluders.Add(c); occluders.Add(b);
+                        occluders.Add(b); occluders.Add(c); occluders.Add(d);
+                    }
+                return occluders;
+            }
+        }
+
+        static int TerrainStep(int res) => Mathf.Max(1, Mathf.CeilToInt((res - 1) / (float)TerrainGridMax));
+
+        // Vertices a side of a terrain's coarse grid.
+        static int TerrainSide(int res)
+        {
+            int step = TerrainStep(res);
+            int n = (res - 1) / step + 1;
+            if ((n - 1) * step < res - 1) n++;
+            return n;
         }
 
         // An object that is not judged only adds its blocking triangles.
         static void AddTarget(VisibilityScene scene, VisibilityTarget target, Renderer[] judged, bool isTarget, Reader reader,
-            List<Vector3> verts, Blocking occluders, List<string> unreadable, ref Mesh baked)
+            Gathered gathered, List<string> unreadable, ref Mesh baked)
         {
             target.judged = judged;
-            var own = new List<int>();
-            int vertexStart = verts.Count;
+            int vertexStart = gathered.vertexCount;
+            int own = 0;
             bool any = false, seeThrough = false;
             Bounds bounds = default;
             foreach (var r in judged)
             {
                 // Destroyed since the objects were listed: a read in steps lets the editor change the scene between two.
-                if (r == null || !AddRenderer(r, reader, verts, occluders, own, unreadable, ref baked, ref seeThrough)) continue;
+                if (r == null || !AddRenderer(r, reader, gathered, isTarget ? target : null, unreadable, ref baked, ref seeThrough, ref own)) continue;
                 if (!any) { bounds = r.bounds; any = true; }
                 else bounds.Encapsulate(r.bounds);
             }
-            if (own.Count == 0 || !isTarget) return;
-            target.triangles = own.ToArray();
-            target.triangleCount = own.Count / 3;
+            if (own == 0 || !isTarget) return;
+            // Its triangles are put together with the scene's (Gathered.Assemble).
+            target.triangleCount = own;
             target.bounds = bounds;
             target.vertexStart = vertexStart;
-            target.vertexEnd = verts.Count;
+            target.vertexEnd = gathered.vertexCount;
             target.seeThrough = seeThrough;
             scene.targets.Add(target);
         }
 
-        // One renderer's vertices in world space, its triangles into own and the blocking ones with their masks; false when
-        // it has none or its mesh cannot be read. seeThrough is set when a submesh does not block.
-        static bool AddRenderer(Renderer r, Reader reader, List<Vector3> verts, Blocking occluders, List<int> own,
-            List<string> unreadable, ref Mesh baked, ref bool seeThrough)
+        // One renderer's mesh as read, its matrix and how each submesh blocks, into gathered; false when it has none or its
+        // mesh cannot be read. seeThrough is set when a submesh does not block; own counts the triangles it gives its object.
+        static bool AddRenderer(Renderer r, Reader reader, Gathered gathered, VisibilityTarget target, List<string> unreadable,
+            ref Mesh baked, ref bool seeThrough, ref int own)
         {
             Vector3[] local;
             int[][] submeshes;
@@ -676,9 +849,11 @@ namespace SashaRX.UnityMeshLab
             // A mirrored transform flips the winding (Unity renders it the other way round): the faces' order is swapped
             // back so the sampled normals face out. BakeMesh's scale keeps the sign of the renderer's own scale.
             Matrix4x4 matrix = r.transform.localToWorldMatrix;
-            bool mirrored = matrix.determinant < 0f;
-            int first = verts.Count;
-            foreach (var v in local) verts.Add(matrix.MultiplyPoint3x4(v));
+            var piece = new Gathered.Piece
+            {
+                local = local, matrix = matrix, mirrored = matrix.determinant < 0f, first = gathered.vertexCount, submeshes = submeshes,
+                surfaces = new int[submeshes.Length][], target = target,
+            };
             var materials = r.sharedMaterials;
             bool open = reader.Open(r.transform);
             // The UVs are read for the first cutout submesh; without them its holes are not known, and its cutout triangles let
@@ -689,11 +864,17 @@ namespace SashaRX.UnityMeshLab
                 var tris = submeshes[s];
                 if (tris.Length < 3) continue;
                 var surfaces = open ? ClearOnly : SubmeshSurfaces(materials, s, submeshes.Length, reader);
-                if (surfaces[0] >= 0 && uvs == 0) uvs = ReadUvs(r, baked, first, local.Length, occluders) ? 1 : -1;
+                if (surfaces[0] >= 0 && uvs == 0)
+                {
+                    piece.uv = ReadUvs(r, baked, local.Length);
+                    uvs = piece.uv != null ? 1 : -1;
+                }
                 if (surfaces[0] >= 0 && uvs < 0) surfaces = ClearOnly;
                 if (surfaces[0] == VisibilityCutout.Clear) seeThrough = true;
-                AddSubmesh(tris, first, mirrored, surfaces, own, occluders);
+                piece.surfaces[s] = surfaces;
+                own += tris.Length / 3;
             }
+            gathered.Add(piece);
             return true;
         }
 
@@ -720,30 +901,13 @@ namespace SashaRX.UnityMeshLab
 
         static readonly int[] ClearOnly = { VisibilityCutout.Clear };
 
-        // A submesh's triangles into the object's own and, for each surface but Clear, the blocking ones with its mask: a
-        // submesh drawn by two cutout materials blocks where either draws it.
-        static void AddSubmesh(int[] tris, int first, bool mirrored, int[] surfaces, List<int> own, Blocking occluders)
-        {
-            for (int i = 0; i + 2 < tris.Length; i += 3)
-            {
-                int a = first + tris[i], b = first + tris[i + 1], c = first + tris[i + 2];
-                if (mirrored) (b, c) = (c, b);
-                own.Add(a); own.Add(b); own.Add(c);
-                foreach (int surface in surfaces)
-                    if (surface != VisibilityCutout.Clear) occluders.Add(a, b, c, surface);
-            }
-        }
-
-        // The renderer's first UV channel for its vertices from first on (a skinned one's from its baked pose); false when
-        // it has none.
-        static bool ReadUvs(Renderer r, Mesh baked, int first, int count, Blocking occluders)
+        // The renderer's first UV channel, one per vertex (a skinned one's from its baked pose); null when it has none.
+        static Vector2[] ReadUvs(Renderer r, Mesh baked, int count)
         {
             Vector2[] uv;
             if (r is SkinnedMeshRenderer) uv = baked != null ? baked.uv : Array.Empty<Vector2>();
             else uv = ProbeMeshReader.ReadUv0(r.GetComponent<MeshFilter>().sharedMesh);
-            if (uv.Length != count) return false;
-            occluders.SetUvs(first, uv);
-            return true;
+            return uv.Length == count ? uv : null;
         }
 
         // How a submesh blocks: Solid, Clear, or its masks. Materials past the last submesh draw it again (Unity's
@@ -763,46 +927,16 @@ namespace SashaRX.UnityMeshLab
             return masks.Count > 0 ? masks.ToArray() : ClearOnly;
         }
 
-        // The heightmap at most TerrainGridMax quads a side; each vertex takes the lowest height of every quad it is a corner
-        // of, so each coarse quad lies under the real terrain everywhere in it (a wrong "hidden" costs more than a wrong
-        // "visible").
-        static void AddTerrain(Terrain terrain, List<Vector3> verts, List<int> occluders)
+        // A terrain's heightmap and holes, read on the main thread; its grid is made in Gathered.Assemble.
+        static void AddTerrain(Terrain terrain, Gathered gathered)
         {
             var data = terrain.terrainData;
             int res = data.heightmapResolution;
             if (res < 2) return;
             var heights = data.GetHeights(0, 0, res, res);
-            int step = Mathf.Max(1, Mathf.CeilToInt((res - 1) / (float)TerrainGridMax));
-            int n = (res - 1) / step + 1;
-            if ((n - 1) * step < res - 1) n++;
-            Vector3 size = data.size, origin = terrain.GetPosition();
             // Holes: true where the terrain is solid, one per heightmap cell.
             var solid = data.GetHoles(0, 0, res - 1, res - 1);
-            int first = verts.Count;
-            int reach = step;
-            for (int z = 0; z < n; z++)
-            {
-                int hz = Mathf.Min(z * step, res - 1);
-                for (int x = 0; x < n; x++)
-                {
-                    int hx = Mathf.Min(x * step, res - 1);
-                    float low = float.MaxValue;
-                    for (int dz = Mathf.Max(0, hz - reach); dz <= Mathf.Min(res - 1, hz + reach); dz++)
-                        for (int dx = Mathf.Max(0, hx - reach); dx <= Mathf.Min(res - 1, hx + reach); dx++)
-                            low = Mathf.Min(low, heights[dz, dx]);
-                    verts.Add(origin + new Vector3(hx / (float)(res - 1) * size.x, low * size.y, hz / (float)(res - 1) * size.z));
-                }
-            }
-            for (int z = 0; z + 1 < n; z++)
-                for (int x = 0; x + 1 < n; x++)
-                {
-                    // A quad over any hole is left out (a coarser quad can only see more, never less).
-                    if (AnyHole(solid, z * step, Mathf.Min((z + 1) * step, res - 1), x * step, Mathf.Min((x + 1) * step, res - 1)))
-                        continue;
-                    int a = first + z * n + x, b = a + 1, c = a + n, d = c + 1;
-                    occluders.Add(a); occluders.Add(c); occluders.Add(b);
-                    occluders.Add(b); occluders.Add(c); occluders.Add(d);
-                }
+            gathered.AddTerrain(heights, solid, res, data.size, terrain.GetPosition());
         }
 
         internal delegate List<ProbeTriangle> CaptureSceneNavMesh(Scene scene, out string source);

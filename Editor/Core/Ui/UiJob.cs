@@ -166,6 +166,26 @@ namespace SashaRX.UnityMeshLab
         internal const double StepBudgetSeconds = 0.05;
 
         /// <summary>
+        /// A stage marked adaptive (<see cref="InSlices(string, Func{IEnumerator{float}}, double, Func{string}, bool)"/>)
+        /// takes up to this share of the time the editor spent on its own frame since the stage's last steps, when that is
+        /// more than its slice: in a heavy scene whose frames take 40 ms, a read that took 6 ms of each ran for minutes.
+        /// </summary>
+        internal const double AdaptiveShare = 0.5;
+
+        /// <summary>The most an adaptive stage's steps take of one frame: far under <see cref="StepBudgetSeconds"/>.</summary>
+        internal const double AdaptiveMaxSeconds = 0.02;
+
+        /// <summary>
+        /// An adaptive stage's slice of a frame: its own slice, or up to <see cref="AdaptiveShare"/> of the editor's own time
+        /// since its last steps (<paramref name="editorSeconds"/>, negative: not known yet), at most <see cref="AdaptiveMaxSeconds"/>.
+        /// </summary>
+        internal static double AdaptiveSlice(double slice, double editorSeconds)
+        {
+            if (editorSeconds <= 0) return slice;
+            return Math.Max(slice, Math.Min(AdaptiveMaxSeconds, editorSeconds * AdaptiveShare));
+        }
+
+        /// <summary>
         /// The stages whose main-thread steps went over <see cref="StepBudgetSeconds"/> since the editor started (or
         /// <see cref="ClearOverBudget"/>): "job / stage" and its longest step in seconds. For tests and Diagnostics.
         /// </summary>
@@ -209,8 +229,12 @@ namespace SashaRX.UnityMeshLab
             internal Action once;
             internal double stall;
             internal double slice = SliceSeconds;
+            internal bool adaptive;
             internal Func<string> detail;
         }
+
+        // When the current sliced stage's steps last gave the frame back (clock seconds; negative: not yet).
+        double slicesEnded = -1;
 
         // A worker stage its job ended without: still running, with its token cancelled.
         sealed class LateWorker
@@ -313,8 +337,19 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="detail"/> (may be null) read after each frame's steps for the strip's line under the phase.
         /// </summary>
         internal UiJob InSlices(string phase, Func<IEnumerator<float>> slices, double sliceSeconds, Func<string> detail = null)
+            => InSlices(phase, slices, sliceSeconds, detail, false);
+
+        /// <summary>
+        /// As InSlices with a slice of a frame; <paramref name="adaptive"/>: when the editor's own frames are long, the steps
+        /// take a larger part of each (<see cref="AdaptiveSlice"/>), so that a read of many short steps does not crawl in a
+        /// heavy scene. A step stays as short as its iterator makes it.
+        /// </summary>
+        internal UiJob InSlices(string phase, Func<IEnumerator<float>> slices, double sliceSeconds, Func<string> detail, bool adaptive)
         {
-            stages.Add(new Stage { phase = phase, slices = slices, slice = sliceSeconds > 0 ? sliceSeconds : SliceSeconds, detail = detail });
+            stages.Add(new Stage
+            {
+                phase = phase, slices = slices, slice = sliceSeconds > 0 ? sliceSeconds : SliceSeconds, detail = detail, adaptive = adaptive,
+            });
             return this;
         }
 
@@ -535,6 +570,7 @@ namespace SashaRX.UnityMeshLab
             if (stage.slices != null)
             {
                 UvProgress.SetPhase(stage.phase, 0f);
+                slicesEnded = -1;
                 steps = stage.slices();
             }
             else if (stage.work != null)
@@ -557,6 +593,9 @@ namespace SashaRX.UnityMeshLab
             var frame = Stopwatch.StartNew();
             SliceFrames++;
             var stage = stages[index];
+            double slice = stage.adaptive && clock.IsRunning
+                ? AdaptiveSlice(stage.slice, slicesEnded < 0 ? -1 : clock.Elapsed.TotalSeconds - slicesEnded)
+                : stage.slice;
             bool more;
             resting = false;
             do
@@ -565,8 +604,9 @@ namespace SashaRX.UnityMeshLab
                 try { more = steps.MoveNext(); }
                 finally { Release(); }
             }
-            while (more && !cancelRequested && stall == null && !resting && frame.Elapsed.TotalSeconds < stage.slice);
+            while (more && !cancelRequested && stall == null && !resting && frame.Elapsed.TotalSeconds < slice);
             resting = false;
+            if (clock.IsRunning) slicesEnded = clock.Elapsed.TotalSeconds;
             // A step may cancel its own job: nothing runs after it, also when it was the stage's last. A step that
             // caught the watchdog's stop and went on is stopped all the same.
             if (stall != null) Finish(UiJobOutcome.Failed, stall);

@@ -22,6 +22,11 @@ namespace SashaRX.UnityMeshLab.Tests
         public sealed class Data
         {
             public Graph[] graphs = Array.Empty<Graph>();
+            // The cache the graphs are loaded from when they have no nodes (AstarData.file_cachedStartup), and how often A*'s
+            // own load of it was asked for.
+            public UnityEngine.Object file_cachedStartup;
+            public int loadedFromCache;
+            public void LoadFromCache() => loadedFromCache++;
         }
 
         public sealed class Graph

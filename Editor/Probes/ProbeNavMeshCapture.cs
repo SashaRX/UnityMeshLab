@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 #if MESHLAB_AI_MODULE
@@ -345,11 +346,16 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Capture in steps: the walkable triangles into result, the others into unwalkable (when given), the source's
-        /// words to source (not called when the scene has no graph). A step is yielded whenever due says so. Main thread:
-        /// the graphs are the editor's, and loading them from the cache is one call that cannot be split.
+        /// words to source (not called when the scene has no graph). A step is yielded whenever due says so. Main thread for
+        /// the editor's graphs. When the editor has no graph with nodes, the AstarPath's cache (file_cachedStartup) is read
+        /// from its bytes by ProbeAstarCache, on a worker when in steps (due given), the editor's graphs left as they are;
+        /// only a cache of a layout that reader does not know is loaded by A* itself (AstarData.LoadFromCache, one call).
+        /// stage, when given, names each part as it begins (for a caller's timings); worker gets the milliseconds a part
+        /// spent on a worker.
         /// </summary>
         internal static IEnumerator<float> Capturing(Scene scene, Type type, List<ProbeTriangle> result, List<ProbeTriangle> unwalkable,
-            Action<string> source, Func<bool> due)
+            Action<string> source, Func<bool> due, Action<string> stage = null, Action<double> worker = null,
+            CancellationToken cancel = default)
         {
             if (type == null)
                 yield break;
@@ -369,12 +375,68 @@ namespace SashaRX.UnityMeshLab
             // Named now: the component may be gone by the last step.
             string named = $"the A* Pathfinding graph of {astar.name}";
             if (!HasNodes(data) && Member(data, "file_cachedStartup") is UnityEngine.Object cache && cache != null)
+            {
+                // TextAsset.bytes: a copy of the asset's bytes, main thread.
+                var bytes = Member(cache, "bytes") as byte[];
+                ProbeAstarCache.Graphs read = null;
+                if (bytes != null && bytes.Length > 0)
+                {
+                    stage?.Invoke("A* graph: its cache read (on a worker)");
+                    double took = 0;
+                    ProbeAstarCache.Graphs Timed(CancellationToken token)
+                    {
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        try { return ProbeAstarCache.Read(bytes, token); }
+                        finally { took = clock.Elapsed.TotalMilliseconds; }
+                    }
+                    if (due == null)
+                        read = Timed(cancel);
+                    else
+                    {
+                        // The frames go back to the editor while it runs; a read given up cancels it.
+                        var wait = UiJob.Wait("Reading the A* graph's cache", token =>
+                        {
+                            using (var both = CancellationTokenSource.CreateLinkedTokenSource(token, cancel))
+                                return Timed(both.Token);
+                        }, graphs => read = graphs, 0f);
+                        while (wait.MoveNext()) yield return wait.Current;
+                    }
+                    worker?.Invoke(took);
+                }
+                if (read != null)
+                {
+                    result.AddRange(read.walkable);
+                    unwalkable?.AddRange(read.unwalkable);
+                    if (read.silent > 0 && unwalkable != null)
+                        named += read.silent == 1 ? " (a graph with no walkable node left out)" : $" ({read.silent} graphs with no walkable node left out)";
+                    source?.Invoke(named + " (its cache)");
+                    yield break;
+                }
+                // A layout ProbeAstarCache does not know: A* loads it into the editor, one call that cannot be split.
+                stage?.Invoke("A* graph: its cache loaded by A* (one call)");
                 data.GetType().GetMethod("LoadFromCache", Members, null, Type.EmptyTypes, null)?.Invoke(data, null);
+                yield return 0f;
+                stage?.Invoke("A* graph: read");
+            }
             var tiles = Tiles(data).ToList();
             // A graph with no walkable node at all (one switched off by making every node unwalkable, a graph left over beside
             // the bots' own) says nothing of where anyone walks: its nodes are not taken as the author's unwalkable part, which
-            // would close the floors another graph walks.
-            var walking = new HashSet<object>(tiles.Where(tile => AnyWalkable(tile.tile)).Select(tile => tile.graph));
+            // would close the floors another graph walks. Its nodes looked at a few a step.
+            var walking = new HashSet<object>();
+            for (int t = 0; t < tiles.Count; t++)
+            {
+                if (walking.Contains(tiles[t].graph)) continue;
+                var nodes = Nodes(tiles[t].tile);
+                for (int n = 0; n < nodes.Length; n++)
+                {
+                    if (Walkable(nodes.GetValue(n)))
+                    {
+                        walking.Add(tiles[t].graph);
+                        break;
+                    }
+                    if (due != null && due()) yield return 0f;
+                }
+            }
             int silent = tiles.Select(tile => tile.graph).Distinct().Count(graph => !walking.Contains(graph));
             for (int t = 0; t < tiles.Count; t++)
             {
@@ -441,13 +503,7 @@ namespace SashaRX.UnityMeshLab
 
         private static Array Nodes(object tile) => Member(tile, "nodes") as Array ?? Array.Empty<object>();
 
-        private static bool AnyWalkable(object tile)
-        {
-            foreach (var node in Nodes(tile))
-                if (node != null && (!(Member(node, "Walkable") is bool flag) || flag))
-                    return true;
-            return false;
-        }
+        private static bool Walkable(object node) => node != null && (!(Member(node, "Walkable") is bool flag) || flag);
 
         // A node type's GetVertex(int), and an Int3 type's conversion to Vector3: looked up once per type, not per node.
         private static readonly Dictionary<Type, MethodInfo> vertexGetters = new Dictionary<Type, MethodInfo>();
