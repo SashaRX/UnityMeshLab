@@ -14,7 +14,8 @@ Ray and nearest-point queries over a static triangle mesh through [Intel Embree 
 - `Editor/Core/TriangleRays.cs`: `TriangleRays.Build(vertices, triangles, cancel)` gives a tree on the plugin when it loads
   and the mesh is valid, else a `TriangleBvh`; `Occluded`, `Raycast`, `FindNearest` answer the same on either. Any thread;
   one tree serves many threads at once. `TriangleRays.UseNative = false` turns the plugin off for new trees (tests,
-  comparisons). The log says once which one runs (`Rays: Embree …` / `Rays: managed TriangleBvh …`).
+  comparisons); the user turns it off in Project Settings ▸ Mesh Lab ▸ Ray Queries ▸ Use Embree (per user, EditorPrefs,
+  `Editor/Settings/RayBackendSetting.cs`), which also says whether the plugin loads on the machine. The log says once which one runs (`Rays: Embree …` / `Rays: managed TriangleBvh …`).
 - Answers: triangles are hit from either side, as `TriangleBvh` hits them. Occlusion and hit distances agree with the managed
   tree except at ties (a ray through a shared edge, a segment ending on a face): 1 and 5 of a million in the bench below.
   A caller that needs TriangleBvh's own answer bit for bit (the Burst kernels' equivalence rule, Reverse UV's exports) keeps
