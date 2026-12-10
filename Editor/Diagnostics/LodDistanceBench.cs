@@ -67,8 +67,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Batch mode: <c>Unity -batchmode -projectPath &lt;project&gt; -executeMethod SashaRX.UnityMeshLab.LodDistanceBench.RunBatch
         /// [-lodBenchSamples 9] [-lodBenchReport &lt;file&gt;] -logFile -</c>. Measures on the calling thread (no editor to keep
-        /// free), logs the report, writes it to the file when given, and exits 1 when a number differed or Burst did not run
-        /// compiled, else 0.
+        /// free), logs the report, writes it to the file when given, and exits 1 when a number differed, a Burst call ran as
+        /// its C# stand-in or none ran compiled at all, else 0.
         /// </summary>
         public static void RunBatch()
         {
@@ -83,10 +83,14 @@ namespace SashaRX.UnityMeshLab
             int code = 0;
             try
             {
+                long compiled = TriangleBvhAcceleration.CompiledCalls;
                 string report = Measure(null, settings);
+                // A run in which no call of the kernel ran compiled (Burst absent, compilation off, every call the stand-in)
+                // has tested no Burst at all: a failure too.
+                if (TriangleBvhAcceleration.CompiledCalls == compiled) report += "\nNo call of the Burst kernel ran compiled.";
                 UvtLog.Info(Tag + "\n" + report);
                 if (!string.IsNullOrEmpty(file)) WholeFile.WriteAllText(file, report);
-                if (report.Contains("DIFFERENT") || report.Contains("NOT compiled")) code = 1;
+                if (report.Contains("DIFFERENT") || report.Contains("NOT compiled") || TriangleBvhAcceleration.CompiledCalls == compiled) code = 1;
             }
             catch (Exception e)
             {
