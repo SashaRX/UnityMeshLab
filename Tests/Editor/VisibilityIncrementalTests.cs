@@ -268,6 +268,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 mesh.SetColors(new List<Color> { Color.red, Color.green, Color.blue });
                 Assert.IsFalse(VisibilityWalkingChanges.AssetTouches(mesh, walkings), "Colours leave the region as it was.");
                 mesh.SetVertices(new List<Vector3> { Vector3.zero, Vector3.right * 30, Vector3.forward });
+                // SetVertices keeps the bounds as they were (only setting triangles works them out): an edit that moves the
+                // vertices recalculates them, as every tool's does.
+                mesh.RecalculateBounds();
                 Assert.IsTrue(VisibilityWalkingChanges.AssetTouches(mesh, walkings), "Bounds moved: the region built over moves.");
             }
             finally
