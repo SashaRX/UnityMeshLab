@@ -1053,9 +1053,10 @@ namespace SashaRX.UnityMeshLab
             {
                 Watch(false);
                 writingFile = false;
-                // A relink that fails after the file was replaced must not stop the instances being kept in place.
-                try { bindings?.Relink(target.fbxPath); }
-                catch (Exception ex) when (failure is FbxExport.PostCommitException || run.outcome == FbxWriteOutcome.Written || run.outcome == FbxWriteOutcome.WrittenUnconfigured)
+                // Only after the file was replaced: a write stopped before (Cancel, a change meanwhile) leaves the scene's
+                // meshes as the user set them. A relink that fails then must not stop the instances being kept in place.
+                try { if (run.written) bindings?.Relink(target.fbxPath); }
+                catch (Exception ex)
                 {
                     UvtLog.Error($"{LogPrefix}'{target.fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
                     UvtLog.Verbose(ex.ToString());
