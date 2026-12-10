@@ -51,7 +51,7 @@ Editor/Assets/FbxChannelWrite.cs | fbx-load | 3 | One on a worker (WriteSteps' l
 Editor/Assets/FbxChannelWrite.cs | import | 2 | A compressed model's corner-tag copy reimported uncompressed (its own step) and the written file's import; Unity's import cannot be split.
 Editor/Assets/FbxTempImport.cs | import | 2 | A temporary copy's one import (settings in its .meta first), again only when those could not be written; each its own step in a job; Unity's import cannot be split.
 Editor/Assets/FbxChannelWrite.cs | project-scan | 1 | FindAssets limited to the temporary folder, when it is dropped.
-Editor/Assets/FbxExport.cs | fbx-load | 1 | The seam pass over a file the FBX Exporter wrote (SeamsKeptApart): read and edited on a worker in a save job's steps (WriteAtomicSteps / WriteSteps: the hub's Rebuild FBX after a refused edit), its save (media through the AssetDatabase) a main-thread step; DEBT: inline in the sync writes (Remesh export, the narrow clone path, the legacy hierarchy loop).
+Editor/Assets/FbxExport.cs | fbx-load | 1 | The seam pass over a file the FBX Exporter wrote (SeamsKeptApart): read and edited on a worker in a save job's steps (WriteAtomicSteps / WriteSteps: the hub's Rebuild FBX after a refused edit), its save (media through the AssetDatabase) a main-thread step; also the Remesh save job; DEBT: inline in the sync writes (the narrow clone path, the legacy hierarchy loop).
 Editor/Assets/FbxExport.cs | import | 7 | The import of a written FBX (clone path, variant keepQuads, material remap cleanup) and the clone path's ModelExporter call: Unity's import and the exporter cannot be split.
 Editor/Assets/FbxExport.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users, once per save, to relink them after the import: grows with the loaded objects, not the project.
 Editor/Assets/FbxExternalMedia.cs | import | 2 | The import of media files a save writes beside the FBX, once per new file.
@@ -91,7 +91,7 @@ Editor/Prepare/PrepareBatch.cs | project-scan | 1 | Batch mode (-executeMethod):
 Editor/Prepare/PrepareRunner.cs | import | 2 | A prefab asset opened and saved once (Prepare Apply on a prefab).
 Editor/Prepare/PrepareStep.cs | import | 1 | PrepareContext.ImportPending: the model's one import after the importer steps of a pass (Preset and Materials together; was one import each).
 Editor/Prepare/SurfaceBinding.cs | project-scan | 1 | FindAssets of a surface asset by type and name.
-Editor/Remesh/RemeshExporter.cs | import | 3 | The remesh export's prefabs saved and its written files imported.
+Editor/Remesh/RemeshExporter.cs | import | 3 | The remesh save job's imports, each a step of its own: a written map, the prefab saved over the FBX or the meshes.
 Editor/Remesh/RemeshExporter.cs | save-assets | 1 | After the remesh export's assets are written.
 Editor/Textures/TextureChannelPackerPanel.cs | import | 1 | The packed texture's import after its write on a worker.
 Editor/Textures/TexturePackingImports.cs | import | 2 | Texture imports and importer settings of a packing, one per texture.

@@ -603,14 +603,33 @@ namespace SashaRX.UnityMeshLab
             bool normalizedTransforms, Action committed = null, Action<string, ImportAssetOptions> importAsset = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            FbxExport.WriteAtomic(path, root, normalizedTransforms, () => {
+            using var steps = WriteModelResultSteps(path, root, materials, normalizedTransforms, committed, importAsset, sliced: false);
+            while (steps.MoveNext()) { }
+#else
+            throw new InvalidOperationException("FBX Exporter package not installed.");
+#endif
+        }
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        /// <summary>
+        /// <see cref="WriteModelResult"/> in steps: the atomic write (<see cref="FbxExport.WriteAtomicSteps"/>, its file
+        /// passes on a worker when <paramref name="sliced"/>), the file's import, then its import settings and the
+        /// reimport they need, each import a step of its own.
+        /// </summary>
+        internal static IEnumerator<float> WriteModelResultSteps(string path, GameObject root, IReadOnlyList<Material> materials,
+            bool normalizedTransforms, Action committed, Action<string, ImportAssetOptions> importAsset, bool sliced)
+        {
+            using (var write = FbxExport.WriteAtomicSteps(path, root, normalizedTransforms, () => {
                 // The rename already committed, even if a subsequent import fails.
                 // Old UV2 replay must never be applied to this replacement geometry.
                 try { SidecarStore.ClearUv2Entries(new[] { path }); }
                 finally { committed?.Invoke(); }
-            });
+            }, null, null, sliced))
+                while (write.MoveNext()) yield return write.Current * .8f;
+            yield return .8f;
             importAsset ??= AssetDatabase.ImportAsset;
             FbxExport.ReimportWithoutSidecars(path, () => importAsset(path, ImportAssetOptions.ForceSynchronousImport));
+            yield return .9f;
             var importer = AssetImporter.GetAtPath(path) as ModelImporter;
             if (importer == null) throw new InvalidOperationException("FBX reimport failed: " + path);
             importer.importNormals = ModelImporterNormals.Import;
@@ -627,10 +646,8 @@ namespace SashaRX.UnityMeshLab
                 importer.bakeAxisConversion = true;
             }
             FbxExport.ReimportWithoutSidecars(path, importer.SaveAndReimport);
-#else
-            throw new InvalidOperationException("FBX Exporter package not installed.");
-#endif
         }
+#endif
 
         public void ApplyUv2Public()
         { using var previewWrite = PreservePreviewDuringWrite(); ApplyUv2ToFbx(); }
