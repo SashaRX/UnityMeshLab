@@ -265,20 +265,18 @@ namespace SashaRX.UnityMeshLab
                     Over(NotSaved(new PrepareResult(target, Ordered(steps, done), true), $"the model's importer was changed, but {blocked}"));
                     yield break;
                 }
-                var importerDone = done.ToList();
                 var hierarchy = new List<PrepareStepResult>();
                 foreach (var step in rest.Except(waited))
                 {
                     yield return 1f;
-                    var one = Pass(context, new[] { step }, true);
-                    hierarchy.AddRange(one);
-                    done.AddRange(one);
+                    // Kept out of done until the result: a stop before the save leaves these unsaved.
+                    hierarchy.AddRange(Pass(context, new[] { step }, true));
                 }
-                var result = new PrepareResult(target, Ordered(steps, done), true);
+                var result = new PrepareResult(target, Ordered(steps, done.Concat(hierarchy).ToList()), true);
                 if (output == null || !HasChanges(hierarchy)) { Over(result); yield break; }
                 yield return 1f;
                 if (output.Save(out string error)) { Over(result); yield break; }
-                string imported = HasChanges(importerDone.Except(rechecked)) ? "the model's importer was changed, but " : "";
+                string imported = HasChanges(done.Except(rechecked)) ? "the model's importer was changed, but " : "";
                 Over(NotSaved(result, $"{imported}the prefab variant could not be saved: {error}; apply again to finish"));
             }
             finally
@@ -338,11 +336,10 @@ namespace SashaRX.UnityMeshLab
                 foreach (var step in rest.Except(waited))
                 {
                     yield return 1f;
-                    var one = Pass(context, new[] { step }, true);
-                    hierarchy.AddRange(one);
-                    done.AddRange(one);
+                    // Kept out of done until the result: a stop before the save leaves these unsaved.
+                    hierarchy.AddRange(Pass(context, new[] { step }, true));
                 }
-                var result = new PrepareResult(target, Ordered(steps, done), true);
+                var result = new PrepareResult(target, Ordered(steps, done.Concat(hierarchy).ToList()), true);
                 if (!HasChanges(hierarchy)) { Over(result); yield break; }
                 yield return 1f;
                 PrefabUtility.SaveAsPrefabAsset(context.Root, target.AssetPath, out bool saved);
