@@ -26,7 +26,8 @@ def row(profile="kept", model="chair", group="chair", aligned=90, shifted=6, wro
 
 
 def capture(rows, errors=0):
-    return rows + [dict(schema=1, status="complete", fileCount=1, caseCount=len(rows), errorCount=errors)]
+    """The rows with the terminal row a whole run writes after them."""
+    return rows + [dict(schema=1, status="complete", fileCount=len({r["model"] for r in rows}), caseCount=len(rows), errorCount=errors)]
 
 
 def sample(kind="transfer", scenario="baseline", injection="none", geometry="unspecified", **kwargs):
@@ -76,6 +77,18 @@ class SyntheticReferenceTests(unittest.TestCase):
         self.assertFalse(summary["complete"])
         self.assertEqual(summary["errors"][0]["error"], ["boom"])
         self.assertFalse(summarize(capture([row("other")]))["complete"])
+
+    def test_a_capture_that_lost_a_file_or_measured_nothing_is_not_complete(self):
+        """The terminal row's file count is checked against the files the rows name."""
+        excluded = dict(schema=1, status="excluded", model="lamp", error="No LOD0 in this FBX")
+        end = dict(schema=1, status="complete", fileCount=2, caseCount=1, errorCount=0)
+        self.assertTrue(summarize([row(), excluded, end])["complete"])
+        lost = summarize([row(), end])
+        self.assertFalse(lost["complete"])
+        self.assertEqual((lost["files"], lost["filesSeen"]), (2, 1))
+        nothing = summarize([excluded, dict(schema=1, status="complete", fileCount=1, caseCount=0, errorCount=0)])
+        self.assertFalse(nothing["complete"])
+        self.assertIn("Capture complete: NO", render(nothing))
 
     def test_left_out_levels_and_files_are_counted_not_measured(self):
         rows = [row(), dict(schema=1, status="skipped", model="chair", group="chair", level="chair at 2 %: no lighter than the level before"),

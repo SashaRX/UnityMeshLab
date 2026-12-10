@@ -103,8 +103,11 @@ def summarize(rows):
     errors = [r for r in rows if r["status"] == "error"]
     terminal = [r for r in rows if r["status"] == "complete"]
     case_rows = len(measured) + sum(1 for r in errors if r.get("level"))
+    # Every file leaves at least one row that names it: a measurement, an exclusion or an error.
+    files_seen = len({r["model"] for r in rows if r["status"] != "complete" and r.get("model")})
     complete = (len(terminal) == 1 and rows[-1] is terminal[0] and terminal[0]["errorCount"] == len(errors)
-                and terminal[0]["caseCount"] == case_rows and not errors)
+                and terminal[0]["caseCount"] == case_rows and terminal[0]["fileCount"] == files_seen
+                and bool(measured) and not errors)
     unknown = sorted({r.get("profile") or "" for r in measured} - set(PROFILES))
     unknown_kinds = sorted({dimensions(r)[2] for r in measured} - set(SAMPLE_KINDS))
     transfer = [r for r in measured if dimensions(r)[2] == "transfer"]
@@ -115,6 +118,7 @@ def summarize(rows):
     summary = dict(
         complete=complete and not unknown and not unknown_kinds, schema=sorted({r["schema"] for r in rows}),
         files=terminal[0]["fileCount"] if len(terminal) == 1 else None,
+        filesSeen=files_seen,
         models=len({r["model"] for r in measured}), sources=len({(r["model"], r["group"]) for r in measured}),
         measuredRows=len(measured), errorRows=len(errors), unknownProfiles=unknown, unknownSampleKinds=unknown_kinds,
         excluded=sum(r["status"] == "excluded" for r in rows), skippedLevels=sum(r["status"] == "skipped" for r in rows),
