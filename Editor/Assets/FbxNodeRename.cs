@@ -977,11 +977,30 @@ namespace SashaRX.UnityMeshLab
                 using (var serialized = new SerializedObject(component))
                 {
                     var property = serialized.GetIterator();
-                    while (property.Next(true))
+                    bool enter = true;
+                    while (property.Next(enter))
+                    {
                         if (property.propertyType == SerializedPropertyType.ObjectReference && Named(property.objectReferenceValue)) return true;
+                        enter = !HoldsNoReference(property);
+                    }
                 }
                 return false;
             }
+
+            // Kinds of array element that hold no object reference: a component's large data (a pathfinding graph's bytes,
+            // a point cloud) is skipped whole instead of walked element by element, which held the editor in one object.
+            static readonly HashSet<string> PlainElements = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "int", "unsigned int", "float", "double", "bool", "char", "UInt8", "SInt8", "UInt16", "SInt16", "UInt32", "SInt32",
+                "UInt64", "SInt64", "long", "unsigned long", "short", "unsigned short", "Vector2", "Vector3", "Vector4",
+                "Vector2f", "Vector3f", "Vector4f", "Vector2Int", "Vector3Int", "int2_storage", "int3_storage", "Quaternion",
+                "Quaternionf", "Color", "ColorRGBA", "Color32", "Matrix4x4", "Matrix4x4f", "Rect", "Rectf", "Bounds", "AABB",
+                "string", "Hash128",
+            };
+
+            static bool HoldsNoReference(SerializedProperty property)
+                => property.propertyType == SerializedPropertyType.String
+                    || (property.isArray && PlainElements.Contains(property.arrayElementType));
 
             // An asset referred to that is the model or uses it (a scene object referred to is walked in its own place).
             bool Named(UnityEngine.Object obj)
@@ -1275,7 +1294,8 @@ namespace SashaRX.UnityMeshLab
             if (!FileIdRebind.ProjectIsText)
                 return "the project does not save its assets as text (Project Settings > Editor > Asset Serialization: Force Text), " +
                     "so the scenes and prefabs that use the model could not follow the rename";
-            var binary = FileIdRebind.BinaryDependents(modelPath);
+            // A scene's baked lighting (LightingData.asset, binary by design) is made again by the next light bake.
+            var binary = FileIdRebind.BinaryDependents(modelPath).Where(f => !FileIdRebind.RemadeByUnity(f)).ToList();
             if (binary.Count > 0)
                 return $"{binary.Count} scene/prefab file(s) that use the model are saved as binary ({string.Join(", ", binary.Take(3))}); " +
                     "they could not follow the rename. Reserialize them as text first";

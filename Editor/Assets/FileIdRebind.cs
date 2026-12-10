@@ -109,6 +109,13 @@ namespace SashaRX.UnityMeshLab
             return found.Distinct(StringComparer.Ordinal).ToList();
         }
 
+        /// <summary>
+        /// Whether Unity makes <paramref name="file"/> again itself and always saves it as binary: a scene's baked lighting
+        /// (LightingData.asset), which a light bake writes anew. Its references to a model do not hold a rename back.
+        /// </summary>
+        internal static bool RemadeByUnity(string file)
+            => AssetDatabase.GetMainAssetTypeAtPath(file) == typeof(LightingDataAsset);
+
         static bool StartsAsText(string file)
         {
             // A UTF-8 byte order mark before the header is text too (ReadAllText drops it).
