@@ -987,39 +987,49 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
 
-            // Kinds of array element that hold no object reference: a component's large data (a pathfinding graph's bytes,
-            // a point cloud) is skipped whole instead of walked element by element, which held the editor in one object.
-            static readonly HashSet<string> PlainElements = new HashSet<string>(StringComparer.Ordinal)
+            // An array whose elements hold no object reference is stepped over whole: a component's large data (a
+            // pathfinding graph's bytes, a point cloud) walked element by element held the editor in one object. Judged
+            // by the kinds of the first element's properties, never by a type name (a user type may be called Bounds).
+            static readonly HashSet<SerializedPropertyType> PlainKinds = new HashSet<SerializedPropertyType>
             {
-                "int", "unsigned int", "float", "double", "bool", "char", "UInt8", "SInt8", "UInt16", "SInt16", "UInt32", "SInt32",
-                "UInt64", "SInt64", "long", "unsigned long", "short", "unsigned short", "Vector2", "Vector3", "Vector4",
-                "Vector2f", "Vector3f", "Vector4f", "Vector2Int", "Vector3Int", "int2_storage", "int3_storage", "Quaternion",
-                "Quaternionf", "Color", "ColorRGBA", "Color32", "Matrix4x4", "Matrix4x4f", "Rect", "Rectf", "Bounds", "AABB",
-                "string", "Hash128",
+                SerializedPropertyType.Integer, SerializedPropertyType.Boolean, SerializedPropertyType.Float,
+                SerializedPropertyType.String, SerializedPropertyType.Color, SerializedPropertyType.LayerMask,
+                SerializedPropertyType.Enum, SerializedPropertyType.Vector2, SerializedPropertyType.Vector3,
+                SerializedPropertyType.Vector4, SerializedPropertyType.Rect, SerializedPropertyType.ArraySize,
+                SerializedPropertyType.Character, SerializedPropertyType.AnimationCurve, SerializedPropertyType.Bounds,
+                SerializedPropertyType.Gradient, SerializedPropertyType.Quaternion, SerializedPropertyType.FixedBufferSize,
+                SerializedPropertyType.Vector2Int, SerializedPropertyType.Vector3Int, SerializedPropertyType.RectInt,
+                SerializedPropertyType.BoundsInt, SerializedPropertyType.Hash128,
             };
 
             static bool HoldsNoReference(SerializedProperty property)
-                => property.propertyType == SerializedPropertyType.String
-                    || (property.isArray && (PlainElements.Contains(property.arrayElementType) || PlainStructs(property)));
-
-            // A long array of a struct whose first element holds no reference, no managed reference and no array of
-            // anything but plain values: every element is of that struct, so none holds one either.
-            static bool PlainStructs(SerializedProperty array)
             {
-                if (array.propertyType != SerializedPropertyType.Generic || array.arraySize < 64) return false;
-                var element = array.GetArrayElementAtIndex(0);
-                if (element.propertyType != SerializedPropertyType.Generic) return false;
-                var end = element.GetEndProperty();
-                var it = element.Copy();
+                if (property.propertyType == SerializedPropertyType.String) return true;
+                if (!property.isArray) return false;
+                if (property.arraySize == 0) return true;
+                return Plain(property.GetArrayElementAtIndex(0));
+            }
+
+            // Whether a value holds no reference of any kind: its own kind is plain, and so is every property under it,
+            // the first element standing for its array (every element of an array is of one type).
+            static bool Plain(SerializedProperty value)
+            {
+                if (value.propertyType != SerializedPropertyType.Generic) return PlainKinds.Contains(value.propertyType);
+                var end = value.GetEndProperty();
+                var it = value.Copy();
                 bool enter = true;
                 while (it.Next(enter) && !SerializedProperty.EqualContents(it, end))
                 {
-                    if (it.propertyType == SerializedPropertyType.ObjectReference || it.propertyType == SerializedPropertyType.ManagedReference
-                        || it.propertyType == SerializedPropertyType.ExposedReference)
-                        return false;
-                    bool plain = it.propertyType == SerializedPropertyType.String || (it.isArray && PlainElements.Contains(it.arrayElementType));
-                    if (it.isArray && !plain) return false;
-                    enter = !plain;
+                    if (it.propertyType == SerializedPropertyType.String) { enter = false; continue; }
+                    if (it.isArray)
+                    {
+                        // An empty array in the first element tells nothing of the same array in the others.
+                        if (it.arraySize == 0 || !Plain(it.GetArrayElementAtIndex(0))) return false;
+                        enter = false;
+                        continue;
+                    }
+                    if (it.propertyType != SerializedPropertyType.Generic && !PlainKinds.Contains(it.propertyType)) return false;
+                    enter = true;
                 }
                 return true;
             }
