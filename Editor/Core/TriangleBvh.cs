@@ -157,6 +157,45 @@ namespace SashaRX.UnityMeshLab
         /// for, answered at the first such triangle instead of the nearest.</summary>
         internal bool AnyWithin(Vector3 point, float distanceSq) => nodes != null && nodes.Length > 0 && AnyWithinRecursive(0, point, distanceSq);
 
+        /// <summary>
+        /// <see cref="AnyWithin(Vector3, float)"/> for a walk of points one after another: the triangle the
+        /// last answer found (<paramref name="hint"/>, -1 for none) is tried first, and the one found is kept
+        /// there, so a point beside the last one is mostly answered by one triangle. Same answer.
+        /// </summary>
+        internal bool AnyWithin(Vector3 point, float distanceSq, ref int hint)
+        {
+            if (nodes == null || nodes.Length == 0) return false;
+            if (hint >= 0 && hint * 3 + 2 < tris.Length)
+            {
+                int i0 = tris[hint * 3], i1 = tris[hint * 3 + 1], i2 = tris[hint * 3 + 2];
+                if ((ClosestPointOnTriangle(point, verts[i0], verts[i1], verts[i2], out _) - point).sqrMagnitude < distanceSq) return true;
+            }
+            int found = AnyWithinFound(0, point, distanceSq);
+            if (found >= 0) hint = found;
+            return found >= 0;
+        }
+
+        int AnyWithinFound(int index, Vector3 point, float distanceSq)
+        {
+            ref Node node = ref nodes[index];
+            if (AabbDistSq(node.bMin, node.bMax, point) >= distanceSq) return -1;
+            if (node.left != -1)
+            {
+                int near = node.left, far = node.right;
+                if (AabbDistSq(nodes[far].bMin, nodes[far].bMax, point) < AabbDistSq(nodes[near].bMin, nodes[near].bMax, point))
+                    (near, far) = (far, near);
+                int found = AnyWithinFound(near, point, distanceSq);
+                return found >= 0 ? found : AnyWithinFound(far, point, distanceSq);
+            }
+            for (int i = node.triStart; i < node.triStart + node.triCount; i++)
+            {
+                int f = triIndices[i];
+                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
+                if ((ClosestPointOnTriangle(point, verts[i0], verts[i1], verts[i2], out _) - point).sqrMagnitude < distanceSq) return f;
+            }
+            return -1;
+        }
+
         bool AnyWithinRecursive(int index, Vector3 point, float distanceSq)
         {
             ref Node node = ref nodes[index];

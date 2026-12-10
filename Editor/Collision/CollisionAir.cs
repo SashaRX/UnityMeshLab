@@ -57,6 +57,7 @@ namespace SashaRX.UnityMeshLab
             float step = Mathf.Max(spacing, (float)Math.Sqrt(area / (quick ? QuickSamples : MaxSamples)));
             if (!(step > 0)) return 0;
             float worst = 0;
+            int hint = -1;
             for (int i = 0; i + 2 < triangles.Count; i += 3)
             {
                 Vector3 a = vertices[triangles[i]], b = vertices[triangles[i + 1]], c = vertices[triangles[i + 2]];
@@ -77,7 +78,7 @@ namespace SashaRX.UnityMeshLab
                         var point = a + (b - a) * s + (c - a) * t;
                         // A point with the surface nearer than the largest distance so far changes nothing: the tree
                         // answers that at the first such triangle, where the nearest one takes the whole search.
-                        if (worst > 0 && surface.AnyWithin(point, worst * worst)) continue;
+                        if (worst > 0 && surface.AnyWithin(point, worst * worst, ref hint)) continue;
                         worst = Mathf.Max(worst, At(point, normal, limit, whole));
                         if (worst > limit && !whole) return worst;
                     }
