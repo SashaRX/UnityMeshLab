@@ -1377,8 +1377,9 @@ namespace SashaRX.UnityMeshLab
             var project = current;
             var files = project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase) ? project.files : null;
             string g = files != null ? AssetDatabase.AssetPathToGUID(asset) : null;
-            // A binary asset whose dependencies the index has not read is asked about by itself.
-            uses = files != null && !files.BinaryUnread.Contains(asset) && !string.IsNullOrEmpty(g)
+            // An asset the index does not list (a package's), or a binary one whose dependencies it has not read, is asked
+            // about by itself.
+            uses = files != null && FileIdRebind.Indexed(asset) && !files.BinaryUnread.Contains(asset) && !string.IsNullOrEmpty(g)
                 ? files.Covers(g)
                 : AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
             known[asset] = uses;

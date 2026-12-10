@@ -58,5 +58,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         static bool IsTextAssetPath(string path) => TextExtensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+
+        // Whether the reference index lists this asset: a file of a listed kind under Assets/ (a package's are not read).
+        internal static bool Indexed(string path)
+            => !string.IsNullOrEmpty(path) && path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && IsTextAssetPath(path);
     }
 }
