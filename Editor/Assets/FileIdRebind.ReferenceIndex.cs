@@ -112,11 +112,20 @@ namespace SashaRX.UnityMeshLab
             internal bool SetBinaryNames(string file, (long, long) stamp, string[] guids, bool reachesOutside)
             {
                 if (!entries.TryGetValue(file, out var entry) || !entry.binary || entry.namesRead || entry.stamp != stamp) return false;
+                // The maps are kept up to date here instead of built again over the whole index on the next question.
+                if (namedBy != null)
+                {
+                    foreach (string g in entry.names)
+                        if (namedBy.TryGetValue(g, out var list)) list.Remove(file);
+                    foreach (string g in guids)
+                    {
+                        if (!namedBy.TryGetValue(g, out var list)) namedBy[g] = list = new List<string>();
+                        list.Add(file);
+                    }
+                }
                 entry.names = guids;
                 entry.namesRead = true;
                 entry.reachesOutside = reachesOutside;
-                fileOf = null;
-                namedBy = null;
                 dirty = true;
                 return true;
             }
