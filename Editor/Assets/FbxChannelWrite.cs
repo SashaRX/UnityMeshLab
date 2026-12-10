@@ -290,7 +290,8 @@ namespace SashaRX.UnityMeshLab
             // The meshes are read one a step when sliced: a model of many meshes is read while the editor draws.
             var entryList = entries as IList<MeshEntry> ?? entries.ToList();
             Hash128? savedContent = null;
-            if (!validationOnly && !hasStructure && shadingSelection == null)
+            // Not a variant: a caller of a variant export asks for the file and takes "unchanged" for a file not made.
+            if (!validationOnly && !hasStructure && shadingSelection == null && !isVariant)
             {
                 var content = new Hash128();
                 using (var read = SavedContentSteps(sourceFbxPath, entryList, intent, h => content = h))
