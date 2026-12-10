@@ -85,6 +85,7 @@ namespace SashaRX.UnityMeshLab
             }
             catch (InvalidDataException) { return null; }
             catch (EndOfStreamException) { return null; }
+            catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return null; }
         }
 
         // meta.json as A* writes it ({"version": 5.4.6, "graphs": 2, "guids": [...], "typeNames": [...]}: the version is not
@@ -93,15 +94,24 @@ namespace SashaRX.UnityMeshLab
         {
             version = null;
             types = new List<string>();
-            var v = System.Text.RegularExpressions.Regex.Match(json, "\"version\"\\s*:\\s*\"?([0-9]+(?:\\.[0-9]+){0,3})\"?");
-            if (!v.Success || !Version.TryParse(v.Groups[1].Value.Contains(".") ? v.Groups[1].Value : v.Groups[1].Value + ".0", out version))
+            var v = MetaVersion.Match(json);
+            string number = v.Success ? v.Groups[1].Value : null;
+            if (number == null || !Version.TryParse(number.Contains(".") ? number : number + ".0", out version))
                 return false;
-            var list = System.Text.RegularExpressions.Regex.Match(json, "\"typeNames\"\\s*:\\s*\\[(.*?)\\]", System.Text.RegularExpressions.RegexOptions.Singleline);
+            var list = MetaTypes.Match(json);
             if (!list.Success) return false;
-            foreach (System.Text.RegularExpressions.Match item in System.Text.RegularExpressions.Regex.Matches(list.Groups[1].Value, "\"((?:[^\"\\\\]|\\\\.)*)\"|null"))
+            for (var item = MetaName.Match(list.Groups[1].Value); item.Success; item = item.NextMatch())
                 types.Add(item.Groups[1].Success ? item.Groups[1].Value : null);
             return true;
         }
+
+        static readonly TimeSpan MatchLimit = TimeSpan.FromSeconds(1);
+        static readonly System.Text.RegularExpressions.Regex MetaVersion = new System.Text.RegularExpressions.Regex(
+            "\"version\"\\s*:\\s*\"?([0-9]+(?:\\.[0-9]+){0,3})\"?", System.Text.RegularExpressions.RegexOptions.None, MatchLimit);
+        static readonly System.Text.RegularExpressions.Regex MetaTypes = new System.Text.RegularExpressions.Regex(
+            "\"typeNames\"\\s*:\\s*\\[(.*?)\\]", System.Text.RegularExpressions.RegexOptions.Singleline, MatchLimit);
+        static readonly System.Text.RegularExpressions.Regex MetaName = new System.Text.RegularExpressions.Regex(
+            "\"((?:[^\"\\\\]|\\\\.)*)\"|null", System.Text.RegularExpressions.RegexOptions.None, MatchLimit);
 
         // One graph's tiles into result. False when the bytes do not follow the layout to their end.
         static bool Graph(byte[] extra, Graphs result, CancellationToken cancel)
@@ -125,8 +135,8 @@ namespace SashaRX.UnityMeshLab
                     if (!Count(extra, ref at, 12, out int graphVerts, out _) || graphVerts != vertCount) return false;
                     if (at >= extra.Length) return false;
                     bool cut = extra[at++] != 0;
-                    if (cut && (!Count(extra, ref at, 4, out _, out _) || !Count(extra, ref at, 12, out _, out _) || !Count(extra, ref at, 4, out _, out _)))
-                        return false;
+                    // Before the cut: its tags (uints), its vertices (Int3s) and its triangles (ints), skipped.
+                    if (cut && !SkipCut(extra, ref at)) return false;
                     if (!Int(extra, ref at, out int nodeCount) || nodeCount * 3 != trisCount) return false;
                     if ((long)at + (long)nodeCount * 20 > extra.Length) return false;
                     for (int n = 0; n < nodeCount; n++)
@@ -169,6 +179,13 @@ namespace SashaRX.UnityMeshLab
             int at = vertsAt + i * 12;
             return new Vector3(BitConverter.ToInt32(data, at) * Precision, BitConverter.ToInt32(data, at + 4) * Precision,
                 BitConverter.ToInt32(data, at + 8) * Precision);
+        }
+
+        static bool SkipCut(byte[] data, ref int at)
+        {
+            if (!Count(data, ref at, 4, out _, out _)) return false;
+            if (!Count(data, ref at, 12, out _, out _)) return false;
+            return Count(data, ref at, 4, out _, out _);
         }
 
         static bool Int(byte[] data, ref int at, out int value)

@@ -234,7 +234,7 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal IEnumerator<float> Objects()
             {
-                var gathered = new Gathered();
+                var collected = new Gathered();
                 var unreadable = new List<string>();
                 try
                 {
@@ -256,13 +256,13 @@ namespace SashaRX.UnityMeshLab
                         float steps = Mathf.Max(1, objects.Count + terrains.Count);
                         for (int i = 0; i < objects.Count; i++)
                         {
-                            AddObject(objects[i], gathered, unreadable);
+                            AddObject(objects[i], collected, unreadable);
                             yield return (i + 1) / steps;
                         }
 
                         for (int t = 0; t < terrains.Count; t++)
                         {
-                            if (TerrainBlocks(terrains[t])) AddTerrain(terrains[t], gathered);
+                            if (TerrainBlocks(terrains[t])) AddTerrain(terrains[t], collected);
                             yield return (objects.Count + t + 1) / steps;
                         }
                     }
@@ -276,19 +276,19 @@ namespace SashaRX.UnityMeshLab
                 AddNotes(scene, unreadable, reader);
                 // The triangles are put together on a worker (Places): a level's run to hundreds of megabytes, whose copies
                 // held the editor in one step.
-                this.gathered = gathered;
+                gathered = collected;
                 if (scene.targets.Count == 0) Error = "No renderers to judge in the open scenes (check Layers and Static only).";
             }
 
             // What Objects read, put together by Places.
             Gathered gathered;
 
-            void AddObject(Listed listed, Gathered gathered, List<string> unreadable)
+            void AddObject(Listed listed, Gathered into, List<string> unreadable)
             {
                 var go = listed.gameObject;
                 if (go == null) return;
                 var target = new VisibilityTarget { name = go.name, path = PathOf(go.transform), gameObject = go, renderers = listed.all };
-                AddTarget(scene, target, listed.judged, listed.isTarget, reader, gathered, unreadable, ref baked);
+                AddTarget(scene, target, listed.judged, listed.isTarget, reader, into, unreadable, ref baked);
             }
 
             /// <summary>
@@ -683,7 +683,7 @@ namespace SashaRX.UnityMeshLab
                 for (int t = 0; t < terrains.Count; t++)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    terrainTriangles[t] = Terrain(terrains[t], vertices);
+                    terrainTriangles[t] = TerrainGrid(terrains[t], vertices);
                     blocking += terrainTriangles[t].Count / 3;
                 }
 
@@ -751,7 +751,7 @@ namespace SashaRX.UnityMeshLab
             // The heightmap at most TerrainGridMax quads a side; each vertex takes the lowest height of every quad it is a corner
             // of, so each coarse quad lies under the real terrain everywhere in it (a wrong "hidden" costs more than a wrong
             // "visible"). Its vertices into vertices from its first on; its triangles returned.
-            static List<int> Terrain(TerrainPiece piece, Vector3[] vertices)
+            static List<int> TerrainGrid(TerrainPiece piece, Vector3[] vertices)
             {
                 int res = piece.res;
                 var heights = piece.heights;
