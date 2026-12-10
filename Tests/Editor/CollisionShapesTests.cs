@@ -387,5 +387,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(air.At(new Vector3(1, 1, .5f), Vector3.up, .05f, true), Is.EqualTo(.8f).Within(1e-3f), "over the opening");
             Assert.That(air.At(new Vector3(1, 1, .5f), Vector3.up, .05f), Is.GreaterThan(.05f));
         }
+
+        [Test]
+        public void AirReachesTheFarEndOfALongThinFace_WhoseThirdCornerStandsNearOneEnd()
+        {
+            // A sheet from x = 0 to 5.1; the face over it reaches x = 10 with its third corner near x = 0.
+            var sheet = new[] { new Vector3(0, 0, -1), new Vector3(5.1f, 0, -1), new Vector3(5.1f, 0, 1), new Vector3(0, 0, 1) };
+            var air = new CollisionAir(sheet, new[] { 0, 2, 1, 0, 3, 2 });
+            var face = new[] { new Vector3(0, 0, 0), new Vector3(0, .01f, 0), new Vector3(10, 0, 0) };
+            foreach (var order in new[] { new[] { 0, 1, 2 }, new[] { 0, 2, 1 } })
+            {
+                Assert.That(air.Measure(face, order, .1f, 100, whole: true), Is.GreaterThan(4.5f), "the far end of the face is measured");
+                Assert.That(air.Mean(face, order, .1f), Is.GreaterThan(.2f), "the far half counts in the mean");
+            }
+        }
     }
 }

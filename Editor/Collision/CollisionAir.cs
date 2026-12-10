@@ -83,14 +83,18 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The points on a face are laid in rows from the corner across its longest side: rows at the spacing along
-        // one side from it, each row as many points at the spacing as its length holds, at least one. A long thin
-        // face (the side of a hull over a whole fence) takes as many points as its area holds, where one count along
-        // its longest side in both directions took that count squared; and no part of it is left without a point.
+        // the longer of the two sides from it (a to b), each row as many points at the spacing as its length holds,
+        // at least one. A long thin face (the side of a hull over a whole fence) takes as many points as its area
+        // holds, where one count along its longest side in both directions took that count squared; and no part of
+        // it is left without a point: rows along the shorter side would leave a face whose third corner stands near
+        // one end of its longest side with one row, over the half of it nearest that end. The order of the corners
+        // says nothing here: the face's normal is taken before.
         static void Corner(ref Vector3 a, ref Vector3 b, ref Vector3 c)
         {
             float ab = (b - a).sqrMagnitude, bc = (c - b).sqrMagnitude, ca = (a - c).sqrMagnitude;
             if (ab >= bc && ab >= ca) (a, b, c) = (c, a, b);
             else if (ca >= ab && ca >= bc) (a, b, c) = (b, c, a);
+            if ((b - a).sqrMagnitude < (c - a).sqrMagnitude) (b, c) = (c, b);
         }
 
         static int Steps(Vector3 side, float step) => Steps(side.magnitude, step);
