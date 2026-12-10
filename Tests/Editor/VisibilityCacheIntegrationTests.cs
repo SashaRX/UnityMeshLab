@@ -27,6 +27,7 @@ namespace SashaRX.UnityMeshLab.Tests
         const int FixtureLayer = 31;
         const string FolderKey = "MeshLab.VisibilityCacheIntegration.Folder";
         const string SetupKey = "MeshLab.VisibilityCacheIntegration.Setup";
+        const string LayerIgnoreKey = "MeshLab.VisibilityCacheIntegration.LayerIgnore";
         static readonly Vector3 Origin = new Vector3(-1700f, 40f, 1300f);
 
         readonly List<Object> owned = new List<Object>();
@@ -43,6 +44,10 @@ namespace SashaRX.UnityMeshLab.Tests
             originalRules = MeshLabProjectSettings.Instance.probeScene;
             MeshLabProjectSettings.Instance.probeScene = FixtureRules();
             originalLayerIgnore = Physics.GetIgnoreLayerCollision(FixtureLayer, FixtureLayer);
+            // The physics setting outlives a domain reload, the field does not: the project's own value is kept in SessionState,
+            // written once so a fixture made again after the reload never takes the test's own value for the project's.
+            if (SessionState.GetInt(LayerIgnoreKey, -1) < 0) SessionState.SetInt(LayerIgnoreKey, originalLayerIgnore ? 1 : 0);
+            else originalLayerIgnore = SessionState.GetInt(LayerIgnoreKey, 0) == 1;
             Physics.IgnoreLayerCollision(FixtureLayer, FixtureLayer, false);
             Assert.Greater(NavMesh.GetSettingsCount(), 0, "The isolated test project needs a NavMesh agent setting.");
             Assert.IsNull(UiJob.BusyReason, "No other job may hold the strip.");
@@ -85,7 +90,8 @@ namespace SashaRX.UnityMeshLab.Tests
             folder = folder ?? SessionState.GetString(FolderKey, null);
             RestoreScenes(SessionState.GetString(SetupKey, ""));
             if (originalRules != null) MeshLabProjectSettings.Instance.probeScene = originalRules;
-            Physics.IgnoreLayerCollision(FixtureLayer, FixtureLayer, originalLayerIgnore);
+            Physics.IgnoreLayerCollision(FixtureLayer, FixtureLayer, SessionState.GetInt(LayerIgnoreKey, originalLayerIgnore ? 1 : 0) == 1);
+            SessionState.EraseInt(LayerIgnoreKey);
             if (!string.IsNullOrEmpty(folder)) AssetDatabase.DeleteAsset(folder);
             SessionState.EraseString(FolderKey);
             SessionState.EraseString(SetupKey);
