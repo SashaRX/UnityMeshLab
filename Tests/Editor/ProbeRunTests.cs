@@ -322,6 +322,72 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The calculation's volume ends the room's probes: a moving door of the room that stands outside it gets none, the run
+        // remembers the volume, and nothing accepted lies outside it.
+        [Test]
+        public void TheVolumeLeavesOutAMovingObjectOfTheRoomThatStandsOutsideIt()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            MovingCube("Door_Test", World.MultiplyPoint3x4(new Vector3(1.95f, 1.05f, 3.1f)), new Vector3(.9f, 2.1f, .05f));
+            // The room's middle is in the volume, so the room is calculated; its north wall with the door is not.
+            var volume = new Bounds();
+            volume.SetMinMax(World.MultiplyPoint3x4(new Vector3(-1f, -1f, -1f)), World.MultiplyPoint3x4(new Vector3(5f, 4f, 2.6f)));
+            var areas = new ProbeAreaScope();
+            areas.VolumeBoxes.Add(volume);
+            var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } }.WithAreas(areas);
+            using (var run = new ProbeRun(scene, rules, Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre));
+                Assert.IsFalse(run.Result.Layout.Notes.Any(note => note.StartsWith("Moving objects:")));
+                CollectionAssert.AreEqual(new[] { volume }, run.Result.VolumeBoxes);
+                Assert.IsTrue(run.Result.Accepted.All(candidate => volume.Contains(candidate.position)));
+            }
+        }
+
+        // A draft is measured where the run calculated: the places outside the run's volume ask for no probe.
+        [Test]
+        public void ADraftIsMeasuredWithinTheVolumeOfItsRun()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNull(result.VolumeBoxes, "A scene with no volume");
+                List<ProbeCandidate> Probes() => result.Candidates
+                    .Where(candidate => candidate.status == ProbeCandidateStatus.Accepted || candidate.status == ProbeCandidateStatus.Context).ToList();
+                var whole = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, Probes(), new ProbeLayoutSettings(), Lightmapping.Tetrahedralize);
+                var half = new Bounds();
+                half.SetMinMax(World.MultiplyPoint3x4(new Vector3(-1f, -1f, -1f)), World.MultiplyPoint3x4(new Vector3(5f, 4f, 1.5f)));
+                int inHalf = whole.Points.Count(point => half.Contains(point.position));
+                Assert.That(inHalf, Is.InRange(1, whole.Points.Count - 1), "The fixture: places on both sides of the volume's edge");
+
+                var within = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, Probes(), new ProbeLayoutSettings(), Lightmapping.Tetrahedralize,
+                    new[] { half });
+                Assert.AreEqual(inHalf, within.Points.Count);
+                Assert.IsTrue(within.Points.All(point => half.Contains(point.position)));
+            }
+        }
+
+        // The hand-placed probes outside the calculation's volume are not compared: nothing is placed there to match them.
+        [Test]
+        public void ReferencePointsOutsideTheVolumeAreNotCompared()
+        {
+            var points = new List<Vector3> { Vector3.zero, new Vector3(50f, 0f, 0f) };
+            Assert.AreSame(points, ProbeReferenceMatch.Within(points, null));
+            Assert.AreSame(points, ProbeReferenceMatch.Within(points, new ProbeAreaScope()), "No volume: every point");
+
+            var areas = new ProbeAreaScope();
+            areas.VolumeBoxes.Add(new Bounds(Vector3.zero, Vector3.one * 10f));
+            CollectionAssert.AreEqual(new[] { Vector3.zero }, ProbeReferenceMatch.Within(points, areas));
+            Assert.IsEmpty(ProbeReferenceMatch.Within(points, new ProbeAreaScope { VolumeEnabled = true }), "A volume with no box holds nothing");
+        }
+
         // On the street a moving object's probe is the open space's, fixed: the clearance and the budget leave it; one in a
         // room's box is the room's.
         [Test]

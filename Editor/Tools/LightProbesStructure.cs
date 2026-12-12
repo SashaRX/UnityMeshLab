@@ -27,6 +27,8 @@ namespace SashaRX.UnityMeshLab
 
         ProbeStructureReport structure;
         ProbeSceneStructureRead structureRead;
+        // What the reading was analysed with: taking the rooms analyses the same nodes again.
+        ProbeStructureSettings structureSettings;
         // The scene the structure was read in: another scene drops it.
         Scene structureOf;
         bool showStructure = true;
@@ -122,27 +124,34 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        void AnalyseStructure()
+        // The report the section shows; null before the first analysis.
+        internal ProbeStructureReport StructureReport => structure;
+
+        internal void AnalyseStructure()
         {
             var scene = SceneManager.GetActiveScene();
             // The rules with the areas as listed, less the rooms an area reads from the structure: the reading shows them as its
             // own, taken or not.
             var rules = ProjectRules.WithAreas(Areas().Resolve(scene, structure: false));
             structureRead = ProbeSceneStructureReader.Read(scene, rules);
-            var settings = ProbeSceneStructureReader.SettingsFor(rules);
-            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, settings);
-            // With the rooms taken by structure, what holds their walls and floors is read as the shell: not a problem any more.
+            structureSettings = ProbeSceneStructureReader.SettingsFor(rules);
+            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, structureSettings);
             if (StructureRoomsTaken(Areas()))
-            {
-                foreach (int node in structure.ShellNodes)
-                    structureRead.Nodes[node].shellContainer = true;
-                structure = ProbeSceneStructure.Analyse(structureRead.Nodes, settings);
-            }
+                AnalyseStructureAsTaken();
             structureOf = scene;
             int warnings = structure.Problems.Count(problem => problem.severity == ProbeStructureSeverity.Warning);
             SetStatus($"The scene's structure: {RoomCount(structure.Rooms.Count)}, "
                 + $"{MeshValidation.Plural(warnings, "problem", "problems")} to look at.", false);
             RequestRepaint?.Invoke();
+        }
+
+        // With the rooms taken by structure, what holds their walls and floors is read as the shell: not a problem any more.
+        // The nodes are the ones already read: nothing in the scene is read again.
+        void AnalyseStructureAsTaken()
+        {
+            foreach (int node in structure.ShellNodes)
+                structureRead.Nodes[node].shellContainer = true;
+            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, structureSettings);
         }
 
         internal static bool StructureRoomsTaken(ProbeAreaSet set) =>
@@ -164,8 +173,11 @@ namespace SashaRX.UnityMeshLab
                 set.areas[existing].enabled = true;
             ChooseArea(existing);
             AreasChanged();
-            SetStatus($"The rooms read from the structure are taken: {RoomCount(structure != null ? structure.Found : 0)} "
-                + "more in the Rooms step.", false);
+            int found = structure != null ? structure.Found : 0;
+            // The report on screen was read before the rooms were taken: it goes on as the next analysis would give it.
+            if (structure != null && structureRead != null && structureSettings != null && structureOf == SceneManager.GetActiveScene())
+                AnalyseStructureAsTaken();
+            SetStatus($"The rooms read from the structure are taken: {RoomCount(found)} more in the Rooms step.", false);
         }
 
         // The rooms the structure reads and no rule names, as boxes with their names: what Take These Rooms would add.

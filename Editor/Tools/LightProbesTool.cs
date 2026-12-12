@@ -1243,7 +1243,7 @@ namespace SashaRX.UnityMeshLab
         void MeasureDraft()
         {
             draftReport = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, ProbeDraftChecks.AsCandidates(draft.probes, result.Candidates),
-                new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates }, Lightmapping.Tetrahedralize);
+                new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates }, Lightmapping.Tetrahedralize, result.VolumeBoxes);
             draftProblems = ProbeResultSummary.Problems(draftReport.Points, new ProbeLayoutSettings().LeakThreshold);
             UiFolds.Set(DraftCoverageFold, true);
             state.showDraft = true;

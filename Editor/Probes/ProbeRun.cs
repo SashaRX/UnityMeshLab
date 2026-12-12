@@ -87,6 +87,11 @@ namespace SashaRX.UnityMeshLab
             return match;
         }
 
+        // The reference points the calculation's volume holds: nothing is placed outside it, so a point there is not a miss.
+        // All of them when the scene has no volume.
+        public static IReadOnlyList<Vector3> Within(IReadOnlyList<Vector3> reference, ProbeAreaScope areas) =>
+            areas != null && areas.HasVolume ? reference.Where(point => areas.InVolume(point)).ToList() : reference;
+
         // Rooms calculated one at a time: each against its own reference points.
         public static ProbeReferenceMatch Sum(IEnumerable<ProbeReferenceMatch> matches)
         {
@@ -162,6 +167,8 @@ namespace SashaRX.UnityMeshLab
         public ProbeOutdoorRun Outdoor;
         // Whether glass separated light in this run's checks; a draft measured against it goes by the same.
         public bool GlassIsolates = true;
+        // The boxes of the calculation's volume in this run; null when the scene had none. A draft is measured within the same.
+        public Bounds[] VolumeBoxes;
 
         public List<(string room, Bounds box)> CompletedRoomBoxes(List<(string room, Bounds box)> requested)
         {
@@ -474,6 +481,7 @@ namespace SashaRX.UnityMeshLab
             {
                 Result.Seconds = _watch.Elapsed.TotalSeconds;
                 Result.GlassIsolates = _settings.GlassIsolates;
+                Result.VolumeBoxes = CandidateSettings().VolumeBoxes;
                 string timings = ProbeTimings.Note();
                 if (timings != null && Result.Layout != null)
                     Result.Layout.Notes.Add(timings);
@@ -528,17 +536,20 @@ namespace SashaRX.UnityMeshLab
             bool Holds(string name, Vector3 point) => sceneZones != null && !sceneZones.ContainsKey(name)
                 ? _boxRooms.Any(shape => shape.room == name && shape.box.Contains(point))
                 : zones.TryGetValue(name, out var box) && box.Contains(point);
-            int added = 0;
+            var filed = new List<ProbeMovingCentre>();
             foreach (var centre in centres)
             {
+                // The calculation's volume ends the rooms' probes as it ends the open space's.
+                if (_rules.Areas != null && !_rules.Areas.InVolume(centre.position))
+                    continue;
                 string zone = _zones.FirstOrDefault(name => Holds(name, centre.position));
                 if (zone == null)
                     continue;
                 candidates.Add(ProbeMovingCentres.Candidate(centre, zone));
-                added++;
+                filed.Add(centre);
             }
-            if (added > 0)
-                layout.Notes.Add(MovingNote(centres.Where(centre => _zones.Any(name => Holds(name, centre.position))).ToList(), "kept whatever the checks say."));
+            if (filed.Count > 0)
+                layout.Notes.Add(MovingNote(filed, "kept whatever the checks say."));
         }
 
         // What the moving objects' probes are: at the centres of their renderers that are not baked, or at the sides of their
@@ -1206,7 +1217,7 @@ namespace SashaRX.UnityMeshLab
             run.Candidates = candidates;
             run.Layout = layout;
             run.ReferencePoints = ProbeSceneCapture.ReferencePoints(_scene, _rules);
-            run.Reference = ProbeReferenceMatch.Match(spaceAnalysis, run.ReferencePoints, candidates);
+            run.Reference = ProbeReferenceMatch.Match(spaceAnalysis, ProbeReferenceMatch.Within(run.ReferencePoints, _rules.Areas), candidates);
         }
 
         private IEnumerable<string> RoomByRoom()

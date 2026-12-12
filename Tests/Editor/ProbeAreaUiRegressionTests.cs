@@ -268,6 +268,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, set.areas.Count);
         }
 
+        // The report on screen follows Take These Rooms: the warning that the rooms' walls are under no shell container goes
+        // without Analyse Again, as the next analysis would give it.
+        [Test]
+        public void TakingStructureRoomsRefreshesTheReportOnScreen()
+        {
+            Room("Unlisted room", Vector3.zero);
+            Room("Second unlisted room", Vector3.right * 20f);
+            tool.AnalyseStructure();
+            Assert.AreEqual(2, tool.StructureReport.Found);
+            Assert.IsTrue(tool.StructureReport.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer),
+                "Before the rooms are taken their walls are under no container the rules name");
+
+            tool.TakeStructureRooms();
+            Assert.AreEqual(2, tool.StructureReport.Found, "The same rooms");
+            Assert.IsFalse(tool.StructureReport.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer),
+                "Taken by structure, what holds the walls is read as the shell");
+        }
+
         [Test]
         public void AStructureFlagOnAnotherKindDoesNotHideTakingRooms()
         {

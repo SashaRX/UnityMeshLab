@@ -29,6 +29,8 @@ namespace SashaRX.UnityMeshLab
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var renderers = new List<MeshRenderer>();
             var behaviours = new List<MonoBehaviour>();
+            // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
+            var within = new Dictionary<Transform, bool>();
             // Each level of the walk: an object's node and the next of its children to read.
             var stack = new Stack<(Transform parent, int node, int next)>();
             foreach (var root in scene.GetRootGameObjects())
@@ -67,9 +69,11 @@ namespace SashaRX.UnityMeshLab
                 node.room = rules.IsZone(transform);
                 node.shellContainer = rules.Areas != null && rules.Areas.ShellObjects.Contains(transform);
                 node.openGround = !node.room && rules.IsOpenGround(transform);
-                node.model = transform.TryGetComponent<MeshRenderer>(out _) || transform.TryGetComponent<LODGroup>(out _);
+                // A mesh switched off is not drawn and not baked: its object is a folder like any other, read through.
+                node.model = (transform.TryGetComponent<MeshRenderer>(out var own) && own.enabled) || transform.TryGetComponent<LODGroup>(out _);
                 if (node.model || node.openGround)
                 {
+                    within.Clear();
                     transform.GetComponentsInChildren(false, renderers);
                     foreach (var renderer in renderers)
                     {
@@ -91,11 +95,17 @@ namespace SashaRX.UnityMeshLab
                 return read.Nodes.Count - 1;
             }
 
+            // Whether an object under a model is ignored, itself or under an ignored one, up to the model. A model's renderers
+            // share their parents, so each object is asked once.
             bool IgnoredWithin(Transform child, Transform root)
             {
-                for (var current = child; current != null && current != root; current = current.parent)
-                    if (Ignored(current)) return true;
-                return false;
+                if (child == null || child == root)
+                    return false;
+                if (within.TryGetValue(child, out bool known))
+                    return known;
+                bool ignored = Ignored(child) || IgnoredWithin(child.parent, root);
+                within[child] = ignored;
+                return ignored;
             }
 
             // The object's own part of ProbeSceneRules.IsIgnored: what is over it was asked on the way down.
