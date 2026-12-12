@@ -97,6 +97,10 @@ namespace SashaRX.UnityMeshLab
             return areaScope ?? (areaScope = new ProbeAreaScope());
         }
 
+        // A placeholder or an older area's snapshot is for drawing only, never for rebuilding room identities.
+        bool AreaScopeReady => areaScope != null && areaScopeVersion >= 0 && areas != null && areaScopeVersion == areas.version
+            && areasScene == SceneManager.GetActiveScene() && !areaScopeQueued;
+
         // Resolve outside the GUI event; the next frame uses the newly read snapshot.
         void RefreshAreaScope()
         {

@@ -595,19 +595,26 @@ namespace SashaRX.UnityMeshLab
             ForgetFoundRooms();
         }
 
-        Dictionary<string, Bounds> Zones()
+        Dictionary<string, Bounds> Zones() => ReadZones(Event.current != null, Event.current == null || Event.current.type == EventType.Layout);
+
+        internal Dictionary<string, Bounds> ReadZones(bool inGui, bool layout = true)
         {
             var scene = SceneManager.GetActiveScene();
             // The list belongs to the scene it was read from, like a result.
             double now = EditorApplication.timeSinceStartup;
             bool cached = zones != null && zonesScene == scene;
             // A list on screen is not replaced between the layout of the tab and its drawing: the next layout reads it again.
-            if (cached && Event.current != null && Event.current.type != EventType.Layout)
+            if (cached && inGui && !layout)
                 return zones;
+            // Queue a current area snapshot before allowing a room read. A placeholder must not rebind ticks or draft probes.
+            var scope = ReadAreaScope(force: areaScopeStale && ZonesNeedReading(cached, zonesStale, now, zonesReadAt), inGui: inGui);
+            if (!AreaScopeReady)
+                return cached ? zones : new Dictionary<string, Bounds>();
+            // RefreshAreaScope may have cleared the previous room list.
+            cached = zones != null && zonesScene == scene;
             if (!ZonesNeedReading(cached, zonesStale, now, zonesReadAt))
                 return zones;
-            // A rebuilt room list needs fresh area rules; a GUI frame keeps the previous snapshot until its deferred read.
-            var rules = ProjectRules.WithAreas(AreaScope(force: areaScopeStale));
+            var rules = ProjectRules.WithAreas(scope);
             zonesStale = false;
             zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.

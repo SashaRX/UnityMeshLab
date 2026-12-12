@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Button(report == null ? "Analyse Structure" : "Analyse Again", StructureHelp, UiRole.Check, null, GUILayout.ExpandWidth(false)))
                     Later(AnalyseStructure);
-                if (report != null && report.Found > 0 && !taken
+                if (CanTakeStructureRooms(report, taken)
                     && UiActions.Button("Take These Rooms", TakeStructureHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))
                     Later(TakeStructureRooms);
                 GUILayout.FlexibleSpace();
@@ -71,6 +71,10 @@ namespace SashaRX.UnityMeshLab
                     SelectStructureNodes(problem.nodes);
             }
         }
+
+        internal static bool CanTakeStructureRooms(ProbeStructureReport report, bool taken) =>
+            !taken && report != null && (report.Found > 0 ||
+                report.ShellNodes.Count > 0 && report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer));
 
         // The rooms in a line: how many, who names them, and what holds them.
         internal static string StructureSummary(ProbeStructureReport report, bool taken)

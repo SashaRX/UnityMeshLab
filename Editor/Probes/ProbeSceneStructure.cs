@@ -132,7 +132,9 @@ namespace SashaRX.UnityMeshLab
         public float OverlapProblem = .5f, HugeTimes = 8f;
         // The names of the containers the project's rules read the shell from (ProbeSceneRules.architectureContainers).
         public List<string> ShellContainers = new List<string>();
-        // The calculation's volume (ProbeAreaKind.Volume): empty, the whole scene.
+        // An enabled volume can have no valid bounds: then nothing is calculated.
+        public bool VolumeEnabled;
+        // The calculation's volume (ProbeAreaKind.Volume): absent only if disabled and empty.
         public List<Bounds> Volume = new List<Bounds>();
         // The pairs and names a problem lists before "and N more".
         public int Listed = 6;
@@ -287,7 +289,7 @@ namespace SashaRX.UnityMeshLab
                 if (node.hasBounds)
                     Add(ref total, node.bounds);
                 bool shellContainer = node.shellContainer || settings.ShellContainers != null
-                    && (settings.ShellContainers.Contains(node.name) || settings.ShellContainers.Contains(Plain(node.name)));
+                    && settings.ShellContainers.Contains(node.name);
                 if (shellContainer)
                     total.shellNamed = total.Pieces;
                 if (node.parent < 0)
@@ -525,7 +527,7 @@ namespace SashaRX.UnityMeshLab
                 var layers = children[room.node].Where(child => !nodes[child].model && totals[child].renderers > 0).GroupBy(child => Plain(nodes[child].name),
                     StringComparer.Ordinal);
                 foreach (var child in children[room.node])
-                    if (!nodes[child].model && totals[child].renderers > 0 && totals[child].Pieces * 2 >= totals[child].renderers)
+                    if (totals[child].renderers > 0 && totals[child].Pieces * 2 >= totals[child].renderers)
                         shellNodes.Add(child);
                 foreach (var layer in layers)
                 {
@@ -627,9 +629,9 @@ namespace SashaRX.UnityMeshLab
                     $"{Plural(inside.Count, "object stands", "objects stand")} in a room's box and filed outside the room: {Names(inside)}. "
                     + "A room's furniture and walls are read from under the room.");
 
-            if (settings.Volume != null && settings.Volume.Count > 0)
+            if (settings.VolumeEnabled || settings.Volume != null && settings.Volume.Count > 0)
             {
-                var outside = boxed.Where(room => !settings.Volume.Any(box => box.Contains(room.bounds.center))).Select(room => room.node).ToList();
+                var outside = boxed.Where(room => !(settings.Volume?.Any(box => box.Contains(room.bounds.center)) ?? false)).Select(room => room.node).ToList();
                 if (outside.Count > 0)
                     Report(ProbeStructureProblemKind.Volume, ProbeStructureSeverity.Note, outside,
                         $"Outside the calculation's volume, so not calculated: {Names(outside)}.");

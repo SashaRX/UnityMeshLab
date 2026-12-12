@@ -126,6 +126,7 @@ namespace SashaRX.UnityMeshLab
             if (rules.Areas != null)
             {
                 // Inferred shell objects are carried on their individual nodes.
+                settings.VolumeEnabled = rules.Areas.HasVolume;
                 settings.Volume.AddRange(rules.Areas.VolumeBoxes);
             }
             return settings;

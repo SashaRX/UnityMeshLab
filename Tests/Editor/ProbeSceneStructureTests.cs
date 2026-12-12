@@ -292,6 +292,49 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void NamedShellRulesMatchExactNamesAndStructureCanRepairThem()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Room(nodes, "Area_0", -1, Vector3.zero, named: true, container: "StaticModules (1)");
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            Assert.IsTrue(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer));
+            Assert.AreEqual(0, report.Found);
+            Assert.IsTrue(LightProbesTool.CanTakeStructureRooms(report, taken: false));
+            Assert.IsFalse(LightProbesTool.CanTakeStructureRooms(report, taken: true));
+            nodes[room + 1].name = "StaticModules";
+            report = ProbeSceneStructure.Analyse(nodes, Settings());
+            Assert.IsFalse(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer));
+            Assert.IsFalse(LightProbesTool.CanTakeStructureRooms(report, taken: false));
+        }
+
+        [Test]
+        public void DirectShellMeshCanBeArchitectureWithoutTakingFurniture()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Folder(nodes, "Area_0", room: true);
+            int mesh = Model(nodes, "CombinedShell", room, Vector3.zero, new Vector3(4f, 3f, 4f));
+            int chair = Model(nodes, "Chair", room, Vector3.zero, Vector3.one * .5f);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.Contains(report.ShellNodes, mesh);
+            CollectionAssert.DoesNotContain(report.ShellNodes, chair);
+            Assert.IsTrue(LightProbesTool.CanTakeStructureRooms(report, false));
+        }
+
+        [Test]
+        public void EnabledEmptyVolumeReportsAllBoundedRoomsOutside()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Room(nodes, "Area_0", -1, Vector3.zero, named: true);
+            var scope = new ProbeAreaScope { VolumeEnabled = true };
+            var settings = ProbeSceneStructureReader.SettingsFor(new ProbeSceneRules().WithAreas(scope));
+            Assert.IsTrue(settings.VolumeEnabled);
+            var report = ProbeSceneStructure.Analyse(nodes, settings);
+            var problem = report.Problems.Single(issue => issue.kind == ProbeStructureProblemKind.Volume);
+            CollectionAssert.AreEqual(new[] { room }, problem.nodes);
+            Assert.IsFalse(ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Any(issue => issue.kind == ProbeStructureProblemKind.Volume));
+        }
+
+        [Test]
         public void InferredShellsUseActualLayersRatherThanRepeatedNames()
         {
             var nodes = new List<ProbeStructureNode>();
@@ -299,7 +342,11 @@ namespace SashaRX.UnityMeshLab.Tests
             int second = Folder(nodes, "Area_2", room: true);
             int props = Folder(nodes, "Shared", second);
             Model(nodes, "Chair", props, Vector3.right * 10f, Vector3.one * .5f);
-            Model(nodes, "Floor", second, Vector3.right * 10f, new Vector3(4f, .2f, 4f));
+            // The floor is mixed with furniture in a different container; neither layer is inferred as a shell.
+            int mixed = Folder(nodes, "Mixed", second);
+            Model(nodes, "Floor", mixed, Vector3.right * 10f, new Vector3(4f, .2f, 4f));
+            for (int i = 0; i < 3; i++)
+                Model(nodes, "Chair" + i, mixed, Vector3.right * 10f, Vector3.one * .5f);
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
             CollectionAssert.Contains(report.ShellNodes, first + 1);
             CollectionAssert.DoesNotContain(report.ShellNodes, props);

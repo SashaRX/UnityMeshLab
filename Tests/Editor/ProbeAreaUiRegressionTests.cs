@@ -206,6 +206,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RoomListDoesNotBuildFromAnUnreadAreaScope()
+        {
+            Room("Area_0", Vector3.zero);
+            var chosen = Room("Unlisted room", Vector3.right * 10f);
+            ByStructure();
+            Assert.IsEmpty(tool.ReadZones(inGui: true), "Even a rules-named room must not produce a partial identity list.");
+            Assert.AreEqual(1, PendingReads);
+            tool.RefreshAreaScopeAfterGui();
+            Assert.IsTrue(tool.ReadZones(inGui: true).Values.Any(bounds => bounds.Contains(Vector3.right * 10f + Vector3.up * 1.5f)));
+
+            NewScene();
+            var next = Room("Next unlisted room", Vector3.right * 20f);
+            ByStructure();
+            Assert.IsEmpty(tool.ReadZones(inGui: true), "The previous scene's keys must not be published.");
+            tool.RefreshAreaScopeAfterGui();
+            Assert.IsTrue(tool.ReadZones(inGui: true).Values.Any(bounds => bounds.Contains(Vector3.right * 20f + Vector3.up * 1.5f)));
+        }
+
+        [Test]
         public void LeavingTheTabCancelsItsReadAndTheCallbackDoesNotReviveIt()
         {
             var marker = new GameObject("Unread marker");
