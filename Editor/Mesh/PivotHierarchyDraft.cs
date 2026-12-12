@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
 
         internal enum StepKind { AddEmpty, Move, Remove, Rename }
 
-        /// <summary>One write into the FBX: paths as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes them, at the time of the step.</summary>
+        /// <summary>One edit of the FBX document: paths as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes them, at the time of the step.</summary>
         internal sealed class Step
         {
             public StepKind kind;
@@ -236,7 +236,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The writes that turn the model's hierarchy into this one, in order: every new empty node (parents
+        /// The logical edits that turn the model's hierarchy into this one, in order: every new empty node (parents
         /// first), then every move (as the tree is walked, so no node goes under one still below it), then the
         /// removals (the topmost deleted node of each subtree), then the renames in one step. Between steps
         /// two children of a parent may share a name (a node comes last
