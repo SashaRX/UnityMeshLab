@@ -196,6 +196,22 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { level }, report.Groups);
         }
 
+        [Test]
+        public void AGroupWithNamedDescendantsCannotBecomeOpenGround()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int building = Folder(nodes, "Building", level);
+            int hall = Room(nodes, "Hall", building, new Vector3(10f, 0f, 0f), 60f, 60f);
+            int inner = Room(nodes, "Area_Inside", building, new Vector3(10f, 4f, 0f), named: true);
+            int a = Room(nodes, "Area_UpA", level, new Vector3(0f, 8f, 0f), named: true);
+            int b = Room(nodes, "Area_UpB", level, new Vector3(20f, 8f, 0f), named: true);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.AreEquivalent(new[] { hall, inner, a, b }, report.Rooms.Select(room => room.node));
+            CollectionAssert.DoesNotContain(report.OpenGround, building);
+            CollectionAssert.Contains(report.Groups, building);
+        }
+
         // What the rules call open ground is never read for rooms, whatever it holds.
         [Test]
         public void OpenGroundByTheRulesIsNotReadForRooms()

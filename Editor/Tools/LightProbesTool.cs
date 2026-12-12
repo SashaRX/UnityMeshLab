@@ -604,14 +604,12 @@ namespace SashaRX.UnityMeshLab
                 return zones;
             if (!ZonesNeedReading(cached, zonesStale, now, zonesReadAt))
                 return zones;
-            // A rebuilt room list must see the latest area rules even if their own timer has not elapsed.
-            if (areaScopeStale)
-                areaScope = null;
+            // A rebuilt room list needs fresh area rules; a GUI frame keeps the previous snapshot until its deferred read.
+            var rules = ProjectRules.WithAreas(AreaScope(force: areaScopeStale));
             zonesStale = false;
             zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.
             zones = null;
-            var rules = Rules;
             var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules);
             // Each room by its key: two buildings may each hold a room of one name.
             var keyed = rules.ForScene(scene);

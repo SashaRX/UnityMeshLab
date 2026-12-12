@@ -282,35 +282,6 @@ namespace SashaRX.UnityMeshLab
             return !geometry.architecture && geometry.rendererId != 0 && Array.IndexOf(lamp.FixtureRendererIds, geometry.rendererId) >= 0;
         }
 
-        internal static void ApplySpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
-        {
-            KeepSpacing(geometry, candidates, settings);
-            KeepLampSpacing(geometry, candidates, settings);
-        }
-
-        // Lamps side by side light one pool: a later lamp's probe closer than LampSpacing to an earlier one's, in its zone and in
-        // sight, goes. After the common spacing, so rejected supports cannot remove another lamp.
-        private static void KeepLampSpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
-        {
-            float limit = settings.LampSpacing * settings.LampSpacing;
-            for (int j = 0; j < candidates.Count; j++)
-            {
-                if (candidates[j].status != ProbeCandidateStatus.Accepted || candidates[j].purpose != ProbeCandidatePurpose.Lamp)
-                    continue;
-                for (int i = 0; i < j; i++)
-                {
-                    var kept = candidates[i];
-                    if (kept.status != ProbeCandidateStatus.Accepted || kept.purpose != ProbeCandidatePurpose.Lamp || kept.zone != candidates[j].zone)
-                        continue;
-                    float squared = (kept.position - candidates[j].position).sqrMagnitude;
-                    if (squared >= limit || !geometry.Visible(kept.position, candidates[j].position))
-                        continue;
-                    Reject(candidates[j], $"The same pool of light as #{i} ({Mathf.Sqrt(squared):0.00} m away, closer than {settings.LampSpacing:0.00} m)");
-                    break;
-                }
-            }
-        }
-
         // Volume fill: the corners, openings and furniture put probes along the walls and around objects, and the middle of a
         // large room is left to tetrahedra stretched from wall to wall. Each selected zone gets probes in its open middle,
         // farthest place first, while a place is left further than FillSpacing from every accepted probe of the zone. A room
@@ -1434,10 +1405,10 @@ namespace SashaRX.UnityMeshLab
 
         // Minimum distance between compatible candidates: same zone and in sight of each other (no geometry between), which includes
         // probes along one axis, e.g. a corner and a jamb probe on the same wall line. Earlier candidates win, so portal pairs
-        // outrank corners; a pair is removed only together with its partner.
-        private static void KeepSpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
+        // outrank corners; a pair is removed only together with its partner. A pair of lamps uses the larger of the two thresholds.
+        // Both limits are applied while the accepted set is built, so a rejected lamp can never suppress a later candidate.
+        internal static void ApplySpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
         {
-            float limit = settings.MinSpacing * settings.MinSpacing;
             for (int j = 0; j < candidates.Count; j++)
             {
                 if (candidates[j].status != ProbeCandidateStatus.Accepted)
@@ -1447,10 +1418,15 @@ namespace SashaRX.UnityMeshLab
                     var kept = candidates[i];
                     if (kept.status != ProbeCandidateStatus.Accepted || kept.zone != candidates[j].zone)
                         continue;
+                    bool lamps = kept.purpose == ProbeCandidatePurpose.Lamp && candidates[j].purpose == ProbeCandidatePurpose.Lamp;
+                    float spacing = lamps ? Mathf.Max(settings.MinSpacing, settings.LampSpacing) : settings.MinSpacing;
                     float squared = (kept.position - candidates[j].position).sqrMagnitude;
-                    if (squared >= limit || !geometry.Visible(kept.position, candidates[j].position))
+                    if (squared >= spacing * spacing || !geometry.Visible(kept.position, candidates[j].position))
                         continue;
-                    Reject(candidates[j], $"Closer than {settings.MinSpacing:0.00} m to #{i} ({Mathf.Sqrt(squared):0.00} m), in line of sight");
+                    string why = lamps && settings.LampSpacing >= settings.MinSpacing
+                        ? $"The same pool of light as #{i} ({Mathf.Sqrt(squared):0.00} m away, closer than {spacing:0.00} m)"
+                        : $"Closer than {spacing:0.00} m to #{i} ({Mathf.Sqrt(squared):0.00} m), in line of sight";
+                    Reject(candidates[j], why);
                     int partner = candidates[j].pair;
                     if (partner >= 0 && candidates[partner].status != ProbeCandidateStatus.Rejected)
                         Reject(candidates[partner], $"Its pair #{j} was removed by the minimum distance");

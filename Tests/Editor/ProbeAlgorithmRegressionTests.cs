@@ -47,7 +47,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var probes = new List<ProbeCandidate> { Probe(Vector3.zero, "A", (ProbeCandidateStatus)blocker), Probe(Vector3.right * .1f), Probe(Vector3.right * 2, "B") };
             probes[1].pair = 2;
             probes[2].pair = 1;
-            Call(typeof(ProbeCandidateGenerator), "KeepSpacing", EmptyGeometry(), probes, new ProbeCandidateSettings());
+            ProbeCandidateGenerator.ApplySpacing(EmptyGeometry(), probes, new ProbeCandidateSettings());
             Assert.That(probes[1].status, Is.EqualTo(ProbeCandidateStatus.Accepted));
             Assert.That(probes[2].status, Is.EqualTo(ProbeCandidateStatus.Accepted));
         }

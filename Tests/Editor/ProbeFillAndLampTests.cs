@@ -201,6 +201,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ADiscardedMiddleLampDoesNotSuppressTheThird()
+        {
+            var scene = Hall(Matrix4x4.identity);
+            var candidates = new[] { 3f, 4.4f, 4.6f }.Select(x => new ProbeCandidate
+            {
+                zone = "Area_A", purpose = ProbeCandidatePurpose.Lamp, position = new Vector3(x, 1.2f, 4f),
+            }).ToList();
+            ProbeCandidateGenerator.ApplySpacing(scene.Build(), candidates, new ProbeCandidateSettings());
+            CollectionAssert.AreEqual(new[] { ProbeCandidateStatus.Accepted, ProbeCandidateStatus.Rejected, ProbeCandidateStatus.Accepted },
+                candidates.Select(candidate => candidate.status));
+        }
+
+        [Test]
         public void RoomCandidatesAndLayoutRepairsStayInTheVolume()
         {
             var scene = Hall(Matrix4x4.identity);

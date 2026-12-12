@@ -329,7 +329,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var roomy = children[i].Where(child => IsFolder(child) && !nodes[child].openGround && RoomLike(child)).ToList();
                 MarkEnvelopes(roomy, totals, envelope, settings);
-                foreach (int child in roomy.Where(child => nodes[child].room))
+                foreach (int child in roomy.Where(child => nodes[child].room || totals[child].rooms > 0 || holds[child]))
                     envelope[child] = false;
                 if (totals[i].rooms > 0)
                     group[i] = true;

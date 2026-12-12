@@ -77,23 +77,23 @@ namespace SashaRX.UnityMeshLab
             return areas;
         }
 
-        ProbeAreaScope AreaScope()
+        ProbeAreaScope AreaScope(bool force = false)
         {
             var set = Areas();
             double now = EditorApplication.timeSinceStartup;
-            // Rules by name, tag or layer may pick other objects after hierarchy changes: read again like the room list, at most once
-            // per ZonesRereadSeconds while drawn; a run reads it again before it starts (RefreshBeforeRun).
-            if (areaScope == null || areaScopeVersion != set.version || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt))
+            // Keep the last snapshot for drawing. Outside GUI events, callers that need fresh rules can read them now.
+            bool needsRead = force || areaScope == null || areaScopeVersion != set.version
+                || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt);
+            if (needsRead && Event.current == null)
+                RefreshAreaScope();
+            else if (needsRead && !areaScopeQueued)
             {
-                if (!areaScopeQueued)
+                areaScopeQueued = true;
+                Later(() =>
                 {
-                    areaScopeQueued = true;
-                    Later(() =>
-                    {
-                        areaScopeQueued = false;
-                        if (IsActive) RefreshAreaScope();
-                    });
-                }
+                    areaScopeQueued = false;
+                    if (IsActive) RefreshAreaScope();
+                });
             }
             return areaScope ?? (areaScope = new ProbeAreaScope());
         }
