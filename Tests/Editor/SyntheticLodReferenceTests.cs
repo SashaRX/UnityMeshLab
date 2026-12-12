@@ -194,6 +194,71 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Less(share[2], 1e-5f);
         }
 
+        [Test]
+        public void TheGapAllowanceGrowsWithTheDistanceFromLod0()
+        {
+            // The sheet's lightmap is .4 of the atlas per unit: 204.8 texels per unit at 512.
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            SyntheticLodReference.LodMatch(target, target.reference, Atlas, Atlas, out _, out _, out var gap);
+            Assert.That(gap, Is.All.LessThan(1e-3f));
+
+            // The first square floats .002 off LOD0 (the reach is 1 % of the diagonal, .022).
+            for (int v = 0; v < 4; v++) target.positions[v] += new Vector3(0, 0, .002f);
+            SyntheticLodReference.LodMatch(target, target.reference, Atlas, Atlas, out _, out var texels, out gap);
+            Assert.AreEqual(.4096f, gap[0], 1e-3f);
+            Assert.AreEqual(.4096f, gap[1], 1e-3f);
+            Assert.Less(gap[2], 1e-3f);
+            Assert.That(texels, Is.All.LessThan(1e-2f));
+        }
+
+        [Test]
+        public void TheGapCandidateAllowsWhatTheGapExplainsAndNoMore()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            for (int v = 0; v < 4; v++) target.positions[v] += new Vector3(0, 0, .002f);
+
+            // 1.5 texels off: over one texel, under 1 + 2 * .41 on the floating square.
+            var uv = (Vector2[])target.reference.Clone();
+            for (int v = 0; v < 8; v++) uv[v] += new Vector2(1.5f / Atlas, 0);
+            SyntheticLodReference.LodMatch(target, uv, Atlas, Atlas, out _, out var texels, out var gap);
+            Assert.AreEqual(1.5f, texels[0], 1e-2f);
+            Assert.Greater(texels[0], SyntheticLodReference.WrongRegionTexels);
+            Assert.IsFalse(SyntheticLodReference.OverGapAllowance(texels[0], gap[0]));
+            // The square that lies on LOD0 has no allowance: the same 1.5 texels is raised.
+            Assert.IsTrue(SyntheticLodReference.OverGapAllowance(texels[2], gap[2]));
+
+            // 3 texels off is past the allowance too.
+            for (int v = 0; v < 4; v++) uv[v] += new Vector2(1.5f / Atlas, 0);
+            SyntheticLodReference.LodMatch(target, uv, Atlas, Atlas, out _, out texels, out gap);
+            Assert.IsTrue(SyntheticLodReference.OverGapAllowance(texels[0], gap[0]));
+        }
+
+        [Test]
+        public void TheGapCandidateRaisesAFaceWithNoLod0InReach()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            for (int v = 0; v < 4; v++) target.positions[v] += new Vector3(0, 0, 10);
+            SyntheticLodReference.LodMatch(target, target.reference, Atlas, Atlas, out _, out var texels, out var gap);
+            Assert.AreEqual(0f, gap[0]);
+            Assert.IsTrue(SyntheticLodReference.OverGapAllowance(texels[0], gap[0]));
+            Assert.IsFalse(SyntheticLodReference.OverGapAllowance(texels[2], gap[2]));
+            Assert.IsTrue(SyntheticLodReference.OverGapAllowance(float.NaN, 0));
+        }
+
+        [Test]
+        public void TexelDensityIsTexelsPerUnitOfLength()
+        {
+            double density = SyntheticLodReference.TexelDensity(Vector3.zero, Vector3.right, Vector3.up,
+                Vector2.zero, new Vector2(.25f, 0), new Vector2(0, .25f), 512, 512);
+            Assert.AreEqual(128, density, 1e-3);
+            // A lightmap twice as wide as tall in texels: the root of 256 * 128.
+            density = SyntheticLodReference.TexelDensity(Vector3.zero, Vector3.right, Vector3.up,
+                Vector2.zero, new Vector2(.25f, 0), new Vector2(0, .25f), 1024, 512);
+            Assert.AreEqual(System.Math.Sqrt(256 * 128), density, 1e-3);
+            Assert.AreEqual(0, SyntheticLodReference.TexelDensity(Vector3.zero, Vector3.right, Vector3.right * 2,
+                Vector2.zero, Vector2.right, Vector2.up, 512, 512));
+        }
+
         static IEnumerable<TestCaseData> Shapes()
         {
             yield return new TestCaseData("barrier").SetName("Barrier");
@@ -258,6 +323,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Consistent(row);
             Assert.AreEqual(0, row.splitReference);
             Assert.AreEqual(row.measured, row.aligned, "Worst face: " + row.worstTexels + " texels.");
+            // The candidate with a gap allowance is listed, is not one of the tool's checks, and raises no aligned face here.
+            SyntheticLodReference.CheckTally gap = null;
+            foreach (var check in row.checks) if (check.check == "candidate:lod0-match-1-texel-gap") gap = check;
+            Assert.IsNotNull(gap);
+            Assert.IsFalse(gap.existing);
+            Assert.AreEqual(0, gap.onAligned);
         }
 
         /// <summary>

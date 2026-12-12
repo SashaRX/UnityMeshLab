@@ -151,6 +151,10 @@ issue), a target shell that was not accepted, stretch past the auto-tune bound, 
 the LOD0 match of the UV2 quality report (per face here; the tool reports its
 worst). `candidate:lod0-match-1-texel` is the same projection read in texels: it is
 not in the tool and is not counted among the existing checks.
+`candidate:lod0-match-1-texel-gap` allows more on a face that lies off LOD0: one texel
+plus twice the face's gap to LOD0 in texels of LOD0's lightmap there. It is a
+candidate too. With per-face output each row also has `faceGapTexels`, so another
+factor can be tried on a capture without a new run.
 
 ```powershell
 $env:MESHLAB_FURNITURE_CORPUS = 'D:/private-fixtures/Furniture'

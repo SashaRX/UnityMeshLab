@@ -1,5 +1,69 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Synthetic reference: LOD0-match candidate with a gap allowance — 2026-12-12
+
+Measurement only, PR #868: one more candidate in `Tests/Editor/SyntheticLodReference.cs`,
+no production transfer/validator/reducer code changes.
+
+`candidate:lod0-match-1-texel-gap` raises a face when its LOD0 match in texels is over
+`1 + 2 * gap`, where `gap` is how far the face lies off LOD0 in texels of LOD0's lightmap
+there: the farthest of the three interior points from its nearest LOD0 point, times the
+mean texel density (root of lightmap area in texels over surface area) of the LOD0
+triangles they land on. A face with no LOD0 surface in reach is raised. A flat face of
+a coarse curved level floats off LOD0, so the nearest LOD0 point's UV2 is not exact
+there; the plain 1-texel candidate raises such aligned faces. Rows with per-face
+output also carry `faceGapTexels`, so another factor can be read from a capture
+without a new run.
+
+Why a rule and not a classifier. Offline, outside Unity and outside the repo: 10
+shapes (the four stress sheets, box, sphere, barrier, cylinder, sphere with small
+pieces, ridged plate), LOD0 plus levels at 0.2 / 0.5 / 1 / 2 % error, kept and moved,
+the UV0 variants for transfers, the named controls plus 20 seeded random faults per
+baseline case (chart offsets 1.5 to 32 texels, patches of 1 to 40 faces moved 2 or 6
+texels, a chart scaled 0.9 to 1.1). 232 cases, 1390 samples, 1.1 M faces, atlas 1024.
+25 per-face features that need no reference (interior samples against LOD0, chart
+and neighbour agreement, the existing check flags). Label: wrong region against
+aligned. Trained on `lod0` and `kept` only, the shape family held out (sphere and
+sphere with pieces together, the sheets as one group), one seed per model.
+
+`kept`, mean over the 7 held-out groups, caught of wrong / raised on aligned:
+
+| Method | Transfers | Injected faults |
+|---|---|---|
+| LOD0 match over 1 texel | 100.0 % / 1.0 % | 99.1 % / 1.4 % |
+| the same with the gap allowance | 99.9 % / 0.3 % | 98.5 % / 0.3 % |
+| threshold tuned on the training shapes | 100.0 % / 2.2 % | 99.8 % / 2.3 % |
+| decision tree, depth 2 | 100.0 % / 1.8 % | 99.8 % / 1.8 % |
+| logistic regression | 100.0 % / 2.9 % | 99.7 % / 1.3 % |
+| MLP 16-8 | 99.2 % / 2.1 % | 99.4 % / 0.3 % |
+| boosted trees (upper bound) | 100.0 % / 1.8 % | 100.0 % / 1.8 % |
+
+- No classifier beats the 1-texel rule on a kind of shape it has not seen. With a
+  similar shape in training (each shape held out alone) they do cut false alarms
+  (boosted trees 100 % / 1.0 % on injected faults), which is not the case a new
+  model presents.
+- The allowance takes the worst false-alarm share of the 1-texel rule, sphere with
+  small pieces, from 6.1 % to 1.3 % on transfers and from 8.0 % to 1.2 % on injected
+  faults. Its cost is small faults on floating faces: a chart scaled by 2 % is caught
+  on 77 % of its wrong faces against 87 to 89 %, a single corner moved 2 texels on
+  84 % against 95 %.
+- `moved` is a different population: the reference (UV2 of the source vertex) is
+  itself 1 to 3 texels off the LOD0 projection, so every method raises aligned
+  faces there: 8.5 % / 11.2 % for the 1-texel rule, 4.0 % / 4.5 % with the
+  allowance, 10.7 to 19.4 % for the classifiers. On the clean reference of the
+  sphere the 1-texel rule raises 19 % of faces. Not changed here.
+- The existing per-face LOD0 match (1 % of the UV2 box) catches 14 to 17 % of the
+  2 % chart scale and 33 to 62 % of 2-texel patches.
+
+Not covered: the furniture corpus, artist-made LODs, thin close surfaces where the
+nearest LOD0 point is on another surface. The factor 2 is not tuned on real models.
+The scripts and the capture of this comparison are not part of the change.
+
+Validation: the 67 `SyntheticLod*` tests passed outside Unity in the throwaway
+NUnitLite runner described below (4 new on arrays). Over 978 422 faces of sphere,
+barrier and sphere with pieces the C# candidate and the offline rule differ on 13,
+all within 0.001 texel of the threshold. Not run in Unity yet.
+
 ## Synthetic reference: independent UV0 and controlled UV2 faults — 2026-12-12
 
 Extension of PR #868 at `8b5b6b57781f94d8c7756d7fa4591f743dc4fc73`.

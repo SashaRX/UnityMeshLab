@@ -28,6 +28,13 @@ namespace SashaRX.UnityMeshLab.Tests
         internal const double LodMatchTolerance = .01;
         /// <summary>What stands for a distance that is not a number, so a row stays plain JSON.</summary>
         internal const float NotFinite = 1e9f;
+        /// <summary>
+        /// How many times a face's gap to LOD0, in texels, the candidate with a gap allowance adds
+        /// to <see cref="WrongRegionTexels"/>. A point that lies off LOD0 projects onto it with
+        /// about that much play, so the nearest LOD0 point's UV2 is not exact there. 2 came out
+        /// of the offline comparison on the synthetic shapes (EXPERIMENTS.md); not tuned on furniture.
+        /// </summary>
+        internal const float GapAllowanceFactor = 2f;
 
         /// <summary>
         /// The error each level may make, as a share of LOD0's diagonal. The LOD core takes a
@@ -114,8 +121,8 @@ namespace SashaRX.UnityMeshLab.Tests
             public bool autoTunePerfect;
             public int shellsRejected, verticesTransferred, verticesTotal;
             public double milliseconds;
-            /// <summary>Per face, only when asked for: the distance from the reference, the distance from the nearest LOD0 point's UV2, the truth and the checks raised (a bit per entry of <see cref="checks"/>).</summary>
-            public float[] faceTexels, faceProjectionTexels;
+            /// <summary>Per face, only when asked for: the distance from the reference, the distance from the nearest LOD0 point's UV2, the face's gap to LOD0 in texels, the truth and the checks raised (a bit per entry of <see cref="checks"/>).</summary>
+            public float[] faceTexels, faceProjectionTexels, faceGapTexels;
             public int[] faceTruth, faceChecks;
             public int fileCount, caseCount, errorCount;
         }
@@ -291,10 +298,21 @@ namespace SashaRX.UnityMeshLab.Tests
         /// point with no LOD0 surface in reach makes both infinite. A face without area is 0.
         /// </summary>
         internal static void LodMatch(Case target, Vector2[] uv, int width, int height, out float[] share, out float[] texels)
+            => LodMatch(target, uv, width, height, out share, out texels, out _);
+
+        /// <summary>
+        /// The same, and <paramref name="gapTexels"/>: how far the face lies off LOD0, in texels
+        /// of LOD0's lightmap there. It is the farthest of the three points from its nearest
+        /// LOD0 point, times the mean texel density (texels per unit of length) of the LOD0
+        /// triangles they landed on. A face on LOD0's surface has 0; so has one with no LOD0
+        /// surface in reach, where the match itself is infinite.
+        /// </summary>
+        internal static void LodMatch(Case target, Vector2[] uv, int width, int height, out float[] share, out float[] texels,
+            out float[] gapTexels)
         {
             var source = target.source;
             int faces = target.triangles.Length / 3;
-            share = new float[faces]; texels = new float[faces];
+            share = new float[faces]; texels = new float[faces]; gapTexels = new float[faces];
             var bvh = new TriangleBvh(source.positions, target.sourceTriangles);
             Vector3 low = source.positions[0], high = low;
             foreach (var p in source.positions) { low = Vector3.Min(low, p); high = Vector3.Max(high, p); }
@@ -306,22 +324,45 @@ namespace SashaRX.UnityMeshLab.Tests
                 int a = target.triangles[f * 3], b = target.triangles[f * 3 + 1], c = target.triangles[f * 3 + 2];
                 Vector3 pa = target.positions[a], pb = target.positions[b], pc = target.positions[c];
                 if (!(Vector3.Cross(pb - pa, pc - pa).sqrMagnitude > 0)) continue;
+                double gap = 0, density = 0;
                 for (int sample = 0; sample < 3; sample++) {
                     float wa = sample == 0 ? .6f : .2f, wb = sample == 1 ? .6f : .2f, wc = sample == 2 ? .6f : .2f;
                     var hit = bvh.FindNearest(pa * wa + pb * wb + pc * wc, reach);
-                    if (hit.triangleIndex < 0) { share[f] = texels[f] = float.PositiveInfinity; break; }
+                    if (hit.triangleIndex < 0) { share[f] = texels[f] = float.PositiveInfinity; gap = 0; break; }
                     int t = hit.triangleIndex * 3;
+                    int sa = target.sourceTriangles[t], sb = target.sourceTriangles[t + 1], sc = target.sourceTriangles[t + 2];
                     var here = uv[a] * wa + uv[b] * wb + uv[c] * wc;
-                    var expected = source.uv2[target.sourceTriangles[t]] * hit.barycentric.x
-                        + source.uv2[target.sourceTriangles[t + 1]] * hit.barycentric.y
-                        + source.uv2[target.sourceTriangles[t + 2]] * hit.barycentric.z;
+                    var expected = source.uv2[sa] * hit.barycentric.x + source.uv2[sb] * hit.barycentric.y + source.uv2[sc] * hit.barycentric.z;
                     float distance = Texels(here, expected, width, height);
-                    if (float.IsInfinity(distance)) { share[f] = texels[f] = float.PositiveInfinity; break; }
+                    if (float.IsInfinity(distance)) { share[f] = texels[f] = float.PositiveInfinity; gap = 0; break; }
                     share[f] = Math.Max(share[f], (float)((here - expected).magnitude / scale));
                     texels[f] = Math.Max(texels[f], distance);
+                    gap = Math.Max(gap, Math.Sqrt(Math.Max(0f, hit.distSq)));
+                    density += TexelDensity(source.positions[sa], source.positions[sb], source.positions[sc],
+                        source.uv2[sa], source.uv2[sb], source.uv2[sc], width, height) / 3;
                 }
+                double allowance = gap * density;
+                gapTexels[f] = double.IsNaN(allowance) || double.IsInfinity(allowance) ? 0 : (float)allowance;
             }
         }
+
+        /// <summary>Texels per unit of length on one LOD0 triangle: the root of its lightmap area in texels over its area. 0 for a triangle without area.</summary>
+        internal static double TexelDensity(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc, int width, int height)
+        {
+            double area = Vector3.Cross(b - a, c - a).magnitude * .5;
+            if (!(area > 0)) return 0;
+            double ux = ((double)ub.x - ua.x) * width, uy = ((double)ub.y - ua.y) * height;
+            double vx = ((double)uc.x - ua.x) * width, vy = ((double)uc.y - ua.y) * height;
+            return Math.Sqrt(Math.Abs(ux * vy - uy * vx) * .5 / area);
+        }
+
+        /// <summary>
+        /// The candidate with a gap allowance: the LOD0 match in texels is over
+        /// <see cref="WrongRegionTexels"/> plus <see cref="GapAllowanceFactor"/> times the face's
+        /// gap to LOD0 in texels. A face with no LOD0 surface in reach is raised.
+        /// </summary>
+        internal static bool OverGapAllowance(float projectionTexels, float gapTexels)
+            => !(projectionTexels <= WrongRegionTexels + GapAllowanceFactor * gapTexels);
 
         /// <summary>
         /// Each check counted against the truth, and the faces no check of the tool raises.
@@ -449,7 +490,7 @@ namespace SashaRX.UnityMeshLab.Tests
             // Validate does not call this existing check. Without it Overlap is always zero.
             TransferValidator.DetectUv2Overlaps(mesh, uv, validation, result, log: false);
             var quality = TransferUvQuality.Measure(target.positions, target.triangles, uv, Vector2.one, Matrix4x4.identity);
-            LodMatch(target, uv, atlasWidth, atlasHeight, out var share, out var projection);
+            LodMatch(target, uv, atlasWidth, atlasHeight, out var share, out var projection, out var gap);
             if (result != null) {
                 row.shellsRejected = result.shellsRejected; row.verticesTransferred = result.verticesTransferred; row.verticesTotal = result.verticesTotal;
                 float coverage = result.verticesTotal > 0 ? (float)result.verticesTransferred / result.verticesTotal : 0;
@@ -464,10 +505,11 @@ namespace SashaRX.UnityMeshLab.Tests
             checks.Add(("stretch", Raised(faces, f => quality.faceAnisotropy[f] > AutoTuneScore.PerfectAnisotropy)));
             checks.Add(("lod0-match", Raised(faces, f => share[f] > LodMatchTolerance)));
             checks.Add(("candidate:lod0-match-1-texel", Raised(faces, f => projection[f] > WrongRegionTexels)));
+            checks.Add(("candidate:lod0-match-1-texel-gap", Raised(faces, f => OverGapAllowance(projection[f], gap[f]))));
             var unavailable = result == null ? new HashSet<string> { "shell-status", "validator:Stretched" } : null;
             Tally(row, truth, checks, perFace, unavailable);
             if (perFace) {
-                row.faceProjectionTexels = projection;
+                row.faceProjectionTexels = projection; row.faceGapTexels = gap;
                 for (int f = 0; f < faces; f++) if (float.IsInfinity(projection[f])) projection[f] = NotFinite;
             }
             return row;
