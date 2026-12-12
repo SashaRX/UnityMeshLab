@@ -1,0 +1,304 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>
+    /// The reference measure itself on hand-made sheets, then the whole run on the LOD
+    /// generator's test shapes: LOD0 onto itself, and levels reduced from it.
+    /// </summary>
+    public class SyntheticLodReferenceTests
+    {
+        const int Atlas = 512;
+
+        int iterations, fixes;
+        bool cap;
+
+        [SetUp]
+        public void SetUp()
+        {
+            iterations = GroupedShellTransfer.LastTopologyIterations; fixes = GroupedShellTransfer.LastTopologyFixed;
+            cap = GroupedShellTransfer.LastTopologyCapHit;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            GroupedShellTransfer.LastTopologyIterations = iterations; GroupedShellTransfer.LastTopologyFixed = fixes;
+            GroupedShellTransfer.LastTopologyCapHit = cap;
+        }
+
+        /// <summary>
+        /// Two unit squares side by side in the plane, each a lightmap chart of its own
+        /// (vertices 0-3 and 4-7, two triangles each). With <paramref name="apart"/> the first
+        /// square's triangles share no vertex: its diagonal is doubled, UV2 and all.
+        /// </summary>
+        static LodSurface Sheet(bool apart = false)
+        {
+            var positions = new List<Vector3>(); var uv0 = new List<Vector2>(); var uv2 = new List<Vector2>();
+            var normals = new List<Vector3>(); var triangles = new List<int>();
+            for (int square = 0; square < 2; square++) {
+                var chart = new Vector2(square * .5f, 0);
+                int a = Corner(square, 0, 0, chart), b = Corner(square, 1, 0, chart), c = Corner(square, 1, 1, chart), d = Corner(square, 0, 1, chart);
+                triangles.AddRange(new[] { a, b, c });
+                if (apart && square == 0) { a = Corner(square, 0, 0, chart); c = Corner(square, 1, 1, chart); }
+                triangles.AddRange(new[] { a, c, d });
+            }
+            return new LodSurface(positions.ToArray(), new[] { triangles.ToArray() }, normals.ToArray(), uv0.ToArray(), uv2.ToArray());
+
+            int Corner(int square, int i, int j, Vector2 chart)
+            {
+                positions.Add(new Vector3(square + i, j, 0)); normals.Add(Vector3.back);
+                uv0.Add(new Vector2((square + i) * .5f, j)); uv2.Add(chart + new Vector2(i, j) * .4f);
+                return positions.Count - 1;
+            }
+        }
+
+        [Test]
+        public void TheReferenceItselfIsAlignedOnEveryFace()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            var truth = SyntheticLodReference.Measure(target, target.reference, Atlas, Atlas);
+            Assert.AreEqual(4, truth.measured);
+            Assert.AreEqual(4, truth.aligned);
+            Assert.AreEqual(0f, truth.worstTexels);
+            Assert.That(truth.truth, Is.All.EqualTo(SyntheticLodReference.Truth.Aligned));
+        }
+
+        [Test]
+        public void AFaceIsClassedByItsFarthestCornerInTexels()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            var uv = (Vector2[])target.reference.Clone();
+            // Vertex 1 is in the first face alone, vertex 3 in the second alone; the atlas is twice as wide as high.
+            uv[1] += new Vector2(.5f / 512, 0);
+            uv[3] += new Vector2(0, 2f / 256);
+            var truth = SyntheticLodReference.Measure(target, uv, 512, 256);
+            Assert.AreEqual(.5f, truth.texels[0], 1e-3f);
+            Assert.AreEqual(2f, truth.texels[1], 1e-3f);
+            Assert.AreEqual(SyntheticLodReference.Truth.Shifted, truth.truth[0]);
+            Assert.AreEqual(SyntheticLodReference.Truth.WrongRegion, truth.truth[1]);
+            Assert.AreEqual(SyntheticLodReference.Truth.Aligned, truth.truth[2]);
+            Assert.AreEqual(SyntheticLodReference.Truth.Aligned, truth.truth[3]);
+            Assert.AreEqual((2, 1, 1), (truth.aligned, truth.shifted, truth.wrongRegion));
+            Assert.AreEqual(2f, truth.worstTexels, 1e-3f);
+        }
+
+        [Test]
+        public void AUvThatIsNotANumberReadsTheWrongRegion()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            var uv = (Vector2[])target.reference.Clone();
+            uv[1] = new Vector2(float.NaN, 0);
+            var truth = SyntheticLodReference.Measure(target, uv, Atlas, Atlas);
+            Assert.AreEqual(SyntheticLodReference.Truth.WrongRegion, truth.truth[0]);
+            Assert.AreEqual(SyntheticLodReference.NotFinite, truth.texels[0]);
+            Assert.AreEqual(1, truth.notFinite);
+            Assert.AreEqual(0f, truth.worstTexels, "The worst distance is over the faces that have one.");
+        }
+
+        [Test]
+        public void AFaceAcrossTwoLightmapChartsHasNoReference()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            target.triangles = new[] { 0, 1, 5 };
+            var truth = SyntheticLodReference.Measure(target, target.reference, Atlas, Atlas);
+            Assert.AreEqual(SyntheticLodReference.Truth.SplitReference, truth.truth[0]);
+            Assert.AreEqual((0, 1), (truth.measured, truth.splitReference));
+        }
+
+        [Test]
+        public void AFaceTurnedOverOrCollapsedInTheReferenceIsSetApart()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            target.triangles = new[] { 0, 2, 1, 0, 1, 1, 0, 1, 2 };
+            var truth = SyntheticLodReference.Measure(target, target.reference, Atlas, Atlas);
+            Assert.AreEqual(SyntheticLodReference.Truth.FoldedReference, truth.truth[0]);
+            Assert.AreEqual(SyntheticLodReference.Truth.FoldedReference, truth.truth[1]);
+            Assert.AreEqual(SyntheticLodReference.Truth.Aligned, truth.truth[2]);
+            Assert.AreEqual((1, 2), (truth.measured, truth.foldedReference));
+        }
+
+        [Test]
+        public void VerticesAtOnePointWithOneUv2AreOneChart()
+        {
+            var sheet = Sheet(apart: true);
+            var charts = SyntheticLodReference.Charts(sheet.positions, sheet.uv2, sheet.AllTriangles(), out var winding);
+            var first = sheet.AllTriangles().Take(6).Select(v => charts[v]).Distinct().ToArray();
+            var second = sheet.AllTriangles().Skip(6).Select(v => charts[v]).Distinct().ToArray();
+            Assert.AreEqual(1, first.Length, "The doubled diagonal does not cut the chart.");
+            Assert.AreEqual(1, second.Length);
+            Assert.AreNotEqual(first[0], second[0], "The two squares stay two charts.");
+            Assert.AreEqual(1, winding[first[0]]);
+
+            var target = SyntheticLodReference.Identity(sheet, "sheet");
+            Assert.AreEqual(4, SyntheticLodReference.Measure(target, target.reference, Atlas, Atlas).measured);
+        }
+
+        [Test]
+        public void ChecksAreCountedAgainstTheTruth()
+        {
+            var truth = new SyntheticLodReference.FaceTruth {
+                truth = new[] {
+                    SyntheticLodReference.Truth.WrongRegion, SyntheticLodReference.Truth.WrongRegion, SyntheticLodReference.Truth.Shifted,
+                    SyntheticLodReference.Truth.Aligned, SyntheticLodReference.Truth.Aligned, SyntheticLodReference.Truth.SplitReference },
+                texels = new float[6], measured = 5, aligned = 2, shifted = 1, wrongRegion = 2, splitReference = 1
+            };
+            var checks = new List<(string, bool[])> {
+                ("validator", new[] { true, false, false, true, false, true }),
+                ("validator:Inverted", new[] { true, false, false, false, false, false }),
+                ("candidate:nearer", new[] { false, true, true, false, false, false })
+            };
+            var row = new SyntheticLodReference.Row();
+            SyntheticLodReference.Tally(row, truth, checks, perFace: true);
+            Assert.AreEqual((1, 1, 1, 1), (row.wrongCaughtByAny, row.wrongMissedByAll, row.shiftedMissedByAll, row.alignedRaisedByAny),
+                "A check the tool does not have yet catches nothing for it.");
+            Assert.AreEqual((3, 1, 0, 1), (row.checks[0].raised, row.checks[0].onWrongRegion, row.checks[0].onShifted, row.checks[0].onAligned),
+                "A raise on a face without a reference is counted as raised only.");
+            Assert.IsTrue(row.checks[0].existing);
+            Assert.IsFalse(row.checks[2].existing);
+            Assert.AreEqual((2, 1, 1, 0), (row.checks[2].raised, row.checks[2].onWrongRegion, row.checks[2].onShifted, row.checks[2].onAligned));
+            Assert.AreEqual(new[] { 3, 4, 4, 1, 0, 1 }, row.faceChecks);
+            Assert.AreEqual(new[] { 2, 2, 1, 0, 0, 3 }, row.faceTruth);
+            Assert.AreEqual(row.wrongRegion, row.wrongCaughtByAny + row.wrongMissedByAll);
+        }
+
+        [Test]
+        public void TheLod0MatchReadsTheDistanceFromLod0sOwnUv2()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            SyntheticLodReference.LodMatch(target, target.reference, Atlas, Atlas, out var share, out var texels);
+            Assert.That(share, Is.All.LessThan(1e-5f));
+            Assert.That(texels, Is.All.LessThan(1e-2f));
+
+            // The first square's chart moved a tenth of the atlas to the side; the UV2 box is .9 by .4.
+            var uv = (Vector2[])target.reference.Clone();
+            for (int v = 0; v < 4; v++) uv[v] += new Vector2(.1f, 0);
+            SyntheticLodReference.LodMatch(target, uv, Atlas, Atlas, out share, out texels);
+            float diagonal = new Vector2(.9f, .4f).magnitude;
+            Assert.AreEqual(.1f / diagonal, share[0], 1e-4f);
+            Assert.AreEqual(51.2f, texels[1], 1e-2f);
+            Assert.Less(share[2], 1e-5f);
+            Assert.Greater(share[0], (float)SyntheticLodReference.LodMatchTolerance);
+        }
+
+        [Test]
+        public void AFaceFarFromLod0HasNoLod0Match()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            for (int v = 0; v < 4; v++) target.positions[v] += new Vector3(0, 0, 10);
+            SyntheticLodReference.LodMatch(target, target.reference, Atlas, Atlas, out var share, out var texels);
+            Assert.IsTrue(float.IsPositiveInfinity(share[0]) && float.IsPositiveInfinity(texels[1]));
+            Assert.Less(share[2], 1e-5f);
+        }
+
+        static IEnumerable<TestCaseData> Shapes()
+        {
+            yield return new TestCaseData("barrier").SetName("Barrier");
+            yield return new TestCaseData("box").SetName("Box");
+            yield return new TestCaseData("cylinder").SetName("Cylinder");
+            yield return new TestCaseData("sphere").SetName("Sphere");
+            yield return new TestCaseData("pieces").SetName("SphereWithSmallPieces");
+            yield return new TestCaseData("twins").SetName("TwoBoxesOnOneUv0");
+        }
+
+        /// <summary>
+        /// Two boxes side by side that read one region of the texture (the same UV0, as two
+        /// equal parts of one model often do) and have a half of the lightmap each. UV0 alone
+        /// does not say which half a face belongs to.
+        /// </summary>
+        static LodSurface Twins()
+        {
+            var box = LodTestShapes.Box();
+            int count = box.positions.Length;
+            var positions = new Vector3[count * 2]; var normals = new Vector3[count * 2];
+            var uv0 = new Vector2[count * 2]; var uv2 = new Vector2[count * 2];
+            for (int v = 0; v < count; v++) {
+                positions[v] = box.positions[v]; positions[count + v] = box.positions[v] + new Vector3(1.5f, 0, 0);
+                normals[v] = normals[count + v] = box.normals[v];
+                uv0[v] = uv0[count + v] = box.uv0[v];
+                uv2[v] = new Vector2(box.uv2[v].x * .5f, box.uv2[v].y);
+                uv2[count + v] = new Vector2(box.uv2[v].x * .5f + .5f, box.uv2[v].y);
+            }
+            var triangles = box.AllTriangles();
+            var all = new int[triangles.Length * 2];
+            for (int i = 0; i < triangles.Length; i++) { all[i] = triangles[i]; all[triangles.Length + i] = triangles[i] + count; }
+            return new LodSurface(positions, new[] { all }, normals, uv0, uv2);
+        }
+
+        static LodSurface Shape(string name) => name switch {
+            "barrier" => LodTestShapes.Barrier(),
+            "box" => LodTestShapes.Box(),
+            "cylinder" => LodTestShapes.Cylinder(),
+            "pieces" => LodTestShapes.SphereWithSmallPieces(),
+            "twins" => Twins(),
+            _ => LodTestShapes.Sphere()
+        };
+
+        static void Consistent(SyntheticLodReference.Row row)
+        {
+            Assert.AreEqual(row.triangles, row.faces);
+            Assert.AreEqual(row.faces, row.measured + row.splitReference + row.foldedReference, row.level);
+            Assert.AreEqual(row.measured, row.aligned + row.shifted + row.wrongRegion, row.level);
+            Assert.AreEqual(row.wrongRegion, row.wrongCaughtByAny + row.wrongMissedByAll, row.level);
+        }
+
+        /// <summary>
+        /// The control: LOD0's UV2 transferred onto LOD0. There is no reduction to blame here:
+        /// no face joins two charts, and on these shapes the transfer gives every face that has
+        /// a reference its own UV2 back. A face off here is the transfer's or the measure's.
+        /// </summary>
+        [TestCaseSource(nameof(Shapes))]
+        public void Lod0OntoItselfIsAligned(string shape)
+        {
+            var row = SyntheticLodReference.Run(SyntheticLodReference.Identity(Shape(shape), shape + " LOD0"), Atlas, Atlas);
+            TestContext.WriteLine(SyntheticLodReference.Describe(row));
+            Consistent(row);
+            Assert.AreEqual(0, row.splitReference);
+            Assert.AreEqual(row.measured, row.aligned, "Worst face: " + row.worstTexels + " texels.");
+        }
+
+        /// <summary>
+        /// Levels reduced from a test shape with their vertices kept in place: each is lighter
+        /// than the one before, takes every vertex from LOD0, and keeps a reference on its faces
+        /// while lightmap seams are kept. What each check raises on them is written to the
+        /// test's output; how well the transfer does is not asserted here.
+        /// </summary>
+        [TestCaseSource(nameof(Shapes))]
+        public void ReducedLevelsAreMeasuredAgainstLod0sUv2(string shape) => Reduced(shape, moved: false);
+
+        /// <summary>
+        /// The same levels as LOD Gen makes them by default, their kept vertices moved to hold
+        /// the shape: the reference is still LOD0's UV2 at the vertex each one was.
+        /// </summary>
+        [TestCaseSource(nameof(Shapes))]
+        public void LevelsWithMovedVerticesAreMeasuredAgainstTheUv2LodGenGives(string shape) => Reduced(shape, moved: true);
+
+        static void Reduced(string shape, bool moved)
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var source = Shape(shape);
+            var skipped = new List<string>();
+            var levels = SyntheticLodReference.Levels(source, shape, SyntheticLodReference.DefaultErrors, skipped, moved);
+            foreach (string line in skipped) TestContext.WriteLine("skipped " + line);
+            Assert.IsNotEmpty(levels, "No level came out lighter than LOD0.");
+            int before = source.TriangleCount;
+            foreach (var level in levels) {
+                Assert.Less(level.triangles.Length / 3, before, level.name);
+                before = level.triangles.Length / 3;
+                for (int v = 0; v < level.positions.Length; v++) {
+                    if (!moved) Assert.AreEqual(source.positions[level.vertexSource[v]], level.positions[v], level.name + ": a kept vertex stays where it was.");
+                    Assert.AreEqual(source.uv0[level.vertexSource[v]], level.uv0[v]);
+                    Assert.AreEqual(source.uv2[level.vertexSource[v]], level.reference[v]);
+                }
+                var row = SyntheticLodReference.Run(level, Atlas, Atlas);
+                TestContext.WriteLine(SyntheticLodReference.Describe(row));
+                Consistent(row);
+                Assert.AreEqual(moved ? SyntheticLodReference.Moved : SyntheticLodReference.Kept, row.profile);
+                Assert.AreEqual(0, row.splitReference, level.name + ": with lightmap seams kept no face joins two charts.");
+            }
+        }
+    }
+}
