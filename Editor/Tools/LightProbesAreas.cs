@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
             return areas;
         }
 
-        ProbeAreaScope AreaScope(bool force = false)
+        internal ProbeAreaScope AreaScope(bool force = false)
         {
             var set = Areas();
             double now = EditorApplication.timeSinceStartup;
@@ -86,14 +86,10 @@ namespace SashaRX.UnityMeshLab
                 || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt);
             if (needsRead && Event.current == null)
                 RefreshAreaScope();
-            else if (needsRead && !areaScopeQueued)
+            else if (needsRead && !areaScopeQueued && IsActive)
             {
                 areaScopeQueued = true;
-                Later(() =>
-                {
-                    areaScopeQueued = false;
-                    if (IsActive) RefreshAreaScope();
-                });
+                EditorApplication.delayCall += RefreshAreaScopeAfterGui;
             }
             return areaScope ?? (areaScope = new ProbeAreaScope());
         }
@@ -101,6 +97,7 @@ namespace SashaRX.UnityMeshLab
         // Resolve outside the GUI event; the next frame uses the newly read snapshot.
         void RefreshAreaScope()
         {
+            CancelAreaScopeRefresh();
             var set = Areas();
             areaScope = set.Resolve(SceneManager.GetActiveScene());
             areaScopeVersion = set.version;
@@ -111,6 +108,24 @@ namespace SashaRX.UnityMeshLab
             zoneTree = null;
             groupInfos = null;
             RequestRepaint?.Invoke();
+        }
+
+        // A synchronous read or leaving the tab supersedes the queued view refresh: do not read the scene twice.
+        internal void RefreshAreaScopeAfterGui()
+        {
+            // Removing a delayCall cannot remove a delegate from an invocation list the editor already captured.
+            if (!areaScopeQueued)
+                return;
+            CancelAreaScopeRefresh();
+            if (IsActive)
+                using (UiHoldMeter.Measure(ToolName + ": area scope"))
+                    RefreshAreaScope();
+        }
+
+        void CancelAreaScopeRefresh()
+        {
+            EditorApplication.delayCall -= RefreshAreaScopeAfterGui;
+            areaScopeQueued = false;
         }
 
         // The areas with only one street among them: the other streets are left for their own run.

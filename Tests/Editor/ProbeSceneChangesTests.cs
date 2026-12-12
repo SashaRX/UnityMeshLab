@@ -36,13 +36,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(ProbeSceneChanges.Matters(root.transform));
         }
 
-        [Test]
-        public void AChangedLightAndItsMovedParentMatter()
+        [TestCase(LightmapBakeType.Baked)]
+        [TestCase(LightmapBakeType.Mixed)]
+        [TestCase(LightmapBakeType.Realtime)]
+        public void AChangedLightAndItsMovedParentMatter(LightmapBakeType bakeType)
         {
             var lamp = Child("Lamp", typeof(Light));
+            lamp.GetComponent<Light>().lightmapBakeType = bakeType;
             Assert.IsTrue(ProbeSceneChanges.Matters(lamp.transform));
             Assert.IsTrue(ProbeSceneChanges.Matters(lamp.GetComponent<Light>()));
             Assert.IsTrue(ProbeSceneChanges.Matters(root.transform));
+        }
+
+        [Test]
+        public void AMovedParentOfAnInactiveLightMatters()
+        {
+            var lamp = Child("Lamp", typeof(Light));
+            lamp.SetActive(false);
+            lamp.GetComponent<Light>().enabled = false;
+            Assert.IsTrue(ProbeSceneChanges.Matters(root.transform), "A later edit may enable this light.");
+            Assert.IsTrue(ProbeSceneChanges.Matters(lamp.GetComponent<Light>()));
+        }
+
+        [Test]
+        public void AProbeGroupDoesNotHideALightUnderIt()
+        {
+            root.AddComponent<LightProbeGroup>();
+            Child("Lamp", typeof(Light));
+            Assert.IsTrue(ProbeSceneChanges.Matters(root));
+            Assert.IsTrue(ProbeSceneChanges.Matters(root.transform));
+            Assert.IsFalse(ProbeSceneChanges.Matters(root.GetComponent<LightProbeGroup>()), "Writing just the probe group is still harmless.");
         }
 
         [Test]

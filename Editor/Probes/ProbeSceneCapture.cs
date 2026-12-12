@@ -113,14 +113,31 @@ namespace SashaRX.UnityMeshLab
             return lamps;
         }
 
-        // Only the light's own renderer subtree (or its immediate model parent) is eligible to be passed.
+        // An explicit object boundary only: a light with its own meshes, a model ancestor, or one object filed under an
+        // object container. A shared room/props folder must not let the ray pass an unrelated nearby object as a fixture.
         private static int[] FixtureRenderers(Transform light, ProbeSceneRules rules)
         {
             var fixture = light;
-            var parent = light.parent;
-            if (parent != null && (parent.TryGetComponent<MeshRenderer>(out _) || parent.TryGetComponent<LODGroup>(out _))
-                && !rules.IsArchitecture(parent))
-                fixture = parent;
+            for (var current = light; current != null; current = current.parent)
+            {
+                if (rules.IsZone(current) || rules.IsOpenGround(current)
+                    || rules.objectContainers != null && rules.objectContainers.Contains(current.name)
+                    || rules.architectureContainers != null && rules.architectureContainers.Contains(current.name))
+                {
+                    if (current == light)
+                        return Array.Empty<int>();
+                    break;
+                }
+                bool model = current.TryGetComponent<MeshRenderer>(out _) || current.TryGetComponent<LODGroup>(out _);
+                bool filedObject = current.parent != null && rules.objectContainers != null && rules.objectContainers.Contains(current.parent.name);
+                // A bulb can render itself and still belong to a larger fixture with a sibling shade. Prefer that nearest
+                // explicit ancestor before falling back to the light's own subtree, including through socket/helper nodes.
+                if (current != light && (model || filedObject))
+                {
+                    fixture = current;
+                    break;
+                }
+            }
             return fixture.GetComponentsInChildren<MeshRenderer>(false)
                 .Where(renderer => renderer.enabled && !rules.IsIgnored(renderer.transform) && !rules.IsArchitecture(renderer.transform))
                 .Select(renderer => renderer.GetInstanceID()).ToArray();

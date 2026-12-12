@@ -212,6 +212,22 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.Contains(report.Groups, building);
         }
 
+        [Test]
+        public void AnExplicitlyNamedLargeRoomKeepsPriorityOverTheOpenGroundHeuristic()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int a = Room(nodes, "Area_North", level, Vector3.zero, named: true);
+            int b = Room(nodes, "Area_South", level, new Vector3(10f, 0f, 0f), named: true);
+            int large = Room(nodes, "Area_Hangar", level, Vector3.zero, 60f, 60f, named: true);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b, large }, report.Rooms.Select(room => room.node));
+            Assert.AreEqual(3, report.Named);
+            Assert.IsEmpty(report.OpenGround, "An explicit room remains a room even when its footprint surrounds its neighbours");
+        }
+
         // What the rules call open ground is never read for rooms, whatever it holds.
         [Test]
         public void OpenGroundByTheRulesIsNotReadForRooms()
@@ -385,42 +401,72 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { kitchen.transform, named.transform }, rooms);
         }
 
-        [Test]
-        public void TheReaderKeepsTheBoundsOfOpenGroundBesideASingleBuilding()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheReaderKeepsTheBoundsOfOpenGroundBesideASingleBuilding(bool surroundsBuilding)
         {
             var level = Track(new GameObject("Level_OpenGroundTest"));
-            var building = SceneRoom("Building", level.transform, new Vector3(7200f, 0f, 7000f));
+            var at = new Vector3(7200f, 0f, 7000f);
+            var building = SceneRoom("Building", level.transform, at);
             var ground = new GameObject("OutdoorArea");
             ground.transform.SetParent(level.transform, false);
-            Piece(ground.transform, new Vector3(7250f, 0f, 7000f), new Vector3(20f, .2f, 20f));
+            var floor = Piece(ground.transform, surroundsBuilding ? at : new Vector3(7250f, 0f, 7000f),
+                surroundsBuilding ? new Vector3(100f, .2f, 100f) : new Vector3(20f, .2f, 20f));
             var rules = new ProbeSceneRules();
             rules.openGroundContainers.Add("OutdoorArea");
             var read = ProbeSceneStructureReader.Read(level.scene, rules);
             int groundIndex = read.Objects.IndexOf(ground.transform);
+            Assert.GreaterOrEqual(groundIndex, 0);
             Assert.IsTrue(read.Nodes[groundIndex].hasBounds);
+            Assert.AreEqual(floor.GetComponent<MeshRenderer>().bounds, read.Nodes[groundIndex].bounds);
             Assert.AreEqual(0, read.Nodes[groundIndex].renderers, "Ground bounds are not room shell counts");
+            Assert.AreEqual(0f, read.Nodes[groundIndex].floor);
+            Assert.AreEqual(-1, read.Objects.IndexOf(floor.transform), "Open ground remains a leaf of the analysis");
             var report = ProbeSceneStructure.Analyse(read.Nodes);
             Assert.IsTrue(report.Rooms.Any(room => read.Objects[room.node] == building.transform));
             Assert.IsFalse(report.Rooms.Any(room => read.Objects[room.node] == level.transform));
             CollectionAssert.Contains(report.OpenGround, groundIndex);
+
+            var set = new ProbeAreaSet();
+            set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, structure = true });
+            var scope = set.Resolve(level.scene);
+            Assert.IsTrue(scope.Rooms.Contains(building.transform));
+            Assert.IsFalse(scope.Rooms.Contains(level.transform), "By structure must not take the entire level as the room");
+            Assert.IsFalse(scope.Rooms.Contains(ground.transform));
         }
 
-        [Test]
-        public void TheReaderOmitsExcludedDescendantsInsideAModel()
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void TheReaderOmitsExcludedDescendantsInsideAModel(bool lodRoot, bool excludeParent)
         {
-            var model = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            var model = Track(lodRoot ? new GameObject() : GameObject.CreatePrimitive(PrimitiveType.Cube));
             model.name = "Model_ExclusionTest";
             model.transform.position = new Vector3(7300f, 0f, 7000f);
+            if (lodRoot)
+                model.AddComponent<LODGroup>();
+            var kept = lodRoot ? Piece(model.transform, model.transform.position, Vector3.one) : model;
             var branch = new GameObject("Excluded");
             branch.transform.SetParent(model.transform, false);
-            Piece(branch.transform, new Vector3(7400f, 0f, 7000f), new Vector3(20f, .2f, 20f));
+            var excluded = Piece(branch.transform, new Vector3(7400f, 0f, 7000f), new Vector3(20f, .2f, 20f));
+            var rules = new ProbeSceneRules();
+            var unfiltered = ProbeSceneStructureReader.Read(model.scene, rules);
+            var all = unfiltered.Nodes[unfiltered.Objects.IndexOf(model.transform)];
+            Assert.AreEqual(2, all.renderers, "The descendant participates when it has not been excluded");
+            Assert.AreEqual(1, all.slabs);
+            Assert.AreEqual(400f, all.floor, .001f);
+
             var scope = new ProbeAreaScope();
-            scope.Excluded.Add(branch.transform);
-            var read = ProbeSceneStructureReader.Read(model.scene, new ProbeSceneRules().WithAreas(scope));
+            scope.Excluded.Add(excludeParent ? branch.transform : excluded.transform);
+            var read = ProbeSceneStructureReader.Read(model.scene, rules.WithAreas(scope));
             var node = read.Nodes[read.Objects.IndexOf(model.transform)];
             Assert.AreEqual(1, node.renderers);
             Assert.AreEqual(0, node.slabs);
+            Assert.AreEqual(0f, node.floor, "The excluded descendant must not enlarge its model's floor area");
             Assert.Less(node.bounds.size.x, 2f);
+            Assert.AreEqual(kept.GetComponent<MeshRenderer>().bounds, node.bounds);
+            Assert.AreEqual(-1, read.Objects.IndexOf(excluded.transform), "Descendants stay folded into their model");
         }
 
         // A Rooms area that reads the structure: the rooms no rule names are the area's, read at every resolve, and what holds
@@ -511,13 +557,14 @@ namespace SashaRX.UnityMeshLab.Tests
             return room;
         }
 
-        private static void Piece(Transform parent, Vector3 at, Vector3 size)
+        private static GameObject Piece(Transform parent, Vector3 at, Vector3 size)
         {
             var piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
             piece.name = "Piece";
             piece.transform.SetParent(parent, false);
             piece.transform.position = at;
             piece.transform.localScale = size;
+            return piece;
         }
 
         private T Track<T>(T created) where T : Object

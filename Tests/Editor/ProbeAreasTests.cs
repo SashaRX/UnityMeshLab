@@ -396,6 +396,48 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(outside.Excluded.Any(box => box.ContainsXZ(new Vector3(6504f, 0f, 6500f))));
         }
 
+        [Test]
+        public void AClippedRoomStillBlocksOpenSpaceWhenItsCentreIsOutsideTheVolume()
+        {
+            var room = Track(new GameObject("Area_ClippedRoomTest"));
+            var shell = Track(new GameObject("StaticModules"));
+            shell.transform.SetParent(room.transform, false);
+            var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            floor.transform.SetParent(shell.transform, false);
+            floor.transform.position = new Vector3(7005f, -.1f, 7005f);
+            floor.transform.localScale = new Vector3(10f, .2f, 10f);
+            var roof = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            roof.transform.SetParent(shell.transform, false);
+            roof.transform.position = new Vector3(7005f, 3.1f, 7005f);
+            roof.transform.localScale = new Vector3(10f, .2f, 10f);
+            var street = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            street.transform.position = new Vector3(7011f, -.1f, 7005f);
+            street.transform.localScale = new Vector3(2f, .2f, 10f);
+            Physics.SyncTransforms();
+            var areas = new ProbeAreaScope();
+            areas.VolumeBoxes.Add(new Bounds(new Vector3(7010f, 1.5f, 7005f), new Vector3(4f, 4f, 10f)));
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            var scene = room.scene;
+            var navMesh = Square(new Vector3(7008f, 0f, 7001f), 4f).ToList();
+
+            Assert.IsFalse(ProbeSceneCapture.ZoneBoxes(scene, rules).Any(zone => zone.zone == room.transform), "The room is not selected for interior calculation");
+            var scope = ProbeOutdoorScope.Read(scene, rules, null, new ProbeOutdoorSettings(), navMesh, "test ground");
+            var inside = new Vector3(7009f, .5f, 7003f);
+            Assert.IsTrue(scope.Interiors.Any(box => new Bounds((box.min + box.max) * .5f, box.max - box.min).Contains(inside)),
+                "The intersecting part of the room remains an interior");
+            Assert.AreEqual(1, scope.Volume.Count);
+
+            var colliders = ProbeColliderCapture.Capture(scene, scope.Region, rules);
+            var geometry = new ProbeGeometryIndex(colliders.Triangles, System.Threading.CancellationToken.None);
+            var surface = ProbeOutdoorSurface.Build(geometry, new ProbeBox(scope.Region.min, scope.Region.max), navMesh, scope.Interiors,
+                new ProbeOutdoorSettings(), System.Threading.CancellationToken.None, scope.Excluded, scope.Volume);
+            surface.MarkCover(geometry, new ProbeOutdoorSettings(), System.Threading.CancellationToken.None);
+            int span = surface.SpanAt(inside, 1f);
+            Assert.GreaterOrEqual(span, 0, "The roofed room has ground to classify");
+            Assert.IsTrue(surface.Spans[span].interior);
+            Assert.IsFalse(ProbeOutdoorSurface.Open(surface.Spans[span]), "Open Space must not place street probes inside this room");
+        }
+
         // The open space ends at the volume's sides, and what its region still holds outside the volume's boxes is closed.
         [Test]
         public void TheOpenSpaceIsCutToTheVolume()

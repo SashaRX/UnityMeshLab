@@ -1,0 +1,290 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The Areas view requests a scope without reading the scene from its GUI event. A calculation still reads it afresh.
+    public sealed class ProbeAreaUiRegressionTests
+    {
+        readonly List<Scene> scenes = new List<Scene>();
+        Scene previousScene;
+        Event previousEvent;
+        LightProbesTool tool;
+        string previousPreferences;
+        string PreferencesKey => MeshLabWindowPreferences.Key("LightProbes");
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousScene = SceneManager.GetActiveScene();
+            previousEvent = Event.current;
+            Event.current = null;
+            previousPreferences = EditorPrefs.HasKey(PreferencesKey) ? EditorPrefs.GetString(PreferencesKey) : null;
+            NewScene();
+            tool = new LightProbesTool();
+            tool.OnActivate(null, null);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            Event.current = null;
+            if (tool != null)
+            {
+                tool.OnDeactivate();
+                tool.OnWindowClosing();
+            }
+            if (previousPreferences == null) EditorPrefs.DeleteKey(PreferencesKey);
+            else EditorPrefs.SetString(PreferencesKey, previousPreferences);
+            if (previousScene.IsValid() && previousScene.isLoaded)
+                SceneManager.SetActiveScene(previousScene);
+            foreach (var scene in scenes)
+                if (scene.IsValid() && scene.isLoaded)
+                    EditorSceneManager.CloseScene(scene, true);
+            scenes.Clear();
+            Event.current = previousEvent;
+        }
+
+        void NewScene()
+        {
+            var scene = SceneManager.CreateScene("ProbeAreaUi_" + Guid.NewGuid().ToString("N"));
+            scenes.Add(scene);
+            SceneManager.SetActiveScene(scene);
+        }
+
+        int PendingReads => EditorApplication.delayCall?.GetInvocationList().Count(callback =>
+            ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui)) ?? 0;
+
+        ProbeAreaScope DrawScope(EventType type = EventType.Layout, bool force = false)
+        {
+            var previous = Event.current;
+            Event.current = new Event { type = type };
+            try { return tool.AreaScope(force); }
+            finally { Event.current = previous; }
+        }
+
+        ProbeArea ByStructure(bool enabled = true)
+        {
+            var area = new ProbeArea { name = "By structure", kind = ProbeAreaKind.Rooms, structure = true, enabled = enabled };
+            tool.Areas().areas.Add(area);
+            return area;
+        }
+
+        [TestCase(EventType.Layout)]
+        [TestCase(EventType.Repaint)]
+        public void DrawingDefersStructureAndObjectReadsAndCoalescesTheRequests(EventType type)
+        {
+            var room = Room("Unlisted room", Vector3.zero);
+            ByStructure();
+            var street = new GameObject("Street marker");
+            var item = new ProbeAreaObject { path = street.name };
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, objects = new List<ProbeAreaObject> { item } });
+
+            var pending = DrawScope(type);
+            Assert.IsNull(item.found, "Even resolving an area object is deferred until after the GUI event.");
+            Assert.IsFalse(pending.Rooms.Contains(room.transform));
+            Assert.AreSame(pending, DrawScope(type), "One frame uses the same snapshot.");
+            Assert.AreEqual(1, PendingReads, "Several views request one read, not one full scene analysis per view.");
+
+            tool.RefreshAreaScopeAfterGui();
+            Assert.AreEqual(0, PendingReads);
+            var read = DrawScope(type);
+            Assert.IsTrue(read.Rooms.Contains(room.transform), "The deferred read includes rooms inferred from real geometry.");
+            Assert.AreEqual(street.transform, item.found);
+            Assert.AreEqual(0, PendingReads, "Drawing a current snapshot queues no work.");
+        }
+
+        [Test]
+        public void AChangedAreaKeepsItsSnapshotUntilTheDeferredRead()
+        {
+            var first = new GameObject("Chosen_first");
+            var set = tool.Areas();
+            set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
+            var before = tool.AreaScope();
+            Assert.IsTrue(before.Streets.Contains(first.transform));
+
+            first.name = "Not chosen";
+            var second = new GameObject("Chosen_second");
+            set.version++;
+            Assert.AreSame(before, DrawScope());
+            Assert.IsFalse(before.Streets.Contains(second.transform), "Drawing did not rescan the hierarchy.");
+            Assert.AreEqual(1, PendingReads);
+
+            tool.RefreshAreaScopeAfterGui();
+            CollectionAssert.AreEquivalent(new[] { second.transform }, DrawScope().Streets);
+        }
+
+        [Test]
+        public void AForcedReadKeepsTheGuiSnapshotAndReadsFreshRulesOutsideGui()
+        {
+            var first = new GameObject("Chosen_first");
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
+            var before = tool.AreaScope();
+            first.name = "Not chosen";
+            var second = new GameObject("Chosen_second");
+
+            // A room-list refresh can require current rules before the areas' own throttle expires. It still cannot scan in GUI.
+            Assert.AreSame(before, DrawScope(force: true));
+            Assert.AreEqual(1, PendingReads);
+            Assert.IsFalse(before.Streets.Contains(second.transform));
+
+            var current = tool.AreaScope(force: true);
+            CollectionAssert.AreEquivalent(new[] { second.transform }, current.Streets);
+            Assert.AreEqual(0, PendingReads, "The synchronous force read supersedes the queued view refresh.");
+            Assert.AreSame(current, DrawScope());
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ACapturedCallbackDoesNotReadAgainAfterASynchronousRefresh(bool beforeRun)
+        {
+            var first = new GameObject("Chosen_first");
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
+            DrawScope();
+            // EditorApplication may already hold this invocation list when an earlier callback starts a synchronous read.
+            var captured = EditorApplication.delayCall.GetInvocationList().Cast<EditorApplication.CallbackFunction>()
+                .Single(callback => ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui));
+            if (beforeRun)
+                tool.RefreshBeforeRun();
+            else
+                tool.AreaScope(force: true);
+            var fresh = tool.AreaScope();
+            CollectionAssert.AreEquivalent(new[] { first.transform }, fresh.Streets);
+            Assert.AreEqual(0, PendingReads);
+
+            var second = new GameObject("Chosen_second");
+            captured();
+            Assert.AreSame(fresh, tool.AreaScope(), "The captured callback was cancelled even though the tab remains active.");
+            Assert.IsFalse(fresh.Streets.Contains(second.transform), "No second hierarchy read ran after the synchronous snapshot.");
+            Assert.AreEqual(0, PendingReads);
+        }
+
+        [Test]
+        public void ACalculationReadsFreshStructureEvenBeforeThePendingViewRead()
+        {
+            ByStructure();
+            DrawScope();
+            Assert.AreEqual(1, PendingReads);
+            var first = Room("First unlisted room", Vector3.zero);
+
+            tool.RefreshBeforeRun();
+            Assert.AreEqual(0, PendingReads, "The run's synchronous read supersedes the pending view read.");
+            Assert.IsTrue(tool.AreaScope().Rooms.Contains(first.transform));
+
+            // No editor update, hierarchy event or area version bump between the new room and the next run.
+            var second = Room("Second unlisted room", Vector3.right * 10f);
+            tool.RefreshBeforeRun();
+            CollectionAssert.AreEquivalent(new[] { first.transform, second.transform }, tool.AreaScope().Rooms);
+        }
+
+        [Test]
+        public void ASceneSwitchNeverDrawsThePreviousScenesAreaScope()
+        {
+            var first = new GameObject("Chosen_first");
+            var firstSet = tool.Areas();
+            firstSet.areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
+            var before = tool.AreaScope();
+            firstSet.version++;
+            DrawScope();
+            Assert.AreEqual(1, PendingReads);
+
+            NewScene();
+            var second = new GameObject("Chosen_second");
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
+            var pending = DrawScope();
+            Assert.AreNotSame(before, pending);
+            Assert.IsFalse(pending.Streets.Contains(first.transform));
+            Assert.AreEqual(1, PendingReads);
+
+            tool.RefreshAreaScopeAfterGui();
+            CollectionAssert.AreEquivalent(new[] { second.transform }, DrawScope().Streets);
+        }
+
+        [Test]
+        public void LeavingTheTabCancelsItsReadAndTheCallbackDoesNotReviveIt()
+        {
+            var marker = new GameObject("Unread marker");
+            var item = new ProbeAreaObject { path = marker.name };
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, objects = new List<ProbeAreaObject> { item } });
+            DrawScope();
+            Assert.AreEqual(1, PendingReads);
+
+            tool.OnDeactivate();
+            Assert.AreEqual(0, PendingReads);
+            tool.RefreshAreaScopeAfterGui();
+            Assert.IsNull(item.found, "A callback already handed to the editor must also respect deactivation.");
+            tool.OnWindowClosing();
+            Assert.AreEqual(0, PendingReads);
+        }
+
+        [Test]
+        public void TakingStructureRoomsReenablesTheExistingAreaWithoutLosingItsContents()
+        {
+            var room = Room("Unlisted room", Vector3.zero);
+            var area = ByStructure(enabled: false);
+            area.name = "My rooms";
+            var box = new ProbeAreaBox { center = Vector3.right * 20f };
+            var reference = new ProbeAreaObject { path = "Missing manual room" };
+            area.boxes.Add(box);
+            area.objects.Add(reference);
+            var set = tool.Areas();
+            Assert.IsFalse(LightProbesTool.StructureRoomsTaken(set), "The view must offer Take These Rooms again.");
+            Assert.IsFalse(set.Resolve(SceneManager.GetActiveScene()).Rooms.Contains(room.transform));
+
+            tool.TakeStructureRooms();
+            Assert.AreSame(area, set.areas.Single());
+            Assert.IsTrue(LightProbesTool.StructureRoomsTaken(set));
+            Assert.AreEqual("My rooms", area.name);
+            Assert.AreSame(box, area.boxes.Single());
+            Assert.AreSame(reference, area.objects.Single());
+            Assert.IsTrue(set.Resolve(SceneManager.GetActiveScene()).Rooms.Contains(room.transform));
+            int version = set.version;
+            tool.TakeStructureRooms();
+            Assert.AreEqual(version, set.version, "Taking already active structure rooms is a no-op.");
+            Assert.AreEqual(1, set.areas.Count);
+        }
+
+        [Test]
+        public void AStructureFlagOnAnotherKindDoesNotHideTakingRooms()
+        {
+            var street = new ProbeArea { kind = ProbeAreaKind.Street, structure = true };
+            var set = tool.Areas();
+            set.areas.Add(street);
+            Assert.IsFalse(LightProbesTool.StructureRoomsTaken(set));
+
+            tool.TakeStructureRooms();
+            Assert.AreEqual(2, set.areas.Count);
+            Assert.AreSame(street, set.areas[0]);
+            Assert.IsTrue(set.areas[1].enabled);
+            Assert.AreEqual(ProbeAreaKind.Rooms, set.areas[1].kind);
+            Assert.IsTrue(LightProbesTool.StructureRoomsTaken(set));
+        }
+
+        static GameObject Room(string name, Vector3 at)
+        {
+            var room = new GameObject(name);
+            var shell = new GameObject("Shell");
+            shell.transform.SetParent(room.transform, false);
+            Piece(shell.transform, at, new Vector3(4f, .2f, 4f));
+            Piece(shell.transform, at + new Vector3(0f, 1.5f, 2f), new Vector3(4f, 3f, .2f));
+            Piece(shell.transform, at + new Vector3(0f, 1.5f, -2f), new Vector3(4f, 3f, .2f));
+            Piece(shell.transform, at + new Vector3(2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+            Piece(shell.transform, at + new Vector3(-2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+            return room;
+        }
+
+        static void Piece(Transform parent, Vector3 at, Vector3 size)
+        {
+            var piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            piece.transform.SetParent(parent, false);
+            piece.transform.position = at;
+            piece.transform.localScale = size;
+        }
+    }
+}

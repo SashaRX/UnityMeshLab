@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab
         {
             var set = Areas();
             var report = structureOf == SceneManager.GetActiveScene() ? structure : null;
-            bool taken = set.areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure);
+            bool taken = StructureRoomsTaken(set);
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button(report == null ? "Analyse Structure" : "Analyse Again", StructureHelp, UiRole.Check, null, GUILayout.ExpandWidth(false)))
@@ -128,7 +128,7 @@ namespace SashaRX.UnityMeshLab
             var settings = ProbeSceneStructureReader.SettingsFor(rules);
             structure = ProbeSceneStructure.Analyse(structureRead.Nodes, settings);
             // With the rooms taken by structure, what holds their walls and floors is read as the shell: not a problem any more.
-            if (Areas().areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure))
+            if (StructureRoomsTaken(Areas()))
             {
                 settings.ShellContainers.AddRange(structure.Containers.Where(container => container.content == ProbeStructureContent.Shell)
                     .Select(container => container.name));
@@ -141,11 +141,14 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
+        internal static bool StructureRoomsTaken(ProbeAreaSet set) =>
+            set.areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure);
+
         // One Rooms area that reads the rooms from the structure; the areas already there are kept.
-        void TakeStructureRooms()
+        internal void TakeStructureRooms()
         {
             var set = Areas();
-            if (set.areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure))
+            if (StructureRoomsTaken(set))
                 return;
             int existing = set.areas.FindIndex(area => area.kind == ProbeAreaKind.Rooms && area.structure);
             if (existing < 0)

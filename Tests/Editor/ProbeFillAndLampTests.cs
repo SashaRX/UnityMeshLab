@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
@@ -132,6 +133,38 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Less((lamp[0].position - scene.At(new Vector3(Side - 1.2f, 1.5f, 4f))).magnitude, .05f, lamp[0].reason);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ANearbyWallOrAnotherObjectsMeshStopsTheLampRay(bool architecture)
+        {
+            var scene = Hall(Matrix4x4.identity);
+            int barrier = scene.Source("Area_A", architecture, "Barrier", 3f, .05f);
+            // Even a renderer identified as the fixture is never passed when it is architecture; a foreign renderer has another ID.
+            scene.Sources[barrier].rendererId = architecture ? 42 : 43;
+            scene.Box(new Vector3(4f, 0f, 0f), new Vector3(4.05f, Height, Side), barrier);
+            var lamps = new[] { new ProbeLamp("Fixture/Spot", new Vector3(3.8f, 1.5f, 4f), Vector3.right, 10f, new[] { 42 }) };
+            var candidates = Generate(scene, new ProbeCandidateSettings(), lamps);
+            var lamp = candidates.Single(candidate => candidate.purpose == ProbeCandidatePurpose.Lamp);
+
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, lamp.status, Describe(candidates));
+            StringAssert.StartsWith("The lamp is 0.20 m from what it lights", lamp.check);
+            Assert.Less(lamp.position.x, 4f, "No probe may be placed behind the first surface by skipping it as a shade.");
+        }
+
+        [Test]
+        public void ACloseMeshIsNotAssumedToBeTheFixtureWithoutOwnership()
+        {
+            var scene = Hall(Matrix4x4.identity);
+            int shade = scene.Source("Area_A", false, "Shade", .2f, .2f);
+            scene.Box(new Vector3(3.9f, 2.6f, 3.9f), new Vector3(4.1f, 2.8f, 4.1f), shade);
+            var lamps = new[] { new ProbeLamp("Lamp", new Vector3(4f, 2.7f, 4f), Vector3.down, 6f) };
+            var candidates = Generate(scene, new ProbeCandidateSettings(), lamps);
+            var lamp = candidates.Single(candidate => candidate.purpose == ProbeCandidatePurpose.Lamp);
+
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, lamp.status, Describe(candidates));
+            StringAssert.StartsWith("The lamp is 0.10 m from what it lights", lamp.check);
+        }
+
         [TestCaseSource(nameof(Worlds))]
         public void LampsWithNoPoolAreRejectedWithTheReason(Matrix4x4 world)
         {
@@ -228,6 +261,65 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(report.Points.All(point => volume.Contains(point.position)));
         }
 
+        [TestCaseSource(nameof(Worlds))]
+        public void ALampRemovedByACornerDoesNotRemoveTheNextLampsProbe(Matrix4x4 world)
+        {
+            var scene = Hall(world);
+            var lamps = new[]
+            {
+                // The first pool is within MinSpacing of the bottom corner; the second is 0.8 m farther along the wall.
+                new ProbeLamp("First", scene.At(new Vector3(.25f, .8f, .25f)), Vector3.down, 6f),
+                new ProbeLamp("Second", scene.At(new Vector3(1.05f, .8f, .25f)), Vector3.down, 6f),
+            };
+            var candidates = Generate(scene, new ProbeCandidateSettings(), lamps);
+            var first = candidates.Single(candidate => candidate.purpose == ProbeCandidatePurpose.Lamp && candidate.reason.Contains("First"));
+            var second = candidates.Single(candidate => candidate.purpose == ProbeCandidatePurpose.Lamp && candidate.reason.Contains("Second"));
+
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, first.status, Describe(candidates));
+            StringAssert.StartsWith("Closer than", first.check, "The control must exercise common spacing, not rejection of an invalid pool.");
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, second.status, Describe(candidates));
+            Assert.AreEqual(1, Accepted(candidates, ProbeCandidatePurpose.Lamp).Count);
+        }
+
+        [Test]
+        public void FillClearanceIsMeasuredFromTheSurfaceNotTheOccupiedCellCentre()
+        {
+            var bounds = new Bounds(new Vector3(1f, 1.5f, 1f), new Vector3(2f, 3f, 2f));
+            var grid = new ProbeVoxelGrid(bounds, .2f, 2000);
+            var zones = new List<ProbeSpaceZone> { new ProbeSpaceZone { name = "Area_A", selected = true, bounds = bounds } };
+            var space = (ProbeSpaceAnalysis)System.Activator.CreateInstance(typeof(ProbeSpaceAnalysis), BindingFlags.Instance | BindingFlags.NonPublic,
+                null, new object[] { grid, zones }, null);
+            // A wall just inside the far face of its occupied cells: the centre-distance overestimates the actual gap by ~half a cell.
+            for (int z = 0; z < grid.SizeZ; z++)
+            for (int x = 0; x < grid.SizeX; x++)
+            for (int y = 0; y < grid.SizeY; y++)
+            {
+                int cell = grid.Index(x, y, z);
+                if (x == 0 || y == 0)
+                    grid.Solid[cell] = (byte)ProbeGeometryClass.Architecture;
+                else
+                {
+                    space.State[cell] = (byte)(ProbeCellStates.Free | ProbeCellStates.Reachable);
+                    space.ReachZone[cell] = 0;
+                }
+            }
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int shell = scene.Source("Area_A", true, "Shell", 3f, .199f);
+            scene.Box(Vector3.zero, new Vector3(.199f, 3f, 2f), shell);
+            scene.Box(Vector3.zero, new Vector3(2f, .199f, 2f), shell);
+            var geometry = scene.Build();
+            var settings = new ProbeCandidateSettings { FillSpacing = .5f, FillStep = .2f, FillClearance = .6f, FillLimit = 1 };
+            var candidates = new List<ProbeCandidate>();
+            var distances = space.Distance(space.Blocked, true, CancellationToken.None);
+            typeof(ProbeCandidateGenerator).GetMethod("AddFill", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { space, geometry, distances, settings, candidates, CancellationToken.None });
+
+            var fill = Accepted(candidates, ProbeCandidatePurpose.Fill);
+            Assert.AreEqual(1, fill.Count, "There is still usable floor beyond the clearance band.");
+            Assert.IsTrue(geometry.Nearest(fill[0].position, 3f, out var hit));
+            Assert.GreaterOrEqual(hit.distance, settings.FillClearance - .001f, "Measure against actual triangles, not the voxel centres.");
+        }
+
         // The fill counts the lamps' probes: a lamp over the middle of the hall leaves no place for a fill probe there.
         [TestCaseSource(nameof(Worlds))]
         public void FillLeavesTheMiddleToTheLampThatLightsIt(Matrix4x4 world)
@@ -283,6 +375,103 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 foreach (var holder in made)
                     Object.DestroyImmediate(holder);
+            }
+        }
+
+        [Test]
+        public void CapturedFixturesBelongToTheLightModelOrOneFiledObjectNotASharedFolder()
+        {
+            var root = new GameObject("Area_LampOwnership_Test");
+            root.transform.position = new Vector3(3500f, 0f, 3500f);
+            GameObject Child(Transform parent, string name, params System.Type[] components)
+            {
+                var child = new GameObject(name, components);
+                child.transform.SetParent(parent, false);
+                var light = child.GetComponent<Light>();
+                if (light != null)
+                    light.lightmapBakeType = LightmapBakeType.Baked;
+                return child;
+            }
+            try
+            {
+                var props = Child(root.transform, "StaticProps");
+                var fixture = Child(props.transform, "Fixture");
+                Child(fixture.transform, "Shade", typeof(MeshRenderer));
+                var socket = Child(fixture.transform, "Socket");
+                var nested = Child(socket.transform, "Bulb", typeof(Light));
+                var bare = Child(props.transform, "Bare", typeof(Light));
+                var empty = Child(props.transform, "NoMesh");
+                var emptyLight = Child(empty.transform, "Bulb", typeof(Light));
+                var model = Child(root.transform, "Model", typeof(LODGroup));
+                Child(model.transform, "Mesh", typeof(MeshRenderer));
+                var modelLight = Child(Child(model.transform, "Socket").transform, "Bulb", typeof(Light));
+                var direct = Child(root.transform, "Direct", typeof(Light), typeof(MeshRenderer));
+
+                var lamps = ProbeSceneCapture.Lamps(root.scene, new Bounds(root.transform.position, Vector3.one * 10f), new ProbeSceneRules());
+                Assert.AreEqual(5, lamps.Count);
+                int[] FixtureOf(GameObject holder) => lamps.Single(lamp => lamp.Name == ProbeSceneCapture.PathOf(holder.transform)).FixtureRendererIds;
+                CollectionAssert.AreEquivalent(new[] { fixture.GetComponentInChildren<MeshRenderer>().GetInstanceID() }, FixtureOf(nested));
+                CollectionAssert.AreEquivalent(new[] { model.GetComponentInChildren<MeshRenderer>().GetInstanceID() }, FixtureOf(modelLight));
+                CollectionAssert.AreEquivalent(new[] { direct.GetComponent<MeshRenderer>().GetInstanceID() }, FixtureOf(direct));
+                Assert.IsEmpty(FixtureOf(bare), "The shared StaticProps folder also contains another lamp's shade.");
+                Assert.IsEmpty(FixtureOf(emptyLight), "An object boundary without a mesh establishes no fixture.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ARenderedBulbKeepsItsModelAncestorsSiblingShade(bool nested)
+        {
+            var origin = new Vector3(3800f, 0f, 3800f);
+            var root = new GameObject("Area_FixtureShade_Test");
+            root.transform.position = origin;
+            try
+            {
+                var fixture = new GameObject("Fixture", typeof(LODGroup));
+                fixture.transform.SetParent(root.transform, false);
+                var shade = new GameObject("Shade", typeof(MeshRenderer));
+                shade.transform.SetParent(fixture.transform, false);
+                var parent = fixture.transform;
+                if (nested)
+                {
+                    var socket = new GameObject("Socket");
+                    socket.transform.SetParent(parent, false);
+                    parent = socket.transform;
+                }
+                var bulb = new GameObject("Bulb", typeof(MeshRenderer), typeof(Light));
+                bulb.transform.SetParent(parent, false);
+                bulb.transform.localPosition = new Vector3(4f, 2.7f, 4f);
+                var light = bulb.GetComponent<Light>();
+                light.type = LightType.Point;
+                light.lightmapBakeType = LightmapBakeType.Baked;
+                light.range = 6f;
+                int shadeId = shade.GetComponent<MeshRenderer>().GetInstanceID();
+                int bulbId = bulb.GetComponent<MeshRenderer>().GetInstanceID();
+                var lamps = ProbeSceneCapture.Lamps(root.scene, new Bounds(origin + Middle, Vector3.one * 10f), new ProbeSceneRules());
+                Assert.AreEqual(1, lamps.Count);
+                CollectionAssert.AreEquivalent(new[] { shadeId, bulbId }, lamps[0].FixtureRendererIds,
+                    "A renderer on the Light cannot hide a sibling shade owned by the model.");
+
+                var scene = Hall(Matrix4x4.Translate(origin));
+                int shadeSource = scene.Source("Area_A", false, "Shade", .2f, .2f);
+                int bulbSource = scene.Source("Area_A", false, "Bulb", .04f, .04f);
+                scene.Sources[shadeSource].rendererId = shadeId;
+                scene.Sources[bulbSource].rendererId = bulbId;
+                scene.Box(new Vector3(3.9f, 2.6f, 3.9f), new Vector3(4.1f, 2.8f, 4.1f), shadeSource);
+                scene.Box(new Vector3(3.98f, 2.68f, 3.98f), new Vector3(4.02f, 2.72f, 4.02f), bulbSource);
+                var candidates = Generate(scene, new ProbeCandidateSettings(), lamps);
+                var accepted = Accepted(candidates, ProbeCandidatePurpose.Lamp);
+                Assert.AreEqual(1, accepted.Count, Describe(candidates));
+                Assert.Less((accepted[0].position - scene.At(Middle)).magnitude, .05f,
+                    "The ray passes the bulb and its shade and finds the floor's pool of light.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
             }
         }
 

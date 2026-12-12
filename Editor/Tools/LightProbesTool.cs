@@ -231,6 +231,7 @@ namespace SashaRX.UnityMeshLab
         // what showing the tab needs: the room list's watch over the hierarchy, the draft's editing, the debug view.
         protected override void OnDeactivating()
         {
+            CancelAreaScopeRefresh();
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
             DeactivateDraft();
@@ -246,6 +247,7 @@ namespace SashaRX.UnityMeshLab
         // The window closes: the run and a check of the baked probes stop with it, and nothing is watched any more.
         protected override void OnClosing()
         {
+            CancelAreaScopeRefresh();
             if (run != null)
             {
                 run.Cancel();
@@ -294,7 +296,7 @@ namespace SashaRX.UnityMeshLab
         double zonesReadAt, areaScopeReadAt;
 
         // A calculation is read from the scene as it is when it starts: whatever changed since the last read, throttled or not.
-        void RefreshBeforeRun()
+        internal void RefreshBeforeRun()
         {
             if (zonesStale || areaScopeStale)
                 ForgetZones();
