@@ -6,7 +6,8 @@ light probes belong in an interior, lets you edit the result, and writes it to a
 change is **Write**, one Undo step.
 
 The tab works in steps, the buttons at its top: **Areas** (optional: which parts
-of the scene are street, rooms or left out), **Calculate** the rooms and the open
+of the scene are street, rooms or left out, the volume the calculation stays in,
+and what the scene's structure says about its rooms), **Calculate** the rooms and the open
 space, take the result into the **Draft** and edit it in the Scene view, **Write**
 the draft to a group, and **After Bake** **Find Dark Probes** points at the probes
 that came out black. A panel in the Scene view holds the legend, the toggles for
@@ -83,7 +84,7 @@ rooms has its own calculation, **Open Space** (below).
 
 An area is a part of the open scene picked by hand, kept per scene under
 `Library/MeshLab/ProbeAreas` (never in the scene or in git). **+ Street**,
-**+ Rooms** and **+ Exclude** add one; each picks the union of:
+**+ Rooms**, **+ Exclude** and **+ Volume** add one; each picks the union of:
 
 * objects dragged in from the Hierarchy (found again after a rename or a move; a
   lost one is listed as missing),
@@ -96,9 +97,78 @@ An area is a part of the open scene picked by hand, kept per scene under
 | Street | Open ground wherever it is filed: Open Space takes its colliders as the region when nothing is selected, and a zone under it is no room |
 | Rooms | An object holding zones names them as a group; an object holding none is a room itself |
 | Exclude | Its objects are not read at all, and the open space puts no probe in its boxes |
+| Volume | The calculation's volume: its boxes and the boxes around its objects. With one on, nothing outside is calculated |
 
 An area can be switched off without deleting it. With no areas the project's
 scene rules alone apply.
+
+### The calculation's volume
+
+A **Volume** area bounds the whole calculation: draw one box over the part of
+the level that matters, or drag in the object that holds it (its box is the box
+around its renderers and colliders). Several boxes and objects make one volume.
+While a Volume area is on:
+
+* a room whose box has its middle outside the volume is not listed in **2 Rooms**
+  and is not calculated;
+* the open space's region is cut to the box around the volume's boxes it
+  reaches, what of that region lies in none of them is closed like an Exclude
+  box, and no probe is put outside the volume. A volume that holds none of the
+  open space stops Open Space with a message saying so.
+
+With no Volume area the whole scene is calculated, as before.
+
+### Scene structure
+
+**Analyse Structure** reads the open scene's hierarchy and says which objects
+are rooms, with nothing listed by hand and no project's names built in. It goes
+by three things a level's hierarchy shows whatever its naming:
+
+* **contents**: a room holds its shell, at least three walls and floors (or one
+  shell cast as one mesh) standing over half of its own footprint, in a box at
+  least 1.5 m wide and 1.8 m tall. A mesh is a wall, a floor or a shell by the
+  shape of its box;
+* **nesting**: rooms stand side by side, the layers of one room (walls, props,
+  moving things) lie over each other. An object whose folders stand apart as
+  rooms is a group of rooms (a level, a building, a floor) and is read through;
+  an object whose folders overlay each other is a room. A folder far wider than
+  the rooms beside it that holds most of them is open ground. A folder around
+  one room and things outside it (a level with its one building and its ground)
+  is read through to that room;
+* **names**: a folder named like the rooms beside it (`Area_3` next to `Area_0`
+  and `Area_1`) is a room even when its walls are filed elsewhere.
+
+The rooms the project's rules and the areas already name stay as they are. The
+section then shows how many rooms are named and how many it read itself (their
+boxes are drawn in the Scene view while **Show** is on), the start of a name
+most rooms share when it is not the project's zone prefix, and what the rooms
+keep their contents under: each name their folders repeat, with what it mostly
+holds (walls and floors, props, nothing baked).
+
+**Take These Rooms** adds one Rooms area named *Rooms by structure* with **By
+structure** ticked: the rooms the structure reads become rooms of the
+calculation, read again at every calculation, so a room added to the scene
+later is taken too. What the rooms keep their walls and floors under is then
+read as their shell whatever it is named, beside the containers the project's
+rules name. Any Rooms area can have **By structure** ticked; switch the area off
+or delete it to go back to the rules alone.
+
+Under the summary the section lists what is wrong with the structure for a
+calculation, each with **Select** for the objects it is about:
+
+| Problem | Meaning |
+|---|---|
+| Named as rooms and holding no mesh | A zone, or a folder named like the rooms beside it, is empty: not calculated |
+| Rooms inside other rooms | A zone under another zone: the outer room's box still covers the inner one |
+| Read as rooms and not named by the rules | Rooms the rules miss: probes come from Open Space only, until a Rooms area takes them |
+| Walls and floors under no container the rules name | The rules read a room's shell from named containers (`StaticModules`); under another name the walls are read as furniture, and corners and openings are not found |
+| Rooms whose boxes overlap | A probe in the shared part is filed by the box, so it may land in the wrong room |
+| Many times larger than the other rooms | Several rooms or open ground may be filed as one |
+| Objects in a room's box and filed outside the room | A room's furniture and walls are read from under the room |
+| Outside the calculation's volume | Rooms a Volume area leaves out |
+
+The analysis changes nothing in the scene and nothing in the calculation until
+its rooms are taken.
 
 ## The tab
 
@@ -312,16 +382,21 @@ the scene counts. Esc ends it.
 
 ### The result
 
-Probes are shown in the Scene view, coloured by role:
+Probes are shown in the Scene view, coloured by class: what the probe does for
+the light, whichever calculation placed it. A room's probes and the open space's
+share the classes.
 
-| Colour | Role |
-|---|---|
-| Green | At openings, on both sides of a door; a window without glass (or with glass, when glass does not separate light) also gets a pair on its outer face, and a door into a part of the scene filed under no room gets its room side |
-| Orange | Wall corners and protrusions |
-| Blue | Over and by furniture |
-| White | Added by the checks (coverage, isolation) |
-| Magenta | Placed by hand |
-| Cyan | At the centre of a moving object, or at a side of its leaf in the bake (Probe at Centre) |
+| Colour | Class | Probes |
+|---|---|---|
+| Orange | Corners | Wall corners and protrusions of a room; the outer and inner corners of buildings in the open space |
+| Blue | Props | Over furniture, low beside it and at its edges |
+| White | Fill | The space between the other probes: the open ground between the places where the light changes, its rim, and what the checks add (coverage, isolation, a place outside the probes or lit through a wall) |
+| Green | Light | Where the light changes: both sides of a door; a window without glass (or with glass, when glass does not separate light) also gets a pair on its outer face, and a door into a part of the scene filed under no room gets its room side; in the open space the edge of a cover, the edge of the sun's shadow and the way into a room |
+| Magenta | By hand | Placed by hand |
+| Cyan | Moving | At the centre of a moving object, or at a side of its leaf in the bake (Probe at Centre) |
+
+A room's probe is classed by what placed it; an open-space probe by the reason
+written on it (click the probe to read it).
 
 Click a probe to read why it is there and how it was checked. **Links** draws the
 lines between the probes Unity blends light between, as a `LightProbeGroup` shows
@@ -574,3 +649,11 @@ rest.
   everywhere.
 * A result is of the scene at the moment of Calculate; the checks of the draft
   go by the same geometry until the next one.
+* The structure analysis goes by the boxes of the meshes, not by their
+  triangles: a room built of small pieces only (no piece 1.8 m tall or 1.5 m
+  long), or one whose floor is filed under another object, reads as no room,
+  and a prop the size of a wall counts as one. It reads active objects down to
+  the first that holds a mesh or a LOD group.
+* The classes name what the existing placement does. Nothing fills a room's
+  volume away from its walls, furniture and openings beyond what the coverage
+  check adds, and no probe is placed by a light source.
