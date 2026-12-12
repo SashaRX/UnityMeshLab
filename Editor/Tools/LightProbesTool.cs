@@ -25,12 +25,18 @@ namespace SashaRX.UnityMeshLab
 
         static readonly string[] PoseNames = { "Prone (r 0.2, h 0.5)", "Crouch (r 0.45, h 1.36)", "Stand (r 0.45, h 1.7)", "Custom" };
 
-        static readonly string[] RoleNames =
+        // A probe's class as the tab names it, in the order of ProbeClass: the full name is a tooltip and the Scene view's
+        // label, the short one stands by the colour in the key.
+        static readonly string[] ClassNames =
         {
-            "At openings (both sides of a door)", "Wall corners and protrusions", "Over and by furniture", "Added by the checks (coverage, isolation)", "Placed by hand",
-            "Open space (where the light changes, the rim, sparse between)", "At the centres of moving objects (network doors, breakable panes)",
+            "Corners: where walls turn, in a room and round buildings outside",
+            "Round props: over furniture, low beside it and at its edges",
+            "Fill: the space between the other probes, and what the checks add",
+            "Light: where it changes (a door, a window, the edge of a cover or of the sun's shadow)",
+            "Placed by hand",
+            "At the centres of moving objects (network doors, breakable panes)",
         };
-        static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space", "moving" };
+        static readonly string[] ClassShort = { "corners", "props", "fill", "light", "by hand", "moving" };
 
         // The section the tab's state was kept under before the tab moved to MeshLabTab.
         const string Section = "LightProbes";
@@ -51,6 +57,9 @@ namespace SashaRX.UnityMeshLab
             public float minSpacing = new ProbeCandidateSettings().MinSpacing;
             public float redundancyError = new ProbeLayoutSettings().RedundancyError;
             public bool glassIsolates = new ProbeLayoutSettings().GlassIsolates;
+            // The open middle of large rooms and the baked lamps' pools of light (ProbeRunSettings).
+            public float fillSpacing = new ProbeRunSettings().FillSpacing;
+            public bool lightSources = new ProbeRunSettings().LightSources;
             public bool showInScene = true, showLinks = true, compareReference;
             // The column the Groups step's list is ordered by; none: as the scene has them.
             public UiSort groupSort;
@@ -101,7 +110,8 @@ namespace SashaRX.UnityMeshLab
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
                     && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorSpacing, fresh.outdoorSpacing)
                     && Mathf.Approximately(outdoorTarget, fresh.outdoorTarget) && outdoorBudget == fresh.outdoorBudget
-                    && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates && OutdoorIsDefault();
+                    && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates
+                    && Mathf.Approximately(fillSpacing, fresh.fillSpacing) && lightSources == fresh.lightSources && OutdoorIsDefault();
             }
 
             public bool OutdoorIsDefault()
@@ -145,6 +155,8 @@ namespace SashaRX.UnityMeshLab
                 minSpacing = fresh.minSpacing;
                 redundancyError = fresh.redundancyError;
                 glassIsolates = fresh.glassIsolates;
+                fillSpacing = fresh.fillSpacing;
+                lightSources = fresh.lightSources;
                 outdoorSpacing = fresh.outdoorSpacing;
                 outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
@@ -172,7 +184,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 space.CellSize = cellSize;
                 return new ProbeRunSettings { Space = space, Margin = margin, ProxyMaxSize = proxyMaxSize, MinSpacing = minSpacing, RedundancyError = redundancyError,
-                    GlassIsolates = glassIsolates };
+                    GlassIsolates = glassIsolates, FillSpacing = Mathf.Max(0f, fillSpacing), LightSources = lightSources };
             }
         }
 
@@ -194,7 +206,7 @@ namespace SashaRX.UnityMeshLab
         bool runIsOutdoor;
         List<ProbeRoomProblems> problems;
         List<(string room, string note)> roomNotes;
-        int[] roleCounts;
+        int[] classCounts;
         string status = "";
         bool statusIsError;
         int selected = -1;
@@ -219,6 +231,7 @@ namespace SashaRX.UnityMeshLab
         // what showing the tab needs: the room list's watch over the hierarchy, the draft's editing, the debug view.
         protected override void OnDeactivating()
         {
+            CancelAreaScopeRefresh();
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
             DeactivateDraft();
@@ -234,6 +247,7 @@ namespace SashaRX.UnityMeshLab
         // The window closes: the run and a check of the baked probes stop with it, and nothing is watched any more.
         protected override void OnClosing()
         {
+            CancelAreaScopeRefresh();
             if (run != null)
             {
                 run.Cancel();
@@ -256,6 +270,7 @@ namespace SashaRX.UnityMeshLab
         void ForgetZones()
         {
             areaScope = null;
+            areaScopeVersion = -1;
             areaScopeStale = false;
             zones = null;
             zoneReference = null;
@@ -281,10 +296,11 @@ namespace SashaRX.UnityMeshLab
         double zonesReadAt, areaScopeReadAt;
 
         // A calculation is read from the scene as it is when it starts: whatever changed since the last read, throttled or not.
-        void RefreshBeforeRun()
+        internal void RefreshBeforeRun()
         {
             if (zonesStale || areaScopeStale)
                 ForgetZones();
+            RefreshAreaScope();
         }
 
         internal static bool ZonesNeedReading(bool cached, bool stale, double now, double readAt) =>
@@ -376,7 +392,30 @@ namespace SashaRX.UnityMeshLab
             }
             RefreshBeforeRun();
             var scene = SceneManager.GetActiveScene();
+            var scope = AreaScope();
+            if (scope.HasVolume)
+            {
+                // The geometry-only mode removes named rooms, not the calculation's volume.
+                if (rules != null)
+                {
+                    var volume = new ProbeAreaScope { VolumeEnabled = scope.VolumeEnabled };
+                    volume.VolumeBoxes.AddRange(scope.VolumeBoxes);
+                    rules = rules.WithAreas(volume);
+                }
+                var included = boxes.GroupBy(shape => shape.room).Where(group =>
+                {
+                    var bounds = group.First().box;
+                    foreach (var shape in group) bounds.Encapsulate(shape.box);
+                    return scope.InVolume(bounds.center);
+                }).Select(group => group.Key).ToHashSet();
+                boxes = boxes.Where(shape => included.Contains(shape.room)).ToList();
+            }
             var names = boxes.Select(shape => shape.room).Distinct().ToList();
+            if (names.Count == 0)
+            {
+                SetStatus("None of the rooms has its centre in the calculation's volume.", true);
+                return;
+            }
             SetResult(null);
             SetStatus("", false);
             runScene = scene;
@@ -518,7 +557,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 string cut = result.Interrupted ? (cancelled ? " Cancelled part-way." : " Stopped part-way.") : "";
-                SetStatus($"{MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{cut}", false);
+                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)(result.Outdoor != null ? Step.OpenSpace : Step.Calculate);
@@ -544,7 +583,7 @@ namespace SashaRX.UnityMeshLab
             cursor.Clear();
             problems = value != null ? ProbeResultSummary.Problems(value.Layout.Points, new ProbeLayoutSettings().LeakThreshold) : null;
             roomNotes = value != null ? ProbeResultSummary.RoomNotes(value) : null;
-            roleCounts = value != null ? ProbeResultSummary.CountByRole(value.Candidates) : null;
+            classCounts = value != null ? ProbeResultSummary.CountByClass(value.Candidates) : null;
             // The draft's checks go by the run's space and geometry.
             issuesVersion = -1;
             draftReport = null;
@@ -556,25 +595,30 @@ namespace SashaRX.UnityMeshLab
             ForgetFoundRooms();
         }
 
-        Dictionary<string, Bounds> Zones()
+        Dictionary<string, Bounds> Zones() => ReadZones(Event.current != null, Event.current == null || Event.current.type == EventType.Layout);
+
+        internal Dictionary<string, Bounds> ReadZones(bool inGui, bool layout = true)
         {
             var scene = SceneManager.GetActiveScene();
             // The list belongs to the scene it was read from, like a result.
             double now = EditorApplication.timeSinceStartup;
             bool cached = zones != null && zonesScene == scene;
             // A list on screen is not replaced between the layout of the tab and its drawing: the next layout reads it again.
-            if (cached && Event.current != null && Event.current.type != EventType.Layout)
+            if (cached && inGui && !layout)
                 return zones;
+            // Queue a current area snapshot before allowing a room read. A placeholder must not rebind ticks or draft probes.
+            var scope = ReadAreaScope(force: areaScopeStale && ZonesNeedReading(cached, zonesStale, now, zonesReadAt), inGui: inGui);
+            if (!AreaScopeReady)
+                return cached ? zones : new Dictionary<string, Bounds>();
+            // RefreshAreaScope may have cleared the previous room list.
+            cached = zones != null && zonesScene == scene;
             if (!ZonesNeedReading(cached, zonesStale, now, zonesReadAt))
                 return zones;
-            // A rebuilt room list must see the latest area rules even if their own timer has not elapsed.
-            if (areaScopeStale)
-                areaScope = null;
+            var rules = ProjectRules.WithAreas(scope);
             zonesStale = false;
             zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.
             zones = null;
-            var rules = Rules;
             var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules);
             // Each room by its key: two buildings may each hold a room of one name.
             var keyed = rules.ForScene(scene);
@@ -652,6 +696,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             DrawOverlay(sv);
             DrawAreasScene();
+            DrawStructureScene();
             InspectScene(sv);
             // The Groups step shows the scene's groups only: dark probes, the draft or a result on top would hide which set a probe is of.
             if ((Step)state.step == Step.Groups)
@@ -752,7 +797,7 @@ namespace SashaRX.UnityMeshLab
                 var probe = candidates[selected];
                 Handles.color = ProbePalette.Marked;
                 Handles.DrawWireDisc(probe.position, Vector3.up, .15f, 2f);
-                Handles.Label(probe.position + Vector3.up * .2f, $"{RoleNames[(int)ProbeResultSummary.RoleOf(probe.purpose)]}\n{probe.reason}", EditorStyles.helpBox);
+                Handles.Label(probe.position + Vector3.up * .2f, $"{ClassNames[(int)ProbeResultSummary.ClassOf(probe.purpose, probe.reason)]}\n{probe.reason}", EditorStyles.helpBox);
             }
         }
 
@@ -764,7 +809,7 @@ namespace SashaRX.UnityMeshLab
             float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
             if (!view.Holds(candidate.position, size * 1.5f) || ProbeHidden(candidate.zone, candidate.position))
                 return;
-            var color = ProbePalette.Roles[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
+            var color = ProbePalette.Class(ProbeResultSummary.ClassOf(candidate.purpose, candidate.reason));
             if (repaint && ProbeMarked(candidate.zone, candidate.position))
             {
                 var drawing = SceneView.currentDrawingSceneView;
@@ -1145,7 +1190,7 @@ namespace SashaRX.UnityMeshLab
 
         bool CanTakeResult => !sceneChanged && run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
-            && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || roleCounts.Any(count => count > 0));
+            && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || classCounts.Any(count => count > 0));
 
         // The rooms a calculation took, in the boxes it read them in: a run finds a room by name, the first of that name (as
         // ProbeSceneCapture.Zones does), so another room of the name elsewhere keeps its probes.
@@ -1442,7 +1487,7 @@ namespace SashaRX.UnityMeshLab
                 float size = HandleUtility.GetHandleSize(probe.position) * .12f;
                 if (!view.Holds(probe.position, size * 1.5f) || ProbeHidden(probe.zone, probe.position))
                     continue;
-                Handles.color = ProbePalette.Roles[(int)ProbeResultSummary.RoleOf(probe.purpose)];
+                Handles.color = ProbePalette.Class(ProbeResultSummary.ClassOf(probe.purpose, probe.reason));
                 bool shift = e.shift;
                 if (Handles.Button(probe.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
                 {

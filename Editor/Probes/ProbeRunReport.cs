@@ -49,6 +49,8 @@ namespace SashaRX.UnityMeshLab
             if (settings != null)
                 lines.Add($"asked for: player radius {settings.Space.PoseRadius} m, height {settings.Space.PoseHeight} m; cell {settings.Space.CellSize} m; margin {settings.Margin} m; "
                     + $"small objects up to {settings.ProxyMaxSize} m as boxes; min spacing {settings.MinSpacing} m; redundancy {settings.RedundancyError}; "
+                    + (settings.FillSpacing > 0f ? $"volume fill every {settings.FillSpacing} m; " : "no volume fill; ")
+                    + (settings.LightSources ? "probes at baked lamps; " : "no probes at lamps; ")
                     + (settings.GlassIsolates ? "glass separates light" : "glass is clear: it does not separate light"));
             lines.Add($"time: {result.Seconds:0.0} s");
             lines.AddRange(ProbeDebugView.Stats(result));
