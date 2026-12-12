@@ -1107,7 +1107,7 @@ namespace SashaRX.UnityMeshLab
                     done++;
                     rebound = Math.Max(rebound, outcome.rebound.Count);
                     warnings.AddRange(outcome.warnings);
-                });
+                }, shouldRun: () => refused == null);
             }
             Run(job.Then((_, error) =>
             {
@@ -1121,6 +1121,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     resultState = UiState.Error;
                     resultLine = (done > 0 ? $"{done} of {steps.Count} step(s) written; then " : "Nothing written: ") + refused;
+                    UvtLog.Warn("[reStruct] " + resultLine);
                 }
                 else if (done < steps.Count) { resultState = UiState.NotRun; resultLine = $"Cancelled after {done} of {steps.Count} step(s)"; }
                 else
