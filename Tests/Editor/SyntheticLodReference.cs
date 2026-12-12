@@ -15,9 +15,8 @@ namespace SashaRX.UnityMeshLab.Tests
     /// checks is counted against that: what it raises on a face that reads the wrong part of
     /// the lightmap, and what it raises on a face that is right.
     ///
-    /// Such a level keeps LOD0's UV0 at every vertex, which an artist's LOD does not: the
-    /// transfer has an easier job here, and its error on these levels is a lower bound, not
-    /// what a hand-made chain gets.
+    /// Baseline levels keep LOD0's UV0. SyntheticLodStressCases changes that channel and its
+    /// seams independently, retaining this reference and each corner's source provenance.
     /// </summary>
     internal static class SyntheticLodReference
     {
@@ -66,6 +65,10 @@ namespace SashaRX.UnityMeshLab.Tests
             public string name;
             /// <summary>How the target was made: <see cref="Lod0"/>, <see cref="Kept"/> or <see cref="Moved"/>.</summary>
             public string profile;
+            /// <summary>Independent change to the target; never changes the reference UV2.</summary>
+            public string scenario = "baseline";
+            /// <summary>Public fixture family, or "corpus"; never a private model name.</summary>
+            public string geometry = "unspecified";
             /// <summary>The error the level was allowed, as a share of LOD0's diagonal; 0 for LOD0 transferred onto itself.</summary>
             public float allowedError;
             public LodSurface source;
@@ -85,14 +88,21 @@ namespace SashaRX.UnityMeshLab.Tests
             public string check;
             /// <summary>False for a check the tool does not have yet: it is not counted in what the tool's checks catch.</summary>
             public bool existing;
+            /// <summary>False when this sample has no inputs for the check, rather than a clean result.</summary>
+            public bool available = true;
             public int raised, onWrongRegion, onShifted, onAligned;
         }
 
         [Serializable]
         internal sealed class Row
         {
-            public int schema = 1;
+            public int schema = 2;
             public string status, model, group, profile, level, error;
+            public string scenario = "baseline", sampleKind = "transfer", injection = "none";
+            public string geometry = "unspecified";
+            public bool diagnosticsAvailable, autoTuneAvailable = true;
+            public int injectedFaces;
+            public bool[] faceInjected;
             /// <summary>The error the level was allowed and the one it made, as shares of LOD0's diagonal; 0 for LOD0 onto itself.</summary>
             public float allowedError, reachedError;
             public int atlasSide, sourceTriangles, triangles;
@@ -319,7 +329,8 @@ namespace SashaRX.UnityMeshLab.Tests
         /// holds a colon is a part of the check before it (one validator issue) and one that
         /// starts with "candidate" is not in the tool yet: neither is counted in "any".
         /// </summary>
-        internal static void Tally(Row row, FaceTruth truth, IReadOnlyList<(string name, bool[] raised)> checks, bool perFace)
+        internal static void Tally(Row row, FaceTruth truth, IReadOnlyList<(string name, bool[] raised)> checks, bool perFace,
+            ISet<string> unavailable = null)
         {
             int faces = truth.truth.Length;
             row.faces = faces; row.measured = truth.measured; row.aligned = truth.aligned; row.shifted = truth.shifted;
@@ -332,7 +343,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 var (name, raised) = checks[k];
                 if (raised.Length != faces) throw new ArgumentException(name + " does not have a value per face.", nameof(checks));
                 bool part = name.IndexOf(':') >= 0, existing = !name.StartsWith("candidate", StringComparison.Ordinal);
-                var tally = new CheckTally { check = name, existing = existing };
+                var tally = new CheckTally { check = name, existing = existing, available = unavailable == null || !unavailable.Contains(name) };
+                row.checks[k] = tally;
+                if (!tally.available) continue;
                 for (int f = 0; f < faces; f++) {
                     if (!raised[f]) continue;
                     if (bits != null && k < 31) bits[f] |= 1 << k;
@@ -342,7 +355,6 @@ namespace SashaRX.UnityMeshLab.Tests
                     else if (truth.truth[f] == Truth.Shifted) ++tally.onShifted;
                     else if (truth.truth[f] == Truth.Aligned) ++tally.onAligned;
                 }
-                row.checks[k] = tally;
             }
             for (int f = 0; f < faces; f++) {
                 if (truth.truth[f] == Truth.WrongRegion) { if (any[f]) ++row.wrongCaughtByAny; else ++row.wrongMissedByAll; }
@@ -363,14 +375,6 @@ namespace SashaRX.UnityMeshLab.Tests
         /// </summary>
         internal static Row Run(Case target, int atlasWidth, int atlasHeight, bool perFace = false)
         {
-            var row = new Row {
-                status = "measured", profile = target.profile, level = target.name, allowedError = target.allowedError, reachedError = target.reachedError, atlasSide = atlasWidth,
-                sourceTriangles = target.sourceTriangles.Length / 3, triangles = target.triangles.Length / 3
-            };
-            if (target.level != null) {
-                row.limit = target.level.limit.ToString();
-                row.released = target.level.released.ToString();
-            }
             var source = target.source;
             Mesh sourceMesh = null, targetMesh = null;
             try {
@@ -378,40 +382,95 @@ namespace SashaRX.UnityMeshLab.Tests
                 targetMesh = ToMesh("SyntheticReference_Target", target.positions, target.normals, target.uv0, null, target.triangles);
                 var watch = Stopwatch.StartNew();
                 var result = GroupedShellTransfer.TransferWithDiagnostics(targetMesh, sourceMesh, null, null, atlasWidth, atlasHeight, null);
-                row.milliseconds = watch.Elapsed.TotalMilliseconds;
+                double milliseconds = watch.Elapsed.TotalMilliseconds;
                 var uv = result.uv2;
                 if (uv == null || uv.Length != target.positions.Length) throw new InvalidOperationException("The transfer returned no UV2 for " + target.name + ".");
                 XatlasRepack.ClampUvsToUnit(uv);
-                row.shellsRejected = result.shellsRejected; row.verticesTransferred = result.verticesTransferred; row.verticesTotal = result.verticesTotal;
-
-                var truth = Measure(target, uv, atlasWidth, atlasHeight);
-                int faces = truth.truth.Length;
-                var validation = TransferValidator.Validate(targetMesh, uv, result);
-                var quality = TransferUvQuality.Measure(target.positions, target.triangles, uv, Vector2.one, Matrix4x4.identity);
-                LodMatch(target, uv, atlasWidth, atlasHeight, out var share, out var projection);
-                float coverage = result.verticesTotal > 0 ? (float)result.verticesTransferred / result.verticesTotal : 0;
-                row.autoTunePerfect = AutoTuneScore.From(new[] { (quality, AutoTuneScore.GeometryDegenerateFaces(targetMesh, Matrix4x4.identity)) },
-                    0, result.shellsRejected, result.shellsOverlapFixed, coverage).Perfect;
-
-                var checks = new List<(string, bool[])> { ("validator", Raised(faces, f => validation.perTriangle[f] != TransferValidator.TriIssue.None)) };
-                foreach (TransferValidator.TriIssue issue in Enum.GetValues(typeof(TransferValidator.TriIssue)))
-                    if (issue != TransferValidator.TriIssue.None)
-                        checks.Add(("validator:" + issue, Raised(faces, f => (validation.perTriangle[f] & issue) != 0)));
-                checks.Add(("shell-status", Raised(faces, f => ShellRaised(result, f))));
-                checks.Add(("stretch", Raised(faces, f => quality.faceAnisotropy[f] > AutoTuneScore.PerfectAnisotropy)));
-                checks.Add(("lod0-match", Raised(faces, f => share[f] > LodMatchTolerance)));
-                checks.Add(("candidate:lod0-match-1-texel", Raised(faces, f => projection[f] > WrongRegionTexels)));
-                Tally(row, truth, checks, perFace);
-                if (perFace) {
-                    row.faceProjectionTexels = projection;
-                    for (int f = 0; f < faces; f++) if (float.IsInfinity(projection[f])) projection[f] = NotFinite;
-                }
+                var row = Evaluate(target, targetMesh, uv, result, atlasWidth, atlasHeight, perFace);
+                row.milliseconds = milliseconds;
                 return row;
             }
             finally {
                 if (sourceMesh != null) UnityEngine.Object.DestroyImmediate(sourceMesh);
                 if (targetMesh != null) UnityEngine.Object.DestroyImmediate(targetMesh);
             }
+        }
+
+        /// <summary>
+        /// Measures a frozen reference or a deliberately corrupted copy, without running a
+        /// transfer. UV2 is deliberately not clamped: an out-of-bounds control must reach the
+        /// validator. These rows never contribute to the transfer's missed-share stop rule.
+        /// </summary>
+        internal static Row RunControl(Case target, Vector2[] uv, int atlasWidth, int atlasHeight,
+            string injection = "none", bool perFace = false)
+        {
+            Mesh mesh = null;
+            try {
+                mesh = ToMesh("SyntheticReference_Control", target.positions, target.normals, target.uv0, null, target.triangles);
+                var row = Evaluate(target, mesh, uv, null, atlasWidth, atlasHeight, perFace);
+                row.sampleKind = injection == "none" ? "reference" : "injected";
+                row.injection = injection;
+                var affected = perFace ? new bool[row.faces] : null;
+                for (int f = 0; f < row.faces; f++) {
+                    bool changed = false;
+                    for (int c = 0; c < 3; c++) {
+                        int v = target.triangles[f * 3 + c];
+                        changed |= uv[v].x != target.reference[v].x || uv[v].y != target.reference[v].y;
+                    }
+                    if (changed) ++row.injectedFaces;
+                    if (affected != null) affected[f] = changed;
+                }
+                row.faceInjected = affected;
+                return row;
+            }
+            finally { if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        /// <summary>
+        /// Re-evaluates the actual existing checks on a supplied UV2. Reference controls have
+        /// no transfer diagnostics: shell status and the validator's per-source-shell stretch
+        /// cannot be inferred from an oracle and are explicitly unavailable.
+        /// </summary>
+        static Row Evaluate(Case target, Mesh mesh, Vector2[] uv, GroupedShellTransfer.TransferResult result,
+            int atlasWidth, int atlasHeight, bool perFace)
+        {
+            var row = new Row {
+                status = "measured", profile = target.profile, scenario = target.scenario, geometry = target.geometry, level = target.name,
+                allowedError = target.allowedError, reachedError = target.reachedError, atlasSide = atlasWidth,
+                sourceTriangles = target.sourceTriangles.Length / 3, triangles = target.triangles.Length / 3,
+                diagnosticsAvailable = result != null, autoTuneAvailable = result != null
+            };
+            if (target.level != null) {
+                row.limit = target.level.limit.ToString(); row.released = target.level.released.ToString();
+            }
+            var truth = Measure(target, uv, atlasWidth, atlasHeight);
+            int faces = truth.truth.Length;
+            var validation = TransferValidator.Validate(mesh, uv, result);
+            // Validate does not call this existing check. Without it Overlap is always zero.
+            TransferValidator.DetectUv2Overlaps(mesh, uv, validation, result, log: false);
+            var quality = TransferUvQuality.Measure(target.positions, target.triangles, uv, Vector2.one, Matrix4x4.identity);
+            LodMatch(target, uv, atlasWidth, atlasHeight, out var share, out var projection);
+            if (result != null) {
+                row.shellsRejected = result.shellsRejected; row.verticesTransferred = result.verticesTransferred; row.verticesTotal = result.verticesTotal;
+                float coverage = result.verticesTotal > 0 ? (float)result.verticesTransferred / result.verticesTotal : 0;
+                row.autoTunePerfect = AutoTuneScore.From(new[] { (quality, AutoTuneScore.GeometryDegenerateFaces(mesh, Matrix4x4.identity)) },
+                    0, result.shellsRejected, result.shellsOverlapFixed, coverage).Perfect;
+            }
+            var checks = new List<(string, bool[])> { ("validator", Raised(faces, f => validation.perTriangle[f] != TransferValidator.TriIssue.None)) };
+            foreach (TransferValidator.TriIssue issue in Enum.GetValues(typeof(TransferValidator.TriIssue)))
+                if (issue != TransferValidator.TriIssue.None)
+                    checks.Add(("validator:" + issue, Raised(faces, f => (validation.perTriangle[f] & issue) != 0)));
+            checks.Add(("shell-status", Raised(faces, f => result != null && ShellRaised(result, f))));
+            checks.Add(("stretch", Raised(faces, f => quality.faceAnisotropy[f] > AutoTuneScore.PerfectAnisotropy)));
+            checks.Add(("lod0-match", Raised(faces, f => share[f] > LodMatchTolerance)));
+            checks.Add(("candidate:lod0-match-1-texel", Raised(faces, f => projection[f] > WrongRegionTexels)));
+            var unavailable = result == null ? new HashSet<string> { "shell-status", "validator:Stretched" } : null;
+            Tally(row, truth, checks, perFace, unavailable);
+            if (perFace) {
+                row.faceProjectionTexels = projection;
+                for (int f = 0; f < faces; f++) if (float.IsInfinity(projection[f])) projection[f] = NotFinite;
+            }
+            return row;
         }
 
         /// <summary>A measured row as one line of a test's output: the truth, then each check as caught of wrong, raised on aligned.</summary>
@@ -423,7 +482,8 @@ namespace SashaRX.UnityMeshLab.Tests
             text.Append(FormattableString.Invariant($"; measured {row.measured}, aligned {row.aligned}, shifted {row.shifted}, wrong region {row.wrongRegion}"));
             text.Append(FormattableString.Invariant($", no reference {row.splitReference + row.foldedReference}; worst {row.worstTexels:G4} texels, rms {row.rmsTexels:G3}"));
             text.Append(FormattableString.Invariant($"; wrong caught {row.wrongCaughtByAny}, missed by all {row.wrongMissedByAll}"));
-            text.Append(FormattableString.Invariant($", shifted missed {row.shiftedMissedByAll}, aligned raised {row.alignedRaisedByAny}; auto-tune perfect {row.autoTunePerfect};"));
+            text.Append(FormattableString.Invariant($", shifted missed {row.shiftedMissedByAll}, aligned raised {row.alignedRaisedByAny}; auto-tune perfect "));
+            text.Append(row.autoTuneAvailable ? row.autoTunePerfect.ToString() : "unavailable").Append(';');
             foreach (var check in row.checks ?? Array.Empty<CheckTally>())
                 if (check.raised > 0) text.Append(FormattableString.Invariant($" {check.check} {check.onWrongRegion}/{check.onShifted}/{check.onAligned}/{check.raised}"));
             return text.ToString();

@@ -22,6 +22,8 @@ namespace SashaRX.UnityMeshLab.Tests
         /// then levels reduced from it with vertices kept and with vertices moved, one JSONL row
         /// each, written to MESHLAB_SYNTHETIC_REFERENCE_OUTPUT. MESHLAB_SYNTHETIC_REFERENCE_FACES=1
         /// adds the per-face arrays (the error in texels, the truth and each check's flags).
+        /// MESHLAB_SYNTHETIC_REFERENCE_STRESS=1 also measures the independent UV0/seam variants
+        /// of each target. Controlled UV2 faults belong to the separate analytic stress suite.
         /// </summary>
         [UnityTest, Timeout(3600000)]
         public IEnumerator MeasureChecksOnPrivateFurnitureCorpus()
@@ -37,6 +39,7 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (string forbidden in new[] { Application.dataPath, Path.Combine(project, "Packages") })
                 Assert.IsFalse(output.StartsWith(Path.GetFullPath(forbidden) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
             bool perFace = Environment.GetEnvironmentVariable("MESHLAB_SYNTHETIC_REFERENCE_FACES") == "1";
+            bool stress = Environment.GetEnvironmentVariable("MESHLAB_SYNTHETIC_REFERENCE_STRESS") == "1";
             var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
                 .Where(p => string.Equals(Path.GetExtension(p), ".fbx", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(p => p, StringComparer.Ordinal).ToArray();
@@ -87,6 +90,9 @@ namespace SashaRX.UnityMeshLab.Tests
                             targets.Add(SyntheticLodReference.Identity(surface, group + " LOD0"));
                             targets.AddRange(SyntheticLodReference.Levels(surface, group, SyntheticLodReference.DefaultErrors, skipped));
                             targets.AddRange(SyntheticLodReference.Levels(surface, group, SyntheticLodReference.DefaultErrors, skipped, moved: true));
+                            foreach (var baseline in targets) baseline.geometry = "corpus";
+                            if (stress)
+                                foreach (var baseline in targets.ToArray()) targets.AddRange(SyntheticLodStressCases.Variants(baseline));
                             foreach (string line in skipped)
                                 Write(writer, new SyntheticLodReference.Row { model = model, group = group, status = "skipped", level = line });
                         }
@@ -103,7 +109,7 @@ namespace SashaRX.UnityMeshLab.Tests
                                 }
                                 catch (Exception error) {
                                     ++errors;
-                                    Write(writer, new SyntheticLodReference.Row { model = model, group = group, profile = target.profile,
+                                    Write(writer, new SyntheticLodReference.Row { model = model, group = group, profile = target.profile, scenario = target.scenario, geometry = target.geometry,
                                         level = target.name, status = "error", error = error.ToString() });
                                 }
                                 yield return null;

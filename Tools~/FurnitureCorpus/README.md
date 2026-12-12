@@ -166,11 +166,109 @@ many wrong-region, shifted and aligned faces it raised, and the share of wrong-r
 faces no existing check raised. A check that raises most aligned faces says nothing
 by catching the wrong ones, so read both columns. With no wrong-region faces in the
 capture the shares are `n/a`: such a run says nothing about what the checks miss.
-The 10 % stop rule it prints is the plan's proposal, not a decision. The levels keep
-LOD0's UV0 at every vertex, which hand-made LODs do not; a clean result here does not
-carry over to them.
+The 10 % stop rule it prints is the plan's proposal, not a decision. It uses only
+baseline `kept`/`moved` transfer rows. Baseline levels keep LOD0's UV0 at every
+vertex; a clean result there does not carry over to hand-made LODs.
 
 The shapes in `SyntheticLodReferenceTests` run the same measure without the corpus.
+
+### Independent UV0 and known UV2 defects
+
+`SyntheticLodStressTests.MeasureStressMatrix` runs a public, deterministic matrix
+without the private corpus. Its reference UV2 is frozen before any UV0 change.
+It covers two separate lightmap charts, a valid mirrored reference chart, a UV0
+seam inside a continuous lightmap chart, and a strip with a 4096:1 aspect ratio
+whose UV2 scale matches the geometry. Box and sphere targets are also actually
+reduced at 1 and 2 % error, with positions both kept and moved. An unavailable
+native reducer is an explicit skipped row; it does not prevent the analytic
+controls from running and does not establish coverage of reduced levels.
+
+Every applicable baseline has independent variants:
+
+| Scenario | Change to the target |
+|---|---|
+| `uv0-offset` | Non-integer translation of UV0. |
+| `uv0-scale` | Different U/V scales about a fixed pivot. |
+| `uv0-mirror-shells` | Alternate indexed UV0 shells reflected about their own centres. |
+| `uv0-added-seams` | Duplicate face corners and offset alternate faces. |
+| `uv0-removed-seams` | Actually join compatible vertex indices across a texture seam. |
+| `uv0-moved-seams` | Join the old texture seam and split a different geometric partition. |
+| `uv0-combined` | Per-face split, reflection, scale and translation together. |
+
+Seam removal requires exact position, normal and reference-UV2 agreement; different
+lightmap references remain separate. Removal/movement is omitted when not applicable,
+rather than measuring an unchanged input under a new label. Splits and joins retain
+per-corner reference values and an equivalent LOD0 donor. Source meshes, original
+targets and reference buffers are not mutated.
+
+Three `sampleKind` values are kept apart in schema 2:
+
+- `transfer`: unmodified `GroupedShellTransfer` output, with the existing clamp.
+- `reference`: a copy of the known correct UV2, evaluated without a transfer.
+- `injected`: a copy of that reference with a named controlled fault. The faults
+  are **not** clamped before validation. Offsets of 0.125 / 0.25 / 0.5 / 1 / 2
+  texels calibrate both truth boundaries; other controls move one shared corner,
+  mirror or collapse a chart, leave the atlas, or place one chart over another.
+  Untouched charts remain negative controls. `faceInjected` records every affected
+  face, including all faces incident on an edited shared vertex.
+
+The harness calls both `TransferValidator.Validate` and the existing separate
+`DetectUv2Overlaps`. Reference/injected rows have no transfer diagnostics:
+`shell-status`, `validator:Stretched` (its source-shell median) and the auto-tune
+score are unavailable. The other validator flags, geometric anisotropy and LOD0
+match are recomputed on the submitted UV2. Without source-shell diagnostics,
+overlap treats all intersecting shell pairs as different-source. Its existing
+500,000 face-pair budget and lack of within-shell overlap checks remain unchanged;
+its missed defects remain misses, not proof that geometry is clear.
+
+The report separates the public `geometry` family as well as profile, scenario,
+sample kind and injection. Private corpus rows use only `geometry=corpus` in this
+dimension. For each check it reports `TP/FN/FP/TN`, sensitivity and false-positive
+rate, with denominators limited to rows where that check was available:
+
+- Positive: `wrongRegion` (> 1 texel); negative: `aligned` (≤ 0.25 texel).
+- `shifted`, split-reference and folded-reference faces are counted separately.
+- Zero denominators are `n/a`. Counts are summed before dividing; case percentages
+  are not averaged. The existing-check union is calculated per face and excludes
+  the candidate 1-texel LOD0 check.
+- FPR concerns **reference-location agreement**. For example, an exactly inherited
+  mirrored UV2 can correctly raise the validator's winding warning while being
+  a false alarm for the question "does this face sample its reference?"
+
+Run with Unity **6000.2.6f2** from the patched package checkout, using the existing
+isolated-project runner. `TemplateProject` must be a disposable test template
+with the Unity Test Framework installed. The runner copies it and the patched
+package, enables the package's tests, checks the NUnit result, and cleans up only
+its own generated project.
+
+```powershell
+$runDir = Join-Path $env:TEMP ('UnityMeshLab-PR868-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $runDir | Out-Null
+$env:MESHLAB_SYNTHETIC_STRESS_OUTPUT = Join-Path $runDir 'stress.jsonl'
+pwsh -NoProfile -File 'Tools~/run-editmode-tests.ps1' `
+  -Root (Get-Location).Path `
+  -TemplateProject 'D:/Unity/MeshLabTemplate' `
+  -UnityPath 'C:/Program Files/Unity/Hub/Editor/6000.2.6f2/Editor/Unity.exe' `
+  -Output (Join-Path $runDir 'tests') `
+  -TestFilter 'SyntheticLodReferenceTests;SyntheticLodStressCasesTests;SyntheticLodStressTests'
+if ($LASTEXITCODE -ne 0) { throw 'Synthetic reference tests failed; inspect tests.xml and unity.log.' }
+python 'Tools~/FurnitureCorpus/synthetic_reference.py' `
+  $env:MESHLAB_SYNTHETIC_STRESS_OUTPUT --out (Join-Path $runDir 'report')
+```
+
+The capture uses `CreateNew`: choose a fresh path for every run. Python unit tests
+are independent of Unity:
+
+```bash
+python3 -m unittest discover -s Tools~/FurnitureCorpus -v
+```
+
+For the optional private corpus, additionally set
+`MESHLAB_SYNTHETIC_REFERENCE_STRESS=1` before running
+`SyntheticLodReferenceCorpusTests.MeasureChecksOnPrivateFurnitureCorpus` using the
+same runner and the corpus/output variables above. This expands the real transfer
+targets only; injected defects stay in the public calibration suite. No test writes
+back to a source FBX or production scene.
 
 ## Optional SLIM control
 
