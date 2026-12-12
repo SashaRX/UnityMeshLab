@@ -1,5 +1,6 @@
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -119,6 +120,74 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Unity sun", ProbeRun.Sun(scene, settings));
             Assert.AreEqual(2f, settings.SunAngle);
             Assert.IsTrue(settings.Copy().BakeryLightSources);
+        }
+
+        // An optional integration check runs the same adapter against the actual installed Bakery components,
+        // without adding Bakery to our package dependencies or copying its implementation into this repository.
+        [Test]
+        public void ActualBakeryComponentsWhenInstalled()
+        {
+            var pointType = RealBakeryType("BakeryPointLight");
+            var meshType = RealBakeryType("BakeryLightMesh");
+            var directType = RealBakeryType("BakeryDirectLight");
+            var skyType = RealBakeryType("BakerySkyLight");
+            var pair = new GameObject("Actual Bakery point");
+            UnityLamp(pair);
+            var point = pair.AddComponent(pointType);
+            pair.transform.rotation = Quaternion.LookRotation(Vector3.right);
+            using (var data = new SerializedObject(point))
+            {
+                var mode = data.FindProperty("projMode");
+                mode.enumValueIndex = System.Array.IndexOf(mode.enumNames, "Cone");
+                data.FindProperty("cutoff").floatValue = 17f;
+                data.ApplyModifiedPropertiesWithoutUndo();
+            }
+            var panel = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            panel.name = "Actual Bakery panel";
+            panel.transform.position = new Vector3(3f, 4f, 5f);
+            panel.transform.rotation = Quaternion.Euler(20f, 65f, 0f);
+            panel.transform.localScale = new Vector3(4f, 2f, 1f);
+            var mesh = panel.AddComponent(meshType);
+            using (var data = new SerializedObject(mesh))
+            {
+                data.FindProperty("cutoff").floatValue = 23f;
+                data.ApplyModifiedPropertiesWithoutUndo();
+            }
+            var direct = new GameObject("Actual Bakery sun").AddComponent(directType);
+            direct.transform.rotation = Quaternion.Euler(45f, 35f, 0f);
+            new GameObject("Actual Bakery sky").AddComponent(skyType);
+            var rules = new ProbeSceneRules();
+
+            Assert.AreEqual(0, ProbeSceneCapture.Lamps(scene, Region, rules, unity: false).Count);
+            Assert.AreEqual(1, ProbeSceneCapture.Lamps(scene, Region, rules).Count);
+            var lamps = ProbeSceneCapture.Lamps(scene, Region, rules, unity: true, bakery: true);
+            Assert.AreEqual(2, lamps.Count);
+            var cone = lamps.Single(lamp => lamp.Name.Contains(pair.name));
+            Assert.AreEqual(17f, cone.Range);
+            Assert.Less(Vector3.Angle(Vector3.right, cone.Axis), .01f);
+            var lightMesh = lamps.Single(lamp => lamp.Name.Contains(panel.name));
+            Assert.AreEqual(23f, lightMesh.Range);
+            Assert.Less(Vector3.Distance(panel.transform.position, lightMesh.Position), .001f);
+            var geometry = panel.GetComponent<MeshFilter>().sharedMesh;
+            var triangle = geometry.triangles;
+            var vertices = geometry.vertices;
+            var a = panel.transform.TransformPoint(vertices[triangle[0]]);
+            var b = panel.transform.TransformPoint(vertices[triangle[1]]);
+            var c = panel.transform.TransformPoint(vertices[triangle[2]]);
+            Assert.Less(Vector3.Angle(Vector3.Cross(b - a, c - a), lightMesh.Axis), .01f);
+            Assert.IsTrue(ProbeSceneChanges.Matters(point));
+            Assert.IsTrue(ProbeSceneChanges.Matters(pair.transform));
+            var settings = new ProbeOutdoorSettings { BakeryLightSources = true };
+            StringAssert.Contains(direct.name, ProbeRun.Sun(scene, settings));
+            Assert.Less(Vector3.Angle(-direct.transform.forward, settings.SunDirection), .01f);
+        }
+
+        private static System.Type RealBakeryType(string name)
+        {
+            var type = TypeCache.GetTypesDerivedFrom<MonoBehaviour>().FirstOrDefault(candidate => candidate.FullName == name);
+            if (type == null)
+                Assert.Ignore("Actual Bakery components are not installed in this test project.");
+            return type;
         }
 
         [Test]

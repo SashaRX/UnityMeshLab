@@ -47,7 +47,7 @@ namespace SashaRX.UnityMeshLab
         public bool hasBounds;
         public Bounds bounds;
         // By the project's rules already: a room (the zone prefix, a Rooms area), open ground.
-        public bool room, openGround;
+        public bool room, openGround, shellContainer;
     }
 
     // Why an object is a room.
@@ -132,7 +132,9 @@ namespace SashaRX.UnityMeshLab
         public float OverlapProblem = .5f, HugeTimes = 8f;
         // The names of the containers the project's rules read the shell from (ProbeSceneRules.architectureContainers).
         public List<string> ShellContainers = new List<string>();
-        // The calculation's volume (ProbeAreaKind.Volume): empty, the whole scene.
+        // An enabled volume can have no valid bounds: then nothing is calculated.
+        public bool VolumeEnabled;
+        // The calculation's volume (ProbeAreaKind.Volume): absent only if disabled and empty.
         public List<Bounds> Volume = new List<Bounds>();
         // The pairs and names a problem lists before "and N more".
         public int Listed = 6;
@@ -150,6 +152,8 @@ namespace SashaRX.UnityMeshLab
         // The start of a name most rooms share ("Area_"); empty: none.
         public string Prefix = "";
         public List<ProbeStructureContainer> Containers = new List<ProbeStructureContainer>();
+        // Actual layer identities, not the possibly shared names used in the summary.
+        public List<int> ShellNodes = new List<int>();
         public List<ProbeStructureProblem> Problems = new List<ProbeStructureProblem>();
 
         public int Named => Rooms.Count(room => room.reason == ProbeStructureReason.Named);
@@ -284,8 +288,8 @@ namespace SashaRX.UnityMeshLab
                 total.floor += node.floor;
                 if (node.hasBounds)
                     Add(ref total, node.bounds);
-                bool shellContainer = settings.ShellContainers != null
-                    && (settings.ShellContainers.Contains(node.name) || settings.ShellContainers.Contains(Plain(node.name)));
+                bool shellContainer = node.shellContainer || settings.ShellContainers != null
+                    && settings.ShellContainers.Contains(node.name);
                 if (shellContainer)
                     total.shellNamed = total.Pieces;
                 if (node.parent < 0)
@@ -429,7 +433,7 @@ namespace SashaRX.UnityMeshLab
                 report.Rooms.Add(new ProbeStructureRoom { node = pair.Key, reason = pair.Value, bounds = totals[pair.Key].hasBounds ? totals[pair.Key].bounds : default });
             report.Strays.AddRange(strays.OrderBy(index => index));
             report.Prefix = PrefixOf(report.Rooms, nodes);
-            report.Containers = Containers(report.Rooms, children, nodes, totals);
+            report.Containers = Containers(report.Rooms, children, nodes, totals, report.ShellNodes);
             Problems(report, nodes, totals, nested, empty, settings);
             return report;
         }
@@ -513,7 +517,7 @@ namespace SashaRX.UnityMeshLab
 
         // The names the rooms' folders repeat, each by what it mostly holds.
         private static List<ProbeStructureContainer> Containers(List<ProbeStructureRoom> rooms, List<int>[] children, IReadOnlyList<ProbeStructureNode> nodes,
-            Total[] totals)
+            Total[] totals, List<int> shellNodes)
         {
             var found = new Dictionary<string, (int rooms, int renderers, int pieces, int baked)>(StringComparer.Ordinal);
             foreach (var room in rooms)
@@ -522,6 +526,9 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var layers = children[room.node].Where(child => !nodes[child].model && totals[child].renderers > 0).GroupBy(child => Plain(nodes[child].name),
                     StringComparer.Ordinal);
+                foreach (var child in children[room.node])
+                    if (totals[child].renderers > 0 && totals[child].Pieces * 2 >= totals[child].renderers)
+                        shellNodes.Add(child);
                 foreach (var layer in layers)
                 {
                     found.TryGetValue(layer.Key, out var sum);
@@ -588,9 +595,9 @@ namespace SashaRX.UnityMeshLab
 
             var boxed = rooms.Where(room => totals[room.node].hasBounds).ToList();
             var overlaps = new List<(int a, int b, float share)>();
-            for (int a = 0; a < boxed.Count && overlaps.Count <= 200; a++)
+            for (int a = 0; a < boxed.Count && overlaps.Count < 200; a++)
             {
-                for (int b = a + 1; b < boxed.Count; b++)
+                for (int b = a + 1; b < boxed.Count && overlaps.Count < 200; b++)
                 {
                     float share = Mathf.Max(ShareIn(boxed[a].bounds, boxed[b].bounds), ShareIn(boxed[b].bounds, boxed[a].bounds));
                     if (share >= settings.OverlapProblem && !Under(boxed[b].node, boxed[a].node, nodes))
@@ -601,7 +608,7 @@ namespace SashaRX.UnityMeshLab
             {
                 string pairs = string.Join(", ", overlaps.OrderByDescending(pair => pair.share).Take(settings.Listed)
                     .Select(pair => $"{nodes[pair.a].name} and {nodes[pair.b].name} ({pair.share * 100f:0}%)"));
-                string more = overlaps.Count > settings.Listed ? $" and {overlaps.Count - settings.Listed} more" : "";
+                string more = overlaps.Count > settings.Listed ? $" and {(overlaps.Count == 200 ? "at least " : "")}{overlaps.Count - settings.Listed} more" : "";
                 Report(ProbeStructureProblemKind.Overlap, ProbeStructureSeverity.Warning, overlaps.SelectMany(pair => new[] { pair.a, pair.b }).Distinct(),
                     $"Rooms whose boxes overlap: {pairs}{more}. A probe in the shared part is filed by the box, so it may land in the wrong room.");
             }
@@ -622,9 +629,9 @@ namespace SashaRX.UnityMeshLab
                     $"{Plural(inside.Count, "object stands", "objects stand")} in a room's box and filed outside the room: {Names(inside)}. "
                     + "A room's furniture and walls are read from under the room.");
 
-            if (settings.Volume != null && settings.Volume.Count > 0)
+            if (settings.VolumeEnabled || settings.Volume != null && settings.Volume.Count > 0)
             {
-                var outside = boxed.Where(room => !settings.Volume.Any(box => box.Contains(room.bounds.center))).Select(room => room.node).ToList();
+                var outside = boxed.Where(room => !(settings.Volume?.Any(box => box.Contains(room.bounds.center)) ?? false)).Select(room => room.node).ToList();
                 if (outside.Count > 0)
                     Report(ProbeStructureProblemKind.Volume, ProbeStructureSeverity.Note, outside,
                         $"Outside the calculation's volume, so not calculated: {Names(outside)}.");

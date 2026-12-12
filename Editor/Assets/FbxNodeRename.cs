@@ -620,9 +620,9 @@ namespace SashaRX.UnityMeshLab
         /// rebound in one main-thread call, which cannot be split: Unity's import holds the editor while it runs.
         /// <paramref name="took"/> gets the outcome once the change is over or refused; not after a Cancel before the write.
         /// </summary>
-        internal static UiJob Stages(UiJob job, string modelPath, string what, Func<Outcome> change, Action<Outcome> took, IAhead ahead = null)
+        internal static UiJob Stages(UiJob job, string modelPath, string what, Func<Outcome> change, Action<Outcome> took, IAhead ahead = null, Func<bool> shouldRun = null)
         {
-            var staged = new Staged(modelPath, change, took, ahead);
+            var staged = new Staged(modelPath, change, took, ahead, shouldRun);
             return job
                 .InSlices(what + ": saving the project", staged.Saving)
                 // Every scene, prefab and asset file that may use the model, read on a worker: the checks and the rebind
@@ -697,19 +697,22 @@ namespace SashaRX.UnityMeshLab
             readonly Project project;
             readonly IAhead ahead;
             Running running;
+            readonly Func<bool> shouldRun;
+            bool skipped;
 
-            internal Staged(string modelPath, Func<Outcome> change, Action<Outcome> took, IAhead ahead)
+            internal Staged(string modelPath, Func<Outcome> change, Action<Outcome> took, IAhead ahead, Func<bool> shouldRun = null)
             {
                 this.modelPath = modelPath;
                 this.change = change;
                 this.took = took;
                 this.ahead = ahead;
+                this.shouldRun = shouldRun;
                 project = new Project(modelPath);
             }
 
             internal IEnumerator<float> Gather()
             {
-                if (ahead != null)
+                if (!skipped && ahead != null)
                 {
                     project.ahead = ahead;
                     using var gather = ahead.Gather();
@@ -732,6 +735,9 @@ namespace SashaRX.UnityMeshLab
 
             internal IEnumerator<float> Saving()
             {
+                // Earlier hierarchy steps may have refused. Do not save or scan the project for a skipped step.
+                skipped = shouldRun != null && !shouldRun();
+                if (skipped) yield break;
                 // The files are read as saved: an asset's unsaved edits go to its file first.
                 SaveAssets();
                 project.guid = AssetDatabase.AssetPathToGUID(modelPath);
@@ -741,13 +747,15 @@ namespace SashaRX.UnityMeshLab
             internal void ReadFiles(CancellationToken token, Action<float, string> report)
                 => project.files = string.IsNullOrEmpty(project.guid) ? null : FileIdRebind.ProjectFiles.Read(project.guid, report, token);
 
-            internal IEnumerator<float> CheckScenes() => project.CheckScenes();
+            internal IEnumerator<float> CheckScenes()
+                => skipped ? Enumerable.Empty<float>().GetEnumerator() : project.CheckScenes();
 
             internal IEnumerator<float> BinaryNames()
                 => project.files == null ? Enumerable.Repeat(1f, 1).GetEnumerator() : FileIdRebind.ReadBinaryNames(project.files, WalkStepSeconds);
 
             internal IEnumerator<float> Reading()
             {
+                if (skipped) yield break;
                 var at = new Running(null, null);
                 planning = at;
                 Outcome outcome;
@@ -886,7 +894,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var scene = SceneManager.GetSceneAt(i);
                     if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path))) continue;
-                    var check = CheckScene(scene);
+                    using var check = CheckScene(scene);
                     while (check.MoveNext()) yield return (i + check.Current) / count;
                 }
                 yield return 1f;
@@ -897,10 +905,12 @@ namespace SashaRX.UnityMeshLab
             IEnumerator<float> CheckScene(Scene scene)
             {
                 int before = changes;
-                var walk = new SceneWalk(scene, modelPath);
+                using var walk = new SceneWalk(scene, modelPath);
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 while (true)
                 {
+                    // The iterator can hold a SerializedObject between slices. Do not resume it after an edit.
+                    if (!scene.IsValid() || changes != before) yield break;
                     bool more;
                     using (Use()) more = walk.Step(clock, WalkStepSeconds);
                     if (!more) break;
@@ -915,7 +925,7 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a scene uses the model, read object by object so a caller can stop between objects: a prefab instance
         // whose asset is the model or uses it, or a component referring to such an asset (a mesh, a material, a prefab).
-        sealed class SceneWalk
+        sealed class SceneWalk : IDisposable
         {
             readonly string modelPath;
             readonly Stack<Transform> pending = new Stack<Transform>();
@@ -923,6 +933,7 @@ namespace SashaRX.UnityMeshLab
             readonly List<Component> components = new List<Component>();
             int seen;
             internal bool holds;
+            IEnumerator<bool> scan;
 
             internal SceneWalk(Scene scene, string modelPath)
             {
@@ -938,53 +949,74 @@ namespace SashaRX.UnityMeshLab
             // more to walk). Without a clock it walks to the end.
             internal bool Step(System.Diagnostics.Stopwatch clock, double seconds)
             {
-                while (pending.Count > 0 && !holds)
+                scan ??= Walk();
+                while (scan.MoveNext())
                 {
-                    var t = pending.Pop();
-                    if (t == null) continue;
-                    for (int c = t.childCount - 1; c >= 0; c--) pending.Push(t.GetChild(c));
-                    var go = t.gameObject;
-                    if (PrefabUtility.IsAnyPrefabInstanceRoot(go)
-                        && Uses(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(go)), modelPath, known))
-                        holds = true;
-                    if (!holds)
-                    {
-                        go.GetComponents(components);
-                        foreach (var component in components)
-                            if (Refers(component)) { holds = true; break; }
-                    }
-                    seen++;
-                    if (clock != null && clock.Elapsed.TotalSeconds > seconds) return pending.Count > 0 && !holds;
+                    if (scan.Current) { holds = true; Dispose(); return false; }
+                    if (clock != null && clock.Elapsed.TotalSeconds > seconds) return true;
                 }
+                Dispose();
                 return false;
             }
 
-            bool Refers(Component component)
+            public void Dispose()
+            {
+                scan?.Dispose();
+                scan = null;
+            }
+
+            // A single GameObject can have a large hierarchy or a serialized array of references. Yield within it,
+            // not just between objects, so the clock can stop the walk before inspecting another property.
+            IEnumerator<bool> Walk()
+            {
+                while (pending.Count > 0)
+                {
+                    var t = pending.Pop();
+                    if (t == null) continue;
+                    for (int c = t.childCount - 1; c >= 0; c--)
+                    {
+                        pending.Push(t.GetChild(c));
+                        yield return false;
+                    }
+                    var go = t.gameObject;
+                    yield return PrefabUtility.IsAnyPrefabInstanceRoot(go)
+                        && Uses(AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(go)), modelPath, known);
+                    go.GetComponents(components);
+                    foreach (var component in components)
+                    {
+                        using var references = Refers(component);
+                        while (references.MoveNext()) yield return references.Current;
+                    }
+                    seen++;
+                    yield return false;
+                }
+            }
+
+            IEnumerator<bool> Refers(Component component)
             {
                 switch (component)
                 {
-                    case null: return false;
-                    // A node's place in the hierarchy and a LODGroup's renderers: objects of the scene.
-                    case Transform _: return false;
-                    case LODGroup _: return false;
-                    case MeshFilter filter: return Named(filter.sharedMesh);
-                    case SkinnedMeshRenderer skinned: return Named(skinned.sharedMesh) || skinned.sharedMaterials.Any(Named);
+                    case null:
+                    case Transform _:
+                    case LODGroup _:
+                        yield break;
+                    case MeshFilter filter: yield return Named(filter.sharedMesh); yield break;
+                    case SkinnedMeshRenderer skinned: yield return Named(skinned.sharedMesh) || skinned.sharedMaterials.Any(Named); yield break;
                     // Any other renderer (a particle system's meshes) falls to its serialized references below.
-                    case MeshRenderer renderer: return renderer.sharedMaterials.Any(Named) || Named(renderer.additionalVertexStreams);
-                    case MeshCollider collider: return Named(collider.sharedMesh) || Named(collider.sharedMaterial);
-                    case Collider collider: return Named(collider.sharedMaterial);
+                    case MeshRenderer renderer: yield return renderer.sharedMaterials.Any(Named) || Named(renderer.additionalVertexStreams); yield break;
+                    case MeshCollider collider: yield return Named(collider.sharedMesh) || Named(collider.sharedMaterial); yield break;
+                    case Collider collider: yield return Named(collider.sharedMaterial); yield break;
                 }
                 using (var serialized = new SerializedObject(component))
+                using (var property = serialized.GetIterator())
                 {
-                    var property = serialized.GetIterator();
                     bool enter = true;
                     while (property.Next(enter))
                     {
-                        if (property.propertyType == SerializedPropertyType.ObjectReference && Named(property.objectReferenceValue)) return true;
+                        yield return property.propertyType == SerializedPropertyType.ObjectReference && Named(property.objectReferenceValue);
                         enter = !HoldsNoReference(property);
                     }
                 }
-                return false;
             }
 
             // An array whose elements hold no object reference is stepped over whole: a component's large data (a
@@ -1041,7 +1073,7 @@ namespace SashaRX.UnityMeshLab
             // The whole scene in one call: a plan outside a staged change, or one whose checks ahead an object change dropped.
             internal static bool Holds(Scene scene, string modelPath)
             {
-                var walk = new SceneWalk(scene, modelPath);
+                using var walk = new SceneWalk(scene, modelPath);
                 walk.Step(null, 0);
                 return walk.holds;
             }
@@ -1444,9 +1476,11 @@ namespace SashaRX.UnityMeshLab
             string g = files != null ? AssetDatabase.AssetPathToGUID(asset) : null;
             // An asset the index does not list (a package's), one whose chain passes through a package's prefab or asset, or
             // a binary one whose dependencies it has not read, is asked about by itself.
-            uses = files != null && FileIdRebind.IndexAnswers(asset) && !files.BinaryUnread.Contains(asset) && !string.IsNullOrEmpty(g)
-                ? files.Covers(g)
-                : AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
+            // A positive index answer needs no traversal of every other dependency of the asset.
+            uses = files != null && !string.IsNullOrEmpty(g) && files.Covers(g);
+            if (!uses && !(files != null && !string.IsNullOrEmpty(g) && !files.BinaryUnread.Contains(asset)
+                && FileIdRebind.IndexAnswers(asset)))
+                uses = AssetDatabase.GetDependencies(asset, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase);
             known[asset] = uses;
             return uses;
         }

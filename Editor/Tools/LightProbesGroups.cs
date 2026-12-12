@@ -53,11 +53,14 @@ namespace SashaRX.UnityMeshLab
             // The rooms the groups are filed under are read as they are now, not as the room list last saw them.
             if (zonesStale)
                 zones = null;
+            var roomBoxes = Zones();
+            if (!AreaScopeReady)
+                return cached && groupInfos != null ? groupInfos : new List<ProbeGroupInfo>();
             groupsStale = false;
             groupsReadAt = now;
             groupsVersion = Undo.GetCurrentGroup();
             groupsScene = scene;
-            var rooms = Zones().Select(pair => (pair.Key, pair.Value)).ToList();
+            var rooms = roomBoxes.Select(pair => (pair.Key, pair.Value)).ToList();
             groupInfos = ProbeGroupsOverview.Read(scene, rooms);
             groupCopies = ProbeGroupsOverview.Duplicates(groupInfos);
             SceneView.RepaintAll();
@@ -72,6 +75,11 @@ namespace SashaRX.UnityMeshLab
                 + "its own colour.");
             if (groups.Count == 0)
             {
+                if (!AreaScopeReady)
+                {
+                    UiStatus.Note("Reading the scene's areas and rooms.");
+                    return;
+                }
                 if (UiEmptyState.Draw("No LightProbeGroup in the scene", "The Draft step's Write creates one.", "Refresh", "Read the groups again"))
                     groupInfos = null;
                 return;

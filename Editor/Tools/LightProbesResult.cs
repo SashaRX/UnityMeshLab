@@ -71,7 +71,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (UiActions.Button("Take Result into the Draft ›", "The calculated probes go into the draft, where they are edited and written to a "
                     + "LightProbeGroup. Your edits in the draft are kept.", UiRole.Neutral, TakeBlockedBy(), GUILayout.ExpandWidth(false)))
-                TakeResultIntoDraft();
+                Later(TakeResultIntoDraft);
             if (UiActions.Button("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, the places a room is "
                     + "not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason",
                     UiRole.Neutral, null, GUILayout.ExpandWidth(false)))

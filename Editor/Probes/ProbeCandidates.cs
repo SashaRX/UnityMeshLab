@@ -171,7 +171,7 @@ namespace SashaRX.UnityMeshLab
         public float FillClearance = .5f;
         // Per room: a hall of any size is not filled with more than this many.
         public int FillLimit = 64;
-        // Light sources. The fixture's own mesh around the bulb is not what it lights: surfaces nearer than this are passed.
+        // Light sources. Only the fixture's own mesh around the bulb is passed within this distance; unrelated geometry stops the ray.
         public float LampFixture = .4f;
         // A lamp this low over what it lights (a table lamp, a floor light) has no pool a probe could stand in.
         public float LampMinHeight = .6f;

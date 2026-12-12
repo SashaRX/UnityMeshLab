@@ -65,6 +65,7 @@ namespace SashaRX.UnityMeshLab
                     return -1;
                 var node = new ProbeStructureNode { name = transform.name, parent = parent };
                 node.room = rules.IsZone(transform);
+                node.shellContainer = rules.Areas != null && rules.Areas.ShellObjects.Contains(transform);
                 node.openGround = !node.room && rules.IsOpenGround(transform);
                 node.model = transform.TryGetComponent<MeshRenderer>(out _) || transform.TryGetComponent<LODGroup>(out _);
                 if (node.model || node.openGround)
@@ -124,7 +125,8 @@ namespace SashaRX.UnityMeshLab
                 settings.ShellContainers.AddRange(rules.architectureContainers);
             if (rules.Areas != null)
             {
-                settings.ShellContainers.AddRange(rules.Areas.ShellNames);
+                // Inferred shell objects are carried on their individual nodes.
+                settings.VolumeEnabled = rules.Areas.HasVolume;
                 settings.Volume.AddRange(rules.Areas.VolumeBoxes);
             }
             return settings;

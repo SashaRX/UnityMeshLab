@@ -77,30 +77,34 @@ namespace SashaRX.UnityMeshLab
             return areas;
         }
 
-        ProbeAreaScope AreaScope(bool force = false)
+        internal ProbeAreaScope AreaScope(bool force = false) => ReadAreaScope(force, Event.current != null);
+
+        // Shared by the GUI and synchronous callers; tests exercise both without replacing Unity's global Event.current.
+        internal ProbeAreaScope ReadAreaScope(bool force, bool inGui)
         {
             var set = Areas();
             double now = EditorApplication.timeSinceStartup;
             // Keep the last snapshot for drawing. Outside GUI events, callers that need fresh rules can read them now.
             bool needsRead = force || areaScope == null || areaScopeVersion != set.version
                 || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt);
-            if (needsRead && Event.current == null)
+            if (needsRead && !inGui)
                 RefreshAreaScope();
-            else if (needsRead && !areaScopeQueued)
+            else if (needsRead && !areaScopeQueued && IsActive)
             {
                 areaScopeQueued = true;
-                Later(() =>
-                {
-                    areaScopeQueued = false;
-                    if (IsActive) RefreshAreaScope();
-                });
+                SubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
             }
             return areaScope ?? (areaScope = new ProbeAreaScope());
         }
 
+        // A placeholder or an older area's snapshot is for drawing only, never for rebuilding room identities.
+        bool AreaScopeReady => areaScope != null && areaScopeVersion >= 0 && areas != null && areaScopeVersion == areas.version
+            && areasScene == SceneManager.GetActiveScene() && !areaScopeQueued;
+
         // Resolve outside the GUI event; the next frame uses the newly read snapshot.
         void RefreshAreaScope()
         {
+            CancelAreaScopeRefresh();
             var set = Areas();
             areaScope = set.Resolve(SceneManager.GetActiveScene());
             areaScopeVersion = set.version;
@@ -111,6 +115,28 @@ namespace SashaRX.UnityMeshLab
             zoneTree = null;
             groupInfos = null;
             RequestRepaint?.Invoke();
+        }
+
+        // A synchronous read or leaving the tab supersedes the queued view refresh: do not read the scene twice.
+        internal void RefreshAreaScopeAfterGui()
+        {
+            // Removing a delayCall cannot remove a delegate from an invocation list the editor already captured.
+            if (!areaScopeQueued)
+                return;
+            CancelAreaScopeRefresh();
+            if (IsActive)
+                using (UiHoldMeter.Measure(ToolName + ": area scope"))
+                    RefreshAreaScope();
+        }
+
+        // EditorApplication owns the shared callback list; each tool owns only its own subscription.
+        static void SubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall += callback;
+        static void UnsubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall -= callback;
+
+        void CancelAreaScopeRefresh()
+        {
+            UnsubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
+            areaScopeQueued = false;
         }
 
         // The areas with only one street among them: the other streets are left for their own run.

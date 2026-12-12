@@ -212,6 +212,22 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.Contains(report.Groups, building);
         }
 
+        [Test]
+        public void AnExplicitlyNamedLargeRoomKeepsPriorityOverTheOpenGroundHeuristic()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int a = Room(nodes, "Area_North", level, Vector3.zero, named: true);
+            int b = Room(nodes, "Area_South", level, new Vector3(10f, 0f, 0f), named: true);
+            int large = Room(nodes, "Area_Hangar", level, Vector3.zero, 60f, 60f, named: true);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b, large }, report.Rooms.Select(room => room.node));
+            Assert.AreEqual(3, report.Named);
+            Assert.IsEmpty(report.OpenGround, "An explicit room remains a room even when its footprint surrounds its neighbours");
+        }
+
         // What the rules call open ground is never read for rooms, whatever it holds.
         [Test]
         public void OpenGroundByTheRulesIsNotReadForRooms()
@@ -273,6 +289,85 @@ namespace SashaRX.UnityMeshLab.Tests
             var named = Settings();
             named.ShellContainers.Add("Walls");
             Assert.IsEmpty(ProbeSceneStructure.Analyse(nodes, named).Problems, "Named, or read from the structure: no problem");
+        }
+
+        [Test]
+        public void NamedShellRulesMatchExactNamesAndStructureCanRepairThem()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Room(nodes, "Area_0", -1, Vector3.zero, named: true, container: "StaticModules (1)");
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            Assert.IsTrue(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer));
+            Assert.AreEqual(0, report.Found);
+            Assert.IsTrue(LightProbesTool.CanTakeStructureRooms(report, taken: false));
+            Assert.IsFalse(LightProbesTool.CanTakeStructureRooms(report, taken: true));
+            nodes[room + 1].name = "StaticModules";
+            report = ProbeSceneStructure.Analyse(nodes, Settings());
+            Assert.IsFalse(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer));
+            Assert.IsFalse(LightProbesTool.CanTakeStructureRooms(report, taken: false));
+        }
+
+        [Test]
+        public void DirectShellMeshCanBeArchitectureWithoutTakingFurniture()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Folder(nodes, "Area_0", room: true);
+            int mesh = Model(nodes, "CombinedShell", room, Vector3.zero, new Vector3(4f, 3f, 4f));
+            int chair = Model(nodes, "Chair", room, Vector3.zero, Vector3.one * .5f);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.Contains(report.ShellNodes, mesh);
+            CollectionAssert.DoesNotContain(report.ShellNodes, chair);
+            Assert.IsTrue(LightProbesTool.CanTakeStructureRooms(report, false));
+        }
+
+        [Test]
+        public void EnabledEmptyVolumeReportsAllBoundedRoomsOutside()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Room(nodes, "Area_0", -1, Vector3.zero, named: true);
+            var scope = new ProbeAreaScope { VolumeEnabled = true };
+            var settings = ProbeSceneStructureReader.SettingsFor(new ProbeSceneRules().WithAreas(scope));
+            Assert.IsTrue(settings.VolumeEnabled);
+            var report = ProbeSceneStructure.Analyse(nodes, settings);
+            var problem = report.Problems.Single(issue => issue.kind == ProbeStructureProblemKind.Volume);
+            CollectionAssert.AreEqual(new[] { room }, problem.nodes);
+            Assert.IsFalse(ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Any(issue => issue.kind == ProbeStructureProblemKind.Volume));
+        }
+
+        [Test]
+        public void InferredShellsUseActualLayersRatherThanRepeatedNames()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int first = Room(nodes, "Area_1", -1, Vector3.zero, named: true, container: "Shared");
+            int second = Folder(nodes, "Area_2", room: true);
+            int props = Folder(nodes, "Shared", second);
+            Model(nodes, "Chair", props, Vector3.right * 10f, Vector3.one * .5f);
+            // The floor is mixed with furniture in a different container; neither layer is inferred as a shell.
+            int mixed = Folder(nodes, "Mixed", second);
+            Model(nodes, "Floor", mixed, Vector3.right * 10f, new Vector3(4f, .2f, 4f));
+            for (int i = 0; i < 3; i++)
+                Model(nodes, "Chair" + i, mixed, Vector3.right * 10f, Vector3.one * .5f);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.Contains(report.ShellNodes, first + 1);
+            CollectionAssert.DoesNotContain(report.ShellNodes, props);
+
+            foreach (int index in report.ShellNodes)
+                nodes[index].shellContainer = true;
+            var updated = ProbeSceneStructure.Analyse(nodes, Settings());
+            var warning = updated.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.ShellContainer);
+            CollectionAssert.AreEqual(new[] { second }, warning.nodes);
+        }
+
+        [Test]
+        public void OverlapReportStopsAfterTwoHundredPairsEvenInOneRow()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            for (int i = 0; i < 205; i++)
+                Room(nodes, "Area_" + i, -1, Vector3.zero, named: true);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            var overlap = report.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.Overlap);
+            Assert.AreEqual(201, overlap.nodes.Count);
+            StringAssert.Contains("at least 194 more", overlap.text);
         }
 
         [Test]
@@ -385,42 +480,72 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { kitchen.transform, named.transform }, rooms);
         }
 
-        [Test]
-        public void TheReaderKeepsTheBoundsOfOpenGroundBesideASingleBuilding()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheReaderKeepsTheBoundsOfOpenGroundBesideASingleBuilding(bool surroundsBuilding)
         {
             var level = Track(new GameObject("Level_OpenGroundTest"));
-            var building = SceneRoom("Building", level.transform, new Vector3(7200f, 0f, 7000f));
+            var at = new Vector3(7200f, 0f, 7000f);
+            var building = SceneRoom("Building", level.transform, at);
             var ground = new GameObject("OutdoorArea");
             ground.transform.SetParent(level.transform, false);
-            Piece(ground.transform, new Vector3(7250f, 0f, 7000f), new Vector3(20f, .2f, 20f));
+            var floor = Piece(ground.transform, surroundsBuilding ? at : new Vector3(7250f, 0f, 7000f),
+                surroundsBuilding ? new Vector3(100f, .2f, 100f) : new Vector3(20f, .2f, 20f));
             var rules = new ProbeSceneRules();
             rules.openGroundContainers.Add("OutdoorArea");
             var read = ProbeSceneStructureReader.Read(level.scene, rules);
             int groundIndex = read.Objects.IndexOf(ground.transform);
+            Assert.GreaterOrEqual(groundIndex, 0);
             Assert.IsTrue(read.Nodes[groundIndex].hasBounds);
+            Assert.AreEqual(floor.GetComponent<MeshRenderer>().bounds, read.Nodes[groundIndex].bounds);
             Assert.AreEqual(0, read.Nodes[groundIndex].renderers, "Ground bounds are not room shell counts");
+            Assert.AreEqual(0f, read.Nodes[groundIndex].floor);
+            Assert.AreEqual(-1, read.Objects.IndexOf(floor.transform), "Open ground remains a leaf of the analysis");
             var report = ProbeSceneStructure.Analyse(read.Nodes);
             Assert.IsTrue(report.Rooms.Any(room => read.Objects[room.node] == building.transform));
             Assert.IsFalse(report.Rooms.Any(room => read.Objects[room.node] == level.transform));
             CollectionAssert.Contains(report.OpenGround, groundIndex);
+
+            var set = new ProbeAreaSet();
+            set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, structure = true });
+            var scope = set.Resolve(level.scene);
+            Assert.IsTrue(scope.Rooms.Contains(building.transform));
+            Assert.IsFalse(scope.Rooms.Contains(level.transform), "By structure must not take the entire level as the room");
+            Assert.IsFalse(scope.Rooms.Contains(ground.transform));
         }
 
-        [Test]
-        public void TheReaderOmitsExcludedDescendantsInsideAModel()
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void TheReaderOmitsExcludedDescendantsInsideAModel(bool lodRoot, bool excludeParent)
         {
-            var model = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            var model = Track(lodRoot ? new GameObject() : GameObject.CreatePrimitive(PrimitiveType.Cube));
             model.name = "Model_ExclusionTest";
             model.transform.position = new Vector3(7300f, 0f, 7000f);
+            if (lodRoot)
+                model.AddComponent<LODGroup>();
+            var kept = lodRoot ? Piece(model.transform, model.transform.position, Vector3.one) : model;
             var branch = new GameObject("Excluded");
             branch.transform.SetParent(model.transform, false);
-            Piece(branch.transform, new Vector3(7400f, 0f, 7000f), new Vector3(20f, .2f, 20f));
+            var excluded = Piece(branch.transform, new Vector3(7400f, 0f, 7000f), new Vector3(20f, .2f, 20f));
+            var rules = new ProbeSceneRules();
+            var unfiltered = ProbeSceneStructureReader.Read(model.scene, rules);
+            var all = unfiltered.Nodes[unfiltered.Objects.IndexOf(model.transform)];
+            Assert.AreEqual(2, all.renderers, "The descendant participates when it has not been excluded");
+            Assert.AreEqual(1, all.slabs);
+            Assert.AreEqual(400f, all.floor, .001f);
+
             var scope = new ProbeAreaScope();
-            scope.Excluded.Add(branch.transform);
-            var read = ProbeSceneStructureReader.Read(model.scene, new ProbeSceneRules().WithAreas(scope));
+            scope.Excluded.Add(excludeParent ? branch.transform : excluded.transform);
+            var read = ProbeSceneStructureReader.Read(model.scene, rules.WithAreas(scope));
             var node = read.Nodes[read.Objects.IndexOf(model.transform)];
             Assert.AreEqual(1, node.renderers);
             Assert.AreEqual(0, node.slabs);
+            Assert.AreEqual(0f, node.floor, "The excluded descendant must not enlarge its model's floor area");
             Assert.Less(node.bounds.size.x, 2f);
+            Assert.AreEqual(kept.GetComponent<MeshRenderer>().bounds, node.bounds);
+            Assert.AreEqual(-1, read.Objects.IndexOf(excluded.transform), "Descendants stay folded into their model");
         }
 
         // A Rooms area that reads the structure: the rooms no rule names are the area's, read at every resolve, and what holds
@@ -441,7 +566,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(scope.Rooms.Contains(kitchen.transform));
             Assert.IsTrue(scope.Rooms.Contains(hall.transform));
             Assert.IsFalse(scope.Rooms.Contains(level.transform), "The folder over the rooms is no room");
-            CollectionAssert.Contains(scope.ShellNames, "Shell");
+            CollectionAssert.Contains(scope.ShellObjects, kitchen.transform.Find("Shell"));
             var rules = new ProbeSceneRules().WithAreas(scope);
             Assert.IsTrue(rules.IsZone(kitchen.transform));
             var wall = kitchen.transform.Find("Shell").GetChild(1);
@@ -511,13 +636,14 @@ namespace SashaRX.UnityMeshLab.Tests
             return room;
         }
 
-        private static void Piece(Transform parent, Vector3 at, Vector3 size)
+        private static GameObject Piece(Transform parent, Vector3 at, Vector3 size)
         {
             var piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
             piece.name = "Piece";
             piece.transform.SetParent(parent, false);
             piece.transform.position = at;
             piece.transform.localScale = size;
+            return piece;
         }
 
         private T Track<T>(T created) where T : Object

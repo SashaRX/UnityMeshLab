@@ -57,7 +57,7 @@ namespace SashaRX.UnityMeshLab
         // rooms, and a renamed building changes its rooms' keys. The file is copied aside before the first change.
         void RebindDraftRooms()
         {
-            if (draft == null || zones == null || zonesScene != SceneManager.GetActiveScene())
+            if (draft == null || zones == null || !AreaScopeReady || zonesScene != SceneManager.GetActiveScene())
                 return;
             if (reboundDraft.HasValue && reboundDraft.Value.draft == draft && reboundDraft.Value.rooms == roomsByPath)
                 return;
@@ -132,6 +132,11 @@ namespace SashaRX.UnityMeshLab
             var rules = Rules;
             if (all.Count == 0)
             {
+                if (!AreaScopeReady)
+                {
+                    UiStatus.Note("Reading the scene's areas and rooms.");
+                    return;
+                }
                 if (UiEmptyState.Draw("No rooms in the open scene", $"The open scene has no object named {rules.zonePrefix}* with renderers. The zone prefix "
                         + "and the rest of the scene layout are set in Scene Rules.", "Scene Rules", "Project Settings: how this project's scenes are laid out"))
                     SettingsService.OpenProjectSettings(SceneRulesPage);
