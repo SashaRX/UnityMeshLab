@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab
                 parts.Add($"{report.Named} named by the rules and the areas");
             if (report.Found > 0)
                 parts.Add($"{report.Found} read from the structure" + (taken ? "" : " (not calculated until taken)"));
-            string text = $"{MeshValidation.Plural(report.Rooms.Count, "room", "rooms")}: {string.Join(", ", parts)}.";
+            string text = $"{RoomCount(report.Rooms.Count)}: {string.Join(", ", parts)}.";
             if (report.Groups.Count > 0)
                 text += $" {MeshValidation.Plural(report.Groups.Count, "object holds", "objects hold")} rooms (a level, a building, a floor).";
             if (report.OpenGround.Count > 0)
@@ -99,12 +99,14 @@ namespace SashaRX.UnityMeshLab
             if (report.Containers.Count > 0)
             {
                 var listed = report.Containers.Take(StructureContainersListed)
-                    .Select(container => $"{container.name} ({ContentName(container.content)}, in {MeshValidation.Plural(container.rooms, "room", "rooms")})");
+                    .Select(container => $"{container.name} ({ContentName(container.content)}, in {RoomCount(container.rooms)})");
                 notes.Add("Under the rooms: " + string.Join(", ", listed)
                     + (report.Containers.Count > StructureContainersListed ? $" and {report.Containers.Count - StructureContainersListed} more" : "") + ".");
             }
             return notes;
         }
+
+        static string RoomCount(int count) => MeshValidation.Plural(count, "room", "rooms");
 
         static string ContentName(ProbeStructureContent content)
         {
@@ -134,7 +136,7 @@ namespace SashaRX.UnityMeshLab
             }
             structureOf = scene;
             int warnings = structure.Problems.Count(problem => problem.severity == ProbeStructureSeverity.Warning);
-            SetStatus($"The scene's structure: {MeshValidation.Plural(structure.Rooms.Count, "room", "rooms")}, "
+            SetStatus($"The scene's structure: {RoomCount(structure.Rooms.Count)}, "
                 + $"{MeshValidation.Plural(warnings, "problem", "problems")} to look at.", false);
             RequestRepaint?.Invoke();
         }
@@ -148,7 +150,7 @@ namespace SashaRX.UnityMeshLab
             set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true });
             ChooseArea(set.areas.Count - 1);
             AreasChanged();
-            SetStatus($"The rooms read from the structure are taken: {MeshValidation.Plural(structure != null ? structure.Found : 0, "room", "rooms")} "
+            SetStatus($"The rooms read from the structure are taken: {RoomCount(structure != null ? structure.Found : 0)} "
                 + "more in the Rooms step.", false);
         }
 

@@ -57,6 +57,9 @@ namespace SashaRX.UnityMeshLab
             public float minSpacing = new ProbeCandidateSettings().MinSpacing;
             public float redundancyError = new ProbeLayoutSettings().RedundancyError;
             public bool glassIsolates = new ProbeLayoutSettings().GlassIsolates;
+            // The open middle of large rooms and the baked lamps' pools of light (ProbeRunSettings).
+            public float fillSpacing = new ProbeRunSettings().FillSpacing;
+            public bool lightSources = new ProbeRunSettings().LightSources;
             public bool showInScene = true, showLinks = true, compareReference;
             // The column the Groups step's list is ordered by; none: as the scene has them.
             public UiSort groupSort;
@@ -107,7 +110,8 @@ namespace SashaRX.UnityMeshLab
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
                     && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorSpacing, fresh.outdoorSpacing)
                     && Mathf.Approximately(outdoorTarget, fresh.outdoorTarget) && outdoorBudget == fresh.outdoorBudget
-                    && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates && OutdoorIsDefault();
+                    && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates
+                    && Mathf.Approximately(fillSpacing, fresh.fillSpacing) && lightSources == fresh.lightSources && OutdoorIsDefault();
             }
 
             public bool OutdoorIsDefault()
@@ -151,6 +155,8 @@ namespace SashaRX.UnityMeshLab
                 minSpacing = fresh.minSpacing;
                 redundancyError = fresh.redundancyError;
                 glassIsolates = fresh.glassIsolates;
+                fillSpacing = fresh.fillSpacing;
+                lightSources = fresh.lightSources;
                 outdoorSpacing = fresh.outdoorSpacing;
                 outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
@@ -178,7 +184,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 space.CellSize = cellSize;
                 return new ProbeRunSettings { Space = space, Margin = margin, ProxyMaxSize = proxyMaxSize, MinSpacing = minSpacing, RedundancyError = redundancyError,
-                    GlassIsolates = glassIsolates };
+                    GlassIsolates = glassIsolates, FillSpacing = Mathf.Max(0f, fillSpacing), LightSources = lightSources };
             }
         }
 

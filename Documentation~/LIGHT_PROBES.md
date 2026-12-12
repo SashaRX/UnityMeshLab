@@ -216,6 +216,21 @@ tooltip holds its detail.
   are redundant.
 * **Redundancy threshold**: how much the light at the places the player can be at
   may change when a probe is removed.
+* **Fill every, m** (3 by default; 0: off): volume fill. The corners, openings
+  and furniture put probes along the walls and round objects; the open middle
+  of a room gets a probe wherever a place is further than this from every other
+  probe of the room, the farthest place first, 1.2 m over the floor (and every
+  spacing above it in a tall space), at least 0.5 m from every surface. A room
+  under about 1.4 spacings across gets none; a room gets 64 at most. These
+  probes are never thinned: the spacing sets how many there are.
+* **Probes at lamps** (on by default): every baked or mixed point, spot and
+  area light of the rooms gets one probe in its pool of light: on the lamp's
+  axis (straight down for a point light), 1.2 m off the first surface it lights
+  or half way to it when the lamp hangs lower. The lamp's own fixture (surfaces
+  nearer than 0.4 m) is passed. A lamp less than 0.6 m from what it lights, or
+  with nothing in its range, gets none; lamps whose pools are closer than 1.5 m
+  and see each other share one. Realtime lights and directional lights get
+  none.
 
 **Open space (3 Open Space)**: on view, **Ground** (below) and **Density**:
 *Sparse*, *Balanced* (the defaults), *Dense* and *Maximum* set the places allowed
@@ -390,8 +405,8 @@ share the classes.
 |---|---|---|
 | Orange | Corners | Wall corners and protrusions of a room; the outer and inner corners of buildings in the open space |
 | Blue | Props | Over furniture, low beside it and at its edges |
-| White | Fill | The space between the other probes: the open ground between the places where the light changes, its rim, and what the checks add (coverage, isolation, a place outside the probes or lit through a wall) |
-| Green | Light | Where the light changes: both sides of a door; a window without glass (or with glass, when glass does not separate light) also gets a pair on its outer face, and a door into a part of the scene filed under no room gets its room side; in the open space the edge of a cover, the edge of the sun's shadow and the way into a room |
+| White | Fill | The space between the other probes: the open middle of a large room (**Fill every, m**), the open ground between the places where the light changes, its rim, and what the checks add (coverage, isolation, a place outside the probes or lit through a wall) |
+| Green | Light | Where the light changes: both sides of a door; a window without glass (or with glass, when glass does not separate light) also gets a pair on its outer face, and a door into a part of the scene filed under no room gets its room side; the pool of light of a baked lamp (**Probes at lamps**); in the open space the edge of a cover, the edge of the sun's shadow and the way into a room |
 | Magenta | By hand | Placed by hand |
 | Cyan | Moving | At the centre of a moving object, or at a side of its leaf in the bake (Probe at Centre) |
 
@@ -654,6 +669,9 @@ rest.
   long), or one whose floor is filed under another object, reads as no room,
   and a prop the size of a wall counts as one. It reads active objects down to
   the first that holds a mesh or a LOD group.
-* The classes name what the existing placement does. Nothing fills a room's
-  volume away from its walls, furniture and openings beyond what the coverage
-  check adds, and no probe is placed by a light source.
+* Volume fill goes by distance to the other probes only, not by how the light
+  changes across the room; in rooms it stands at one height per 3 m of the
+  room's height.
+* A lamp's probe stands on the lamp's axis only: the edge of its pool gets
+  none, and a lamp of the open space (a street lamp) gets none. A lamp is read
+  from the Light component; an emissive mesh is not a lamp.

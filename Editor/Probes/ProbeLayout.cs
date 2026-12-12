@@ -720,8 +720,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // How much a probe matters, low first: the order the optimisation may remove them in. Opening pairs, windows and
-        // hand-placed probes never go.
+        // How much a probe matters, low first: the order the optimisation may remove them in. Opening pairs, windows, lamps'
+        // pools, the volume fill (its spacing sets how many there are) and hand-placed probes never go.
         private const int Never = 9;
 
         private static int Rank(ProbeCandidatePurpose purpose) => purpose switch

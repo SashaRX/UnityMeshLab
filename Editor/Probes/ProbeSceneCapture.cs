@@ -86,6 +86,33 @@ namespace SashaRX.UnityMeshLab
             return snapshot;
         }
 
+        // The lamps that light the bake inside region: active point, spot and area lights that are not realtime (a realtime
+        // light never reaches a probe; the sun lights everything and has no pool). Left out as the geometry is: under an ignored
+        // object, under the hand-placed probes' root, in an excluded box or outside the calculation's volume.
+        public static List<ProbeLamp> Lamps(Scene scene, Bounds region, ProbeSceneRules rules)
+        {
+            var lamps = new List<ProbeLamp>();
+            var excluded = ReferenceRoot(scene, rules);
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                foreach (var light in root.GetComponentsInChildren<Light>(false))
+                {
+                    var transform = light.transform;
+                    if (!light.isActiveAndEnabled || light.type == LightType.Directional || light.lightmapBakeType == LightmapBakeType.Realtime || light.intensity <= 0f)
+                        continue;
+                    var position = transform.position;
+                    if (!region.Contains(position) || (excluded != null && transform.IsChildOf(excluded)) || rules.IsIgnored(transform))
+                        continue;
+                    if (rules.Areas != null && rules.Areas.InExcludedBox(position))
+                        continue;
+                    // An area light has no range of its own: the candidates take their default reach.
+                    bool ranged = light.type == LightType.Point || light.type == LightType.Spot;
+                    lamps.Add(new ProbeLamp(PathOf(transform), position, light.type == LightType.Point ? Vector3.down : transform.forward, ranged ? light.range : 0f));
+                }
+            }
+            return lamps;
+        }
+
         // An object by the rules larger than this on some axis is a group of objects, not one: a level's doors, counters and
         // stairs gathered under one root, props filed under no object container (the scene root is then the object).
         public const float MaxObjectSize = 6f;

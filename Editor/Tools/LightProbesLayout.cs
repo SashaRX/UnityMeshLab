@@ -321,11 +321,13 @@ namespace SashaRX.UnityMeshLab
             var fresh = new State();
             bool isDefault = Mathf.Approximately(state.cellSize, fresh.cellSize) && Mathf.Approximately(state.margin, fresh.margin)
                 && Mathf.Approximately(state.proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(state.minSpacing, fresh.minSpacing)
-                && Mathf.Approximately(state.redundancyError, fresh.redundancyError);
+                && Mathf.Approximately(state.redundancyError, fresh.redundancyError)
+                && Mathf.Approximately(state.fillSpacing, fresh.fillSpacing) && state.lightSources == fresh.lightSources;
             if (!UiSection.Tuning(ref state.showRoomTuning, isDefault, () =>
                 {
                     state.cellSize = fresh.cellSize; state.margin = fresh.margin; state.proxyMaxSize = fresh.proxyMaxSize;
                     state.minSpacing = fresh.minSpacing; state.redundancyError = fresh.redundancyError;
+                    state.fillSpacing = fresh.fillSpacing; state.lightSources = fresh.lightSources;
                 }))
                 return;
             UiSection.Draw("Space", () =>
@@ -337,6 +339,16 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Objects", () =>
                 state.proxyMaxSize = Tune("As boxes up to, m", "Objects no larger than this on every axis count as solid boxes. 0: off", state.proxyMaxSize, 0f, 1.5f),
                 "Furniture and props");
+            UiSection.Draw("Volume and lamps", () =>
+            {
+                state.fillSpacing = Tune("Fill every, m",
+                    "The open middle of a room gets a probe wherever a place is further than this from every other probe of the room. "
+                    + "A room under about 1.4 of it across gets none. 0: off",
+                    state.fillSpacing, 0f, 8f);
+                state.lightSources = UiFields.Check("Probes at lamps",
+                    "A probe in the pool of light of every baked point, spot and area light of the rooms: on the lamp's axis, between it and what it "
+                    + "lights. Realtime lights and the sun get none.", state.lightSources);
+            }, "Probes where no wall, opening or object puts one");
             UiSection.Draw("Thinning", () =>
             {
                 state.minSpacing = Tune("Min probe distance, m", "Probes of one room in line of sight closer than this are redundant", state.minSpacing, .1f, 1.5f);

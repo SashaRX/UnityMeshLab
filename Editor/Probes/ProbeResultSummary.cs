@@ -16,10 +16,10 @@ namespace SashaRX.UnityMeshLab
         // Round what stands in a room: over furniture, low beside it, at its edges.
         Props,
         // Where nothing else stands and a place would be left without light of its own: between the places where the light
-        // changes, at the rim, round the level's volume, and what the checks add.
+        // changes, at the rim, round the level's volume, the open middle of a large room, and what the checks add.
         Fill,
         // Where the light changes: both sides of a door and a window, the edge of a cover and of the sun's shadow, the way
-        // into a room.
+        // into a room, the pool of light of a baked lamp.
         Light,
         Manual,
         // The centres of moving objects.
@@ -60,6 +60,7 @@ namespace SashaRX.UnityMeshLab
                 case ProbeCandidatePurpose.WindowHigh:
                 case ProbeCandidatePurpose.WindowOutsideLow:
                 case ProbeCandidatePurpose.WindowOutsideHigh:
+                case ProbeCandidatePurpose.Lamp:
                     return ProbeClass.Light;
                 case ProbeCandidatePurpose.FurnitureTop:
                 case ProbeCandidatePurpose.FurnitureLow:
@@ -67,6 +68,7 @@ namespace SashaRX.UnityMeshLab
                     return ProbeClass.Props;
                 case ProbeCandidatePurpose.Coverage:
                 case ProbeCandidatePurpose.Isolation:
+                case ProbeCandidatePurpose.Fill:
                     return ProbeClass.Fill;
                 case ProbeCandidatePurpose.Manual:
                     return ProbeClass.Manual;
