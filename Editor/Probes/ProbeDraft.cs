@@ -76,7 +76,7 @@ namespace SashaRX.UnityMeshLab
         // Returns how many generated probes came in.
         // Whether a probe is the open space's calculation's: its places, and the centre of a moving object outside the rooms
         // (filed under no room; one in a room is the room's).
-        internal static bool OfOpenSpace(ProbeCandidatePurpose purpose, string zone) => ProbeResultSummary.RoleOf(purpose) == ProbeRole.Outdoor
+        internal static bool OfOpenSpace(ProbeCandidatePurpose purpose, string zone) => ProbeResultSummary.IsOpenSpace(purpose)
             || purpose == ProbeCandidatePurpose.MovingCentre && string.IsNullOrEmpty(zone);
 
         // The rooms' result and the open space's are two calculations over one draft: each replaces its own probes only.

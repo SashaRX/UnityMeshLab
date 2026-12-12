@@ -16,17 +16,20 @@ namespace SashaRX.UnityMeshLab
     // denser, the open ground is never further than the largest spacing from a probe, and no rows form.
     internal static class ProbeOutdoorPlacement
     {
-        private const string UnderCoverReason = "Edge of a cover, the side under it";
-        private const string UnderSkyReason = "Edge of a cover, the side under the sky";
+        // What a reason starts with tells the probe's class (ProbeResultSummary.ClassOf): keep the starts when rewording.
+        internal const string CoverEdgePrefix = "Edge of a cover";
+        internal const string SunEdgePrefix = "Edge of the sun's shadow";
+        private const string UnderCoverReason = CoverEdgePrefix + ", the side under it";
+        private const string UnderSkyReason = CoverEdgePrefix + ", the side under the sky";
         internal const string EntranceReason = "By the way into a room";
         private const string RimReason = "Rim of the ground the player reaches";
         internal const string FillPrefix = "Open ground";
         private const string FillReason = FillPrefix + " between the places where the light changes";
-        private const string SunReason = "Edge of the sun's shadow, the side in the sun";
+        private const string SunReason = SunEdgePrefix + ", the side in the sun";
         internal const string RepairPrefix = "Added by the check: ";
         private const string OutsideReason = RepairPrefix + "the place was outside the probes";
         private const string LeakReason = RepairPrefix + "the place took light from behind a wall";
-        private const string ShadowReason = "Edge of the sun's shadow, the side in the shadow";
+        private const string ShadowReason = SunEdgePrefix + ", the side in the shadow";
 
         // The kinds of places, in the order they are taken.
         internal enum Kind { Entrance, Corner, CoverEdge, SunEdge, Rim, Fill }

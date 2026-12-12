@@ -25,12 +25,18 @@ namespace SashaRX.UnityMeshLab
 
         static readonly string[] PoseNames = { "Prone (r 0.2, h 0.5)", "Crouch (r 0.45, h 1.36)", "Stand (r 0.45, h 1.7)", "Custom" };
 
-        static readonly string[] RoleNames =
+        // A probe's class as the tab names it, in the order of ProbeClass: the full name is a tooltip and the Scene view's
+        // label, the short one stands by the colour in the key.
+        static readonly string[] ClassNames =
         {
-            "At openings (both sides of a door)", "Wall corners and protrusions", "Over and by furniture", "Added by the checks (coverage, isolation)", "Placed by hand",
-            "Open space (where the light changes, the rim, sparse between)", "At the centres of moving objects (network doors, breakable panes)",
+            "Corners: where walls turn, in a room and round buildings outside",
+            "Round props: over furniture, low beside it and at its edges",
+            "Fill: the space between the other probes, and what the checks add",
+            "Light: where it changes (a door, a window, the edge of a cover or of the sun's shadow)",
+            "Placed by hand",
+            "At the centres of moving objects (network doors, breakable panes)",
         };
-        static readonly string[] RoleShort = { "openings", "corners", "furniture", "added", "by hand", "open space", "moving" };
+        static readonly string[] ClassShort = { "corners", "props", "fill", "light", "by hand", "moving" };
 
         // The section the tab's state was kept under before the tab moved to MeshLabTab.
         const string Section = "LightProbes";
@@ -194,7 +200,7 @@ namespace SashaRX.UnityMeshLab
         bool runIsOutdoor;
         List<ProbeRoomProblems> problems;
         List<(string room, string note)> roomNotes;
-        int[] roleCounts;
+        int[] classCounts;
         string status = "";
         bool statusIsError;
         int selected = -1;
@@ -518,7 +524,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 string cut = result.Interrupted ? (cancelled ? " Cancelled part-way." : " Stopped part-way.") : "";
-                SetStatus($"{MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{cut}", false);
+                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)(result.Outdoor != null ? Step.OpenSpace : Step.Calculate);
@@ -544,7 +550,7 @@ namespace SashaRX.UnityMeshLab
             cursor.Clear();
             problems = value != null ? ProbeResultSummary.Problems(value.Layout.Points, new ProbeLayoutSettings().LeakThreshold) : null;
             roomNotes = value != null ? ProbeResultSummary.RoomNotes(value) : null;
-            roleCounts = value != null ? ProbeResultSummary.CountByRole(value.Candidates) : null;
+            classCounts = value != null ? ProbeResultSummary.CountByClass(value.Candidates) : null;
             // The draft's checks go by the run's space and geometry.
             issuesVersion = -1;
             draftReport = null;
@@ -752,7 +758,7 @@ namespace SashaRX.UnityMeshLab
                 var probe = candidates[selected];
                 Handles.color = ProbePalette.Marked;
                 Handles.DrawWireDisc(probe.position, Vector3.up, .15f, 2f);
-                Handles.Label(probe.position + Vector3.up * .2f, $"{RoleNames[(int)ProbeResultSummary.RoleOf(probe.purpose)]}\n{probe.reason}", EditorStyles.helpBox);
+                Handles.Label(probe.position + Vector3.up * .2f, $"{ClassNames[(int)ProbeResultSummary.ClassOf(probe.purpose, probe.reason)]}\n{probe.reason}", EditorStyles.helpBox);
             }
         }
 
@@ -764,7 +770,7 @@ namespace SashaRX.UnityMeshLab
             float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
             if (!view.Holds(candidate.position, size * 1.5f) || ProbeHidden(candidate.zone, candidate.position))
                 return;
-            var color = ProbePalette.Roles[(int)ProbeResultSummary.RoleOf(candidate.purpose)];
+            var color = ProbePalette.Class(ProbeResultSummary.ClassOf(candidate.purpose, candidate.reason));
             if (repaint && ProbeMarked(candidate.zone, candidate.position))
             {
                 var drawing = SceneView.currentDrawingSceneView;
@@ -1145,7 +1151,7 @@ namespace SashaRX.UnityMeshLab
 
         bool CanTakeResult => !sceneChanged && run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
-            && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || roleCounts.Any(count => count > 0));
+            && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || classCounts.Any(count => count > 0));
 
         // The rooms a calculation took, in the boxes it read them in: a run finds a room by name, the first of that name (as
         // ProbeSceneCapture.Zones does), so another room of the name elsewhere keeps its probes.
@@ -1442,7 +1448,7 @@ namespace SashaRX.UnityMeshLab
                 float size = HandleUtility.GetHandleSize(probe.position) * .12f;
                 if (!view.Holds(probe.position, size * 1.5f) || ProbeHidden(probe.zone, probe.position))
                     continue;
-                Handles.color = ProbePalette.Roles[(int)ProbeResultSummary.RoleOf(probe.purpose)];
+                Handles.color = ProbePalette.Class(ProbeResultSummary.ClassOf(probe.purpose, probe.reason));
                 bool shift = e.shift;
                 if (Handles.Button(probe.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
                 {

@@ -8,44 +8,71 @@ namespace SashaRX.UnityMeshLab.Tests
     public sealed class ProbeResultSummaryTests
     {
         [Test]
-        public void EveryPurposeHasARole()
+        public void EveryPurposeHasAClass()
         {
-            Assert.AreEqual(ProbeRole.Opening, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.PortalLow));
-            Assert.AreEqual(ProbeRole.Opening, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.WindowHigh));
-            Assert.AreEqual(ProbeRole.Wall, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.CornerHigh));
-            Assert.AreEqual(ProbeRole.Wall, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.ProtrusionLow));
-            Assert.AreEqual(ProbeRole.Furniture, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.FurnitureEdge));
-            Assert.AreEqual(ProbeRole.Added, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.Isolation));
-            Assert.AreEqual(ProbeRole.Manual, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.Manual));
-            Assert.AreEqual(ProbeRole.Outdoor, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.OutdoorHigh));
+            Assert.AreEqual(ProbeClass.Light, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.PortalLow));
+            Assert.AreEqual(ProbeClass.Light, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.WindowHigh));
+            Assert.AreEqual(ProbeClass.Light, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.WindowOutsideLow));
+            Assert.AreEqual(ProbeClass.Corner, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.CornerHigh));
+            Assert.AreEqual(ProbeClass.Corner, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.ProtrusionLow));
+            Assert.AreEqual(ProbeClass.Props, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.FurnitureEdge));
+            Assert.AreEqual(ProbeClass.Fill, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.Isolation));
+            Assert.AreEqual(ProbeClass.Fill, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.Coverage));
+            Assert.AreEqual(ProbeClass.Manual, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.Manual));
+            Assert.AreEqual(ProbeClass.Moving, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.MovingCentre));
         }
 
-        // The key under a result and the spheres in the scene take a role's colour from one palette: a role added without a
-        // colour would index past it, and two roles of one colour could not be told apart.
+        // The open space gives its probes two purposes only, a low and a high one: what a probe of it is for is read from the
+        // words its reason starts with, whatever follows them (the support's mark, a length, a place).
         [Test]
-        public void EveryRoleHasAColourOfItsOwn()
+        public void AnOpenSpaceProbeIsClassedByItsReason()
         {
-            int roles = System.Enum.GetValues(typeof(ProbeRole)).Length;
-            Assert.AreEqual(roles, ProbePalette.Roles.Length);
-            Assert.AreEqual(roles, ProbePalette.Roles.Distinct().Count());
-            Assert.AreEqual(ProbePalette.Roles[(int)ProbeRole.Outdoor], ProbePalette.Role(ProbeRole.Outdoor));
+            ProbeClass Of(string reason) => ProbeResultSummary.ClassOf(ProbeCandidatePurpose.OutdoorLow, reason);
+
+            Assert.AreEqual(ProbeClass.Corner, Of(ProbeOutdoorPlacement.OuterCornerPrefix + ", at the turn"));
+            Assert.AreEqual(ProbeClass.Corner, Of(ProbeOutdoorPlacement.InnerCornerPrefix + ProbeOutdoorPlacement.SupportMark));
+            Assert.AreEqual(ProbeClass.Light, Of(ProbeOutdoorPlacement.CoverEdgePrefix + ", the side under it"));
+            Assert.AreEqual(ProbeClass.Light, Of(ProbeOutdoorPlacement.SunEdgePrefix + ", the side in the sun"));
+            Assert.AreEqual(ProbeClass.Light, Of(ProbeOutdoorPlacement.EntranceReason));
+            Assert.AreEqual(ProbeClass.Light, Of(ProbeOutdoorOptimizer.SunGapPrefix + "an edge of 3.0 m"));
+            Assert.AreEqual(ProbeClass.Fill, Of(ProbeOutdoorPlacement.FillPrefix + " between the places where the light changes"));
+            Assert.AreEqual(ProbeClass.Fill, Of(ProbeOutdoorPlacement.RepairPrefix + "the place was outside the probes"));
+            Assert.AreEqual(ProbeClass.Fill, Of(ProbeOutdoorOptimizer.EnvelopeReason + ", low at its side"));
+            Assert.AreEqual(ProbeClass.Fill, Of(ProbeOutdoorOptimizer.ComposePrefix + "3 points"));
+            Assert.AreEqual(ProbeClass.Fill, Of(null));
+            Assert.AreEqual(ProbeClass.Fill, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.OutdoorHigh, "A kind of place nobody classed yet"));
+            Assert.IsTrue(ProbeResultSummary.IsOpenSpace(ProbeCandidatePurpose.OutdoorHigh));
+            Assert.IsFalse(ProbeResultSummary.IsOpenSpace(ProbeCandidatePurpose.WindowOutsideHigh));
+        }
+
+        // The key under a result and the spheres in the scene take a class's colour from one palette: a class added without a
+        // colour would index past it, and two classes of one colour could not be told apart.
+        [Test]
+        public void EveryClassHasAColourOfItsOwn()
+        {
+            int classes = System.Enum.GetValues(typeof(ProbeClass)).Length;
+            Assert.AreEqual(classes, ProbePalette.Classes.Length);
+            Assert.AreEqual(classes, ProbePalette.Classes.Distinct().Count());
+            Assert.AreEqual(ProbePalette.Classes[(int)ProbeClass.Light], ProbePalette.Class(ProbeClass.Light));
         }
 
         [Test]
-        public void OnlyAcceptedProbesAreCountedByRole()
+        public void OnlyAcceptedProbesAreCountedByClass()
         {
-            var counts = ProbeResultSummary.CountByRole(new[]
+            var outside = Probe(ProbeCandidatePurpose.OutdoorLow);
+            outside.reason = ProbeOutdoorPlacement.OuterCornerPrefix + ", at the turn";
+            var counts = ProbeResultSummary.CountByClass(new[]
             {
                 Probe(ProbeCandidatePurpose.PortalLow), Probe(ProbeCandidatePurpose.PortalHigh), Probe(ProbeCandidatePurpose.Corner),
-                Probe(ProbeCandidatePurpose.Coverage), Probe(ProbeCandidatePurpose.FurnitureTop, ProbeCandidateStatus.Rejected),
+                Probe(ProbeCandidatePurpose.Coverage), Probe(ProbeCandidatePurpose.FurnitureTop, ProbeCandidateStatus.Rejected), outside,
             });
 
-            Assert.AreEqual(ProbeResultSummary.RoleCount, counts.Length);
-            Assert.AreEqual(2, counts[(int)ProbeRole.Opening]);
-            Assert.AreEqual(1, counts[(int)ProbeRole.Wall]);
-            Assert.AreEqual(1, counts[(int)ProbeRole.Added]);
-            Assert.AreEqual(0, counts[(int)ProbeRole.Furniture]);
-            Assert.AreEqual(4, counts.Sum());
+            Assert.AreEqual(ProbeResultSummary.ClassCount, counts.Length);
+            Assert.AreEqual(2, counts[(int)ProbeClass.Light]);
+            Assert.AreEqual(2, counts[(int)ProbeClass.Corner]);
+            Assert.AreEqual(1, counts[(int)ProbeClass.Fill]);
+            Assert.AreEqual(0, counts[(int)ProbeClass.Props]);
+            Assert.AreEqual(5, counts.Sum());
         }
 
         [Test]
