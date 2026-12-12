@@ -223,7 +223,7 @@ tooltip holds its detail.
   spacing above it in a tall space), at least 0.5 m from every surface. A room
   under about 1.4 spacings across gets none; a room gets 64 at most. These
   probes are never thinned: the spacing sets how many there are.
-* **Probes at lamps** (on by default): every baked or mixed point, spot and
+* **Unity lamps** (on by default): every baked or mixed point, spot and
   area light of the rooms gets one probe in its pool of light: on the lamp's
   axis (straight down for a point light), 1.2 m off the first surface it lights
   or half way to it when the lamp hangs lower. The lamp's own fixture (surfaces
@@ -231,6 +231,17 @@ tooltip holds its detail.
   with nothing in its range, gets none; lamps whose pools are closer than 1.5 m
   and see each other share one. Realtime lights and directional lights get
   none.
+* **Bakery lights** (off by default, independent of Unity lamps): reads active
+  Bakery Point Light and Light Mesh components without requiring the Bakery
+  package. Point cutoff and projection determine the ray (Omni and Cubemap use
+  the same downward heuristic as Unity Point); a mesh uses its triangle-area
+  weighted world centre and normal. A Unity companion light on the same
+  transform is counted only once. This is still one axial probe per emitter,
+  not a local-light penumbra or intensity-gradient solver. In Open Space, the
+  same switch prefers the brightest active Bakery Direct Light as the single
+  sun, with an approximate angular width from Shadow Spread; otherwise the
+  Unity sun is used. Bakery Sky Light has no local probe and its cubemap is not
+  sampled by this visibility solver.
 
 **Open space (3 Open Space)**: on view, **Ground** (below) and **Density**:
 *Sparse*, *Balanced* (the defaults), *Dense* and *Maximum* set the places allowed

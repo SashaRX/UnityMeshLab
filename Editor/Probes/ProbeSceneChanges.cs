@@ -63,8 +63,11 @@ namespace SashaRX.UnityMeshLab
                 return true;
             if (component is LightProbeGroup)
                 return false;
+            if (ProbeBakeryLights.IsSource(component))
+                return true;
             bool geometry = gameObject.GetComponentInChildren<Renderer>(true) != null || gameObject.GetComponentInChildren<Collider>(true) != null
-                || gameObject.GetComponentInChildren<Light>(true) != null;
+                || gameObject.GetComponentInChildren<Light>(true) != null
+                || ((component == null || component is Transform) && ProbeBakeryLights.HasSourceBelow(gameObject));
             // A probe group's own object, written or moved, with nothing seen and nothing stopping the player on it or under it.
             if (!geometry && gameObject.TryGetComponent<LightProbeGroup>(out _))
                 return false;

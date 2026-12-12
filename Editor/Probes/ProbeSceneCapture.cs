@@ -89,16 +89,22 @@ namespace SashaRX.UnityMeshLab
         // The lamps that light the bake inside region: active point, spot and area lights that are not realtime (a realtime
         // light never reaches a probe; the sun lights everything and has no pool). Left out as the geometry is: under an ignored
         // object, under the hand-placed probes' root, in an excluded box or outside the calculation's volume.
-        public static List<ProbeLamp> Lamps(Scene scene, Bounds region, ProbeSceneRules rules)
+        public static List<ProbeLamp> Lamps(Scene scene, Bounds region, ProbeSceneRules rules, bool unity = true, bool bakery = false)
         {
-            var lamps = new List<ProbeLamp>();
+            var bakeryLamps = bakery ? ProbeBakeryLights.Local(scene, region, rules) : new List<(Transform owner, ProbeLamp lamp)>();
+            var lamps = bakeryLamps.Select(entry => entry.lamp).ToList();
+            if (!unity)
+                return lamps;
+            // A Unity companion light on the same transform is not a second baked emitter.
+            var bakeryOwners = new HashSet<Transform>(bakeryLamps.Select(entry => entry.owner));
             var excluded = ReferenceRoot(scene, rules);
             foreach (var root in scene.GetRootGameObjects())
             {
                 foreach (var light in root.GetComponentsInChildren<Light>(false))
                 {
                     var transform = light.transform;
-                    if (!light.isActiveAndEnabled || light.type == LightType.Directional || light.lightmapBakeType == LightmapBakeType.Realtime || light.intensity <= 0f)
+                    if (!light.isActiveAndEnabled || light.type == LightType.Directional || light.lightmapBakeType == LightmapBakeType.Realtime || light.intensity <= 0f
+                        || bakeryOwners.Contains(transform))
                         continue;
                     var position = transform.position;
                     if (!region.Contains(position) || (excluded != null && transform.IsChildOf(excluded)) || rules.IsIgnored(transform))
@@ -114,7 +120,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Only the light's own renderer subtree (or its immediate model parent) is eligible to be passed.
-        private static int[] FixtureRenderers(Transform light, ProbeSceneRules rules)
+        internal static int[] FixtureRenderers(Transform light, ProbeSceneRules rules)
         {
             var fixture = light;
             var parent = light.parent;

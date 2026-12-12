@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab
         // light is baked into the probes.
         public Vector3 SunDirection;
         public float SunAngle;
+        // Use an enabled BakeryDirectLight for the single-sun shadow model when available.
+        public bool BakeryLightSources;
         // Rays to the sun start this high over the ground (between the two probes of a place) and look this far.
         public float SunHeight = 1.5f;
         public float SunReach = 300f;
