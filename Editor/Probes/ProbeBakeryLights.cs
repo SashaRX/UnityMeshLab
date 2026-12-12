@@ -108,13 +108,17 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var centre = (a + b + c) / 3f;
                 weightedCentre += centre * area;
-                normal += cross;
+                // Bakery exports the local triangle normal through TransformDirection, not a world-space cross.
+                // The area weight still comes from world geometry, including nonuniform and mirrored scale.
+                var localNormal = Vector3.Cross(vertices[indices[i + 1]] - vertices[indices[i]], vertices[indices[i + 2]] - vertices[indices[i]]);
+                var emittingNormal = transform.TransformDirection(localNormal.normalized) * area;
+                normal += emittingNormal;
                 total += area;
                 if (area > largest)
                 {
                     largest = area;
                     largestCentre = centre;
-                    largestNormal = cross;
+                    largestNormal = emittingNormal;
                 }
             }
             if (total <= 0f)
@@ -128,14 +132,19 @@ namespace SashaRX.UnityMeshLab
 
         // The outdoor solver models one sun. When enabled, take the brightest active Bakery directional source; Unity
         // remains the fallback. Shadow spread is a cone radius, mapped approximately to the solver's full angular width.
-        internal static bool TrySun(Scene scene, out string name, out Vector3 toSun, out float angle)
+        internal static bool TrySun(Scene scene, ProbeSceneRules rules, out string name, out Vector3 toSun, out float angle)
         {
             name = null;
             toSun = Vector3.zero;
             angle = 0f;
             float brightest = 0f;
+            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             foreach (var component in Sources(scene).Where(source => source.GetType().Name == DirectType))
             {
+                var transform = component.transform;
+                // A directional emitter illuminates the whole scene, independent of its position or Volume.
+                if ((reference != null && transform.IsChildOf(reference)) || rules.IsIgnored(transform))
+                    continue;
                 using var data = new SerializedObject(component);
                 if (!ReadPositive(data, "intensity", out float intensity) || intensity <= brightest)
                     continue;

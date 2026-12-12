@@ -123,8 +123,7 @@ namespace SashaRX.UnityMeshLab
                     && Mathf.Approximately(outdoorRoundSpacing, fresh.outdoorRoundSpacing) && outdoorMaxRounds == fresh.outdoorMaxRounds
                     && outdoorSunGapRounds == fresh.outdoorSunGapRounds && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
                     && outdoorPrune == fresh.outdoorPrune
-                    && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen) && Mathf.Approximately(outdoorMerge, fresh.outdoorMerge)
-                    && bakeryLightSources == fresh.bakeryLightSources;
+                    && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen) && Mathf.Approximately(outdoorMerge, fresh.outdoorMerge);
             }
 
             // The open space's settings the tab sets, over the calculation's own for the rest.
@@ -146,6 +145,37 @@ namespace SashaRX.UnityMeshLab
                 PruneWorsen = Mathf.Max(0f, outdoorPruneWorsen),
                 MergeDistance = Mathf.Max(0f, outdoorMerge),
             };
+
+            // The Bakery checkbox belongs to both steps, so only the global reset changes it.
+            public void ResetRoomTuning()
+            {
+                var fresh = new State();
+                cellSize = fresh.cellSize;
+                margin = fresh.margin;
+                proxyMaxSize = fresh.proxyMaxSize;
+                minSpacing = fresh.minSpacing;
+                redundancyError = fresh.redundancyError;
+                fillSpacing = fresh.fillSpacing;
+                lightSources = fresh.lightSources;
+            }
+
+            public void ResetOutdoorTuning()
+            {
+                var fresh = new State();
+                outdoorSpacing = fresh.outdoorSpacing;
+                outdoorTarget = fresh.outdoorTarget;
+                outdoorBudget = fresh.outdoorBudget;
+                outdoorRefine = fresh.outdoorRefine;
+                outdoorSunTolerance = fresh.outdoorSunTolerance;
+                outdoorSkyTolerance = fresh.outdoorSkyTolerance;
+                outdoorRoundSpacing = fresh.outdoorRoundSpacing;
+                outdoorMaxRounds = fresh.outdoorMaxRounds;
+                outdoorSunGapRounds = fresh.outdoorSunGapRounds;
+                outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
+                outdoorPrune = fresh.outdoorPrune;
+                outdoorPruneWorsen = fresh.outdoorPruneWorsen;
+                outdoorMerge = fresh.outdoorMerge;
+            }
 
             public void ResetSettings()
             {

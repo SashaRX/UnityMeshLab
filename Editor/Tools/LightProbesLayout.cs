@@ -322,14 +322,8 @@ namespace SashaRX.UnityMeshLab
             bool isDefault = Mathf.Approximately(state.cellSize, fresh.cellSize) && Mathf.Approximately(state.margin, fresh.margin)
                 && Mathf.Approximately(state.proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(state.minSpacing, fresh.minSpacing)
                 && Mathf.Approximately(state.redundancyError, fresh.redundancyError)
-                && Mathf.Approximately(state.fillSpacing, fresh.fillSpacing) && state.lightSources == fresh.lightSources
-                && state.bakeryLightSources == fresh.bakeryLightSources;
-            if (!UiSection.Tuning(ref state.showRoomTuning, isDefault, () =>
-                {
-                    state.cellSize = fresh.cellSize; state.margin = fresh.margin; state.proxyMaxSize = fresh.proxyMaxSize;
-                    state.minSpacing = fresh.minSpacing; state.redundancyError = fresh.redundancyError;
-                    state.fillSpacing = fresh.fillSpacing; state.lightSources = fresh.lightSources; state.bakeryLightSources = fresh.bakeryLightSources;
-                }))
+                && Mathf.Approximately(state.fillSpacing, fresh.fillSpacing) && state.lightSources == fresh.lightSources;
+            if (!UiSection.Tuning(ref state.showRoomTuning, isDefault, state.ResetRoomTuning))
                 return;
             UiSection.Draw("Space", () =>
             {
@@ -351,7 +345,7 @@ namespace SashaRX.UnityMeshLab
                     + "lights. Realtime lights and the sun get none.", state.lightSources);
                 state.bakeryLightSources = UiFields.Check("Bakery lights",
                     "Include active Bakery Point and Light Mesh components, even when Unity lamps are off. Uses their cutoff and emitting axis; "
-                    + "the Bakery directional light can also drive Open Space's sun model. No Bakery installation required.", state.bakeryLightSources);
+                    + "this shared switch also controls Open Space's sun. Section resets leave it unchanged. No Bakery installation required.", state.bakeryLightSources);
             }, "Probes where no wall, opening or object puts one");
             UiSection.Draw("Thinning", () =>
             {
@@ -480,22 +474,13 @@ namespace SashaRX.UnityMeshLab
             var fresh = new State();
             bool isDefault = Mathf.Approximately(state.outdoorSpacing, fresh.outdoorSpacing) && Mathf.Approximately(state.outdoorTarget, fresh.outdoorTarget)
                 && state.outdoorBudget == fresh.outdoorBudget && state.outdoorRefine == fresh.outdoorRefine && state.OutdoorIsDefault();
-            if (!UiSection.Tuning(ref state.showOutdoorTuning, isDefault, () =>
-                {
-                    state.outdoorSpacing = fresh.outdoorSpacing; state.outdoorTarget = fresh.outdoorTarget; state.outdoorBudget = fresh.outdoorBudget;
-                    state.outdoorRefine = fresh.outdoorRefine; state.outdoorSunTolerance = fresh.outdoorSunTolerance;
-                    state.outdoorSkyTolerance = fresh.outdoorSkyTolerance; state.outdoorRoundSpacing = fresh.outdoorRoundSpacing;
-                    state.outdoorMaxRounds = fresh.outdoorMaxRounds; state.outdoorSunGapRounds = fresh.outdoorSunGapRounds;
-                    state.outdoorSunGapSpacing = fresh.outdoorSunGapSpacing; state.outdoorPrune = fresh.outdoorPrune; state.outdoorPruneWorsen = fresh.outdoorPruneWorsen;
-                    state.outdoorMerge = fresh.outdoorMerge;
-                    state.bakeryLightSources = fresh.bakeryLightSources;
-                }))
+            if (!UiSection.Tuning(ref state.showOutdoorTuning, isDefault, state.ResetOutdoorTuning))
                 return;
             UiSection.Draw("1 Start", () =>
             {
                 state.bakeryLightSources = UiFields.Check("Bakery lights",
                     "When available, use Bakery's strongest enabled directional light for the sun and its approximate shadow angle; "
-                    + "otherwise keep the Unity sun. The same switch includes Bakery local lamps in Rooms.", state.bakeryLightSources);
+                    + "otherwise keep the Unity sun. Shared with Rooms; section resets leave it unchanged.", state.bakeryLightSources);
                 state.outdoorSpacing = Tune("Grid step, m", "No two probes of the open ground further apart than this", state.outdoorSpacing, 4f, 32f);
                 state.outdoorRefine = UiFields.Check("Extra where light changes",
                     "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge) and by the ways into rooms", state.outdoorRefine);

@@ -4,7 +4,6 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using BakeryFixtures = SashaRX.UnityMeshLab.Tests.BakeryFixtures;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -40,17 +39,17 @@ namespace SashaRX.UnityMeshLab.Tests
             UnityLamp(unityOnly);
             var pair = new GameObject("Bakery with companion");
             UnityLamp(pair);
-            var bakery = pair.AddComponent<BakeryFixtures.BakeryPointLight>();
+            var bakery = pair.AddComponent<BakeryPointLight>();
             bakery.cutoff = 17f;
-            bakery.projMode = BakeryFixtures.BakeryPointLight.Projection.Cone;
+            bakery.projMode = BakeryPointLight.Projection.Cone;
             pair.transform.rotation = Quaternion.LookRotation(Vector3.right);
-            var omni = new GameObject("Bakery omni").AddComponent<BakeryFixtures.BakeryPointLight>();
+            var omni = new GameObject("Bakery omni").AddComponent<BakeryPointLight>();
             omni.cutoff = 12f;
-            var disabled = new GameObject("Disabled").AddComponent<BakeryFixtures.BakeryPointLight>();
+            var disabled = new GameObject("Disabled").AddComponent<BakeryPointLight>();
             disabled.enabled = false;
-            var dark = new GameObject("Dark").AddComponent<BakeryFixtures.BakeryPointLight>();
+            var dark = new GameObject("Dark").AddComponent<BakeryPointLight>();
             dark.intensity = 0f;
-            new GameObject("Sky").AddComponent<BakeryFixtures.BakerySkyLight>();
+            new GameObject("Sky").AddComponent<BakerySkyLight>();
             var rules = new ProbeSceneRules();
 
             Assert.AreEqual(2, ProbeSceneCapture.Lamps(scene, Region, rules).Count);
@@ -70,23 +69,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, ProbeSceneCapture.Lamps(scene, Region, rules.WithAreas(scope), unity: false, bakery: true).Count);
         }
 
-        [Test]
-        public void MeshEmitterUsesItsActualWorldGeometryAndCutoff()
+        [TestCase(4f)]
+        [TestCase(-4f)]
+        public void MeshEmitterUsesItsActualWorldGeometryAndCutoff(float scaleX)
         {
             var mesh = GameObject.CreatePrimitive(PrimitiveType.Quad);
             mesh.name = "Emitting panel";
             mesh.transform.position = new Vector3(3f, 4f, 5f);
             mesh.transform.rotation = Quaternion.Euler(25f, 65f, 0f);
-            mesh.transform.localScale = new Vector3(4f, 2f, 1f);
-            var emitter = mesh.AddComponent<BakeryFixtures.BakeryLightMesh>();
+            mesh.transform.localScale = new Vector3(scaleX, 2f, 1f);
+            var emitter = mesh.AddComponent<BakeryLightMesh>();
             emitter.cutoff = 23f;
             var geometry = mesh.GetComponent<MeshFilter>().sharedMesh;
             var vertices = geometry.vertices;
             var triangle = geometry.triangles;
-            var a = mesh.transform.TransformPoint(vertices[triangle[0]]);
-            var b = mesh.transform.TransformPoint(vertices[triangle[1]]);
-            var c = mesh.transform.TransformPoint(vertices[triangle[2]]);
-            var normal = Vector3.Cross(b - a, c - a).normalized;
+            var a = vertices[triangle[0]];
+            var b = vertices[triangle[1]];
+            var c = vertices[triangle[2]];
+            var normal = mesh.transform.TransformDirection(Vector3.Cross(b - a, c - a).normalized);
             var lamp = ProbeSceneCapture.Lamps(scene, Region, new ProbeSceneRules(), unity: false, bakery: true).Single();
             Assert.AreEqual(23f, lamp.Range);
             Assert.Less(Vector3.Distance(mesh.transform.position, lamp.Position), .001f);
@@ -101,11 +101,11 @@ namespace SashaRX.UnityMeshLab.Tests
             unitySun.shadows = LightShadows.Soft;
             unitySun.shadowAngle = 2f;
             RenderSettings.sun = unitySun;
-            var direct = new GameObject("Bakery sun").AddComponent<BakeryFixtures.BakeryDirectLight>();
+            var direct = new GameObject("Bakery sun").AddComponent<BakeryDirectLight>();
             direct.transform.rotation = Quaternion.Euler(45f, 35f, 0f);
             direct.intensity = 5f;
             direct.shadowSpread = .2f;
-            var weaker = new GameObject("Weaker").AddComponent<BakeryFixtures.BakeryDirectLight>();
+            var weaker = new GameObject("Weaker").AddComponent<BakeryDirectLight>();
             weaker.intensity = 1f;
             var settings = new ProbeOutdoorSettings();
             StringAssert.Contains("Unity sun", ProbeRun.Sun(scene, settings));
@@ -120,6 +120,44 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Unity sun", ProbeRun.Sun(scene, settings));
             Assert.AreEqual(2f, settings.SunAngle);
             Assert.IsTrue(settings.Copy().BakeryLightSources);
+        }
+
+        [Test]
+        public void SectionResetsKeepTheSharedBakerySettingUntilGlobalReset()
+        {
+            var stateType = typeof(LightProbesTool).GetNestedType("State", System.Reflection.BindingFlags.NonPublic);
+            var state = System.Activator.CreateInstance(stateType, true);
+            var bakery = stateType.GetField("bakeryLightSources");
+            bakery.SetValue(state, true);
+            stateType.GetField("fillSpacing").SetValue(state, 7f);
+            stateType.GetField("outdoorSpacing").SetValue(state, 29f);
+            stateType.GetMethod("ResetRoomTuning").Invoke(state, null);
+            Assert.AreEqual(new ProbeRunSettings().FillSpacing, stateType.GetField("fillSpacing").GetValue(state));
+            Assert.IsTrue((bool)bakery.GetValue(state));
+            stateType.GetMethod("ResetOutdoorTuning").Invoke(state, null);
+            Assert.AreEqual(new ProbeOutdoorSettings().MaxSpacing, stateType.GetField("outdoorSpacing").GetValue(state));
+            Assert.IsTrue((bool)bakery.GetValue(state));
+            Assert.IsTrue((bool)stateType.GetMethod("OutdoorIsDefault").Invoke(state, null));
+            Assert.IsFalse((bool)stateType.GetMethod("IsDefault").Invoke(state, null));
+            stateType.GetMethod("ResetSettings").Invoke(state, null);
+            Assert.IsFalse((bool)bakery.GetValue(state));
+        }
+
+        [Test]
+        public void BakerySunIgnoresReferenceAndExcludedObjectsButNotTheirPosition()
+        {
+            var good = new GameObject("Valid sun").AddComponent<BakeryDirectLight>();
+            good.transform.position = new Vector3(1000f, 0f, 0f);
+            var hidden = new GameObject("Reference").AddComponent<BakeryDirectLight>();
+            hidden.intensity = 100f;
+            var excluded = new GameObject("Ignored").AddComponent<BakeryDirectLight>();
+            excluded.intensity = 50f;
+            var scope = new ProbeAreaScope();
+            scope.Excluded.Add(excluded.transform);
+            var rules = new ProbeSceneRules { referenceRoot = hidden.name }.WithAreas(scope);
+            var settings = new ProbeOutdoorSettings { BakeryLightSources = true };
+            StringAssert.Contains(good.name, ProbeRun.Sun(scene, settings, rules));
+            Assert.Less(Vector3.Angle(-good.transform.forward, settings.SunDirection), .01f);
         }
 
         // An optional integration check runs the same adapter against the actual installed Bakery components,
@@ -146,7 +184,7 @@ namespace SashaRX.UnityMeshLab.Tests
             panel.name = "Actual Bakery panel";
             panel.transform.position = new Vector3(3f, 4f, 5f);
             panel.transform.rotation = Quaternion.Euler(20f, 65f, 0f);
-            panel.transform.localScale = new Vector3(4f, 2f, 1f);
+            panel.transform.localScale = new Vector3(-4f, 2f, 1f);
             var mesh = panel.AddComponent(meshType);
             using (var data = new SerializedObject(mesh))
             {
@@ -171,10 +209,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var geometry = panel.GetComponent<MeshFilter>().sharedMesh;
             var triangle = geometry.triangles;
             var vertices = geometry.vertices;
-            var a = panel.transform.TransformPoint(vertices[triangle[0]]);
-            var b = panel.transform.TransformPoint(vertices[triangle[1]]);
-            var c = panel.transform.TransformPoint(vertices[triangle[2]]);
-            Assert.Less(Vector3.Angle(Vector3.Cross(b - a, c - a), lightMesh.Axis), .01f);
+            var a = vertices[triangle[0]];
+            var b = vertices[triangle[1]];
+            var c = vertices[triangle[2]];
+            Assert.Less(Vector3.Angle(panel.transform.TransformDirection(Vector3.Cross(b - a, c - a)), lightMesh.Axis), .01f);
             Assert.IsTrue(ProbeSceneChanges.Matters(point));
             Assert.IsTrue(ProbeSceneChanges.Matters(pair.transform));
             var settings = new ProbeOutdoorSettings { BakeryLightSources = true };
@@ -196,7 +234,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var parent = new GameObject("Lamp root");
             var child = new GameObject("Lamp");
             child.transform.SetParent(parent.transform);
-            var component = child.AddComponent<BakeryFixtures.BakeryPointLight>();
+            var component = child.AddComponent<BakeryPointLight>();
             Assert.IsTrue(ProbeSceneChanges.Matters(component));
             Assert.IsTrue(ProbeSceneChanges.Matters(child.transform));
             Assert.IsTrue(ProbeSceneChanges.Matters(parent.transform));
@@ -206,11 +244,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(settings.BakeryLightSources);
         }
     }
-}
 
-// Small test doubles for the optional serialized component contract, distinct from any installed Bakery assembly.
-namespace SashaRX.UnityMeshLab.Tests.BakeryFixtures
-{
+    // Small test doubles for the optional serialized component contract, distinct from any installed Bakery assembly.
     public sealed class BakeryPointLight : MonoBehaviour
     {
         public enum Projection { Omni, Cookie, Cubemap, IES, Cone }
