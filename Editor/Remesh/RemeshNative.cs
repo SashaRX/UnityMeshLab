@@ -242,6 +242,13 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             // Matches ParseUnwrapOptions in Native~/src/remesh.cpp.
             UvAtlasDiagnostics.CaptureInput(input, settings);
+            if (settings.unwrapper == RemeshUnwrapper.Foil) {
+                // foil chooses its own seams and packing: the xatlas chart options and
+                // the fragmentation search below do not apply to it.
+                var foil = FoilUnwrap.Unwrap(input, settings, token);
+                var measured = UvChartQuality.Measure(foil, token);
+                return FinishUnwrap(input, foil, measured, measured, settings, token);
+            }
             float[] options = {
                 settings.maxChartArea, settings.maxChartBoundary, settings.chartNormalDeviation, settings.chartRoundness,
                 settings.chartStraightness, settings.chartNormalSeam, 0.5f, settings.chartMaxCost, settings.chartIterations,
@@ -277,6 +284,13 @@ namespace SashaRX.UnityMeshLab
                     result = candidate; best = quality;
                 }
             }
+            return FinishUnwrap(input, result, original, best, settings, token);
+        }
+
+        // Everything after the raw unwrap, the same for xatlas and foil: overlap
+        // repair, optional chart merging, final normals, surface neighbours.
+        static Geometry FinishUnwrap(IndexedMesh input, Geometry result, UvChartQuality original, UvChartQuality best,
+            RemeshSettings settings, CancellationToken token) {
             result.originalChartCount = original.charts;
             result.originalSmallChartCount = original.smallCharts;
             result.smallChartCount = best.smallCharts;

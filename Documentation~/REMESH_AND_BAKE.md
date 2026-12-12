@@ -206,6 +206,20 @@ Before the UV stage the canvas shows the selected model as usual.
    Stage settings persist across domain reloads and tab switches (EditorPrefs);
    *Run all stages* still re-runs everything with the restored values.
 
+   **Unwrapper** chooses who cuts the islands and packs them. *Xatlas* is the
+   default and everything below describes it. *Foil*
+   ([codepawl/foil](https://github.com/codepawl/foil), through the `meshlab_foil`
+   plugin) chooses its own seams and packing from Texture size and Atlas padding
+   alone: Reduce UV fragmentation and Islands & packing do not apply and are
+   greyed out or hidden. On the meshes compared so far it packed denser and ran
+   faster than xatlas with these defaults, with more stretch, and on meshes with
+   thousands of tiny islands the gap between islands fell below a texel; that
+   comparison ran outside Unity. Its packer leaves at most 16/1024 of the atlas
+   between islands (8 px at 512, 32 px at 2048), so a larger Atlas padding is
+   not reached; the tab and the log say so. foil cannot be interrupted: Cancel
+   takes effect when it returns. Overlap repair, Merge charts (which still packs
+   through xatlas), final normals and the bake run on foil's result unchanged.
+
    *Islands & packing* exposes the xatlas chart options: max cost (lower = more,
    smaller islands), normal deviation, hard-edge seam weight (islands prefer to
    break on hard edges), straightness, roundness, iterations, max island area and
@@ -444,6 +458,9 @@ Texture snapshots and Unity mesh/asset APIs stay on the main thread.
   space; `ReadLightmaps`/`ReleaseLightmaps` around a Beauty bake).
 - `Editor/Remesh/RemeshNative.cs` — the P/Invoke bridge and the post-unwrap normal /
   tangent regeneration.
+- `Editor/Remesh/FoilUnwrap.cs` — the foil alternative of the Unwrap stage: turns foil's
+  per-corner UVs into the same split-vertex geometry the xatlas path returns;
+  `Editor/FoilNative.cs` — the P/Invoke bridge to `meshlab_foil` (`Native~/foil`).
 - `Editor/Remesh/RemeshBaker.cs` — the CPU projection; `Editor/Remesh/RemeshBeauty.cs` — the
   scene lighting snapshot for Beauty bakes.
 - `Editor/Remesh/RemeshExporter.cs` — the save: maps, materials, meshes, prefab or FBX,
