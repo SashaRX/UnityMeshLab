@@ -702,6 +702,78 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(tops.All(a => tops.All(b => a == b || (a - b).magnitude >= settings.EnvelopeSpacing - .01f)));
         }
 
+        [Test]
+        public void AVolumeCapsTheEnvelopeAboveFlatGround()
+        {
+            var settings = new ProbeOutdoorSettings { MaxRounds = 1, Prune = false, MergeDistance = 0f, SunGapRounds = 0 };
+            var scene = Ground(out _);
+            var geometry = scene.Build();
+            var volume = new ProbeBox(Region.min, new Vector3(40f, 3f, 40f));
+            var volumeBounds = new Bounds((volume.min + volume.max) * .5f, volume.max - volume.min);
+            var surface = ProbeOutdoorSurface.Build(geometry, volume, null, null, settings, CancellationToken.None,
+                volume: new[] { volume });
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+
+            foreach (string _ in optimizer.Run(candidates)) { }
+
+            var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            Assert.IsNotEmpty(accepted, "The cap still contains the ground's normal probe pairs");
+            Assert.IsTrue(accepted.All(candidate => volumeBounds.Contains(candidate.position)), "Includes the envelope and the optimizer's additions");
+            Assert.IsFalse(accepted.Any(candidate => candidate.position.y > 3f), "The default shell would stand at HighHeight + EnvelopeMargin = 6.5 m");
+        }
+
+        [Test]
+        public void AVolumeBoundsInitialPairsWithoutRenderGeometry()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var volume = new ProbeBox(Region.min, new Vector3(40f, 1.5f, 40f));
+            var volumeBounds = new Bounds((volume.min + volume.max) * .5f, volume.max - volume.min);
+            var surface = ProbeOutdoorSurface.Build(Ground(out _).Build(), volume, null, null, settings, CancellationToken.None,
+                volume: new[] { volume });
+            surface.MarkCover(null, settings, CancellationToken.None);
+
+            var candidates = ProbeOutdoorPlacement.Place(surface, null, settings, CancellationToken.None, out _);
+
+            Assert.IsTrue(candidates.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted), "Low probes still fit");
+            Assert.IsTrue(candidates.Any(candidate => candidate.purpose == ProbeCandidatePurpose.OutdoorHigh && candidate.status == ProbeCandidateStatus.Rejected));
+            Assert.IsTrue(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).All(candidate => volumeBounds.Contains(candidate.position)));
+        }
+
+        [Test]
+        public void ColliderClearanceCannotMoveAnEnvelopeProbeOutOfVolume()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var geometry = Ground(out _).Build();
+            var volume = new ProbeBox(Region.min, new Vector3(40f, 3f, 40f));
+            var bounded = ProbeOutdoorSurface.Build(geometry, volume, null, null, settings, CancellationToken.None, volume: new[] { volume });
+            var unrestricted = ProbeOutdoorSurface.Build(geometry, volume, null, null, settings, CancellationToken.None);
+            foreach (var surface in new[] { unrestricted, bounded })
+            {
+                var candidate = new ProbeCandidate
+                {
+                    position = new Vector3(20f, 2.95f, 20f), status = ProbeCandidateStatus.Accepted,
+                    purpose = ProbeCandidatePurpose.OutdoorHigh, reason = ProbeOutdoorOptimizer.EnvelopeReason,
+                };
+                var optimizer = new ProbeOutdoorOptimizer(surface, null, null, settings, null, null, CancellationToken.None)
+                {
+                    Solid = point => point.y <= 3f,
+                };
+                foreach (string _ in optimizer.Clear(new List<ProbeCandidate> { candidate })) { }
+                if (surface == bounded)
+                {
+                    Assert.AreEqual(ProbeCandidateStatus.Rejected, candidate.status, "Every free destination is above the Volume cap");
+                    Assert.AreEqual(1, optimizer.ClearedOut);
+                }
+                else
+                {
+                    Assert.AreEqual(ProbeCandidateStatus.Accepted, candidate.status);
+                    Assert.Greater(candidate.position.y, 3f, "Positive control: no Volume permits the upward move");
+                }
+            }
+        }
+
         // An object lit by the probes off the NavMesh (a sign high on a pole, past the ground): the check puts a probe by it.
         [Test]
         public void AnObjectLitByTheProbesOffTheNavMeshGetsAProbeByIt()
@@ -764,6 +836,31 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("low at its side", shell[0].reason);
 
             Assert.AreEqual(1, optimizer.SelectEnvelope(grid, -4.5f, new List<ProbeCandidate>()).Count, "with no top given, a point in the ground is left out");
+        }
+
+        [Test]
+        public void EnvelopeCannotLeaveTheExplicitVolume()
+        {
+            var scene = Ground(out _);
+            var settings = new ProbeOutdoorSettings();
+            var volume = new[] { new ProbeBox(new Vector3(0f, -1f, 0f), new Vector3(10f, 3f, 10f)),
+                new ProbeBox(new Vector3(20f, -1f, 0f), new Vector3(30f, 3f, 10f)) };
+            var surface = ProbeOutdoorSurface.Build(scene.Build(), Region, null, null, settings, CancellationToken.None, volume: volume);
+            var optimizer = new ProbeOutdoorOptimizer(surface, null, scene.Sources, settings, null, null, CancellationToken.None);
+            var inside = new Vector3(5f, 2f, 5f);
+            var otherBox = new Vector3(25f, 2f, 5f);
+            var grid = new[]
+            {
+                (point: inside, corner: true, distance: 0f),
+                (point: otherBox, corner: true, distance: 0f),
+                (point: new Vector3(5f, 5f, 5f), corner: true, distance: 0f),
+                (point: new Vector3(15f, 2f, 5f), corner: true, distance: 0f),
+                (point: new Vector3(-1f, 2f, 5f), corner: true, distance: 0f),
+            };
+            CollectionAssert.AreEqual(new[] { inside, otherBox }, optimizer.SelectEnvelope(grid, 0f, new List<ProbeCandidate>()).Select(probe => probe.position));
+            var unrestricted = ProbeOutdoorSurface.Build(scene.Build(), Region, null, null, settings, CancellationToken.None);
+            var control = new ProbeOutdoorOptimizer(unrestricted, null, scene.Sources, settings, null, null, CancellationToken.None);
+            Assert.AreEqual(grid.Length, control.SelectEnvelope(grid, 0f, new List<ProbeCandidate>()).Count, "No Volume keeps the existing shell reach");
         }
 
         [TestCase(LightProbeUsage.Off, false)]

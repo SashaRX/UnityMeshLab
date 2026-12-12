@@ -86,6 +86,63 @@ namespace SashaRX.UnityMeshLab
             return snapshot;
         }
 
+        // The lamps that light the bake inside region: active point, spot and area lights that are not realtime (a realtime
+        // light never reaches a probe; the sun lights everything and has no pool). Left out as the geometry is: under an ignored
+        // object, under the hand-placed probes' root, in an excluded box or outside the calculation's volume.
+        public static List<ProbeLamp> Lamps(Scene scene, Bounds region, ProbeSceneRules rules)
+        {
+            var lamps = new List<ProbeLamp>();
+            var excluded = ReferenceRoot(scene, rules);
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                foreach (var light in root.GetComponentsInChildren<Light>(false))
+                {
+                    var transform = light.transform;
+                    if (!light.isActiveAndEnabled || light.type == LightType.Directional || light.lightmapBakeType == LightmapBakeType.Realtime || light.intensity <= 0f)
+                        continue;
+                    var position = transform.position;
+                    if (!region.Contains(position) || (excluded != null && transform.IsChildOf(excluded)) || rules.IsIgnored(transform))
+                        continue;
+                    if (rules.Areas != null && rules.Areas.InExcludedBox(position))
+                        continue;
+                    // An area light has no range of its own: the candidates take their default reach.
+                    bool ranged = light.type == LightType.Point || light.type == LightType.Spot;
+                    lamps.Add(new ProbeLamp(PathOf(transform), position, light.type == LightType.Point ? Vector3.down : transform.forward, ranged ? light.range : 0f, FixtureRenderers(transform, rules)));
+                }
+            }
+            return lamps;
+        }
+
+        // An explicit object boundary only: a light with its own meshes, a model ancestor, or one object filed under an
+        // object container. A shared room/props folder must not let the ray pass an unrelated nearby object as a fixture.
+        private static int[] FixtureRenderers(Transform light, ProbeSceneRules rules)
+        {
+            var fixture = light;
+            for (var current = light; current != null; current = current.parent)
+            {
+                if (rules.IsZone(current) || rules.IsOpenGround(current)
+                    || rules.objectContainers != null && rules.objectContainers.Contains(current.name)
+                    || rules.architectureContainers != null && rules.architectureContainers.Contains(current.name))
+                {
+                    if (current == light)
+                        return Array.Empty<int>();
+                    break;
+                }
+                bool model = current.TryGetComponent<MeshRenderer>(out _) || current.TryGetComponent<LODGroup>(out _);
+                bool filedObject = current.parent != null && rules.objectContainers != null && rules.objectContainers.Contains(current.parent.name);
+                // A bulb can render itself and still belong to a larger fixture with a sibling shade. Prefer that nearest
+                // explicit ancestor before falling back to the light's own subtree, including through socket/helper nodes.
+                if (current != light && (model || filedObject))
+                {
+                    fixture = current;
+                    break;
+                }
+            }
+            return fixture.GetComponentsInChildren<MeshRenderer>(false)
+                .Where(renderer => renderer.enabled && !rules.IsIgnored(renderer.transform) && !rules.IsArchitecture(renderer.transform))
+                .Select(renderer => renderer.GetInstanceID()).ToArray();
+        }
+
         // An object by the rules larger than this on some axis is a group of objects, not one: a level's doors, counters and
         // stairs gathered under one root, props filed under no object container (the scene root is then the object).
         public const float MaxObjectSize = 6f;
@@ -134,8 +191,9 @@ namespace SashaRX.UnityMeshLab
             return zones;
         }
 
-        // The same per zone object: two buildings may each hold a zone of one name, and each has its own box.
-        public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules)
+        // The same per zone object: two buildings may each hold a zone of one name, and each has its own box. With a volume
+        // among the scene's areas (ProbeAreaKind.Volume), only the zones whose box has its middle in it.
+        public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules, bool withinVolume = true)
         {
             var zones = new List<(Transform zone, Bounds bounds)>();
             foreach (var root in scene.GetRootGameObjects())
@@ -152,6 +210,9 @@ namespace SashaRX.UnityMeshLab
                     var bounds = renderers[0].bounds;
                     foreach (var renderer in renderers)
                         bounds.Encapsulate(renderer.bounds);
+                    // The calculation's volume: a room whose middle stands outside it is not one of the scene's rooms.
+                    if (withinVolume && rules.Areas != null && !rules.Areas.InVolume(bounds.center))
+                        continue;
                     zones.Add((transform, bounds));
                 }
             }
@@ -218,6 +279,7 @@ namespace SashaRX.UnityMeshLab
                 sources[submesh] = new ProbeGeometrySource
                 {
                     path = path,
+                    rendererId = renderer.GetInstanceID(),
                     kind = Kind(transparent, architecture),
                     area = area,
                     group = group,

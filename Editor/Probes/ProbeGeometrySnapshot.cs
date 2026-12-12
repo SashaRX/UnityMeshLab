@@ -18,6 +18,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeGeometrySource
     {
         public string path;
+        // Scene instance identity, captured on the main thread; never used as a serialized key.
+        public int rendererId;
         public ProbeGeometryClass kind;
         public string area;
         public string group;

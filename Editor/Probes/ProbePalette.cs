@@ -1,5 +1,5 @@
 // ProbePalette.cs — the colours of the Light Probes tab that are no state of the
-// interface: what a probe is for (its role), as the Scene view draws the probe and
+// interface: what a probe is for (its class), as the Scene view draws the probe and
 // the tab's result names it, and the marks of the checks after a bake. One place, so the key under a result and the spheres in
 // the scene cannot drift apart.
 using UnityEngine;
@@ -8,14 +8,14 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class ProbePalette
     {
-        /// <summary>A probe's colour by its role, in the order of <see cref="ProbeRole"/>.</summary>
-        internal static readonly Color[] Roles =
+        /// <summary>A probe's colour by its class, in the order of <see cref="ProbeClass"/>.</summary>
+        internal static readonly Color[] Classes =
         {
-            new Color(.25f, .9f, .35f), new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white,
-            new Color(1f, .35f, 1f), new Color(.95f, .9f, .3f), new Color(.2f, .95f, .95f),
+            new Color(1f, .6f, .1f), new Color(.35f, .75f, 1f), Color.white, new Color(.25f, .9f, .35f),
+            new Color(1f, .35f, 1f), new Color(.2f, .95f, .95f),
         };
 
-        internal static Color Role(ProbeRole role) => Roles[(int)role];
+        internal static Color Class(ProbeClass probeClass) => Classes[(int)probeClass];
 
         /// <summary>After a bake: a probe the others predict badly, one they predict well, and where a probe is missing.</summary>
         internal static readonly Color Undersampled = new Color(1f, .2f, .2f);
@@ -67,9 +67,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A colour of the voxel layer as its key shows it: without the layer's transparency.</summary>
         internal static Color Solid(Color32 color) => new Color32(color.r, color.g, color.b, 255);
 
-        static readonly Color[] Areas = { new Color(.95f, .85f, .25f), new Color(.35f, .75f, 1f), new Color(1f, .35f, .35f) };
+        static readonly Color[] Areas = { new Color(.95f, .85f, .25f), new Color(.35f, .75f, 1f), new Color(1f, .35f, .35f), new Color(.75f, .55f, 1f) };
 
-        /// <summary>An area of the scene by its kind: a street, rooms, what is left out.</summary>
+        /// <summary>An area of the scene by its kind: a street, rooms, what is left out, the calculation's volume.</summary>
         internal static Color Area(ProbeAreaKind kind) => Areas[(int)kind];
 
         /// <summary>A room found in the geometry: hues from yellow to cyan only, apart from the red and blue the A* graph's

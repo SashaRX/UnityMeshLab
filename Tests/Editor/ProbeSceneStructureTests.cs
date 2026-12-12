@@ -1,0 +1,655 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The scene's structure read for rooms: by what the objects hold, how they are nested and what they are named, with no
+    // list written by hand. The hierarchies are plain nodes; the last tests read real objects.
+    public sealed class ProbeSceneStructureTests
+    {
+        private readonly List<Object> _created = new List<Object>();
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (var created in _created.Where(created => created != null))
+                Object.DestroyImmediate(created);
+            _created.Clear();
+        }
+
+        [Test]
+        public void ARenderersBoxSaysWhatPieceItIs()
+        {
+            var settings = new ProbeStructureSettings();
+            Assert.AreEqual(ProbeStructureShape.Wall, ProbeSceneStructure.ShapeOf(new Vector3(4f, 3f, .2f), settings));
+            Assert.AreEqual(ProbeStructureShape.Wall, ProbeSceneStructure.ShapeOf(new Vector3(.2f, 3f, 1f), settings), "A metre-wide module of a kit");
+            Assert.AreEqual(ProbeStructureShape.Slab, ProbeSceneStructure.ShapeOf(new Vector3(4f, .2f, 4f), settings));
+            Assert.AreEqual(ProbeStructureShape.Shell, ProbeSceneStructure.ShapeOf(new Vector3(5f, 3f, 6f), settings));
+            Assert.AreEqual(ProbeStructureShape.Small, ProbeSceneStructure.ShapeOf(new Vector3(.5f, 1f, .5f), settings), "A chair");
+            Assert.AreEqual(ProbeStructureShape.Small, ProbeSceneStructure.ShapeOf(new Vector3(1.2f, .8f, .7f), settings), "A table");
+        }
+
+        [Test]
+        public void ANameGivesItsFamilyAndItsPlainForm()
+        {
+            Assert.AreEqual("Area_", ProbeSceneStructure.HeadOf("Area_0_1"));
+            Assert.AreEqual("Room", ProbeSceneStructure.HeadOf("Room12"));
+            Assert.AreEqual("", ProbeSceneStructure.HeadOf("Kitchen"));
+            Assert.AreEqual("", ProbeSceneStructure.HeadOf(""));
+            Assert.AreEqual("Props", ProbeSceneStructure.Plain("Props (2)"));
+            Assert.AreEqual("Props", ProbeSceneStructure.Plain("Props_01"));
+            Assert.AreEqual("Props", ProbeSceneStructure.Plain("Props"));
+            Assert.AreEqual("12", ProbeSceneStructure.Plain("12"), "A name that is only a number is kept");
+        }
+
+        [Test]
+        public void ANodeListedBeforeItsParentIsRefused()
+        {
+            var nodes = new List<ProbeStructureNode> { new ProbeStructureNode { name = "Child", parent = 1 }, new ProbeStructureNode { name = "Parent" } };
+            Assert.Throws<System.ArgumentException>(() => ProbeSceneStructure.Analyse(nodes));
+        }
+
+        // No name says "room" here: three folders that each hold walls and a floor and stand apart are the rooms, and the
+        // folder over them is a group.
+        [Test]
+        public void FoldersWithAShellStandingSideBySideAreRooms()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int kitchen = Room(nodes, "Kitchen", level, new Vector3(0f, 0f, 0f));
+            int hall = Room(nodes, "Hall", level, new Vector3(10f, 0f, 0f));
+            int store = Room(nodes, "Store", level, new Vector3(20f, 0f, 0f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { kitchen, hall, store }, report.Rooms.Select(room => room.node));
+            Assert.IsTrue(report.Rooms.All(room => room.reason == ProbeStructureReason.Contents));
+            Assert.AreEqual(3, report.Found);
+            Assert.AreEqual(0, report.Named);
+            CollectionAssert.AreEqual(new[] { level }, report.Groups);
+            Assert.AreEqual("", report.Prefix);
+            Assert.AreEqual(4.2f, report.Rooms[0].bounds.size.x, .001f, "The room's box is the box round its meshes");
+            Assert.IsEmpty(report.Problems);
+        }
+
+        // The layers of one room lie over each other: the folder that holds the walls and the folder that holds the furniture
+        // are no rooms, the object over both is.
+        [Test]
+        public void TheLayersOfOneRoomAreNoRoomsOfTheirOwn()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int house = Folder(nodes, "House");
+            Shell(nodes, house, Vector3.zero);
+            int props = Folder(nodes, "Props", house);
+            Model(nodes, "Chair", props, new Vector3(.5f, .5f, .5f), new Vector3(.5f, 1f, .5f));
+            Model(nodes, "Table", props, new Vector3(-.5f, .4f, 0f), new Vector3(1.2f, .8f, .7f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { house }, report.Rooms.Select(room => room.node));
+            Assert.IsEmpty(report.Groups);
+            Assert.IsEmpty(report.Strays);
+        }
+
+        // A level filed as one folder with its one building and its ground: the building is the room, not the level.
+        [Test]
+        public void AFolderRoundOneRoomAndWhatStandsOutsideItIsNoRoom()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int building = Room(nodes, "Building", level, Vector3.zero);
+            int terrain = Folder(nodes, "Terrain", level);
+            Model(nodes, "Ground", terrain, new Vector3(30f, 0f, 30f), new Vector3(100f, .2f, 100f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { building }, report.Rooms.Select(room => room.node));
+            CollectionAssert.AreEqual(new[] { terrain }, report.Strays);
+            Assert.IsEmpty(report.Groups);
+        }
+
+        [Test]
+        public void ASmallDistantObjectDoesNotHideTheRoomWithinALevel()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int building = Room(nodes, "Building", level, Vector3.zero);
+            int stray = Model(nodes, "Crate", level, new Vector3(100f, .5f, 100f), Vector3.one);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.AreEqual(new[] { building }, report.Rooms.Select(room => room.node));
+            CollectionAssert.Contains(report.Strays, stray);
+        }
+
+        // The rooms the project's rules name stay as they are; a room beside them that no rule names is found and reported.
+        [Test]
+        public void RoomsTheRulesNameAreKeptAndTheOthersBesideThemReported()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int first = Room(nodes, "Area_0", level, new Vector3(0f, 0f, 0f), named: true);
+            int second = Room(nodes, "Area_1", level, new Vector3(10f, 0f, 0f), named: true);
+            int annex = Room(nodes, "Annex", level, new Vector3(20f, 0f, 0f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { first, second, annex }, report.Rooms.Select(room => room.node));
+            Assert.AreEqual(2, report.Named);
+            Assert.AreEqual(ProbeStructureReason.Contents, report.Rooms[2].reason);
+            Assert.AreEqual("Area_", report.Prefix);
+            var problem = report.Problems.Single();
+            Assert.AreEqual(ProbeStructureProblemKind.Unnamed, problem.kind);
+            Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
+            CollectionAssert.AreEqual(new[] { annex }, problem.nodes);
+            StringAssert.Contains("Annex", problem.text);
+        }
+
+        // A folder whose walls are filed elsewhere reads as no room by its contents; named like the rooms beside it, it is one.
+        // One of that name holding nothing is reported and not calculated.
+        [Test]
+        public void AFolderNamedLikeTheRoomsBesideItIsARoom()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int first = Room(nodes, "Area_0", level, new Vector3(0f, 0f, 0f));
+            int second = Room(nodes, "Area_1", level, new Vector3(10f, 0f, 0f));
+            int third = Folder(nodes, "Area_2", level);
+            int props = Folder(nodes, "Props", third);
+            Model(nodes, "Chair", props, new Vector3(20f, .5f, 0f), new Vector3(.5f, 1f, .5f));
+            int hollow = Folder(nodes, "Area_3", level);
+            int other = Folder(nodes, "Lamps", level);
+            Model(nodes, "Lamp", other, new Vector3(40f, 2f, 0f), new Vector3(.3f, .3f, .3f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { first, second, third }, report.Rooms.Select(room => room.node));
+            Assert.AreEqual(ProbeStructureReason.FamilyName, report.Rooms[2].reason);
+            Assert.AreEqual("Area_", report.Prefix);
+            CollectionAssert.AreEqual(new[] { other }, report.Strays, "A folder of another name stays what it was");
+            var problem = report.Problems.Single();
+            Assert.AreEqual(ProbeStructureProblemKind.EmptyRoom, problem.kind);
+            CollectionAssert.AreEqual(new[] { hollow }, problem.nodes);
+        }
+
+        // The ground round the rooms, filed beside them and fenced: far wider than a room and holding them, it is open ground.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AFolderFarWiderThanTheRoomsItHoldsIsOpenGround(bool named)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int a = Room(nodes, "North", level, new Vector3(0f, 0f, 0f), named: named);
+            int b = Room(nodes, "Middle", level, new Vector3(10f, 0f, 0f), named: named);
+            int c = Room(nodes, "South", level, new Vector3(20f, 0f, 0f), named: named);
+            int outside = Folder(nodes, "Outside", level);
+            Model(nodes, "Ground", outside, new Vector3(10f, 0f, 0f), new Vector3(60f, .2f, 60f));
+            Model(nodes, "Fence", outside, new Vector3(10f, 1.5f, 30f), new Vector3(60f, 3f, .2f));
+            Model(nodes, "Fence", outside, new Vector3(10f, 1.5f, -30f), new Vector3(60f, 3f, .2f));
+            Model(nodes, "Fence", outside, new Vector3(40f, 1.5f, 0f), new Vector3(.2f, 3f, 60f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b, c }, report.Rooms.Select(room => room.node));
+            CollectionAssert.AreEqual(new[] { outside }, report.OpenGround);
+            CollectionAssert.AreEqual(new[] { level }, report.Groups);
+        }
+
+        [Test]
+        public void AGroupWithNamedDescendantsCannotBecomeOpenGround()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int building = Folder(nodes, "Building", level);
+            int hall = Room(nodes, "Hall", building, new Vector3(10f, 0f, 0f), 60f, 60f);
+            int inner = Room(nodes, "Area_Inside", building, new Vector3(10f, 4f, 0f), named: true);
+            int a = Room(nodes, "Area_UpA", level, new Vector3(0f, 8f, 0f), named: true);
+            int b = Room(nodes, "Area_UpB", level, new Vector3(20f, 8f, 0f), named: true);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.AreEquivalent(new[] { hall, inner, a, b }, report.Rooms.Select(room => room.node));
+            CollectionAssert.DoesNotContain(report.OpenGround, building);
+            CollectionAssert.Contains(report.Groups, building);
+        }
+
+        [Test]
+        public void AnExplicitlyNamedLargeRoomKeepsPriorityOverTheOpenGroundHeuristic()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int a = Room(nodes, "Area_North", level, Vector3.zero, named: true);
+            int b = Room(nodes, "Area_South", level, new Vector3(10f, 0f, 0f), named: true);
+            int large = Room(nodes, "Area_Hangar", level, Vector3.zero, 60f, 60f, named: true);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b, large }, report.Rooms.Select(room => room.node));
+            Assert.AreEqual(3, report.Named);
+            Assert.IsEmpty(report.OpenGround, "An explicit room remains a room even when its footprint surrounds its neighbours");
+        }
+
+        // What the rules call open ground is never read for rooms, whatever it holds.
+        [Test]
+        public void OpenGroundByTheRulesIsNotReadForRooms()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int room = Room(nodes, "Area_0", level, Vector3.zero, named: true);
+            int yard = Folder(nodes, "OutdoorArea", level, openGround: true);
+            Shell(nodes, yard, new Vector3(30f, 0f, 0f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { room }, report.Rooms.Select(found => found.node));
+            CollectionAssert.AreEqual(new[] { yard }, report.OpenGround);
+        }
+
+        // What the rooms keep their contents under is read from the names their folders repeat and from what those hold: walls
+        // and floors, props baked into the lightmaps, things that are not baked. A copy's number does not make a new name.
+        [Test]
+        public void TheContainersUnderTheRoomsAreNamedByWhatTheyHold()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            for (int i = 0; i < 2; i++)
+            {
+                var at = new Vector3(i * 10f, 0f, 0f);
+                int room = Room(nodes, "Area_" + i, level, at, named: true);
+                int props = Folder(nodes, i == 0 ? "Props" : "Props (1)", room);
+                Model(nodes, "Chair", props, at + new Vector3(.5f, .5f, .5f), new Vector3(.5f, 1f, .5f));
+                Model(nodes, "Table", props, at + new Vector3(-.5f, .4f, 0f), new Vector3(1.2f, .8f, .7f));
+                int doors = Folder(nodes, "Doors", room);
+                Model(nodes, "Door", doors, at + new Vector3(1f, 1f, 1.9f), new Vector3(.9f, 1.5f, .1f), baked: false);
+            }
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { "Doors", "Props", "StaticModules" }, report.Containers.Select(container => container.name));
+            Assert.AreEqual(ProbeStructureContent.Moving, report.Containers[0].content);
+            Assert.AreEqual(ProbeStructureContent.Props, report.Containers[1].content);
+            Assert.AreEqual(ProbeStructureContent.Shell, report.Containers[2].content);
+            Assert.IsTrue(report.Containers.All(container => container.rooms == 2));
+        }
+
+        // The project's rules read a room's shell from under containers they name. A room whose walls lie under another name
+        // would be calculated with walls read as furniture: said, with the name its walls are under.
+        [Test]
+        public void WallsUnderAContainerTheRulesDoNotNameAreReported()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Room(nodes, "Area_0", -1, Vector3.zero, named: true, container: "Walls");
+
+            var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
+            Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
+            Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
+            CollectionAssert.AreEqual(new[] { room }, problem.nodes);
+            StringAssert.Contains("Walls", problem.text);
+            StringAssert.Contains("StaticModules", problem.text);
+
+            var named = Settings();
+            named.ShellContainers.Add("Walls");
+            Assert.IsEmpty(ProbeSceneStructure.Analyse(nodes, named).Problems, "Named, or read from the structure: no problem");
+        }
+
+        [Test]
+        public void NamedShellRulesMatchExactNamesAndStructureCanRepairThem()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Room(nodes, "Area_0", -1, Vector3.zero, named: true, container: "StaticModules (1)");
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            Assert.IsTrue(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer));
+            Assert.AreEqual(0, report.Found);
+            Assert.IsTrue(LightProbesTool.CanTakeStructureRooms(report, taken: false));
+            Assert.IsFalse(LightProbesTool.CanTakeStructureRooms(report, taken: true));
+            nodes[room + 1].name = "StaticModules";
+            report = ProbeSceneStructure.Analyse(nodes, Settings());
+            Assert.IsFalse(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer));
+            Assert.IsFalse(LightProbesTool.CanTakeStructureRooms(report, taken: false));
+        }
+
+        [Test]
+        public void DirectShellMeshCanBeArchitectureWithoutTakingFurniture()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Folder(nodes, "Area_0", room: true);
+            int mesh = Model(nodes, "CombinedShell", room, Vector3.zero, new Vector3(4f, 3f, 4f));
+            int chair = Model(nodes, "Chair", room, Vector3.zero, Vector3.one * .5f);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.Contains(report.ShellNodes, mesh);
+            CollectionAssert.DoesNotContain(report.ShellNodes, chair);
+            Assert.IsTrue(LightProbesTool.CanTakeStructureRooms(report, false));
+        }
+
+        [Test]
+        public void EnabledEmptyVolumeReportsAllBoundedRoomsOutside()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Room(nodes, "Area_0", -1, Vector3.zero, named: true);
+            var scope = new ProbeAreaScope { VolumeEnabled = true };
+            var settings = ProbeSceneStructureReader.SettingsFor(new ProbeSceneRules().WithAreas(scope));
+            Assert.IsTrue(settings.VolumeEnabled);
+            var report = ProbeSceneStructure.Analyse(nodes, settings);
+            var problem = report.Problems.Single(issue => issue.kind == ProbeStructureProblemKind.Volume);
+            CollectionAssert.AreEqual(new[] { room }, problem.nodes);
+            Assert.IsFalse(ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Any(issue => issue.kind == ProbeStructureProblemKind.Volume));
+        }
+
+        [Test]
+        public void InferredShellsUseActualLayersRatherThanRepeatedNames()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int first = Room(nodes, "Area_1", -1, Vector3.zero, named: true, container: "Shared");
+            int second = Folder(nodes, "Area_2", room: true);
+            int props = Folder(nodes, "Shared", second);
+            Model(nodes, "Chair", props, Vector3.right * 10f, Vector3.one * .5f);
+            // The floor is mixed with furniture in a different container; neither layer is inferred as a shell.
+            int mixed = Folder(nodes, "Mixed", second);
+            Model(nodes, "Floor", mixed, Vector3.right * 10f, new Vector3(4f, .2f, 4f));
+            for (int i = 0; i < 3; i++)
+                Model(nodes, "Chair" + i, mixed, Vector3.right * 10f, Vector3.one * .5f);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.Contains(report.ShellNodes, first + 1);
+            CollectionAssert.DoesNotContain(report.ShellNodes, props);
+
+            foreach (int index in report.ShellNodes)
+                nodes[index].shellContainer = true;
+            var updated = ProbeSceneStructure.Analyse(nodes, Settings());
+            var warning = updated.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.ShellContainer);
+            CollectionAssert.AreEqual(new[] { second }, warning.nodes);
+        }
+
+        [Test]
+        public void OverlapReportStopsAfterTwoHundredPairsEvenInOneRow()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            for (int i = 0; i < 205; i++)
+                Room(nodes, "Area_" + i, -1, Vector3.zero, named: true);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            var overlap = report.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.Overlap);
+            Assert.AreEqual(201, overlap.nodes.Count);
+            StringAssert.Contains("at least 194 more", overlap.text);
+        }
+
+        [Test]
+        public void RoomsThatOverlapOrLieInOneAnotherAreReported()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int first = Room(nodes, "Area_0", level, new Vector3(0f, 0f, 0f), named: true);
+            int second = Room(nodes, "Area_1", level, new Vector3(1f, 0f, 0f), named: true);
+            int outer = Room(nodes, "Area_2", level, new Vector3(30f, 0f, 0f), named: true);
+            int inner = Room(nodes, "Area_2_Closet", outer, new Vector3(30f, 0f, 0f), 2f, 2f, named: true);
+
+            var problems = ProbeSceneStructure.Analyse(nodes, Settings()).Problems;
+
+            var nested = problems.Single(problem => problem.kind == ProbeStructureProblemKind.NestedRoom);
+            CollectionAssert.AreEqual(new[] { inner }, nested.nodes);
+            var overlap = problems.Single(problem => problem.kind == ProbeStructureProblemKind.Overlap);
+            CollectionAssert.AreEquivalent(new[] { first, second }, overlap.nodes);
+            Assert.AreEqual(2, problems.Count);
+        }
+
+        [Test]
+        public void EmptyHugeAndStrayThingsAreNoted()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            Room(nodes, "Area_0", level, new Vector3(0f, 0f, 0f), named: true);
+            Room(nodes, "Area_1", level, new Vector3(10f, 0f, 0f), named: true);
+            Room(nodes, "Area_2", level, new Vector3(20f, 0f, 0f), named: true);
+            int big = Room(nodes, "Area_3", level, new Vector3(0f, 0f, 60f), 40f, 40f, named: true);
+            int hollow = Folder(nodes, "Area_4", level, room: true);
+            int crate = Model(nodes, "Crate", level, new Vector3(0f, .5f, 0f), new Vector3(.5f, .5f, .5f));
+
+            var problems = ProbeSceneStructure.Analyse(nodes, Settings()).Problems;
+
+            CollectionAssert.AreEquivalent(new[] { ProbeStructureProblemKind.EmptyRoom, ProbeStructureProblemKind.Huge, ProbeStructureProblemKind.Strays },
+                problems.Select(problem => problem.kind));
+            Assert.IsTrue(problems.All(problem => problem.severity == ProbeStructureSeverity.Note));
+            CollectionAssert.AreEqual(new[] { hollow }, problems.Single(problem => problem.kind == ProbeStructureProblemKind.EmptyRoom).nodes);
+            CollectionAssert.AreEqual(new[] { big }, problems.Single(problem => problem.kind == ProbeStructureProblemKind.Huge).nodes);
+            CollectionAssert.AreEqual(new[] { crate }, problems.Single(problem => problem.kind == ProbeStructureProblemKind.Strays).nodes);
+        }
+
+        [Test]
+        public void RoomsOutsideTheCalculationsVolumeAreNoted()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            Room(nodes, "Area_0", level, new Vector3(0f, 0f, 0f), named: true);
+            int far = Room(nodes, "Area_1", level, new Vector3(30f, 0f, 0f), named: true);
+            var settings = Settings();
+            settings.Volume.Add(new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(10f, 10f, 10f)));
+
+            var problem = ProbeSceneStructure.Analyse(nodes, settings).Problems.Single();
+            Assert.AreEqual(ProbeStructureProblemKind.Volume, problem.kind);
+            CollectionAssert.AreEqual(new[] { far }, problem.nodes);
+        }
+
+        // The tab's line on the reading, and its notes: who names the rooms, what holds them, what they keep their contents under.
+        [Test]
+        public void TheTabSaysWhatTheStructureHoldsInAFewLines()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            Room(nodes, "Area_0", level, new Vector3(0f, 0f, 0f), named: true);
+            Room(nodes, "Area_1", level, new Vector3(10f, 0f, 0f), named: true);
+            Room(nodes, "Annex", level, new Vector3(20f, 0f, 0f));
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (not calculated until taken). "
+                + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: false));
+            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure. "
+                + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: true));
+
+            CollectionAssert.AreEqual(new[] { "Under the rooms: StaticModules (walls and floors, in 3 rooms)." }, LightProbesTool.StructureNotes(report, "Area_"));
+            var notes = LightProbesTool.StructureNotes(report, "Zone_");
+            Assert.AreEqual(2, notes.Count);
+            StringAssert.Contains("\"Area_\"", notes[0]);
+            StringAssert.Contains("\"Zone_\"", notes[0]);
+        }
+
+        // The scene itself: objects down to the first that holds a mesh, each with its meshes' boxes by shape, and the rooms
+        // the rules name marked.
+        [Test]
+        public void TheSceneIsReadDownToItsModels()
+        {
+            var level = Track(new GameObject("Level_StructureTest"));
+            var kitchen = SceneRoom("Kitchen_StructureTest", level.transform, new Vector3(7000f, 0f, 7000f));
+            var named = SceneRoom("Area_StructureTest", level.transform, new Vector3(7010f, 0f, 7000f));
+            var off = SceneRoom("Off_StructureTest", level.transform, new Vector3(7020f, 0f, 7000f));
+            off.SetActive(false);
+
+            var read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+
+            int kitchenNode = read.Objects.IndexOf(kitchen.transform);
+            Assert.GreaterOrEqual(kitchenNode, 0);
+            Assert.AreEqual(read.Objects.IndexOf(level.transform), read.Nodes[kitchenNode].parent);
+            Assert.IsFalse(read.Nodes[kitchenNode].room);
+            Assert.IsTrue(read.Nodes[read.Objects.IndexOf(named.transform)].room, "The zone prefix names it");
+            Assert.AreEqual(-1, read.Objects.IndexOf(off.transform), "An object switched off is not read");
+            var shell = kitchen.transform.Find("Shell");
+            var pieces = read.Nodes.Where((node, index) => read.Objects[index].parent == shell).ToList();
+            Assert.AreEqual(5, pieces.Count);
+            Assert.IsTrue(pieces.All(piece => piece.model && piece.renderers == 1));
+            Assert.AreEqual(4, pieces.Sum(piece => piece.walls));
+            Assert.AreEqual(1, pieces.Sum(piece => piece.slabs));
+
+            var report = ProbeSceneStructure.Analyse(read.Nodes);
+            var rooms = report.Rooms.Select(room => read.Objects[room.node]).Where(room => room.IsChildOf(level.transform)).ToList();
+            CollectionAssert.AreEquivalent(new[] { kitchen.transform, named.transform }, rooms);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheReaderKeepsTheBoundsOfOpenGroundBesideASingleBuilding(bool surroundsBuilding)
+        {
+            var level = Track(new GameObject("Level_OpenGroundTest"));
+            var at = new Vector3(7200f, 0f, 7000f);
+            var building = SceneRoom("Building", level.transform, at);
+            var ground = new GameObject("OutdoorArea");
+            ground.transform.SetParent(level.transform, false);
+            var floor = Piece(ground.transform, surroundsBuilding ? at : new Vector3(7250f, 0f, 7000f),
+                surroundsBuilding ? new Vector3(100f, .2f, 100f) : new Vector3(20f, .2f, 20f));
+            var rules = new ProbeSceneRules();
+            rules.openGroundContainers.Add("OutdoorArea");
+            var read = ProbeSceneStructureReader.Read(level.scene, rules);
+            int groundIndex = read.Objects.IndexOf(ground.transform);
+            Assert.GreaterOrEqual(groundIndex, 0);
+            Assert.IsTrue(read.Nodes[groundIndex].hasBounds);
+            Assert.AreEqual(floor.GetComponent<MeshRenderer>().bounds, read.Nodes[groundIndex].bounds);
+            Assert.AreEqual(0, read.Nodes[groundIndex].renderers, "Ground bounds are not room shell counts");
+            Assert.AreEqual(0f, read.Nodes[groundIndex].floor);
+            Assert.AreEqual(-1, read.Objects.IndexOf(floor.transform), "Open ground remains a leaf of the analysis");
+            var report = ProbeSceneStructure.Analyse(read.Nodes);
+            Assert.IsTrue(report.Rooms.Any(room => read.Objects[room.node] == building.transform));
+            Assert.IsFalse(report.Rooms.Any(room => read.Objects[room.node] == level.transform));
+            CollectionAssert.Contains(report.OpenGround, groundIndex);
+
+            var set = new ProbeAreaSet();
+            set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, structure = true });
+            var scope = set.Resolve(level.scene);
+            Assert.IsTrue(scope.Rooms.Contains(building.transform));
+            Assert.IsFalse(scope.Rooms.Contains(level.transform), "By structure must not take the entire level as the room");
+            Assert.IsFalse(scope.Rooms.Contains(ground.transform));
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void TheReaderOmitsExcludedDescendantsInsideAModel(bool lodRoot, bool excludeParent)
+        {
+            var model = Track(lodRoot ? new GameObject() : GameObject.CreatePrimitive(PrimitiveType.Cube));
+            model.name = "Model_ExclusionTest";
+            model.transform.position = new Vector3(7300f, 0f, 7000f);
+            if (lodRoot)
+                model.AddComponent<LODGroup>();
+            var kept = lodRoot ? Piece(model.transform, model.transform.position, Vector3.one) : model;
+            var branch = new GameObject("Excluded");
+            branch.transform.SetParent(model.transform, false);
+            var excluded = Piece(branch.transform, new Vector3(7400f, 0f, 7000f), new Vector3(20f, .2f, 20f));
+            var rules = new ProbeSceneRules();
+            var unfiltered = ProbeSceneStructureReader.Read(model.scene, rules);
+            var all = unfiltered.Nodes[unfiltered.Objects.IndexOf(model.transform)];
+            Assert.AreEqual(2, all.renderers, "The descendant participates when it has not been excluded");
+            Assert.AreEqual(1, all.slabs);
+            Assert.AreEqual(400f, all.floor, .001f);
+
+            var scope = new ProbeAreaScope();
+            scope.Excluded.Add(excludeParent ? branch.transform : excluded.transform);
+            var read = ProbeSceneStructureReader.Read(model.scene, rules.WithAreas(scope));
+            var node = read.Nodes[read.Objects.IndexOf(model.transform)];
+            Assert.AreEqual(1, node.renderers);
+            Assert.AreEqual(0, node.slabs);
+            Assert.AreEqual(0f, node.floor, "The excluded descendant must not enlarge its model's floor area");
+            Assert.Less(node.bounds.size.x, 2f);
+            Assert.AreEqual(kept.GetComponent<MeshRenderer>().bounds, node.bounds);
+            Assert.AreEqual(-1, read.Objects.IndexOf(excluded.transform), "Descendants stay folded into their model");
+        }
+
+        // A Rooms area that reads the structure: the rooms no rule names are the area's, read at every resolve, and what holds
+        // their walls is architecture whatever it is named.
+        [Test]
+        public void ARoomsAreaTakesTheRoomsTheStructureReads()
+        {
+            var level = Track(new GameObject("Level_StructureAreaTest"));
+            var kitchen = SceneRoom("Kitchen_StructureAreaTest", level.transform, new Vector3(7100f, 0f, 7000f));
+            var hall = SceneRoom("Hall_StructureAreaTest", level.transform, new Vector3(7110f, 0f, 7000f));
+            var scene = level.scene;
+            var set = new ProbeAreaSet { scenePath = scene.path };
+            set.areas.Add(new ProbeArea { name = "By structure", kind = ProbeAreaKind.Rooms, structure = true });
+            Assert.AreEqual("structure", LightProbesTool.AreaHolds(set.areas[0]));
+
+            var scope = set.Resolve(scene);
+
+            Assert.IsTrue(scope.Rooms.Contains(kitchen.transform));
+            Assert.IsTrue(scope.Rooms.Contains(hall.transform));
+            Assert.IsFalse(scope.Rooms.Contains(level.transform), "The folder over the rooms is no room");
+            CollectionAssert.Contains(scope.ShellObjects, kitchen.transform.Find("Shell"));
+            var rules = new ProbeSceneRules().WithAreas(scope);
+            Assert.IsTrue(rules.IsZone(kitchen.transform));
+            var wall = kitchen.transform.Find("Shell").GetChild(1);
+            Assert.IsTrue(rules.IsArchitecture(wall), "What holds the rooms' walls is read as the shell");
+            Assert.IsFalse(new ProbeSceneRules().IsArchitecture(wall), "Not by the rules alone");
+            var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules).Where(zone => zone.zone.IsChildOf(level.transform)).ToList();
+            CollectionAssert.AreEquivalent(new[] { kitchen.transform, hall.transform }, boxes.Select(zone => zone.zone));
+
+            Assert.IsFalse(set.Resolve(scene, structure: false).Rooms.Contains(kitchen.transform), "Left out when asked for the areas as listed");
+            set.areas[0].enabled = false;
+            Assert.IsTrue(set.Resolve(scene).IsEmpty, "The area off: the rules alone");
+        }
+
+        private static ProbeStructureSettings Settings()
+        {
+            var settings = new ProbeStructureSettings();
+            settings.ShellContainers.Add("StaticModules");
+            return settings;
+        }
+
+        private static int Folder(List<ProbeStructureNode> nodes, string name, int parent = -1, bool room = false, bool openGround = false)
+        {
+            nodes.Add(new ProbeStructureNode { name = name, parent = parent, room = room, openGround = openGround });
+            return nodes.Count - 1;
+        }
+
+        private static int Model(List<ProbeStructureNode> nodes, string name, int parent, Vector3 centre, Vector3 size, bool baked = true)
+        {
+            var node = new ProbeStructureNode { name = name, parent = parent, model = true };
+            ProbeSceneStructure.AddRenderer(node, new Bounds(centre, size), baked, new ProbeStructureSettings());
+            nodes.Add(node);
+            return nodes.Count - 1;
+        }
+
+        // A room's shell under a container: a floor and four walls 3 m tall round a footprint.
+        private static int Shell(List<ProbeStructureNode> nodes, int parent, Vector3 at, float width = 4f, float depth = 4f, string container = "StaticModules")
+        {
+            int folder = Folder(nodes, container, parent);
+            Model(nodes, "Floor", folder, at, new Vector3(width, .2f, depth));
+            Model(nodes, "Wall", folder, at + new Vector3(0f, 1.5f, depth * .5f), new Vector3(width, 3f, .2f));
+            Model(nodes, "Wall", folder, at + new Vector3(0f, 1.5f, -depth * .5f), new Vector3(width, 3f, .2f));
+            Model(nodes, "Wall", folder, at + new Vector3(width * .5f, 1.5f, 0f), new Vector3(.2f, 3f, depth));
+            Model(nodes, "Wall", folder, at + new Vector3(-width * .5f, 1.5f, 0f), new Vector3(.2f, 3f, depth));
+            return folder;
+        }
+
+        private static int Room(List<ProbeStructureNode> nodes, string name, int parent, Vector3 at, float width = 4f, float depth = 4f, bool named = false,
+            string container = "StaticModules")
+        {
+            int room = Folder(nodes, name, parent, named);
+            Shell(nodes, room, at, width, depth, container);
+            return room;
+        }
+
+        // The same room of real objects: cubes for a floor and four walls under a folder named Shell.
+        private GameObject SceneRoom(string name, Transform parent, Vector3 at)
+        {
+            var room = new GameObject(name);
+            room.transform.SetParent(parent, false);
+            var shell = new GameObject("Shell");
+            shell.transform.SetParent(room.transform, false);
+            Piece(shell.transform, at, new Vector3(4f, .2f, 4f));
+            Piece(shell.transform, at + new Vector3(0f, 1.5f, 2f), new Vector3(4f, 3f, .2f));
+            Piece(shell.transform, at + new Vector3(0f, 1.5f, -2f), new Vector3(4f, 3f, .2f));
+            Piece(shell.transform, at + new Vector3(2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+            Piece(shell.transform, at + new Vector3(-2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+            return room;
+        }
+
+        private static GameObject Piece(Transform parent, Vector3 at, Vector3 size)
+        {
+            var piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            piece.name = "Piece";
+            piece.transform.SetParent(parent, false);
+            piece.transform.position = at;
+            piece.transform.localScale = size;
+            return piece;
+        }
+
+        private T Track<T>(T created) where T : Object
+        {
+            _created.Add(created);
+            return created;
+        }
+    }
+}
