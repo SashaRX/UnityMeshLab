@@ -8,7 +8,8 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab.Tests
 {
     /// <summary>Detector calibration and end-to-end transfer measurements, never a transfer implementation.</summary>
-    [NonParallelizable]
+    // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute (the
+    // assembly would not compile in the editor), and runs EditMode tests one after another anyway.
     public class SyntheticLodStressTests
     {
         const int Atlas = 1024;
