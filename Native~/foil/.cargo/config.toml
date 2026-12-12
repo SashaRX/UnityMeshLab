@@ -1,0 +1,4 @@
+# Link the C runtime statically on Windows so meshlab_foil.dll loads in a Unity
+# editor without a separately installed Visual C++ runtime.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
