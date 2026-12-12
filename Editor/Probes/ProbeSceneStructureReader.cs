@@ -1,0 +1,118 @@
+// ProbeSceneStructureReader.cs — a scene's hierarchy read into the plain nodes ProbeSceneStructure works on: each active
+// object down to the first one that holds a renderer or a LOD group (a model: what lies under it is counted into it), with
+// the boxes of its enabled mesh renderers by shape and what the project's rules already call it. Main thread; one pass over
+// the scene, nothing in it changed. Left out as the scene's capture leaves them: probe tooling, the hand-placed probes' root,
+// an Exclude area's objects.
+
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class ProbeSceneStructureRead
+    {
+        public List<ProbeStructureNode> Nodes = new List<ProbeStructureNode>();
+        // The object of each node, by the node's index.
+        public List<Transform> Objects = new List<Transform>();
+    }
+
+    internal static class ProbeSceneStructureReader
+    {
+        public static ProbeSceneStructureRead Read(Scene scene, ProbeSceneRules rules, ProbeStructureSettings settings = null)
+        {
+            settings = settings ?? new ProbeStructureSettings();
+            var read = new ProbeSceneStructureRead();
+            if (!scene.IsValid() || !scene.isLoaded)
+                return read;
+            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            var renderers = new List<MeshRenderer>();
+            var behaviours = new List<MonoBehaviour>();
+            // Each level of the walk: an object's node and the next of its children to read.
+            var stack = new Stack<(Transform parent, int node, int next)>();
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                if (!root.activeSelf || root.transform == reference)
+                    continue;
+                int rootNode = Add(root.transform, -1);
+                if (rootNode < 0 || Leaf(read.Nodes[rootNode]))
+                    continue;
+                stack.Push((root.transform, rootNode, 0));
+                while (stack.Count > 0)
+                {
+                    var (parent, node, next) = stack.Pop();
+                    if (next >= parent.childCount)
+                        continue;
+                    stack.Push((parent, node, next + 1));
+                    var child = parent.GetChild(next);
+                    if (!child.gameObject.activeSelf)
+                        continue;
+                    int childNode = Add(child, node);
+                    if (childNode >= 0 && !Leaf(read.Nodes[childNode]))
+                        stack.Push((child, childNode, 0));
+                }
+            }
+            return read;
+
+            // Nothing under it is read: a model's parts are counted into it, and open ground is the open space's.
+            bool Leaf(ProbeStructureNode node) => node.model || node.openGround;
+
+            // The object's node; -1 for one that is not read, with what lies under it.
+            int Add(Transform transform, int parent)
+            {
+                if (Ignored(transform))
+                    return -1;
+                var node = new ProbeStructureNode { name = transform.name, parent = parent };
+                node.room = rules.IsZone(transform);
+                node.openGround = !node.room && rules.IsOpenGround(transform);
+                node.model = transform.TryGetComponent<MeshRenderer>(out _) || transform.TryGetComponent<LODGroup>(out _);
+                if (node.model)
+                {
+                    transform.GetComponentsInChildren(false, renderers);
+                    foreach (var renderer in renderers)
+                    {
+                        if (renderer.enabled)
+                            ProbeSceneStructure.AddRenderer(node, renderer.bounds,
+                                GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI), settings);
+                    }
+                }
+                read.Nodes.Add(node);
+                read.Objects.Add(transform);
+                return read.Nodes.Count - 1;
+            }
+
+            // The object's own part of ProbeSceneRules.IsIgnored: what is over it was asked on the way down.
+            bool Ignored(Transform transform)
+            {
+                if (rules.Areas != null && rules.Areas.Excluded.Contains(transform))
+                    return true;
+                if (rules.ignoredNamespaces == null || rules.ignoredNamespaces.Count == 0)
+                    return false;
+                transform.GetComponents(behaviours);
+                foreach (var behaviour in behaviours)
+                {
+                    // Missing scripts come back as null.
+                    if (behaviour != null && rules.IgnoresNamespace(behaviour.GetType().Namespace))
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        // The analysis's settings with what the project's rules and the scene's areas give it: the names of the shell's
+        // containers (the rules' and those a Rooms area already read from the structure) and the calculation's volume.
+        public static ProbeStructureSettings SettingsFor(ProbeSceneRules rules)
+        {
+            var settings = new ProbeStructureSettings();
+            if (rules.architectureContainers != null)
+                settings.ShellContainers.AddRange(rules.architectureContainers);
+            if (rules.Areas != null)
+            {
+                settings.ShellContainers.AddRange(rules.Areas.ShellNames);
+                settings.Volume.AddRange(rules.Areas.VolumeBoxes);
+            }
+            return settings;
+        }
+    }
+}

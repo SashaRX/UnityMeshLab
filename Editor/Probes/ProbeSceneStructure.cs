@@ -1,0 +1,644 @@
+// ProbeSceneStructure.cs — what a scene's hierarchy says about its rooms, worked out from the names, the nesting and the
+// contents of its objects, with no list written by hand and no name of one project in it. The scene is read once on the main
+// thread into plain nodes (ProbeSceneStructureReader); everything here is plain data and may run anywhere.
+//
+// The reading goes by three things a level's hierarchy shows whatever its naming:
+//   contents  a room holds its shell: walls, floors or a shell cast as one mesh, standing over most of its own footprint;
+//   nesting   rooms stand side by side in space (their boxes hardly overlap), while the layers of one room (walls, props,
+//             moving things) lie over each other. An object whose children stand side by side as rooms is a group of rooms;
+//             an object whose children overlay each other is a room;
+//   names     rooms beside each other usually share the start of their names (Area_, Room_): an object named like the rooms
+//             beside it is taken as one of them even when its shell is filed elsewhere.
+// The rooms the project's rules already name are kept as they are; the reading adds what the rules do not name and says what
+// it found wrong (ProbeStructureProblem).
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    // What a renderer's box looks like: a piece of a room's shell, or something standing in it.
+    internal enum ProbeStructureShape : byte
+    {
+        Small,
+        // Upright and thin: a wall panel.
+        Wall,
+        // Flat and wide: a floor or a ceiling.
+        Slab,
+        // Large in every direction: a shell cast as one mesh, a wall standing across the axes.
+        Shell,
+    }
+
+    // One object of the hierarchy as the analysis reads it. A node's parent comes before it in the list.
+    internal sealed class ProbeStructureNode
+    {
+        public string name = "";
+        public int parent = -1;
+        // Holds a renderer or a LOD group itself: what lies under it is the parts of one model, counted here and not read as
+        // nodes of their own.
+        public bool model;
+        // Its own renderers (a model's: with those under it): all, by shape, and those baked into the lightmaps.
+        public int renderers, walls, slabs, shells, baked;
+        // The floor its own slabs and shells stand over: the sum of their boxes' footprints, m².
+        public float floor;
+        // The box around its own renderers.
+        public bool hasBounds;
+        public Bounds bounds;
+        // By the project's rules already: a room (the zone prefix, a Rooms area), open ground.
+        public bool room, openGround;
+    }
+
+    // Why an object is a room.
+    internal enum ProbeStructureReason : byte
+    {
+        // The project's rules name it.
+        Named,
+        // It holds a shell and the layers under it overlay each other.
+        Contents,
+        // It is named like the rooms beside it.
+        FamilyName,
+    }
+
+    internal sealed class ProbeStructureRoom
+    {
+        public int node;
+        public ProbeStructureReason reason;
+        public Bounds bounds;
+    }
+
+    // What a container found under the rooms holds, by its contents.
+    internal enum ProbeStructureContent : byte { Shell, Props, Moving }
+
+    // A name the rooms' direct children repeat (StaticModules, Props): a layer of a room.
+    internal sealed class ProbeStructureContainer
+    {
+        public string name;
+        public int rooms, renderers;
+        public ProbeStructureContent content;
+    }
+
+    internal enum ProbeStructureProblemKind : byte
+    {
+        // A room the rules name, or an object named like the rooms beside it, holds no mesh.
+        EmptyRoom,
+        // A room the rules name lies under another.
+        NestedRoom,
+        // Objects that read as rooms and that the rules do not name.
+        Unnamed,
+        // The shell of the named rooms is under no container the rules name: it is read as furniture.
+        ShellContainer,
+        // Two rooms' boxes overlap.
+        Overlap,
+        // A room many times larger than the others.
+        Huge,
+        // Objects standing in a room's box and filed outside the room.
+        Strays,
+        // Rooms outside the calculation's volume.
+        Volume,
+    }
+
+    internal enum ProbeStructureSeverity : byte { Note, Warning }
+
+    internal sealed class ProbeStructureProblem
+    {
+        public ProbeStructureProblemKind kind;
+        public ProbeStructureSeverity severity;
+        // The objects it is about, for the Hierarchy.
+        public List<int> nodes = new List<int>();
+        public string text;
+    }
+
+    internal sealed class ProbeStructureSettings
+    {
+        // A renderer's box is large from this size on, and thin up to this one, m.
+        public float Large = 2f, Thin = .6f;
+        // A wall panel is at least this tall and this wide, m: a module of a kit is a metre wide.
+        public float WallHeight = 1.8f, WallWide = .9f;
+        // A floor or ceiling panel is at least this long and this wide, m.
+        public float SlabWide = 1.5f, SlabNarrow = .9f;
+        // A room holds at least this many pieces of shell, or one shell cast as one mesh.
+        public int MinShellPieces = 3;
+        // A room's box is at least this wide and this tall, m.
+        public float MinRoomSide = 1.5f, MinRoomHeight = 1.8f;
+        // The floors and shells of a room stand over at least this share of its footprint.
+        public float FloorShare = .5f;
+        // Two boxes stand apart when less than this share of one lies in the other.
+        public float Separate = .3f;
+        // Open ground: a child this many times wider than the rooms beside it that holds most of them.
+        public float EnvelopeTimes = 4f;
+        // Problems: two rooms overlap from this share of the smaller on; a room is huge from this many median footprints on.
+        public float OverlapProblem = .5f, HugeTimes = 8f;
+        // The names of the containers the project's rules read the shell from (ProbeSceneRules.architectureContainers).
+        public List<string> ShellContainers = new List<string>();
+        // The calculation's volume (ProbeAreaKind.Volume): empty, the whole scene.
+        public List<Bounds> Volume = new List<Bounds>();
+        // The pairs and names a problem lists before "and N more".
+        public int Listed = 6;
+    }
+
+    internal sealed class ProbeStructureReport
+    {
+        public List<ProbeStructureRoom> Rooms = new List<ProbeStructureRoom>();
+        // Objects whose children are rooms: a level, a building, a floor.
+        public List<int> Groups = new List<int>();
+        // Open ground: named so by the rules, or found around the rooms.
+        public List<int> OpenGround = new List<int>();
+        // Objects with meshes under no room: single models and groups that read as no room.
+        public List<int> Strays = new List<int>();
+        // The start of a name most rooms share ("Area_"); empty: none.
+        public string Prefix = "";
+        public List<ProbeStructureContainer> Containers = new List<ProbeStructureContainer>();
+        public List<ProbeStructureProblem> Problems = new List<ProbeStructureProblem>();
+
+        public int Named => Rooms.Count(room => room.reason == ProbeStructureReason.Named);
+        public int Found => Rooms.Count - Named;
+    }
+
+    internal static class ProbeSceneStructure
+    {
+        // What a renderer's box looks like.
+        public static ProbeStructureShape ShapeOf(Vector3 size, ProbeStructureSettings settings)
+        {
+            float wide = Mathf.Max(size.x, size.z), narrow = Mathf.Min(size.x, size.z);
+            if (narrow >= settings.Large && size.y >= settings.Large)
+                return ProbeStructureShape.Shell;
+            if (size.y <= settings.Thin && wide >= settings.SlabWide && narrow >= settings.SlabNarrow)
+                return ProbeStructureShape.Slab;
+            if (size.y >= settings.WallHeight && wide >= settings.WallWide && narrow <= settings.Thin)
+                return ProbeStructureShape.Wall;
+            return ProbeStructureShape.Small;
+        }
+
+        // A renderer's box counted into its node.
+        public static void AddRenderer(ProbeStructureNode node, Bounds bounds, bool baked, ProbeStructureSettings settings)
+        {
+            node.renderers++;
+            if (baked)
+                node.baked++;
+            switch (ShapeOf(bounds.size, settings))
+            {
+                case ProbeStructureShape.Wall: node.walls++; break;
+                case ProbeStructureShape.Slab: node.slabs++; node.floor += bounds.size.x * bounds.size.z; break;
+                case ProbeStructureShape.Shell: node.shells++; node.floor += bounds.size.x * bounds.size.z; break;
+            }
+            if (node.hasBounds)
+                node.bounds.Encapsulate(bounds);
+            else
+                node.bounds = bounds;
+            node.hasBounds = true;
+        }
+
+        // The start of a name that names its family: up to the first separator ("Area_" of Area_0_1), else the letters before
+        // its number ("Room" of Room12); empty for a name with neither.
+        public static string HeadOf(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return "";
+            for (int i = 1; i < name.Length; i++)
+            {
+                char c = name[i];
+                if (c == '_' || c == ' ' || c == '-' || c == '.')
+                    return i + 1 < name.Length ? name.Substring(0, i + 1) : "";
+                if (char.IsDigit(c))
+                    return char.IsLetter(name[0]) ? name.Substring(0, i) : "";
+            }
+            return "";
+        }
+
+        // A name without the number that tells it from its copies: "Props (2)", "Props_01" and "Props" are one.
+        public static string Plain(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return "";
+            int end = name.Length;
+            while (end > 0 && (char.IsDigit(name[end - 1]) || name[end - 1] == '_' || name[end - 1] == ' ' || name[end - 1] == '-' || name[end - 1] == '.'
+                    || name[end - 1] == '(' || name[end - 1] == ')'))
+                end--;
+            return end > 0 ? name.Substring(0, end) : name;
+        }
+
+        // The share of a's box that lies in b's.
+        public static float ShareIn(Bounds a, Bounds b)
+        {
+            float volume = Volume(a.size);
+            if (volume <= 0f)
+                return 0f;
+            var min = Vector3.Max(a.min, b.min);
+            var max = Vector3.Min(a.max, b.max);
+            if (max.x <= min.x || max.y <= min.y || max.z <= min.z)
+                return 0f;
+            return Volume(max - min) / volume;
+        }
+
+        private static float Volume(Vector3 size) => Mathf.Max(0f, size.x) * Mathf.Max(0f, size.y) * Mathf.Max(0f, size.z);
+
+        private static float Footprint(Bounds bounds) => bounds.size.x * bounds.size.z;
+
+        private static bool InXZ(Bounds box, Vector3 point) => point.x >= box.min.x && point.x <= box.max.x && point.z >= box.min.z && point.z <= box.max.z;
+
+        // Everything under a node, itself included.
+        private struct Total
+        {
+            public int renderers, walls, slabs, shells, baked, rooms, shellNamed;
+            public float floor;
+            public bool hasBounds;
+            public Bounds bounds;
+
+            public int Pieces => walls + slabs + shells;
+        }
+
+        public static ProbeStructureReport Analyse(IReadOnlyList<ProbeStructureNode> nodes, ProbeStructureSettings settings = null)
+        {
+            settings = settings ?? new ProbeStructureSettings();
+            var report = new ProbeStructureReport();
+            int count = nodes.Count;
+            if (count == 0)
+                return report;
+
+            var children = new List<int>[count];
+            var roots = new List<int>();
+            for (int i = 0; i < count; i++)
+            {
+                int parent = nodes[i].parent;
+                if (parent >= i)
+                    throw new ArgumentException("A node's parent comes before it in the list.", nameof(nodes));
+                if (parent < 0)
+                    roots.Add(i);
+                else
+                    (children[parent] ?? (children[parent] = new List<int>())).Add(i);
+            }
+
+            // Children before parents: the list has every parent before its children.
+            var totals = new Total[count];
+            for (int i = count - 1; i >= 0; i--)
+            {
+                var node = nodes[i];
+                ref var total = ref totals[i];
+                total.renderers += node.renderers;
+                total.walls += node.walls;
+                total.slabs += node.slabs;
+                total.shells += node.shells;
+                total.baked += node.baked;
+                total.floor += node.floor;
+                if (node.hasBounds)
+                    Add(ref total, node.bounds);
+                bool shellContainer = settings.ShellContainers != null
+                    && (settings.ShellContainers.Contains(node.name) || settings.ShellContainers.Contains(Plain(node.name)));
+                if (shellContainer)
+                    total.shellNamed = total.Pieces;
+                if (node.parent < 0)
+                    continue;
+                ref var up = ref totals[node.parent];
+                up.renderers += total.renderers;
+                up.walls += total.walls;
+                up.slabs += total.slabs;
+                up.shells += total.shells;
+                up.baked += total.baked;
+                up.floor += total.floor;
+                up.rooms += total.rooms + (node.room ? 1 : 0);
+                up.shellNamed += total.shellNamed;
+                if (total.hasBounds)
+                    Add(ref up, total.bounds);
+            }
+
+            bool RoomLike(int i)
+            {
+                var total = totals[i];
+                if (!total.hasBounds)
+                    return false;
+                var size = total.bounds.size;
+                if (size.y < settings.MinRoomHeight || Mathf.Min(size.x, size.z) < settings.MinRoomSide)
+                    return false;
+                if (total.Pieces < settings.MinShellPieces && total.shells == 0)
+                    return false;
+                return total.floor >= settings.FloorShare * size.x * size.z;
+            }
+
+            // Whether an object holds meshes and is no single model: a folder of the hierarchy.
+            bool IsFolder(int i) => !nodes[i].model && totals[i].renderers > 0;
+
+            // A group of rooms: it holds a room the rules name, or two of its folders read as rooms and stand apart.
+            var group = new bool[count];
+            var envelope = new bool[count];
+            var holds = new bool[count];
+            for (int i = count - 1; i >= 0; i--)
+            {
+                if (nodes[i].model || nodes[i].room || nodes[i].openGround || children[i] == null)
+                    continue;
+                if (totals[i].rooms > 0)
+                    group[i] = true;
+                else
+                {
+                    var roomy = children[i].Where(child => IsFolder(child) && !nodes[child].openGround && RoomLike(child)).ToList();
+                    if (roomy.Count >= 2)
+                    {
+                        MarkEnvelopes(roomy, totals, envelope, settings);
+                        var apart = roomy.Where(child => !envelope[child]).ToList();
+                        int separate = apart.Count(a => apart.All(b => a == b || ShareIn(totals[a].bounds, totals[b].bounds) < settings.Separate));
+                        group[i] = separate >= 2;
+                        if (!group[i])
+                        {
+                            foreach (int child in roomy)
+                                envelope[child] = false;
+                        }
+                    }
+                }
+                holds[i] = group[i] || children[i].Any(child => holds[child]);
+            }
+
+            var roomOf = new Dictionary<int, ProbeStructureReason>();
+            var strays = new HashSet<int>();
+            var nested = new List<int>();
+            // Folders read through to the room they hold: no rooms themselves, whatever they are named.
+            var passed = new HashSet<int>();
+            var stack = new Stack<int>(Enumerable.Reverse(roots));
+            while (stack.Count > 0)
+            {
+                int i = stack.Pop();
+                var node = nodes[i];
+                if (node.room)
+                {
+                    roomOf[i] = ProbeStructureReason.Named;
+                    CollectNested(i, children, nodes, nested);
+                    continue;
+                }
+                if (node.openGround || envelope[i])
+                {
+                    report.OpenGround.Add(i);
+                    continue;
+                }
+                if (totals[i].renderers == 0 && totals[i].rooms == 0)
+                    continue;
+                if (node.model)
+                {
+                    strays.Add(i);
+                    continue;
+                }
+                if (holds[i])
+                {
+                    if (group[i])
+                        report.Groups.Add(i);
+                    Push(stack, children[i]);
+                    continue;
+                }
+                if (!RoomLike(i))
+                {
+                    strays.Add(i);
+                    continue;
+                }
+                // A folder around one room and things that stand outside it (a level with its one building and its ground): the
+                // room is the child. Alone, or with the rest inside it, the folder is the room: its layers overlay each other.
+                if (Inner(i, children, totals, nodes, IsFolder, RoomLike) >= 0)
+                {
+                    passed.Add(i);
+                    Push(stack, children[i]);
+                    continue;
+                }
+                roomOf[i] = ProbeStructureReason.Contents;
+            }
+
+            // Named like the rooms beside it: a folder that read as no room among rooms that share the start of its name.
+            var empty = new List<int>();
+            foreach (var siblings in report.Groups.Select(parent => children[parent]).Concat(new[] { roots }))
+            {
+                var heads = siblings.Where(roomOf.ContainsKey).Select(room => HeadOf(nodes[room].name)).Where(head => head.Length > 0)
+                    .GroupBy(head => head, StringComparer.Ordinal).Where(family => family.Count() >= 2).Select(family => family.Key).ToList();
+                if (heads.Count == 0)
+                    continue;
+                foreach (int sibling in siblings)
+                {
+                    var node = nodes[sibling];
+                    if (roomOf.ContainsKey(sibling) || node.model || node.openGround || envelope[sibling] || holds[sibling] || passed.Contains(sibling)
+                        || !heads.Any(head => node.name.StartsWith(head, StringComparison.Ordinal)))
+                        continue;
+                    if (totals[sibling].renderers == 0)
+                    {
+                        empty.Add(sibling);
+                        continue;
+                    }
+                    roomOf[sibling] = ProbeStructureReason.FamilyName;
+                    strays.Remove(sibling);
+                }
+            }
+
+            foreach (var pair in roomOf.OrderBy(pair => pair.Key))
+                report.Rooms.Add(new ProbeStructureRoom { node = pair.Key, reason = pair.Value, bounds = totals[pair.Key].hasBounds ? totals[pair.Key].bounds : default });
+            report.Strays.AddRange(strays.OrderBy(index => index));
+            report.Prefix = PrefixOf(report.Rooms, nodes);
+            report.Containers = Containers(report.Rooms, children, nodes, totals);
+            Problems(report, nodes, totals, nested, empty, settings);
+            return report;
+        }
+
+        private static void Add(ref Total total, Bounds bounds)
+        {
+            if (total.hasBounds)
+                total.bounds.Encapsulate(bounds);
+            else
+                total.bounds = bounds;
+            total.hasBounds = true;
+        }
+
+        private static void Push(Stack<int> stack, List<int> children)
+        {
+            if (children == null)
+                return;
+            for (int i = children.Count - 1; i >= 0; i--)
+                stack.Push(children[i]);
+        }
+
+        // Open ground among folders that read as rooms: one far wider than the rest that holds most of them.
+        private static void MarkEnvelopes(List<int> roomy, Total[] totals, bool[] envelope, ProbeStructureSettings settings)
+        {
+            if (roomy.Count < 3)
+                return;
+            foreach (int candidate in roomy)
+            {
+                var others = roomy.Where(other => other != candidate).ToList();
+                var footprints = others.Select(other => Footprint(totals[other].bounds)).OrderBy(area => area).ToList();
+                float median = footprints[footprints.Count / 2];
+                int inside = others.Count(other => InXZ(totals[candidate].bounds, totals[other].bounds.center));
+                envelope[candidate] = Footprint(totals[candidate].bounds) >= settings.EnvelopeTimes * median && inside * 2 >= others.Count;
+            }
+        }
+
+        // The one child of a folder that reads as a room while most of what else the folder holds stands outside it; -1: none.
+        private static int Inner(int folder, List<int>[] children, Total[] totals, IReadOnlyList<ProbeStructureNode> nodes, Func<int, bool> isFolder,
+            Func<int, bool> roomLike)
+        {
+            if (children[folder] == null || nodes[folder].renderers > 0)
+                return -1;
+            var roomy = children[folder].Where(child => isFolder(child) && roomLike(child)).ToList();
+            if (roomy.Count != 1)
+                return -1;
+            int inner = roomy[0];
+            var rest = children[folder].Where(child => child != inner && totals[child].hasBounds).ToList();
+            if (rest.Count == 0)
+                return -1;
+            var box = totals[inner].bounds;
+            box.Expand(1f);
+            int inside = rest.Count(child => box.Contains(totals[child].bounds.center));
+            return inside * 2 < rest.Count ? inner : -1;
+        }
+
+        private static void CollectNested(int room, List<int>[] children, IReadOnlyList<ProbeStructureNode> nodes, List<int> nested)
+        {
+            if (children[room] == null)
+                return;
+            var stack = new Stack<int>(children[room]);
+            while (stack.Count > 0)
+            {
+                int i = stack.Pop();
+                if (nodes[i].room)
+                    nested.Add(i);
+                if (children[i] != null)
+                {
+                    foreach (int child in children[i])
+                        stack.Push(child);
+                }
+            }
+        }
+
+        // The start of a name most rooms share: at least two of them and three in five.
+        private static string PrefixOf(List<ProbeStructureRoom> rooms, IReadOnlyList<ProbeStructureNode> nodes)
+        {
+            var family = rooms.Select(room => HeadOf(nodes[room.node].name)).Where(head => head.Length > 0).GroupBy(head => head, StringComparer.Ordinal)
+                .OrderByDescending(heads => heads.Count()).ThenBy(heads => heads.Key, StringComparer.Ordinal).FirstOrDefault();
+            return family != null && family.Count() >= 2 && family.Count() * 5 >= rooms.Count * 3 ? family.Key : "";
+        }
+
+        // The names the rooms' folders repeat, each by what it mostly holds.
+        private static List<ProbeStructureContainer> Containers(List<ProbeStructureRoom> rooms, List<int>[] children, IReadOnlyList<ProbeStructureNode> nodes,
+            Total[] totals)
+        {
+            var found = new Dictionary<string, (int rooms, int renderers, int pieces, int baked)>(StringComparer.Ordinal);
+            foreach (var room in rooms)
+            {
+                if (children[room.node] == null)
+                    continue;
+                var layers = children[room.node].Where(child => !nodes[child].model && totals[child].renderers > 0).GroupBy(child => Plain(nodes[child].name),
+                    StringComparer.Ordinal);
+                foreach (var layer in layers)
+                {
+                    found.TryGetValue(layer.Key, out var sum);
+                    found[layer.Key] = (sum.rooms + 1, sum.renderers + layer.Sum(child => totals[child].renderers), sum.pieces + layer.Sum(child => totals[child].Pieces),
+                        sum.baked + layer.Sum(child => totals[child].baked));
+                }
+            }
+            int least = rooms.Count > 1 ? 2 : 1;
+            return found.Where(pair => pair.Value.rooms >= least).OrderByDescending(pair => pair.Value.rooms).ThenBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => new ProbeStructureContainer
+                {
+                    name = pair.Key, rooms = pair.Value.rooms, renderers = pair.Value.renderers,
+                    content = pair.Value.pieces * 2 >= pair.Value.renderers ? ProbeStructureContent.Shell
+                        : pair.Value.baked * 2 < pair.Value.renderers ? ProbeStructureContent.Moving : ProbeStructureContent.Props,
+                }).ToList();
+        }
+
+        private static void Problems(ProbeStructureReport report, IReadOnlyList<ProbeStructureNode> nodes, Total[] totals, List<int> nested, List<int> empty,
+            ProbeStructureSettings settings)
+        {
+            var rooms = report.Rooms;
+            string Names(IEnumerable<int> of)
+            {
+                var all = of.ToList();
+                string listed = string.Join(", ", all.Take(settings.Listed).Select(index => nodes[index].name));
+                return all.Count > settings.Listed ? $"{listed} and {all.Count - settings.Listed} more" : listed;
+            }
+            void Report(ProbeStructureProblemKind kind, ProbeStructureSeverity severity, IEnumerable<int> of, string text) =>
+                report.Problems.Add(new ProbeStructureProblem { kind = kind, severity = severity, nodes = of.ToList(), text = text });
+
+            var hollow = rooms.Where(room => room.reason == ProbeStructureReason.Named && totals[room.node].renderers == 0).Select(room => room.node).Concat(empty).ToList();
+            if (hollow.Count > 0)
+                Report(ProbeStructureProblemKind.EmptyRoom, ProbeStructureSeverity.Note, hollow,
+                    $"Named as rooms and holding no mesh, so not calculated: {Names(hollow)}.");
+
+            if (nested.Count > 0)
+                Report(ProbeStructureProblemKind.NestedRoom, ProbeStructureSeverity.Warning, nested,
+                    $"Rooms inside other rooms: {Names(nested)}. What lies under the inner one is filed under it alone, and the outer room's box still covers it.");
+
+            var unnamed = rooms.Where(room => room.reason != ProbeStructureReason.Named).Select(room => room.node).ToList();
+            if (unnamed.Count > 0 && report.Named > 0)
+                Report(ProbeStructureProblemKind.Unnamed, ProbeStructureSeverity.Warning, unnamed,
+                    $"Read as rooms and not named by the rules: {Names(unnamed)}. Their probes come from Open Space only, unless a Rooms area takes them.");
+            else if (report.Prefix.Length > 0)
+            {
+                var off = rooms.Where(room => !nodes[room.node].name.StartsWith(report.Prefix, StringComparison.Ordinal)).Select(room => room.node).ToList();
+                if (off.Count > 0)
+                    Report(ProbeStructureProblemKind.Unnamed, ProbeStructureSeverity.Note, off,
+                        $"Most rooms are named {report.Prefix}…; these are not: {Names(off)}.");
+            }
+
+            var unfiled = rooms.Where(room => totals[room.node].Pieces > 0 && totals[room.node].shellNamed == 0)
+                .Select(room => room.node).ToList();
+            if (unfiled.Count > 0)
+            {
+                var shells = report.Containers.Where(container => container.content == ProbeStructureContent.Shell).Select(container => container.name).ToList();
+                string named = settings.ShellContainers != null && settings.ShellContainers.Count > 0 ? string.Join(", ", settings.ShellContainers) : "none";
+                string seen = shells.Count > 0 ? $" Their walls and floors are under: {string.Join(", ", shells.Take(settings.Listed))}." : "";
+                Report(ProbeStructureProblemKind.ShellContainer, ProbeStructureSeverity.Warning, unfiled,
+                    $"The walls and floors of {Plural(unfiled.Count, "room", "rooms")} are under no container the rules name for the shell ({named}): "
+                    + $"they are read as furniture, and corners and openings are not found.{seen} Name the container in the project's rules, "
+                    + "or take the rooms by structure: what holds walls and floors is then read as the shell.");
+            }
+
+            var boxed = rooms.Where(room => totals[room.node].hasBounds).ToList();
+            var overlaps = new List<(int a, int b, float share)>();
+            for (int a = 0; a < boxed.Count && overlaps.Count <= 200; a++)
+            {
+                for (int b = a + 1; b < boxed.Count; b++)
+                {
+                    float share = Mathf.Max(ShareIn(boxed[a].bounds, boxed[b].bounds), ShareIn(boxed[b].bounds, boxed[a].bounds));
+                    if (share >= settings.OverlapProblem && !Under(boxed[b].node, boxed[a].node, nodes))
+                        overlaps.Add((boxed[a].node, boxed[b].node, share));
+                }
+            }
+            if (overlaps.Count > 0)
+            {
+                string pairs = string.Join(", ", overlaps.OrderByDescending(pair => pair.share).Take(settings.Listed)
+                    .Select(pair => $"{nodes[pair.a].name} and {nodes[pair.b].name} ({pair.share * 100f:0}%)"));
+                string more = overlaps.Count > settings.Listed ? $" and {overlaps.Count - settings.Listed} more" : "";
+                Report(ProbeStructureProblemKind.Overlap, ProbeStructureSeverity.Warning, overlaps.SelectMany(pair => new[] { pair.a, pair.b }).Distinct(),
+                    $"Rooms whose boxes overlap: {pairs}{more}. A probe in the shared part is filed by the box, so it may land in the wrong room.");
+            }
+
+            if (boxed.Count >= 4)
+            {
+                var areas = boxed.Select(room => Footprint(room.bounds)).OrderBy(area => area).ToList();
+                float median = areas[areas.Count / 2];
+                var huge = boxed.Where(room => median > 0f && Footprint(room.bounds) >= settings.HugeTimes * median).Select(room => room.node).ToList();
+                if (huge.Count > 0)
+                    Report(ProbeStructureProblemKind.Huge, ProbeStructureSeverity.Note, huge,
+                        $"Many times larger than the other rooms: {Names(huge)}. Several rooms or open ground may be filed as one; its grid takes the longest.");
+            }
+
+            var inside = report.Strays.Where(stray => totals[stray].hasBounds && boxed.Any(room => room.bounds.Contains(totals[stray].bounds.center))).ToList();
+            if (inside.Count > 0)
+                Report(ProbeStructureProblemKind.Strays, ProbeStructureSeverity.Note, inside,
+                    $"{Plural(inside.Count, "object stands", "objects stand")} in a room's box and filed outside the room: {Names(inside)}. "
+                    + "A room's furniture and walls are read from under the room.");
+
+            if (settings.Volume != null && settings.Volume.Count > 0)
+            {
+                var outside = boxed.Where(room => !settings.Volume.Any(box => box.Contains(room.bounds.center))).Select(room => room.node).ToList();
+                if (outside.Count > 0)
+                    Report(ProbeStructureProblemKind.Volume, ProbeStructureSeverity.Note, outside,
+                        $"Outside the calculation's volume, so not calculated: {Names(outside)}.");
+            }
+        }
+
+        private static bool Under(int node, int ancestor, IReadOnlyList<ProbeStructureNode> nodes)
+        {
+            for (int current = nodes[node].parent; current >= 0; current = nodes[current].parent)
+            {
+                if (current == ancestor)
+                    return true;
+            }
+            return false;
+        }
+
+        private static string Plural(int count, string one, string many) => count == 1 ? $"1 {one}" : $"{count} {many}";
+    }
+}

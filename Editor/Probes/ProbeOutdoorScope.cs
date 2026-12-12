@@ -101,6 +101,15 @@ namespace SashaRX.UnityMeshLab
             scope.Colliders = outsideCount;
             // Room over the top collider for the high probes and for what hangs over them.
             outside.max += Vector3.up * (settings.HighHeight + settings.PoseHeight);
+            // The calculation's volume: the open space ends at its sides, and what of the region lies outside it is closed.
+            List<Bounds> beyond = null;
+            if (areas != null && areas.HasVolume)
+            {
+                if (!areas.Clip(ref outside))
+                    throw new InvalidOperationException("The calculation's volume holds none of the open space: move or size its box in the Areas step.");
+                beyond = ProbeAreaScope.Outside(outside, areas.VolumeBoxes);
+                scope.From += ", within the calculation's volume";
+            }
             scope.Region = outside;
 
             // By the zone's object, not its name: two buildings may each hold a zone of one name.
@@ -122,6 +131,15 @@ namespace SashaRX.UnityMeshLab
                     scope.InteriorNames.Add(name);
                     if (name == "an excluded box")
                         scope.Excluded.Add(new ProbeBox(box.min, box.max));
+                }
+            }
+            if (beyond != null)
+            {
+                foreach (var box in beyond)
+                {
+                    scope.Interiors.Add(new ProbeBox(box.min, box.max));
+                    scope.InteriorNames.Add("outside the calculation's volume");
+                    scope.Excluded.Add(new ProbeBox(box.min, box.max));
                 }
             }
             return scope;

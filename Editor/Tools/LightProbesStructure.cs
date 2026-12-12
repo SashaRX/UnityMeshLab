@@ -1,0 +1,187 @@
+// LightProbesStructure.cs — the Areas step's reading of the scene's structure (ProbeSceneStructure): which objects of the
+// hierarchy are rooms, by their names, how they are nested and what they hold, with nothing listed by hand; what the rooms
+// keep their walls and their props under; and what is wrong with the structure for a calculation (an empty room, a room in a
+// room, rooms that overlap, a room outside the calculation's volume). It changes nothing by itself: Take These Rooms adds a
+// Rooms area that reads the rooms this way at every calculation.
+
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed partial class LightProbesTool
+    {
+        const string StructureHelp = "Read the open scene's hierarchy: an object is a room when the project's rules name it, when it holds what a room "
+            + "is made of (walls, floors, a shell) and stands apart from its neighbours, or when its name continues the names of the rooms beside "
+            + "it. Nothing is listed by hand and no project's names are built in. Nothing in the scene is changed";
+        const string TakeStructureHelp = "Add a Rooms area that takes the rooms read from the structure. They are read again at every calculation, so "
+            + "a room added to the scene later is taken too. Switch the area off or delete it to go back to the rules alone";
+        const string StructureRuleHelp = "Ticked: the area also takes every object the scene's structure reads as a room and the project's rules do "
+            + "not name (the Scene structure section shows them). Read again at every calculation";
+        const string StructureAreaName = "Rooms by structure";
+        // Problems and containers listed; the rest are counted.
+        const int StructureProblemsListed = 12, StructureContainersListed = 6;
+
+        ProbeStructureReport structure;
+        ProbeSceneStructureRead structureRead;
+        // The scene the structure was read in: another scene drops it.
+        Scene structureOf;
+        bool showStructure = true;
+
+        void DrawStructure()
+        {
+            var set = Areas();
+            var report = structureOf == SceneManager.GetActiveScene() ? structure : null;
+            bool taken = set.areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button(report == null ? "Analyse Structure" : "Analyse Again", StructureHelp, UiRole.Check, null, GUILayout.ExpandWidth(false)))
+                    Later(AnalyseStructure);
+                if (report != null && report.Found > 0 && !taken
+                    && UiActions.Button("Take These Rooms", TakeStructureHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))
+                    Later(TakeStructureRooms);
+                GUILayout.FlexibleSpace();
+                if (report != null && UiActions.Chip(ref showStructure, "Show", "Draw the boxes of the rooms read from the structure in the Scene view"))
+                    SceneView.RepaintAll();
+            }
+            if (report == null)
+                return;
+            if (report.Rooms.Count == 0)
+                UiStatus.Line(UiState.Warning, "No rooms: no object is named as one, and none holds walls and a floor of its own.");
+            else
+                UiStatus.Line(UiState.Ok, StructureSummary(report, taken));
+            foreach (string note in StructureNotes(report, ProjectRules.zonePrefix))
+                UiStatus.Note(note);
+            for (int i = 0; i < report.Problems.Count && i < StructureProblemsListed; i++)
+                DrawStructureProblem(report.Problems[i]);
+            if (report.Problems.Count > StructureProblemsListed)
+                UiStatus.Note($"and {report.Problems.Count - StructureProblemsListed} more.");
+        }
+
+        void DrawStructureProblem(ProbeStructureProblem problem)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUILayout.VerticalScope())
+                    UiStatus.Line(problem.severity == ProbeStructureSeverity.Warning ? UiState.Warning : UiState.NotRun, problem.text);
+                if (problem.nodes.Count > 0 && UiActions.Row("Select", "Select the objects in the Hierarchy and frame the first", UiTheme.RowButtonWidth))
+                    SelectStructureNodes(problem.nodes);
+            }
+        }
+
+        // The rooms in a line: how many, who names them, and what holds them.
+        internal static string StructureSummary(ProbeStructureReport report, bool taken)
+        {
+            var parts = new List<string>();
+            if (report.Named > 0)
+                parts.Add($"{report.Named} named by the rules and the areas");
+            if (report.Found > 0)
+                parts.Add($"{report.Found} read from the structure" + (taken ? "" : " (not calculated until taken)"));
+            string text = $"{MeshValidation.Plural(report.Rooms.Count, "room", "rooms")}: {string.Join(", ", parts)}.";
+            if (report.Groups.Count > 0)
+                text += $" {MeshValidation.Plural(report.Groups.Count, "object holds", "objects hold")} rooms (a level, a building, a floor).";
+            if (report.OpenGround.Count > 0)
+                text += $" Open ground: {MeshValidation.Plural(report.OpenGround.Count, "object", "objects")}.";
+            return text;
+        }
+
+        // What the structure says beside the rooms: the name they share against the project's prefix, and what they keep
+        // their contents under.
+        internal static List<string> StructureNotes(ProbeStructureReport report, string zonePrefix)
+        {
+            var notes = new List<string>();
+            if (!string.IsNullOrEmpty(report.Prefix) && report.Prefix != zonePrefix)
+                notes.Add($"Most rooms' names start with \"{report.Prefix}\"; the project's zone prefix is "
+                    + (string.IsNullOrEmpty(zonePrefix) ? "empty" : $"\"{zonePrefix}\"") + " (Project Settings ▸ Mesh Lab).");
+            if (report.Containers.Count > 0)
+            {
+                var listed = report.Containers.Take(StructureContainersListed)
+                    .Select(container => $"{container.name} ({ContentName(container.content)}, in {MeshValidation.Plural(container.rooms, "room", "rooms")})");
+                notes.Add("Under the rooms: " + string.Join(", ", listed)
+                    + (report.Containers.Count > StructureContainersListed ? $" and {report.Containers.Count - StructureContainersListed} more" : "") + ".");
+            }
+            return notes;
+        }
+
+        static string ContentName(ProbeStructureContent content)
+        {
+            switch (content)
+            {
+                case ProbeStructureContent.Shell: return "walls and floors";
+                case ProbeStructureContent.Moving: return "nothing baked";
+                default: return "props";
+            }
+        }
+
+        void AnalyseStructure()
+        {
+            var scene = SceneManager.GetActiveScene();
+            // The rules with the areas as listed, less the rooms an area reads from the structure: the reading shows them as its
+            // own, taken or not.
+            var rules = ProjectRules.WithAreas(Areas().Resolve(scene, structure: false));
+            structureRead = ProbeSceneStructureReader.Read(scene, rules);
+            var settings = ProbeSceneStructureReader.SettingsFor(rules);
+            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, settings);
+            // With the rooms taken by structure, what holds their walls and floors is read as the shell: not a problem any more.
+            if (Areas().areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure))
+            {
+                settings.ShellContainers.AddRange(structure.Containers.Where(container => container.content == ProbeStructureContent.Shell)
+                    .Select(container => container.name));
+                structure = ProbeSceneStructure.Analyse(structureRead.Nodes, settings);
+            }
+            structureOf = scene;
+            int warnings = structure.Problems.Count(problem => problem.severity == ProbeStructureSeverity.Warning);
+            SetStatus($"The scene's structure: {MeshValidation.Plural(structure.Rooms.Count, "room", "rooms")}, "
+                + $"{MeshValidation.Plural(warnings, "problem", "problems")} to look at.", false);
+            RequestRepaint?.Invoke();
+        }
+
+        // One Rooms area that reads the rooms from the structure; the areas already there are kept.
+        void TakeStructureRooms()
+        {
+            var set = Areas();
+            if (set.areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure))
+                return;
+            set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true });
+            ChooseArea(set.areas.Count - 1);
+            AreasChanged();
+            SetStatus($"The rooms read from the structure are taken: {MeshValidation.Plural(structure != null ? structure.Found : 0, "room", "rooms")} "
+                + "more in the Rooms step.", false);
+        }
+
+        // The rooms the structure reads and no rule names, as boxes with their names: what Take These Rooms would add.
+        void DrawStructureScene()
+        {
+            if (structure == null || !showStructure || (Step)state.step != Step.Areas || structureOf != SceneManager.GetActiveScene()
+                || Event.current.type != EventType.Repaint)
+                return;
+            int index = 0;
+            foreach (var room in structure.Rooms)
+            {
+                if (room.reason == ProbeStructureReason.Named)
+                    continue;
+                Handles.color = ProbePalette.FoundRoom(index++);
+                Handles.DrawWireCube(room.bounds.center, room.bounds.size);
+                Handles.Label(room.bounds.center + Vector3.up * room.bounds.extents.y, structureRead.Nodes[room.node].name, EditorStyles.miniLabel);
+            }
+        }
+
+        void SelectStructureNodes(List<int> nodes)
+        {
+            if (structureRead == null)
+                return;
+            var objects = nodes.Where(node => node >= 0 && node < structureRead.Objects.Count).Select(node => structureRead.Objects[node])
+                .Where(transform => transform != null).Select(transform => (Object)transform.gameObject).ToArray();
+            if (objects.Length == 0)
+            {
+                SetStatus("The objects are no longer in the scene: analyse the structure again.", true);
+                return;
+            }
+            Selection.objects = objects;
+            Frame(((GameObject)objects[0]).transform.position);
+        }
+    }
+}

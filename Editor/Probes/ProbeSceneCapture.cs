@@ -134,7 +134,8 @@ namespace SashaRX.UnityMeshLab
             return zones;
         }
 
-        // The same per zone object: two buildings may each hold a zone of one name, and each has its own box.
+        // The same per zone object: two buildings may each hold a zone of one name, and each has its own box. With a volume
+        // among the scene's areas (ProbeAreaKind.Volume), only the zones whose box has its middle in it.
         public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules)
         {
             var zones = new List<(Transform zone, Bounds bounds)>();
@@ -152,6 +153,9 @@ namespace SashaRX.UnityMeshLab
                     var bounds = renderers[0].bounds;
                     foreach (var renderer in renderers)
                         bounds.Encapsulate(renderer.bounds);
+                    // The calculation's volume: a room whose middle stands outside it is not one of the scene's rooms.
+                    if (rules.Areas != null && !rules.Areas.InVolume(bounds.center))
+                        continue;
                     zones.Add((transform, bounds));
                 }
             }

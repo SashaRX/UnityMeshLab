@@ -1,6 +1,7 @@
 // LightProbesAreas.cs — the Light Probes tab's steps and its Areas step. An area is a part of the open scene picked by hand:
-// a street the open space is calculated over, a group of rooms, or what is left out (ProbeAreaSet, kept per scene under
-// Library/). The step lists the areas in the settings column and shows the chosen one beside it: its objects, rule and boxes.
+// a street the open space is calculated over, a group of rooms, what is left out, or the volume nothing is calculated
+// outside of (ProbeAreaSet, kept per scene under Library/). The step lists the areas in the settings column and shows the
+// chosen one beside it: its objects, rule and boxes.
 // The steps put the tab's work in order: areas, calculation, draft, after a bake.
 
 using System;
@@ -18,12 +19,14 @@ namespace SashaRX.UnityMeshLab
         // Calculate: the rooms. Open Space came last: the values are saved.
         enum Step { Areas, Calculate, Draft, Bake, Groups, OpenSpace }
 
-        static readonly string[] KindNames = { "Street", "Rooms", "Exclude" };
+        static readonly string[] KindNames = { "Street", "Rooms", "Exclude", "Volume" };
         static readonly string[] KindHelp =
         {
             "Open ground: Open Space takes its colliders, and a zone under it is no room",
             "Rooms: an object holding zones names them as one group; an object holding none is a room itself",
             "Left out: its objects are not read, and the open space puts no probe in its boxes",
+            "The calculation's volume: its boxes and the boxes round its objects. With one on, nothing outside is calculated: a room "
+                + "whose middle is outside is not listed, and the open space ends at the volume's sides",
         };
         // The objects missing from the scene that the warning names before "and N more".
         const int MissingShown = 6;
@@ -126,6 +129,7 @@ namespace SashaRX.UnityMeshLab
                 + "Scene view. Kept for this scene under Library/; the scene is not changed.");
             if (string.IsNullOrEmpty(set.scenePath))
                 UiStatus.Line(UiState.Warning, "The scene is not saved: its areas are kept only until it is closed.");
+            UiSection.Draw("Scene structure", DrawStructure, "The scene's hierarchy read for rooms, by names, nesting and contents, and what is wrong with it");
             UiSection.Draw("Find rooms automatically", DrawAutomaticAreas, "Rooms read from the geometry alone, with no zone prefix and no areas");
             UiSection.Draw("New area", DrawNewArea, "An area of the objects selected in the Hierarchy; none selected: an empty area");
             if (set.areas.Count == 0)
@@ -205,6 +209,8 @@ namespace SashaRX.UnityMeshLab
                 parts.Add(MeshValidation.Plural(area.objects.Count, "object", "objects"));
             if (area.HasRule)
                 parts.Add("rule");
+            if (area.structure && area.kind == ProbeAreaKind.Rooms)
+                parts.Add("structure");
             if (area.boxes.Count > 0)
                 parts.Add(MeshValidation.Plural(area.boxes.Count, "box", "boxes"));
             return parts.Count > 0 ? string.Join(", ", parts) : "empty";
@@ -397,6 +403,8 @@ namespace SashaRX.UnityMeshLab
                 () => area.namePrefix = UiFields.Text("Name starts with", "Empty: any name", area.namePrefix),
                 () => area.tag = UiFields.OptionalTag("Tag", "Ticked: objects with this tag", area.tag),
                 () => area.layer = UiFields.OptionalLayer("Layer", "Ticked: objects on this layer", area.layer));
+            if (area.kind == ProbeAreaKind.Rooms)
+                area.structure = UiFields.Check("By structure", StructureRuleHelp, area.structure);
             return EditorGUI.EndChangeCheck();
         }
 
