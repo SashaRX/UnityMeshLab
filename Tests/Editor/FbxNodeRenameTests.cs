@@ -377,6 +377,103 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AHierarchyDraftWritesAllEditsAndRebindsOriginalIdsToTheFinalHierarchy()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            Deep(instance.transform, "Pin").localPosition = new Vector3(4, 5, 6);
+            string prefabPath = folder + "/Holder.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, prefabPath);
+            UnityEngine.Object.DestroyImmediate(instance);
+            var modelRoot = Model.transform;
+            var transforms = modelRoot.GetComponentsInChildren<Transform>(true);
+            var draft = new PivotHierarchyDraft(transforms.Select(t =>
+                (t.name, t == modelRoot ? -1 : Array.IndexOf(transforms, t.parent), t.GetComponent<MeshFilter>() != null)).ToList());
+            int crate = Array.FindIndex(transforms, t => t.name == "Crate");
+            int holder = Array.FindIndex(transforms, t => t.name == "Holder");
+            int other = Array.FindIndex(transforms, t => t.name == "Other");
+            int empty = draft.AddEmpty(0, "Group");
+            Assert.IsNull(draft.Move(holder, empty));
+            Assert.IsNull(draft.Delete(other, false));
+            Assert.IsNull(draft.Rename(crate, "Box"));
+            Assert.IsNull(draft.Rename(holder, "Mount"));
+            var steps = draft.Steps(out string why);
+            Assert.IsNull(why);
+            var expected = transforms.Select(t => t == modelRoot ? "." : CollisionHierarchyAnalyzer.RelativePath(modelRoot, t)).ToList();
+            FbxNodeRename.Outcome outcome = null;
+            MeshAccessImportWatch.Path = model;
+            MeshAccessImportWatch.Count = 0;
+            try
+            {
+                PumpJob(FbxNodeRename.Stages(new UiJob("Hierarchy test"), model, "Applying hierarchy",
+                    () => FbxNodeRename.ApplyHierarchy(model, steps, expected), took => outcome = took));
+                Assert.AreEqual(2, MeshAccessImportWatch.Count, "Only the final import and the mesh-ID preservation import");
+            }
+            finally { MeshAccessImportWatch.Path = null; }
+            Assert.IsNotNull(outcome);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.AreEqual(steps.Count, outcome.renamed);
+            Assert.IsNull(Deep(Model.transform, "Other"));
+            Assert.IsNotNull(Deep(Model.transform, "Box"));
+            Assert.AreEqual("Group", Deep(Model.transform, "Mount").parent.name);
+            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            Assert.AreEqual(new Vector3(4, 5, 6), Deep(saved.transform, "Pin").localPosition);
+            Assert.AreEqual("Group", Deep(saved.transform, "Mount").parent.name);
+        }
+
+        [Test]
+        public void AHierarchyDraftWithoutMeshRenamesImportsTheModelOnce()
+        {
+            var steps = new[]
+            {
+                new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.AddEmpty, parentPath = ".", name = "Group" },
+                new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Move, path = "Holder[0]", parentPath = "Group[0]" },
+                new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Other[0]" }
+            };
+            MeshAccessImportWatch.Path = model;
+            MeshAccessImportWatch.Count = 0;
+            try
+            {
+                var outcome = FbxNodeRename.ApplyHierarchy(model, steps);
+                Assert.IsTrue(outcome.Done, outcome.refusal);
+                Assert.AreEqual(1, MeshAccessImportWatch.Count, "Three logical edits, one model import");
+            }
+            finally { MeshAccessImportWatch.Path = null; }
+            Assert.AreEqual("Group", Deep(Model.transform, "Holder").parent.name);
+            Assert.IsNull(Deep(Model.transform, "Other"));
+        }
+
+        [Test]
+        public void ARefusalInTheLastHierarchyEditDoesNotWriteEarlierEdits()
+        {
+            byte[] before = File.ReadAllBytes(model);
+            // Removing the second top-level node would change Unity's import root; the first deletion must not persist.
+            var steps = new[]
+            {
+                new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Crate[0]" },
+                new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Other[0]" }
+            };
+            var outcome = FbxNodeRename.ApplyHierarchy(model, steps);
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains("model's root", outcome.refusal);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(model));
+            Assert.IsNotNull(Deep(Model.transform, "Crate"));
+            Assert.IsNotNull(Deep(Model.transform, "Other"));
+        }
+
+        [Test]
+        public void AHierarchyDraftRefusesAnUnexpectedOriginalTree()
+        {
+            byte[] before = File.ReadAllBytes(model);
+            var step = new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Rename };
+            step.renames.Add(("Crate[0]", "Box"));
+            var outcome = FbxNodeRename.ApplyHierarchy(model, new[] { step }, new[] { ".", "Wrong[0]" });
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains("hierarchy changed", outcome.refusal);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(model));
+        }
+
+        [Test]
         public void ARefusedHierarchyStepDoesNotPlanOrReadTheNextStep()
         {
             Assume.That(UiJob.BusyReason, Is.Null);
