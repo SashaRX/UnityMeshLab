@@ -130,8 +130,8 @@ namespace SashaRX.UnityMeshLab
             // With the rooms taken by structure, what holds their walls and floors is read as the shell: not a problem any more.
             if (StructureRoomsTaken(Areas()))
             {
-                settings.ShellContainers.AddRange(structure.Containers.Where(container => container.content == ProbeStructureContent.Shell)
-                    .Select(container => container.name));
+                foreach (int node in structure.ShellNodes)
+                    structureRead.Nodes[node].shellContainer = true;
                 structure = ProbeSceneStructure.Analyse(structureRead.Nodes, settings);
             }
             structureOf = scene;

@@ -250,11 +250,8 @@ namespace SashaRX.UnityMeshLab
                         scope.Rooms.Add(read.Objects[room.node]);
                 }
                 // What the rooms keep their walls and floors under, by its contents: read as the shell whatever it is named.
-                foreach (var container in report.Containers)
-                {
-                    if (container.content == ProbeStructureContent.Shell)
-                        scope.ShellNames.Add(container.name);
-                }
+                foreach (int node in report.ShellNodes)
+                    scope.ShellObjects.Add(read.Objects[node]);
             }
             return scope;
 
@@ -285,15 +282,13 @@ namespace SashaRX.UnityMeshLab
         public List<Bounds> VolumeBoxes { get; } = new List<Bounds>();
         // An enabled but empty volume is an empty calculation, not an unrestricted scene.
         public bool VolumeEnabled { get; set; }
-        // The names (less a copy's number, ProbeSceneStructure.Plain) of the containers the scene's structure reads as holding
-        // the rooms' walls and floors: architecture beside the containers the project's rules name. Filled only when a Rooms
-        // area reads the rooms from the structure.
-        public HashSet<string> ShellNames { get; } = new HashSet<string>(System.StringComparer.Ordinal);
+        // Exact containers inferred from their geometry, not all scene objects sharing a name.
+        public HashSet<Transform> ShellObjects { get; } = new HashSet<Transform>();
         // Objects an area names that the scene no longer has, as "area: path".
         public List<string> Missing { get; } = new List<string>();
 
         public bool IsEmpty => Streets.Count == 0 && Rooms.Count == 0 && Excluded.Count == 0 && StreetBoxes.Count == 0 && RoomBoxes.Count == 0
-            && ExcludedBoxes.Count == 0 && !HasVolume && ShellNames.Count == 0;
+            && ExcludedBoxes.Count == 0 && !HasVolume && ShellObjects.Count == 0;
 
         public bool HasStreets => Streets.Count > 0 || StreetBoxes.Count > 0;
 

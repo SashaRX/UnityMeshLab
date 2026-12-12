@@ -77,19 +77,22 @@ namespace SashaRX.UnityMeshLab
             return areas;
         }
 
-        internal ProbeAreaScope AreaScope(bool force = false)
+        internal ProbeAreaScope AreaScope(bool force = false) => ReadAreaScope(force, Event.current != null);
+
+        // Shared by the GUI and synchronous callers; tests exercise both without replacing Unity's global Event.current.
+        internal ProbeAreaScope ReadAreaScope(bool force, bool inGui)
         {
             var set = Areas();
             double now = EditorApplication.timeSinceStartup;
             // Keep the last snapshot for drawing. Outside GUI events, callers that need fresh rules can read them now.
             bool needsRead = force || areaScope == null || areaScopeVersion != set.version
                 || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt);
-            if (needsRead && Event.current == null)
+            if (needsRead && !inGui)
                 RefreshAreaScope();
             else if (needsRead && !areaScopeQueued && IsActive)
             {
                 areaScopeQueued = true;
-                EditorApplication.delayCall += RefreshAreaScopeAfterGui;
+                SubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
             }
             return areaScope ?? (areaScope = new ProbeAreaScope());
         }
@@ -122,9 +125,13 @@ namespace SashaRX.UnityMeshLab
                     RefreshAreaScope();
         }
 
+        // EditorApplication owns the shared callback list; each tool owns only its own subscription.
+        static void SubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall += callback;
+        static void UnsubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall -= callback;
+
         void CancelAreaScopeRefresh()
         {
-            EditorApplication.delayCall -= RefreshAreaScopeAfterGui;
+            UnsubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
             areaScopeQueued = false;
         }
 

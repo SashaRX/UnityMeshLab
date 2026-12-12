@@ -325,6 +325,22 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(set.Resolve(SceneManager.GetActiveScene()).InVolume(Vector3.zero));
         }
 
+        [Test]
+        public void VolumeObjectWithoutGeometryDoesNotExpandToWholeScene()
+        {
+            var marker = Track(new GameObject("Unbounded_VolumeAreaTest"));
+            var set = new ProbeAreaSet();
+            var area = new ProbeArea { kind = ProbeAreaKind.Volume };
+            area.objects.Add(ProbeAreaSet.Reference(marker.transform));
+            set.areas.Add(area);
+
+            var scope = set.Resolve(marker.scene);
+            Assert.IsTrue(scope.Volumes.Contains(marker.transform));
+            Assert.IsEmpty(scope.VolumeBoxes);
+            Assert.IsTrue(scope.HasVolume);
+            Assert.IsFalse(scope.InVolume(Vector3.zero));
+        }
+
         // A Volume area gives its boxes and the boxes around its objects.
         [Test]
         public void AVolumeAreaTakesItsBoxesAndTheBoxesAroundItsObjects()

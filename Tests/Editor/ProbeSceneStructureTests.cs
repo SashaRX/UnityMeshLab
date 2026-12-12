@@ -292,6 +292,38 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void InferredShellsUseActualLayersRatherThanRepeatedNames()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int first = Room(nodes, "Area_1", -1, Vector3.zero, named: true, container: "Shared");
+            int second = Folder(nodes, "Area_2", room: true);
+            int props = Folder(nodes, "Shared", second);
+            Model(nodes, "Chair", props, Vector3.right * 10f, Vector3.one * .5f);
+            Model(nodes, "Floor", second, Vector3.right * 10f, new Vector3(4f, .2f, 4f));
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.Contains(report.ShellNodes, first + 1);
+            CollectionAssert.DoesNotContain(report.ShellNodes, props);
+
+            foreach (int index in report.ShellNodes)
+                nodes[index].shellContainer = true;
+            var updated = ProbeSceneStructure.Analyse(nodes, Settings());
+            var warning = updated.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.ShellContainer);
+            CollectionAssert.AreEqual(new[] { second }, warning.nodes);
+        }
+
+        [Test]
+        public void OverlapReportStopsAfterTwoHundredPairsEvenInOneRow()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            for (int i = 0; i < 205; i++)
+                Room(nodes, "Area_" + i, -1, Vector3.zero, named: true);
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            var overlap = report.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.Overlap);
+            Assert.AreEqual(201, overlap.nodes.Count);
+            StringAssert.Contains("at least 194 more", overlap.text);
+        }
+
+        [Test]
         public void RoomsThatOverlapOrLieInOneAnotherAreReported()
         {
             var nodes = new List<ProbeStructureNode>();
@@ -487,7 +519,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(scope.Rooms.Contains(kitchen.transform));
             Assert.IsTrue(scope.Rooms.Contains(hall.transform));
             Assert.IsFalse(scope.Rooms.Contains(level.transform), "The folder over the rooms is no room");
-            CollectionAssert.Contains(scope.ShellNames, "Shell");
+            CollectionAssert.Contains(scope.ShellObjects, kitchen.transform.Find("Shell"));
             var rules = new ProbeSceneRules().WithAreas(scope);
             Assert.IsTrue(rules.IsZone(kitchen.transform));
             var wall = kitchen.transform.Find("Shell").GetChild(1);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -12,9 +13,8 @@ namespace SashaRX.UnityMeshLab.Tests
     // The Areas view requests a scope without reading the scene from its GUI event. A calculation still reads it afresh.
     public sealed class ProbeAreaUiRegressionTests
     {
-        readonly List<Scene> scenes = new List<Scene>();
-        Scene previousScene;
-        Event previousEvent;
+        string sceneFolder;
+        string firstPath;
         LightProbesTool tool;
         string previousPreferences;
         string PreferencesKey => MeshLabWindowPreferences.Key("LightProbes");
@@ -22,11 +22,14 @@ namespace SashaRX.UnityMeshLab.Tests
         [SetUp]
         public void SetUp()
         {
-            previousScene = SceneManager.GetActiveScene();
-            previousEvent = Event.current;
-            Event.current = null;
             previousPreferences = EditorPrefs.HasKey(PreferencesKey) ? EditorPrefs.GetString(PreferencesKey) : null;
-            NewScene();
+            string name = "MeshLabAreaUi_" + Guid.NewGuid().ToString("N");
+            sceneFolder = "Assets/" + name;
+            firstPath = sceneFolder + "/First.unity";
+            AssetDatabase.CreateFolder("Assets", name);
+            // Unity holds only one untitled scene. Replace the test runner's empty scene and save it before adding a second.
+            var first = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Assert.IsTrue(EditorSceneManager.SaveScene(first, firstPath));
             tool = new LightProbesTool();
             tool.OnActivate(null, null);
         }
@@ -34,7 +37,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TearDown]
         public void TearDown()
         {
-            Event.current = null;
+
             if (tool != null)
             {
                 tool.OnDeactivate();
@@ -42,32 +45,29 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             if (previousPreferences == null) EditorPrefs.DeleteKey(PreferencesKey);
             else EditorPrefs.SetString(PreferencesKey, previousPreferences);
-            if (previousScene.IsValid() && previousScene.isLoaded)
-                SceneManager.SetActiveScene(previousScene);
-            foreach (var scene in scenes)
-                if (scene.IsValid() && scene.isLoaded)
-                    EditorSceneManager.CloseScene(scene, true);
-            scenes.Clear();
-            Event.current = previousEvent;
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            if (firstPath != null)
+            {
+                string areaFile = ProbeDraft.PathFor(ProbeAreaSet.Folder, firstPath);
+                string draftFile = ProbeDraft.PathFor(ProbeDraft.Folder, firstPath);
+                if (File.Exists(areaFile)) File.Delete(areaFile);
+                if (File.Exists(draftFile)) File.Delete(draftFile);
+            }
+            if (sceneFolder != null) AssetDatabase.DeleteAsset(sceneFolder);
         }
 
         void NewScene()
         {
-            var scene = SceneManager.CreateScene("ProbeAreaUi_" + Guid.NewGuid().ToString("N"));
-            scenes.Add(scene);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+
             SceneManager.SetActiveScene(scene);
         }
 
         int PendingReads => EditorApplication.delayCall?.GetInvocationList().Count(callback =>
             ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui)) ?? 0;
 
-        ProbeAreaScope DrawScope(EventType type = EventType.Layout, bool force = false)
-        {
-            var previous = Event.current;
-            Event.current = new Event { type = type };
-            try { return tool.AreaScope(force); }
-            finally { Event.current = previous; }
-        }
+        ProbeAreaScope DrawScope(bool force = false) => tool.ReadAreaScope(force, inGui: true);
+        ProbeAreaScope CurrentScope(bool force = false) => tool.ReadAreaScope(force, inGui: false);
 
         ProbeArea ByStructure(bool enabled = true)
         {
@@ -76,9 +76,8 @@ namespace SashaRX.UnityMeshLab.Tests
             return area;
         }
 
-        [TestCase(EventType.Layout)]
-        [TestCase(EventType.Repaint)]
-        public void DrawingDefersStructureAndObjectReadsAndCoalescesTheRequests(EventType type)
+        [Test]
+        public void DrawingDefersStructureAndObjectReadsAndCoalescesTheRequests()
         {
             var room = Room("Unlisted room", Vector3.zero);
             ByStructure();
@@ -86,15 +85,15 @@ namespace SashaRX.UnityMeshLab.Tests
             var item = new ProbeAreaObject { path = street.name };
             tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, objects = new List<ProbeAreaObject> { item } });
 
-            var pending = DrawScope(type);
+            var pending = DrawScope();
             Assert.IsNull(item.found, "Even resolving an area object is deferred until after the GUI event.");
             Assert.IsFalse(pending.Rooms.Contains(room.transform));
-            Assert.AreSame(pending, DrawScope(type), "One frame uses the same snapshot.");
+            Assert.AreSame(pending, DrawScope(), "One frame uses the same snapshot.");
             Assert.AreEqual(1, PendingReads, "Several views request one read, not one full scene analysis per view.");
 
             tool.RefreshAreaScopeAfterGui();
             Assert.AreEqual(0, PendingReads);
-            var read = DrawScope(type);
+            var read = DrawScope();
             Assert.IsTrue(read.Rooms.Contains(room.transform), "The deferred read includes rooms inferred from real geometry.");
             Assert.AreEqual(street.transform, item.found);
             Assert.AreEqual(0, PendingReads, "Drawing a current snapshot queues no work.");
@@ -106,7 +105,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var first = new GameObject("Chosen_first");
             var set = tool.Areas();
             set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
-            var before = tool.AreaScope();
+            var before = CurrentScope();
             Assert.IsTrue(before.Streets.Contains(first.transform));
 
             first.name = "Not chosen";
@@ -125,7 +124,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var first = new GameObject("Chosen_first");
             tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
-            var before = tool.AreaScope();
+            var before = CurrentScope();
             first.name = "Not chosen";
             var second = new GameObject("Chosen_second");
 
@@ -134,7 +133,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, PendingReads);
             Assert.IsFalse(before.Streets.Contains(second.transform));
 
-            var current = tool.AreaScope(force: true);
+            var current = CurrentScope(force: true);
             CollectionAssert.AreEquivalent(new[] { second.transform }, current.Streets);
             Assert.AreEqual(0, PendingReads, "The synchronous force read supersedes the queued view refresh.");
             Assert.AreSame(current, DrawScope());
@@ -153,14 +152,14 @@ namespace SashaRX.UnityMeshLab.Tests
             if (beforeRun)
                 tool.RefreshBeforeRun();
             else
-                tool.AreaScope(force: true);
-            var fresh = tool.AreaScope();
+                CurrentScope(force: true);
+            var fresh = CurrentScope();
             CollectionAssert.AreEquivalent(new[] { first.transform }, fresh.Streets);
             Assert.AreEqual(0, PendingReads);
 
             var second = new GameObject("Chosen_second");
             captured();
-            Assert.AreSame(fresh, tool.AreaScope(), "The captured callback was cancelled even though the tab remains active.");
+            Assert.AreSame(fresh, CurrentScope(), "The captured callback was cancelled even though the tab remains active.");
             Assert.IsFalse(fresh.Streets.Contains(second.transform), "No second hierarchy read ran after the synchronous snapshot.");
             Assert.AreEqual(0, PendingReads);
         }
@@ -175,12 +174,12 @@ namespace SashaRX.UnityMeshLab.Tests
 
             tool.RefreshBeforeRun();
             Assert.AreEqual(0, PendingReads, "The run's synchronous read supersedes the pending view read.");
-            Assert.IsTrue(tool.AreaScope().Rooms.Contains(first.transform));
+            Assert.IsTrue(CurrentScope().Rooms.Contains(first.transform));
 
             // No editor update, hierarchy event or area version bump between the new room and the next run.
             var second = Room("Second unlisted room", Vector3.right * 10f);
             tool.RefreshBeforeRun();
-            CollectionAssert.AreEquivalent(new[] { first.transform, second.transform }, tool.AreaScope().Rooms);
+            CollectionAssert.AreEquivalent(new[] { first.transform, second.transform }, CurrentScope().Rooms);
         }
 
         [Test]
@@ -189,7 +188,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var first = new GameObject("Chosen_first");
             var firstSet = tool.Areas();
             firstSet.areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
-            var before = tool.AreaScope();
+            var before = CurrentScope();
             firstSet.version++;
             DrawScope();
             Assert.AreEqual(1, PendingReads);

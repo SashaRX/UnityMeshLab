@@ -147,7 +147,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var lamp = candidates.Single(candidate => candidate.purpose == ProbeCandidatePurpose.Lamp);
 
             Assert.AreEqual(ProbeCandidateStatus.Rejected, lamp.status, Describe(candidates));
-            StringAssert.StartsWith("The lamp is 0.20 m from what it lights", lamp.check);
+            StringAssert.StartsWith($"The lamp is {.20f:0.00} m from what it lights", lamp.check);
             Assert.Less(lamp.position.x, 4f, "No probe may be placed behind the first surface by skipping it as a shade.");
         }
 
@@ -162,7 +162,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var lamp = candidates.Single(candidate => candidate.purpose == ProbeCandidatePurpose.Lamp);
 
             Assert.AreEqual(ProbeCandidateStatus.Rejected, lamp.status, Describe(candidates));
-            StringAssert.StartsWith("The lamp is 0.10 m from what it lights", lamp.check);
+            StringAssert.StartsWith($"The lamp is {.10f:0.00} m from what it lights", lamp.check);
         }
 
         [TestCaseSource(nameof(Worlds))]

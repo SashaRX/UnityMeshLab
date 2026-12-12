@@ -116,6 +116,9 @@ While a Volume area is on:
   box, and no probe is put outside the volume. A volume that holds none of the
   open space stops Open Space with a message saying so.
 
+An enabled Volume with no valid bounds deliberately calculates nothing; the
+Areas step warns about it. Add a box or a geometry-bearing object before
+calculating, or switch the Volume off.
 With no Volume area the whole scene is calculated, as before.
 
 ### Scene structure
