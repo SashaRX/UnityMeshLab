@@ -37,11 +37,12 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AMovedLightDoesNot()
+        public void AChangedLightAndItsMovedParentMatter()
         {
             var lamp = Child("Lamp", typeof(Light));
-            Assert.IsFalse(ProbeSceneChanges.Matters(lamp.transform));
-            Assert.IsFalse(ProbeSceneChanges.Matters(lamp.GetComponent<Light>()));
+            Assert.IsTrue(ProbeSceneChanges.Matters(lamp.transform));
+            Assert.IsTrue(ProbeSceneChanges.Matters(lamp.GetComponent<Light>()));
+            Assert.IsTrue(ProbeSceneChanges.Matters(root.transform));
         }
 
         [Test]

@@ -327,14 +327,16 @@ namespace SashaRX.UnityMeshLab
             {
                 if (nodes[i].model || nodes[i].room || nodes[i].openGround || children[i] == null)
                     continue;
+                var roomy = children[i].Where(child => IsFolder(child) && !nodes[child].openGround && RoomLike(child)).ToList();
+                MarkEnvelopes(roomy, totals, envelope, settings);
+                foreach (int child in roomy.Where(child => nodes[child].room))
+                    envelope[child] = false;
                 if (totals[i].rooms > 0)
                     group[i] = true;
                 else
                 {
-                    var roomy = children[i].Where(child => IsFolder(child) && !nodes[child].openGround && RoomLike(child)).ToList();
                     if (roomy.Count >= 2)
                     {
-                        MarkEnvelopes(roomy, totals, envelope, settings);
                         var apart = roomy.Where(child => !envelope[child]).ToList();
                         int separate = apart.Count(a => apart.All(b => a == b || ShareIn(totals[a].bounds, totals[b].bounds) < settings.Separate));
                         group[i] = separate >= 2;
@@ -383,17 +385,17 @@ namespace SashaRX.UnityMeshLab
                     Push(stack, children[i]);
                     continue;
                 }
-                if (!RoomLike(i))
-                {
-                    strays.Add(i);
-                    continue;
-                }
                 // A folder around one room and things that stand outside it (a level with its one building and its ground): the
                 // room is the child. Alone, or with the rest inside it, the folder is the room: its layers overlay each other.
                 if (Inner(i, children, totals, nodes, IsFolder, RoomLike) >= 0)
                 {
                     passed.Add(i);
                     Push(stack, children[i]);
+                    continue;
+                }
+                if (!RoomLike(i))
+                {
+                    strays.Add(i);
                     continue;
                 }
                 roomOf[i] = ProbeStructureReason.Contents;
@@ -470,7 +472,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (children[folder] == null || nodes[folder].renderers > 0)
                 return -1;
-            var roomy = children[folder].Where(child => isFolder(child) && roomLike(child)).ToList();
+            var roomy = children[folder].Where(child => !nodes[child].openGround && isFolder(child) && roomLike(child)).ToList();
             if (roomy.Count != 1)
                 return -1;
             int inner = roomy[0];
@@ -479,7 +481,7 @@ namespace SashaRX.UnityMeshLab
                 return -1;
             var box = totals[inner].bounds;
             box.Expand(1f);
-            int inside = rest.Count(child => box.Contains(totals[child].bounds.center));
+            int inside = rest.Count(child => !nodes[child].openGround && box.Contains(totals[child].bounds.center));
             return inside * 2 < rest.Count ? inner : -1;
         }
 

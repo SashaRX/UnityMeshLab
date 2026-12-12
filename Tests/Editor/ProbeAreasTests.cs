@@ -311,6 +311,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(ProbeAreaScope.Outside(hole, new[] { region }), "A region inside a box: nothing left");
         }
 
+        [Test]
+        public void EnabledVolumeWithoutBoundsIsNotTheWholeScene()
+        {
+            var set = new ProbeAreaSet();
+            var area = new ProbeArea { kind = ProbeAreaKind.Volume };
+            set.areas.Add(area);
+            var scope = set.Resolve(SceneManager.GetActiveScene());
+            Assert.IsTrue(scope.HasVolume);
+            Assert.IsFalse(scope.IsEmpty);
+            Assert.IsFalse(scope.InVolume(Vector3.zero));
+            area.enabled = false;
+            Assert.IsTrue(set.Resolve(SceneManager.GetActiveScene()).InVolume(Vector3.zero));
+        }
+
         // A Volume area gives its boxes and the boxes around its objects.
         [Test]
         public void AVolumeAreaTakesItsBoxesAndTheBoxesAroundItsObjects()
@@ -359,6 +373,27 @@ namespace SashaRX.UnityMeshLab.Tests
             areas.VolumeBoxes.Add(new Bounds(inside.transform.position, new Vector3(20f, 20f, 20f)));
             var within = ProbeSceneCapture.ZoneBoxes(scene, new ProbeSceneRules().WithAreas(areas)).Select(zone => zone.zone).Where(zone => mine.Contains(zone));
             CollectionAssert.AreEqual(new[] { inside.transform }, within);
+        }
+
+        [Test]
+        public void OutsideCentredRoomStillClosesItsIntersectionWithTheVolume()
+        {
+            var room = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            room.name = "Area_OverlappingVolumeTest";
+            room.transform.position = new Vector3(6500f, 0f, 6500f);
+            room.transform.localScale = new Vector3(10f, 4f, 10f);
+            var ground = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            ground.name = "Ground_OverlappingVolumeTest";
+            ground.transform.position = new Vector3(6504f, -3f, 6500f);
+            ground.transform.localScale = new Vector3(20f, 1f, 20f);
+            Physics.SyncTransforms();
+            var areas = new ProbeAreaScope();
+            areas.VolumeBoxes.Add(new Bounds(new Vector3(6505f, 0f, 6500f), new Vector3(4f, 10f, 6f)));
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            Assert.IsFalse(ProbeSceneCapture.ZoneBoxes(room.scene, rules).Any(zone => zone.zone == room.transform));
+            var outside = ProbeOutdoorScope.Read(room.scene, rules, null, new ProbeOutdoorSettings());
+            CollectionAssert.Contains(outside.InteriorNames, room.name);
+            Assert.IsTrue(outside.Excluded.Any(box => box.ContainsXZ(new Vector3(6504f, 0f, 6500f))));
         }
 
         // The open space ends at the volume's sides, and what its region still holds outside the volume's boxes is closed.

@@ -38,6 +38,7 @@ namespace SashaRX.UnityMeshLab
         bool boxDragged;
         ProbeAreaScope areaScope;
         int areaScopeVersion = -1;
+        bool areaScopeQueued;
         // The box being edited in the Scene view: its area and its index there, -1 for none.
         int editArea = -1, editBox = -1;
         // The area the pane beside the list shows.
@@ -67,6 +68,7 @@ namespace SashaRX.UnityMeshLab
                 areasScene = scene;
                 areas = ProbeAreaSet.Load(scene.path);
                 areaScope = null;
+                areaScopeVersion = -1;
                 editArea = editBox = -1;
                 chosenArea = 0;
                 areaRows = null;
@@ -83,12 +85,32 @@ namespace SashaRX.UnityMeshLab
             // per ZonesRereadSeconds while drawn; a run reads it again before it starts (RefreshBeforeRun).
             if (areaScope == null || areaScopeVersion != set.version || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt))
             {
-                areaScope = set.Resolve(SceneManager.GetActiveScene());
-                areaScopeVersion = set.version;
-                areaScopeStale = false;
-                areaScopeReadAt = now;
+                if (!areaScopeQueued)
+                {
+                    areaScopeQueued = true;
+                    Later(() =>
+                    {
+                        areaScopeQueued = false;
+                        if (IsActive) RefreshAreaScope();
+                    });
+                }
             }
-            return areaScope;
+            return areaScope ?? (areaScope = new ProbeAreaScope());
+        }
+
+        // Resolve outside the GUI event; the next frame uses the newly read snapshot.
+        void RefreshAreaScope()
+        {
+            var set = Areas();
+            areaScope = set.Resolve(SceneManager.GetActiveScene());
+            areaScopeVersion = set.version;
+            areaScopeStale = false;
+            areaScopeReadAt = EditorApplication.timeSinceStartup;
+            zones = null;
+            zoneReference = null;
+            zoneTree = null;
+            groupInfos = null;
+            RequestRepaint?.Invoke();
         }
 
         // The areas with only one street among them: the other streets are left for their own run.
@@ -138,6 +160,9 @@ namespace SashaRX.UnityMeshLab
             // Read when the tab is laid out: a frame is drawn against one list of the missing.
             if (Event.current.type == EventType.Layout || missingObjects == null)
                 missingObjects = AreaScope().Missing;
+            var scope = AreaScope();
+            if (scope.HasVolume && scope.VolumeBoxes.Count == 0)
+                UiStatus.Line(UiState.Warning, "The enabled Volume has no bounds: add a box or an object with geometry before calculating.");
             if (missingObjects.Count > 0)
                 UiStatus.Message(UiState.Warning, "Objects an area names that the scene no longer has (deleted or renamed and moved): "
                     + string.Join(", ", missingObjects.Take(MissingShown))

@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab
         {
             var set = Areas();
             var report = structureOf == SceneManager.GetActiveScene() ? structure : null;
-            bool taken = set.areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure);
+            bool taken = set.areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure);
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button(report == null ? "Analyse Structure" : "Analyse Again", StructureHelp, UiRole.Check, null, GUILayout.ExpandWidth(false)))
@@ -145,10 +145,17 @@ namespace SashaRX.UnityMeshLab
         void TakeStructureRooms()
         {
             var set = Areas();
-            if (set.areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure))
+            if (set.areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure))
                 return;
-            set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true });
-            ChooseArea(set.areas.Count - 1);
+            int existing = set.areas.FindIndex(area => area.kind == ProbeAreaKind.Rooms && area.structure);
+            if (existing < 0)
+            {
+                set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true });
+                existing = set.areas.Count - 1;
+            }
+            else
+                set.areas[existing].enabled = true;
+            ChooseArea(existing);
             AreasChanged();
             SetStatus($"The rooms read from the structure are taken: {RoomCount(structure != null ? structure.Found : 0)} "
                 + "more in the Rooms step.", false);

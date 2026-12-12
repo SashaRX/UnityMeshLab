@@ -105,8 +105,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var scene = Hall(world);
             // A shade round the bulb: the lamp's own mesh is not what it lights.
             int shade = scene.Source("Area_A", false, "Shade", .2f, .2f);
+            scene.Sources[shade].rendererId = 42;
             scene.Box(new Vector3(3.9f, 2.6f, 3.9f), new Vector3(4.1f, 2.8f, 4.1f), shade);
-            var lamps = new[] { new ProbeLamp("Ceiling/Lamp", scene.At(new Vector3(4f, 2.7f, 4f)), Vector3.down, 6f) };
+            var lamps = new[] { new ProbeLamp("Ceiling/Lamp", scene.At(new Vector3(4f, 2.7f, 4f)), Vector3.down, 6f, new[] { 42 }) };
             var candidates = Generate(scene, new ProbeCandidateSettings(), lamps);
 
             var lamp = Accepted(candidates, ProbeCandidatePurpose.Lamp);
@@ -170,6 +171,48 @@ namespace SashaRX.UnityMeshLab.Tests
             var second = candidates.Single(candidate => candidate.purpose == ProbeCandidatePurpose.Lamp && candidate.reason.Contains("Second"));
             Assert.AreEqual(ProbeCandidateStatus.Rejected, second.status);
             StringAssert.StartsWith("The same pool of light", second.check);
+        }
+
+        [TestCaseSource(nameof(Worlds))]
+        public void ASpotFacingANearWallDoesNotPassItAsAFixture(Matrix4x4 world)
+        {
+            var scene = Hall(world);
+            var axis = scene.At(Vector3.right) - scene.At(Vector3.zero);
+            var lamps = new[] { new ProbeLamp("NearWall", scene.At(new Vector3(7.8f, 1.5f, 4f)), axis, 10f) };
+            var candidates = Generate(scene, new ProbeCandidateSettings(), lamps);
+            var lamp = candidates.Single(candidate => candidate.purpose == ProbeCandidatePurpose.Lamp);
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, lamp.status);
+            StringAssert.Contains("less than", lamp.check);
+        }
+
+        [Test]
+        public void ARejectedLampDoesNotSuppressItsNeighbour()
+        {
+            var scene = Hall(Matrix4x4.identity);
+            var candidates = new List<ProbeCandidate>
+            {
+                new ProbeCandidate { zone = "Area_A", purpose = ProbeCandidatePurpose.Corner, position = new Vector3(2f, 1.2f, 4f) },
+                new ProbeCandidate { zone = "Area_A", purpose = ProbeCandidatePurpose.Lamp, position = new Vector3(2.2f, 1.2f, 4f) },
+                new ProbeCandidate { zone = "Area_A", purpose = ProbeCandidatePurpose.Lamp, position = new Vector3(3f, 1.2f, 4f) },
+            };
+            ProbeCandidateGenerator.ApplySpacing(scene.Build(), candidates, new ProbeCandidateSettings());
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, candidates[1].status);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, candidates[2].status);
+        }
+
+        [Test]
+        public void RoomCandidatesAndLayoutRepairsStayInTheVolume()
+        {
+            var scene = Hall(Matrix4x4.identity);
+            var volume = new Bounds(new Vector3(4f, 1.5f, 4f), new Vector3(4f, 3f, 4f));
+            var settings = new ProbeCandidateSettings { FillSpacing = 2f, VolumeBoxes = new[] { volume } };
+            var space = Space(scene);
+            var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, settings, CancellationToken.None, out var geometry);
+            var report = ProbeLayout.Run(space, geometry, scene.Sources, candidates, settings, new ProbeLayoutSettings(), Lightmapping.Tetrahedralize);
+            var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            Assert.IsNotEmpty(accepted);
+            Assert.IsTrue(accepted.All(candidate => volume.Contains(candidate.position)));
+            Assert.IsTrue(report.Points.All(point => volume.Contains(point.position)));
         }
 
         // The fill counts the lamps' probes: a lamp over the middle of the hall leaves no place for a fill probe there.

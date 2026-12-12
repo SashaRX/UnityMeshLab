@@ -67,12 +67,20 @@ namespace SashaRX.UnityMeshLab
                 node.room = rules.IsZone(transform);
                 node.openGround = !node.room && rules.IsOpenGround(transform);
                 node.model = transform.TryGetComponent<MeshRenderer>(out _) || transform.TryGetComponent<LODGroup>(out _);
-                if (node.model)
+                if (node.model || node.openGround)
                 {
                     transform.GetComponentsInChildren(false, renderers);
                     foreach (var renderer in renderers)
                     {
-                        if (renderer.enabled)
+                        if (!renderer.enabled || IgnoredWithin(renderer.transform, transform))
+                            continue;
+                        if (node.openGround)
+                        {
+                            // Ground contributes its extent, not the shell/floor counts that identify a room.
+                            if (node.hasBounds) node.bounds.Encapsulate(renderer.bounds);
+                            else { node.bounds = renderer.bounds; node.hasBounds = true; }
+                        }
+                        else
                             ProbeSceneStructure.AddRenderer(node, renderer.bounds,
                                 GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI), settings);
                     }
@@ -80,6 +88,13 @@ namespace SashaRX.UnityMeshLab
                 read.Nodes.Add(node);
                 read.Objects.Add(transform);
                 return read.Nodes.Count - 1;
+            }
+
+            bool IgnoredWithin(Transform child, Transform root)
+            {
+                for (var current = child; current != null && current != root; current = current.parent)
+                    if (Ignored(current)) return true;
+                return false;
             }
 
             // The object's own part of ProbeSceneRules.IsIgnored: what is over it was asked on the way down.

@@ -766,6 +766,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, optimizer.SelectEnvelope(grid, -4.5f, new List<ProbeCandidate>()).Count, "with no top given, a point in the ground is left out");
         }
 
+        [Test]
+        public void EnvelopeCannotLeaveTheExplicitVolume()
+        {
+            var scene = Ground(out _);
+            var settings = new ProbeOutdoorSettings();
+            var volume = new[] { new ProbeBox(new Vector3(0f, -1f, 0f), new Vector3(10f, 3f, 10f)),
+                new ProbeBox(new Vector3(20f, -1f, 0f), new Vector3(30f, 3f, 10f)) };
+            var surface = ProbeOutdoorSurface.Build(scene.Build(), Region, null, null, settings, CancellationToken.None, volume: volume);
+            var optimizer = new ProbeOutdoorOptimizer(surface, null, scene.Sources, settings, null, null, CancellationToken.None);
+            var inside = new Vector3(5f, 2f, 5f);
+            var grid = new[] { (inside, true, 0f), (new Vector3(5f, 5f, 5f), true, 0f), (new Vector3(15f, 2f, 5f), true, 0f) };
+            CollectionAssert.AreEqual(new[] { inside }, optimizer.SelectEnvelope(grid, 0f, new List<ProbeCandidate>()).Select(probe => probe.position));
+        }
+
         [TestCase(LightProbeUsage.Off, false)]
         [TestCase(LightProbeUsage.CustomProvided, false)]
         [TestCase(LightProbeUsage.BlendProbes, true)]

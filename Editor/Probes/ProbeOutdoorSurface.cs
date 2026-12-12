@@ -244,7 +244,7 @@ namespace SashaRX.UnityMeshLab
         public List<(Vector3 point, int span)> CornerPoints { get; } = new List<(Vector3 point, int span)>();
 
         private float _originX, _originZ;
-        private IReadOnlyList<ProbeBox> _excluded;
+        private IReadOnlyList<ProbeBox> _excluded, _volume;
         // How many times a NavMesh triangle was found over a column of the region; zero is no NavMesh here.
         private int _navMeshColumns;
         // Floors under the NavMesh's unwalkable part (ProbeNavMeshCapture.Unwalkable): no walk goes in, none is reachable.
@@ -298,10 +298,10 @@ namespace SashaRX.UnityMeshLab
         // interiors: boxes of the rooms calculated as interiors.
         // excluded: the boxes of Exclude areas among the interiors: they stay closed when nothing is over them.
         public static ProbeOutdoorSurface Build(ProbeGeometryIndex colliders, ProbeBox region, IReadOnlyList<ProbeTriangle> navMesh,
-            IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel, IReadOnlyList<ProbeBox> excluded = null)
+            IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel, IReadOnlyList<ProbeBox> excluded = null, IReadOnlyList<ProbeBox> volume = null)
         {
             float size = settings.ColumnSize;
-            var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = size, _excluded = excluded };
+            var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = size, _excluded = excluded, _volume = volume };
             surface._originX = Mathf.Ceil(region.min.x / size) * size;
             surface._originZ = Mathf.Ceil(region.min.z / size) * size;
             // Counted as doubles first: a region too large for an int of columns must be refused, not wrapped.
@@ -333,7 +333,7 @@ namespace SashaRX.UnityMeshLab
                     if (!Spans[i].interior || !Spans[i].reachable || !float.IsPositiveInfinity(Spans[i].ceiling))
                         continue;
                     center.y = Spans[i].floor + .2f;
-                    if (Inside(_excluded, center))
+                    if (InExcluded(center))
                         continue;
                     if (geometry != null && geometry.Ray(center, Vector3.up, settings.OpenSkyHeight, out _))
                         continue;
@@ -349,7 +349,7 @@ namespace SashaRX.UnityMeshLab
         private const float GroundBlock = 4f;
 
         // Whether a point lies in an Exclude area's box: no probe goes there.
-        public bool InExcluded(Vector3 point) => Inside(_excluded, point);
+        public bool InExcluded(Vector3 point) => Inside(_excluded, point) || (_volume != null && _volume.Count > 0 && !Inside(_volume, point));
 
         // The kinds of the open places (ProbePlaceKind). The surface must have its cover marked. Walls are what stops the light
         // by its geometry: what the Hierarchy files as architecture, and any static object at least a storey tall and wider than

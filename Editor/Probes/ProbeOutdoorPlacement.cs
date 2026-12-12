@@ -425,7 +425,7 @@ namespace SashaRX.UnityMeshLab
                 if (occupied != null && occupied(ground + Vector3.up * Mathf.Min(settings.LowHeight, room)))
                     continue;
                 var low = Make(ground + Vector3.up * Mathf.Min(settings.LowHeight, room), ProbeCandidatePurpose.OutdoorLow,
-                    what + ", low over the ground", geometry, settings);
+                    what + ", low over the ground", geometry, settings, surface);
                 if (low.status == ProbeCandidateStatus.Rejected)
                 {
                     lowBlocked = lowBlocked ?? low;
@@ -438,7 +438,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 var high = Make(ground + Vector3.up * highY, ProbeCandidatePurpose.OutdoorHigh,
-                    what + (float.IsPositiveInfinity(place.ceiling) ? ", over the player's head" : ", under what is overhead"), geometry, settings);
+                    what + (float.IsPositiveInfinity(place.ceiling) ? ", over the player's head" : ", under what is overhead"), geometry, settings, surface);
                 if (high.status != ProbeCandidateStatus.Rejected)
                 {
                     candidates.Add(low);
@@ -463,9 +463,14 @@ namespace SashaRX.UnityMeshLab
                 candidates.Add(lowBlocked);
         }
 
-        private static ProbeCandidate Make(Vector3 position, ProbeCandidatePurpose purpose, string reason, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings)
+        private static ProbeCandidate Make(Vector3 position, ProbeCandidatePurpose purpose, string reason, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeOutdoorSurface surface)
         {
             var candidate = new ProbeCandidate { position = position, found = position, purpose = purpose, reason = reason, status = ProbeCandidateStatus.Accepted };
+            if (surface.InExcluded(position))
+            {
+                ProbeCandidateGenerator.Reject(candidate, "Outside the calculation's volume or in an excluded box");
+                return candidate;
+            }
             if (geometry == null)
                 return candidate;
             if (geometry.Nearest(position, 2f, out var nearest))

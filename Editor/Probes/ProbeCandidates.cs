@@ -81,13 +81,15 @@ namespace SashaRX.UnityMeshLab
         // Where it shines: straight down for a point light, the light's forward for the rest.
         public readonly Vector3 Axis;
         public readonly float Range;
+        public readonly int[] FixtureRendererIds;
 
-        public ProbeLamp(string name, Vector3 position, Vector3 axis, float range)
+        public ProbeLamp(string name, Vector3 position, Vector3 axis, float range, int[] fixtureRendererIds = null)
         {
             Name = name;
             Position = position;
             Axis = axis.sqrMagnitude > 1e-8f ? axis.normalized : Vector3.down;
             Range = range;
+            FixtureRendererIds = fixtureRendererIds;
         }
     }
 
@@ -160,6 +162,9 @@ namespace SashaRX.UnityMeshLab
         // Volume fill: the open middle of a room gets a probe wherever a place is further than this from every other probe of the
         // room (metres; 0: no fill). Off here, on in ProbeRunSettings: the stages before it are tested without it.
         public float FillSpacing;
+        // Immutable by convention during a run: null is unrestricted, an empty array allows no positions.
+        public Bounds[] VolumeBoxes;
+        public bool InVolume(Vector3 point) => VolumeBoxes == null || Array.Exists(VolumeBoxes, box => box.Contains(point));
         // The places tried are a plan lattice of this step at SliceHeight over the local floor (and every FillSpacing above it
         // in a tall space), at least FillClearance from every surface.
         public float FillStep = .25f;
@@ -205,7 +210,7 @@ namespace SashaRX.UnityMeshLab
             AddProtrusions(space, settings, candidates, cancel);
             AddFurniture(space, sources, settings, candidates);
             // After the supports of the geometry: a corner or a jamb by a lamp's pool stays, the lamp's probe goes.
-            AddLamps(geometry, lamps, settings, candidates);
+            AddLamps(geometry, sources, lamps, settings, candidates);
 
             foreach (var candidate in candidates)
             {
@@ -213,8 +218,7 @@ namespace SashaRX.UnityMeshLab
                 Check(space, geometry, candidate, settings);
             }
             MarkDuplicates(candidates, settings);
-            KeepLampSpacing(geometry, candidates, settings);
-            KeepSpacing(geometry, candidates, settings);
+            ApplySpacing(geometry, candidates, settings);
             // Last: the fill is what the probes found so far leave empty.
             AddFill(space, geometry, distance, settings, candidates, cancel);
             return candidates;
@@ -224,7 +228,7 @@ namespace SashaRX.UnityMeshLab
         // floor under a ceiling lamp, the wall a spot is aimed at), or half way to it when the lamp hangs lower. There the light
         // is at its strongest and falls off towards the corners' probes; by the lamp itself a probe would light everything
         // around as if it hung at the bulb.
-        private static void AddLamps(ProbeGeometryIndex geometry, IReadOnlyList<ProbeLamp> lamps, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
+        private static void AddLamps(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, IReadOnlyList<ProbeLamp> lamps, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
         {
             if (lamps == null)
                 return;
@@ -232,7 +236,7 @@ namespace SashaRX.UnityMeshLab
             {
                 float reach = lamp.Range > 0f ? lamp.Range : settings.LampReach;
                 string name = string.IsNullOrEmpty(lamp.Name) ? "a light" : lamp.Name;
-                if (!LitSurface(geometry, lamp, reach, settings, out var lit, out float distance))
+                if (!LitSurface(geometry, sources, lamp, reach, settings, out var lit, out float distance))
                 {
                     var unlit = Make(lamp.Position, ProbeCandidatePurpose.Lamp, $"Light source: {name}");
                     Reject(unlit, $"Nothing within its reach ({reach:0.0} m) along its axis: no pool of light to stand in");
@@ -249,7 +253,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The first surface along the lamp's axis that is not its own fixture (nearer than LampFixture), within its reach.
-        private static bool LitSurface(ProbeGeometryIndex geometry, ProbeLamp lamp, float reach, ProbeCandidateSettings settings, out Vector3 point, out float distance)
+        private static bool LitSurface(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeLamp lamp, float reach, ProbeCandidateSettings settings, out Vector3 point, out float distance)
         {
             point = lamp.Position;
             distance = 0f;
@@ -260,7 +264,7 @@ namespace SashaRX.UnityMeshLab
                 if (!geometry.Ray(lamp.Position + lamp.Axis * distance, lamp.Axis, reach - distance, out var hit))
                     return false;
                 distance += hit.distance;
-                if (distance >= settings.LampFixture)
+                if (distance >= settings.LampFixture || !IsFixture(sources, hit.source, lamp))
                 {
                     point = lamp.Position + lamp.Axis * distance;
                     return true;
@@ -270,8 +274,22 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
+        private static bool IsFixture(IReadOnlyList<ProbeGeometrySource> sources, int source, ProbeLamp lamp)
+        {
+            if (lamp.FixtureRendererIds == null || sources == null || source < 0 || source >= sources.Count)
+                return false;
+            var geometry = sources[source];
+            return !geometry.architecture && geometry.rendererId != 0 && Array.IndexOf(lamp.FixtureRendererIds, geometry.rendererId) >= 0;
+        }
+
+        internal static void ApplySpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
+        {
+            KeepSpacing(geometry, candidates, settings);
+            KeepLampSpacing(geometry, candidates, settings);
+        }
+
         // Lamps side by side light one pool: a later lamp's probe closer than LampSpacing to an earlier one's, in its zone and in
-        // sight, goes. Before the common spacing, which is far smaller.
+        // sight, goes. After the common spacing, so rejected supports cannot remove another lamp.
         private static void KeepLampSpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
         {
             float limit = settings.LampSpacing * settings.LampSpacing;
@@ -307,7 +325,7 @@ namespace SashaRX.UnityMeshLab
             // Cells over the local floor to the first level (a cell's centre is half a cell over its bottom) and between levels.
             int firstLevel = Mathf.Max(1, Mathf.RoundToInt(settings.SliceHeight / grid.CellSize + .5f));
             int levelStep = Mathf.Max(1, Mathf.RoundToInt(settings.FillSpacing / grid.CellSize));
-            float clearanceCells = settings.FillClearance / grid.CellSize;
+            float clearanceCells = settings.FillClearance / grid.CellSize + .5f;
             float clearance = clearanceCells * clearanceCells;
             float spacing = settings.FillSpacing * settings.FillSpacing;
 
@@ -330,7 +348,7 @@ namespace SashaRX.UnityMeshLab
                             continue;
                         }
                         int level = y - floor - firstLevel;
-                        if (floor < 0 || level < 0 || level % levelStep != 0 || distance[index] < clearance)
+                        if (floor < 0 || level < 0 || level % levelStep != 0 || distance[index] < clearance || !settings.InVolume(grid.Center(index)))
                             continue;
                         if (!space.Has(index, ProbeCellStates.Reachable) || space.Has(index, ProbeCellStates.Leak))
                             continue;
@@ -1231,9 +1249,18 @@ namespace SashaRX.UnityMeshLab
         // nearest surface is allowed if the segment does not cross geometry and stays in the same zone.
         internal static void Check(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidate candidate, ProbeCandidateSettings settings)
         {
+            if (candidate.status != ProbeCandidateStatus.Rejected && !settings.InVolume(candidate.position))
+            {
+                Reject(candidate, "Outside the calculation's volume");
+                return;
+            }
             Place(space, geometry, candidate, settings);
             if (candidate.status == ProbeCandidateStatus.Accepted)
+            {
                 candidate.position += Jitter(space.Grid, candidate.position);
+                if (!settings.InVolume(candidate.position))
+                    Reject(candidate, "Outside the calculation's volume");
+            }
         }
 
         // The probes of a rectangular room lie on one sphere (its corners), where the Delaunay tetrahedralization is not unique and

@@ -249,7 +249,7 @@ namespace SashaRX.UnityMeshLab
                 report.Context++;
             }
             report.Merged = Merge(geometry, candidates, settings);
-            report.Points = UsePoints(space, geometry, settings);
+            report.Points = UsePoints(space, geometry, settings).Where(point => candidateSettings.InVolume(point.position)).ToList();
             yield return "Use points";
 
             int added = 0;

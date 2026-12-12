@@ -202,6 +202,7 @@ namespace SashaRX.UnityMeshLab
             var enabled = areas.Where(area => area.enabled).ToList();
             if (enabled.Count == 0 || !scene.IsValid() || !scene.isLoaded)
                 return scope;
+            scope.VolumeEnabled = enabled.Any(area => area.kind == ProbeAreaKind.Volume);
             var ruled = enabled.Where(area => area.HasRule).ToList();
             foreach (var area in enabled)
             {
@@ -282,6 +283,8 @@ namespace SashaRX.UnityMeshLab
         public List<Bounds> ExcludedBoxes { get; } = new List<Bounds>();
         // The calculation's volume: empty, the whole scene.
         public List<Bounds> VolumeBoxes { get; } = new List<Bounds>();
+        // An enabled but empty volume is an empty calculation, not an unrestricted scene.
+        public bool VolumeEnabled { get; set; }
         // The names (less a copy's number, ProbeSceneStructure.Plain) of the containers the scene's structure reads as holding
         // the rooms' walls and floors: architecture beside the containers the project's rules name. Filled only when a Rooms
         // area reads the rooms from the structure.
@@ -290,7 +293,7 @@ namespace SashaRX.UnityMeshLab
         public List<string> Missing { get; } = new List<string>();
 
         public bool IsEmpty => Streets.Count == 0 && Rooms.Count == 0 && Excluded.Count == 0 && StreetBoxes.Count == 0 && RoomBoxes.Count == 0
-            && ExcludedBoxes.Count == 0 && VolumeBoxes.Count == 0 && ShellNames.Count == 0;
+            && ExcludedBoxes.Count == 0 && !HasVolume && ShellNames.Count == 0;
 
         public bool HasStreets => Streets.Count > 0 || StreetBoxes.Count > 0;
 
@@ -304,10 +307,10 @@ namespace SashaRX.UnityMeshLab
         public List<Bounds> BoxesOf(ProbeAreaKind kind) => kind == ProbeAreaKind.Street ? StreetBoxes : kind == ProbeAreaKind.Rooms ? RoomBoxes
             : kind == ProbeAreaKind.Volume ? VolumeBoxes : ExcludedBoxes;
 
-        public bool HasVolume => VolumeBoxes.Count > 0;
+        public bool HasVolume => VolumeEnabled || VolumeBoxes.Count > 0;
 
         // Whether a point is calculated: in the volume, or anywhere when the scene has none.
-        public bool InVolume(Vector3 point) => VolumeBoxes.Count == 0 || VolumeBoxes.Any(box => box.Contains(point));
+        public bool InVolume(Vector3 point) => !HasVolume || VolumeBoxes.Any(box => box.Contains(point));
 
         // The part of a region the volume takes: the region cut to the box around the volume's boxes that reach it. False when
         // none does.

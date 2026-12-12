@@ -268,6 +268,7 @@ namespace SashaRX.UnityMeshLab
         void ForgetZones()
         {
             areaScope = null;
+            areaScopeVersion = -1;
             areaScopeStale = false;
             zones = null;
             zoneReference = null;
@@ -297,6 +298,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (zonesStale || areaScopeStale)
                 ForgetZones();
+            RefreshAreaScope();
         }
 
         internal static bool ZonesNeedReading(bool cached, bool stale, double now, double readAt) =>
@@ -388,7 +390,30 @@ namespace SashaRX.UnityMeshLab
             }
             RefreshBeforeRun();
             var scene = SceneManager.GetActiveScene();
+            var scope = AreaScope();
+            if (scope.HasVolume)
+            {
+                // The geometry-only mode removes named rooms, not the calculation's volume.
+                if (rules != null)
+                {
+                    var volume = new ProbeAreaScope { VolumeEnabled = scope.VolumeEnabled };
+                    volume.VolumeBoxes.AddRange(scope.VolumeBoxes);
+                    rules = rules.WithAreas(volume);
+                }
+                var included = boxes.GroupBy(shape => shape.room).Where(group =>
+                {
+                    var bounds = group.First().box;
+                    foreach (var shape in group) bounds.Encapsulate(shape.box);
+                    return scope.InVolume(bounds.center);
+                }).Select(group => group.Key).ToHashSet();
+                boxes = boxes.Where(shape => included.Contains(shape.room)).ToList();
+            }
             var names = boxes.Select(shape => shape.room).Distinct().ToList();
+            if (names.Count == 0)
+            {
+                SetStatus("None of the rooms has its centre in the calculation's volume.", true);
+                return;
+            }
             SetResult(null);
             SetStatus("", false);
             runScene = scene;

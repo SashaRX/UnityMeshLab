@@ -107,10 +107,23 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     // An area light has no range of its own: the candidates take their default reach.
                     bool ranged = light.type == LightType.Point || light.type == LightType.Spot;
-                    lamps.Add(new ProbeLamp(PathOf(transform), position, light.type == LightType.Point ? Vector3.down : transform.forward, ranged ? light.range : 0f));
+                    lamps.Add(new ProbeLamp(PathOf(transform), position, light.type == LightType.Point ? Vector3.down : transform.forward, ranged ? light.range : 0f, FixtureRenderers(transform, rules)));
                 }
             }
             return lamps;
+        }
+
+        // Only the light's own renderer subtree (or its immediate model parent) is eligible to be passed.
+        private static int[] FixtureRenderers(Transform light, ProbeSceneRules rules)
+        {
+            var fixture = light;
+            var parent = light.parent;
+            if (parent != null && (parent.TryGetComponent<MeshRenderer>(out _) || parent.TryGetComponent<LODGroup>(out _))
+                && !rules.IsArchitecture(parent))
+                fixture = parent;
+            return fixture.GetComponentsInChildren<MeshRenderer>(false)
+                .Where(renderer => renderer.enabled && !rules.IsIgnored(renderer.transform) && !rules.IsArchitecture(renderer.transform))
+                .Select(renderer => renderer.GetInstanceID()).ToArray();
         }
 
         // An object by the rules larger than this on some axis is a group of objects, not one: a level's doors, counters and
@@ -163,7 +176,7 @@ namespace SashaRX.UnityMeshLab
 
         // The same per zone object: two buildings may each hold a zone of one name, and each has its own box. With a volume
         // among the scene's areas (ProbeAreaKind.Volume), only the zones whose box has its middle in it.
-        public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules)
+        public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules, bool withinVolume = true)
         {
             var zones = new List<(Transform zone, Bounds bounds)>();
             foreach (var root in scene.GetRootGameObjects())
@@ -181,7 +194,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (var renderer in renderers)
                         bounds.Encapsulate(renderer.bounds);
                     // The calculation's volume: a room whose middle stands outside it is not one of the scene's rooms.
-                    if (rules.Areas != null && !rules.Areas.InVolume(bounds.center))
+                    if (withinVolume && rules.Areas != null && !rules.Areas.InVolume(bounds.center))
                         continue;
                     zones.Add((transform, bounds));
                 }
@@ -249,6 +262,7 @@ namespace SashaRX.UnityMeshLab
                 sources[submesh] = new ProbeGeometrySource
                 {
                     path = path,
+                    rendererId = renderer.GetInstanceID(),
                     kind = Kind(transparent, architecture),
                     area = area,
                     group = group,
