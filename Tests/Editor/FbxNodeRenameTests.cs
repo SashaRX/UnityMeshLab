@@ -377,6 +377,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARefusedHierarchyStepDoesNotPlanOrReadTheNextStep()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            FbxNodeRename.Outcome first = null;
+            bool nextCalled = false;
+            var job = FbxNodeRename.Stages(new UiJob("Hierarchy test"), model, "Removing",
+                () => FbxNodeRename.RemoveNode(model, "Missing[0]"), took => first = took);
+            FbxNodeRename.Stages(job, model, "Renaming", () =>
+            {
+                nextCalled = true;
+                return FbxNodeRename.Apply(model, CrateAndHolder);
+            }, _ => Assert.Fail("Skipped change returned an outcome"), shouldRun: () => first == null || first.Done);
+            PumpJob(job);
+            Assert.IsNotNull(first);
+            Assert.IsFalse(first.Done);
+            Assert.IsFalse(nextCalled);
+            Assert.IsNotNull(Deep(Model.transform, "Crate"));
+        }
+
+        [Test]
         public void AStagedWriteThatIsRefusedTellsTheRefusalAndWritesNothing()
         {
             Assume.That(UiJob.BusyReason, Is.Null);
@@ -521,6 +541,24 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains($"m_CorrespondingSourceObject: {{fileID: {newId}, guid: {source}, type: 3}}", rewritten);
             StringAssert.Contains($"m_GameObject: {{fileID: {moved}}}", rewritten);
             Assert.AreEqual(moved, inner[(instance ^ oldId) & 0x7FFFFFFFFFFFFFFF]);
+        }
+
+        [Test]
+        public void AStagedWriteFindsAModelReferenceInsideASerializedComponent()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Scene.unity"));
+            var particles = new GameObject("Particles").AddComponent<ParticleSystem>();
+            var renderer = particles.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Mesh;
+            renderer.mesh = AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().First(m => m.name == "Crate");
+            EditorSceneManager.MarkSceneDirty(scene);
+            FbxNodeRename.Outcome outcome = null;
+            PumpJob(FbxNodeRename.Stages(new UiJob("Rename test"), model, "Renaming",
+                () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took));
+            Assert.IsNotNull(outcome);
+            StringAssert.Contains("unsaved changes", outcome.refusal);
         }
 
         [Test]

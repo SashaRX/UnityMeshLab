@@ -184,13 +184,29 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<string> PlacementOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, PlacementOverrideIds);
 
-        static readonly Regex Reference = new Regex(@"fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, Timeout);
-
         /// <summary>The IDs of <paramref name="guid"/>'s objects that <paramref name="text"/> names: an override's target, a reference, an object added to one.</summary>
         internal static IEnumerable<long> ReferencedIds(string text, string guid)
         {
-            foreach (Match m in Reference.Matches(text))
-                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
+            // Search for the wanted GUID, not every fileID in a level (tens of thousands of unrelated references).
+            if (guid == null || guid.Length != 32 || !IsGuid(guid, 0)) yield break;
+            const string prefix = "fileID: ";
+            string needle = ", guid: " + guid;
+            int at = 0;
+            while ((at = text.IndexOf(needle, at, StringComparison.Ordinal)) >= 0)
+            {
+                int end = at;
+                int start = end;
+                while (start > 0 && text[start - 1] >= '0' && text[start - 1] <= '9') start--;
+                if (start < end)
+                {
+                    if (start > 0 && text[start - 1] == '-') start--;
+                    int before = start - prefix.Length;
+                    if (before >= 0 && string.CompareOrdinal(text, before, prefix, 0, prefix.Length) == 0
+                        && long.TryParse(text.Substring(start, end - start), out long id))
+                        yield return id;
+                }
+                at += needle.Length;
+            }
         }
 
         /// <summary>
@@ -264,9 +280,16 @@ namespace SashaRX.UnityMeshLab
             var files = read?.Users ?? TextAssets();
             var pending = new Queue<(string guid, HashSet<long> ids)>();
             pending.Enqueue((guid, new HashSet<long>(ids)));
+            var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
             while (pending.Count > 0)
             {
                 var (source, watched) = pending.Dequeue();
+                // Several nested prefab paths can reach the same source IDs. Their direct and instance references
+                // have already been checked; only propagate the newly reached IDs.
+                if (!visited.TryGetValue(source, out var seen)) visited[source] = seen = new HashSet<long>();
+                watched.ExceptWith(seen);
+                if (watched.Count == 0) continue;
+                seen.UnionWith(watched);
                 foreach (string file in files)
                 {
                     string text = read != null ? read.Text(file) : File.ReadAllText(file);
