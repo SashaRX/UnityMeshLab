@@ -148,13 +148,13 @@ namespace SashaRX.UnityMeshLab
         // A found room many times larger than the others (HugeTimes) whose box holds the middles of this share of the other rooms
         // is the ground or the background around them, no room. 0: off.
         public float HugeHolds = .5f;
-        // A found room is a place a player stands in under a roof: on at least this share of its columns (ProbeStructurePlayerSpace,
+        // A found room is a place a player stands in under a roof: on at least this share of its columns (ProbeSceneStructureReader.PlayerSpace,
         // read through the colliders that stop the player) a player stands on a floor with room overhead and a roof within reach.
         // A car, a fence, a closed block, a roof alone, an office whose inside is filled by its collision are none. A found room of
-        // one mesh (a car, a truck, a block of scenery) takes the higher share: a shell cast as one mesh is a room when a player
-        // stands in most of it. Rooms the rules name are kept either way; with no reading of the colliders (null), off.
+        // one model (a car, a truck, a block of scenery; its LODs and parts counted once) takes the higher share: a shell cast as
+        // one model is a room when a player stands in most of it. Rooms the rules name are kept either way; with no reading of the colliders (null), off.
         // On the Level_Plan replica: offices behind the level's perimeter colliders, fences, cars, a roof alone 0-1 %; passable ruins
-        // 8 %; a truck of one mesh standing high over the ground 50 %; tents, garages, a cafe, the police shell 12-71 %.
+        // 8 %; a truck of one model standing high over the ground 50 %; tents, garages, a cafe, the police shell 12-71 %.
         public float MinPlayerShare = .05f, OneMeshPlayerShare = .6f;
         // The player as that reading takes it (its height is MinRoomHeight), m; a roof stands within RoofReach over the head; a
         // box is read on columns at least PlayerColumnStep apart, at most PlayerColumns of them.
@@ -383,6 +383,8 @@ namespace SashaRX.UnityMeshLab
         private struct Total
         {
             public int renderers, walls, slabs, shells, baked, rooms, shellNamed;
+            // The models under it (a model is one however many LODs and parts it holds).
+            public int models;
             // Colliders that stop the player; a node built by hand counts as one.
             public int colliders;
             public float floor;
@@ -423,6 +425,8 @@ namespace SashaRX.UnityMeshLab
                 var node = nodes[i];
                 ref var total = ref totals[i];
                 total.renderers += node.renderers;
+                if (node.model)
+                    total.models++;
                 total.colliders += node.colliders < 0 ? 1 : node.colliders;
                 total.walls += node.walls;
                 total.slabs += node.slabs;
@@ -439,6 +443,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 ref var up = ref totals[node.parent];
                 up.renderers += total.renderers;
+                up.models += total.models;
                 up.colliders += total.colliders;
                 up.walls += total.walls;
                 up.slabs += total.slabs;
@@ -668,7 +673,8 @@ namespace SashaRX.UnityMeshLab
                 // Not read (no collider anywhere near, a box out of the physics' reach): no verdict.
                 if (float.IsNaN(share) || share < 0f)
                     continue;
-                float least = totals[room].renderers <= 1 ? settings.OneMeshPlayerShare : settings.MinPlayerShare;
+                // One model, however many LODs or parts its renderers are (Codex, PR 881).
+                float least = totals[room].models <= 1 ? settings.OneMeshPlayerShare : settings.MinPlayerShare;
                 if (share < least)
                     closed.Add((room, share));
             }

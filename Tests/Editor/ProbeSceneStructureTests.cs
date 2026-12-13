@@ -891,7 +891,9 @@ namespace SashaRX.UnityMeshLab.Tests
             int store = Room(nodes, "Store", level, new Vector3(20f, 0f, 0f));
             int named = Room(nodes, "Area_Office", level, new Vector3(30f, 0f, 0f), named: true);
             int truck = Folder(nodes, "Truck", level);
-            Model(nodes, "Truck_Body", truck, new Vector3(40f, 1.5f, 0f), new Vector3(8f, 3f, 2.5f));
+            int body = Model(nodes, "Truck_Body", truck, new Vector3(40f, 1.5f, 0f), new Vector3(8f, 3f, 2.5f));
+            // Its LOD1 under the same model: still one model (Codex, PR 881).
+            ProbeSceneStructure.AddRenderer(nodes[body], new Bounds(new Vector3(40f, 1.5f, 0f), new Vector3(8f, 3f, 2.5f)), true, new ProbeStructureSettings());
             int shed = Folder(nodes, "Shed", level);
             Model(nodes, "Shed_Body", shed, new Vector3(50f, 1.5f, 0f), new Vector3(5f, 3f, 5f));
             var shares = new Dictionary<float, float> { [0f] = .5f, [10f] = .03f, [20f] = float.NaN, [30f] = 0f, [40f] = .5f, [50f] = .7f };
