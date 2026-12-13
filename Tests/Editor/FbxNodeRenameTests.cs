@@ -793,11 +793,11 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             finally { UnityEngine.Object.DestroyImmediate(instance); }
             string prefabBefore = File.ReadAllText(prefabPath);
-            // The steps as the draft makes them, by the names the import shows.
+            // The steps as the draft makes them, by the names the import shows (a path part escaped as PathPart writes it).
             var steps = new[]
             {
                 new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Holder[0]/Pin[0]" },
-                MoveHierarchyNode("Holder[0]/Pin 1[0]", "."), AddHierarchyNode("Holder[0]", "Pin")
+                MoveHierarchyNode("Holder[0]/Pin%201[0]", "."), AddHierarchyNode("Holder[0]", "Pin")
             };
 
             var outcome = ApplyHierarchyWithImportCount(steps, 1);
