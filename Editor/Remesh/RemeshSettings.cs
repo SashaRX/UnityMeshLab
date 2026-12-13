@@ -209,10 +209,6 @@ namespace SashaRX.UnityMeshLab
         // is unaffected.
         public bool vertexColorTint = true;
 
-        // Legacy serialized preference retained for compatibility. FBX output now
-        // follows the project's Mesh Lab settings, including existing saved presets.
-        public bool embedFbxTextures;
-
         // Save: bake the source root's world rotation and scale into the saved geometry
         // so the model keeps its real size and orientation with an identity transform,
         // regardless of the source's own TRS. Off: the saved transform carries the

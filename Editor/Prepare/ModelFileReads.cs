@@ -1,5 +1,5 @@
 // ModelFileReads.cs — what Prepare reads from a model's FBX itself (its smoothing elements, its
-// concave polygons), read once per version of the file and kept. A tab reads them ahead on a worker
+// concave polygons, its scene for Fix), read once per version of the file and kept. A tab reads them ahead on a worker
 // (Prefetch, inside a sliced step) so the checks on the main thread find them read; batch mode and
 // tests read them where the check runs.
 
@@ -35,6 +35,10 @@ namespace SashaRX.UnityMeshLab
 
         const string SmoothingRead = "smoothing";
         const string ConcaveRead = "concave";
+        const string SceneRead = "scene";
+
+        /// <summary>The FBX's scene for Fix's Scene Cleanup (FbxSceneCleanup.Read: null for an ASCII file), read once per version of the file.</summary>
+        internal static FbxSceneGraph Scene(string physical) => Read(physical, SceneRead, FbxSceneCleanup.Read);
 
         /// <summary>The FBX's smoothing element per mesh name (FbxUvSetNames.ReadLayers), read once per version of the file.</summary>
         internal static Dictionary<string, bool> Smoothing(string physical)
@@ -75,12 +79,15 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) yield break;
             // Only the reads the run's checks make: none when Validate is off this run, each one its level turns on.
             ModelRequirements requirements = null;
+            bool scene = false;
             foreach (var step in chain.Steps)
+            {
                 if (step is ValidateStep validate) requirements = validate.Requirements;
-            if (requirements == null) yield break;
-            bool smoothing = requirements.smoothingGroups != RequirementLevel.Off;
-            bool concave = requirements.concaveFaces != RequirementLevel.Off;
-            if (!smoothing && !concave) yield break;
+                if (step is FixStep fix && fix.Scene != FbxSceneFaults.None) scene = true;
+            }
+            bool smoothing = requirements != null && requirements.smoothingGroups != RequirementLevel.Off;
+            bool concave = requirements != null && requirements.concaveFaces != RequirementLevel.Off;
+            if (!smoothing && !concave && !scene) yield break;
             string physical = AssetFilePath.Physical(modelPath);
             if (!File.Exists(physical)) yield break;
             using var wait = UiJob.Wait("Reading " + Path.GetFileName(modelPath), _ =>
@@ -89,6 +96,7 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
                 try { if (concave) Concave(physical); } catch (Exception) { }
 #endif
+                try { if (scene) Scene(physical); } catch (Exception) { /* a failed prefetch is read again where it is needed */ }
                 return true;
             }, _ => { }, progress);
             while (wait.MoveNext()) yield return wait.Current;
