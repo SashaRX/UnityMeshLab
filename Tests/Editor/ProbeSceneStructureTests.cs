@@ -334,6 +334,25 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { a, b, facade, annex }, ProbeSceneStructure.Analyse(nodes, settings).Rooms.Select(room => room.node));
         }
 
+        // In a small scene, a named background around two found rooms is still their surroundings, not a room they are parts of
+        // (Codex, PR 879): both are kept, though three rooms are too few to drop a background.
+        [Test]
+        public void ANamedBackgroundAroundTwoRoomsLeavesThemRooms()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            var rooms = Enumerable.Range(0, 2).Select(i => Room(nodes, "Room_" + i, level, new Vector3(i * 10f, 0f, 0f))).ToList();
+            int background = Folder(nodes, "Background", room: true);
+            Model(nodes, "Ground", background, new Vector3(5f, -1f, 0f), new Vector3(400f, .2f, 400f));
+            Model(nodes, "Hills", background, new Vector3(5f, 20f, 200f), new Vector3(400f, 40f, .5f));
+            Model(nodes, "Hills", background, new Vector3(5f, 20f, -200f), new Vector3(400f, 40f, .5f));
+            Model(nodes, "Hills", background, new Vector3(205f, 20f, 0f), new Vector3(.5f, 40f, 400f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(rooms.Concat(new[] { background }), report.Rooms.Select(room => room.node));
+        }
+
         // A background block filed away from the rooms, read as a room by its slabs and walls, holds every room in its box: it is
         // the scenery around them, dropped and said so as a warning. One the rules name stays a room; with the check off it is
         // only noted as huge.

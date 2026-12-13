@@ -618,7 +618,9 @@ namespace SashaRX.UnityMeshLab
         {
             var boxed = roomOf.Keys.Where(room => totals[room].hasBounds).OrderBy(room => room).ToList();
             var holding = Holding(boxed, totals, settings);
-            var huge = holding.Where(pair => roomOf[pair.node] != ProbeStructureReason.Named).ToArray();
+            // Dropping takes four rooms to judge by; a named room's exemption as the surroundings only the two inside it.
+            var huge = boxed.Count < 4 ? Array.Empty<(int node, int holds, int of)>()
+                : holding.Where(pair => roomOf[pair.node] != ProbeStructureReason.Named).ToArray();
             var inside = new List<int>();
             if (settings.InsideNamed > 0f)
             {
@@ -637,7 +639,7 @@ namespace SashaRX.UnityMeshLab
         private static List<(int node, int holds, int of)> Holding(List<int> boxed, Total[] totals, ProbeStructureSettings settings)
         {
             var holding = new List<(int node, int holds, int of)>();
-            if (settings.HugeHolds <= 0f || boxed.Count < 4)
+            if (settings.HugeHolds <= 0f || boxed.Count < 3)
                 return holding;
             var areas = boxed.Select(room => Footprint(totals[room].bounds)).OrderBy(area => area).ToList();
             float median = areas[areas.Count / 2];
