@@ -78,7 +78,7 @@ namespace SashaRX.UnityMeshLab
         long pendingFor;
         double settleUntil;
         const double SettleSeconds = 0.3;
-        // Each mesh's points as last read, kept while the model's file and the mesh stand as they were.
+        // Each mesh's points as last read, kept while the model's file, its import settings and the mesh stand as they were.
         readonly Dictionary<Mesh, (Vector3[] points, int triangles)> meshReads = new Dictionary<Mesh, (Vector3[], int)>();
         (GameObject model, long file) meshReadsFor;
         Vector3[] boundsPoints = Array.Empty<Vector3>();
@@ -239,17 +239,23 @@ namespace SashaRX.UnityMeshLab
                 Add(instance.GetInstanceID());
                 Add(model.GetInstanceID());
                 Add(FileTicks(fbxPath));
+                // The import settings live in the .meta: a new scale factor or compression reimports other points.
+                Add(FileTicks(fbxPath + ".meta"));
                 Add(FileTicks(SidecarStore.PathFor(fbxPath)));
                 Add(PivotMove.StageBlock() != null ? 1 : 0);
-                var toInstance = instance.worldToLocalMatrix;
                 foreach (var t in instance.GetComponentsInChildren<Transform>(true))
                 {
                     Add(t.GetInstanceID());
                     Add(t.parent != null ? t.parent.GetInstanceID() : 0);
                     Add(StringComparer.Ordinal.GetHashCode(t.name));
-                    var m = toInstance * t.localToWorldMatrix;
-                    // Every affine entry: Matrix4x4's index runs by column, the translation at 12–14.
-                    for (int i = 0; i < 15; i++) Add(m[i].GetHashCode());
+                    // A node's own local placement, exactly as stored (the instance root's own left out): the chain of
+                    // them is its placement in the instance's space, and no world-space round trip rounds them.
+                    if (t != instance)
+                    {
+                        Add(t.localPosition.GetHashCode());
+                        Add(t.localRotation.GetHashCode());
+                        Add(t.localScale.GetHashCode());
+                    }
                     if (t.TryGetComponent<MeshFilter>(out var filter)) AddMesh(filter.sharedMesh);
                     if (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned)) AddMesh(skinned.sharedMesh);
                     if (t.TryGetComponent<Renderer>(out var renderer))
@@ -326,7 +332,7 @@ namespace SashaRX.UnityMeshLab
             // The same model again (after a write, a refresh) keeps the node and the point being placed; another starts at its root's pivot.
             bool same = target != null && target.instance == instance && target.model == model;
             string editedPath = same && edited < target.nodes.Count ? target.nodes[edited].path : "";
-            long file = FileTicks(fbxPath);
+            long file = FileTicks(fbxPath) * 31 + FileTicks(fbxPath + ".meta");
             if (meshReadsFor.model != model || meshReadsFor.file != file)
             {
                 meshReads.Clear();
