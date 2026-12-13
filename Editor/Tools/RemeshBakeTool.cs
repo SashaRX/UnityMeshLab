@@ -768,7 +768,7 @@ namespace SashaRX.UnityMeshLab
                 "and stops at crease edges and island borders alike.", settings.normalSmoothing, 0, 10);
             settings.unwrapper = UiFields.Choice("Unwrapper",
                 "Which library cuts the islands and packs them. Xatlas is the default and uses the island and packing options below. " +
-                "Foil chooses its own seams and packing from Texture size and Atlas padding alone: a denser atlas and a faster unwrap on the meshes compared so far, " +
+                "Foil chooses its own seams and packing from Texture size and Atlas padding (Merge charts and a re-pack for padding still use the packing options below): a denser atlas and a faster unwrap on the meshes compared so far, " +
                 "with more stretch; where its gaps fall short of Atlas padding, xatlas packs its islands again. Foil cannot be interrupted: " +
                 "after Cancel the run waits a few seconds for it, then ends and leaves it to finish unused.", settings.unwrapper);
             bool foil = settings.unwrapper == RemeshUnwrapper.Foil;
@@ -793,8 +793,11 @@ namespace SashaRX.UnityMeshLab
                 "Deterministically merges adjacent island pairs whose seam UVs align within bounded stretch and texel density, " +
                 "respecting max island area/border. Relaxes the resulting UV islands to reduce distortion before packing. Adds one xatlas pack pass on the worker.",
                 settings.mergeCharts);
-            if (!foil && UiSection.Fold(Fold + "Islands", "Islands & packing", false))
+            if (UiSection.Fold(Fold + "Islands", "Islands & packing", false))
             {
+                if (foil)
+                    UiStatus.Note("Foil cuts its own islands: of these, only Max island area and border (Merge charts) and the packing options " +
+                        "(Merge charts, and a re-pack when foil's gaps fall short of Atlas padding) apply.");
                 if (UiActions.Button("Recommended xatlas settings", "Apply tested island-growth and packing defaults."))
                 {
                     settings.ApplyDefaultXatlasSettings();

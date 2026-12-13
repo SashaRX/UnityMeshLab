@@ -210,8 +210,9 @@ Before the UV stage the canvas shows the selected model as usual.
    default and everything below describes it. *Foil*
    ([codepawl/foil](https://github.com/codepawl/foil), through the `meshlab_foil`
    plugin) chooses its own seams and packing from Texture size and Atlas padding
-   alone: Reduce UV fragmentation and Islands & packing do not apply and are
-   greyed out or hidden. On the meshes compared so far it packed denser and ran
+   alone: Reduce UV fragmentation and the island options of Islands & packing do
+   not apply; Max island area and border still limit Merge charts, and the
+   packing options apply to Merge charts and to the re-pack for padding below. On the meshes compared so far it packed denser and ran
    faster than xatlas with these defaults, with more stretch, and on meshes with
    thousands of tiny islands the gap between islands fell below a texel; that
    comparison ran outside Unity. Its packer leaves at most 16/1024 of the atlas

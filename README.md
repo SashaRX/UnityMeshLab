@@ -329,7 +329,7 @@ ctest --test-dir build
 
 Requirements: CMake 3.20+, C++17 compiler. xatlas and V-HACD are vendored in `Native~/third_party/`; meshoptimizer, CoACD (with its CDT submodule) and Embree (for `meshlab-rays`, `-DMESHLAB_RAYS=OFF` to leave it out) are fetched by CMake FetchContent at the pinned commits.
 
-The foil bridge (`meshlab_foil`) is a separate Rust library and needs a Rust toolchain (cargo 1.78+):
+The foil bridge (`meshlab_foil`) is a separate Rust library and needs a Rust toolchain (1.80+: the locked rayon 1.12 needs it):
 
 ```bash
 cd Native~/foil
