@@ -293,11 +293,13 @@ namespace SashaRX.UnityMeshLab
         // rooms not calculated now, which stay), its ways into rooms by `keptOpenings` and the new ones at openings. No zones: the
         // open space alone (Outdoor). A new room probe within ProbeDraft.SameSpot of `refused` (where the draft will not take one: beside a
         // kept probe, where a moved one was generated or one was deleted) is not counted for the open space. `keptIfFailed`: by room,
-        // the draft's probes that stay when that room's calculation fails (they join the open space's context then).
+        // the draft's probes that stay when that room's calculation fails (they join the open space's context then). `neighbours`: by
+        // room, the draft's kept probes; a new probe of a room not calculated within ProbeDraft.NeighbourReach of them is not taken.
         public static ProbeRun Calculation(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones,
             ProbeSceneRules openSpaceRules, ProbeOutdoorSettings openSpace, IEnumerable<Transform> within, ProbeLayout.Tetrahedralizer tetrahedralize,
             IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, Bounds box)> boxRooms = null,
-            IEnumerable<Vector3> refused = null, IReadOnlyDictionary<string, List<Vector3>> keptIfFailed = null)
+            IEnumerable<Vector3> refused = null, IReadOnlyDictionary<string, List<Vector3>> keptIfFailed = null,
+            IReadOnlyDictionary<string, List<Vector3>> neighbours = null)
         {
             var names = zones.ToArray();
             if (names.Length == 0)
@@ -311,6 +313,7 @@ namespace SashaRX.UnityMeshLab
                 _keptOpenings = keptOpenings != null ? keptOpenings.ToArray() : Array.Empty<Vector3>(),
                 _refusedRoomSpots = refused != null ? refused.ToArray() : Array.Empty<Vector3>(),
                 _keptIfFailed = keptIfFailed,
+                _neighbours = neighbours,
                 _phaseSpan = RoomsShare,
             };
         }
@@ -322,6 +325,7 @@ namespace SashaRX.UnityMeshLab
         private Vector3[] _keptOpenings = Array.Empty<Vector3>();
         private Vector3[] _refusedRoomSpots = Array.Empty<Vector3>();
         private IReadOnlyDictionary<string, List<Vector3>> _keptIfFailed;
+        private IReadOnlyDictionary<string, List<Vector3>> _neighbours;
         // Of a calculation of rooms and the open space, the rooms' share of the progress (on Level_Plan about 380 s of 440).
         internal const float RoomsShare = .85f;
         private float _phaseBase, _phaseSpan = 1f;
@@ -567,7 +571,7 @@ namespace SashaRX.UnityMeshLab
             rooms.Seconds = _watch.Elapsed.TotalSeconds;
             // As the draft will take them: a new probe where it takes none is not beside the open space.
             var refused = new ProbeOutdoorOptimizer.SpatialSet(_refusedRoomSpots, ProbeDraft.SameSpot);
-            var accepted = rooms.Accepted.Where(candidate => !refused.Near(candidate.position)).ToList();
+            var accepted = rooms.Accepted.Where(candidate => !refused.Near(candidate.position) && !NeighbourKeeps(candidate)).ToList();
             _rules = _openSpaceRules.ForScene(_scene);
             _outdoor = _openSpaceAfter;
             _openSpaceAfter = null;
@@ -587,6 +591,17 @@ namespace SashaRX.UnityMeshLab
             var openSpace = Result;
             openSpace.Seconds = _watch.Elapsed.TotalSeconds - rooms.Seconds;
             Result = rooms.WithOpenSpace(openSpace);
+        }
+
+        // Whether the draft keeps out a new probe at the far side of an opening, in a room not calculated now: that room's own probe
+        // stands within ProbeDraft.NeighbourReach (as ProbeDraft.TakeResult judges it).
+        private bool NeighbourKeeps(ProbeCandidate candidate)
+        {
+            if (_neighbours == null || candidate.zone == null || ProbeCandidateGenerator.IsOutside(candidate.purpose)
+                || Array.IndexOf(_zones, candidate.zone) >= 0 || !_neighbours.TryGetValue(candidate.zone, out var own))
+                return false;
+            const float reach = ProbeDraft.NeighbourReach * ProbeDraft.NeighbourReach;
+            return own.Any(probe => (probe - candidate.position).sqrMagnitude < reach);
         }
 
         private IEnumerable<string> OwnSteps()
@@ -1308,14 +1323,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The cell at which a grid of `cells` at `cell` would hold no more than `maxCells` (2 % to spare), rounded up to the
-        // centimetre; `cell` itself when that is over CoarsestCell or the numbers are not known.
+        // centimetre, at most CoarsestCell (tried even when the grid may not fit there: the next try then stays at it and fails);
+        // `cell` itself when no coarser cell is left or the numbers are not known.
         internal static float CoarserCell(float cell, long cells, long maxCells)
         {
             if (cells <= 0 || maxCells <= 0 || cells <= maxCells)
                 return cell;
             double wanted = cell * Math.Pow((double)cells / maxCells, 1.0 / 3.0) * 1.02;
             float coarser = (float)(Math.Ceiling(wanted * 100.0 - 1e-6) / 100.0);
-            return coarser > CoarsestCell + 1e-6f || coarser <= cell ? cell : coarser;
+            float next = Mathf.Min(coarser, CoarsestCell);
+            return next <= cell + 1e-6f ? cell : next;
         }
 
         // The rooms calculated with a coarser cell than asked, said in the notes.

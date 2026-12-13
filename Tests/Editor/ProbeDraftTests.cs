@@ -124,7 +124,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 purpose = ProbeCandidatePurpose.OutdoorLow, origin = ProbeDraftOrigin.Generated });
             draft.deleted.Add(new Vector3(3f, 1f, 1f));
 
-            var (kept, refused, replaced) = draft.BesideRooms(new[] { ("A", new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(5f, 3f, 5f))) });
+            var (kept, refused, replaced, neighbours) = draft.BesideRooms(new[] { ("A", new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(5f, 3f, 5f))) });
 
             CollectionAssert.AreEquivalent(new[] { new Vector3(2f, 1f, 1f), new Vector3(21f, 1f, 1f) }, kept.Select(probe => probe.position));
             CollectionAssert.IsSubsetOf(new[] { new Vector3(2f, 1f, 2f), new Vector3(3f, 1f, 1f), new Vector3(2f, 1f, 1f) }, refused);
@@ -132,6 +132,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.DoesNotContain(refused, new Vector3(1f, 1f, 30f));
             // Should A's calculation fail (Codex, PR 880), its generated probe stays and joins the open space's context.
             CollectionAssert.AreEqual(new[] { new Vector3(1f, 1f, 1f) }, replaced["A"]);
+            // B's own probe, which keeps a new probe of B at A's opening out of the draft (CodeRabbit, PR 880).
+            CollectionAssert.AreEqual(new[] { new Vector3(21f, 1f, 1f) }, neighbours["B"]);
         }
 
         [Test]

@@ -100,8 +100,10 @@ namespace SashaRX.UnityMeshLab
         // (of the rooms not calculated, and the user's edits in those calculated), and the places where a new room probe will not
         // be taken (beside a kept probe, where a moved probe was generated, where one was deleted).
         // `replaced`: by calculated room, its probes that go only because it is calculated: they stay when its calculation fails
-        // (Take replaces only the rooms that came out).
-        public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<Vector3>> replaced) BesideRooms(
+        // (Take replaces only the rooms that came out). `neighbours`: by room, the kept probes Take weighs a new probe of a room
+        // not calculated against (one within NeighbourReach of them is not taken).
+        public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<Vector3>> replaced,
+            Dictionary<string, List<Vector3>> neighbours) BesideRooms(
             IEnumerable<(string room, Bounds box)> rooms, Func<string, Vector3, string> resolveZone = null)
         {
             var list = rooms.ToList();
@@ -118,7 +120,11 @@ namespace SashaRX.UnityMeshLab
                 replaced[room] = probes.Where(probe => others.Keeps(probe, resolveZone) && !alone.Keeps(probe, resolveZone)
                     && !OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position).ToList();
             }
-            return (stays.Where(probe => !OfOpenSpace(probe.purpose, probe.zone)).ToList(), refused, replaced);
+            var neighbours = stays.Where(probe => probe.origin != ProbeDraftOrigin.Added)
+                .Select(probe => (room: Resolve(resolveZone, probe.zone, probe.position), probe.position))
+                .Where(probe => probe.room != null)
+                .GroupBy(probe => probe.room).ToDictionary(group => group.Key, group => group.Select(probe => probe.position).ToList());
+            return (stays.Where(probe => !OfOpenSpace(probe.purpose, probe.zone)).ToList(), refused, replaced, neighbours);
         }
 
         // One half of a result: the open space's, or the rooms' with the boxes they were calculated in (null: every room).

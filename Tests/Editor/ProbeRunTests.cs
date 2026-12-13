@@ -133,7 +133,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(.05f, 587_680_896L, 40_000_000L, .13f)]
         [TestCase(.05f, 30_000_000L, 40_000_000L, .05f)]
         [TestCase(.05f, 0L, 40_000_000L, .05f)]
-        [TestCase(.05f, 400_000_000_000L, 40_000_000L, .05f)]
+        [TestCase(.05f, 400_000_000_000L, 40_000_000L, .25f)]
+        [TestCase(.05f, 4_800_000_000L, 40_000_000L, .25f)]
+        [TestCase(.25f, 50_000_000L, 40_000_000L, .25f)]
         public void TheCoarserCellHoldsTheGridWithinTheLimit(float cell, long cells, long maxCells, float expected)
         {
             Assert.AreEqual(expected, ProbeRun.CoarserCell(cell, cells, maxCells), 1e-5f);
