@@ -70,7 +70,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AnObjectWithWhatStaysUnderItStaysWithTheReason()
         {
             var graph = Scene(out var nodes);
-            nodes["Cam"].children.Add(Add(graph, 20, "Lens", "Mesh", nodes["Cam"], geometry: true).id);
+            Add(graph, 20, "Lens", "Mesh", nodes["Cam"], geometry: true);
             var ghostChild = Add(graph, 21, "Shown", "Mesh", nodes["Ghost"], geometry: true);
             var plan = FbxSceneCleanup.Plan(graph, FbxSceneFaults.All, "m.fbx");
             CollectionAssert.DoesNotContain(Removed(graph, plan), "Cam");

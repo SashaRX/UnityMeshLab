@@ -271,15 +271,14 @@ namespace SashaRX.UnityMeshLab
         // scene walk, every serialized reference): what it does with them is in no file yet.
         static string UnsavedSceneUsing(string assetPath)
         {
-            foreach (var scene in UnsavedScenes())
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-                if (FbxNodeRename.SceneUses(scene, assetPath))
+            var scene = UnsavedScenes().FirstOrDefault(s => FbxNodeRename.SceneUses(s, assetPath));
 #else
-                // Without the FBX package there is no scene walk: any unsaved scene may use the model.
-                if (!string.IsNullOrEmpty(assetPath))
+            // Without the FBX package there is no scene walk: any unsaved scene may use the model.
+            var scene = UnsavedScenes().FirstOrDefault();
 #endif
-                    return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
-            return null;
+            if (!scene.IsValid()) return null;
+            return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
         }
 
         // The open scenes and the prefab being edited that have unsaved changes.
@@ -340,21 +339,21 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
-        /// <summary>Whether a medium's map stands as a file with the embedded image's bytes: where the FBX names it,
+        /// <summary>Whether a medium's map stands as a file with the embedded image's bytes: where the FBX names it
         /// relative to the model, or beside it.</summary>
         internal static bool MapFound(FbxSceneMedium medium, string modelFolder) => MapFile(medium, modelFolder) != null;
 
-        /// <summary>The first file where the FBX names the medium's map, relative to the model, or beside it, that holds the
+        /// <summary>The first file where the FBX names the medium's map relative to the model, or beside it, that holds the
         /// embedded image byte for byte (a map of that name with other pixels is no copy of it); null when none does. Reads
         /// the files: on a worker where it can be.</summary>
         internal static string MapFile(FbxSceneMedium medium, string modelFolder)
         {
             string Local(string name) => string.IsNullOrEmpty(name) ? null : name.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
-            string filename = Local(medium.filename), relative = Local(medium.relative);
+            string relative = Local(medium.relative);
             var candidates = new List<string>();
             try
             {
-                if (filename != null && Path.IsPathRooted(filename)) candidates.Add(filename);
+                // Not the absolute path the FBX keeps: a file outside the project is no map Unity finds.
                 if (relative != null && !Path.IsPathRooted(relative)) candidates.Add(Path.GetFullPath(Path.Combine(modelFolder, relative)));
                 if (!string.IsNullOrEmpty(medium.name)) candidates.Add(Path.Combine(modelFolder, medium.name));
             }
