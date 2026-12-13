@@ -509,7 +509,7 @@ namespace SashaRX.UnityMeshLab
             }, "Each round puts a pair of probes at the worst wrong places");
             UiSection.Draw("5 Shadow edges", () =>
             {
-                state.outdoorSunGapRounds = Tune("Passes", "0: none", state.outdoorSunGapRounds, 0, 6);
+                state.outdoorSunGapPasses = Tune("Passes", "0: none", state.outdoorSunGapPasses, 0, 6);
                 state.outdoorSunGapSpacing = Tune("Crossings at least, m", "A crossing this close to one that got a pair gets none. 0: no limit",
                     state.outdoorSunGapSpacing, 0f, 3f);
             }, "Passes put a pair where an edge between two probes crosses the sun's shadow");
