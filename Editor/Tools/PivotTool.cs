@@ -1242,10 +1242,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string HierarchyTooltip =
-            "Writes the edited hierarchy into the FBX: new empty nodes first, then each move, then the removals, then the renames in one go. A moved node keeps its " +
+            "Writes the complete edited hierarchy into the FBX as one transaction: new empty nodes, moves, removals and renames. A moved node keeps its " +
             "place in the scene (its translation, rotation and scaling are set for its new parent), a renamed node's mesh takes its name where " +
-            "it is the node's own, and the scenes and prefabs that use the model are rebound to the moved and renamed objects. Each step reimports " +
-            "the model; a refused step stops the ones after it (those before it are written). The file cannot be undone.";
+            "it is the node's own, and the scenes and prefabs that use the model are rebound to the final objects. The model is imported once after " +
+            "all edits succeed; preserving a renamed mesh's ID may need one additional final import. A step refused before writing leaves the whole " +
+            "FBX unchanged; an error after the write (in the import or the rebind) is reported as such, the FBX already changed. The file cannot be undone.";
 
         // A change not read yet: every write takes the model's space of the last read, so each waits for the next read.
         string ReadingBlockedBy => stale || maybeStale || pending ? "The model changed: reading it again" : null;
@@ -1273,66 +1274,49 @@ namespace SashaRX.UnityMeshLab
             var steps = draft.Steps(out _);
             if (steps == null || steps.Count == 0) return;
             string modelPath = target.fbxPath, file = System.IO.Path.GetFileName(modelPath);
-            int done = 0, rebound = 0;
-            string refused = null;
-            var warnings = new List<string>();
-            var job = new UiJob("reStruct");
-            foreach (var step in steps)
-            {
-                var s = step;
-                // Each step planned once the steps before it are written and imported; one refused stops the ones after it.
-                FbxNodeRename.Stages(job, modelPath, $"{Words(s)} in {file}", () => refused != null ? null : s.kind switch
-                {
-                    PivotHierarchyDraft.StepKind.AddEmpty => FbxNodeRename.AddEmpty(modelPath, s.parentPath, s.name),
-                    PivotHierarchyDraft.StepKind.Move => FbxNodeRename.Reparent(modelPath, s.path, s.parentPath),
-                    PivotHierarchyDraft.StepKind.Remove => FbxNodeRename.RemoveNode(modelPath, s.path),
-                    _ => FbxNodeRename.Apply(modelPath, s.renames.Select(r => new FbxNodeRename.Change(r.path, r.name)).ToList()),
-                }, outcome =>
-                {
-                    if (outcome == null) return;
-                    if (!outcome.Done) { refused = $"{Words(s)}: {outcome.refusal}"; return; }
-                    done++;
-                    rebound = Math.Max(rebound, outcome.rebound.Count);
-                    warnings.AddRange(outcome.warnings);
-                }, shouldRun: () => refused == null);
-            }
+            var expected = target.nodes.Select(n => FbxNodeRename.HierarchyStamp(n.parent < 0 ? "." :
+                CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model), n.model)).ToList();
+            FbxNodeRename.Outcome outcome = null;
+            var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
+                $"Applying {steps.Count} hierarchy step(s) in {file}",
+                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected), took => outcome = took);
             Run(job.Then((_, error) =>
             {
-                if (error != null)
+                if (error is OperationCanceledException || (error == null && outcome == null))
                 {
-                    resultState = UiState.Error;
-                    resultLine = $"The hierarchy was written in part ({done} of {steps.Count} step(s)): {error.Message}";
-                    UvtLog.Error("[Pivot] " + error);
+                    resultState = UiState.NotRun;
+                    resultLine = "Cancelled before the hierarchy write";
                 }
-                else if (refused != null)
+                else if (error != null)
                 {
                     resultState = UiState.Error;
-                    resultLine = (done > 0 ? $"{done} of {steps.Count} step(s) written; then " : "Nothing written: ") + refused;
+                    resultLine = FbxNodeRename.WrittenBefore(error)
+                        ? $"FBX written, but its import or rebind failed: {error.Message}; check the import status"
+                        : $"Hierarchy save failed: {error.Message}; the FBX is unchanged";
+                    UvtLog.Error("[reStruct] " + error);
+                }
+                else if (!outcome.Done)
+                {
+                    resultState = UiState.Error;
+                    resultLine = "Nothing written: " + outcome.refusal;
                     UvtLog.Warn("[reStruct] " + resultLine);
                 }
-                else if (done < steps.Count) { resultState = UiState.NotRun; resultLine = $"Cancelled after {done} of {steps.Count} step(s)"; }
                 else
                 {
-                    resultState = warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                    resultLine = $"Names and hierarchy written ({done} step(s)); scene/prefab files rebound: {rebound}"
-                        + (warnings.Count > 0 ? "; " + string.Join("; ", warnings) : "");
+                    resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                    resultLine = $"Names and hierarchy written ({outcome.renamed} step(s)); scene/prefab files rebound: {outcome.rebound.Count}"
+                        + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
                 }
-                if (done > 0) Context?.RefreshShown();
-                draft = null;
+                if (outcome?.Done == true || error != null) Context?.RefreshShown();
+                // With the FBX unchanged (cancelled, refused, failed before the write) the draft stays for another try:
+                // ReadDraft keeps it while the model reads as it did, and builds it anew if the model changed meanwhile.
+                if (outcome?.Done == true || FbxNodeRename.WrittenBefore(error)) draft = null;
                 stale = true;
                 Repaint();
                 SceneView.RepaintAll();
             }));
 #endif
         }
-
-        static string Words(PivotHierarchyDraft.Step step) => step.kind switch
-        {
-            PivotHierarchyDraft.StepKind.AddEmpty => $"Adding '{step.name}' under '{(step.parentPath == "." ? "the root" : CollisionHierarchyAnalyzer.NodeName(step.parentPath))}'",
-            PivotHierarchyDraft.StepKind.Move => $"Moving '{CollisionHierarchyAnalyzer.NodeName(step.path)}' under '{(step.parentPath == "." ? "the root" : CollisionHierarchyAnalyzer.NodeName(step.parentPath))}'",
-            PivotHierarchyDraft.StepKind.Remove => $"Removing '{CollisionHierarchyAnalyzer.NodeName(step.path)}'",
-            _ => $"Renaming {step.renames.Count} node(s)",
-        };
 
         void DrawPivot()
         {
