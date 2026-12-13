@@ -44,9 +44,10 @@ namespace SashaRX.UnityMeshLab
         // The colliders that stop the player on it (a model's: with those under it); -1: not read (a node built by hand), taken
         // as holding one.
         public int colliders = -1;
-        // The box around those colliders.
+        // The box around those colliders, and each one's box (empty: only the box around them is known).
         public bool hasColliderBounds;
         public Bounds colliderBounds;
+        public List<Bounds> colliderBoxes = new List<Bounds>();
         // The floor its own slabs and shells stand over: the sum of their boxes' footprints, m².
         public float floor;
         // The box around its own renderers.
@@ -465,7 +466,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (other == i || Under(other, i, nodes) || !Under(other, scope, nodes))
                         continue;
-                    if (ColliderShareIn(nodes[other].colliderBounds, box) >= settings.NeighbourColliderShare)
+                    // Each collider on its own: one object may hold the collision of several rooms.
+                    var boxes = nodes[other].colliderBoxes;
+                    if (boxes.Count > 0 ? boxes.Any(collider => ColliderShareIn(collider, box) >= settings.NeighbourColliderShare)
+                        : ColliderShareIn(nodes[other].colliderBounds, box) >= settings.NeighbourColliderShare)
                     {
                         found = true;
                         break;

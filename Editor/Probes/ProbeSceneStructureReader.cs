@@ -94,6 +94,7 @@ namespace SashaRX.UnityMeshLab
                     else
                         node.colliderBounds = collider.bounds;
                     node.hasColliderBounds = true;
+                    node.colliderBoxes.Add(collider.bounds);
                 }
                 if (node.model || node.openGround)
                 {

@@ -264,6 +264,28 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(kept ? new[] { garage, other } : new[] { other }, report.Rooms.Select(room => room.node));
         }
 
+        // One object holding the floors of two rooms 20 m apart (Codex, PR 879): each room finds its own floor among them.
+        [Test]
+        public void ACollisionObjectOfSeveralRoomsGivesEachItsCollider()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int garages = Folder(nodes, "Garages");
+            int bare = nodes.Count;
+            int a = Room(nodes, "Garage_A", garages, Vector3.zero, 6f, 8f);
+            int b = Room(nodes, "Garage_B", garages, new Vector3(20f, 0f, 0f), 6f, 8f);
+            for (int i = bare; i < nodes.Count; i++)
+                nodes[i].colliders = 0;
+            var floors = new ProbeStructureNode { name = "Collision", parent = garages, colliders = 2, hasColliderBounds = true };
+            floors.colliderBoxes.Add(new Bounds(Vector3.zero, new Vector3(6f, 0f, 8f)));
+            floors.colliderBoxes.Add(new Bounds(new Vector3(20f, 0f, 0f), new Vector3(6f, 0f, 8f)));
+            floors.colliderBounds = new Bounds(new Vector3(10f, 0f, 0f), new Vector3(26f, 0f, 8f));
+            nodes.Add(floors);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b }, report.Rooms.Select(room => room.node));
+        }
+
         // A collider as flat as a floor, a mesh with no thickness, still stands in the room's box: a floor as wide as the box, on
         // the room's floor or on its bottom face (Codex, PR 879: there it lost half its thickness to the face); not one under it.
         [TestCase(0f, true)]
