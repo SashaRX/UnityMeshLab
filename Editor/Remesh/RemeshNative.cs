@@ -247,7 +247,7 @@ namespace SashaRX.UnityMeshLab
                 // the fragmentation search below do not apply to it.
                 var foil = FoilUnwrap.Unwrap(input, settings, token);
                 var measured = UvChartQuality.Measure(foil, token);
-                return FinishUnwrap(input, foil, measured, measured, settings, token);
+                return FinishUnwrap(input, foil, measured, settings, token);
             }
             float[] options = {
                 settings.maxChartArea, settings.maxChartBoundary, settings.chartNormalDeviation, settings.chartRoundness,
@@ -284,18 +284,18 @@ namespace SashaRX.UnityMeshLab
                     result = candidate; best = quality;
                 }
             }
-            return FinishUnwrap(input, result, original, best, settings, token);
+            return FinishUnwrap(input, result, original, settings, token);
         }
 
         // Everything after the raw unwrap, the same for xatlas and foil: overlap
         // repair, optional chart merging, final normals, surface neighbours.
-        static Geometry FinishUnwrap(IndexedMesh input, Geometry result, UvChartQuality original, UvChartQuality best,
+        static Geometry FinishUnwrap(IndexedMesh input, Geometry result, UvChartQuality original,
             RemeshSettings settings, CancellationToken token) {
             // Repair may return a new geometry: the counts go onto the one returned.
             result = UvChartRepair.Apply(result, settings, token);
             result.originalChartCount = original.charts;
             result.originalSmallChartCount = original.smallCharts;
-            best = UvChartQuality.Measure(result, token);
+            var best = UvChartQuality.Measure(result, token);
             result.smallChartCount = best.smallCharts;
             if (settings.mergeCharts && result.chartCount > 1 && !result.draftUv)
                 UvChartMerge.Apply(result, best, settings, token);
