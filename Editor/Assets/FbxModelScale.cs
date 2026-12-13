@@ -63,18 +63,24 @@ namespace SashaRX.UnityMeshLab
             plan.afterImport = () =>
             {
                 int before = outcome.warnings.Count;
-                // The levels above the holder that set the model's scale again keep it, divided by the one baked: right
-                // whatever becomes of the holder, so done first.
-                var rescaled = RescaleAbove(modelPath, holder, outcome.warnings);
+                // The open scenes without unsaved changes now: the holder's save updates their instances, which leaves
+                // them changed; they are saved after the levels above the holder are divided.
+                var clean = OpenScenes().Where(s => !s.isDirty).Select(s => s.handle).ToList();
+                List<string> rescaled;
                 try { Rescale(holder, outcome.warnings); }
                 catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
                 {
+                    // The levels above the holder that set the model's scale again are divided all the same: right
+                    // whatever becomes of the holder.
+                    rescaled = RescaleAbove(modelPath, holder, outcome.warnings, clean);
                     // The FBX is written already: the bake is reported as failed, with what is left to do by hand.
                     outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:G9}, {holder.scale.y:G9}, {holder.scale.z:G9}) by hand, and resize what it added"
                         + (rescaled.Count > 0 ? $"; the scale set again above it was divided by {holder.factor:0.####} in {string.Join(", ", rescaled)}" : "");
                     UvtLog.Error($"[FBX Rename] '{modelPath}': {outcome.refusal}");
                     return;
                 }
+                // The levels above the holder that set the model's scale again keep it, divided by the one baked.
+                rescaled = RescaleAbove(modelPath, holder, outcome.warnings, clean);
                 foreach (string file in rescaled.Prepend(holder.file))
                     if (!outcome.rebound.Contains(file)) outcome.rebound.Add(file);
                 foreach (string warning in outcome.warnings.Skip(before)) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
@@ -513,28 +519,38 @@ namespace SashaRX.UnityMeshLab
         // prefab nesting the holder's, a variant, another scene) divided by the factor: the model grew by it. A file not
         // open is rewritten in its text, whole or not at all, and imported; an open scene is changed on its objects with
         // Undo and saved, so it is not reloaded and keeps its undo history.
-        static List<string> RescaleAbove(string modelPath, Holder holder, List<string> warnings)
+        static List<string> RescaleAbove(string modelPath, Holder holder, List<string> warnings, ICollection<int> clean)
         {
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             if (model == null || holder.scene) return new List<string>();
+            var open = OpenScenes();
+            var skip = new HashSet<string>(open.Select(s => s.path), StringComparer.OrdinalIgnoreCase) { holder.file };
+            var written = FileIdRebind.DivideScaleOverrides(AssetDatabase.AssetPathToGUID(modelPath), Ids(new UnityEngine.Object[] { model.transform }),
+                holder.factor, skip, warnings);
+            ImportRewritten(written);
+            foreach (var scene in open)
+            {
+                bool changed = RescaleInScene(scene, model.transform, holder.factor);
+                // A scene clean before the bake and changed by it alone (its instances updated by the holder's save) is saved too.
+                if (!changed && !(scene.isDirty && clean.Contains(scene.handle))) continue;
+                EditorSceneManager.MarkSceneDirty(scene);
+                if (!EditorSceneManager.SaveScene(scene))
+                    warnings.Add($"the scene '{scene.path}' could not be saved: save it, or its instances show the model grown by {holder.factor:0.####}");
+                else if (changed) written.Add(scene.path);
+            }
+            return written;
+        }
+
+        // The scenes open with a file of their own.
+        static List<Scene> OpenScenes()
+        {
             var open = new List<Scene>();
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
                 if (scene.isLoaded && !string.IsNullOrEmpty(scene.path)) open.Add(scene);
             }
-            var skip = new HashSet<string>(open.Select(s => s.path), StringComparer.OrdinalIgnoreCase) { holder.file };
-            var written = FileIdRebind.DivideScaleOverrides(AssetDatabase.AssetPathToGUID(modelPath), Ids(new UnityEngine.Object[] { model.transform }),
-                holder.factor, skip, warnings);
-            ImportRewritten(written);
-            foreach (var scene in open)
-                if (RescaleInScene(scene, model.transform, holder.factor))
-                {
-                    EditorSceneManager.MarkSceneDirty(scene);
-                    if (EditorSceneManager.SaveScene(scene)) written.Add(scene.path);
-                    else warnings.Add($"the scene '{scene.path}' could not be saved: save it, or its instances show the model grown by {holder.factor:0.####}");
-                }
-            return written;
+            return open;
         }
 
         // In an open scene, each instance of the model's root whose scale the scene sets itself, divided by the factor on
