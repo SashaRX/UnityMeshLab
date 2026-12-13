@@ -487,6 +487,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     using var wait = UiJob.Wait("Cleaning the FBX scene", _ => Stage(full, edit), s => staged = s, .5f, Discard);
                     while (wait.MoveNext()) yield return wait.Current;
+                    // The editor stayed open while the worker staged: a scene changed meanwhile to use the model is no
+                    // longer what the plan's checks saw.
+                    string late = ChangedSinceThePlan(assetPath, edit);
+                    if (late != null) throw new IOException($"'{assetPath}': {late} while its scene was being cleaned: save it and run Fix again");
                 }
                 else staged = Stage(full, edit);
                 WholeFile.Write(full, temporary =>
@@ -502,6 +506,15 @@ namespace SashaRX.UnityMeshLab
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             foreach (var (subject, check, message) in plan.removed) UvtLog.Info($"[FBX Scene Cleanup] {check}: {subject} {message}");
             done(FbxWriteOutcome.Written);
+        }
+
+        // An open scene with unsaved changes that uses the model (or plays its clips): the plan kept every object, image and
+        // the animation while such a scene did, so one now, with something to take out, is a change made since.
+        static string ChangedSinceThePlan(string assetPath, FbxSceneEdit edit)
+        {
+            if (!edit.Changes) return null;
+            string scene = UnsavedSceneUsing(assetPath) ?? (edit.animation ? UnsavedSceneUsingClips(assetPath) : null);
+            return scene == null ? null : $"the open scene '{scene}' was changed to use the model";
         }
 
         // The file read and edited whole into a scratch file of its own; the model's file is not touched. Pure: safe on a worker.
