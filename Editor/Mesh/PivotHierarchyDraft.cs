@@ -248,7 +248,9 @@ namespace SashaRX.UnityMeshLab
         /// removals (the topmost deleted node of each subtree), then the final names in one step. Before a move,
         /// a name that those later edits will free is replaced by a unique temporary name, so no add or move creates
         /// duplicate siblings. Temporary names exist only within the single FBX transaction.
-        /// Null with the refusal when the draft cannot be written.
+        /// <paramref name="refusal"/> is always null today: every edit of the draft (Rename, Delete, Move) refuses
+        /// what could not be written as it is made (AddEmpty takes a free name), so a draft always has its steps. Callers still read it, for a check
+        /// that cannot be made before the steps are planned.
         /// </summary>
         internal List<Step> Steps(out string refusal)
         {
