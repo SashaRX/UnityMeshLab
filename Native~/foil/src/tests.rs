@@ -218,6 +218,9 @@ fn c_entry_point_reports_the_reason_through_the_handle() {
         let mut short = [0u8; 4];
         assert_eq!(meshLabFoilMessage(handle, short.as_mut_ptr(), 4), length);
         assert_eq!(&short, b"corn");
+        // The failed handle copies nothing and answers with the unwrap's code, even for the sizes it reported.
+        let (mut uvs, mut corner_uvs) = ([0f32; 2], [0u32; 1]);
+        assert_eq!(meshLabFoilCopy(handle, uvs.as_mut_ptr(), 0, corner_uvs.as_mut_ptr(), 0), ERR_ARGUMENT);
         meshLabFoilDestroy(handle);
 
         assert_eq!(

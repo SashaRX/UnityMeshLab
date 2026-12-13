@@ -291,10 +291,11 @@ namespace SashaRX.UnityMeshLab
         // repair, optional chart merging, final normals, surface neighbours.
         static Geometry FinishUnwrap(IndexedMesh input, Geometry result, UvChartQuality original, UvChartQuality best,
             RemeshSettings settings, CancellationToken token) {
+            // Repair may return a new geometry: the counts go onto the one returned.
+            result = UvChartRepair.Apply(result, settings, token);
             result.originalChartCount = original.charts;
             result.originalSmallChartCount = original.smallCharts;
             result.smallChartCount = best.smallCharts;
-            result = UvChartRepair.Apply(result, settings, token);
             best = UvChartQuality.Measure(result, token);
             if (settings.mergeCharts && result.chartCount > 1 && !result.draftUv)
                 UvChartMerge.Apply(result, best, settings, token);

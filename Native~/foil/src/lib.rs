@@ -184,6 +184,8 @@ fn unwrap_unguarded(positions: &[f32], indices: &[u32], options: &Options) -> Re
 
 /// What a handle points at: the result on success, the reason otherwise.
 struct Session {
+    /// The unwrap's own code: a failed unwrap's handle copies nothing and answers with it.
+    code: i32,
     result: Unwrapped,
     message: String,
 }
@@ -224,8 +226,8 @@ pub unsafe extern "C" fn meshLabFoilUnwrap(
         unwrap_unguarded(positions, indices, &Options { margin_px, resolution, stretch_limit, flags })
     });
     let (code, session) = match outcome {
-        Ok(result) => (OK, Session { result, message: String::new() }),
-        Err(error) => (error.code, Session { result: Unwrapped::default(), message: error.message }),
+        Ok(result) => (OK, Session { code: OK, result, message: String::new() }),
+        Err(error) => (error.code, Session { code: error.code, result: Unwrapped::default(), message: error.message }),
     };
     // SAFETY: the three out pointers were checked above.
     unsafe {
@@ -251,6 +253,9 @@ pub unsafe extern "C" fn meshLabFoilCopy(
     }
     // SAFETY: a non-null handle came from `meshLabFoilUnwrap` and is not yet destroyed.
     let session = unsafe { &*(handle as *const Session) };
+    if session.code != OK {
+        return session.code;
+    }
     if session.result.uvs.len() != uv_count as usize * 2 || session.result.corner_uvs.len() != index_count as usize {
         return ERR_ARGUMENT;
     }

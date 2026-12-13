@@ -199,3 +199,10 @@ jobs:
             git commit -m "Build native libraries (auto) [skip ci]"
             git push
           fi
+
+      # A foil runner that failed left its old binary in Plugins: the others are published, the run still fails.
+      - name: Fail when a foil build failed
+        if: needs.foil.result != 'success'
+        run: |
+          echo "::error::The foil bridge did not build on every system (${{ needs.foil.result }}); its committed binaries are not from this source."
+          exit 1
