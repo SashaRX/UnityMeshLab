@@ -43,7 +43,8 @@ namespace SashaRX.UnityMeshLab
             string file = FileOf(path);
             if (File.Exists(file)) return false;
             Directory.CreateDirectory(Folder);
-            File.WriteAllText(file, path);
+            // Whole or not at all: a worker reading it meanwhile never sees half a mark.
+            WholeFile.WriteAllText(file, path);
             return true;
         }
 
@@ -135,7 +136,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 Directory.CreateDirectory(marks.Folder);
-                File.WriteAllText(marks.FileOf(path), JsonUtility.ToJson(new Stored { path = path, entries = new List<MeshUv2Entry>(entries) }));
+                WholeFile.WriteAllText(marks.FileOf(path), JsonUtility.ToJson(new Stored { path = path, entries = new List<MeshUv2Entry>(entries) }));
             }
 
             internal bool TryGetValue(string path, out List<MeshUv2Entry> entries)

@@ -37,6 +37,7 @@ namespace SashaRX.UnityMeshLab
                 // A model's work that fails stops the rest, and the models reached (that one too) are still imported: none
                 // is left with its sidecar gone and its old import.
                 var reached = new List<string>(paths.Count);
+                Exception stepFailed = null;
                 try
                 {
                     foreach (string path in paths)
@@ -45,7 +46,10 @@ namespace SashaRX.UnityMeshLab
                         each?.Invoke(path);
                     }
                 }
-                finally { ImportTogether(title, reached); }
+                catch (Exception error) { stepFailed = error; }
+                // The model's own failure is the job's error; an import failure after it is logged by the pass.
+                try { ImportTogether(title, reached); }
+                finally { if (stepFailed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(stepFailed).Throw(); }
                 yield return 1f;
             }
             var job = new UiJob(title).InSlices("Reimporting", Steps).Then((outcome, error) => after?.Invoke(outcome));

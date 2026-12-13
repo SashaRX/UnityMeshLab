@@ -439,7 +439,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The files' saves with their imports together (<see cref="ModelImportBatch"/>): each file's steps
-        /// (<paramref name="fileSteps"/>, null for a file left out) run until its file is written and waits for the import,
+        /// (<paramref name="fileSteps"/>; null stops the writes there, the files waiting still imported) run until its file is written and waits for the import,
         /// then the next file's; the waiting files are imported in one pass; then each file's steps go on to their end, in
         /// order. <paramref name="step"/> advances a file's steps (the caller's timing around it); <paramref name="ended"/>
         /// hears each file whose steps ran to their end. Stopped before the import (Cancel, an error), every file waiting is
@@ -474,7 +474,8 @@ namespace SashaRX.UnityMeshLab
                 int before = batch.Waiting;
                 // One file alone gains nothing from a batch: it is written and imported in its own steps, as before.
                 var active = fileSteps(i, count > 1 ? batch : null);
-                if (active == null) continue;
+                // A file whose inputs are gone stops the save there, as before the batch: the files after it are not written.
+                if (active == null) yield break;
                 bool waits = false;
                 try
                 {

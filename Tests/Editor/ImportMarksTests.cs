@@ -10,8 +10,11 @@ namespace SashaRX.UnityMeshLab.Tests
     // (Parallel Import) sees them as the editor does.
     public sealed class ImportMarksTests
     {
-        readonly ImportMarks marks = new ImportMarks("tests-" + System.Guid.NewGuid().ToString("N"));
+        readonly string kind = "tests-" + System.Guid.NewGuid().ToString("N");
+        readonly ImportMarks marks;
         readonly ImportMarks.Entries entries = new ImportMarks.Entries("tests-entries-" + System.Guid.NewGuid().ToString("N"));
+
+        public ImportMarksTests() => marks = new ImportMarks(kind);
 
         [TearDown]
         public void Clear()
@@ -28,7 +31,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(marks.Add(path), "Marked already.");
             Assert.IsTrue(marks.Contains(path));
             Assert.IsFalse(marks.Contains(other), "Paths are told apart as the editor's sets told them.");
-            Assert.IsTrue(Directory.GetFiles(ImportMarks.Root, "*", SearchOption.AllDirectories).Any(f => File.ReadAllText(f) == path));
+            Assert.AreEqual(new[] { path }, Directory.GetFiles(Path.Combine(ImportMarks.Root, kind)).Select(File.ReadAllText).ToArray(),
+                "The mark is one file of its kind, holding the path.");
             CollectionAssert.AreEquivalent(new[] { path }, marks.ToList());
             Assert.IsTrue(marks.Remove(path));
             Assert.IsFalse(marks.Remove(path));
