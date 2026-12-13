@@ -129,7 +129,10 @@ namespace SashaRX.UnityMeshLab
         /// Reads the model behind <paramref name="instance"/>: its meshes in the root's space, the
         /// points to snap to, and what stands in the way of a write. Main thread; once per event.
         /// </summary>
-        internal static PivotTarget Read(Transform instance, GameObject model, string fbxPath)
+        /// <param name="known">Each mesh's points and triangle count as read before (taken where the mesh holds no unsaved
+        /// change, and filled with what this read reads): the caller drops it when the model's file changes.</param>
+        internal static PivotTarget Read(Transform instance, GameObject model, string fbxPath,
+            IDictionary<Mesh, (Vector3[] points, int triangles)> known = null)
         {
             var target = new PivotTarget { instance = instance, model = model, fbxPath = fbxPath };
             var root = model.transform;
@@ -162,13 +165,24 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!vertices.TryGetValue(mesh, out var points))
                 {
-                    var readable = MeshAccess.Readable(mesh, out bool copy);
-                    try
+                    bool keep = known != null && !EditorUtility.IsDirty(mesh);
+                    if (keep && known.TryGetValue(mesh, out var read))
                     {
-                        points = readable.vertices;
-                        target.triangles += TriangleCount(readable);
+                        points = read.points;
+                        target.triangles += read.triangles;
                     }
-                    finally { if (copy) Object.DestroyImmediate(readable); }
+                    else
+                    {
+                        var readable = MeshAccess.Readable(mesh, out bool copy);
+                        try
+                        {
+                            points = readable.vertices;
+                            int triangles = TriangleCount(readable);
+                            target.triangles += triangles;
+                            if (keep) known[mesh] = (points, triangles);
+                        }
+                        finally { if (copy) Object.DestroyImmediate(readable); }
+                    }
                     vertices.Add(mesh, points);
                 }
                 foreach (var v in points)

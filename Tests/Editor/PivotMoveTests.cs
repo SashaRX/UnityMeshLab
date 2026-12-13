@@ -205,5 +205,39 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(FbxStructureWrite.Solve3(new double[] { 1, 2, 3, 2, 4, 6, 0, 0, 1 }, new double[] { 1, 1, 1 }));
         }
 #endif
+
+        [Test]
+        public void ReadSignature_StandsWhileTheInstanceOrAnotherObjectMovesAndChangesWithItsNodes()
+        {
+            var instance = new GameObject("PivotSignatureInstance");
+            var child = new GameObject("Child");
+            var other = new GameObject("PivotSignatureOther");
+            var model = new GameObject("PivotSignatureModel");
+            try
+            {
+                child.transform.SetParent(instance.transform, false);
+                const string path = "Assets/__PivotSignatureMissing.fbx";
+                long read = PivotTool.ReadSignature(instance.transform, model, path);
+
+                instance.transform.position = new Vector3(5, 0, 2);
+                instance.transform.rotation = Quaternion.Euler(0, 30, 0);
+                other.transform.position = Vector3.one;
+                Assert.AreEqual(read, PivotTool.ReadSignature(instance.transform, model, path),
+                    "the instance's read is in its own space: moving it or another object reads nothing again");
+
+                child.transform.localPosition = new Vector3(0, 1, 0);
+                long moved = PivotTool.ReadSignature(instance.transform, model, path);
+                Assert.AreNotEqual(read, moved, "a node moved inside the instance");
+
+                child.name = "Renamed";
+                Assert.AreNotEqual(moved, PivotTool.ReadSignature(instance.transform, model, path), "a node renamed");
+            }
+            finally
+            {
+                Object.DestroyImmediate(instance);
+                Object.DestroyImmediate(other);
+                Object.DestroyImmediate(model);
+            }
+        }
     }
 }
