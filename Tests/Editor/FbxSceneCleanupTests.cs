@@ -421,38 +421,21 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void PrepareFixCleansTheModelsSceneAndKeepsItsObjectsIds()
         {
-            string name = "MeshLabSceneCleanup_" + Guid.NewGuid().ToString("N"), assets = "Assets/" + name;
-            AssetDatabase.CreateFolder("Assets", name);
-            try
-            {
-                string model = assets + "/SM_Bench.fbx";
-                File.Copy(WriteSource(folder), Path.GetFullPath(model));
-                AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport);
-                var before = AssetDatabase.LoadAssetAtPath<GameObject>(model);
-                long Id(GameObject root, string child)
-                {
-                    var t = root.GetComponentsInChildren<Transform>(true).Single(c => c.name == child);
-                    Assert.IsTrue(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t.gameObject, out _, out long id));
-                    return id;
-                }
-                long seat = Id(before, "Seat"), leg = Id(before, "Leg");
-                Assert.IsTrue(before.GetComponentsInChildren<Transform>(true).Any(t => t.name == "Cam"));
+            string model = ImportedModel();
+            long seat = Id(model, "Seat"), leg = Id(model, "Leg");
+            Assert.IsTrue(AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Any(t => t.name == "Cam"));
 
-                string Lines(PrepareResult run) => string.Join("\n", run.Steps.SelectMany(st => st.Report.Lines).Select(l => $"{l.level} {l.subject} {l.check}: {l.message}"));
-                var preview = PrepareRunner.Preview(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(scene: FbxSceneFaults.All) });
-                Assert.AreEqual(PrepareLevel.Changed, preview.Level, Lines(preview));
-                Assert.IsTrue(AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Any(t => t.name == "Cam"), "a preview changes nothing");
-                var result = PrepareRunner.Apply(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(scene: FbxSceneFaults.All) });
-                StringAssert.Contains($"Changed 'Cam' {FbxSceneCleanup.CamerasCheck}", Lines(result));
+            var preview = PrepareRunner.Preview(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(scene: FbxSceneFaults.All) });
+            Assert.AreEqual(PrepareLevel.Changed, preview.Level, Lines(preview));
+            Assert.IsTrue(AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Any(t => t.name == "Cam"), "a preview changes nothing");
+            var result = PrepareRunner.Apply(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(scene: FbxSceneFaults.All) });
+            StringAssert.Contains($"Changed 'Cam' {FbxSceneCleanup.CamerasCheck}", Lines(result));
 
-                var after = AssetDatabase.LoadAssetAtPath<GameObject>(model);
-                var names = after.GetComponentsInChildren<Transform>(true).Select(t => t.name).ToList();
-                foreach (string gone in new[] { "Cam", "Lamp", "Marker", "Ghost" }) CollectionAssert.DoesNotContain(names, gone);
-                Assert.AreEqual(seat, Id(after, "Seat"), "an object that stays keeps its ID");
-                Assert.AreEqual(leg, Id(after, "Leg"));
-                Assert.IsEmpty(AssetDatabase.LoadAllAssetsAtPath(model).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview__")));
-            }
-            finally { AssetDatabase.DeleteAsset(assets); }
+            var names = AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Select(t => t.name).ToList();
+            foreach (string gone in new[] { "Cam", "Lamp", "Marker", "Ghost" }) CollectionAssert.DoesNotContain(names, gone);
+            Assert.AreEqual(seat, Id(model, "Seat"), "an object that stays keeps its ID");
+            Assert.AreEqual(leg, Id(model, "Leg"));
+            Assert.IsEmpty(AssetDatabase.LoadAllAssetsAtPath(model).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview__")));
         }
 
         // The model written into a folder of its own under Assets/ and imported, the map beside it when asked; the folder
@@ -617,14 +600,20 @@ namespace SashaRX.UnityMeshLab.Tests
             string model = ImportedModel(), full = AssetFilePath.Physical(model);
             var plan = PlanOf(model, FbxSceneFaults.All);
             Assert.IsTrue(plan.Changes, Lines(plan));
+            Assume.That(UiJob.LeftBehind, Is.EqualTo(0), "no stage of an earlier test still runs");
             var before = File.ReadAllBytes(full);
             var earlier = new HashSet<string>(Scratch());
             using (var steps = FbxSceneCleanup.WriteSteps(model, plan, _ => Assert.Fail("a stopped cleanup has no outcome"), true))
                 Assert.IsTrue(steps.MoveNext(), "the edit is staged on a worker while the editor runs");
-            // A worker still running ends on its own: the scratch file it makes is discarded then.
-            System.Threading.Thread.Sleep(200);
+            // A worker still running is left behind and ends on its own, its scratch file discarded as it ends (the abandon
+            // runs before the left-behind task completes); one that had ended was discarded by the stop itself.
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (Scratch().Any(s => !earlier.Contains(s)) && clock.ElapsedMilliseconds < 10000) System.Threading.Thread.Sleep(20);
+            while (UiJob.LeftBehind > 0 && clock.ElapsedMilliseconds < 10000)
+            {
+                System.Threading.Thread.Sleep(20);
+                UiJob.WatchLeftBehind();
+            }
+            Assert.AreEqual(0, UiJob.LeftBehind, "the stopped worker ended");
             CollectionAssert.IsEmpty(Scratch().Where(s => !earlier.Contains(s)), "no scratch file is left");
             CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "the model is as it was");
         }

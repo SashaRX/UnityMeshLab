@@ -258,8 +258,7 @@ namespace SashaRX.UnityMeshLab
             if (plan?.graph == null || !plan.Changes || plan.edit.models.Count == 0) return gone;
             var root = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
             if (root == null) return gone;
-            bool collapsed = !((AssetImporter.GetAtPath(assetPath) as ModelImporter)?.preserveHierarchy ?? false)
-                && plan.graph.nodes.Count(n => n.parent == 0) == 1;
+            bool collapsed = Collapsed(assetPath, plan.graph);
             var going = new HashSet<Transform>();
             foreach (var node in plan.graph.nodes)
             {
@@ -283,14 +282,18 @@ namespace SashaRX.UnityMeshLab
                 if (collider.sharedMesh != null) yield return collider.sharedMesh;
         }
 
+        // Whether Unity makes the file's one top object the model's root (Preserve Hierarchy off): its path then starts
+        // below it.
+        static bool Collapsed(string assetPath, FbxSceneGraph graph)
+            => !((AssetImporter.GetAtPath(assetPath) as ModelImporter)?.preserveHierarchy ?? false) && graph.nodes.Count(n => n.parent == 0) == 1;
+
         // Why an object of the model must stay: what the project or the editor holds of it or under it.
         static Func<FbxSceneNode, string> UnityKeep(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults)
         {
             var root = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
             if (root == null) return _ => "the model is not imported, so what refers to its objects cannot be read";
             string guid = AssetDatabase.AssetPathToGUID(assetPath);
-            var importer = AssetImporter.GetAtPath(assetPath) as ModelImporter;
-            bool collapsed = !(importer?.preserveHierarchy ?? false) && graph.nodes.Count(n => n.parent == 0) == 1;
+            bool collapsed = Collapsed(assetPath, graph);
             List<string> binary = null;
             bool? anyReference = null;
             string unsaved = null;
