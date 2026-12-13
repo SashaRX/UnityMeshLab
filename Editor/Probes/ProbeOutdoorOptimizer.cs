@@ -987,23 +987,30 @@ namespace SashaRX.UnityMeshLab
         private List<ProbeCandidate> BuildEnvelope(List<ProbeCandidate> candidates)
         {
             // Only ground places set the height. A sign high on a pole does not lift the whole shell.
-            var ground = new List<Vector2>();
-            float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
+            var ground = new List<Vector3>();
+            float highest = float.NegativeInfinity;
             foreach (var place in Places)
             {
                 _cancel.ThrowIfCancellationRequested();
                 if (place.user != null)
                     continue;
-                ground.Add(new Vector2(place.position.x, place.position.z));
-                lowest = Mathf.Min(lowest, place.position.y);
+                ground.Add(place.position);
                 highest = Mathf.Max(highest, place.position.y);
             }
             if (ground.Count == 0)
                 return new List<ProbeCandidate>();
-            float bottom = lowest - _settings.MeasureHeight + _settings.LowHeight;
             float top = highest - _settings.MeasureHeight + _settings.HighHeight + _settings.EnvelopeMargin;
-            var grid = EnvelopeGrid(ground, bottom, top);
-            return SelectEnvelope(grid, bottom, candidates, top);
+            var grid = EnvelopeGrid(ground, top);
+            return SelectEnvelope(grid, candidates, top);
+        }
+
+        // The bottom of the shell at a point of its rim: LowHeight over the lowest ground near that side (the places within the
+        // nearest one's distance and a spacing more), not over the level's lowest place. A basement or an underpass on one side
+        // of the level put the whole rim as deep under the street on every other side, where nothing over it lifted it out.
+        internal float EnvelopeBottom(PlanIndex ground, Vector2 at, float nearest, float spacing)
+        {
+            float lowest = ground.LowestWithin(at, nearest + spacing, _cancel);
+            return lowest - _settings.MeasureHeight + _settings.LowHeight;
         }
 
         // A point of the shell's bottom that stands in the ground (the level's lowest place is lower than the ground at this
@@ -1011,8 +1018,13 @@ namespace SashaRX.UnityMeshLab
         // that side outside the probes.
         internal const float EnvelopeLiftStep = .5f;
 
+        // A grid whose bottom is one height for the whole rim: a point at most a metre over it is low.
         internal List<ProbeCandidate> SelectEnvelope(IEnumerable<(Vector3 point, bool corner, float distance)> grid,
-            float bottom, List<ProbeCandidate> candidates, float top = float.NaN)
+            float bottom, List<ProbeCandidate> candidates, float top = float.NaN) =>
+            SelectEnvelope(grid.Select(entry => (entry.point, entry.corner, entry.distance, low: entry.point.y <= bottom + 1f)), candidates, top);
+
+        internal List<ProbeCandidate> SelectEnvelope(IEnumerable<(Vector3 point, bool corner, float distance, bool low)> grid,
+            List<ProbeCandidate> candidates, float top = float.NaN)
         {
             var existing = new SpatialSet(_rooms, _settings.DuplicateDistance, _cancel);
             foreach (var candidate in candidates)
@@ -1034,21 +1046,21 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
             var envelope = new List<ProbeCandidate>();
-            foreach (var (point, corner, distance) in grid)
+            foreach (var (point, corner, distance, low) in grid)
             {
                 _cancel.ThrowIfCancellationRequested();
                 float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
                 if (!corner && Crowded(point, spacing))
                     continue;
                 var at = point;
-                if (_geometry != null && !_geometry.IsFree(at, _settings.MinClearance) && !(at.y <= bottom + 1f && Lift(ref at, top)))
+                if (_geometry != null && !_geometry.IsFree(at, _settings.MinClearance) && !(low && Lift(ref at, top)))
                     continue;
                 if (existing.Near(at) || _surface != null && _surface.InExcluded(at))
                     continue;
                 envelope.Add(new ProbeCandidate
                 {
                     position = at, found = point, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
-                    reason = point.y > bottom + 1f ? EnvelopeReason + ", over the highest place" : EnvelopeReason + ", low at its side",
+                    reason = low ? EnvelopeReason + ", low at its side" : EnvelopeReason + ", over the highest place",
                 });
                 existing.Add(at);
                 if (!kept.TryGetValue(Cell(at), out var cellPoints))
@@ -1074,18 +1086,19 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // The shell's grid: the top at every node, the bottom along the rim; each with whether it is a corner of the region and
-        // its distance in plan from the nearest place of the player.
-        private IEnumerable<(Vector3 point, bool corner, float distance)> EnvelopeGrid(List<Vector2> ground, float bottom, float top)
+        // The shell's grid: the top at every node, the bottom along the rim over the ground at that side (EnvelopeBottom); each
+        // with whether it is a corner of the region, its distance in plan from the nearest place of the player and whether it is
+        // of the bottom.
+        private IEnumerable<(Vector3 point, bool corner, float distance, bool low)> EnvelopeGrid(List<Vector3> ground, float top)
         {
             var region = _surface.Region;
             float step = Mathf.Max(2f, _settings.EnvelopeSpacing);
             int nx = Mathf.Max(1, Mathf.CeilToInt((region.max.x - region.min.x) / step)), nz = Mathf.Max(1, Mathf.CeilToInt((region.max.z - region.min.z) / step));
             // Order each node as it is generated, so cancellation never waits for a whole-grid sort.
             // The insertion index preserves grid order when corner, distance and hash all tie.
-            var grid = new SortedDictionary<(bool nonCorner, float distance, uint hash, int order), Vector3>();
-            void Insert(Vector3 point, bool corner, float distance) =>
-                grid.Add((!corner, distance, Hash(point), grid.Count), point);
+            var grid = new SortedDictionary<(bool nonCorner, float distance, uint hash, int order), (Vector3 point, bool low)>();
+            void Insert(Vector3 point, bool corner, float distance, bool low) =>
+                grid.Add((!corner, distance, Hash(point), grid.Count), (point, low));
             var nearest = new PlanIndex(ground, step, _cancel);
             for (int i = 0; i <= nx; i++)
             {
@@ -1095,12 +1108,12 @@ namespace SashaRX.UnityMeshLab
                     float x = Mathf.Lerp(region.min.x, region.max.x, i / (float)nx), z = Mathf.Lerp(region.min.z, region.max.z, j / (float)nz);
                     bool corner = (i == 0 || i == nx) && (j == 0 || j == nz);
                     float distance = nearest.Distance(new Vector2(x, z), _cancel);
-                    Insert(new Vector3(x, top, z), corner, distance);
+                    Insert(new Vector3(x, top, z), corner, distance, false);
                     if (i == 0 || j == 0 || i == nx || j == nz)
-                        Insert(new Vector3(x, bottom, z), corner, distance);
+                        Insert(new Vector3(x, Mathf.Min(EnvelopeBottom(nearest, new Vector2(x, z), distance, step), top), z), corner, distance, true);
                 }
             }
-            return grid.Select(entry => (entry.Value, !entry.Key.nonCorner, entry.Key.distance));
+            return grid.Select(entry => (entry.Value.point, !entry.Key.nonCorner, entry.Key.distance, entry.Value.low));
         }
 
         // Points in plan by square cells, for the distance to the nearest: ring by ring out from the asked point's cell,
@@ -1109,21 +1122,60 @@ namespace SashaRX.UnityMeshLab
         {
             private readonly float _cell;
             private readonly Dictionary<Vector2Int, List<Vector2>> _cells = new Dictionary<Vector2Int, List<Vector2>>(GridKeyComparer.Cell2);
+            // Each point's height, beside it in its cell (0 for points given in plan only).
+            private readonly Dictionary<Vector2Int, List<float>> _heights = new Dictionary<Vector2Int, List<float>>(GridKeyComparer.Cell2);
             private Vector2Int _min = new Vector2Int(int.MaxValue, int.MaxValue), _max = new Vector2Int(int.MinValue, int.MinValue);
 
             public PlanIndex(IEnumerable<Vector2> points, float cell, CancellationToken cancel = default)
+                : this(points.Select(point => new Vector3(point.x, 0f, point.y)), cell, cancel)
+            {
+            }
+
+            // Points in the world, indexed by x and z; their heights are kept for LowestWithin.
+            public PlanIndex(IEnumerable<Vector3> points, float cell, CancellationToken cancel = default)
             {
                 _cell = Mathf.Max(.1f, cell);
-                foreach (var point in points)
+                foreach (var world in points)
                 {
                     cancel.ThrowIfCancellationRequested();
+                    var point = new Vector2(world.x, world.z);
                     var key = Key(point);
                     if (!_cells.TryGetValue(key, out var list))
+                    {
                         _cells[key] = list = new List<Vector2>();
+                        _heights[key] = new List<float>();
+                    }
                     list.Add(point);
+                    _heights[key].Add(world.y);
                     _min = Vector2Int.Min(_min, key);
                     _max = Vector2Int.Max(_max, key);
                 }
+            }
+
+            // The lowest height of the points within radius in plan of the point; +infinity when none is.
+            public float LowestWithin(Vector2 point, float radius, CancellationToken cancel)
+            {
+                float lowest = float.PositiveInfinity;
+                if (_cells.Count == 0 || float.IsNaN(radius) || float.IsInfinity(radius))
+                    return lowest;
+                var from = Key(point - Vector2.one * radius);
+                var to = Key(point + Vector2.one * radius);
+                from = Vector2Int.Max(from, _min);
+                to = Vector2Int.Min(to, _max);
+                float reach = radius * radius;
+                for (int cx = from.x; cx <= to.x; cx++)
+                    for (int cz = from.y; cz <= to.y; cz++)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        var key = new Vector2Int(cx, cz);
+                        if (!_cells.TryGetValue(key, out var list))
+                            continue;
+                        var heights = _heights[key];
+                        for (int k = 0; k < list.Count; k++)
+                            if ((list[k] - point).sqrMagnitude <= reach)
+                                lowest = Mathf.Min(lowest, heights[k]);
+                    }
+                return lowest;
             }
 
             private Vector2Int Key(Vector2 point) => Vector2Int.FloorToInt(point / _cell);

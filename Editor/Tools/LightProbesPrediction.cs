@@ -258,8 +258,11 @@ namespace SashaRX.UnityMeshLab
             // Read once per layout, so a frame is drawn against one set of them.
             if (Event.current.type == EventType.Layout || predictionDraft == null)
                 ReadPredictionDraft(shown);
+            // Not in the draft: these buttons leave them alone, but a write to their group replaces them (the draft is what is written).
             if (predictionMissing > 0)
-                UiStatus.Note($"{MeshValidation.Plural(predictionMissing, "baked probe is", "baked probes are")} not in the draft: left as they are.");
+                UiStatus.Message(UiState.Warning, $"{MeshValidation.Plural(predictionMissing, "baked probe is", "baked probes are")} not in the draft. "
+                    + "Taking out and adding here leave them alone, but writing the draft to their group replaces them: Load the group into the "
+                    + "draft first to keep them, or write the draft as a new group.");
             // Side by side where the pane holds both, one under the other in a narrow one; never stretched across the pane.
             if (UiFlow.Joined(UiColumns.ResultWidth, UiTheme.ToolbarJoinWidth))
             {

@@ -481,7 +481,8 @@ The draft is the set of probes between a result and a group. It is kept per
 scene under `Library/` and survives closing the editor.
 
 * **Take Result** puts the calculated probes into the draft. Probes you added,
-  moved or pinned stay, and a place you deleted a probe from stays empty.
+  moved or pinned stay, and a place you deleted a probe from stays empty. Two
+  probes of the result closer than 0.1 m come in once.
 * **Load** brings in the probes of the `LightProbeGroup` selected in the
   Hierarchy, to edit them and write them back.
 * **Clear** empties the draft (Undo brings it back).
@@ -503,7 +504,11 @@ in. It goes by the geometry of that Calculate and adds or removes nothing.
 ### Write
 
 **Write to** is the `LightProbeGroup` whose probes the draft replaces; empty
-makes a new group at the root of the scene. Writing is one Undo step. Other probe
+makes a new group at the root of the scene. The draft is what the group holds
+after the write: when it does not hold some of the group's probes (probes added
+at the gaps after a bake into a draft that never loaded the group), the panel
+says how many the write takes away. Load the group into the draft first to keep
+them, or write the draft as a new group beside it. Writing is one Undo step. Other probe
 groups of the scene are listed with a warning: they stay and are blended with
 the new one, and the tab does not touch them, so switch off or delete the ones
 no longer needed yourself.
