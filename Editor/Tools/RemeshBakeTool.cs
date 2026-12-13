@@ -882,7 +882,7 @@ namespace SashaRX.UnityMeshLab
                     "source's scale instead. Keep-hierarchy saves always carry the scale on the root.", settings.normalizeSize);
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
                 var fbxSettings = FbxWriteSettings.FromProject();
-                UiStatus.Note("FBX output: " + fbxSettings.FormatName + (fbxSettings.EmbedTextures ? ", embedded textures" : ", external textures"));
+                UiStatus.Note("FBX output: " + fbxSettings.FormatName + ", external textures");
                 if (UiActions.Button("FBX export settings…", "Open Project Settings > Mesh Lab.")) SettingsService.OpenProjectSettings("Project/Mesh Lab");
 #else
                 UiStatus.Note("Install com.unity.formats.fbx for FBX export.");

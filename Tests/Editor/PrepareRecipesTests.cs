@@ -238,6 +238,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void Settings_GiveARecipeFromBeforeSceneCleanupAllOfItAndKeepItsOtherChoices()
+        {
+            var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
+            owned.Add(settings);
+            JsonUtility.FromJsonOverwrite("{\"recipesVersion\":4}", settings);
+            var recipe = settings.recipes[0];
+            recipe.fixScene = FbxSceneFaults.None;           // as a recipe saved before the field loads
+            recipe.prefabLodComponents = false;              // a choice made after version 4
+
+            Assert.IsTrue(settings.MigrateRecipes());
+
+            Assert.AreEqual(FbxSceneFaults.All, recipe.fixScene);
+            Assert.IsFalse(recipe.prefabLodComponents, "a later choice is kept");
+            Assert.AreEqual(FbxSceneFaults.All, ((FixStep)recipe.Steps()[1]).Scene);
+        }
+
+        [Test]
         public void Settings_GiveARecipeFromBeforeFixTheStepOnce()
         {
             var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();

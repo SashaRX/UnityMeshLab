@@ -334,7 +334,11 @@ namespace Autodesk.Fbx
         public static FbxNode Create(FbxObject container, string name) => new FbxNode();
         public FbxNodeAttribute SetNodeAttribute(FbxNodeAttribute attribute) => attribute;
         public bool AddChild(FbxNode node) => true;
+        public void SetVisibility(bool visible) { }
     }
+    public class FbxCamera : FbxNodeAttribute { public static FbxCamera Create(FbxObject container, string name) => new FbxCamera(); }
+    public class FbxLight : FbxNodeAttribute { public static FbxLight Create(FbxObject container, string name) => new FbxLight(); }
+    public class FbxNull : FbxNodeAttribute { public static FbxNull Create(FbxObject container, string name) => new FbxNull(); }
     public class FbxNodeAttribute : FbxObject {
         public int GetNodeCount() => 0;
         public FbxNode GetNode(int index) => null;

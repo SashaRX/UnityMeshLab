@@ -5,7 +5,11 @@ using Autodesk.Fbx;
 
 namespace SashaRX.UnityMeshLab
 {
-    /// <summary>One project export policy shared by document edits, rebuilds and Remesh.</summary>
+    /// <summary>
+    /// One project export policy shared by document edits, rebuilds and Remesh. Mesh Lab never
+    /// embeds textures in a file it writes for the user: embedded media leave as files beside
+    /// the model. Only an import probe keeps a source's embedded media (<see cref="EmbedTextures"/>).
+    /// </summary>
     internal readonly struct FbxWriteSettings
     {
         internal readonly bool Binary, EmbedTextures;
@@ -17,12 +21,8 @@ namespace SashaRX.UnityMeshLab
             EmbedTextures = binary && embedTextures;
         }
 
-        internal static FbxWriteSettings FromProject(bool? embedTextures = null)
-        {
-            var settings = MeshLabProjectSettings.Instance;
-            return new FbxWriteSettings(settings.fbxFormat != MeshLabFbxFormat.ASCII,
-                embedTextures ?? settings.embedFbxTextures);
-        }
+        internal static FbxWriteSettings FromProject()
+            => new FbxWriteSettings(MeshLabProjectSettings.Instance.fbxFormat != MeshLabFbxFormat.ASCII, false);
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         internal int WriterFormat(FbxManager manager)
