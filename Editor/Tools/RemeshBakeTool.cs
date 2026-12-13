@@ -801,7 +801,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (foil)
                     UiStatus.Note("Foil cuts its own islands: the cutting options here do not apply. Max island area and border still limit Merge charts, " +
-                        "and the packing options apply only when xatlas packs: after Merge charts, or when Final packing has xatlas place the islands.");
+                        "and the packing options apply only when xatlas packs: after Merge charts, under Final packing Xatlas, " +
+                        "and under Auto when xatlas packs again (a gap under Atlas padding, or more padding than foil can leave).");
                 if (UiActions.Button("Recommended xatlas settings", "Apply tested island-growth and packing defaults."))
                 {
                     settings.ApplyDefaultXatlasSettings();

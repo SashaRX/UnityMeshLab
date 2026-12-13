@@ -849,9 +849,9 @@ namespace SashaRX.UnityMeshLab
                 $", {vertices:N0} vertices.";
         }
 
-        // The worker's result, or, once Cancel was pressed and the worker has not ended within
-        // UiJob.CancelSeconds, OperationCanceledException with the worker left behind: it ends on its own,
-        // nothing of it is used, and scripts reload once it has. Main thread (LeaveBehind is).
+        // The worker's result, or, once Cancel was pressed, OperationCanceledException: a worker that has not
+        // ended within UiJob.CancelSeconds is left behind (it ends on its own, nothing of it is used, and scripts
+        // reload once it has), and one that ends within them is not used either. Main thread (LeaveBehind is).
         static async Task<T> UntilCancelled<T>(Task<T> work, CancellationToken token, string phase)
         {
             var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -862,7 +862,9 @@ namespace SashaRX.UnityMeshLab
                 UiJob.LeaveBehind("Remesh & Bake", phase, work, new CancellationTokenSource());
                 throw new OperationCanceledException(token);
             }
-            return await work;
+            // Ended within the grace period, but after Cancel: its result is not used either (its fault observed).
+            if (work.IsFaulted) _ = work.Exception;
+            throw new OperationCanceledException(token);
         }
 
         async Task RunBake(GameObject root, RemeshSettings options, CancellationToken token)
