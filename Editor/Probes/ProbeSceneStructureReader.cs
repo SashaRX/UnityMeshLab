@@ -29,6 +29,9 @@ namespace SashaRX.UnityMeshLab
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var renderers = new List<MeshRenderer>();
             var behaviours = new List<MonoBehaviour>();
+            // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
+            var within = new Dictionary<Transform, bool>();
+            var path = new List<Transform>();
             // Each level of the walk: an object's node and the next of its children to read.
             var stack = new Stack<(Transform parent, int node, int next)>();
             foreach (var root in scene.GetRootGameObjects())
@@ -67,9 +70,11 @@ namespace SashaRX.UnityMeshLab
                 node.room = rules.IsZone(transform);
                 node.shellContainer = rules.Areas != null && rules.Areas.ShellObjects.Contains(transform);
                 node.openGround = !node.room && rules.IsOpenGround(transform);
-                node.model = transform.TryGetComponent<MeshRenderer>(out _) || transform.TryGetComponent<LODGroup>(out _);
+                // A mesh switched off is not drawn and not baked: its object is a folder like any other, read through.
+                node.model = (transform.TryGetComponent<MeshRenderer>(out var own) && own.enabled) || transform.TryGetComponent<LODGroup>(out _);
                 if (node.model || node.openGround)
                 {
+                    within.Clear();
                     transform.GetComponentsInChildren(false, renderers);
                     foreach (var renderer in renderers)
                     {
@@ -91,11 +96,29 @@ namespace SashaRX.UnityMeshLab
                 return read.Nodes.Count - 1;
             }
 
+            // Whether an object under a model is ignored, itself or under an ignored one, up to the model. A model's renderers
+            // share their parents, so each object is asked once. A loop up the parents, not a call per level: a deep hierarchy
+            // must not run out of stack.
             bool IgnoredWithin(Transform child, Transform root)
             {
-                for (var current = child; current != null && current != root; current = current.parent)
-                    if (Ignored(current)) return true;
-                return false;
+                path.Clear();
+                bool ignored = false;
+                for (var at = child; at != null && at != root; at = at.parent)
+                {
+                    if (within.TryGetValue(at, out bool known))
+                    {
+                        ignored = known;
+                        break;
+                    }
+                    path.Add(at);
+                }
+                // Down from the topmost object not yet asked: an object is ignored when the one over it is, or by itself.
+                for (int i = path.Count - 1; i >= 0; i--)
+                {
+                    ignored = ignored || Ignored(path[i]);
+                    within[path[i]] = ignored;
+                }
+                return ignored;
             }
 
             // The object's own part of ProbeSceneRules.IsIgnored: what is over it was asked on the way down.
