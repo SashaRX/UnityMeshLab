@@ -21,15 +21,9 @@ namespace SashaRX.UnityMeshLab
 {
     internal static partial class FbxNodeRename
     {
-        /// <summary>An error after the FBX was replaced (in its import or the rebind): the file is already changed.</summary>
-        public sealed class WrittenException : Exception
-        {
-            public WrittenException(Exception inner) : base(inner.Message, inner) { }
-        }
-
         /// <summary>Whether <paramref name="error"/> came after the FBX was replaced.</summary>
-        internal static bool WrittenBefore(Exception error) => error is WrittenException
-            || error is AggregateException all && all.InnerExceptions.Any(e => e is WrittenException);
+        internal static bool WrittenBefore(Exception error) => error is FbxExport.PostCommitException
+            || error is AggregateException all && all.InnerExceptions.Any(e => e is FbxExport.PostCommitException);
 
         const int MeshClass = 43;
         const string MeshKind = "Mesh";
@@ -1229,7 +1223,7 @@ namespace SashaRX.UnityMeshLab
                 try { Imported(); }
                 catch (Exception ex) when (!(ex is OperationCanceledException) && !(ex is OutOfMemoryException))
                 {
-                    throw new WrittenException(ex);
+                    throw new FbxExport.PostCommitException(ex.Message, ex);
                 }
             }
 
