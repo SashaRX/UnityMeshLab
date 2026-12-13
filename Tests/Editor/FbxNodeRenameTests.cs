@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab.Tests
         // inside its node, the node itself turned 10° about X) with Peg (a quad) below it; with a stretch, Stretch (a quad
         // scaled 2, 3, 0.5 and turned 20° about Y) with Tip (a quad) below it.
         static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false, bool stretch = false,
-            bool duplicatePins = false, bool nestedHolder = false, string crateMeshName = "Crate")
+            bool duplicatePins = false, bool nestedHolder = false, string crateMeshName = "Crate", bool thirdPin = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -84,6 +84,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 Node(pin, "FirstPinMesh", Quad("FirstPinMesh", 20), 0);
                 var secondPin = Node(holder, "Pin", null, 100);
                 Node(secondPin, "SecondPinMesh", Quad("SecondPinMesh", 30), 0);
+                if (thirdPin)
+                    Node(Node(holder, "Pin", null, 200), "ThirdPinMesh", Quad("ThirdPinMesh", 40), 0);
             }
             var other = Node(root, "Other", otherSharesCrate ? crate : Quad("Other", 50), 600);
             if (nestedHolder)
@@ -758,25 +760,60 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AHierarchyWriteIsRefusedWhileTheFbxHoldsSameNamedSiblings()
+        public void SameNamedSiblingsImportWithANumberAfterTheFirst()
+        {
+            WriteModel(Path.GetFullPath(model), duplicatePins: true, thirdPin: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            // The names NameAsUnityImports gives the file: the import's own, which the draft and the IDs go by.
+            CollectionAssert.AreEqual(new[] { "Pin", "Pin 1", "Pin 2" },
+                Model.transform.Find("Holder").Cast<Transform>().Select(t => t.name).ToArray());
+        }
+
+        [Test]
+        public void RemovingADuplicateThenMovingItsNamesakeKeepsItsIdentityAndOverrides()
         {
             WriteModel(Path.GetFullPath(model), duplicatePins: true);
             AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
-            // Unity renames the second of two same-named siblings on import (Unity 6000.0: 'Pin', 'Pin 1').
             var holder = Model.transform.Find("Holder");
-            CollectionAssert.AreEqual(new[] { "Pin", "Pin 1" }, holder.Cast<Transform>().Select(t => t.name).ToArray());
-            byte[] before = File.ReadAllBytes(Path.GetFullPath(model));
+            CollectionAssert.AreEqual(new[] { "Pin", "Pin 1" }, holder.Cast<Transform>().Select(t => t.name).ToArray(),
+                "Unity imports the second of two same-named siblings with a number");
+            var second = holder.Find("Pin 1");
+            var survivingObject = Identity(second.gameObject);
+            var survivingMesh = Identity(second.Find("SecondPinMesh").GetComponent<MeshFilter>().sharedMesh);
+            string prefabPath = folder + "/DuplicateVariant.prefab";
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            try
+            {
+                var placed = instance.transform.Find("Holder/Pin 1");
+                Undo.RecordObject(placed.gameObject, "Duplicate test override");
+                placed.gameObject.SetActive(false);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(placed.gameObject);
+                Undo.AddComponent<BoxCollider>(placed.gameObject).size = new Vector3(2, 3, 4);
+                Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(instance, prefabPath));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(instance); }
+            string prefabBefore = File.ReadAllText(prefabPath);
+            // The steps as the draft makes them, by the names the import shows.
             var steps = new[]
             {
                 new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Holder[0]/Pin[0]" },
-                MoveHierarchyNode("Holder[0]/Pin 1[0]", "."),
+                MoveHierarchyNode("Holder[0]/Pin 1[0]", "."), AddHierarchyNode("Holder[0]", "Pin")
             };
 
-            var outcome = ApplyHierarchyWithImportCount(steps, 0);
+            var outcome = ApplyHierarchyWithImportCount(steps, 1);
 
-            Assert.IsFalse(outcome.Done);
-            StringAssert.Contains("two children named 'Pin'", outcome.refusal);
-            CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)), "a refused write leaves the FBX as it was");
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            var moved = Model.transform.Find("Pin 1");
+            Assert.IsNotNull(moved, "the moved node keeps the name it was seen under");
+            Assert.AreEqual(survivingMesh, Identity(moved.Find("SecondPinMesh").GetComponent<MeshFilter>().sharedMesh));
+            Assert.IsNull(Deep(Model.transform, "FirstPinMesh"));
+            Assert.IsNull(Model.transform.Find("Holder/Pin").GetComponent<MeshFilter>(), "the new node is empty");
+            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform;
+            Assert.IsFalse(saved.Find("Pin 1").gameObject.activeSelf);
+            Assert.AreEqual(new Vector3(2, 3, 4), saved.Find("Pin 1").GetComponent<BoxCollider>().size);
+            Assert.IsTrue(saved.Find("Holder/Pin").gameObject.activeSelf);
+            Assert.IsNull(saved.Find("Holder/Pin").GetComponent<BoxCollider>(), "Overrides must not attach to the newly added node");
+            AssertReferenceRebound(prefabPath, prefabBefore, survivingObject, Identity(moved.gameObject));
         }
 
         static PivotHierarchyDraft.Step AddHierarchyNode(string parent, string name)
