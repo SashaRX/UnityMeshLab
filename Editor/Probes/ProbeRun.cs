@@ -520,6 +520,7 @@ namespace SashaRX.UnityMeshLab
             if (failure != null)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             Result = run.ToResult(_scene.path, _zones);
+            NoteCoarseCells(Result.Layout, _zones);
             AddRoomCentres(Result.Candidates, Result.Layout);
         }
 
@@ -1147,8 +1148,7 @@ namespace SashaRX.UnityMeshLab
                 var sources = scene.Snapshot.Sources;
                 StageOf(turn, TrianglesStage);
                 var triangles = scene.Snapshot.BuildTriangles(token);
-                var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
-                    done => StageOf(turn, $"space: {done} done"));
+                var analysis = SpaceOf(names, triangles, scene, space, token, done => StageOf(turn, $"space: {done} done"));
                 StageOf(turn, "candidates: corners, openings, furniture, lamps, fill");
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index, scene.Lamps);
@@ -1162,6 +1162,57 @@ namespace SashaRX.UnityMeshLab
             public ProbeSpaceAnalysis Analysis;
             public List<ProbeCandidate> Candidates;
             public ProbeGeometryIndex Geometry;
+        }
+
+        // A room too large for one grid at the cell asked for is taken with a coarser cell, the same in each pass: the
+        // coarsest the cells of the limit allow, rounded up to the centimetre, up to CoarsestCell. Zones together are not
+        // coarsened: they go one at a time instead. Filled on the workers, read when the room's turn comes.
+        internal const float CoarsestCell = .25f;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, float> _coarseCells =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, float>(StringComparer.Ordinal);
+
+        private ProbeSpaceAnalysis SpaceOf(IReadOnlyList<string> names, ProbeTriangle[] triangles, Captured scene, ProbeSpaceSettings space,
+            CancellationToken token, Action<string> progress)
+        {
+            string room = names.Count == 1 ? names[0] : null;
+            if (room != null && _coarseCells.TryGetValue(room, out float known))
+                space = space.WithCell(known);
+            while (true)
+            {
+                try
+                {
+                    return ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token, progress);
+                }
+                catch (ProbeGridTooLargeException tooLarge) when (room != null)
+                {
+                    float cell = CoarserCell(space.CellSize, tooLarge.Cells, tooLarge.MaxCells);
+                    if (cell <= space.CellSize)
+                        throw new ProbeGridTooLargeException($"{tooLarge.Message} Even at {CoarsestCell} m cells it does not fit: the room's box is too large "
+                            + "for a room (a background or a whole level filed as a room?).", tooLarge.Cells, tooLarge.MaxCells);
+                    space = space.WithCell(cell);
+                    _coarseCells[room] = cell;
+                }
+            }
+        }
+
+        // The cell at which a grid of `cells` at `cell` would hold no more than `maxCells` (2 % to spare), rounded up to the
+        // centimetre; `cell` itself when that is over CoarsestCell or the numbers are not known.
+        internal static float CoarserCell(float cell, long cells, long maxCells)
+        {
+            if (cells <= 0 || maxCells <= 0 || cells <= maxCells)
+                return cell;
+            double wanted = cell * Math.Pow((double)cells / maxCells, 1.0 / 3.0) * 1.02;
+            float coarser = (float)(Math.Ceiling(wanted * 100.0 - 1e-6) / 100.0);
+            return coarser > CoarsestCell + 1e-6f || coarser <= cell ? cell : coarser;
+        }
+
+        // The rooms calculated with a coarser cell than asked, said in the notes.
+        private void NoteCoarseCells(ProbeLayoutReport layout, IEnumerable<string> rooms)
+        {
+            foreach (string room in rooms)
+                if (_coarseCells.TryGetValue(room, out float cell))
+                    layout.Notes.Add($"{room}: too large for one grid at {_settings.Space.CellSize} m: calculated at {cell} m cells (openings, corners and "
+                        + "walls less exact). Split it into smaller rooms for the full precision.");
         }
 
         // A calculation started by StartZone, finished here.
@@ -1359,7 +1410,7 @@ namespace SashaRX.UnityMeshLab
                     var watch = ProbeTimings.Measure(ProbeTimings.Space);
                     StageOf(room + 1, "the room's space");
                     var triangles = scene.Snapshot.BuildTriangles(token);
-                    var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
+                    var analysis = SpaceOf(new[] { rooms[room].Zone }, triangles, scene, space, token, null);
                     var answer = (analysis, new ProbeGeometryIndex(triangles, token));
                     watch.Dispose();
                     return answer;
@@ -1441,7 +1492,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The report of a room-by-room run: the final measurement of each room where pass 3 ran, else the room's own (marked).
-        private static ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates)
+        private ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates)
         {
             var layout = new ProbeLayoutReport();
             var done = rooms.Where(room => room.Error == null).ToList();
@@ -1473,6 +1524,7 @@ namespace SashaRX.UnityMeshLab
             }
             layout.MeanLeak /= Mathf.Max(1, layout.Points.Count);
             layout.Notes.AddRange(rooms.Where(room => room.Error != null).Select(room => $"{room.Zone}: not calculated, {room.Error}"));
+            NoteCoarseCells(layout, rooms.Where(room => room.Error == null).Select(room => room.Zone));
             int foreign = done.Sum(room => room.Foreign);
             layout.Notes.Insert(0, $"Put together from {done.Count} rooms calculated one at a time; copies and too close probes of neighbouring runs removed: {duplicates}"
                 + (foreign > 0 ? $", probes outside the reachable volume of their own room: {foreign}" : "") + "; the second pass ran with the neighbours' real probes.");

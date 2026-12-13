@@ -94,6 +94,51 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // A room alone too large for one grid at the cell asked for is calculated with a coarser cell, and the notes say so;
+        // rooms together go one at a time, each coarsened alone and at the same cell in both passes.
+        [Test]
+        public void ARoomTooLargeForOneGridIsCalculatedWithACoarserCell()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 300_000;
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNotEmpty(result.Accepted);
+                Assert.Greater(result.Analysis.Grid.CellSize, settings.Space.CellSize);
+                Assert.LessOrEqual((long)result.Analysis.Grid.SizeX * result.Analysis.Grid.SizeY * result.Analysis.Grid.SizeZ, settings.Space.MaxCells);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Area_A: too large for one grid", System.StringComparison.Ordinal)),
+                    string.Join("\n", result.Layout.Notes));
+            }
+
+            // Two rooms over the limit go one at a time, each at the cell it needs, in both passes.
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsNotNull(run.Result);
+                Assert.AreEqual(2, run.Result.Rooms.Count);
+                Assert.IsTrue(run.Result.Rooms.All(room => room.Error == null), string.Join("\n", run.Result.Rooms.Select(room => room.Error)));
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.Contains("too large for one grid")), string.Join("\n", run.Result.Layout.Notes));
+            }
+        }
+
+        [TestCase(.05f, 59_583_708L, 40_000_000L, .06f)]
+        [TestCase(.05f, 587_680_896L, 40_000_000L, .13f)]
+        [TestCase(.05f, 30_000_000L, 40_000_000L, .05f)]
+        [TestCase(.05f, 0L, 40_000_000L, .05f)]
+        [TestCase(.05f, 400_000_000_000L, 40_000_000L, .05f)]
+        public void TheCoarserCellHoldsTheGridWithinTheLimit(float cell, long cells, long maxCells, float expected)
+        {
+            Assert.AreEqual(expected, ProbeRun.CoarserCell(cell, cells, maxCells), 1e-5f);
+        }
+
         [Test]
         public void ReadingTheNextRoomAheadGivesTheSameProbes()
         {
