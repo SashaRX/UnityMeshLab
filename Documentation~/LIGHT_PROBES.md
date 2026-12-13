@@ -147,6 +147,11 @@ by three things a level's hierarchy shows whatever its naming:
   is read through to that room;
 * **names**: a folder named like the rooms beside it (`Area_3` next to `Area_0`
   and `Area_1`) is a room even when its walls are filed elsewhere.
+* **colliders**: a room it reads by its contents holds at least one collider
+  that stops the player, on its meshes or in a folder under it. Meshes with
+  nothing to stand on or bump into (background blocks, trees, billboards) are
+  scenery however much they look like a room. The rooms the rules name are
+  kept either way.
 
 The rooms the project's rules and the areas already name stay as they are. The
 section then shows how many rooms are named and how many it read itself (their
@@ -481,7 +486,8 @@ The draft is the set of probes between a result and a group. It is kept per
 scene under `Library/` and survives closing the editor.
 
 * **Take Result** puts the calculated probes into the draft. Probes you added,
-  moved or pinned stay, and a place you deleted a probe from stays empty.
+  moved or pinned stay, and a place you deleted a probe from stays empty. Two
+  probes of the result closer than 0.1 m come in once.
 * **Load** brings in the probes of the `LightProbeGroup` selected in the
   Hierarchy, to edit them and write them back.
 * **Clear** empties the draft (Undo brings it back).
@@ -503,7 +509,11 @@ in. It goes by the geometry of that Calculate and adds or removes nothing.
 ### Write
 
 **Write to** is the `LightProbeGroup` whose probes the draft replaces; empty
-makes a new group at the root of the scene. Writing is one Undo step. Other probe
+makes a new group at the root of the scene. The draft is what the group holds
+after the write: when it does not hold some of the group's probes (probes added
+at the gaps after a bake into a draft that never loaded the group), the panel
+says how many the write takes away. Load the group into the draft first to keep
+them, or write the draft as a new group beside it. Writing is one Undo step. Other probe
 groups of the scene are listed with a warning: they stay and are blended with
 the new one, and the tab does not touch them, so switch off or delete the ones
 no longer needed yourself.

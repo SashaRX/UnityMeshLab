@@ -41,6 +41,9 @@ namespace SashaRX.UnityMeshLab
         public bool model;
         // Its own renderers (a model's: with those under it): all, by shape, and those baked into the lightmaps.
         public int renderers, walls, slabs, shells, baked;
+        // The colliders that stop the player on it (a model's: with those under it); -1: not read (a node built by hand), taken
+        // as holding one.
+        public int colliders = -1;
         // The floor its own slabs and shells stand over: the sum of their boxes' footprints, m².
         public float floor;
         // The box around its own renderers.
@@ -120,6 +123,9 @@ namespace SashaRX.UnityMeshLab
         public float SlabWide = 1.5f, SlabNarrow = .9f;
         // A room holds at least this many pieces of shell, or one shell cast as one mesh.
         public int MinShellPieces = 3;
+        // A room found by its contents holds a collider that stops the player: meshes with none to stand on or bump into (a
+        // tree, a billboard, a background block) are scenery, however large. Rooms the rules name are kept either way.
+        public bool NeedsCollider = true;
         // A room's box is at least this wide and this tall, m.
         public float MinRoomSide = 1.5f, MinRoomHeight = 1.8f;
         // The floors and shells of a room stand over at least this share of its footprint.
@@ -246,6 +252,8 @@ namespace SashaRX.UnityMeshLab
         private struct Total
         {
             public int renderers, walls, slabs, shells, baked, rooms, shellNamed;
+            // Colliders that stop the player; a node built by hand counts as one.
+            public int colliders;
             public float floor;
             public bool hasBounds;
             public Bounds bounds;
@@ -281,6 +289,7 @@ namespace SashaRX.UnityMeshLab
                 var node = nodes[i];
                 ref var total = ref totals[i];
                 total.renderers += node.renderers;
+                total.colliders += node.colliders < 0 ? 1 : node.colliders;
                 total.walls += node.walls;
                 total.slabs += node.slabs;
                 total.shells += node.shells;
@@ -296,6 +305,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 ref var up = ref totals[node.parent];
                 up.renderers += total.renderers;
+                up.colliders += total.colliders;
                 up.walls += total.walls;
                 up.slabs += total.slabs;
                 up.shells += total.shells;
@@ -316,6 +326,9 @@ namespace SashaRX.UnityMeshLab
                 if (size.y < settings.MinRoomHeight || Mathf.Min(size.x, size.z) < settings.MinRoomSide)
                     return false;
                 if (total.Pieces < settings.MinShellPieces && total.shells == 0)
+                    return false;
+                // Rooms the rules name, and what holds them, stand with or without a collider.
+                if (settings.NeedsCollider && total.colliders == 0 && !nodes[i].room && total.rooms == 0)
                     return false;
                 return total.floor >= settings.FloorShare * size.x * size.z;
             }

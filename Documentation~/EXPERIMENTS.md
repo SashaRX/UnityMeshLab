@@ -1,5 +1,230 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Synthetic reference: LOD0-match candidate with a gap allowance — 2026-12-12
+
+Measurement only, PR #868: one more candidate in `Tests/Editor/SyntheticLodReference.cs`,
+no production transfer/validator/reducer code changes.
+
+`candidate:lod0-match-1-texel-gap` raises a face when its LOD0 match in texels is over
+`1 + 2 * gap`, where `gap` is how far the face lies off LOD0 in texels of LOD0's lightmap
+there: the farthest of the three interior points from its nearest LOD0 point, times the
+mean texel density (root of lightmap area in texels over surface area) of the LOD0
+triangles they land on. A face with no LOD0 surface in reach is raised. A flat face of
+a coarse curved level floats off LOD0, so the nearest LOD0 point's UV2 is not exact
+there; the plain 1-texel candidate raises such aligned faces. Rows with per-face
+output also carry `faceGapTexels`, so another factor can be read from a capture
+without a new run.
+
+Why a rule and not a classifier. Offline, outside Unity and outside the repo: 10
+shapes (the four stress sheets, box, sphere, barrier, cylinder, sphere with small
+pieces, ridged plate), LOD0 plus levels at 0.2 / 0.5 / 1 / 2 % error, kept and moved,
+the UV0 variants for transfers, the named controls plus 20 seeded random faults per
+baseline case (chart offsets 1.5 to 32 texels, patches of 1 to 40 faces moved 2 or 6
+texels, a chart scaled 0.9 to 1.1). 232 cases, 1390 samples, 1.1 M faces, atlas 1024.
+25 per-face features that need no reference (interior samples against LOD0, chart
+and neighbour agreement, the existing check flags). Label: wrong region against
+aligned. Trained on `lod0` and `kept` only, the shape family held out (sphere and
+sphere with pieces together, the sheets as one group), one seed per model.
+
+`kept`, mean over the 7 held-out groups, caught of wrong / raised on aligned:
+
+| Method | Transfers | Injected faults |
+|---|---|---|
+| LOD0 match over 1 texel | 100.0 % / 1.0 % | 99.1 % / 1.4 % |
+| the same with the gap allowance | 99.9 % / 0.3 % | 98.5 % / 0.3 % |
+| threshold tuned on the training shapes | 100.0 % / 2.2 % | 99.8 % / 2.3 % |
+| decision tree, depth 2 | 100.0 % / 1.8 % | 99.8 % / 1.8 % |
+| logistic regression | 100.0 % / 2.9 % | 99.7 % / 1.3 % |
+| MLP 16-8 | 99.2 % / 2.1 % | 99.4 % / 0.3 % |
+| boosted trees (upper bound) | 100.0 % / 1.8 % | 100.0 % / 1.8 % |
+
+- No classifier beats the 1-texel rule on a kind of shape it has not seen. With a
+  similar shape in training (each shape held out alone) they do cut false alarms
+  (boosted trees 100 % / 1.0 % on injected faults), which is not the case a new
+  model presents.
+- The allowance takes the worst false-alarm share of the 1-texel rule, sphere with
+  small pieces, from 6.1 % to 1.3 % on transfers and from 8.0 % to 1.2 % on injected
+  faults. Its cost is small faults on floating faces: a chart scaled by 2 % is caught
+  on 77 % of its wrong faces against 87 to 89 %, a single corner moved 2 texels on
+  84 % against 95 %.
+- `moved` is a different population: the reference (UV2 of the source vertex) is
+  itself 1 to 3 texels off the LOD0 projection, so every method raises aligned
+  faces there: 8.5 % / 11.2 % for the 1-texel rule, 4.0 % / 4.5 % with the
+  allowance, 10.7 to 19.4 % for the classifiers. On the clean reference of the
+  sphere the 1-texel rule raises 19 % of faces. Not changed here.
+- The existing per-face LOD0 match (1 % of the UV2 box) catches 14 to 17 % of the
+  2 % chart scale and 33 to 62 % of 2-texel patches.
+
+Not covered: the furniture corpus, artist-made LODs, thin close surfaces where the
+nearest LOD0 point is on another surface. The factor 2 is not tuned on real models.
+The scripts and the capture of this comparison are not part of the change.
+
+Validation: the 67 `SyntheticLod*` tests passed outside Unity in the throwaway
+NUnitLite runner described below (4 new on arrays). Over 978 422 faces of sphere,
+barrier and sphere with pieces the C# candidate and the offline rule differ on 13,
+all within 0.001 texel of the threshold. Not run in Unity yet.
+
+## Synthetic reference: independent UV0 and controlled UV2 faults — 2026-12-12
+
+Extension of PR #868 at `8b5b6b57781f94d8c7756d7fa4591f743dc4fc73`.
+Measurement only: no production transfer/validator/reducer code or game assets change.
+The original baseline still inherits UV0 and reference UV2 through `vertexSource`.
+`SyntheticLodStressCases` then independently changes the target UV0 and indexed seams,
+while freezing its lightmap answer and retaining each corner's source provenance.
+
+Variants: non-integer offset, anisotropic scale, mirrored shells, added seams,
+removed seams, moved seams and their combination. Removal is a real index weld
+only where position, normal and reference UV2 agree; movement joins the old seam
+and makes a new geometric partition. Inapplicable removals/movements are not
+reported as no-op variants. The public sources are two-chart sheets, a mirrored
+reference chart, a texture seam inside a continuous lightmap chart and a 4096:1
+thin strip with an isotropic, nonzero reference. Box/sphere levels at 1/2 % error
+exercise both kept and moved positions after actual native reduction.
+
+`SyntheticLodReferenceControls` starts from a copy of the independent reference,
+not a transfer result. It offsets one chart by 0.125 / 0.25 / 0.5 / 1 / 2 texels,
+moves one shared corner by 2 texels, mirrors/collapses a chart, moves it out of
+bounds, or overlaps another chart. Affected faces are recorded explicitly. Control
+UV2 is not clamped. `sampleKind=transfer/reference/injected`, `scenario`, `geometry`
+and `injection` keep these populations separate in `synthetic_reference.py`.
+
+The harness now also calls the existing `DetectUv2Overlaps`: `Validate` alone
+never ran that check. Controls have no transfer diagnostics, so `shell-status`,
+`validator:Stretched` and auto-tune are unavailable, not clean. Other checks are
+recomputed on the submitted UV2. Overlap without diagnostics treats all shell pairs
+as different-source; its existing 500,000 pair budget and inter-shell-only scope
+are unchanged. This extension does not duplicate the pending local capture fixes
+described on 2026-12-10 at 23:55 UTC (`fileCount`/unique models, require `measured`).
+
+### Observed results
+
+Actual execution outside Unity, using .NET 8, NUnitLite, managed engine host shims
+like `Tools~/CollisionBench` and the repository's unchanged Linux native library.
+Atlas 1024. **Not Unity EditMode results and not a private-corpus run.** The raw
+capture has 370 measured rows, 6 public sources, no errors and two expected
+no-lighter level skips (box at 2 %). These are repeated face observations across
+variants, not independent samples or counts of unique asset faces.
+
+| Population | Cases | Faces | Aligned | Shifted | Wrong region | Wrong caught | Wrong missed | Aligned raised |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Actual transfer | 62 | 6172 | 2018 | 1 | 4153 | 4153 | 0 | 1827 |
+| Unchanged reference | 62 | 6172 | 6172 | 0 | 0 | 0 | 0 | 5932 |
+| Injected controls | 246 | 1164 | 496 | 200 | 468 | 350 | 118 | 50 |
+
+Every face had a usable reference. In transfer rows, ten baseline cases have no
+wrong-region faces; the changed UV0 cases produce 988 wrong observations after
+offset, 977 after scale, 1006 after shell mirroring, 501 with added seams, 671 in
+the combined variant, 4 after seam removal and 6 after seam movement. Removal and
+movement each have one eight-face analytic case, not a large test population.
+
+| Check, actual transfer | TP | FN | FP | TN | Sensitivity | False-positive rate |
+|---|---:|---:|---:|---:|---:|---:|
+| Any existing check | 4153 | 0 | 1827 | 191 | 100 % | 90.54 % |
+| Validator | 3042 | 1111 | 1818 | 200 | 73.25 % | 90.09 % |
+| Shell status | 3842 | 311 | 1545 | 473 | 92.51 % | 76.56 % |
+| Geometric stretch | 1640 | 2513 | 62 | 1956 | 39.49 % | 3.07 % |
+| LOD0 match | 3916 | 237 | 405 | 1613 | 94.29 % | 20.07 % |
+| Candidate 1-texel match | 3920 | 233 | 562 | 1456 | 94.39 % | 27.85 % |
+
+Sensitivity is TP/(TP+FN) on wrong-region faces; FPR is FP/(FP+TN) on aligned
+faces. Shifted and unusable-reference faces are outside both denominators. These
+are location-agreement labels: a quality warning such as negative winding may
+still be meaningful on a UV2 that exactly matches its reference.
+
+The 100 % union sensitivity is not evidence of useful selectivity. Sphere supplies
+5904/6172 transfer observations and 4091/4153 wrong ones; all its 1812 aligned
+observations are flagged too. Without sphere the union has TP=62, FN=0, FP=15,
+TN=191 (7.28 % FPR), on a much smaller synthetic population. On the correct
+mirrored-reference control, Inverted alone flags 12/24 aligned observations;
+correct sheet/seam-sheet/thin-strip controls have no flags. Candidate 1 texel adds
+only four net TP but 157 net FP to LOD0 match in transfer rows.
+
+The controlled faults expose real misses. Chart offset by 2 texels: 100 wrong,
+12 flagged, **88 missed**; all 12 were already flagged by Inverted on their paired
+correct reference, so **no new existing-check warning** responds to that offset.
+The current LOD0-match threshold catches 0/100. Single-corner offset: 44 wrong,
+14 flagged, **30 missed**, only four newly flagged compared with the reference.
+Mirror, collapse, out-of-bounds and overlap controls are detected (100/100,
+100/100, 100/100 and 24/24 wrong respectively). Candidate 1 texel catches all
+injected wrong faces without FP in this analytic set; its curved-level FP above
+prevents interpreting that as a generally better threshold.
+
+The proposed stop rule still uses only baseline reduced transfer rows: six cases,
+zero wrong faces, hence **n/a**. Injected faults and UV0 variants never change that
+baseline decision population. No decision about training a detector is made.
+
+Validation: 63/63 standalone C# tests pass (27 original, 18 fixture, 18 stress),
+zero NUnit skips. Both final FBX-define compile variants pass with zero errors;
+their test-source copies match the checkout. Python: 43 tests, 42 pass, one
+optional SLIM skip. Identifier, main-thread and tool-dependency checks have no
+findings. Unity **6000.2.6f2** execution remains pending; the isolated-project
+command and the optional private-corpus stress switch are in
+`Tools~/FurnitureCorpus/README.md`, "Independent UV0 and known UV2 defects".
+
+## Transfer checks against a synthetic reference (measurement only) — 2026-12-10
+
+Step 1.0 of the plan for a detector of faces that read the wrong part of LOD0:
+before any network, measure what the existing checks already catch. Nothing in the
+transfer changes; the harness lives in `Tests/Editor/SyntheticLodReference.cs`.
+
+A level is reduced from LOD0 by the LOD core with lightmap seams kept
+(`reachRatio` off). Every vertex of the level is then a LOD0 vertex, and LOD0's
+UV2 at that vertex is the reference: it does not come from the transfer. LOD0's
+UV2 is transferred onto the level by `GroupedShellTransfer.TransferWithDiagnostics`
+(no hints, clamped) and each face is classed by its farthest corner: aligned
+≤ 0.25 texel, shifted ≤ 1, wrong region beyond. Faces across two LOD0 charts or
+folded in the reference are counted apart. Three profiles: `lod0` (LOD0 onto
+itself), `kept` (vertices in place, `update` off), `moved` (LOD Gen's default,
+vertices moved, channels from the source vertex). Checks counted per face: the
+validator and each of its issues, shell status not `Accepted`, face anisotropy
+past `AutoTuneScore.PerfectAnisotropy`, the `LightmapUvQuality.CompareLods`
+match per face (three samples, 1 % of the diagonal, 0.01 of LOD0's UV2 box), and
+as a candidate the same projection past 1 texel.
+
+Found while building it:
+
+- `LodChain` takes a level as light as its error allows; `ratios` are ceilings.
+  At 2 % of the diagonal the first level of a box goes 1200 → 12 triangles and of
+  the barrier 1546 → 52, and later levels are no lighter. The levels here are
+  therefore set apart by error (0.2 / 0.5 / 1 / 2 % of the diagonal, one chain
+  run each, ratio 1); flat shapes still give one level.
+- Six test shapes (barrier, box, cylinder, sphere, sphere with small pieces, two
+  boxes sharing one UV0), atlas 1024. `lod0`: 16648 faces measured, all aligned
+  (worst 9.2e-5 texel); 2 barrier faces have no reference (folded in LOD0's own
+  UV2). `kept`, 14 levels: 8289 faces, all aligned to the bit. `moved`, 14
+  levels: 6682 faces, 5 in the wrong region (worst 1.9 texels), all on one level
+  (sphere with small pieces at 2 %). Two boxes on one UV0 do not confuse the
+  transfer. A level that keeps LOD0's vertices and UV0 is the easy case for a
+  transfer that matches by UV0: these shapes give almost no wrong faces to catch.
+- False alarms are what the shapes do show. On `lod0` 11516 of 16648 aligned
+  faces are raised by some check. `Inverted` tests UV2 winding alone and the
+  cylinder's and spheres' own UV2 is wound that way (544 of 576, 3968 of 3968,
+  6960 of 6960 on LOD0 onto itself). On the plain sphere every face sits in a shell
+  that is not `Accepted` although its UV2 is exact. The per-face LOD0 match raises aligned
+  faces of coarse curved levels (sphere at 2 %: 49 of 194 kept, 109 of 182 moved),
+  where a flat face's interior is far from the LOD0 surface it is projected to.
+- The 5 wrong faces were raised by `Inverted` and shell status, which raise every
+  face of that level, by the LOD0 match on 3 and by the 1-texel candidate on 2.
+  None was missed by all, on a sample too small to read.
+
+Not answered: the share of wrong-region faces the checks miss on real models.
+That needs `SyntheticLodReferenceCorpusTests` on the private furniture corpus
+(`Tools~/FurnitureCorpus/README.md`, "Synthetic reference") and
+`synthetic_reference.py` over its capture. If the corpus also gives next to no
+wrong faces on these profiles, the synthetic levels are too easy and the
+measurement needs targets whose UV0 differs from LOD0's, as hand-made LODs' does.
+That initial snapshot did not include them; the 2026-12-12 extension above does.
+The thresholds (0.25 and 1 texel) and the 10 %
+stop rule are proposals.
+
+Validation: `compile_check.py` passes for both FBX-define variants. The 27 tests
+of `SyntheticLodReferenceTests` (9 on arrays, 18 over the shapes) passed outside
+Unity in a throwaway NUnitLite runner built like `Tools~/CollisionBench`, with
+stand-ins for `Mesh` and the native xatlas library loaded; the runner is not part
+of this change and the numbers above come from it. `Tools~/FurnitureCorpus`
+unittest passes (7 new tests). Native Unity EditMode execution is pending; the
+corpus test has not been run anywhere.
+
 ## Repack: charts partly collapsed in UV0 reach the density — 2026-12-06
 
 Univer_Interior_Core LOD0 (log v1.2.243, SM_Univer_A_Interior_Blocking): the
