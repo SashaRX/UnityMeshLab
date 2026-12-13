@@ -180,6 +180,58 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // A model of several files: SaveModelSteps writes every file first, imports them together, then relinks.
+        // Stopped before that import (Cancel), every file written so far is put back, bytes and .meta alike.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SaveOfSeveralFilesImportsThemTogetherAndAStopBeforeTheImportPutsThemBack(bool stop)
+        {
+            var sources = new[] { Source("TogetherA"), Source("TogetherB") };
+            var context = new UvToolContext();
+            var before = new Dictionary<string, (byte[] file, byte[] meta)>();
+            foreach (var source in sources)
+            {
+                var working = Object.Instantiate(source.entry.fbxMesh); owned.Add(working);
+                working.name = source.entry.fbxMesh.name;
+                working.colors32 = Enumerable.Repeat(new Color32(200, 10, 30, 255), working.vertexCount).ToArray();
+                source.entry.originalMesh = working;
+                source.entry.meshFilter.sharedMesh = working;
+                context.MeshEntries.Add(source.entry);
+                before[source.path] = (File.ReadAllBytes(source.path), File.ReadAllBytes(source.path + ".meta"));
+            }
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path;
+            IReadOnlyList<string> written = null;
+            bool Changed(string path) => !File.ReadAllBytes(path).SequenceEqual(before[path].file);
+            using (var save = context.Assets.SaveModelSteps(true, files => written = files))
+            {
+                while (save.MoveNext())
+                {
+                    if (!stop || !sources.All(s => Changed(s.path))) continue;
+                    // Both files are on disk and wait for their import: the second file's steps have just parked.
+                    foreach (var source in sources)
+                        Assert.AreEqual(new Color32(20, 40, 60, 255), AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single().colors32[0],
+                            "Not imported yet: the files are imported together after the last write.");
+                    break;
+                }
+            }
+            foreach (var source in sources)
+            {
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single();
+                if (stop)
+                {
+                    CollectionAssert.AreEqual(before[source.path].file, File.ReadAllBytes(source.path), "Put back as it was.");
+                    CollectionAssert.AreEqual(before[source.path].meta, File.ReadAllBytes(source.path + ".meta"), "Its .meta too.");
+                    Assert.AreEqual(new Color32(20, 40, 60, 255), imported.colors32[0]);
+                }
+                else
+                {
+                    Assert.AreEqual(new Color32(200, 10, 30, 255), imported.colors32[0], $"{source.path}: written and imported");
+                }
+            }
+            if (stop) Assert.IsNull(written, "A save stopped before its end reports nothing.");
+            else CollectionAssert.AreEquivalent(sources.Select(s => s.path), written);
+        }
+
         [TestCase(false, false)] [TestCase(true, false)]
         [TestCase(false, true)] [TestCase(true, true)]
         public void ContextRefreshRestoresOnlyMatchingReverseProvenance(bool lod, bool staleUv)

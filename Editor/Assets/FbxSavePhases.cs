@@ -49,6 +49,25 @@ namespace SashaRX.UnityMeshLab
             return current;
         }
 
+        /// <summary>
+        /// The save timed now waits (a file of a batch waits for the batch's import while the other files are written):
+        /// nothing is timed meanwhile, and the next save may time itself. <see cref="Unpark"/> takes it up again.
+        /// </summary>
+        internal static FbxSavePhases Park()
+        {
+            var parked = current;
+            current = null;
+            return parked;
+        }
+
+        /// <summary>The save <see cref="Park"/> set aside goes on: the time it waited belongs to <paramref name="phase"/>.</summary>
+        internal static void Unpark(FbxSavePhases parked, string phase)
+        {
+            if (parked == null || current != null) return;
+            current = parked;
+            parked.Add(phase);
+        }
+
         /// <summary>The time since the last mark (or the start) belongs to <paramref name="phase"/>.</summary>
         internal static void Mark(string phase) => current?.Add(phase);
 

@@ -1,0 +1,235 @@
+// ModelImportBatch.cs — the files of a save written first, then imported together.
+//
+// A save of several FBX files (a model of several files, a run over several models) wrote and
+// imported one file after another: each import a pass of the asset database of its own, one
+// model at a time. With a batch the save has two stages. First every file is written: a file's
+// steps run until its file is on disk and its import settings are set, then wait (Wait) while
+// the next file's steps run. Then the waiting files are imported in one pass (ImportAll):
+// StartAssetEditing, an import of each, StopAssetEditing, which with Parallel Import on imports
+// the models side by side in Unity's import workers. Then each file's steps go on after their
+// import (the scene relinked, the sidecar and the welds following the written file), in order.
+//
+// Until the import the save can still be taken back: each file is kept before its write (Keep),
+// and a file whose steps are stopped while they wait (Cancel, an error in another file) gets its
+// bytes and its .meta back, whole (WholeFile), as if it had never been written. From the import
+// on, the save goes to its end. While the files wait, the editor does not import them on its own
+// (auto refresh is held off); an import of a waiting file that happens anyway (an explicit
+// refresh) is followed by the batch's own, with the same marks.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class ModelImportBatch : IDisposable
+    {
+        /// <summary>A file's copy from before its write: the batch puts it back when the file's steps stop before the import.</summary>
+        internal sealed class Kept
+        {
+            internal string path;
+            internal string file;
+            internal string meta;
+            internal bool hadMeta;
+        }
+
+        /// <summary>A written file waiting for the batch's import.</summary>
+        internal sealed class Ticket
+        {
+            internal readonly string path;
+            internal readonly Action<string, ImportAssetOptions> import;
+            internal readonly Kept kept;
+            /// <summary>The file's import asked Uv2AssetPostprocessor to skip its sidecar (the FBX holds what it would replay).</summary>
+            internal readonly bool overwriteMark;
+
+            /// <summary>The import ran (or failed: <see cref="Error"/>): the file's steps go on after it.</summary>
+            internal bool Over { get; set; }
+            /// <summary>What the file's import threw, null when it ran.</summary>
+            internal Exception Error { get; set; }
+            internal bool RolledBack { get; set; }
+
+            internal Ticket(string path, Action<string, ImportAssetOptions> import, Kept kept, bool overwriteMark)
+            {
+                this.path = path;
+                this.import = import;
+                this.kept = kept;
+                this.overwriteMark = overwriteMark;
+            }
+        }
+
+        // Where the files are kept until the import: Library/MeshLab/SaveBatch/<batch>.
+        readonly string folder = Path.Combine(Path.GetDirectoryName(UnityEngine.Application.dataPath) ?? ".", "Library", "MeshLab", "SaveBatch",
+            Guid.NewGuid().ToString("N"));
+        readonly List<Ticket> tickets = new List<Ticket>();
+        bool autoRefreshHeld;
+        bool imported;
+
+        /// <summary>Holds off the editor's auto refresh until the batch is disposed: a written file waits for the batch's import.</summary>
+        internal ModelImportBatch()
+        {
+            AssetDatabase.DisallowAutoRefresh();
+            autoRefreshHeld = true;
+        }
+
+        /// <summary>Files waiting for the import, not yet imported or put back.</summary>
+        internal int Waiting
+        {
+            get
+            {
+                int n = 0;
+                foreach (var t in tickets) if (!t.Over && !t.RolledBack) n++;
+                return n;
+            }
+        }
+
+        /// <summary>Whether <see cref="ImportAll"/> has run: no file waits any more, a later one is imported on its own.</summary>
+        internal bool Imported => imported;
+
+        /// <summary>
+        /// Keeps <paramref name="path"/> (the file and its .meta) before its write, so the batch can put it back. A file
+        /// that does not exist yet is kept as missing: putting it back deletes it.
+        /// </summary>
+        internal Kept Keep(string path)
+        {
+            var kept = new Kept { path = path };
+            Directory.CreateDirectory(folder);
+            string name = Hash128Of(path);
+            string full = Path.GetFullPath(path);
+            if (File.Exists(full))
+            {
+                kept.file = Path.Combine(folder, name + ".file");
+                File.Copy(full, kept.file, true);
+            }
+            string meta = full + ".meta";
+            if (File.Exists(meta))
+            {
+                kept.meta = Path.Combine(folder, name + ".meta");
+                File.Copy(meta, kept.meta, true);
+                kept.hadMeta = true;
+            }
+            return kept;
+        }
+
+        /// <summary>
+        /// The file at <paramref name="path"/> is written and waits for the batch's import, which
+        /// <paramref name="import"/> runs (null: AssetDatabase.ImportAsset). Its steps wait while
+        /// <see cref="Ticket.Over"/> is false, and put the file back (<see cref="RollBack"/>) when stopped before it.
+        /// </summary>
+        internal Ticket Wait(string path, Kept kept, Action<string, ImportAssetOptions> import = null)
+        {
+            if (imported) throw new InvalidOperationException("The batch's files were imported already; a file written later imports on its own.");
+            var ticket = new Ticket(path, import, kept, Uv2AssetPostprocessor.fbxOverwritePaths.Contains(path));
+            tickets.Add(ticket);
+            return ticket;
+        }
+
+        /// <summary>
+        /// Imports the waiting files in one pass of the asset database. Each file's failure is its own (its ticket's
+        /// <see cref="Ticket.Error"/>); the files' sidecar marks are taken back after the pass.
+        /// </summary>
+        internal void ImportAll()
+        {
+            imported = true;
+            var due = new List<Ticket>();
+            foreach (var t in tickets) if (!t.Over && !t.RolledBack) due.Add(t);
+            if (due.Count == 0) return;
+            // An import of a waiting file meanwhile (an explicit refresh) took its one-shot mark: the batch's import has it again.
+            foreach (var t in due)
+                if (t.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Add(t.path);
+            ReleaseAutoRefresh();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            AssetDatabase.StartAssetEditing();
+            try
+            {
+                foreach (var t in due)
+                {
+                    try
+                    {
+                        if (t.import != null) t.import(t.path, ImportAssetOptions.ForceUpdate);
+                        else AssetDatabase.ImportAsset(t.path, ImportAssetOptions.ForceUpdate);
+                    }
+                    catch (Exception error) { t.Error = error; }
+                }
+            }
+            finally
+            {
+                AssetDatabase.StopAssetEditing();
+                foreach (var t in due)
+                {
+                    if (t.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Remove(t.path);
+                    t.Over = true;
+                }
+                UvtLog.Info(FormattableString.Invariant($"[FBX Export] {due.Count} written file(s) imported together in {clock.Elapsed.TotalSeconds:F2} s."));
+            }
+        }
+
+        /// <summary>
+        /// Puts the file of <paramref name="ticket"/> back as it was before its write (its steps stopped before the import):
+        /// its bytes and its .meta, each whole, and its sidecar mark taken back.
+        /// </summary>
+        internal void RollBack(Ticket ticket)
+        {
+            if (ticket == null || ticket.Over || ticket.RolledBack) return;
+            ticket.RolledBack = true;
+            if (ticket.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Remove(ticket.path);
+            PutBack(ticket.kept);
+        }
+
+        /// <summary>Puts a kept file back (the file's own steps stopped after its write, before it waited).</summary>
+        internal static void PutBack(Kept kept)
+        {
+            if (kept == null) return;
+            string full = Path.GetFullPath(kept.path);
+            try
+            {
+                if (kept.file != null) WholeFile.WriteAllBytes(full, File.ReadAllBytes(kept.file));
+                else if (File.Exists(full)) File.Delete(full);
+                bool settingsChanged = false;
+                if (kept.hadMeta)
+                {
+                    byte[] meta = File.ReadAllBytes(kept.meta);
+                    settingsChanged = !File.Exists(full + ".meta") || !SameBytes(meta, File.ReadAllBytes(full + ".meta"));
+                    if (settingsChanged) WholeFile.WriteAllBytes(full + ".meta", meta);
+                }
+                // The importer the save set up (Generate Lightmap UVs off, material remaps) reads its .meta again: the file
+                // is the one imported before, so this import brings back what was there.
+                if (settingsChanged) AssetDatabase.ImportAsset(kept.path, ImportAssetOptions.ForceUpdate);
+                UvtLog.Info($"[FBX Export] '{kept.path}' put back as it was before the save: the save stopped before its import.");
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Error($"[FBX Export] '{kept.path}' was written, and putting it back after the save stopped failed: {error.Message}. " +
+                    "The file holds the save; reimport it.");
+            }
+        }
+
+        static bool SameBytes(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        static string Hash128Of(string path) => UnityEngine.Hash128.Compute(path).ToString();
+
+        void ReleaseAutoRefresh()
+        {
+            if (!autoRefreshHeld) return;
+            autoRefreshHeld = false;
+            AssetDatabase.AllowAutoRefresh();
+        }
+
+        public void Dispose()
+        {
+            // A file still waiting (its steps never ended nor stopped) is put back too: nothing imports it any more.
+            foreach (var t in tickets) RollBack(t);
+            ReleaseAutoRefresh();
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Verbose($"[FBX Export] The copies kept for the save under '{folder}' could not be removed: {error.Message}");
+            }
+        }
+    }
+}
