@@ -994,8 +994,7 @@ namespace SashaRX.UnityMeshLab
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
-            // A change not read yet: the pivot is kept in the model's space of the last read, so the write waits for the next.
-            if (stale || maybeStale || pending) return "The model changed: reading it again";
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
@@ -1245,12 +1244,16 @@ namespace SashaRX.UnityMeshLab
             "it is the node's own, and the scenes and prefabs that use the model are rebound to the moved and renamed objects. Each step reimports " +
             "the model; a refused step stops the ones after it (those before it are written). The file cannot be undone.";
 
+        // A change not read yet: every write takes the model's space of the last read, so each waits for the next read.
+        string ReadingBlockedBy => stale || maybeStale || pending ? "The model changed: reading it again" : null;
+
         string HierarchyBlockedBy()
         {
             if (!draft.Changed) return "Edit the hierarchy first: drag a node, rename one or add an empty node";
             if (renaming >= 0) return "Finish the name being typed";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             draft.Steps(out string refusal);
@@ -1430,6 +1433,7 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
             if (PivotMove.IsNoMove(pivot, Bounds)) return "Pick the new pivot first: click a point in the 3D view or the Scene view";
