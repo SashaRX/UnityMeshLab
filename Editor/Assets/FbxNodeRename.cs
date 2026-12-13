@@ -2196,8 +2196,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── Open scenes ──
 
-        // Files rewritten in their text are imported, in the commit's one call (Unity's import cannot be split), and a
-        // loaded scene among them opened again from its file.
+        // Files rewritten in their text are imported one after another, inside the commit stage's one main-thread call
+        // (Unity's import cannot be split), and a loaded scene among them opened again from its file.
         static void ImportRewritten(List<string> rewritten)
         {
             foreach (string file in rewritten) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);

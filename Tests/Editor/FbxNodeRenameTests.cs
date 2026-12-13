@@ -835,13 +835,8 @@ namespace SashaRX.UnityMeshLab.Tests
             shown.position = new Vector3(5, 0, 0);
             EditorSceneManager.SaveScene(scene, folder + "/Level.unity");
 
-            List<Vector3> World(Transform root, string name)
-            {
-                var t = Deep(root, name);
-                return t.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => t.TransformPoint(v)).ToList();
-            }
-            var crateBefore = World(shown, "Crate");
-            var pinBefore = World(shown, "Pin");
+            var crateBefore = WorldPoints(shown, "Crate");
+            var pinBefore = WorldPoints(shown, "Pin");
             var markerBefore = Deep(shown, "Marker").position;
             var shownBox = shown.GetComponent<BoxCollider>();
             var boxBefore = (shown.TransformPoint(shownBox.center), Vector3.Scale(shown.lossyScale, shownBox.size));
@@ -853,7 +848,7 @@ namespace SashaRX.UnityMeshLab.Tests
             shown = SceneManager.GetActiveScene().GetRootGameObjects()[0].transform;
             Assert.That(Vector3.Distance(shown.localScale, own), Is.LessThan(1e-5f), "the prefab holds the model at its own scale");
             Assert.That(Deep(Model.transform, "Holder").localPosition.x, Is.EqualTo(pinX * 2).Within(1e-4f), "the nodes' places grew in the file");
-            foreach (var (before, after) in new[] { (crateBefore, World(shown, "Crate")), (pinBefore, World(shown, "Pin")) })
+            foreach (var (before, after) in new[] { (crateBefore, WorldPoints(shown, "Crate")), (pinBefore, WorldPoints(shown, "Pin")) })
             {
                 Assert.AreEqual(before.Count, after.Count);
                 for (int i = 0; i < before.Count; i++)

@@ -63,16 +63,18 @@ namespace SashaRX.UnityMeshLab
             plan.afterImport = () =>
             {
                 int before = outcome.warnings.Count;
+                // The levels above the holder that set the model's scale again keep it, divided by the one baked: right
+                // whatever becomes of the holder, so done first.
+                var rescaled = RescaleAbove(modelPath, holder, outcome.warnings);
                 try { Rescale(holder, outcome.warnings); }
                 catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
                 {
                     // The FBX is written already: the bake is reported as failed, with what is left to do by hand.
-                    outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:G9}, {holder.scale.y:G9}, {holder.scale.z:G9}) by hand, and resize what it added";
+                    outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:G9}, {holder.scale.y:G9}, {holder.scale.z:G9}) by hand, and resize what it added"
+                        + (rescaled.Count > 0 ? $"; the scale set again above it was divided by {holder.factor:0.####} in {string.Join(", ", rescaled)}" : "");
                     UvtLog.Error($"[FBX Rename] '{modelPath}': {outcome.refusal}");
                     return;
                 }
-                // The levels above the holder that set the model's scale again keep it, divided by the one baked.
-                var rescaled = RescaleAbove(modelPath, holder, outcome.warnings);
                 foreach (string file in rescaled.Prepend(holder.file))
                     if (!outcome.rebound.Contains(file)) outcome.rebound.Add(file);
                 foreach (string warning in outcome.warnings.Skip(before)) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
