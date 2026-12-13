@@ -577,6 +577,38 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(-1, closed.Objects.IndexOf(kitchen.transform.Find("Shell")));
         }
 
+        // A shell of meshes with nothing to stand on or bump into is scenery (a background block), however much it looks like a
+        // room; its colliders may stand beside the meshes, in a folder of their own under it. A room the rules name is kept
+        // either way, and with the check switched off the scenery is a room again.
+        [Test]
+        public void AShellWithNoColliderIsNoRoom()
+        {
+            var level = Track(new GameObject("Level_ColliderTest"));
+            var backdrop = SceneRoom("Backdrop_ColliderTest", level.transform, new Vector3(7600f, 0f, 7000f));
+            var hall = SceneRoom("Hall_ColliderTest", level.transform, new Vector3(7610f, 0f, 7000f));
+            var named = SceneRoom("Area_ColliderTest", level.transform, new Vector3(7620f, 0f, 7000f));
+            foreach (var room in new[] { backdrop, hall, named })
+                foreach (var collider in room.GetComponentsInChildren<Collider>())
+                    Object.DestroyImmediate(collider);
+            var solid = new GameObject("Colliders");
+            solid.transform.SetParent(hall.transform, false);
+            var box = solid.AddComponent<BoxCollider>();
+            box.center = new Vector3(7610f, 0f, 7000f);
+            box.size = new Vector3(4f, .2f, 4f);
+
+            var read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+
+            Assert.AreEqual(0, read.Nodes[read.Objects.IndexOf(backdrop.transform.Find("Shell/Piece"))].colliders);
+            Assert.AreEqual(1, read.Nodes[read.Objects.IndexOf(solid.transform)].colliders);
+            CollectionAssert.AreEquivalent(new[] { hall.transform, named.transform }, RoomsUnder(level, read, null));
+            CollectionAssert.AreEquivalent(new[] { backdrop.transform, hall.transform, named.transform },
+                RoomsUnder(level, read, new ProbeStructureSettings { NeedsCollider = false }));
+        }
+
+        private static List<Transform> RoomsUnder(GameObject level, ProbeSceneStructureRead read, ProbeStructureSettings settings) =>
+            ProbeSceneStructure.Analyse(read.Nodes, settings).Rooms.Select(room => read.Objects[room.node])
+                .Where(room => room.IsChildOf(level.transform)).ToList();
+
         // Several meshes of a model under one excluded folder, some of them deeper: none is counted, and those beside the folder
         // are, whatever order they are met in.
         [Test]
