@@ -246,6 +246,8 @@ tooltip holds its detail.
   Unity sun is used. The Bakery sun skips the reference root and ignored objects.
   The shared Bakery switch survives section-specific tuning resets. Bakery Sky Light has no local probe and its cubemap is not
   sampled by this visibility solver.
+  The [Bakery regression guide](BAKERY_PROBES_VALIDATION.md) covers fixture boundaries,
+  exclusions, independent switches and a strict Unity 6000.2.6f2 run using installed Bakery components.
 
 **Open space (3 Open Space)**: on view, **Ground** (below) and **Density**:
 *Sparse*, *Balanced* (the defaults), *Dense* and *Maximum* set the places allowed

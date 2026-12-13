@@ -10,16 +10,24 @@ namespace SashaRX.UnityMeshLab.Tests
     public sealed class ProbeBakeryLightsTests
     {
         private Scene scene;
+        private Scene previousScene;
 
         [SetUp]
         public void SetUp()
         {
-            // Like the repository's scene tests, the EditMode runner may own an untitled scene.
-            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            previousScene = SceneManager.GetActiveScene();
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            Assert.IsTrue(SceneManager.SetActiveScene(scene));
         }
 
         [TearDown]
-        public void TearDown() => EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        public void TearDown()
+        {
+            if (previousScene.IsValid() && previousScene.isLoaded)
+                SceneManager.SetActiveScene(previousScene);
+            if (scene.IsValid() && scene.isLoaded)
+                EditorSceneManager.CloseScene(scene, true);
+        }
 
         private static Bounds Region => new Bounds(Vector3.zero, Vector3.one * 100f);
 
@@ -143,6 +151,43 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse((bool)bakery.GetValue(state));
         }
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void SourceSwitchesSurviveSerializationAndReachBothSolvers(bool unity, bool bakery)
+        {
+            var stateType = typeof(LightProbesTool).GetNestedType("State", System.Reflection.BindingFlags.NonPublic);
+            var saved = System.Activator.CreateInstance(stateType, true);
+            stateType.GetField("lightSources").SetValue(saved, unity);
+            stateType.GetField("bakeryLightSources").SetValue(saved, bakery);
+            var restored = System.Activator.CreateInstance(stateType, true);
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(saved), restored);
+
+            var rooms = ((ProbeRunSettings)stateType.GetMethod("RunSettings").Invoke(restored, null)).Copy();
+            var outdoor = ((ProbeOutdoorSettings)stateType.GetMethod("OutdoorSettings").Invoke(restored, null)).Copy();
+            Assert.AreEqual(unity, rooms.LightSources);
+            Assert.AreEqual(bakery, rooms.BakeryLightSources);
+            Assert.AreEqual(bakery, outdoor.BakeryLightSources);
+
+            stateType.GetMethod("ResetOutdoorTuning").Invoke(restored, null);
+            Assert.AreEqual(unity, stateType.GetField("lightSources").GetValue(restored));
+            Assert.AreEqual(bakery, stateType.GetField("bakeryLightSources").GetValue(restored));
+        }
+
+        [Test]
+        public void SavedSettingsWithoutBakeryKeepItOptIn()
+        {
+            var stateType = typeof(LightProbesTool).GetNestedType("State", System.Reflection.BindingFlags.NonPublic);
+            var state = System.Activator.CreateInstance(stateType, true);
+            JsonUtility.FromJsonOverwrite("{\"lightSources\":false}", state);
+            var rooms = (ProbeRunSettings)stateType.GetMethod("RunSettings").Invoke(state, null);
+            var outdoor = (ProbeOutdoorSettings)stateType.GetMethod("OutdoorSettings").Invoke(state, null);
+            Assert.IsFalse(rooms.LightSources);
+            Assert.IsFalse(rooms.BakeryLightSources);
+            Assert.IsFalse(outdoor.BakeryLightSources);
+        }
+
         [Test]
         public void BakerySunIgnoresReferenceAndExcludedObjectsButNotTheirPosition()
         {
@@ -243,32 +288,5 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(settings.LightSources);
             Assert.IsTrue(settings.BakeryLightSources);
         }
-    }
-
-    // Small test doubles for the optional serialized component contract, distinct from any installed Bakery assembly.
-    public sealed class BakeryPointLight : MonoBehaviour
-    {
-        public enum Projection { Omni, Cookie, Cubemap, IES, Cone }
-        public enum Direction { NegativeY, PositiveZ }
-        public float intensity = 1f, cutoff = 10f;
-        public Projection projMode;
-        public Direction directionMode;
-        public Texture2D cookie;
-        public Object iesFile;
-    }
-
-    public sealed class BakeryLightMesh : MonoBehaviour
-    {
-        public float intensity = 1f, cutoff = 10f;
-    }
-
-    public sealed class BakeryDirectLight : MonoBehaviour
-    {
-        public float intensity = 1f, shadowSpread = .01f;
-    }
-
-    public sealed class BakerySkyLight : MonoBehaviour
-    {
-        public float intensity = 1f;
     }
 }
