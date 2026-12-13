@@ -1035,10 +1035,12 @@ namespace SashaRX.UnityMeshLab
             }
             var kept = new Dictionary<Vector3Int, List<Vector3>>(GridKeyComparer.Cell3);
             float far = Mathf.Max(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing);
-            Vector3Int Cell(Vector3 point) => new Vector3Int(Mathf.FloorToInt(point.x / far), Mathf.RoundToInt(point.y), Mathf.FloorToInt(point.z / far));
-            bool Crowded(Vector3 point, float spacing)
+            // The bottom and the top are two layers: the bottom follows the ground at each side, so its points differ in height
+            // and must still crowd each other; a lifted point stays in the bottom's layer.
+            Vector3Int Cell(Vector3 point, bool low) => new Vector3Int(Mathf.FloorToInt(point.x / far), low ? 0 : 1, Mathf.FloorToInt(point.z / far));
+            bool Crowded(Vector3 point, bool low, float spacing)
             {
-                var cell = Cell(point);
+                var cell = Cell(point, low);
                 for (int dx = -1; dx <= 1; dx++)
                     for (int dz = -1; dz <= 1; dz++)
                         if (kept.TryGetValue(cell + new Vector3Int(dx, 0, dz), out var list) && AnyNear(list, point, spacing * spacing * .99f, _cancel))
@@ -1050,7 +1052,7 @@ namespace SashaRX.UnityMeshLab
             {
                 _cancel.ThrowIfCancellationRequested();
                 float spacing = Mathf.Min(_settings.EnvelopeFarSpacing, _settings.EnvelopeSpacing + _settings.EnvelopeGrowth * distance);
-                if (!corner && Crowded(point, spacing))
+                if (!corner && Crowded(point, low, spacing))
                     continue;
                 var at = point;
                 if (_geometry != null && !_geometry.IsFree(at, _settings.MinClearance) && !(low && Lift(ref at, top)))
@@ -1063,8 +1065,8 @@ namespace SashaRX.UnityMeshLab
                     reason = low ? EnvelopeReason + ", low at its side" : EnvelopeReason + ", over the highest place",
                 });
                 existing.Add(at);
-                if (!kept.TryGetValue(Cell(at), out var cellPoints))
-                    kept[Cell(at)] = cellPoints = new List<Vector3>();
+                if (!kept.TryGetValue(Cell(at, low), out var cellPoints))
+                    kept[Cell(at, low)] = cellPoints = new List<Vector3>();
                 cellPoints.Add(at);
             }
             _cancel.ThrowIfCancellationRequested();

@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab
 
         // How many of the write target's probes the draft does not hold, for the draft's version and the target it was counted
         // for (-1: not counted); counted again with the other groups' overlap, every OverlapSeconds.
-        int writeLoss = -1;
+        int writeLoss = -1, writeLossOf;
         int writeLossVersion = -1;
         LightProbeGroup writeLossTarget;
 
@@ -98,6 +98,7 @@ namespace SashaRX.UnityMeshLab
             if (writeLoss < 0 || writeLossVersion != draft.version || writeLossTarget != writeTarget || stale)
             {
                 writeLoss = draft.NotHeldOf(writeTarget);
+                writeLossOf = writeTarget != null ? writeTarget.probePositions.Length : 0;
                 writeLossVersion = draft.version;
                 writeLossTarget = writeTarget;
             }
@@ -110,11 +111,11 @@ namespace SashaRX.UnityMeshLab
         {
             if (writeTarget == null || writeLoss <= 0)
                 return;
-            int had = writeTarget.probePositions.Length;
             UiStatus.Message(UiState.Warning,
-                $"Writing replaces the {MeshValidation.Plural(had, Probe, Probes)} of {writeTarget.name}: {writeLoss} of them "
-                + $"{(writeLoss == 1 ? "is" : "are")} not in the draft and will be gone. To keep them, Load {writeTarget.name} into the draft "
-                + "before taking a result or adding at the gaps, or empty Group to write the draft as a new group beside it.");
+                $"Writing replaces the {MeshValidation.Plural(writeLossOf, Probe, Probes)} of {writeTarget.name}: {writeLoss} of them "
+                + $"{(writeLoss == 1 ? "is" : "are")} not in the draft and will be gone. To keep them, select {writeTarget.name} in the Hierarchy "
+                + "and Load it into the draft before taking a result or adding at the gaps, or empty Group to write the draft as a new group "
+                + "at the root of the scene, blended with this one.");
         }
 
         // A new group is named after the one ticked room, when there is one.

@@ -935,6 +935,25 @@ namespace SashaRX.UnityMeshLab.Tests
                 "the basement's side goes down to the basement");
         }
 
+        // The bottom's points differ in height now, and still crowd each other; the top is a layer of its own.
+        [Test]
+        public void TheEnvelopesBottomPointsAtDifferentHeightsCrowdEachOther()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var optimizer = new ProbeOutdoorOptimizer(null, null, null, settings, null, null, CancellationToken.None);
+            var grid = new[]
+            {
+                (point: new Vector3(0f, .5f, 0f), corner: false, distance: 0f, low: true),
+                (point: new Vector3(5f, 1.6f, 0f), corner: false, distance: 0f, low: true),
+                (point: new Vector3(0f, 9f, 0f), corner: false, distance: 0f, low: false),
+                (point: new Vector3(40f, 2.6f, 0f), corner: false, distance: 0f, low: true),
+            };
+            var shell = optimizer.SelectEnvelope(grid, new List<ProbeCandidate>(), 12f);
+            CollectionAssert.AreEqual(new[] { grid[0].point, grid[2].point, grid[3].point }, shell.Select(probe => probe.position));
+            StringAssert.Contains("low at its side", shell[2].reason);
+            StringAssert.Contains("over the highest place", shell[1].reason);
+        }
+
         [Test]
         public void ThePlanIndexGivesTheLowestPointWithinARadius()
         {
