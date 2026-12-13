@@ -86,45 +86,110 @@ namespace SashaRX.UnityMeshLab
         // name (or by an old key), resolved against every room in the scene before deciding ownership: two neighbours may share
         // both an old key and the space at a door. An outside probe of an opening belongs to the room it was made for.
         public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null,
-            IEnumerable<(string room, Bounds box)> rooms = null, Func<string, Vector3, string> resolveZone = null)
+            IEnumerable<(string room, Bounds box)> rooms = null, Func<string, Vector3, string> resolveZone = null) =>
+            Take(resultId, resolveZone, (result, new Half(openSpace, rooms)));
+
+        // A calculation of rooms and the open space after them (ProbeRunResult.WithOpenSpace): both halves' own generated probes
+        // go before either half's new ones come in, so an old probe of one half does not keep out a new one of the other at the
+        // same spot and then leave with its half.
+        public int TakeResults(IEnumerable<ProbeCandidate> roomsResult, IEnumerable<(string room, Bounds box)> rooms,
+            IEnumerable<ProbeCandidate> openSpaceResult, string resultId = null, Func<string, Vector3, string> resolveZone = null) =>
+            Take(resultId, resolveZone, (roomsResult, new Half(false, rooms)), (openSpaceResult, new Half(true, null)));
+
+        // What the open space calculated after these rooms stands beside once the result is taken: the room probes a Take keeps
+        // (of the rooms not calculated, and the user's edits in those calculated), and the places where a new room probe will not
+        // be taken (beside a kept probe, where a moved probe was generated, where one was deleted).
+        // `replaced`: by calculated room, its probes that go only because it is calculated: they stay when its calculation fails
+        // (Take replaces only the rooms that came out), each marked when it stands at an opening (ProbeRun.OpeningPurpose), so the
+        // open space's checks around the room's openings keep it. `neighbours`: by room, the kept probes Take weighs a new probe of a room
+        // not calculated against (one within NeighbourReach of them is not taken).
+        public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<(Vector3 position, bool opening)>> replaced,
+            Dictionary<string, List<Vector3>> neighbours) BesideRooms(
+            IEnumerable<(string room, Bounds box)> rooms, Func<string, Vector3, string> resolveZone = null)
         {
-            var taken = rooms != null && !openSpace
-                ? rooms.Select(room => { var box = room.box; box.Expand(RoomBoxMargin * 2f); return (room.room, box); }).ToList()
-                : null;
-            var takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
-            string RoomOf(ProbeDraftEntry probe) => resolveZone == null ? probe.zone : resolveZone(probe.zone, probe.position);
-            string OwnerOf(ProbeDraftEntry probe) => resolveZone == null ? probe.sourceRoom : resolveZone(probe.sourceRoom, probe.sourceRoomPoint);
-            bool InCalculatedRoom(string room, Vector3 point) => room != null && taken.Any(calculated => calculated.room == room && calculated.box.Contains(point));
-            var kept = probes.Where(probe => probe.origin != ProbeDraftOrigin.Generated || probe.pinned
+            var list = rooms.ToList();
+            var halves = new[] { new Half(false, list), new Half(true, null) };
+            var stays = probes.Where(probe => halves.All(half => half.Keeps(probe, resolveZone))).ToList();
+            var refused = stays.Select(probe => probe.position)
+                .Concat(stays.Where(probe => probe.origin == ProbeDraftOrigin.Moved).Select(probe => probe.generatedAt))
+                .Concat(deleted).ToList();
+            var others = new Half(true, null);
+            var replaced = new Dictionary<string, List<(Vector3 position, bool opening)>>();
+            foreach (var room in list.Select(room => room.room).Distinct())
+            {
+                var alone = new Half(false, list.Where(other => other.room == room));
+                replaced[room] = probes.Where(probe => others.Keeps(probe, resolveZone) && !alone.Keeps(probe, resolveZone)
+                    && !OfOpenSpace(probe.purpose, probe.zone)).Select(probe => (probe.position, ProbeRun.OpeningPurpose(probe.purpose))).ToList();
+            }
+            var neighbours = stays.Where(probe => probe.origin != ProbeDraftOrigin.Added)
+                .Select(probe => (room: Resolve(resolveZone, probe.zone, probe.position), probe.position))
+                .Where(probe => probe.room != null)
+                .GroupBy(probe => probe.room).ToDictionary(group => group.Key, group => group.Select(probe => probe.position).ToList());
+            return (stays.Where(probe => !OfOpenSpace(probe.purpose, probe.zone)).ToList(), refused, replaced, neighbours);
+        }
+
+        // One half of a result: the open space's, or the rooms' with the boxes they were calculated in (null: every room).
+        private sealed class Half
+        {
+            public readonly bool openSpace;
+            public readonly List<(string room, Bounds box)> taken;
+            public readonly HashSet<string> takenNames;
+
+            public Half(bool openSpace, IEnumerable<(string room, Bounds box)> rooms)
+            {
+                this.openSpace = openSpace;
+                taken = rooms != null && !openSpace
+                    ? rooms.Select(room => { var box = room.box; box.Expand(RoomBoxMargin * 2f); return (room.room, box); }).ToList()
+                    : null;
+                takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
+            }
+
+            public bool InCalculatedRoom(string room, Vector3 point) => room != null && taken.Any(calculated => calculated.room == room && calculated.box.Contains(point));
+
+            // Whether a Take of this half leaves the probe: the user's, pinned, the other half's, or outside the rooms calculated.
+            public bool Keeps(ProbeDraftEntry probe, Func<string, Vector3, string> resolveZone) =>
+                probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || OfOpenSpace(probe.purpose, probe.zone) != openSpace
                 || taken != null && !(ProbeCandidateGenerator.IsOutside(probe.purpose)
-                    ? InCalculatedRoom(OwnerOf(probe), probe.sourceRoomPoint)
-                    : InCalculatedRoom(RoomOf(probe), probe.position))).ToList();
+                    ? InCalculatedRoom(Resolve(resolveZone, probe.sourceRoom, probe.sourceRoomPoint), probe.sourceRoomPoint)
+                    : InCalculatedRoom(Resolve(resolveZone, probe.zone, probe.position), probe.position));
+        }
+
+        private static string Resolve(Func<string, Vector3, string> resolveZone, string room, Vector3 point) =>
+            resolveZone == null ? room : resolveZone(room, point);
+
+        private int Take(string resultId, Func<string, Vector3, string> resolveZone,
+            params (IEnumerable<ProbeCandidate> result, Half half)[] halves)
+        {
+            var kept = probes.Where(probe => halves.All(part => part.half.Keeps(probe, resolveZone))).ToList();
             // A room calculated alone also gives the far side of its openings, in the neighbours: taken only where the neighbour has no
             // calculated probes of its own nearby, else they would crowd its probes (near, not by name: another room of the
             // neighbour's name elsewhere does not count).
-            var keptCalculated = taken != null ? kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToLookup(RoomOf) : null;
+            var keptCalculated = kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToLookup(probe => Resolve(resolveZone, probe.zone, probe.position));
             var fresh = new List<ProbeDraftEntry>();
             // The result's own probes are kept apart too: two of one calculation on one spot went into the draft and on into the
             // written group as a duplicate (209 on Level_Plan).
             var freshSpots = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), SameSpot);
-            foreach (var candidate in result)
+            foreach (var (result, half) in halves)
             {
-                var at = candidate.position;
-                if (taken != null && (ProbeCandidateGenerator.IsOutside(candidate.purpose)
-                    ? !InCalculatedRoom(candidate.sourceRoom, candidate.sourceRoomPoint)
-                    : candidate.zone != null && !takenNames.Contains(candidate.zone)
-                        && keptCalculated[candidate.zone].Any(probe => (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach)))
-                    continue;
-                if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at))
-                    || freshSpots.Near(at))
-                    continue;
-                freshSpots.Add(at);
-                fresh.Add(new ProbeDraftEntry
+                foreach (var candidate in result)
                 {
-                    position = at, generatedAt = at, purpose = candidate.purpose, origin = ProbeDraftOrigin.Generated,
-                    zone = candidate.zone, sourceRoom = candidate.sourceRoom, sourceRoomPoint = candidate.sourceRoomPoint, reason = candidate.reason,
-                });
+                    var at = candidate.position;
+                    if (half.taken != null && (ProbeCandidateGenerator.IsOutside(candidate.purpose)
+                        ? !half.InCalculatedRoom(candidate.sourceRoom, candidate.sourceRoomPoint)
+                        : candidate.zone != null && !half.takenNames.Contains(candidate.zone)
+                            && keptCalculated[candidate.zone].Any(probe => (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach)))
+                        continue;
+                    if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at))
+                        || deleted.Any(spot => Near(spot, at)) || freshSpots.Near(at))
+                        continue;
+                    freshSpots.Add(at);
+                    fresh.Add(new ProbeDraftEntry
+                    {
+                        position = at, generatedAt = at, purpose = candidate.purpose, origin = ProbeDraftOrigin.Generated,
+                        zone = candidate.zone, sourceRoom = candidate.sourceRoom, sourceRoomPoint = candidate.sourceRoomPoint, reason = candidate.reason,
+                    });
+                }
             }
             probes = kept.Concat(fresh).ToList();
             takenResultId = resultId;

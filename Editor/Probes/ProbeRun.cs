@@ -167,6 +167,10 @@ namespace SashaRX.UnityMeshLab
         public double Seconds;
         // Set by a run of an open space, which has no zones, no voxel space and no layout: what it read and found instead.
         public ProbeOutdoorRun Outdoor;
+        // A calculation of rooms that went on to the open space around them (ProbeRun.Calculation): the open space's own result
+        // and the rooms' as they came out. Its candidates, links, places and notes are both halves'; Outdoor stays null.
+        public ProbeRunResult OpenSpace;
+        public ProbeRunResult RoomsHalf;
         // Whether glass separated light in this run's checks; a draft measured against it goes by the same.
         public bool GlassIsolates = true;
         // The boxes of the calculation's volume in this run; null when the scene had none. A draft is measured within the same.
@@ -180,7 +184,23 @@ namespace SashaRX.UnityMeshLab
             return requested?.Where(room => completed.Contains(room.room)).ToList() ?? new List<(string, Bounds)>();
         }
 
+        // The geometry around every probe of the result, to pick a surface or inspect a probe against; null when the rooms went one
+        // at a time (only the last room's is kept) or the open space came after them (the rooms' capture alone): then the scene's.
+        public ProbeGeometryIndex WholeGeometry => Rooms == null && OpenSpace == null ? Geometry : null;
+
         public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+
+        // This result of rooms with the open space calculated after them: one result of both, each half kept as it came out.
+        internal ProbeRunResult WithOpenSpace(ProbeRunResult openSpace)
+        {
+            var joined = (ProbeRunResult)MemberwiseClone();
+            joined.Candidates = Candidates.Concat(openSpace.Candidates).ToList();
+            joined.Edges = Edges.Concat(openSpace.Edges).ToList();
+            joined.Layout = Layout.Joined(openSpace.Layout);
+            joined.RoomsHalf = this;
+            joined.OpenSpace = openSpace;
+            return joined;
+        }
     }
 
     // One calculation of probes for some zones of a scene, from the scene read by its rules to the laid-out result. The owner
@@ -194,7 +214,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeRun : IDisposable
     {
         private readonly Scene _scene;
-        private readonly ProbeSceneRules _rules;
+        // The rooms' rules, then the open space's when a calculation goes on to it.
+        private ProbeSceneRules _rules;
         private readonly ProbeRunSettings _settings;
         private readonly string[] _zones;
         private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
@@ -271,6 +292,50 @@ namespace SashaRX.UnityMeshLab
                 _openingProbes = openings != null ? openings.Distinct().ToArray() : Array.Empty<Vector3>(),
             };
 
+        // The probes of rooms, then of the open space around them, as one run with one progress and one result
+        // (ProbeRunResult.WithOpenSpace). The open space is checked with the rooms' new probes and `keptRooms` (the probes of the
+        // rooms not calculated now, which stay), its ways into rooms by `keptOpenings` and the new ones at openings. No zones: the
+        // open space alone (Outdoor). A new room probe within ProbeDraft.SameSpot of `refused` (where the draft will not take one: beside a
+        // kept probe, where a moved one was generated or one was deleted) is not counted for the open space. `keptIfFailed`: by room,
+        // the draft's probes that stay when that room's calculation fails (they join the open space's context then, those at an
+        // opening its checks around the openings too). `neighbours`: by
+        // room, the draft's kept probes; a new probe of a room not calculated within ProbeDraft.NeighbourReach of them is not taken.
+        public static ProbeRun Calculation(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones,
+            ProbeSceneRules openSpaceRules, ProbeOutdoorSettings openSpace, IEnumerable<Transform> within, ProbeLayout.Tetrahedralizer tetrahedralize,
+            IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, Bounds box)> boxRooms = null,
+            IEnumerable<Vector3> refused = null, IReadOnlyDictionary<string, List<(Vector3 position, bool opening)>> keptIfFailed = null,
+            IReadOnlyDictionary<string, List<Vector3>> neighbours = null)
+        {
+            var names = zones.ToArray();
+            if (names.Length == 0)
+                return Outdoor(scene, openSpaceRules, openSpace, within, tetrahedralize, keptRooms, false, keptOpenings);
+            return new ProbeRun(scene, rules, settings, names, tetrahedralize, boxRooms)
+            {
+                _openSpaceRules = openSpaceRules,
+                _openSpaceAfter = openSpace.Copy(),
+                _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
+                _keptRoomProbes = keptRooms != null ? keptRooms.ToArray() : Array.Empty<Vector3>(),
+                _keptOpenings = keptOpenings != null ? keptOpenings.ToArray() : Array.Empty<Vector3>(),
+                _refusedRoomSpots = refused != null ? refused.ToArray() : Array.Empty<Vector3>(),
+                _keptIfFailed = keptIfFailed,
+                _neighbours = neighbours,
+                _phaseSpan = RoomsShare,
+            };
+        }
+
+        // The open space after the rooms: its rules and settings, the probes of rooms kept as they are.
+        private ProbeSceneRules _openSpaceRules;
+        private ProbeOutdoorSettings _openSpaceAfter;
+        private Vector3[] _keptRoomProbes = Array.Empty<Vector3>();
+        private Vector3[] _keptOpenings = Array.Empty<Vector3>();
+        private Vector3[] _refusedRoomSpots = Array.Empty<Vector3>();
+        private IReadOnlyDictionary<string, List<(Vector3 position, bool opening)>> _keptIfFailed;
+        private IReadOnlyDictionary<string, List<Vector3>> _neighbours;
+        // Of a calculation of rooms and the open space, the rooms' share of the progress (on Level_Plan about 380 s of 440).
+        internal const float RoomsShare = .85f;
+        private float _phaseBase, _phaseSpan = 1f;
+        private bool _openSpacePhase;
+
         // A room's probe at an opening: a window's or a door's jambs, on the room's side or the outer face.
         internal static bool OpeningPurpose(ProbeCandidatePurpose purpose) =>
             purpose == ProbeCandidatePurpose.PortalLow || purpose == ProbeCandidatePurpose.PortalHigh
@@ -287,7 +352,7 @@ namespace SashaRX.UnityMeshLab
         {
             get
             {
-                float now = Mathf.Clamp01(_passBase + _passSpan * StageShare(_stage, _outdoor != null));
+                float now = _phaseBase + _phaseSpan * Mathf.Clamp01(_passBase + _passSpan * StageShare(_stage, _outdoor != null));
                 if (now > _shown)
                     _shown = now;
                 return _shown;
@@ -479,6 +544,13 @@ namespace SashaRX.UnityMeshLab
             if (_locked)
                 EditorApplication.UnlockReloadAssemblies();
             _locked = false;
+            // Stopped in the open space after the rooms: the rooms' result stands, cut short.
+            if (_openSpacePhase && Result != null && Result.OpenSpace == null)
+            {
+                Result.Interrupted = true;
+                Result.Layout.Notes.Add(Cancelled ? "Open space: not calculated, the calculation was cancelled in it; the rooms' probes are complete."
+                    : $"Open space: not calculated, {Error ?? "stopped"}; the rooms' probes are complete.");
+            }
             if (Result != null)
             {
                 Result.Seconds = _watch.Elapsed.TotalSeconds;
@@ -491,6 +563,55 @@ namespace SashaRX.UnityMeshLab
         }
 
         private IEnumerable<string> Steps()
+        {
+            foreach (string step in OwnSteps())
+                yield return step;
+            if (_openSpaceAfter == null)
+                yield break;
+            // The rooms are done: the open space around them, checked with their probes as Unity will join them. In its phase from
+            // here, so a Cancel at this point leaves the rooms' result marked as cut short too.
+            _openSpacePhase = true;
+            _cancel.Token.ThrowIfCancellationRequested();
+            var rooms = Result;
+            rooms.Seconds = _watch.Elapsed.TotalSeconds;
+            // As the draft will take them: a new probe where it takes none is not beside the open space.
+            var refused = new ProbeOutdoorOptimizer.SpatialSet(_refusedRoomSpots, ProbeDraft.SameSpot);
+            var accepted = rooms.Accepted.Where(candidate => !refused.Near(candidate.position) && !NeighbourKeeps(candidate)).ToList();
+            _rules = _openSpaceRules.ForScene(_scene);
+            _outdoor = _openSpaceAfter;
+            _openSpaceAfter = null;
+            // A room whose calculation failed keeps its probes in the draft: the open space stands beside them, and its checks around
+            // that room's openings stand by those at an opening (Codex, PR 880).
+            var failed = rooms.Rooms == null || _keptIfFailed == null ? new List<(Vector3 position, bool opening)>()
+                : rooms.Rooms.Where(room => room.Error != null && _keptIfFailed.ContainsKey(room.Zone)).SelectMany(room => _keptIfFailed[room.Zone]).ToList();
+            _roomProbes = _keptRoomProbes.Concat(failed.Select(probe => probe.position)).Concat(accepted.Select(candidate => candidate.position))
+                .Distinct().ToArray();
+            _openingProbes = _keptOpenings.Concat(failed.Where(probe => probe.opening).Select(probe => probe.position))
+                .Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position)).Distinct().ToArray();
+            Room = null;
+            _phaseBase = RoomsShare;
+            _phaseSpan = 1f - RoomsShare;
+            _passBase = 0f;
+            _passSpan = 1f;
+            foreach (string step in OutdoorSteps())
+                yield return step;
+            var openSpace = Result;
+            openSpace.Seconds = _watch.Elapsed.TotalSeconds - rooms.Seconds;
+            Result = rooms.WithOpenSpace(openSpace);
+        }
+
+        // Whether the draft keeps out a new probe at the far side of an opening, in a room not calculated now: that room's own probe
+        // stands within ProbeDraft.NeighbourReach (as ProbeDraft.TakeResult judges it).
+        private bool NeighbourKeeps(ProbeCandidate candidate)
+        {
+            if (_neighbours == null || candidate.zone == null || ProbeCandidateGenerator.IsOutside(candidate.purpose)
+                || Array.IndexOf(_zones, candidate.zone) >= 0 || !_neighbours.TryGetValue(candidate.zone, out var own))
+                return false;
+            const float reach = ProbeDraft.NeighbourReach * ProbeDraft.NeighbourReach;
+            return own.Any(probe => (probe - candidate.position).sqrMagnitude < reach);
+        }
+
+        private IEnumerable<string> OwnSteps()
         {
             if (_outdoor != null)
             {
@@ -520,6 +641,7 @@ namespace SashaRX.UnityMeshLab
             if (failure != null)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             Result = run.ToResult(_scene.path, _zones);
+            NoteCoarseCells(Result.Layout, _zones);
             AddRoomCentres(Result.Candidates, Result.Layout);
         }
 
@@ -1015,8 +1137,8 @@ namespace SashaRX.UnityMeshLab
                 Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
                 Region = region,
                 Selected = new HashSet<string>(names),
-                Lamps = captureLamps && (_settings.LightSources || _settings.BakeryLightSources)
-                    ? ProbeSceneCapture.Lamps(_scene, region, _rules, _settings.LightSources, _settings.BakeryLightSources) : null,
+                Lamps = captureLamps && (_settings.LightSources || BakeryLamps())
+                    ? ProbeSceneCapture.Lamps(_scene, region, _rules, _settings.LightSources, BakeryLamps()) : null,
             };
         }
 
@@ -1147,8 +1269,7 @@ namespace SashaRX.UnityMeshLab
                 var sources = scene.Snapshot.Sources;
                 StageOf(turn, TrianglesStage);
                 var triangles = scene.Snapshot.BuildTriangles(token);
-                var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
-                    done => StageOf(turn, $"space: {done} done"));
+                var analysis = SpaceOf(names, triangles, scene, space, token, done => StageOf(turn, $"space: {done} done"));
                 StageOf(turn, "candidates: corners, openings, furniture, lamps, fill");
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index, scene.Lamps);
@@ -1157,11 +1278,77 @@ namespace SashaRX.UnityMeshLab
             }, captureLamps: true);
         }
 
+        // Bakery's lamps are read where the settings ask for them and the scene has any: a scene without them is walked once,
+        // not for each room. On the main thread (the capture's).
+        private bool? _bakeryInScene;
+
+        private bool BakeryLamps()
+        {
+            if (!_settings.BakeryLightSources)
+                return false;
+            if (_bakeryInScene == null)
+                _bakeryInScene = ProbeBakeryLights.InScene(_scene);
+            return _bakeryInScene.Value;
+        }
+
         private sealed class ZoneWork
         {
             public ProbeSpaceAnalysis Analysis;
             public List<ProbeCandidate> Candidates;
             public ProbeGeometryIndex Geometry;
+        }
+
+        // A room too large for one grid at the cell asked for is taken with a coarser cell, the same in each pass: the
+        // coarsest the cells of the limit allow, rounded up to the centimetre, up to CoarsestCell. Zones together are not
+        // coarsened: they go one at a time instead. Filled on the workers, read when the room's turn comes.
+        internal const float CoarsestCell = .25f;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, float> _coarseCells =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, float>(StringComparer.Ordinal);
+
+        private ProbeSpaceAnalysis SpaceOf(IReadOnlyList<string> names, ProbeTriangle[] triangles, Captured scene, ProbeSpaceSettings space,
+            CancellationToken token, Action<string> progress)
+        {
+            string room = names.Count == 1 ? names[0] : null;
+            if (room != null && _coarseCells.TryGetValue(room, out float known))
+                space = space.WithCell(known);
+            while (true)
+            {
+                try
+                {
+                    return ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token, progress);
+                }
+                catch (ProbeGridTooLargeException tooLarge) when (room != null)
+                {
+                    float cell = CoarserCell(space.CellSize, tooLarge.Cells, tooLarge.MaxCells);
+                    if (cell <= space.CellSize)
+                        throw new ProbeGridTooLargeException($"{tooLarge.Message} Even at {CoarsestCell} m cells it does not fit: the room's box is too large "
+                            + "for a room (a background or a whole level filed as a room?).", tooLarge.Cells, tooLarge.MaxCells);
+                    space = space.WithCell(cell);
+                    _coarseCells[room] = cell;
+                }
+            }
+        }
+
+        // The cell at which a grid of `cells` at `cell` would hold no more than `maxCells` (2 % to spare), rounded up to the
+        // centimetre, at most CoarsestCell (tried even when the grid may not fit there: the next try then stays at it and fails);
+        // `cell` itself when no coarser cell is left or the numbers are not known.
+        internal static float CoarserCell(float cell, long cells, long maxCells)
+        {
+            if (cells <= 0 || maxCells <= 0 || cells <= maxCells)
+                return cell;
+            double wanted = cell * Math.Pow((double)cells / maxCells, 1.0 / 3.0) * 1.02;
+            float coarser = (float)(Math.Ceiling(wanted * 100.0 - 1e-6) / 100.0);
+            float next = Mathf.Min(coarser, CoarsestCell);
+            return next <= cell + 1e-6f ? cell : next;
+        }
+
+        // The rooms calculated with a coarser cell than asked, said in the notes.
+        private void NoteCoarseCells(ProbeLayoutReport layout, IEnumerable<string> rooms)
+        {
+            foreach (string room in rooms)
+                if (_coarseCells.TryGetValue(room, out float cell))
+                    layout.Notes.Add($"{room}: too large for one grid at {_settings.Space.CellSize} m: calculated at {cell} m cells (openings, corners and "
+                        + "walls less exact). Split it into smaller rooms for the full precision.");
         }
 
         // A calculation started by StartZone, finished here.
@@ -1359,7 +1546,7 @@ namespace SashaRX.UnityMeshLab
                     var watch = ProbeTimings.Measure(ProbeTimings.Space);
                     StageOf(room + 1, "the room's space");
                     var triangles = scene.Snapshot.BuildTriangles(token);
-                    var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token);
+                    var analysis = SpaceOf(new[] { rooms[room].Zone }, triangles, scene, space, token, null);
                     var answer = (analysis, new ProbeGeometryIndex(triangles, token));
                     watch.Dispose();
                     return answer;
@@ -1441,7 +1628,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The report of a room-by-room run: the final measurement of each room where pass 3 ran, else the room's own (marked).
-        private static ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates)
+        private ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates)
         {
             var layout = new ProbeLayoutReport();
             var done = rooms.Where(room => room.Error == null).ToList();
@@ -1473,6 +1660,7 @@ namespace SashaRX.UnityMeshLab
             }
             layout.MeanLeak /= Mathf.Max(1, layout.Points.Count);
             layout.Notes.AddRange(rooms.Where(room => room.Error != null).Select(room => $"{room.Zone}: not calculated, {room.Error}"));
+            NoteCoarseCells(layout, rooms.Where(room => room.Error == null).Select(room => room.Zone));
             int foreign = done.Sum(room => room.Foreign);
             layout.Notes.Insert(0, $"Put together from {done.Count} rooms calculated one at a time; copies and too close probes of neighbouring runs removed: {duplicates}"
                 + (foreign > 0 ? $", probes outside the reachable volume of their own room: {foreign}" : "") + "; the second pass ran with the neighbours' real probes.");

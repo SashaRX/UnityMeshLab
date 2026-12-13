@@ -100,7 +100,7 @@ namespace SashaRX.UnityMeshLab
             if (ShownProblems != null)
                 return "Every place the player can be at is inside the probes, with no light from behind a wall.";
             return ShowsDraft ? "The draft as it is now has not been measured: Measure the Draft's Coverage in the Draft step."
-                : "Nothing is calculated yet: Calculate in the Rooms or the Open Space step.";
+                : "Nothing is calculated yet: Calculate in step 2.";
         }
     }
 }

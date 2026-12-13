@@ -178,7 +178,7 @@ namespace SashaRX.UnityMeshLab
             if (structure != null && structureRead != null && structureSettings != null && structureOf == SceneManager.GetActiveScene())
                 AnalyseStructureAsTaken();
             int found = StructureReport?.Found ?? 0;
-            SetStatus($"The rooms read from the structure are taken: {RoomCount(found)} more in the Rooms step.", false);
+            SetStatus($"The rooms read from the structure are taken: {RoomCount(found)} more in the Calculate step's room list.", false);
         }
 
         // The rooms the structure reads and no rule names, as boxes with their names: what Take These Rooms would add.

@@ -34,15 +34,29 @@ namespace SashaRX.UnityMeshLab
 
         // `settings` is what the run was asked for (null: not known); `scene` the run's scene when it is still open, for the
         // renderers around an unenclosed place (default: left out); `stale` when the scene was changed since the run.
-        public static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene = default, bool stale = false)
+        public static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene = default, bool stale = false) =>
+            Lines(result, settings, scene, stale, true);
+
+        // `header`: the time, the scene and the stale note; the open space after the rooms goes without them, under the rooms'.
+        private static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene, bool stale, bool header)
         {
-            var lines = new List<string>
+            // Rooms and the open space after them: the two halves one after the other, each as it came out.
+            if (result.RoomsHalf != null && result.OpenSpace != null)
             {
-                $"{DateTime.Now:O} {(string.IsNullOrEmpty(result.ScenePath) ? "(unsaved scene)" : result.ScenePath)}",
-                result.Outdoor != null ? "open space (no lattice; coverage and light from behind a wall are not checked)"
-                    : $"rooms: {(result.Zones != null ? string.Join(", ", result.Zones) : "")}",
-            };
-            if (stale)
+                var both = Lines(result.RoomsHalf, settings, scene, stale);
+                both.Add("");
+                both.Add("── the open space, calculated after the rooms ──");
+                both.AddRange(Lines(result.OpenSpace, null, scene, stale, false));
+                both.Add("");
+                both.Add($"time of both: {result.Seconds:0.0} s");
+                return both;
+            }
+            var lines = new List<string>();
+            if (header)
+                lines.Add($"{DateTime.Now:O} {(string.IsNullOrEmpty(result.ScenePath) ? "(unsaved scene)" : result.ScenePath)}");
+            lines.Add(result.Outdoor != null ? "open space (no lattice; coverage and light from behind a wall are not checked)"
+                : $"rooms: {(result.Zones != null ? string.Join(", ", result.Zones) : "")}");
+            if (stale && header)
                 lines.Add("the scene was changed during or after this run: the report is of the geometry as it was");
             if (result.Interrupted)
                 lines.Add("the run was stopped part-way: what was put together so far");

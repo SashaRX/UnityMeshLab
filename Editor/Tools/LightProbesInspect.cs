@@ -57,7 +57,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The probes shown and what stops light between them: the calculation's geometry with its walls when the result has it
-        // (an open space, or rooms calculated together), else the scene's colliders, every one of them.
+        // (an open space, or rooms calculated together), else the scene's colliders, every one of them. A result of rooms and the
+        // open space after them has two captures, neither of the whole: the colliders answer for it.
         void Inspect(Vector3 point)
         {
             var probes = InspectedProbes(out inspectedOf);
@@ -69,7 +70,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             var hull = ProbeLayout.Hull.Build(probes.Select(position => new ProbeCandidate { position = position }).ToList(), Lightmapping.Tetrahedralize);
-            if (result?.Geometry != null && result.Rooms == null)
+            if (result?.WholeGeometry != null)
             {
                 var sources = result.Sources;
                 var layout = new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates };
