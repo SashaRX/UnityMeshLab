@@ -762,8 +762,10 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             WriteModel(Path.GetFullPath(model), duplicatePins: true);
             AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
-            var pins = Model.transform.Find("Holder").Cast<Transform>().Where(t => t.name == "Pin").ToArray();
-            Assert.AreEqual(2, pins.Length, "The fixture must import two sibling nodes with identical names");
+            var holder = Model.transform.Find("Holder");
+            var pins = holder.Cast<Transform>().Where(t => t.name == "Pin").ToArray();
+            Assert.AreEqual(2, pins.Length, "The fixture must import two sibling nodes with identical names; Holder imported as: "
+                + string.Join(", ", holder.Cast<Transform>().Select(t => $"'{t.name}' ({string.Join(", ", t.Cast<Transform>().Select(c => c.name))})")));
             var survivingObject = Identity(pins[1].gameObject);
             var survivingMesh = Identity(pins[1].Find("SecondPinMesh").GetComponent<MeshFilter>().sharedMesh);
             string prefabPath = folder + "/DuplicateVariant.prefab";
