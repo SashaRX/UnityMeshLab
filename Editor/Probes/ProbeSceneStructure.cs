@@ -284,6 +284,21 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The volume of the boxes' union, over the cells their faces cut space into.
+        // Whether the share of a's box in any of the boxes reaches `share`. The union is measured only when the answer depends on
+        // it: one box holding the share is enough, and boxes whose shares add up to less cannot hold it together.
+        private static bool InsideAny(Bounds a, List<Bounds> boxes, float share)
+        {
+            float sum = 0f;
+            foreach (var box in boxes)
+            {
+                float one = ShareIn(a, box);
+                if (one >= share)
+                    return true;
+                sum += one;
+            }
+            return sum >= share && ShareInAny(a, boxes) >= share;
+        }
+
         private static double UnionVolume(List<Bounds> boxes)
         {
             var xs = Cuts(boxes, 0);
@@ -635,7 +650,7 @@ namespace SashaRX.UnityMeshLab
                     .Select(room => totals[room].bounds).ToList();
                 // Named boxes may overlap: the part of the room in any of them counts once.
                 inside.AddRange(boxed.Where(room => roomOf[room] != ProbeStructureReason.Named && huge.All(pair => pair.node != room)
-                    && ShareInAny(totals[room].bounds, named) >= settings.InsideNamed));
+                    && InsideAny(totals[room].bounds, named, settings.InsideNamed)));
             }
             return (huge, inside);
         }
