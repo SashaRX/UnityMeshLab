@@ -248,6 +248,21 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < node.GetChildCount(); i++) yield return node.GetChild(i);
         }
 
+        // Unity imports the second of two same-named siblings as "<name> 1", so its place in the import is
+        // not its place in the file, and its identity moves to the other when one of them goes or moves.
+        static void RefuseSameNamedSiblings(FbxNode node)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var child in FbxHierarchyChildren(node))
+            {
+                string name = child.GetName();
+                if (!names.Add(name))
+                    throw new FbxStructureRefusalException(
+                        $"'{node.GetName()}' has two children named '{name}' in the FBX (Unity imports the second as '{name} 1'); rename one in the source first");
+                RefuseSameNamedSiblings(child);
+            }
+        }
+
         static HierarchyPaths<FbxNode> IndexFbxHierarchy(FbxNode root)
             => new HierarchyPaths<FbxNode>(root, n => n.GetName(), FbxHierarchyChildren);
 
@@ -257,6 +272,7 @@ namespace SashaRX.UnityMeshLab
         // All steps are applied to the same worker-owned SDK document. Nothing is imported between them.
         static void EditHierarchy(FbxSourceDocument document, FbxNode root, Plan plan)
         {
+            RefuseSameNamedSiblings(root);
             var paths = IndexFbxHierarchy(root);
             // Resolve original identities once, before an edit can change a sibling ordinal or ancestor path. A node the
             // import adds itself (an OnPostprocessMeshHierarchy) is not in the file: one the draft leaves where it was is

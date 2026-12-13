@@ -758,49 +758,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void RemovingADuplicateThenMovingTheRemainingOrdinalKeepsItsIdentityAndOverrides()
+        public void AHierarchyWriteIsRefusedWhileTheFbxHoldsSameNamedSiblings()
         {
             WriteModel(Path.GetFullPath(model), duplicatePins: true);
             AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            // Unity renames the second of two same-named siblings on import (Unity 6000.0: 'Pin', 'Pin 1').
             var holder = Model.transform.Find("Holder");
-            var pins = holder.Cast<Transform>().Where(t => t.name == "Pin").ToArray();
-            Assert.AreEqual(2, pins.Length, "The fixture must import two sibling nodes with identical names; Holder imported as: "
-                + string.Join(", ", holder.Cast<Transform>().Select(t => $"'{t.name}' ({string.Join(", ", t.Cast<Transform>().Select(c => c.name))})")));
-            var survivingObject = Identity(pins[1].gameObject);
-            var survivingMesh = Identity(pins[1].Find("SecondPinMesh").GetComponent<MeshFilter>().sharedMesh);
-            string prefabPath = folder + "/DuplicateVariant.prefab";
-            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
-            try
-            {
-                var second = instance.transform.Find("Holder").GetChild(1);
-                Undo.RecordObject(second.gameObject, "Duplicate ordinal test override");
-                second.gameObject.SetActive(false);
-                PrefabUtility.RecordPrefabInstancePropertyModifications(second.gameObject);
-                Undo.AddComponent<BoxCollider>(second.gameObject).size = new Vector3(2, 3, 4);
-                Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(instance, prefabPath));
-            }
-            finally { UnityEngine.Object.DestroyImmediate(instance); }
-            string prefabBefore = File.ReadAllText(prefabPath);
+            CollectionAssert.AreEqual(new[] { "Pin", "Pin 1" }, holder.Cast<Transform>().Select(t => t.name).ToArray());
+            byte[] before = File.ReadAllBytes(Path.GetFullPath(model));
             var steps = new[]
             {
                 new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Holder[0]/Pin[0]" },
-                MoveHierarchyNode("Holder[0]/Pin[0]", "."), AddHierarchyNode("Holder[0]", "Pin")
+                MoveHierarchyNode("Holder[0]/Pin 1[0]", "."),
             };
 
-            var outcome = ApplyHierarchyWithImportCount(steps, 1);
+            var outcome = ApplyHierarchyWithImportCount(steps, 0);
 
-            Assert.IsTrue(outcome.Done, outcome.refusal);
-            var moved = Model.transform.Find("Pin");
-            Assert.IsNotNull(moved);
-            Assert.AreEqual(survivingMesh, Identity(moved.Find("SecondPinMesh").GetComponent<MeshFilter>().sharedMesh), "The second original node survives, not the removed first node");
-            Assert.IsNull(Deep(Model.transform, "FirstPinMesh"));
-            Assert.IsNull(Model.transform.Find("Holder/Pin").GetComponent<MeshFilter>(), "The vacated path now names an empty node");
-            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform;
-            Assert.IsFalse(saved.Find("Pin").gameObject.activeSelf);
-            Assert.AreEqual(new Vector3(2, 3, 4), saved.Find("Pin").GetComponent<BoxCollider>().size);
-            Assert.IsTrue(saved.Find("Holder/Pin").gameObject.activeSelf);
-            Assert.IsNull(saved.Find("Holder/Pin").GetComponent<BoxCollider>(), "Overrides must not attach to the newly added node");
-            AssertReferenceRebound(prefabPath, prefabBefore, survivingObject, Identity(moved.gameObject));
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains("two children named 'Pin'", outcome.refusal);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)), "a refused write leaves the FBX as it was");
         }
 
         static PivotHierarchyDraft.Step AddHierarchyNode(string parent, string name)
