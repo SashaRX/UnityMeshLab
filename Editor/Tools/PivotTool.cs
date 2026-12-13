@@ -1063,7 +1063,7 @@ namespace SashaRX.UnityMeshLab
             "place in the scene (its translation, rotation and scaling are set for its new parent), a renamed node's mesh takes its name where " +
             "it is the node's own, and the scenes and prefabs that use the model are rebound to the final objects. The model is imported once after " +
             "all edits succeed; preserving a renamed mesh's ID may need one additional final import. A step refused before writing leaves the whole " +
-            "FBX unchanged. An import failure after writing is reported separately. The file cannot be undone.";
+            "FBX unchanged; an error after the write (in the import or the rebind) is reported as such, the FBX already changed. The file cannot be undone.";
 
         string HierarchyBlockedBy()
         {
@@ -1103,7 +1103,9 @@ namespace SashaRX.UnityMeshLab
                 else if (error != null)
                 {
                     resultState = UiState.Error;
-                    resultLine = $"Hierarchy save failed: {error.Message}; check the FBX and import status";
+                    resultLine = FbxNodeRename.WrittenBefore(error)
+                        ? $"FBX written, but its import or rebind failed: {error.Message}; check the import status"
+                        : $"Hierarchy save failed: {error.Message}; the FBX is unchanged";
                     UvtLog.Error("[reStruct] " + error);
                 }
                 else if (!outcome.Done)

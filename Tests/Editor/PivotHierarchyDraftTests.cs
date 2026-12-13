@@ -296,6 +296,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var draft = Car();
             Assert.IsNull(draft.Delete(1, true));
             Assert.AreEqual(0, draft.Items[2].parent, "Door goes up to the root");
+            Assert.AreEqual(2, draft.Items[0].children[draft.Items[0].children.Count - 1],
+                "after the root's own children, where the move puts it in the file");
             Assert.AreEqual(1, draft.DeletedCount);
             Assert.AreEqual("move 'Body[0]/Door[0]' under '.'; remove 'Body[0]'", Describe(draft.Steps(out _)));
 

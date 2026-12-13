@@ -182,7 +182,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Takes <paramref name="id"/> out of the tree: with everything below it, or, with
-        /// <paramref name="keepChildren"/>, giving its children to its parent where it stood. A node of the
+        /// <paramref name="keepChildren"/>, giving its children to its parent, after its own children (where a move puts them in the file). A node of the
         /// model leaves the file with Apply; a new empty node is simply gone. The refusal, or null when done.
         /// </summary>
         internal string Delete(int id, bool keepChildren)
@@ -200,11 +200,11 @@ namespace SashaRX.UnityMeshLab
                     if (!given.Add(items[child].name)) return $"'{item.name}' has two children named '{items[child].name}'; rename one first";
                 }
             }
-            int at = parent.children.IndexOf(id);
-            parent.children.RemoveAt(at);
+            parent.children.Remove(id);
             if (keepChildren)
             {
-                parent.children.InsertRange(at, item.children);
+                // After the parent's own children, as a move writes them into the file.
+                parent.children.AddRange(item.children);
                 foreach (int child in item.children) items[child].parent = parent.id;
                 item.children.Clear();
             }
