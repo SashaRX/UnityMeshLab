@@ -58,6 +58,8 @@ namespace SashaRX.UnityMeshLab
         public int animationStacks, animationCurves;
         /// <summary>The media whose content the file holds (embedded).</summary>
         public readonly List<FbxSceneMedium> embedded = new List<FbxSceneMedium>();
+        /// <summary>The file's length and last write time as it was read: a save from elsewhere since changes one of the two.</summary>
+        public (long length, long written) source;
 
         public FbxSceneNode Node(long id) => byId.TryGetValue(id, out var node) ? node : null;
 
@@ -129,8 +131,18 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The scene of the binary FBX at <paramref name="path"/>.</summary>
         internal static FbxSceneGraph ReadScene(string path)
         {
+            var source = SourceFingerprint(path);
             var (_, _, roots, _) = Parse(path);
-            return ReadScene(roots);
+            var graph = ReadScene(roots);
+            graph.source = source;
+            return graph;
+        }
+
+        /// <summary>The length and last write time of the file at <paramref name="path"/>; (-1, 0) when there is none.</summary>
+        internal static (long length, long written) SourceFingerprint(string path)
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? (file.Length, file.LastWriteTimeUtc.Ticks) : (-1, 0);
         }
 
         static long Id(Node node) => node.properties.Count > 0 && node.properties[0][0] == 'L' ? BitConverter.ToInt64(node.properties[0], 1) : 0;

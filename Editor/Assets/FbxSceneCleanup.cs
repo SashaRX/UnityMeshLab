@@ -58,6 +58,8 @@ namespace SashaRX.UnityMeshLab
         public readonly List<(string subject, string check, string message)> kept = new List<(string, string, string)>();
         /// <summary>Why the file is not cleaned at all; null when it may be.</summary>
         public string refusal;
+        /// <summary>The file as its scene was read (<see cref="FbxSceneGraph.source"/>); the write refuses a file changed since.</summary>
+        public (long length, long written) source;
         public bool Changes => refusal == null && edit.Changes;
     }
 
@@ -209,6 +211,7 @@ namespace SashaRX.UnityMeshLab
                 medium => MapFound(medium, Path.GetDirectoryName(full)) ? null
                     : "no file of its map stands where the FBX names it or beside the model, so this is its only copy: put the map in the project first");
             if (refusal != null && plan.edit.Changes) plan.refusal = refusal;
+            plan.source = graph.source;
             return plan;
         }
 
@@ -243,26 +246,19 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
-        // An open scene (or the prefab being edited) with unsaved changes that holds an instance of the model, or an
-        // object showing or colliding with one of its meshes or materials: what it does with them is in no file yet.
+        // An open scene (or the prefab being edited) with unsaved changes that uses the model: an instance of it or of an
+        // asset using it, or a component referring to one of its meshes, materials or other objects (the node rename's
+        // scene walk, every serialized reference): what it does with them is in no file yet.
         static string UnsavedSceneUsing(string assetPath)
         {
-            bool Ours(Object asset) => asset != null && AssetDatabase.IsSubAsset(asset) && AssetDatabase.GetAssetPath(asset) == assetPath;
             foreach (var scene in UnsavedScenes())
-            {
-                foreach (var root in scene.GetRootGameObjects())
-                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                    {
-                        bool uses = PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject)
-                            && PrefabUtility.GetCorrespondingObjectFromOriginalSource(t.gameObject) is GameObject source
-                            && AssetDatabase.GetAssetPath(source) == assetPath;
-                        uses = uses || (t.TryGetComponent<MeshFilter>(out var filter) && Ours(filter.sharedMesh));
-                        uses = uses || (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned) && Ours(skinned.sharedMesh));
-                        uses = uses || t.GetComponents<MeshCollider>().Any(c => Ours(c.sharedMesh));
-                        uses = uses || (t.TryGetComponent<Renderer>(out var renderer) && renderer.sharedMaterials.Any(Ours));
-                        if (uses) return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
-                    }
-            }
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+                if (FbxNodeRename.SceneUses(scene, assetPath))
+#else
+                // Without the FBX package there is no scene walk: any unsaved scene may use the model.
+                if (!string.IsNullOrEmpty(assetPath))
+#endif
+                    return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
             return null;
         }
 
@@ -380,6 +376,9 @@ namespace SashaRX.UnityMeshLab
                     while (wait.MoveNext()) yield return wait.Current;
                 }
                 else staged = Stage(full, edit);
+                // A save from elsewhere (a DCC tool) since the scene was read would be lost under the staged copy.
+                if (plan.source != default && FbxPolygonSplitFile.SourceFingerprint(full) != plan.source)
+                    throw new IOException($"'{assetPath}' was saved by something else since its scene was read: run Fix again");
                 WholeFile.Write(full, temporary => File.Copy(staged, temporary, true));
             }
             finally { Discard(staged); }
