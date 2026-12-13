@@ -73,6 +73,7 @@ namespace SashaRX.UnityMeshLab
                     // The levels above the holder that set the model's scale again are divided all the same: right
                     // whatever becomes of the holder.
                     rescaled = RescaleAbove(modelPath, holder, outcome.warnings, clean);
+                    outcome.rebound.AddRange(rescaled.Where(f => !outcome.rebound.Contains(f)).ToList());
                     // The FBX is written already: the bake is reported as failed, with what is left to do by hand.
                     outcome.refusal = $"the FBX is scaled by {holder.factor:0.####}, but '{holder.file}' could not be set back to the model's own scale ({ex.Message}): set its scale to ({holder.scale.x:G9}, {holder.scale.y:G9}, {holder.scale.z:G9}) by hand, and resize what it added"
                         + (rescaled.Count > 0 ? $"; the scale set again above it was divided by {holder.factor:0.####} in {string.Join(", ", rescaled)}" : "");
