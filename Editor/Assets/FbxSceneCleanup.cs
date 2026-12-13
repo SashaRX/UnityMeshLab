@@ -233,9 +233,9 @@ namespace SashaRX.UnityMeshLab
                     return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and what they refer to cannot be read";
                 // One look over the project for every object a check would take out; only when one is used, a look per object.
                 anyReference ??= FileIdRebind.References(guid, graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None)
-                    .SelectMany(n => Ids(Transforms(root, graph.PathOf(n), collapsed)))).Count > 0;
+                    .SelectMany(n => Ids(Transforms(root, graph.PathOf(n), collapsed), guid))).Count > 0;
                 if (anyReference == false) return null;
-                var ids = Ids(Transforms(root, graph.PathOf(node), collapsed)).ToList();
+                var ids = Ids(Transforms(root, graph.PathOf(node), collapsed), guid).ToList();
                 if (ids.Count == 0) return null;
                 var files = FileIdRebind.References(guid, ids);
                 return files.Count == 0 ? null
@@ -264,6 +264,28 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        // An open scene with unsaved changes whose Animation or Animator components play one of the model's clips.
+        static string UnsavedSceneUsingClips(string assetPath)
+        {
+            var clips = new HashSet<AnimationClip>(AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<AnimationClip>());
+            if (clips.Count == 0) return null;
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded || !scene.isDirty) continue;
+                foreach (var root in scene.GetRootGameObjects())
+                {
+                    foreach (var animation in root.GetComponentsInChildren<Animation>(true))
+                        if (clips.Contains(animation.clip) || AnimationUtility.GetAnimationClips(animation.gameObject).Any(clips.Contains))
+                            return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
+                    foreach (var animator in root.GetComponentsInChildren<Animator>(true))
+                        if (animator.runtimeAnimatorController != null && animator.runtimeAnimatorController.animationClips.Any(clips.Contains))
+                            return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
+                }
+            }
+            return null;
+        }
+
         // The model's objects at a path of the file's names: under the model's root, or the root itself where the file's
         // one object at the top is the root. Every object of that name where several share it.
         internal static List<Transform> Transforms(GameObject root, List<string> path, bool collapsed)
@@ -274,8 +296,9 @@ namespace SashaRX.UnityMeshLab
             return level;
         }
 
-        // The IDs of the objects, everything under them, their components and the meshes they show.
-        static IEnumerable<long> Ids(IEnumerable<Transform> tops)
+        // The IDs of the objects, everything under them, their components, and the meshes and the model's own materials
+        // they show (a material only they hold in the file goes with them).
+        static IEnumerable<long> Ids(IEnumerable<Transform> tops, string modelGuid)
         {
             foreach (var top in tops)
                 foreach (var t in top.GetComponentsInChildren<Transform>(true))
@@ -284,8 +307,9 @@ namespace SashaRX.UnityMeshLab
                     objects.AddRange(t.GetComponents<Component>());
                     if (t.TryGetComponent<MeshFilter>(out var filter)) objects.Add(filter.sharedMesh);
                     if (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned)) objects.Add(skinned.sharedMesh);
+                    if (t.TryGetComponent<Renderer>(out var renderer)) objects.AddRange(renderer.sharedMaterials);
                     foreach (var obj in objects)
-                        if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) yield return id;
+                        if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out string owner, out long id) && owner == modelGuid) yield return id;
                 }
         }
 
@@ -310,6 +334,8 @@ namespace SashaRX.UnityMeshLab
 
         static string AnimationKeep(string assetPath)
         {
+            string unsaved = UnsavedSceneUsing(assetPath) ?? UnsavedSceneUsingClips(assetPath);
+            if (unsaved != null) return $"the open scene '{unsaved}' has unsaved changes and holds the model or plays its clips: save it first";
             // What a file saved as binary refers to cannot be read: its use of the clips is not known.
             var binary = FileIdRebind.BinaryDependents(assetPath);
             if (binary.Count > 0)
