@@ -394,8 +394,8 @@ namespace SashaRX.UnityMeshLab.Tests
         public void FailedFoliageVariantsRemoveOnlyTheirNewMedia(int failedImport, bool reuse)
         {
             var settings = MeshLabProjectSettings.Instance;
-            var previousFormat = settings.fbxFormat; bool previousEmbed = settings.embedFbxTextures;
-            settings.fbxFormat = MeshLabFbxFormat.Binary; settings.embedFbxTextures = false;
+            var previousFormat = settings.fbxFormat;
+            settings.fbxFormat = MeshLabFbxFormat.Binary;
             var roots = new List<GameObject>(); var targets = new List<FoliageTargetSnapshot>();
             var sources = new Dictionary<string, byte[]>(); string reused = null; byte[] reusedMeta = null;
             try
@@ -444,7 +444,7 @@ namespace SashaRX.UnityMeshLab.Tests
             finally
             {
                 foreach (var target in targets) target.Dispose(); foreach (var root in roots) Object.DestroyImmediate(root);
-                settings.fbxFormat = previousFormat; settings.embedFbxTextures = previousEmbed;
+                settings.fbxFormat = previousFormat;
             }
         }
 

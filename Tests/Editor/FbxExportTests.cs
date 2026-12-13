@@ -586,13 +586,12 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { AssetDatabase.DeleteAsset(folder); }
         }
 
-        [TestCase(false)] [TestCase(true)]
-        public void NormalizedFbxUsesProjectEmbeddingAfterDeletingTheOriginalMap(bool overrideEmbedding)
+        [Test]
+        public void NormalizedFbxNeverEmbedsItsMaps()
         {
             var settings = MeshLabProjectSettings.Instance;
             var previousFormat = settings.fbxFormat;
-            bool previousEmbed = settings.embedFbxTextures;
-            settings.fbxFormat = MeshLabFbxFormat.Binary; settings.embedFbxTextures = !overrideEmbedding;
+            settings.fbxFormat = MeshLabFbxFormat.Binary;
             string folderName = "MeshLabFbxEmbedded_" + System.Guid.NewGuid().ToString("N");
             string folder = "Assets/" + folderName;
             AssetDatabase.CreateFolder("Assets", folderName);
@@ -610,18 +609,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 var root = Node("Embedded", null, NearbyLightmapSeamMesh(), renderer: true);
                 root.GetComponent<MeshRenderer>().sharedMaterial = material;
                 string path = folder + "/embedded.fbx";
-                FbxExport.Write(path, root, embedTextures: overrideEmbedding ? true : (bool?)null, normalizedTransforms: true);
-                AssetDatabase.DeleteAsset(mapPath);
-                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
-                AssetDatabase.CreateFolder(folder, "Extracted");
-                Assert.IsTrue(((ModelImporter)AssetImporter.GetAtPath(path)).ExtractTextures(folder + "/Extracted"));
-                AssetDatabase.Refresh();
-                Assert.IsNotEmpty(AssetDatabase.FindAssets("t:Texture2D", new[] { folder + "/Extracted" }),
-                    "the converted file carries the map independently of its source path");
+                FbxExport.Write(path, root, normalizedTransforms: true);
+                using (var written = FbxSourceDocument.Load(Path.GetFullPath(path)))
+                    Assert.IsFalse(written.EmbedsMedia, "Mesh Lab writes textures as files, never inside the FBX");
+                StringAssert.Contains("original.png", string.Join("|", FbxUvSetNames.ReadMediaReferences(Path.GetFullPath(path)).Select(r => r.filename + r.relative)),
+                    "the converted file still references its map");
             }
             finally
             {
-                settings.fbxFormat = previousFormat; settings.embedFbxTextures = previousEmbed;
+                settings.fbxFormat = previousFormat;
                 AssetDatabase.DeleteAsset(folder);
             }
         }

@@ -225,14 +225,13 @@ namespace SashaRX.UnityMeshLab.Tests
 
         string folder;
         MeshLabFbxFormat previousFormat;
-        bool previousEmbed;
 
         [SetUp]
         public void SetUp()
         {
             var settings = MeshLabProjectSettings.Instance;
-            previousFormat = settings.fbxFormat; previousEmbed = settings.embedFbxTextures;
-            settings.fbxFormat = MeshLabFbxFormat.Binary; settings.embedFbxTextures = false;
+            previousFormat = settings.fbxFormat;
+            settings.fbxFormat = MeshLabFbxFormat.Binary;
             Directory.CreateDirectory(folder = Path.Combine(Path.GetTempPath(), "meshlab-channel-" + Guid.NewGuid().ToString("N")));
         }
 
@@ -240,7 +239,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TearDown()
         {
             var settings = MeshLabProjectSettings.Instance;
-            settings.fbxFormat = previousFormat; settings.embedFbxTextures = previousEmbed;
+            settings.fbxFormat = previousFormat;
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
 
