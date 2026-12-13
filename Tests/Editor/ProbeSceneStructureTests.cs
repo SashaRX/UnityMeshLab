@@ -729,6 +729,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, read.Nodes[groundIndex].renderers, "Ground bounds are not room shell counts");
             Assert.AreEqual(0f, read.Nodes[groundIndex].floor);
             Assert.AreEqual(-1, read.Objects.IndexOf(floor.transform), "Open ground remains a leaf of the analysis");
+            Assert.AreEqual(1, read.Nodes[groundIndex].colliders, "Open ground's colliders are read with those under it (graphify, PR 879)");
+            Assert.IsTrue(read.Nodes[groundIndex].hasColliderBounds);
             var report = ProbeSceneStructure.Analyse(read.Nodes);
             Assert.IsTrue(report.Rooms.Any(room => read.Objects[room.node] == building.transform));
             Assert.IsFalse(report.Rooms.Any(room => read.Objects[room.node] == level.transform));

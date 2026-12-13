@@ -279,20 +279,32 @@ namespace SashaRX.UnityMeshLab
                 return 0f;
             if (clipped.Count == 1)
                 return Volume(clipped[0].size) / volume;
-            // The union's volume over the cells the boxes' faces cut the room into.
-            var xs = Cuts(clipped, 0);
-            var ys = Cuts(clipped, 1);
-            var zs = Cuts(clipped, 2);
+            return (float)Math.Min(1.0, UnionVolume(clipped) / volume);
+        }
+
+        // The volume of the boxes' union, over the cells their faces cut space into.
+        private static double UnionVolume(List<Bounds> boxes)
+        {
+            var xs = Cuts(boxes, 0);
+            var ys = Cuts(boxes, 1);
+            var zs = Cuts(boxes, 2);
             double covered = 0;
             for (int x = 0; x + 1 < xs.Count; x++)
             for (int y = 0; y + 1 < ys.Count; y++)
+                covered += (double)(xs[x + 1] - xs[x]) * (ys[y + 1] - ys[y]) * CoveredAlongZ(boxes, (xs[x] + xs[x + 1]) * .5f, (ys[y] + ys[y + 1]) * .5f, zs);
+            return covered;
+        }
+
+        private static double CoveredAlongZ(List<Bounds> boxes, float x, float y, List<float> zs)
+        {
+            double length = 0;
             for (int z = 0; z + 1 < zs.Count; z++)
             {
-                var middle = new Vector3((xs[x] + xs[x + 1]) * .5f, (ys[y] + ys[y + 1]) * .5f, (zs[z] + zs[z + 1]) * .5f);
-                if (clipped.Any(box => Inside(box, middle)))
-                    covered += (double)(xs[x + 1] - xs[x]) * (ys[y + 1] - ys[y]) * (zs[z + 1] - zs[z]);
+                var middle = new Vector3(x, y, (zs[z] + zs[z + 1]) * .5f);
+                if (boxes.Any(box => Inside(box, middle)))
+                    length += zs[z + 1] - zs[z];
             }
-            return (float)Math.Min(1.0, covered / volume);
+            return length;
         }
 
         private static List<float> Cuts(List<Bounds> boxes, int axis)
@@ -582,7 +594,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            var dropped = Drop(roomOf, nodes, totals, settings);
+            var dropped = Drop(roomOf, totals, settings);
             foreach (int node in dropped.huge.Select(huge => huge.node).Concat(dropped.inside))
             {
                 roomOf.Remove(node);
@@ -602,44 +614,46 @@ namespace SashaRX.UnityMeshLab
         // The found rooms that are none: the ground or background around the rooms (huge, holding the others' middles), and
         // parts of the rooms the rules name (lying in their boxes). The rules' own rooms are never dropped.
         private static ((int node, int holds, int of)[] huge, List<int> inside) Drop(Dictionary<int, ProbeStructureReason> roomOf,
-            IReadOnlyList<ProbeStructureNode> nodes, Total[] totals, ProbeStructureSettings settings)
+            Total[] totals, ProbeStructureSettings settings)
         {
             var boxed = roomOf.Keys.Where(room => totals[room].hasBounds).OrderBy(room => room).ToList();
-            // The rooms many times larger than the others whose boxes hold most of the others' middles: the ground or the
-            // background around them, whether the rules name it or not.
-            var holding = new List<(int node, int holds, int of)>();
-            if (settings.HugeHolds > 0f && boxed.Count >= 4)
-            {
-                var areas = boxed.Select(room => Footprint(totals[room].bounds)).OrderBy(area => area).ToList();
-                float median = areas[areas.Count / 2];
-                foreach (int room in boxed)
-                {
-                    var box = totals[room].bounds;
-                    if (median <= 0f || Footprint(box) < settings.HugeTimes * median)
-                        continue;
-                    // In space, not over the footprint alone: a hall's box does not hold the rooms on the floors over it.
-                    int holds = boxed.Count(other => other != room && box.Contains(totals[other].bounds.center));
-                    if (holds >= settings.HugeHolds * (boxed.Count - 1))
-                        holding.Add((room, holds, boxed.Count - 1));
-                }
-            }
-            var huge = holding.Where(pair => roomOf[pair.node] != ProbeStructureReason.Named).ToList();
+            var holding = Holding(boxed, totals, settings);
+            var huge = holding.Where(pair => roomOf[pair.node] != ProbeStructureReason.Named).ToArray();
             var inside = new List<int>();
             if (settings.InsideNamed > 0f)
             {
                 // A named room around all the others is their surroundings: what lies in it is no part of it.
-                var named = boxed.Where(room => roomOf[room] == ProbeStructureReason.Named && holding.All(pair => pair.node != room)).ToList();
-                foreach (int room in boxed)
-                {
-                    if (roomOf[room] == ProbeStructureReason.Named || huge.Any(pair => pair.node == room))
-                        continue;
-                    // Named boxes may overlap: the part of the room in any of them counts once.
-                    float share = ShareInAny(totals[room].bounds, named.Select(other => totals[other].bounds));
-                    if (share >= settings.InsideNamed)
-                        inside.Add(room);
-                }
+                var named = boxed.Where(room => roomOf[room] == ProbeStructureReason.Named && holding.All(pair => pair.node != room))
+                    .Select(room => totals[room].bounds).ToList();
+                // Named boxes may overlap: the part of the room in any of them counts once.
+                inside.AddRange(boxed.Where(room => roomOf[room] != ProbeStructureReason.Named && huge.All(pair => pair.node != room)
+                    && ShareInAny(totals[room].bounds, named) >= settings.InsideNamed));
             }
-            return (huge.ToArray(), inside);
+            return (huge, inside);
+        }
+
+        // The rooms many times larger than the others whose boxes hold most of the others' middles: the ground or the
+        // background around them, whether the rules name it or not.
+        private static List<(int node, int holds, int of)> Holding(List<int> boxed, Total[] totals, ProbeStructureSettings settings)
+        {
+            var holding = new List<(int node, int holds, int of)>();
+            if (settings.HugeHolds <= 0f || boxed.Count < 4)
+                return holding;
+            var areas = boxed.Select(room => Footprint(totals[room].bounds)).OrderBy(area => area).ToList();
+            float median = areas[areas.Count / 2];
+            if (median <= 0f)
+                return holding;
+            foreach (int room in boxed)
+            {
+                var box = totals[room].bounds;
+                if (Footprint(box) < settings.HugeTimes * median)
+                    continue;
+                // In space, not over the footprint alone: a hall's box does not hold the rooms on the floors over it.
+                int holds = boxed.Count(other => other != room && box.Contains(totals[other].bounds.center));
+                if (holds >= settings.HugeHolds * (boxed.Count - 1))
+                    holding.Add((room, holds, boxed.Count - 1));
+            }
+            return holding;
         }
 
         private static void Dropped(ProbeStructureReport report, IReadOnlyList<ProbeStructureNode> nodes, List<int> small,
