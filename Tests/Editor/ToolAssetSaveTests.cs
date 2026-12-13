@@ -133,6 +133,9 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // With Parallel Import on, Unity imports models in import workers, whose domains never saw the editor's
         // static sets: the one-shot UV2 replay handed over for an import must reach the import wherever it runs.
+        // Workers run only in an editor with a window that started with Parallel Import on: in batch mode (CI) this
+        // checks the batch in the editor's own import. Run in a window with the setting on (Unity 6000.2.6f2), every
+        // import of the test went to a worker; with the old static sets it failed there, with the marks it passes.
         [TestCase(false)]
         [TestCase(true)]
         public void TransientReplayReachesTheImportsOfABatch(bool parallel)
