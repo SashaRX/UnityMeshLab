@@ -240,7 +240,12 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // A collider as flat as a floor, a mesh with no thickness, still stands in the room's box.
         [Test]
-        public void AFlatColliderBesideARoomCounts()
+        // A floor as wide as the room's box, on its floor, on its bottom face (Codex, PR 879: there it lost half its thickness to the face) and
+        // under it, out of the room.
+        [TestCase(0f, true)]
+        [TestCase(-.1f, true)]
+        [TestCase(-.4f, false)]
+        public void AFlatColliderBesideARoomCounts(float floorY, bool kept)
         {
             var nodes = new List<ProbeStructureNode>();
             int garages = Folder(nodes, "Garages");
@@ -252,12 +257,32 @@ namespace SashaRX.UnityMeshLab.Tests
             nodes.Add(new ProbeStructureNode
             {
                 name = "Floor_COL", parent = garages, colliders = 1, hasColliderBounds = true,
-                colliderBounds = new Bounds(Vector3.zero, new Vector3(6f, 0f, 8f)),
+                colliderBounds = new Bounds(new Vector3(0f, floorY, 0f), new Vector3(6.2f, 0f, 8.2f)),
             });
 
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
 
-            CollectionAssert.AreEqual(new[] { garage, other }, report.Rooms.Select(room => room.node));
+            CollectionAssert.AreEqual(kept ? new[] { garage, other } : new[] { other }, report.Rooms.Select(room => room.node));
+        }
+
+        // Two named rooms over the same part of a found room count that part once (Codex, PR 879): under half of it in
+        // them, it stays a room, though the two shares add up to more.
+        [Test]
+        public void NamedRoomsOverTheSamePartCountItOnce()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int a = Room(nodes, "Area_Hall_0", level, new Vector3(36f, 0f, 0f), 6f, 6f, named: true);
+            int b = Room(nodes, "Area_Hall_1", level, new Vector3(36f, 0f, .5f), 6f, 6f, named: true);
+            int annex = Room(nodes, "Annex", level, new Vector3(40f, 0f, 0f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b, annex }, report.Rooms.Select(room => room.node));
+            var room = new Bounds(new Vector3(40f, 1.45f, 0f), new Vector3(4.2f, 3.1f, 4.2f));
+            var hall = new Bounds(new Vector3(36f, 1.45f, 0f), new Vector3(6.2f, 3.1f, 6.2f));
+            Assert.AreEqual(1.2f / 4.2f, ProbeSceneStructure.ShareInAny(room, new[] { hall, hall }), 1e-4f);
+            Assert.AreEqual(2f * 1.2f / 4.2f, ProbeSceneStructure.ShareIn(room, hall) * 2f, 1e-4f);
         }
 
         // A facade filed beside the rooms the rules name, lying in their boxes, reads as a room by its walls: it is a part of

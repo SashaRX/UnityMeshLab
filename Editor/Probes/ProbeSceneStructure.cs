@@ -261,6 +261,76 @@ namespace SashaRX.UnityMeshLab
             return Volume(max - min) / volume;
         }
 
+        // The share of a's box that lies in any of the boxes, each place counted once however many hold it.
+        public static float ShareInAny(Bounds a, IEnumerable<Bounds> boxes)
+        {
+            float volume = Volume(a.size);
+            if (volume <= 0f)
+                return 0f;
+            var clipped = new List<Bounds>();
+            foreach (var b in boxes)
+            {
+                var min = Vector3.Max(a.min, b.min);
+                var max = Vector3.Min(a.max, b.max);
+                if (max.x > min.x && max.y > min.y && max.z > min.z)
+                    clipped.Add(new Bounds((min + max) * .5f, max - min));
+            }
+            if (clipped.Count == 0)
+                return 0f;
+            if (clipped.Count == 1)
+                return Volume(clipped[0].size) / volume;
+            // The union's volume over the cells the boxes' faces cut the room into.
+            var xs = Cuts(clipped, 0);
+            var ys = Cuts(clipped, 1);
+            var zs = Cuts(clipped, 2);
+            double covered = 0;
+            for (int x = 0; x + 1 < xs.Count; x++)
+            for (int y = 0; y + 1 < ys.Count; y++)
+            for (int z = 0; z + 1 < zs.Count; z++)
+            {
+                var middle = new Vector3((xs[x] + xs[x + 1]) * .5f, (ys[y] + ys[y + 1]) * .5f, (zs[z] + zs[z + 1]) * .5f);
+                if (clipped.Any(box => Inside(box, middle)))
+                    covered += (double)(xs[x + 1] - xs[x]) * (ys[y + 1] - ys[y]) * (zs[z + 1] - zs[z]);
+            }
+            return (float)Math.Min(1.0, covered / volume);
+        }
+
+        private static List<float> Cuts(List<Bounds> boxes, int axis)
+        {
+            var cuts = boxes.SelectMany(box => new[] { box.min[axis], box.max[axis] }).Distinct().ToList();
+            cuts.Sort();
+            return cuts;
+        }
+
+        private static bool Inside(Bounds box, Vector3 point) =>
+            point.x > box.min.x && point.x < box.max.x && point.y > box.min.y && point.y < box.max.y && point.z > box.min.z && point.z < box.max.z;
+
+        // The share of a collider's box that lies in the room's box. Along an axis where the collider is as flat
+        // as a floor or a wall, it only has to stand within Flat of the room's extent; the other axes are shares as
+        // in ShareIn, so a flat collider neither grows past the room nor loses half of itself on the room's face.
+        public static float ColliderShareIn(Bounds collider, Bounds room)
+        {
+            const float Flat = .05f;
+            float share = 1f;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float min = collider.min[axis], max = collider.max[axis];
+                float roomMin = room.min[axis], roomMax = room.max[axis];
+                if (max - min <= Flat)
+                {
+                    float middle = (min + max) * .5f;
+                    if (middle < roomMin - Flat || middle > roomMax + Flat)
+                        return 0f;
+                    continue;
+                }
+                float overlap = Mathf.Min(max, roomMax) - Mathf.Max(min, roomMin);
+                if (overlap <= 0f)
+                    return 0f;
+                share *= overlap / (max - min);
+            }
+            return share;
+        }
+
         private static float Volume(Vector3 size) => Mathf.Max(0f, size.x) * Mathf.Max(0f, size.y) * Mathf.Max(0f, size.z);
 
         private static float Footprint(Bounds bounds) => bounds.size.x * bounds.size.z;
@@ -375,10 +445,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (other == i || Under(other, i, nodes) || scope >= 0 && !Under(other, scope, nodes))
                         continue;
-                    // A collider as flat as a floor has a box of no volume: a little thickness makes its share measurable.
-                    var collider = nodes[other].colliderBounds;
-                    collider.Expand(.05f);
-                    if (ShareIn(collider, box) >= settings.NeighbourColliderShare)
+                    if (ColliderShareIn(nodes[other].colliderBounds, box) >= settings.NeighbourColliderShare)
                     {
                         found = true;
                         break;
@@ -560,8 +627,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (roomOf[room] == ProbeStructureReason.Named || huge.Any(pair => pair.node == room))
                         continue;
-                    // The rules' rooms hardly overlap each other: the shares in each add up to the share in all.
-                    float share = named.Sum(other => ShareIn(totals[room].bounds, totals[other].bounds));
+                    // Named boxes may overlap: the part of the room in any of them counts once.
+                    float share = ShareInAny(totals[room].bounds, named.Select(other => totals[other].bounds));
                     if (share >= settings.InsideNamed)
                         inside.Add(room);
                 }
