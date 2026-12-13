@@ -169,7 +169,13 @@ namespace SashaRX.UnityMeshLab
             if (on) Selection.selectionChanged += handler;
         }
 
-        public override void OnRefresh() => MarkStale();
+        // The hub's refresh (the model changed, an undo or redo): read anew, whatever the signature says.
+        public override void OnRefresh()
+        {
+            stale = true;
+            Repaint();
+            SceneView.RepaintAll();
+        }
 
         void MarkStale()
         {
@@ -271,7 +277,8 @@ namespace SashaRX.UnityMeshLab
                 void AddMesh(Mesh mesh)
                 {
                     Add(mesh != null ? mesh.GetInstanceID() : 0);
-                    Add(mesh != null && EditorUtility.IsDirty(mesh) ? 1 : 0);
+                    // Its revision, not only whether it is dirty: a second edit of a dirty mesh counts too.
+                    Add(mesh != null ? EditorUtility.GetDirtyCount(mesh) : 0);
                 }
             }
         }
