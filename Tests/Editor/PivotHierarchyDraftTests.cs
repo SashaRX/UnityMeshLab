@@ -304,6 +304,23 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("has a child named 'Wheel'", clash.Delete(1, true));
         }
 
+        // Two children of one name, which the model may hold, cannot be handed to a parent together: the file would hold
+        // two of that name under it, and Apply would refuse the whole draft. The delete says so before changing anything.
+        [Test]
+        public void ANodeWithTwoChildrenOfOneNameIsNotDeletedKeepingThem()
+        {
+            var draft = new PivotHierarchyDraft(new List<(string, int, bool)>
+            {
+                ("Car", -1, false), ("Axle", 0, false), ("Pin", 1, true), ("Pin", 1, true),
+            });
+            StringAssert.Contains("two children named 'Pin'", draft.Delete(1, true));
+            Assert.IsFalse(draft.Changed, "nothing changed");
+            Assert.IsNull(draft.Rename(3, "Pin_R"));
+            Assert.IsNull(draft.Delete(1, true), "with distinct names the children go up");
+            Assert.IsNotEmpty(draft.Steps(out string refusal));
+            Assert.IsNull(refusal);
+        }
+
         [Test]
         public void TheRenamesAfterARemovalNameTheNodesAsTheRemovalLeavesThem()
         {

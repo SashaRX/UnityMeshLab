@@ -402,9 +402,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var pinBefore = Identity(Deep(Model.transform, "Pin"));
             string meshUserPath = SaveMeshUser(Deep(Model.transform, "Crate").GetComponent<MeshFilter>().sharedMesh);
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
-            Deep(instance.transform, "Pin").localPosition = new Vector3(4, 5, 6);
+            var pin = Deep(instance.transform, "Pin");
+            Undo.RecordObject(pin, "Move Pin override");
+            pin.localPosition = new Vector3(4, 5, 6);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(pin);
             string prefabPath = folder + "/Holder.prefab";
             PrefabUtility.SaveAsPrefabAsset(instance, prefabPath);
+            Assert.AreEqual(new Vector3(4, 5, 6), Deep(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform, "Pin").localPosition,
+                "The fixture saves the Pin override");
             UnityEngine.Object.DestroyImmediate(instance);
             string prefabBefore = File.ReadAllText(prefabPath);
             var modelRoot = Model.transform;
@@ -421,7 +426,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(draft.Rename(holder, "Mount"));
             var steps = draft.Steps(out string why);
             Assert.IsNull(why);
-            var expected = transforms.Select(t => t == modelRoot ? "." : CollisionHierarchyAnalyzer.RelativePath(modelRoot, t)).ToList();
+            var expected = transforms.Select(t => FbxNodeRename.HierarchyStamp(
+                t == modelRoot ? "." : CollisionHierarchyAnalyzer.RelativePath(modelRoot, t), t)).ToList();
             FbxNodeRename.Outcome outcome = null;
             MeshAccessImportWatch.Path = model;
             MeshAccessImportWatch.Count = 0;

@@ -87,7 +87,7 @@ namespace SashaRX.UnityMeshLab
             if (!outcome.Done) return outcome;
             var plan = new Plan { modelPath = modelPath, model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath), hierarchySteps = steps };
             var paths = IndexHierarchy(HierarchyNode.Read(plan.model.transform));
-            if (expectedPaths != null && !paths.Entries.Select(e => e.path).SequenceEqual(expectedPaths))
+            if (expectedPaths != null && !paths.Entries.Select(e => HierarchyStamp(e.path, e.node.source)).SequenceEqual(expectedPaths))
             {
                 outcome.refusal = "the model's hierarchy changed since it was read; refresh the draft";
                 return outcome;
@@ -109,6 +109,17 @@ namespace SashaRX.UnityMeshLab
                 string.Join("\n", plan.nodes.Select(n => n.oldPath + " -> " + n.newPath));
             plan.removedWords = $"hierarchy changed ({steps.Count} step(s))";
             return Run(plan, outcome);
+        }
+
+        /// <summary>A node as the draft read it: its path, and what tells two same-named siblings apart (their place
+        /// and mesh), so a draft read before such siblings changed order is refused rather than applied to the other.</summary>
+        internal static string HierarchyStamp(string path, Transform node)
+        {
+            if (node == null) return path;
+            var mesh = node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+            var p = node.localPosition; var r = node.localRotation; var sc = node.localScale;
+            return FormattableString.Invariant(
+                $"{path}|{p.x:R},{p.y:R},{p.z:R}|{r.x:R},{r.y:R},{r.z:R},{r.w:R}|{sc.x:R},{sc.y:R},{sc.z:R}|{node.childCount}|{(mesh != null ? mesh.vertexCount : -1)}");
         }
 
         static string HierarchyReferenceRefusal(Plan plan, HashSet<Transform> removed, HashSet<Transform> placed)
@@ -247,13 +258,21 @@ namespace SashaRX.UnityMeshLab
         static void EditHierarchy(FbxSourceDocument document, FbxNode root, Plan plan)
         {
             var paths = IndexFbxHierarchy(root);
-            // Resolve original identities once, before an edit can change a sibling ordinal or ancestor path.
-            var existing = plan.nodes.Select(n => CaptureHierarchyNode(paths, n)).ToList();
+            // Resolve original identities once, before an edit can change a sibling ordinal or ancestor path. A node the
+            // import adds itself (an OnPostprocessMeshHierarchy) is not in the file: one the draft leaves where it was is
+            // made again by the next import, so only a node whose path the draft changes must be found.
+            var existing = plan.nodes.Select(n => CaptureHierarchyNode(paths, n)).Where(e => e.node != null).ToList();
+            // Unity takes the file's only top node as the model's root: the draft as a whole must not change whether there
+            // is one. The steps between may pass through either, as nothing is written or imported until all are done.
+            var sceneRoot = document.Scene.GetRootNode();
+            bool oneTop = sceneRoot.GetChildCount() == 1;
             foreach (var step in plan.hierarchySteps)
             {
-                EditHierarchyStep(document, paths, plan.preserveHierarchy, step);
+                EditHierarchyStep(document, paths, preserveHierarchy: true, step);
                 paths = IndexFbxHierarchy(root);
             }
+            if (!plan.preserveHierarchy && oneTop != (sceneRoot.GetChildCount() == 1))
+                throw new FbxStructureRefusalException("the hierarchy would change which node Unity imports as the model's root");
             foreach (var item in existing)
                 if (paths.Find(item.path) != item.node)
                     throw new FbxStructureRefusalException($"the final FBX node at '{item.path}' does not match the planned node; the hierarchy was not written");
@@ -265,7 +284,9 @@ namespace SashaRX.UnityMeshLab
 
         static (FbxNode node, string path, FbxMesh mesh) CaptureHierarchyNode(HierarchyPaths<FbxNode> paths, Node planned)
         {
-            var node = RequiredHierarchyNode(paths, planned.oldPath);
+            var node = planned.oldPath == planned.newPath && planned.oldName == planned.newName
+                ? paths.Find(planned.oldPath) : RequiredHierarchyNode(paths, planned.oldPath);
+            if (node == null) return (null, planned.newPath, null);
             var mesh = node.GetMesh();
             return (node, planned.newPath, mesh != null && mesh.GetName() == node.GetName() ? mesh : null);
         }

@@ -1087,8 +1087,8 @@ namespace SashaRX.UnityMeshLab
             var steps = draft.Steps(out _);
             if (steps == null || steps.Count == 0) return;
             string modelPath = target.fbxPath, file = System.IO.Path.GetFileName(modelPath);
-            var expected = target.nodes.Select(n => n.parent < 0 ? "." :
-                CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model)).ToList();
+            var expected = target.nodes.Select(n => FbxNodeRename.HierarchyStamp(n.parent < 0 ? "." :
+                CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model), n.model)).ToList();
             FbxNodeRename.Outcome outcome = null;
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
                 $"Applying {steps.Count} hierarchy step(s) in {file}",

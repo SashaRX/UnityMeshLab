@@ -191,8 +191,15 @@ namespace SashaRX.UnityMeshLab
             var item = items[id];
             var parent = items[item.parent];
             if (keepChildren)
+            {
+                var given = new HashSet<string>(StringComparer.Ordinal);
                 foreach (int child in item.children)
+                {
                     if (SiblingNamed(parent.id, items[child].name, id)) return $"'{parent.name}' has a child named '{items[child].name}' already";
+                    // The children given to the parent must not share a name among themselves either: the file would hold two.
+                    if (!given.Add(items[child].name)) return $"'{item.name}' has two children named '{items[child].name}'; rename one first";
+                }
+            }
             int at = parent.children.IndexOf(id);
             parent.children.RemoveAt(at);
             if (keepChildren)
