@@ -70,7 +70,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             var hull = ProbeLayout.Hull.Build(probes.Select(position => new ProbeCandidate { position = position }).ToList(), Lightmapping.Tetrahedralize);
-            if (result?.Geometry != null && result.Rooms == null && result.OpenSpace == null)
+            if (result?.WholeGeometry != null)
             {
                 var sources = result.Sources;
                 var layout = new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates };

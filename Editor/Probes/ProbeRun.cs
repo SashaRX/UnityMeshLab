@@ -184,6 +184,10 @@ namespace SashaRX.UnityMeshLab
             return requested?.Where(room => completed.Contains(room.room)).ToList() ?? new List<(string, Bounds)>();
         }
 
+        // The geometry around every probe of the result, to pick a surface or inspect a probe against; null when the rooms went one
+        // at a time (only the last room's is kept) or the open space came after them (the rooms' capture alone): then the scene's.
+        public ProbeGeometryIndex WholeGeometry => Rooms == null && OpenSpace == null ? Geometry : null;
+
         public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
 
         // This result of rooms with the open space calculated after them: one result of both, each half kept as it came out.

@@ -59,6 +59,20 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { "Door_A", "Gate" }, both.Layout.DoorLeaves);
         }
 
+        // The rooms' capture is not the geometry around the open space's probes (Codex, PR 880): a click or an Inspect on a result of
+        // both goes by the scene, as it does for rooms calculated one at a time.
+        [Test]
+        public void OnlyARunOfOneGridKeepsTheGeometryAroundEveryProbe()
+        {
+            var geometry = new ProbeGeometryIndex(System.Array.Empty<ProbeTriangle>(), CancellationToken.None);
+            var rooms = Result(out _);
+            rooms.Geometry = geometry;
+            Assert.AreSame(geometry, rooms.WholeGeometry);
+            Assert.IsNull(rooms.WithOpenSpace(Result(out _)).WholeGeometry);
+            rooms.Rooms = new List<ProbeRoomRun>();
+            Assert.IsNull(rooms.WholeGeometry);
+        }
+
         [Test]
         public void ARunByRoomsLeavesOutTheLastRoomsSpace()
         {

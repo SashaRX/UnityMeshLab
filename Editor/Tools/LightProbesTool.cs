@@ -1655,7 +1655,7 @@ namespace SashaRX.UnityMeshLab
         // The surface under the mouse: the calculation's triangles when there are some, else Unity's own scene pick.
         bool TryHitSurface(Ray ray, out Vector3 point, out Vector3 normal)
         {
-            if (result?.Geometry != null && result.Rooms == null && result.Geometry.Ray(ray.origin, ray.direction, 1000f, out var hit))
+            if (result?.WholeGeometry != null && result.WholeGeometry.Ray(ray.origin, ray.direction, 1000f, out var hit))
             {
                 point = hit.point;
                 normal = Vector3.Dot(hit.normal, ray.direction) > 0f ? -hit.normal : hit.normal;
