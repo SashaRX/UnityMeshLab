@@ -73,8 +73,9 @@ namespace SashaRX.UnityMeshLab
                 node.openGround = !node.room && rules.IsOpenGround(transform);
                 // A mesh switched off is not drawn and not baked: its object is a folder like any other, read through.
                 node.model = (transform.TryGetComponent<MeshRenderer>(out var own) && own.enabled) || transform.TryGetComponent<LODGroup>(out _);
-                // A model's colliders with those under it; a folder's own (its children are nodes of their own).
-                if (node.model)
+                // A model's or open ground's colliders with those under it (nothing under them is read); a folder's own (its
+                // children are nodes of their own).
+                if (Leaf(node))
                 {
                     within.Clear();
                     transform.GetComponentsInChildren(false, colliders);
@@ -84,8 +85,16 @@ namespace SashaRX.UnityMeshLab
                 node.colliders = 0;
                 foreach (var collider in colliders)
                 {
-                    if (ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) && (!node.model || !IgnoredWithin(collider.transform, transform)))
-                        node.colliders++;
+                    if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || Leaf(node) && IgnoredWithin(collider.transform, transform))
+                        continue;
+                    node.colliders++;
+                    // Where it stands: a room whose collision is filed in a folder beside it finds it by its box.
+                    if (node.hasColliderBounds)
+                        node.colliderBounds.Encapsulate(collider.bounds);
+                    else
+                        node.colliderBounds = collider.bounds;
+                    node.hasColliderBounds = true;
+                    node.colliderBoxes.Add(collider.bounds);
                 }
                 if (node.model || node.openGround)
                 {

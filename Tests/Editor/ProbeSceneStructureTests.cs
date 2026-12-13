@@ -157,7 +157,8 @@ namespace SashaRX.UnityMeshLab.Tests
             int second = Room(nodes, "Area_1", level, new Vector3(10f, 0f, 0f));
             int third = Folder(nodes, "Area_2", level);
             int props = Folder(nodes, "Props", third);
-            Model(nodes, "Chair", props, new Vector3(20f, .5f, 0f), new Vector3(.5f, 1f, .5f));
+            Model(nodes, "Chair", props, new Vector3(18.5f, .5f, -1.5f), new Vector3(.5f, 1f, .5f));
+            Model(nodes, "Shelf", props, new Vector3(21.5f, 1.2f, 1.5f), new Vector3(.5f, 2.4f, .5f));
             int hollow = Folder(nodes, "Area_3", level);
             int other = Folder(nodes, "Lamps", level);
             Model(nodes, "Lamp", other, new Vector3(40f, 2f, 0f), new Vector3(.3f, .3f, .3f));
@@ -171,6 +172,274 @@ namespace SashaRX.UnityMeshLab.Tests
             var problem = report.Problems.Single();
             Assert.AreEqual(ProbeStructureProblemKind.EmptyRoom, problem.kind);
             CollectionAssert.AreEqual(new[] { hollow }, problem.nodes);
+        }
+
+        // A car or a fence filed among the rooms and named like them is lower or narrower than a room: no room, and said so.
+        // With the size check off, the name alone makes them rooms as before.
+        [Test]
+        public void ACarOrAFenceNamedLikeTheRoomsIsNoRoom()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int first = Room(nodes, "Garage_0", level, new Vector3(0f, 0f, 0f));
+            int second = Room(nodes, "Garage_1", level, new Vector3(10f, 0f, 0f));
+            int car = Folder(nodes, "Garage_Car", level);
+            Model(nodes, "Body", car, new Vector3(20f, .75f, 0f), new Vector3(4.5f, 1.5f, 2f));
+            Model(nodes, "Wheels", car, new Vector3(20f, .3f, 0f), new Vector3(4f, .6f, 2f));
+            int fence = Folder(nodes, "Garage_Fence", level);
+            Model(nodes, "Panel", fence, new Vector3(30f, 1f, 0f), new Vector3(12f, 2f, .1f));
+            Model(nodes, "Panel", fence, new Vector3(42f, 1f, 0f), new Vector3(12f, 2f, .1f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { first, second }, report.Rooms.Select(room => room.node));
+            CollectionAssert.IsSubsetOf(new[] { car, fence }, report.Strays);
+            var problem = report.Problems.Single(issue => issue.kind == ProbeStructureProblemKind.NotRoom);
+            CollectionAssert.AreEquivalent(new[] { car, fence }, problem.nodes);
+            StringAssert.Contains("Garage_Car", problem.text);
+
+            var loose = Settings();
+            loose.FamilySize = false;
+            var byName = ProbeSceneStructure.Analyse(nodes, loose);
+            CollectionAssert.AreEqual(new[] { first, second, car, fence }, byName.Rooms.Select(room => room.node));
+            Assert.IsTrue(byName.Rooms.Skip(2).All(room => room.reason == ProbeStructureReason.FamilyName));
+        }
+
+        // A garage whose collision is filed in a folder beside its meshes is a room: the collider stands in its box. A collider
+        // elsewhere does not make it one, nor one beside it with the neighbours' colliders switched off.
+        [TestCase(true, 1, true)]
+        [TestCase(false, 1, false)]
+        [TestCase(true, 0, false)]
+        public void ARoomWithItsCollidersInAFolderBesideItIsKept(bool colliderInside, int levels, bool kept)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int garages = Folder(nodes, "Garages");
+            int bare = nodes.Count;
+            int garage = Room(nodes, "garage_service_A_1", garages, new Vector3(0f, 0f, 0f), 6f, 8f);
+            for (int i = bare; i < nodes.Count; i++)
+                nodes[i].colliders = 0;
+            int other = Room(nodes, "Workshop", garages, new Vector3(20f, 0f, 0f));
+            int collision = Folder(nodes, "Collision", garages);
+            nodes[collision].colliders = 0;
+            var solid = new ProbeStructureNode
+            {
+                name = "garage_service_A_1_COL", parent = collision, colliders = 2, hasColliderBounds = true,
+                colliderBounds = new Bounds(colliderInside ? new Vector3(0f, 1.5f, 0f) : new Vector3(60f, 1.5f, 0f), new Vector3(6f, 3f, 8f)),
+            };
+            nodes.Add(solid);
+
+            var settings = Settings();
+            settings.NeighbourColliderLevels = levels;
+            var report = ProbeSceneStructure.Analyse(nodes, settings);
+
+            var expected = kept ? new[] { garage, other } : new[] { other };
+            CollectionAssert.AreEqual(expected, report.Rooms.Select(room => room.node));
+            if (!kept)
+                CollectionAssert.Contains(report.Strays, garage);
+        }
+
+        // A room at the scene's root has no folder to look beside: a collider elsewhere in the scene, standing in its box, does not
+        // make it a room (graphify, PR 879). Put under a folder, the same collider beside it does.
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public void ARoomAtTheRootTakesNoColliderFromAnywhere(bool inFolder, bool kept)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int holder = inFolder ? Folder(nodes, "Garages") : -1;
+            int bare = nodes.Count;
+            int garage = Room(nodes, "Garage", holder, Vector3.zero, 6f, 8f);
+            for (int i = bare; i < nodes.Count; i++)
+                nodes[i].colliders = 0;
+            int other = Room(nodes, "Workshop", holder, new Vector3(20f, 0f, 0f));
+            int elsewhere = Folder(nodes, inFolder ? "Collision" : "Level", holder);
+            nodes[elsewhere].colliders = 0;
+            nodes.Add(new ProbeStructureNode
+            {
+                name = "Garage_COL", parent = elsewhere, colliders = 1, hasColliderBounds = true,
+                colliderBounds = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(6f, 3f, 8f)),
+            });
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(kept ? new[] { garage, other } : new[] { other }, report.Rooms.Select(room => room.node));
+        }
+
+        // One object holding the floors of two rooms 20 m apart (Codex, PR 879): each room finds its own floor among them.
+        [Test]
+        public void ACollisionObjectOfSeveralRoomsGivesEachItsCollider()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int garages = Folder(nodes, "Garages");
+            int bare = nodes.Count;
+            int a = Room(nodes, "Garage_A", garages, Vector3.zero, 6f, 8f);
+            int b = Room(nodes, "Garage_B", garages, new Vector3(20f, 0f, 0f), 6f, 8f);
+            for (int i = bare; i < nodes.Count; i++)
+                nodes[i].colliders = 0;
+            var floors = new ProbeStructureNode { name = "Collision", parent = garages, colliders = 2, hasColliderBounds = true };
+            floors.colliderBoxes.Add(new Bounds(Vector3.zero, new Vector3(6f, 0f, 8f)));
+            floors.colliderBoxes.Add(new Bounds(new Vector3(20f, 0f, 0f), new Vector3(6f, 0f, 8f)));
+            floors.colliderBounds = new Bounds(new Vector3(10f, 0f, 0f), new Vector3(26f, 0f, 8f));
+            nodes.Add(floors);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b }, report.Rooms.Select(room => room.node));
+        }
+
+        // A collider as flat as a floor, a mesh with no thickness, still stands in the room's box: a floor as wide as the box, on
+        // the room's floor or on its bottom face (Codex, PR 879: there it lost half its thickness to the face); not one under it.
+        [TestCase(0f, true)]
+        [TestCase(-.1f, true)]
+        [TestCase(-.4f, false)]
+        public void AFlatColliderBesideARoomCounts(float floorY, bool kept)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int garages = Folder(nodes, "Garages");
+            int bare = nodes.Count;
+            int garage = Room(nodes, "Garage", garages, Vector3.zero, 6f, 8f);
+            for (int i = bare; i < nodes.Count; i++)
+                nodes[i].colliders = 0;
+            int other = Room(nodes, "Workshop", garages, new Vector3(20f, 0f, 0f));
+            nodes.Add(new ProbeStructureNode
+            {
+                name = "Floor_COL", parent = garages, colliders = 1, hasColliderBounds = true,
+                colliderBounds = new Bounds(new Vector3(0f, floorY, 0f), new Vector3(6.2f, 0f, 8.2f)),
+            });
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(kept ? new[] { garage, other } : new[] { other }, report.Rooms.Select(room => room.node));
+        }
+
+        // Two named rooms over the same part of a found room count that part once (Codex, PR 879): under half of it in
+        // them, it stays a room, though the two shares add up to more.
+        [Test]
+        public void NamedRoomsOverTheSamePartCountItOnce()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int a = Room(nodes, "Area_Hall_0", level, new Vector3(36f, 0f, 0f), 6f, 6f, named: true);
+            int b = Room(nodes, "Area_Hall_1", level, new Vector3(36f, 0f, .5f), 6f, 6f, named: true);
+            int annex = Room(nodes, "Annex", level, new Vector3(40f, 0f, 0f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b, annex }, report.Rooms.Select(room => room.node));
+            var room = new Bounds(new Vector3(40f, 1.45f, 0f), new Vector3(4.2f, 3.1f, 4.2f));
+            var hall = new Bounds(new Vector3(36f, 1.45f, 0f), new Vector3(6.2f, 3.1f, 6.2f));
+            Assert.AreEqual(1.2f / 4.2f, ProbeSceneStructure.ShareInAny(room, new[] { hall, hall }), 1e-4f);
+            Assert.AreEqual(2f * 1.2f / 4.2f, ProbeSceneStructure.ShareIn(room, hall) * 2f, 1e-4f);
+        }
+
+        // A facade filed beside the rooms the rules name, lying in their boxes, reads as a room by its walls: it is a part of
+        // the named rooms. A room beside them, outside their boxes, is still found.
+        [Test]
+        public void AFoundRoomLyingInTheNamedRoomsIsTheirPart()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int a = Room(nodes, "Area_Univer_0", level, new Vector3(0f, 0f, 0f), 10f, 10f, named: true);
+            int b = Room(nodes, "Area_Univer_1", level, new Vector3(20f, 0f, 0f), 10f, 10f, named: true);
+            int facade = Room(nodes, "Univer_Facade_North", level, new Vector3(0f, 0f, 3f), 8f, 3f);
+            int annex = Room(nodes, "Annex", level, new Vector3(40f, 0f, 0f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b, annex }, report.Rooms.Select(room => room.node));
+            CollectionAssert.Contains(report.Strays, facade);
+            var problem = report.Problems.Single(issue => issue.kind == ProbeStructureProblemKind.NotRoom);
+            CollectionAssert.AreEqual(new[] { facade }, problem.nodes);
+            Assert.IsFalse(report.Problems.Any(issue => issue.kind == ProbeStructureProblemKind.Overlap), "What is no room overlaps no room");
+
+            var settings = Settings();
+            settings.InsideNamed = 0f;
+            CollectionAssert.AreEqual(new[] { a, b, facade, annex }, ProbeSceneStructure.Analyse(nodes, settings).Rooms.Select(room => room.node));
+        }
+
+        // In a small scene, a named background around two found rooms is still their surroundings, not a room they are parts of
+        // (Codex, PR 879): both are kept, though three rooms are too few to drop a background.
+        [Test]
+        public void ANamedBackgroundAroundTwoRoomsLeavesThemRooms()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            var rooms = Enumerable.Range(0, 2).Select(i => Room(nodes, "Room_" + i, level, new Vector3(i * 10f, 0f, 0f))).ToList();
+            int background = Folder(nodes, "Background", room: true);
+            Model(nodes, "Ground", background, new Vector3(5f, -1f, 0f), new Vector3(400f, .2f, 400f));
+            Model(nodes, "Hills", background, new Vector3(5f, 20f, 200f), new Vector3(400f, 40f, .5f));
+            Model(nodes, "Hills", background, new Vector3(5f, 20f, -200f), new Vector3(400f, 40f, .5f));
+            Model(nodes, "Hills", background, new Vector3(205f, 20f, 0f), new Vector3(.5f, 40f, 400f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(rooms.Concat(new[] { background }), report.Rooms.Select(room => room.node));
+        }
+
+        // A background block filed away from the rooms, read as a room by its slabs and walls, holds every room in its box: it is
+        // the scenery around them, dropped and said so as a warning. One the rules name stays a room; with the check off it is
+        // only noted as huge.
+        [TestCase(false, .5f, false)]
+        [TestCase(true, .5f, true)]
+        [TestCase(false, 0f, true)]
+        public void ABackgroundHoldingTheRoomsIsNoRoom(bool named, float holds, bool kept)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            var rooms = Enumerable.Range(0, 4).Select(i => Room(nodes, "Room_" + i, level, new Vector3(i * 10f, 0f, 0f))).ToList();
+            int background = Folder(nodes, "Background", room: named);
+            Model(nodes, "Ground", background, new Vector3(15f, -1f, 0f), new Vector3(400f, .2f, 400f));
+            Model(nodes, "Hills", background, new Vector3(15f, 20f, 200f), new Vector3(400f, 40f, .5f));
+            Model(nodes, "Hills", background, new Vector3(15f, 20f, -200f), new Vector3(400f, 40f, .5f));
+            Model(nodes, "Hills", background, new Vector3(215f, 20f, 0f), new Vector3(.5f, 40f, 400f));
+
+            var settings = Settings();
+            settings.HugeHolds = holds;
+            var report = ProbeSceneStructure.Analyse(nodes, settings);
+
+            var huge = report.Problems.Single(issue => issue.kind == ProbeStructureProblemKind.Huge);
+            CollectionAssert.AreEqual(new[] { background }, huge.nodes);
+            if (kept)
+            {
+                CollectionAssert.AreEqual(rooms.Concat(new[] { background }), report.Rooms.Select(room => room.node));
+                Assert.AreEqual(ProbeStructureSeverity.Note, huge.severity);
+            }
+            else
+            {
+                CollectionAssert.AreEqual(rooms, report.Rooms.Select(room => room.node));
+                CollectionAssert.Contains(report.Strays, background);
+                Assert.AreEqual(ProbeStructureSeverity.Warning, huge.severity);
+                StringAssert.Contains("holds 4 of 4", huge.text);
+            }
+        }
+
+        // Named rooms with no collider of their own beside a wide folder that has one: the rooms stay as named, and the folder
+        // stays open ground, no extra room (CodeRabbit on PR 877).
+        [Test]
+        public void NamedRoomsWithNoColliderLeaveTheWideFolderOpenGround()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int bare = nodes.Count;
+            int a = Room(nodes, "North", level, new Vector3(0f, 0f, 0f), named: true);
+            int b = Room(nodes, "Middle", level, new Vector3(10f, 0f, 0f), named: true);
+            int c = Room(nodes, "South", level, new Vector3(20f, 0f, 0f), named: true);
+            for (int i = bare; i < nodes.Count; i++)
+                nodes[i].colliders = 0;
+            int outside = Folder(nodes, "Outside", level);
+            nodes[outside].colliders = 0;
+            int ground = Model(nodes, "Ground", outside, new Vector3(10f, 0f, 0f), new Vector3(60f, .2f, 60f));
+            nodes[ground].colliders = 1;
+            nodes[ground].hasColliderBounds = true;
+            nodes[ground].colliderBounds = nodes[ground].bounds;
+            Model(nodes, "Fence", outside, new Vector3(10f, 1.5f, 30f), new Vector3(60f, 3f, .2f));
+            Model(nodes, "Fence", outside, new Vector3(10f, 1.5f, -30f), new Vector3(60f, 3f, .2f));
+            Model(nodes, "Fence", outside, new Vector3(40f, 1.5f, 0f), new Vector3(.2f, 3f, 60f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { a, b, c }, report.Rooms.Select(room => room.node));
+            Assert.AreEqual(3, report.Named);
+            CollectionAssert.AreEqual(new[] { outside }, report.OpenGround);
         }
 
         // The ground round the rooms, filed beside them and fenced: far wider than a room and holding them, it is open ground.
@@ -501,6 +770,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, read.Nodes[groundIndex].renderers, "Ground bounds are not room shell counts");
             Assert.AreEqual(0f, read.Nodes[groundIndex].floor);
             Assert.AreEqual(-1, read.Objects.IndexOf(floor.transform), "Open ground remains a leaf of the analysis");
+            Assert.AreEqual(1, read.Nodes[groundIndex].colliders, "Open ground's colliders are read with those under it (graphify, PR 879)");
+            Assert.IsTrue(read.Nodes[groundIndex].hasColliderBounds);
             var report = ProbeSceneStructure.Analyse(read.Nodes);
             Assert.IsTrue(report.Rooms.Any(room => read.Objects[room.node] == building.transform));
             Assert.IsFalse(report.Rooms.Any(room => read.Objects[room.node] == level.transform));
@@ -599,7 +870,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
 
             Assert.AreEqual(0, read.Nodes[read.Objects.IndexOf(backdrop.transform.Find("Shell/Piece"))].colliders);
-            Assert.AreEqual(1, read.Nodes[read.Objects.IndexOf(solid.transform)].colliders);
+            var solidNode = read.Nodes[read.Objects.IndexOf(solid.transform)];
+            Assert.AreEqual(1, solidNode.colliders);
+            Assert.IsTrue(solidNode.hasColliderBounds);
+            Assert.AreEqual(new Vector3(7610f, 0f, 7000f).x, solidNode.colliderBounds.center.x, .01f, "The collider's box is read where it stands");
             CollectionAssert.AreEquivalent(new[] { hall.transform, named.transform }, RoomsUnder(level, read, null));
             CollectionAssert.AreEquivalent(new[] { backdrop.transform, hall.transform, named.transform },
                 RoomsUnder(level, read, new ProbeStructureSettings { NeedsCollider = false }));
