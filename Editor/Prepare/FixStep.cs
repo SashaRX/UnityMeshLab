@@ -16,7 +16,8 @@
 // - the recipe's Scene Cleanup (FbxSceneCleanup): cameras and lights, hidden objects, empty
 //   dummies, animation takes and the media embedded in the file taken out, an object a scene
 //   or prefab uses left with the reason. It is written first, on the file's own records, and
-//   the mesh fixes then go into the cleaned file (a mesh it took out takes no fix).
+//   the mesh fixes then go into the cleaned file (a mesh it took out takes no fix: a Preview
+//   leaves out the fixes of the meshes the cleanup would take out, as Apply finds them gone).
 //
 // It changes the model's file, whichever target the run prepares: a model asset, or a scene
 // object made from one (every object made from the model gets the fix; the file's change has
@@ -200,7 +201,14 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
                 else if (sceneChanges)
+                {
                     foreach (var (subject, check, message) in cleanup.removed) report.Add(PrepareLevel.Changed, subject, check, message);
+                    // As Apply finds after the cleanup's write: a mesh it takes out with its object takes no fix.
+                    var gone = FbxSceneCleanup.MeshesTakenOut(model, cleanup);
+                    entries.RemoveAll(e => e.fbxMesh != null && gone.Contains(e.fbxMesh.name));
+                    reshaped.RemoveAll(m => gone.Contains(m.name));
+                    changes.RemoveAll(c => gone.Contains(c.mesh));
+                }
                 var outcome = FbxWriteOutcome.Written;
                 if (apply && write != null) outcome = write(model, entries, reshaped);
                 else if (apply)
@@ -220,7 +228,9 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (outcome == FbxWriteOutcome.Unchanged)
                 {
-                    report.Add(PrepareLevel.Unchanged, $"'{model}'", "Fix", "the FBX already holds the fixes; it is left as it is");
+                    report.Add(PrepareLevel.Unchanged, $"'{model}'", "Fix", cleaned
+                        ? "the FBX already holds the mesh fixes; only the scene cleanup above was written"
+                        : "the FBX already holds the fixes; it is left as it is");
                     yield break;
                 }
                 // The file is changed either way: the fixes are in it.
@@ -304,6 +314,12 @@ namespace SashaRX.UnityMeshLab
             {
                 report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", $"the FBX's scene could not be read ({read.error}); it is left as it is");
                 yield break;
+            }
+            // The open scenes with unsaved changes walked a few ms a step, so the plan below finds them read.
+            if (sliced && read.graph != null)
+            {
+                using var scenes = FbxSceneCleanup.ReadScenesAhead(model);
+                while (scenes.MoveNext()) yield return 0.05f;
             }
             var plan = FbxSceneCleanup.PlanFor(model, read.graph, scene, apply);
             if (plan.refusal != null) report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", plan.refusal);
