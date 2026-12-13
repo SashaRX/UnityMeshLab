@@ -74,6 +74,42 @@ fn assert_usable_atlas(result: &Unwrapped, indices: &[u32]) {
     assert!(result.uvs.iter().all(|value| value.is_finite() && (0.0..=1.0).contains(value)));
     let total: f32 = (0..indices.len() / 3).map(|face| uv_area(result, face).abs()).sum();
     assert!(total > 0.01 && total <= 1.0 + 1e-4, "atlas covers {total} of the unit square");
+    assert_no_overlap(result, indices.len() / 3);
+}
+
+/// No point of the unit square lies strictly inside two faces' UVs: sampled on a grid, an edge
+/// or corner two faces share is not inside either (a margin keeps it out of the test).
+fn assert_no_overlap(result: &Unwrapped, faces: usize) {
+    const GRID: usize = 512;
+    const MARGIN: f32 = 1e-6;
+    let mut owner = vec![usize::MAX; GRID * GRID];
+    for face in 0..faces {
+        let uv = |corner: usize| {
+            let index = result.corner_uvs[face * 3 + corner] as usize;
+            (result.uvs[index * 2], result.uvs[index * 2 + 1])
+        };
+        let (a, b, c) = (uv(0), uv(1), uv(2));
+        let area = (b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1);
+        if area.abs() < 1e-12 {
+            continue;
+        }
+        let edge = |p: (f32, f32), q: (f32, f32), x: f32, y: f32| ((q.0 - p.0) * (y - p.1) - (q.1 - p.1) * (x - p.0)) / area;
+        let cell = |v: f32| ((v * GRID as f32) as usize).min(GRID - 1);
+        let (x0, x1) = (cell(a.0.min(b.0).min(c.0)), cell(a.0.max(b.0).max(c.0)));
+        let (y0, y1) = (cell(a.1.min(b.1).min(c.1)), cell(a.1.max(b.1).max(c.1)));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (px, py) = ((x as f32 + 0.5) / GRID as f32, (y as f32 + 0.5) / GRID as f32);
+                let inside = edge(a, b, px, py) > MARGIN && edge(b, c, px, py) > MARGIN && edge(c, a, px, py) > MARGIN;
+                if !inside {
+                    continue;
+                }
+                let slot = &mut owner[y * GRID + x];
+                assert!(*slot == usize::MAX, "faces {} and {face} overlap in UV space at ({px}, {py})", *slot);
+                *slot = face;
+            }
+        }
+    }
 }
 
 #[test]
