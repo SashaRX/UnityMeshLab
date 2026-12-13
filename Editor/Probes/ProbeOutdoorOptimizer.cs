@@ -753,7 +753,7 @@ namespace SashaRX.UnityMeshLab
             bool budget = _settings.MaxProbes > 0;
             int cycles = budget ? Math.Max(1, _settings.BudgetCycles) : 1;
             Dictionary<ProbeCandidate, (ProbeCandidateStatus status, string reason)> best = null;
-            int bestBad = int.MaxValue, bestRemoved = Removed;
+            int bestBad = int.MaxValue, bestRemoved = Removed, bestForced = ForcedTrims;
             for (int cycle = 0; cycle < cycles; cycle++)
             {
                 bool unmeasured = false;
@@ -797,6 +797,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     // The cycle's pruning and trimming are undone with it.
                     Removed = bestRemoved;
+                    ForcedTrims = bestForced;
                     foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                         yield return step;
                     break;
@@ -804,6 +805,7 @@ namespace SashaRX.UnityMeshLab
                 bestBad = now.Bad;
                 best = candidates.ToDictionary(candidate => candidate, candidate => (candidate.status, candidate.reason));
                 bestRemoved = Removed;
+                bestForced = ForcedTrims;
                 if (now.Bad == 0)
                     break;
             }

@@ -1305,6 +1305,8 @@ namespace SashaRX.UnityMeshLab
                 SetDraftMessage(draft.Write(newGroupName, out var written), false);
                 DraftChanged();
                 overlapVersion = -1;
+                // The group holds the draft now: its loss is counted again.
+                writeLossVersion = -1;
                 // The group is not the one that was baked any more: its dark probes cannot be told from their neighbours.
                 measured?.RemoveAll(finding => finding.group == written);
                 dark?.RemoveAll(finding => finding.group == written);
