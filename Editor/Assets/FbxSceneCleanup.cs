@@ -407,6 +407,9 @@ namespace SashaRX.UnityMeshLab
             // An unsaved scene may use the texture Unity made of it: no file says so yet.
             string unsaved = UnsavedSceneUsing(assetPath);
             if (unsaved != null) return $"the open scene '{unsaved}' has unsaved changes and uses the model, maybe its texture: save it first";
+            var binary = FileIdRebind.BinaryDependents(assetPath);
+            if (binary.Count > 0)
+                return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and whether they use its texture cannot be read";
             string stem = Path.GetFileNameWithoutExtension(medium.name);
             var ids = new List<long>();
             foreach (var texture in AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<Texture>())
