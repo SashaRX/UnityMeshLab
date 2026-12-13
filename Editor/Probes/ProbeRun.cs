@@ -1129,8 +1129,13 @@ namespace SashaRX.UnityMeshLab
                 throw new InvalidOperationException("No zone is selected.");
             region.Expand(_settings.Margin * 2f);
             var snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize);
-            if (_boxRooms != null)
-                snapshot.AssignAreas(_boxRooms.Where(shape => region.Intersects(shape.box) && !sceneZones.ContainsKey(shape.room)).ToList());
+            var assigned = _boxRooms != null
+                ? _boxRooms.Where(shape => region.Intersects(shape.box) && !sceneZones.ContainsKey(shape.room)).ToList()
+                : new List<(string room, Bounds box)>();
+            // A named room whose walls are filed beside it takes them as its shell (ProbeGeometrySnapshot.BareRooms).
+            assigned.AddRange(snapshot.BareRooms(names.Where(sceneZones.ContainsKey).Select(name => (name, zones[name]))));
+            if (assigned.Count > 0)
+                snapshot.AssignAreas(assigned);
             return new Captured
             {
                 Snapshot = snapshot,

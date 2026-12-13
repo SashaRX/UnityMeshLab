@@ -755,7 +755,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var level = Track(new GameObject("Level_OpenGroundTest"));
             var at = new Vector3(7200f, 0f, 7000f);
-            var building = SceneRoom("Building", level.transform, at);
+            var building = SceneRoom("Building", level.transform, at, roof: true);
             var ground = new GameObject("OutdoorArea");
             ground.transform.SetParent(level.transform, false);
             var floor = Piece(ground.transform, surroundsBuilding ? at : new Vector3(7250f, 0f, 7000f),
@@ -879,6 +879,67 @@ namespace SashaRX.UnityMeshLab.Tests
                 RoomsUnder(level, read, new ProbeStructureSettings { NeedsCollider = false }));
         }
 
+        // A found room is a place a player stands in under a roof (Level_Plan: 13 cars, 6 fences, a roof, closed blocks had none):
+        // below the share it is no room; one mesh (a truck) takes the higher share; a box not read (NaN) and a named room stay.
+        [Test]
+        public void AFoundRoomNoPlayerStandsInUnderARoofIsNone()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int kitchen = Room(nodes, "Kitchen", level, new Vector3(0f, 0f, 0f));
+            int hall = Room(nodes, "Hall", level, new Vector3(10f, 0f, 0f));
+            int store = Room(nodes, "Store", level, new Vector3(20f, 0f, 0f));
+            int named = Room(nodes, "Area_Office", level, new Vector3(30f, 0f, 0f), named: true);
+            int truck = Folder(nodes, "Truck", level);
+            Model(nodes, "Truck_Body", truck, new Vector3(40f, 1.5f, 0f), new Vector3(8f, 3f, 2.5f));
+            int shed = Folder(nodes, "Shed", level);
+            Model(nodes, "Shed_Body", shed, new Vector3(50f, 1.5f, 0f), new Vector3(5f, 3f, 5f));
+            var shares = new Dictionary<float, float> { [0f] = .5f, [10f] = .05f, [20f] = float.NaN, [30f] = 0f, [40f] = .3f, [50f] = .6f };
+            var asked = new List<float>();
+            float Share(Bounds box)
+            {
+                float x = Mathf.Round(box.center.x / 10f) * 10f;
+                asked.Add(x);
+                return shares[x];
+            }
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings(), Share);
+
+            CollectionAssert.AreEquivalent(new[] { kitchen, store, named, shed }, report.Rooms.Select(room => room.node));
+            CollectionAssert.DoesNotContain(asked, 30f, "A room the rules name is not asked");
+            var closed = report.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.NotRoom);
+            CollectionAssert.AreEqual(new[] { hall, truck }, closed.nodes, "A truck of one mesh at 30 % is none; a shed of one mesh at 60 % is a room");
+            StringAssert.Contains("Hall (5%)", closed.text);
+            CollectionAssert.AreEquivalent(new[] { kitchen, hall, store, named, truck, shed }, ProbeSceneStructure.Analyse(nodes, Settings()).Rooms.Select(room => room.node),
+                "Not read: every room stays");
+        }
+
+        // Real objects through the physics: a room with a ceiling has a player standing in it; a box filled by its collider (a
+        // car) and walls with no roof (a pen, a fence) have none.
+        [Test]
+        public void ThePlayerStandsUnderARoofOnlyInARoomWithOne()
+        {
+            var level = Track(new GameObject("Level_PlayerSpaceTest"));
+            var room = SceneRoom("Room_PlayerSpaceTest", level.transform, new Vector3(7800f, 0f, 7000f), roof: true);
+            var pen = SceneRoom("Pen_PlayerSpaceTest", level.transform, new Vector3(7810f, 0f, 7000f));
+            var car = new GameObject("Car_PlayerSpaceTest");
+            car.transform.SetParent(level.transform, false);
+            Piece(car.transform, new Vector3(7820f, 1.1f, 7000f), new Vector3(4.5f, 2.2f, 2.2f));
+            var rules = new ProbeSceneRules();
+            var read = ProbeSceneStructureReader.Read(level.scene, rules);
+            var player = ProbeSceneStructureReader.PlayerSpace(level.scene, rules);
+            float ShareOf(GameObject of) => player(read.Nodes[read.Objects.IndexOf(of.transform)].bounds);
+
+            Assert.Greater(ShareOf(room), .5f);
+            Assert.AreEqual(0f, ShareOf(pen), "Walls with no roof");
+            Assert.AreEqual(0f, ShareOf(car), "Filled by its collider");
+            var rooms = ProbeSceneStructure.Analyse(read.Nodes, null, player).Rooms.Select(found => read.Objects[found.node])
+                .Where(found => found.IsChildOf(level.transform)).ToList();
+            CollectionAssert.Contains(rooms, room.transform);
+            CollectionAssert.DoesNotContain(rooms, pen.transform);
+            CollectionAssert.DoesNotContain(rooms, car.transform);
+        }
+
         private static List<Transform> RoomsUnder(GameObject level, ProbeSceneStructureRead read, ProbeStructureSettings settings) =>
             ProbeSceneStructure.Analyse(read.Nodes, settings).Rooms.Select(room => read.Objects[room.node])
                 .Where(room => room.IsChildOf(level.transform)).ToList();
@@ -921,8 +982,8 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ARoomsAreaTakesTheRoomsTheStructureReads()
         {
             var level = Track(new GameObject("Level_StructureAreaTest"));
-            var kitchen = SceneRoom("Kitchen_StructureAreaTest", level.transform, new Vector3(7100f, 0f, 7000f));
-            var hall = SceneRoom("Hall_StructureAreaTest", level.transform, new Vector3(7110f, 0f, 7000f));
+            var kitchen = SceneRoom("Kitchen_StructureAreaTest", level.transform, new Vector3(7100f, 0f, 7000f), roof: true);
+            var hall = SceneRoom("Hall_StructureAreaTest", level.transform, new Vector3(7110f, 0f, 7000f), roof: true);
             var scene = level.scene;
             var set = new ProbeAreaSet { scenePath = scene.path };
             set.areas.Add(new ProbeArea { name = "By structure", kind = ProbeAreaKind.Rooms, structure = true });
@@ -989,7 +1050,8 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // The same room of real objects: cubes for a floor and four walls under a folder named Shell.
-        private GameObject SceneRoom(string name, Transform parent, Vector3 at)
+        // roof: a ceiling over it, so a player stands in it under a roof (ProbeSceneStructureReader.PlayerSpace).
+        private GameObject SceneRoom(string name, Transform parent, Vector3 at, bool roof = false)
         {
             var room = new GameObject(name);
             room.transform.SetParent(parent, false);
@@ -1000,6 +1062,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Piece(shell.transform, at + new Vector3(0f, 1.5f, -2f), new Vector3(4f, 3f, .2f));
             Piece(shell.transform, at + new Vector3(2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
             Piece(shell.transform, at + new Vector3(-2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+            if (roof)
+                Piece(shell.transform, at + new Vector3(0f, 3f, 0f), new Vector3(4f, .2f, 4f));
             return room;
         }
 

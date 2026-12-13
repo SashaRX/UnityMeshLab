@@ -29,6 +29,8 @@ namespace SashaRX.UnityMeshLab
         ProbeSceneStructureRead structureRead;
         // What the reading was analysed with: taking the rooms analyses the same nodes again.
         ProbeStructureSettings structureSettings;
+        // Where a player stands under a roof, read through the scene's colliders once a box (ProbeSceneStructureReader.PlayerSpace).
+        System.Func<Bounds, float> structurePlayer;
         // The scene the structure was read in: another scene drops it.
         Scene structureOf;
         bool showStructure = true;
@@ -135,7 +137,8 @@ namespace SashaRX.UnityMeshLab
             var rules = ProjectRules.WithAreas(Areas().Resolve(scene, structure: false));
             structureRead = ProbeSceneStructureReader.Read(scene, rules);
             structureSettings = ProbeSceneStructureReader.SettingsFor(rules);
-            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, structureSettings);
+            structurePlayer = ProbeSceneStructureReader.PlayerSpace(scene, rules, structureSettings);
+            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, structureSettings, structurePlayer);
             if (StructureRoomsTaken(Areas()))
                 AnalyseStructureAsTaken();
             structureOf = scene;
@@ -151,7 +154,7 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (int node in structure.ShellNodes)
                 structureRead.Nodes[node].shellContainer = true;
-            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, structureSettings);
+            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, structureSettings, structurePlayer);
         }
 
         internal static bool StructureRoomsTaken(ProbeAreaSet set) =>
