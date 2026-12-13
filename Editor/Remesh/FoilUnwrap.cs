@@ -106,7 +106,8 @@ namespace SashaRX.UnityMeshLab {
                 tangents = new Vector4[positions.Count], indices = indices, charts = charts, chartCount = chartOfRoot.Count,
             };
             // Tangent frames from the final UV layout, the same rebuild chart merging uses after a re-pack.
-            // A vertex it cannot solve stays zero and takes the perpendicular fallback of the final normals pass.
+            // A vertex it cannot solve keeps a zero direction (w = 1 is only its default handedness) and takes the
+            // perpendicular fallback of OrthogonalizeTangents, which tests the direction alone.
             for (int i = 0; i < geometry.tangents.Length; ++i) {
                 geometry.tangents[i] = new Vector4(0, 0, 0, 1);
             }

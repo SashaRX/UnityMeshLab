@@ -100,6 +100,26 @@ fn unwelded_input_keeps_face_order_and_welds_into_few_charts() {
     let result = unwrap(&positions, &indices, &DEFAULTS).expect("unwelded cube unwraps");
     assert_usable_atlas(&result, &indices);
     assert!(result.chart_count < 12, "{} charts: coincident vertices were not welded", result.chart_count);
+    // Face order and corner order: each cube face is a right triangle whose hypotenuse is opposite one corner. A face
+    // read in another order, or a corner mapped to another face's UV, puts the longest UV edge opposite another corner.
+    let longest_opposite = |length: &dyn Fn(usize, usize) -> f32| {
+        (0..3).max_by(|&a, &b| length((a + 1) % 3, (a + 2) % 3).total_cmp(&length((b + 1) % 3, (b + 2) % 3))).unwrap()
+    };
+    for face in 0..indices.len() / 3 {
+        let corner = |c: usize| indices[face * 3 + c] as usize;
+        let edge_3d = |a: usize, b: usize| {
+            (0..3).map(|k| positions[corner(a) * 3 + k] - positions[corner(b) * 3 + k]).map(|d| d * d).sum::<f32>()
+        };
+        let uv = |c: usize| {
+            let index = result.corner_uvs[face * 3 + c] as usize;
+            (result.uvs[index * 2], result.uvs[index * 2 + 1])
+        };
+        let edge_uv = |a: usize, b: usize| {
+            let (p, q) = (uv(a), uv(b));
+            (p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)
+        };
+        assert_eq!(longest_opposite(&edge_uv), longest_opposite(&edge_3d), "face {face}: its corners' UVs are not its own");
+    }
 }
 
 #[test]
