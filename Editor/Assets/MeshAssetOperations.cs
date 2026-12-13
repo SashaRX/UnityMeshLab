@@ -335,10 +335,11 @@ namespace SashaRX.UnityMeshLab
         /// with the number written and the first file not reached. True when a job took <paramref name="scope"/>.
         /// </summary>
         /// <paramref name="saveSteps"/>, when given, is file i in steps for the job (done hears whether it was written; not called
-        /// when its steps are stopped first): the editor draws between the steps of one file too, and Cancel between two of them
-        /// leaves that file as it was.
+        /// when its steps are stopped first; the batch is the one its written file waits in, to be imported with the others,
+        /// null for a file alone): the files are written first and imported together (SaveTogetherSteps), and a Cancel before
+        /// that import puts every written file back.
         bool RunSaves(string title, IReadOnlyList<string> names, Func<int, bool> saveOne, Action<int, int> finish, IDisposable scope,
-            Func<int, Action<bool>, IEnumerator<float>> saveSteps = null)
+            Func<int, Action<bool>, ModelImportBatch, IEnumerator<float>> saveSteps = null)
         {
             int count = names.Count, written = 0, next = 0;
             void SaveRest()
@@ -389,7 +390,7 @@ namespace SashaRX.UnityMeshLab
                     IEnumerator<float> File(int i, ModelImportBatch batch)
                     {
                         UvProgress.SetPhase($"Saving {System.IO.Path.GetFileName(names[i])} ({i + 1}/{count})", .8f * i / count);
-                        return saveSteps(i, r => ok[i] = r);
+                        return saveSteps(i, r => ok[i] = r, batch);
                     }
                     bool Step(IEnumerator<float> file)
                     {
@@ -1788,10 +1789,10 @@ namespace SashaRX.UnityMeshLab
 
             // One file in steps: the meshes read, the FBX loaded on a worker, the edit, the trial imports, then the save
             // and its import in the last step; Cancel between two steps leaves the file as it was.
-            IEnumerator<float> SaveFile(int i, Action<bool> done, bool sliced)
+            IEnumerator<float> SaveFile(int i, Action<bool> done, bool sliced, ModelImportBatch batch = null)
             {
                 if (InputsGone(chosen[i].source, chosen[i].group)) { done(false); yield break; }
-                using var steps = SaveDocumentGroup(chosen[i].source, chosen[i].group, chosen[i].output, overwriteSource, rebuilds, done, sliced);
+                using var steps = SaveDocumentGroup(chosen[i].source, chosen[i].group, chosen[i].output, overwriteSource, rebuilds, done, sliced, batch);
                 while (steps.MoveNext())
                 {
                     yield return steps.Current;
@@ -1817,7 +1818,7 @@ namespace SashaRX.UnityMeshLab
                     bool everyFile = okCount == chosen.Count && chosen.Count == fbxGroups.Count;
                     if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded && everyFile);
                     UvtLog.Info($"[FBX Export] FBX document save: {okCount}/{fbxGroups.Count} file(s) written in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
-                }, scope, (i, done) => SaveFile(i, done, sliced: true));
+                }, scope, (i, done, batch) => SaveFile(i, done, sliced: true, batch));
         }
 
         /// <summary>
