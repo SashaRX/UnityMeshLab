@@ -256,11 +256,12 @@ namespace SashaRX.UnityMeshLab
                 return m.Groups[1].Value + FloatText(scale / factor);
             });
 
-        // A float as Unity writes it: the shortest text that reads back the same.
+        // A float as Unity writes it: the shortest text that reads back to the same bits.
         static string FloatText(float value)
         {
             string text = value.ToString("R", CultureInfo.InvariantCulture);
-            return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float back) && back.Equals(value)
+            return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float back)
+                && BitConverter.SingleToInt32Bits(back) == BitConverter.SingleToInt32Bits(value)
                 ? text : value.ToString("G9", CultureInfo.InvariantCulture);
         }
 
