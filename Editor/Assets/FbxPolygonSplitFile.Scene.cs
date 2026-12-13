@@ -112,6 +112,9 @@ namespace SashaRX.UnityMeshLab
 
     internal static partial class FbxPolygonSplitFile
     {
+        const string ModelRecord = "Model";
+        const string PoseNodeRecord = "PoseNode";
+
         static readonly HashSet<string> AnimationRecords = new HashSet<string>(StringComparer.Ordinal)
             { "AnimationStack", "AnimationLayer", "AnimationCurveNode", "AnimationCurve" };
 
@@ -145,7 +148,7 @@ namespace SashaRX.UnityMeshLab
                 records[id] = record;
                 switch (record.name)
                 {
-                    case "Model":
+                    case ModelRecord:
                         string type = record.properties.Count > 2 ? StringValue(record.properties[2]) ?? "" : "";
                         graph.Add(new FbxSceneNode
                         {
@@ -165,7 +168,7 @@ namespace SashaRX.UnityMeshLab
                             });
                         break;
                     case "Pose":
-                        foreach (var pose in record.children.Where(c => c.name == "PoseNode"))
+                        foreach (var pose in record.children.Where(c => c.name == PoseNodeRecord))
                             if (pose.Child("Node") is Node target && target.properties.Count > 0 && target.properties[0][0] == 'L')
                                 posed.Add(BitConverter.ToInt64(target.properties[0], 1));
                         break;
@@ -199,9 +202,9 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 if (!records.TryGetValue(parent, out var by)) continue;
-                // A cluster's link is the bone it binds the skin to; curves only move it.
+                // A cluster's link is the bone it binds the skin to.
                 if (by.name == "Deformer") node.bound = true;
-                else if (by.name == "AnimationCurveNode" || by.name == "AnimationLayer" || by.name == "AnimationStack") continue;
+                else if (by.name == "AnimationCurveNode" || by.name == "AnimationLayer" || by.name == "AnimationStack") { /* curves only move it: no use */ }
                 else if (graph.Node(parent) is FbxSceneNode user) node.users.Add(user.id);
                 else if (owner.TryGetValue(parent, out long model)) node.users.Add(model);
                 else node.usedElsewhere = true;
@@ -292,7 +295,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var record in objects.children)
                 if (Id(record) is long id && id != 0) records[id] = record;
             foreach (long id in edit.models)
-                if (!records.TryGetValue(id, out var model) || model.name != "Model") throw new IOException("FBX scene cleanup names a model the file does not have.");
+                if (!records.TryGetValue(id, out var model) || model.name != ModelRecord) throw new IOException("FBX scene cleanup names a model the file does not have.");
             var removed = new HashSet<long>(edit.models);
             if (edit.animation)
                 foreach (var pair in records)
@@ -300,7 +303,7 @@ namespace SashaRX.UnityMeshLab
 
             // A model's parent left out: the plan leaves out whole subtrees, so this is a broken plan.
             foreach (var (kind, child, parent, _) in connections)
-                if (kind == "OO" && removed.Contains(parent) && records.TryGetValue(child, out var record) && record.name == "Model" && !removed.Contains(child))
+                if (kind == "OO" && removed.Contains(parent) && records.TryGetValue(child, out var record) && record.name == ModelRecord && !removed.Contains(child))
                     throw new IOException("FBX scene cleanup would leave a model without its parent.");
 
             // What only removed objects use goes with them: an object all of whose owners left (a model's attribute and
@@ -318,7 +321,7 @@ namespace SashaRX.UnityMeshLab
                 changed = false;
                 foreach (var pair in records)
                 {
-                    if (pair.Value.name == "Model" || removed.Contains(pair.Key) || !owners.TryGetValue(pair.Key, out var list)) continue;
+                    if (pair.Value.name == ModelRecord || removed.Contains(pair.Key) || !owners.TryGetValue(pair.Key, out var list)) continue;
                     var held = pair.Value.name == "AnimationCurveNode" ? list.Where(o => o.kind == "OP").ToList() : list;
                     if (held.Count == 0 || held.Any(o => o.parent == 0 || !removed.Contains(o.parent))) continue;
                     removed.Add(pair.Key);
@@ -363,10 +366,10 @@ namespace SashaRX.UnityMeshLab
             var empty = new List<Node>();
             foreach (var pose in objects.children.Where(n => n.name == "Pose"))
             {
-                int before = pose.children.Count(c => c.name == "PoseNode");
-                pose.children.RemoveAll(c => c.name == "PoseNode" && c.Child("Node") is Node target && target.properties.Count > 0
+                int before = pose.children.Count(c => c.name == PoseNodeRecord);
+                pose.children.RemoveAll(c => c.name == PoseNodeRecord && c.Child("Node") is Node target && target.properties.Count > 0
                     && target.properties[0][0] == 'L' && removed.Contains(BitConverter.ToInt64(target.properties[0], 1)));
-                int after = pose.children.Count(c => c.name == "PoseNode");
+                int after = pose.children.Count(c => c.name == PoseNodeRecord);
                 if (after == before) continue;
                 if (after == 0) { empty.Add(pose); continue; }
                 if (pose.Child("NbPoseNodes") is Node count && count.properties.Count > 0 && count.properties[0][0] == 'I')
