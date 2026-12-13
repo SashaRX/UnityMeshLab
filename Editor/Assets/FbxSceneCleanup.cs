@@ -196,9 +196,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The cleanup of the model at <paramref name="assetPath"/>, whose scene is <paramref name="graph"/> (null: the file
         /// is ASCII), with what Unity and the project hold of it (references, the importer, open scenes). Main thread.
+        /// <paramref name="saveFirst"/> (an Apply) saves the project's changed assets first, so what an unsaved asset now
+        /// refers to is read from its file too; a preview saves nothing and may miss such a use.
         /// </summary>
-        internal static FbxScenePlan PlanFor(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults)
+        internal static FbxScenePlan PlanFor(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults, bool saveFirst = false)
         {
+            if (graph != null && saveFirst) AssetDatabase.SaveAssets();
             if (graph == null)
                 return new FbxScenePlan { refusal = $"'{assetPath}' is an ASCII FBX: its scene is cleaned only in a binary one" };
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(assetPath);

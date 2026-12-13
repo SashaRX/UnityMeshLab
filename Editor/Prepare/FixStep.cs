@@ -144,7 +144,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (scene != FbxSceneFaults.None)
                 {
-                    using var read = PlanScene(model, sliced, p => cleanup = p, report);
+                    using var read = PlanScene(model, sliced, apply, p => cleanup = p, report);
                     while (read.MoveNext()) yield return read.Current;
                 }
 
@@ -279,7 +279,7 @@ namespace SashaRX.UnityMeshLab
 
         // The scene of the model's file read (on a worker inside a job's sliced step) and its cleanup worked out; what it
         // leaves and why goes into the report at once. An ASCII or unreadable file is left as it is, with the reason.
-        IEnumerator<float> PlanScene(string model, bool sliced, Action<FbxScenePlan> take, PrepareReport report)
+        IEnumerator<float> PlanScene(string model, bool sliced, bool apply, Action<FbxScenePlan> take, PrepareReport report)
         {
             string full = AssetFilePath.Physical(model);
             (FbxSceneGraph graph, string error) read = (null, null);
@@ -299,7 +299,7 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", $"the FBX's scene could not be read ({read.error}); it is left as it is");
                 yield break;
             }
-            var plan = FbxSceneCleanup.PlanFor(model, read.graph, scene);
+            var plan = FbxSceneCleanup.PlanFor(model, read.graph, scene, apply);
             if (plan.refusal != null) report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", plan.refusal);
             foreach (var (subject, check, message) in plan.kept) report.Add(PrepareLevel.Unchanged, subject, check, message);
             take(plan);
