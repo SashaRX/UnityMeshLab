@@ -131,6 +131,55 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(SidecarStore.Load(source.path).toolSettings);
         }
 
+        // With Parallel Import on, Unity imports models in import workers, whose domains never saw the editor's
+        // static sets: the one-shot UV2 replay handed over for an import must reach the import wherever it runs.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TransientReplayReachesTheImportsOfABatch(bool parallel)
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var mode = EditorSettings.refreshImportMode;
+            var sources = new[] { Source("BatchA"), Source("BatchB"), Source("BatchC") };
+            var expected = new Dictionary<string, Vector2[]>();
+            try
+            {
+                EditorSettings.refreshImportMode = parallel ? AssetDatabase.RefreshImportMode.OutOfProcessPerQueue : AssetDatabase.RefreshImportMode.InProcess;
+                foreach (var source in sources)
+                {
+                    var mesh = source.entry.fbxMesh;
+                    var working = Object.Instantiate(mesh); owned.Add(working);
+                    working.name = mesh.name;
+                    working.uv2 = mesh.uv.Select(uv => uv * .5f + new Vector2(.25f, .4f)).ToArray();
+                    Assert.IsTrue(SidecarStore.TryBuildEntry(source.entry, working, false, SidecarStore.AoUvTarget.None, out var saved));
+                    SidecarStore.ArmTransientReplay(source.path, new List<MeshUv2Entry> { saved });
+                    expected[source.path] = working.uv2;
+                }
+                AssetDatabase.StartAssetEditing();
+                try { foreach (var source in sources) AssetDatabase.ImportAsset(source.path, ImportAssetOptions.ForceUpdate); }
+                finally { AssetDatabase.StopAssetEditing(); }
+                foreach (var source in sources)
+                {
+                    var imported = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single();
+                    var uv2 = imported.uv2;
+                    Assert.AreEqual(expected[source.path].Length, uv2.Length, source.path);
+                    for (int i = 0; i < uv2.Length; i++)
+                        Assert.Less(Vector2.Distance(expected[source.path][i], uv2[i]), 1e-4f, $"{source.path}: UV2 {i} replayed");
+                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayPaths.Contains(source.path), "The import took its one-shot mark.");
+                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayEntries.ContainsKey(source.path), "The import took the UV2 handed over.");
+                }
+            }
+            finally
+            {
+                EditorSettings.refreshImportMode = mode;
+                foreach (var source in sources)
+                {
+                    Uv2AssetPostprocessor.managedImportPaths.Remove(source.path);
+                    Uv2AssetPostprocessor.transientReplayPaths.Remove(source.path);
+                    Uv2AssetPostprocessor.transientReplayEntries.Remove(source.path);
+                }
+            }
+        }
+
         [TestCase(false, false)] [TestCase(true, false)]
         [TestCase(false, true)] [TestCase(true, true)]
         public void ContextRefreshRestoresOnlyMatchingReverseProvenance(bool lod, bool staleUv)
