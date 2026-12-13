@@ -81,8 +81,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 // The levels above the holder that set the model's scale again keep it, divided by the one baked.
                 rescaled = RescaleAbove(modelPath, holder, outcome.warnings, clean);
-                foreach (string file in rescaled.Prepend(holder.file))
-                    if (!outcome.rebound.Contains(file)) outcome.rebound.Add(file);
+                outcome.rebound.AddRange(rescaled.Prepend(holder.file).Where(f => !outcome.rebound.Contains(f)).ToList());
                 foreach (string warning in outcome.warnings.Skip(before)) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
                 var imported = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
                 var own = imported != null ? imported.transform.localScale : holder.scale;

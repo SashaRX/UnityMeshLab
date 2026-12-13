@@ -260,7 +260,7 @@ namespace SashaRX.UnityMeshLab
         static string FloatText(float value)
         {
             string text = value.ToString("R", CultureInfo.InvariantCulture);
-            return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float back) && back == value
+            return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float back) && back.Equals(value)
                 ? text : value.ToString("G9", CultureInfo.InvariantCulture);
         }
 
