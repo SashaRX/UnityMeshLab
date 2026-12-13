@@ -624,8 +624,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Probes(scene, loose, out _, out var start);
             int pinned = start.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted && ProbeOutdoorPlacement.Pinned(candidate));
             Assert.Greater(pinned, 0, "the street has corners and a door");
-            var settings = new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = pinned + 4 };
-            var probes = Probes(scene, settings, out var optimizer, out var candidates);
+            // From a little over the pinned probes the budget comes down until the set it keeps was trimmed whatever that harmed
+            // (how far depends on how many repairs the street takes; a cycle that was undone does not count).
+            ProbeOutdoorSettings settings = null;
+            List<Vector3> probes = null;
+            ProbeOutdoorOptimizer optimizer = null;
+            List<ProbeCandidate> candidates = null;
+            for (int budget = pinned + 4; budget > pinned - 40; budget -= 4)
+            {
+                settings = new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget };
+                probes = Probes(scene, settings, out optimizer, out candidates);
+                if (optimizer.ForcedTrims > 0)
+                    break;
+            }
             Assert.Greater(optimizer.ForcedTrims, 0, "the budget took probes out whatever they harmed");
             var turns = candidates.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorPlacement.OuterCornerPrefix + ", at the turn")).ToList();
             Assert.IsNotEmpty(turns);

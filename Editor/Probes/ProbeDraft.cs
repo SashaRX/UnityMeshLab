@@ -105,6 +105,9 @@ namespace SashaRX.UnityMeshLab
             // neighbour's name elsewhere does not count).
             var keptCalculated = taken != null ? kept.Where(probe => probe.origin != ProbeDraftOrigin.Added).ToLookup(RoomOf) : null;
             var fresh = new List<ProbeDraftEntry>();
+            // The result's own probes are kept apart too: two of one calculation on one spot went into the draft and on into the
+            // written group as a duplicate (209 on Level_Plan).
+            var freshSpots = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), SameSpot);
             foreach (var candidate in result)
             {
                 var at = candidate.position;
@@ -113,8 +116,10 @@ namespace SashaRX.UnityMeshLab
                     : candidate.zone != null && !takenNames.Contains(candidate.zone)
                         && keptCalculated[candidate.zone].Any(probe => (probe.position - at).sqrMagnitude < NeighbourReach * NeighbourReach)))
                     continue;
-                if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at)))
+                if (kept.Any(probe => Near(probe.position, at) || probe.origin == ProbeDraftOrigin.Moved && Near(probe.generatedAt, at)) || deleted.Any(spot => Near(spot, at))
+                    || freshSpots.Near(at))
                     continue;
+                freshSpots.Add(at);
                 fresh.Add(new ProbeDraftEntry
                 {
                     position = at, generatedAt = at, purpose = candidate.purpose, origin = ProbeDraftOrigin.Generated,
@@ -293,6 +298,18 @@ namespace SashaRX.UnityMeshLab
             return $"{probes.Count} {(probes.Count == 1 ? "probe" : "probes")} written to {target.name} (one Undo step). "
                 + $"Largest difference of a coordinate read back: {(worst * 1000f).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} mm. "
                 + "The probes are not baked yet.";
+        }
+
+        // How many of the group's probes the draft holds none of: what a write to the group takes away. A draft probe within
+        // SameSpot holds one group probe, the nearest it has left, never two. Probes added after a bake into a draft that never
+        // loaded the group replace the whole group when written to it.
+        public int NotHeldOf(LightProbeGroup group)
+        {
+            if (group == null)
+                return 0;
+            var spots = new ProbeOutdoorOptimizer.SpatialSet(probes.Select(probe => probe.position), SameSpot);
+            var transform = group.transform;
+            return group.probePositions.Count(local => !spots.TakeNearest(transform.TransformPoint(local)));
         }
 
         // Why the draft cannot be written to this group (null: a new group in the active scene), or null.
