@@ -96,7 +96,7 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
                 try { if (concave) Concave(physical); } catch (Exception) { }
 #endif
-                try { if (scene) Scene(physical); } catch (Exception) { }
+                try { if (scene) Scene(physical); } catch (Exception) { /* a failed prefetch is read again where it is needed */ }
                 return true;
             }, _ => { }, progress);
             while (wait.MoveNext()) yield return wait.Current;

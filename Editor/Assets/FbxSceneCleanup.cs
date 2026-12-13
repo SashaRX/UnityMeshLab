@@ -374,7 +374,7 @@ namespace SashaRX.UnityMeshLab
                     using var stream = File.OpenRead(path);
                     if (sha.ComputeHash(stream).SequenceEqual(medium.contentHash)) return path;
                 }
-                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException || ex is UnauthorizedAccessException) { }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException || ex is UnauthorizedAccessException) { /* an unreadable or malformed path is no candidate */ }
             }
             return null;
         }
@@ -384,7 +384,7 @@ namespace SashaRX.UnityMeshLab
             var stamps = new Dictionary<string, (long, long)>(StringComparer.OrdinalIgnoreCase);
             foreach (string path in MapCandidates(medium, modelFolder))
                 try { stamps[path] = FbxPolygonSplitFile.SourceFingerprint(path); }
-                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException || ex is UnauthorizedAccessException) { }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException || ex is UnauthorizedAccessException) { /* an unreadable or malformed path is no candidate */ }
             return stamps;
         }
 
@@ -399,7 +399,7 @@ namespace SashaRX.UnityMeshLab
                 if (relative != null && !Path.IsPathRooted(relative)) candidates.Add(Path.GetFullPath(Path.Combine(modelFolder, relative)));
                 if (!string.IsNullOrEmpty(medium.name)) candidates.Add(Path.Combine(modelFolder, medium.name));
             }
-            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { /* an unreadable or malformed path is no candidate */ }
             return candidates;
         }
 
@@ -419,7 +419,7 @@ namespace SashaRX.UnityMeshLab
                     return string.IsNullOrEmpty(UnityEditor.AssetDatabase.AssetPathToGUID(asset, UnityEditor.AssetPathToGUIDOptions.OnlyExistingAssets)) ? null : asset;
                 }
             }
-            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { /* an unreadable or malformed path is no candidate */ }
             return null;
         }
 

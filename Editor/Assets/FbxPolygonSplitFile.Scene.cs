@@ -123,6 +123,7 @@ namespace SashaRX.UnityMeshLab
     {
         const string ModelRecord = "Model";
         const string PoseNodeRecord = "PoseNode";
+        const string ContentRecord = "Content";
 
         static readonly HashSet<string> AnimationRecords = new HashSet<string>(StringComparer.Ordinal)
             { "AnimationStack", "AnimationLayer", "AnimationCurveNode", "AnimationCurve" };
@@ -184,8 +185,8 @@ namespace SashaRX.UnityMeshLab
                                 id = id, name = MediaName(record),
                                 filename = (record.Child("Filename") ?? record.Child("FileName"))?.Text ?? "",
                                 relative = record.Child("RelativeFilename")?.Text ?? "",
-                                contentLength = BitConverter.ToInt32(record.Child("Content").properties[0], 1),
-                                contentHash = ContentHash(record.Child("Content").properties[0]),
+                                contentLength = BitConverter.ToInt32(record.Child(ContentRecord).properties[0], 1),
+                                contentHash = ContentHash(record.Child(ContentRecord).properties[0]),
                             });
                         break;
                     case "Pose":
@@ -278,7 +279,7 @@ namespace SashaRX.UnityMeshLab
 
         static bool HasContent(Node video)
         {
-            var content = video.Child("Content");
+            var content = video.Child(ContentRecord);
             return content != null && content.properties.Count > 0 && content.properties[0][0] == 'R' && BitConverter.ToInt32(content.properties[0], 1) > 0;
         }
 
@@ -383,7 +384,7 @@ namespace SashaRX.UnityMeshLab
                             p.properties[4] = StringProperty("");
             }
             foreach (var video in objects.children.Where(n => n.name == "Video"))
-                if (edit.media.Contains(Id(video)) && HasContent(video)) video.Child("Content").properties[0] = new byte[] { (byte)'R', 0, 0, 0, 0 };
+                if (edit.media.Contains(Id(video)) && HasContent(video)) video.Child(ContentRecord).properties[0] = new byte[] { (byte)'R', 0, 0, 0, 0 };
             CountDefinitions(roots, removedByRecord);
         }
 
