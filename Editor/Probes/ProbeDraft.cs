@@ -100,9 +100,10 @@ namespace SashaRX.UnityMeshLab
         // (of the rooms not calculated, and the user's edits in those calculated), and the places where a new room probe will not
         // be taken (beside a kept probe, where a moved probe was generated, where one was deleted).
         // `replaced`: by calculated room, its probes that go only because it is calculated: they stay when its calculation fails
-        // (Take replaces only the rooms that came out). `neighbours`: by room, the kept probes Take weighs a new probe of a room
+        // (Take replaces only the rooms that came out), each marked when it stands at an opening (ProbeRun.OpeningPurpose), so the
+        // open space's checks around the room's openings keep it. `neighbours`: by room, the kept probes Take weighs a new probe of a room
         // not calculated against (one within NeighbourReach of them is not taken).
-        public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<Vector3>> replaced,
+        public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<(Vector3 position, bool opening)>> replaced,
             Dictionary<string, List<Vector3>> neighbours) BesideRooms(
             IEnumerable<(string room, Bounds box)> rooms, Func<string, Vector3, string> resolveZone = null)
         {
@@ -113,12 +114,12 @@ namespace SashaRX.UnityMeshLab
                 .Concat(stays.Where(probe => probe.origin == ProbeDraftOrigin.Moved).Select(probe => probe.generatedAt))
                 .Concat(deleted).ToList();
             var others = new Half(true, null);
-            var replaced = new Dictionary<string, List<Vector3>>();
+            var replaced = new Dictionary<string, List<(Vector3 position, bool opening)>>();
             foreach (var room in list.Select(room => room.room).Distinct())
             {
                 var alone = new Half(false, list.Where(other => other.room == room));
                 replaced[room] = probes.Where(probe => others.Keeps(probe, resolveZone) && !alone.Keeps(probe, resolveZone)
-                    && !OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position).ToList();
+                    && !OfOpenSpace(probe.purpose, probe.zone)).Select(probe => (probe.position, ProbeRun.OpeningPurpose(probe.purpose))).ToList();
             }
             var neighbours = stays.Where(probe => probe.origin != ProbeDraftOrigin.Added)
                 .Select(probe => (room: Resolve(resolveZone, probe.zone, probe.position), probe.position))

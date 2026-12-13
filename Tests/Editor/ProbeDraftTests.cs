@@ -118,6 +118,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Generated });
             draft.probes.Add(new ProbeDraftEntry { position = new Vector3(2f, 1f, 1f), generatedAt = new Vector3(2f, 1f, 2f), zone = "A",
                 purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Moved });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(3.5f, 1f, 2f), generatedAt = new Vector3(3.5f, 1f, 2f), zone = "A",
+                purpose = ProbeCandidatePurpose.PortalLow, origin = ProbeDraftOrigin.Generated });
             draft.probes.Add(new ProbeDraftEntry { position = new Vector3(21f, 1f, 1f), generatedAt = new Vector3(21f, 1f, 1f), zone = "B",
                 purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Generated });
             draft.probes.Add(new ProbeDraftEntry { position = new Vector3(1f, 1f, 30f), generatedAt = new Vector3(1f, 1f, 30f),
@@ -131,7 +133,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.DoesNotContain(refused, new Vector3(1f, 1f, 1f));
             CollectionAssert.DoesNotContain(refused, new Vector3(1f, 1f, 30f));
             // Should A's calculation fail (Codex, PR 880), its generated probe stays and joins the open space's context.
-            CollectionAssert.AreEqual(new[] { new Vector3(1f, 1f, 1f) }, replaced["A"]);
+            // The one at A's doorway is marked, so the open space's checks around that doorway keep it (Codex, PR 880).
+            CollectionAssert.AreEqual(new[] { (new Vector3(1f, 1f, 1f), false), (new Vector3(3.5f, 1f, 2f), true) }, replaced["A"]);
             // B's own probe, which keeps a new probe of B at A's opening out of the draft (CodeRabbit, PR 880).
             CollectionAssert.AreEqual(new[] { new Vector3(21f, 1f, 1f) }, neighbours["B"]);
         }

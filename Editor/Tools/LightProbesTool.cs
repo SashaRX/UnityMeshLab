@@ -401,7 +401,8 @@ namespace SashaRX.UnityMeshLab
             // calculated now, the user's edits in those calculated, and the new ones the draft will take.
             var roomBoxes = names.Select(name => (name, boxes[name])).ToList();
             var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, resolveRoom)
-                : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<Vector3>>(), new Dictionary<string, List<Vector3>>());
+                : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
+                    new Dictionary<string, List<Vector3>>());
             SetResult(null);
             SetStatus("", false);
             runScene = scene;

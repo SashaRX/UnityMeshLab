@@ -293,12 +293,13 @@ namespace SashaRX.UnityMeshLab
         // rooms not calculated now, which stay), its ways into rooms by `keptOpenings` and the new ones at openings. No zones: the
         // open space alone (Outdoor). A new room probe within ProbeDraft.SameSpot of `refused` (where the draft will not take one: beside a
         // kept probe, where a moved one was generated or one was deleted) is not counted for the open space. `keptIfFailed`: by room,
-        // the draft's probes that stay when that room's calculation fails (they join the open space's context then). `neighbours`: by
+        // the draft's probes that stay when that room's calculation fails (they join the open space's context then, those at an
+        // opening its checks around the openings too). `neighbours`: by
         // room, the draft's kept probes; a new probe of a room not calculated within ProbeDraft.NeighbourReach of them is not taken.
         public static ProbeRun Calculation(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones,
             ProbeSceneRules openSpaceRules, ProbeOutdoorSettings openSpace, IEnumerable<Transform> within, ProbeLayout.Tetrahedralizer tetrahedralize,
             IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, Bounds box)> boxRooms = null,
-            IEnumerable<Vector3> refused = null, IReadOnlyDictionary<string, List<Vector3>> keptIfFailed = null,
+            IEnumerable<Vector3> refused = null, IReadOnlyDictionary<string, List<(Vector3 position, bool opening)>> keptIfFailed = null,
             IReadOnlyDictionary<string, List<Vector3>> neighbours = null)
         {
             var names = zones.ToArray();
@@ -324,7 +325,7 @@ namespace SashaRX.UnityMeshLab
         private Vector3[] _keptRoomProbes = Array.Empty<Vector3>();
         private Vector3[] _keptOpenings = Array.Empty<Vector3>();
         private Vector3[] _refusedRoomSpots = Array.Empty<Vector3>();
-        private IReadOnlyDictionary<string, List<Vector3>> _keptIfFailed;
+        private IReadOnlyDictionary<string, List<(Vector3 position, bool opening)>> _keptIfFailed;
         private IReadOnlyDictionary<string, List<Vector3>> _neighbours;
         // Of a calculation of rooms and the open space, the rooms' share of the progress (on Level_Plan about 380 s of 440).
         internal const float RoomsShare = .85f;
@@ -575,12 +576,14 @@ namespace SashaRX.UnityMeshLab
             _rules = _openSpaceRules.ForScene(_scene);
             _outdoor = _openSpaceAfter;
             _openSpaceAfter = null;
-            // A room whose calculation failed keeps its probes in the draft: the open space stands beside them.
-            var failed = rooms.Rooms == null || _keptIfFailed == null ? Enumerable.Empty<Vector3>()
-                : rooms.Rooms.Where(room => room.Error != null && _keptIfFailed.ContainsKey(room.Zone)).SelectMany(room => _keptIfFailed[room.Zone]);
-            _roomProbes = _keptRoomProbes.Concat(failed).Concat(accepted.Select(candidate => candidate.position)).Distinct().ToArray();
-            _openingProbes = _keptOpenings.Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position))
+            // A room whose calculation failed keeps its probes in the draft: the open space stands beside them, and its checks around
+            // that room's openings stand by those at an opening (Codex, PR 880).
+            var failed = rooms.Rooms == null || _keptIfFailed == null ? new List<(Vector3 position, bool opening)>()
+                : rooms.Rooms.Where(room => room.Error != null && _keptIfFailed.ContainsKey(room.Zone)).SelectMany(room => _keptIfFailed[room.Zone]).ToList();
+            _roomProbes = _keptRoomProbes.Concat(failed.Select(probe => probe.position)).Concat(accepted.Select(candidate => candidate.position))
                 .Distinct().ToArray();
+            _openingProbes = _keptOpenings.Concat(failed.Where(probe => probe.opening).Select(probe => probe.position))
+                .Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position)).Distinct().ToArray();
             Room = null;
             _phaseBase = RoomsShare;
             _phaseSpan = 1f - RoomsShare;
