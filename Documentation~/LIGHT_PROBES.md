@@ -147,6 +147,11 @@ by three things a level's hierarchy shows whatever its naming:
   is read through to that room;
 * **names**: a folder named like the rooms beside it (`Area_3` next to `Area_0`
   and `Area_1`) is a room even when its walls are filed elsewhere.
+* **colliders**: a room it reads by its contents holds at least one collider
+  that stops the player, on its meshes or in a folder under it. Meshes with
+  nothing to stand on or bump into (background blocks, trees, billboards) are
+  scenery however much they look like a room. The rooms the rules name are
+  kept either way.
 
 The rooms the project's rules and the areas already name stay as they are. The
 section then shows how many rooms are named and how many it read itself (their

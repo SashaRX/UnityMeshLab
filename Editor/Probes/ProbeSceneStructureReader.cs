@@ -28,6 +28,7 @@ namespace SashaRX.UnityMeshLab
                 return read;
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var renderers = new List<MeshRenderer>();
+            var colliders = new List<Collider>();
             var behaviours = new List<MonoBehaviour>();
             // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
             var within = new Dictionary<Transform, bool>();
@@ -72,6 +73,20 @@ namespace SashaRX.UnityMeshLab
                 node.openGround = !node.room && rules.IsOpenGround(transform);
                 // A mesh switched off is not drawn and not baked: its object is a folder like any other, read through.
                 node.model = (transform.TryGetComponent<MeshRenderer>(out var own) && own.enabled) || transform.TryGetComponent<LODGroup>(out _);
+                // A model's colliders with those under it; a folder's own (its children are nodes of their own).
+                if (node.model)
+                {
+                    within.Clear();
+                    transform.GetComponentsInChildren(false, colliders);
+                }
+                else
+                    transform.GetComponents(colliders);
+                node.colliders = 0;
+                foreach (var collider in colliders)
+                {
+                    if (ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) && (!node.model || !IgnoredWithin(collider.transform, transform)))
+                        node.colliders++;
+                }
                 if (node.model || node.openGround)
                 {
                     within.Clear();
