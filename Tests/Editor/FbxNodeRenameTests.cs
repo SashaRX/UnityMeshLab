@@ -53,7 +53,8 @@ namespace SashaRX.UnityMeshLab.Tests
         // (one mesh of two quads apart, Pair_LOD0) too; with a plank, Plank (a 20 × 10 × 40 box turned 30° about Y
         // inside its node, the node itself turned 10° about X) with Peg (a quad) below it; with a stretch, Stretch (a quad
         // scaled 2, 3, 0.5 and turned 20° about Y) with Tip (a quad) below it.
-        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false, bool stretch = false)
+        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false, bool stretch = false,
+            bool duplicatePins = false, bool nestedHolder = false, string crateMeshName = "Crate")
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -73,11 +74,23 @@ namespace SashaRX.UnityMeshLab.Tests
                 return node;
             }
             var root = scene.GetRootNode();
-            var crate = Quad("Crate", 100);
+            var crate = Quad(crateMeshName, 100);
             Node(root, "Crate", crate, 0);
             var holder = Node(root, "Holder", null, 300);
-            Node(holder, "Pin", Quad("Pin", 20), 0);
-            Node(root, "Other", otherSharesCrate ? crate : Quad("Other", 50), 600);
+            var pin = Node(holder, "Pin", duplicatePins ? null : Quad("Pin", 20), 0);
+            if (duplicatePins)
+            {
+                // Duplicate empty parents exercise ordinals without giving the importer duplicate mesh names.
+                Node(pin, "FirstPinMesh", Quad("FirstPinMesh", 20), 0);
+                var secondPin = Node(holder, "Pin", null, 100);
+                Node(secondPin, "SecondPinMesh", Quad("SecondPinMesh", 30), 0);
+            }
+            var other = Node(root, "Other", otherSharesCrate ? crate : Quad("Other", 50), 600);
+            if (nestedHolder)
+            {
+                var secondHolder = Node(other, "Holder", null, 100);
+                Node(secondHolder, "Marker", Quad("Marker", 10), 0);
+            }
             if (pair)
                 Node(root, "Pair_LOD0", FbxStructureEdit.CreateMesh(scene, "Pair_LOD0", new FbxMeshData
                 {
@@ -86,16 +99,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 }), 900);
             if (plank)
             {
-                var corners = new List<double>();
-                double turn = 30 * Math.PI / 180;
-                for (int i = 0; i < 8; i++)
-                {
-                    double x = (i & 1) == 0 ? -10 : 10, y = (i & 2) == 0 ? -5 : 5, z = (i & 4) == 0 ? -20 : 20;
-                    corners.AddRange(new[] { x * Math.Cos(turn) + z * Math.Sin(turn), y, -x * Math.Sin(turn) + z * Math.Cos(turn) });
-                }
                 var box = FbxStructureEdit.CreateMesh(scene, "Plank", new FbxMeshData
                 {
-                    controlPoints = corners.ToArray(),
+                    controlPoints = PlankCorners(),
                     polygonSizes = new[] { 4, 4, 4, 4, 4, 4 },
                     polygonVertices = new[] { 0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5 },
                 });
@@ -113,6 +119,18 @@ namespace SashaRX.UnityMeshLab.Tests
             using var exporter = FbxExporter.Create(manager, "Write");
             int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
             Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
+        }
+
+        static double[] PlankCorners()
+        {
+            var corners = new List<double>();
+            double turn = 30 * Math.PI / 180;
+            for (int i = 0; i < 8; i++)
+            {
+                double x = (i & 1) == 0 ? -10 : 10, y = (i & 2) == 0 ? -5 : 5, z = (i & 4) == 0 ? -20 : 20;
+                corners.AddRange(new[] { x * Math.Cos(turn) + z * Math.Sin(turn), y, -x * Math.Sin(turn) + z * Math.Cos(turn) });
+            }
+            return corners.ToArray();
         }
 
         GameObject Model => AssetDatabase.LoadAssetAtPath<GameObject>(model);
@@ -380,11 +398,15 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AHierarchyDraftWritesAllEditsAndRebindsOriginalIdsToTheFinalHierarchy()
         {
             Assume.That(UiJob.BusyReason, Is.Null);
+            var crateMeshBefore = Identity(Deep(Model.transform, "Crate").GetComponent<MeshFilter>().sharedMesh);
+            var pinBefore = Identity(Deep(Model.transform, "Pin"));
+            string meshUserPath = SaveMeshUser(Deep(Model.transform, "Crate").GetComponent<MeshFilter>().sharedMesh);
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
             Deep(instance.transform, "Pin").localPosition = new Vector3(4, 5, 6);
             string prefabPath = folder + "/Holder.prefab";
             PrefabUtility.SaveAsPrefabAsset(instance, prefabPath);
             UnityEngine.Object.DestroyImmediate(instance);
+            string prefabBefore = File.ReadAllText(prefabPath);
             var modelRoot = Model.transform;
             var transforms = modelRoot.GetComponentsInChildren<Transform>(true);
             var draft = new PivotHierarchyDraft(transforms.Select(t =>
@@ -416,14 +438,28 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(Deep(Model.transform, "Other"));
             Assert.IsNotNull(Deep(Model.transform, "Box"));
             Assert.AreEqual("Group", Deep(Model.transform, "Mount").parent.name);
+            var renamedMesh = Deep(Model.transform, "Box").GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreEqual(crateMeshBefore, Identity(renamedMesh), "A renamed mesh keeps its GUID and local FileID");
+            var meshUser = AssetDatabase.LoadAssetAtPath<GameObject>(meshUserPath);
+            Assert.AreSame(renamedMesh, meshUser.GetComponent<MeshFilter>().sharedMesh);
+            Assert.AreSame(renamedMesh, meshUser.GetComponent<MeshCollider>().sharedMesh);
             var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             Assert.AreEqual(new Vector3(4, 5, 6), Deep(saved.transform, "Pin").localPosition);
             Assert.AreEqual("Group", Deep(saved.transform, "Mount").parent.name);
+            AssertReferenceRebound(prefabPath, prefabBefore, pinBefore, Identity(Deep(Model.transform, "Pin")));
+            Assert.AreSame(Deep(Model.transform, "Pin"), PrefabUtility.GetCorrespondingObjectFromOriginalSource(Deep(saved.transform, "Pin")));
         }
 
         [Test]
         public void AHierarchyDraftWithoutMeshRenamesImportsTheModelOnce()
         {
+            string variantPath = OuterVariant();
+            string scenePath = SaveSceneHolding(variantPath);
+            var guids = new[] { model, folder + "/Outer.prefab", variantPath, scenePath }
+                .ToDictionary(path => path, path => AssetDatabase.AssetPathToGUID(path));
+            var crateBefore = Identity(Deep(Model.transform, "Crate"));
+            var pinBefore = Identity(Deep(Model.transform, "Pin"));
+            var pinMeshBefore = Identity(Deep(Model.transform, "Pin").GetComponent<MeshFilter>().sharedMesh);
             var steps = new[]
             {
                 new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.AddEmpty, parentPath = ".", name = "Group" },
@@ -441,24 +477,408 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { MeshAccessImportWatch.Path = null; }
             Assert.AreEqual("Group", Deep(Model.transform, "Holder").parent.name);
             Assert.IsNull(Deep(Model.transform, "Other"));
+            foreach (var pair in guids) Assert.AreEqual(pair.Value, AssetDatabase.AssetPathToGUID(pair.Key), pair.Key + " GUID");
+            Assert.AreEqual(crateBefore, Identity(Deep(Model.transform, "Crate")), "An unaffected Transform keeps its FileID");
+            var pin = Deep(Model.transform, "Pin");
+            Assert.AreNotEqual(pinBefore.id, Identity(pin).id, "The moved descendant exercises FileID rebinding");
+            Assert.AreEqual(pinMeshBefore, Identity(pin.GetComponent<MeshFilter>().sharedMesh), "Moving a node preserves its mesh FileID");
+            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform;
+            Assert.AreEqual("Group", Deep(saved, "Holder").parent.name);
+            Assert.AreEqual(new Vector3(8, 8, 8), Deep(saved, "Pin").localPosition, "The nested prefab variant's override");
+            Assert.AreSame(pin, PrefabUtility.GetCorrespondingObjectFromOriginalSource(Deep(saved, "Pin")));
+            var scene = SceneManager.GetSceneByPath(scenePath);
+            Assert.IsTrue(scene.isLoaded);
+            Assert.IsFalse(scene.isDirty);
+            var held = scene.GetRootGameObjects().Single().transform;
+            Assert.AreEqual(new Vector3(8, 8, 8), Deep(held, "Pin").localPosition);
+            Assert.AreEqual(.25f, Deep(held, "Pin").GetComponent<SphereCollider>().radius, "The scene's added component follows the moved node");
+            Assert.AreSame(pin, PrefabUtility.GetCorrespondingObjectFromOriginalSource(Deep(held, "Pin")));
         }
 
         [Test]
         public void ARefusalInTheLastHierarchyEditDoesNotWriteEarlierEdits()
         {
-            byte[] before = File.ReadAllBytes(model);
+            string variantPath = OuterVariant();
+            SaveSceneHolding(variantPath);
+            var before = SavedFiles();
             // Removing the second top-level node would change Unity's import root; the first deletion must not persist.
             var steps = new[]
             {
                 new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Crate[0]" },
                 new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Other[0]" }
             };
-            var outcome = FbxNodeRename.ApplyHierarchy(model, steps);
+            var outcome = ApplyHierarchyWithImportCount(steps, 0);
             Assert.IsFalse(outcome.Done);
             StringAssert.Contains("model's root", outcome.refusal);
-            CollectionAssert.AreEqual(before, File.ReadAllBytes(model));
+            AssertFilesUnchanged(before);
             Assert.IsNotNull(Deep(Model.transform, "Crate"));
             Assert.IsNotNull(Deep(Model.transform, "Other"));
+        }
+
+        [TestCase("add-existing-root", false)]
+        [TestCase("add-existing-child", false)]
+        [TestCase("add-after-add", false)]
+        [TestCase("add-after-rename", false)]
+        [TestCase("move-existing-child", false)]
+        [TestCase("move-after-add", false)]
+        [TestCase("move-after-move", false)]
+        [TestCase("rename-existing", false)]
+        [TestCase("move-after-add", true)]
+        public void AHierarchyNameCollisionRefusesTheWholeDraftWithoutImporting(string scenario, bool staged)
+        {
+            string variantPath = OuterVariant();
+            SaveSceneHolding(variantPath);
+            var before = SavedFiles();
+            var pinBefore = Identity(Deep(Model.transform, "Pin"));
+            var meshBefore = Identity(Deep(Model.transform, "Crate").GetComponent<MeshFilter>().sharedMesh);
+
+            var outcome = ApplyHierarchyWithImportCount(HierarchyCollision(scenario), 0, staged);
+
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains("two children", outcome.refusal);
+            Assert.AreEqual(0, outcome.renamed, "No step was committed");
+            Assert.IsEmpty(outcome.rebound, "No saved consumer was rebound");
+            AssertFilesUnchanged(before);
+            Assert.AreEqual(pinBefore, Identity(Deep(Model.transform, "Pin")));
+            Assert.AreEqual(meshBefore, Identity(Deep(Model.transform, "Crate").GetComponent<MeshFilter>().sharedMesh));
+            Assert.IsNull(Deep(Model.transform, "Group"), "An earlier logical addition is not persisted");
+        }
+
+        static PivotHierarchyDraft.Step[] HierarchyCollision(string scenario)
+        {
+            switch (scenario)
+            {
+                case "add-existing-root": return new[] { AddHierarchyNode(".", "Crate") };
+                case "add-existing-child": return new[] { AddHierarchyNode("Holder[0]", "Pin") };
+                case "add-after-add": return new[] { AddHierarchyNode(".", "Group"), AddHierarchyNode(".", "Group") };
+                case "add-after-rename": return new[] { RenameHierarchyNode("Holder[0]", "Mount"), AddHierarchyNode(".", "Mount") };
+                case "move-existing-child": return new[] { RenameHierarchyNode("Crate[0]", "Pin"), MoveHierarchyNode("Pin[0]", "Holder[0]") };
+                case "move-after-add": return new[] { AddHierarchyNode("Holder[0]", "Crate"), MoveHierarchyNode("Crate[0]", "Holder[0]") };
+                case "move-after-move": return new[]
+                {
+                    AddHierarchyNode(".", "Group"), MoveHierarchyNode("Holder[0]/Pin[0]", "Group[0]"),
+                    RenameHierarchyNode("Crate[0]", "Pin"), MoveHierarchyNode("Pin[0]", "Group[0]")
+                };
+                case "rename-existing": return new[] { RenameHierarchyNode("Crate[0]", "Other") };
+                default: throw new ArgumentOutOfRangeException(nameof(scenario), scenario, null);
+            }
+        }
+
+        [TestCase("move", "override the place")]
+        [TestCase("remove", "that would be lost")]
+        public void AHierarchyRefusesAffectedNestedOverridesWithoutWriting(string operation, string why)
+        {
+            string variantPath = OuterVariant();
+            SaveSceneHolding(variantPath);
+            var before = SavedFiles();
+            var edit = operation == "move" ? MoveHierarchyNode("Holder[0]/Pin[0]", "Group[0]") :
+                new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Holder[0]" };
+            var outcome = ApplyHierarchyWithImportCount(new[] { AddHierarchyNode(".", "Group"), edit }, 0);
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains(why, outcome.refusal);
+            AssertFilesUnchanged(before);
+            Assert.IsNotNull(Model.transform.Find("Holder/Pin"));
+            Assert.IsNull(Model.transform.Find("Group"));
+        }
+
+        [Test]
+        public void AHierarchyAllowsTheSameNameUnderAnotherParentAndUsesOrdinalCaseComparison()
+        {
+            var steps = new[]
+            {
+                AddHierarchyNode("Holder[0]", "Crate"), AddHierarchyNode(".", "crate"),
+                MoveHierarchyNode("Other[0]", "crate[0]")
+            };
+            var outcome = ApplyHierarchyWithImportCount(steps, 1);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsNotNull(Model.transform.Find("Crate"));
+            Assert.IsNotNull(Model.transform.Find("Holder/Crate"), "A name in a different sibling set is allowed");
+            Assert.IsNotNull(Model.transform.Find("crate/Other"), "Paths and sibling names remain case-sensitive");
+        }
+
+        [Test]
+        public void AHierarchyCanReuseANameVacatedByAnEarlierRename()
+        {
+            var steps = new[]
+            {
+                AddHierarchyNode(".", "Group"), RenameHierarchyNode("Holder[0]", "Mount"),
+                AddHierarchyNode(".", "Holder"), MoveHierarchyNode("Mount[0]", "Group[0]")
+            };
+            var outcome = ApplyHierarchyWithImportCount(steps, 1);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsNotNull(Model.transform.Find("Group/Mount/Pin"), "Later steps resolve renamed paths");
+            Assert.AreEqual(0, Model.transform.Find("Holder").childCount, "The reused path names the new empty node");
+        }
+
+        [Test]
+        public void AGeneratedDraftCanAddAnEmptyNodeWithTheOriginalNameOfARenamedMesh()
+        {
+            var originalMesh = Model.transform.Find("Crate").GetComponent<MeshFilter>().sharedMesh;
+            var meshBefore = Identity(originalMesh);
+            string userPath = SaveMeshUser(originalMesh);
+            var draft = ReadHierarchyDraft(out var nodes);
+            int crate = Array.FindIndex(nodes, t => t.name == "Crate");
+            Assert.IsNull(draft.Rename(crate, "Box"));
+            int added = draft.AddEmpty(0, "Crate");
+            Assert.AreEqual("Crate", draft.Items[added].name, "The final draft has no name conflict");
+            var steps = draft.Steps(out string refusal);
+            Assert.IsNull(refusal);
+
+            var outcome = ApplyHierarchyWithImportCount(steps, 2);
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            var renamedMesh = Model.transform.Find("Box").GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreEqual(meshBefore, Identity(renamedMesh));
+            Assert.IsNull(Model.transform.Find("Crate").GetComponent<MeshFilter>(), "The reused name belongs to the new empty node");
+            CollectionAssert.AreEquivalent(new[] { Model.name, "Box", "Holder", "Pin", "Other", "Crate" },
+                Model.GetComponentsInChildren<Transform>(true).Select(t => t.name), "Temporary planner names must not reach the imported model");
+            var user = AssetDatabase.LoadAssetAtPath<GameObject>(userPath);
+            Assert.AreSame(renamedMesh, user.GetComponent<MeshFilter>().sharedMesh);
+            Assert.AreSame(renamedMesh, user.GetComponent<MeshCollider>().sharedMesh);
+            using var document = FbxSourceDocument.Load(Path.GetFullPath(model));
+            var root = document.Scene.GetRootNode();
+            CollectionAssert.AreEquivalent(new[] { "Box", "Holder", "Other", "Crate" },
+                Enumerable.Range(0, root.GetChildCount()).Select(i => root.GetChild(i).GetName()), "The saved FBX contains only final names");
+        }
+
+        [Test]
+        public void AGeneratedDraftCanMoveSameOriginalNamesTogetherAfterRenamingThem()
+        {
+            WriteModel(Path.GetFullPath(model), nestedHolder: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            string variantPath = OuterVariant();
+            string scenePath = SaveSceneHolding(variantPath);
+            var pinMeshBefore = Identity(Model.transform.Find("Holder/Pin").GetComponent<MeshFilter>().sharedMesh);
+            var markerMeshBefore = Identity(Model.transform.Find("Other/Holder/Marker").GetComponent<MeshFilter>().sharedMesh);
+            var draft = ReadHierarchyDraft(out var nodes);
+            int first = Array.IndexOf(nodes, Model.transform.Find("Holder"));
+            int second = Array.IndexOf(nodes, Model.transform.Find("Other/Holder"));
+            Assert.IsNull(draft.Rename(first, "Left"));
+            Assert.IsNull(draft.Rename(second, "Right"));
+            int group = draft.AddEmpty(0, "Group");
+            Assert.IsNull(draft.Move(first, group));
+            Assert.IsNull(draft.Move(second, group));
+            var steps = draft.Steps(out string refusal);
+            Assert.IsNull(refusal);
+
+            var outcome = ApplyHierarchyWithImportCount(steps, 1);
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.AreEqual(pinMeshBefore, Identity(Model.transform.Find("Group/Left/Pin").GetComponent<MeshFilter>().sharedMesh));
+            Assert.AreEqual(markerMeshBefore, Identity(Model.transform.Find("Group/Right/Marker").GetComponent<MeshFilter>().sharedMesh));
+            CollectionAssert.AreEquivalent(new[] { Model.name, "Crate", "Other", "Group", "Left", "Pin", "Right", "Marker" },
+                Model.GetComponentsInChildren<Transform>(true).Select(t => t.name), "Both colliding original names are replaced by final names");
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform;
+            Assert.AreEqual(new Vector3(8, 8, 8), Deep(variant, "Pin").localPosition);
+            Assert.AreEqual("Left", Deep(variant, "Pin").parent.name);
+            Assert.AreSame(Model.transform.Find("Group/Left/Pin"),
+                PrefabUtility.GetCorrespondingObjectFromOriginalSource(Deep(variant, "Pin")));
+            var scene = SceneManager.GetSceneByPath(scenePath);
+            Assert.IsTrue(scene.isLoaded);
+            var held = scene.GetRootGameObjects().Single().transform;
+            Assert.AreEqual(new Vector3(8, 8, 8), Deep(held, "Pin").localPosition);
+            Assert.AreEqual(.25f, Deep(held, "Pin").GetComponent<SphereCollider>().radius);
+            Assert.AreEqual("Left", Deep(held, "Pin").parent.name);
+        }
+
+        [Test]
+        public void AGeneratedTemporaryRenameStillRenamesAnOwnedMeshAfterItsOtherUserIsRemoved()
+        {
+            WriteModel(Path.GetFullPath(model), otherSharesCrate: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var originalMesh = Model.transform.Find("Crate").GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreSame(originalMesh, Model.transform.Find("Other").GetComponent<MeshFilter>().sharedMesh);
+            var meshBefore = Identity(originalMesh);
+            string userPath = SaveMeshUser(originalMesh);
+            var draft = ReadHierarchyDraft(out var nodes);
+            int crate = Array.FindIndex(nodes, t => t.name == "Crate");
+            int other = Array.FindIndex(nodes, t => t.name == "Other");
+            Assert.IsNull(draft.Rename(crate, "Box"));
+            int group = draft.AddEmpty(0, "Group");
+            draft.AddEmpty(group, "Crate");
+            Assert.IsNull(draft.Move(crate, group));
+            Assert.IsNull(draft.Delete(other, false));
+            var steps = draft.Steps(out string refusal);
+            Assert.IsNull(refusal);
+            Assert.Greater(steps.Count(s => s.kind == PivotHierarchyDraft.StepKind.Rename), 1,
+                "The fixture must rename the source node temporarily while its mesh still has two users");
+
+            var outcome = ApplyHierarchyWithImportCount(steps, 2);
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            var renamedMesh = Model.transform.Find("Group/Box").GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreEqual(meshBefore, Identity(renamedMesh));
+            Assert.IsNull(Model.transform.Find("Group/Crate").GetComponent<MeshFilter>());
+            CollectionAssert.AreEquivalent(new[] { Model.name, "Holder", "Pin", "Group", "Crate", "Box" },
+                Model.GetComponentsInChildren<Transform>(true).Select(t => t.name), "No temporary node name is saved");
+            var user = AssetDatabase.LoadAssetAtPath<GameObject>(userPath);
+            Assert.AreSame(renamedMesh, user.GetComponent<MeshFilter>().sharedMesh);
+            Assert.AreSame(renamedMesh, user.GetComponent<MeshCollider>().sharedMesh);
+            using var document = FbxSourceDocument.Load(Path.GetFullPath(model));
+            var root = document.Scene.GetRootNode();
+            var fbxGroup = Enumerable.Range(0, root.GetChildCount()).Select(i => root.GetChild(i)).Single(n => n.GetName() == "Group");
+            var box = Enumerable.Range(0, fbxGroup.GetChildCount()).Select(i => fbxGroup.GetChild(i)).Single(n => n.GetName() == "Box");
+            Assert.AreEqual(1, box.GetMesh().GetNodeCount());
+            Assert.AreEqual("Box", box.GetMesh().GetName(), "Original ownership, not the intermediate node name, determines the final mesh name");
+        }
+
+        [Test]
+        public void ATemporaryNodeNameDoesNotClaimAnUnrelatedMeshWithTheSameName()
+        {
+            const string temporary = "__MeshLabHierarchy_0";
+            WriteModel(Path.GetFullPath(model), crateMeshName: temporary);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var meshBefore = Identity(Model.transform.Find("Crate").GetComponent<MeshFilter>().sharedMesh);
+            var steps = new[] { RenameHierarchyNode("Crate[0]", temporary), RenameHierarchyNode(temporary + "[0]", "Crate") };
+
+            var outcome = ApplyHierarchyWithImportCount(steps, 1);
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.AreEqual(meshBefore, Identity(Model.transform.Find("Crate").GetComponent<MeshFilter>().sharedMesh));
+            Assert.IsNull(Model.transform.Find(temporary));
+            using var document = FbxSourceDocument.Load(Path.GetFullPath(model));
+            var crate = document.Scene.GetRootNode().GetChild(0);
+            Assert.AreEqual("Crate", crate.GetName());
+            Assert.AreEqual(temporary, crate.GetMesh().GetName(), "A mesh whose original name differed from its node must keep that name");
+        }
+
+        PivotHierarchyDraft ReadHierarchyDraft(out Transform[] transforms)
+        {
+            var root = Model.transform;
+            var nodes = root.GetComponentsInChildren<Transform>(true);
+            transforms = nodes;
+            return new PivotHierarchyDraft(nodes.Select(t =>
+                (t.name, t == root ? -1 : Array.IndexOf(nodes, t.parent), t.GetComponent<MeshFilter>() != null)).ToList());
+        }
+
+        [Test]
+        public void RemovingADuplicateThenMovingTheRemainingOrdinalKeepsItsIdentityAndOverrides()
+        {
+            WriteModel(Path.GetFullPath(model), duplicatePins: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var pins = Model.transform.Find("Holder").Cast<Transform>().Where(t => t.name == "Pin").ToArray();
+            Assert.AreEqual(2, pins.Length, "The fixture must import two sibling nodes with identical names");
+            var survivingObject = Identity(pins[1].gameObject);
+            var survivingMesh = Identity(pins[1].Find("SecondPinMesh").GetComponent<MeshFilter>().sharedMesh);
+            string prefabPath = folder + "/DuplicateVariant.prefab";
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            try
+            {
+                var second = instance.transform.Find("Holder").GetChild(1);
+                Undo.RecordObject(second.gameObject, "Duplicate ordinal test override");
+                second.gameObject.SetActive(false);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(second.gameObject);
+                Undo.AddComponent<BoxCollider>(second.gameObject).size = new Vector3(2, 3, 4);
+                Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(instance, prefabPath));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(instance); }
+            string prefabBefore = File.ReadAllText(prefabPath);
+            var steps = new[]
+            {
+                new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Holder[0]/Pin[0]" },
+                MoveHierarchyNode("Holder[0]/Pin[0]", "."), AddHierarchyNode("Holder[0]", "Pin")
+            };
+
+            var outcome = ApplyHierarchyWithImportCount(steps, 1);
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            var moved = Model.transform.Find("Pin");
+            Assert.IsNotNull(moved);
+            Assert.AreEqual(survivingMesh, Identity(moved.Find("SecondPinMesh").GetComponent<MeshFilter>().sharedMesh), "The second original node survives, not the removed first node");
+            Assert.IsNull(Deep(Model.transform, "FirstPinMesh"));
+            Assert.IsNull(Model.transform.Find("Holder/Pin").GetComponent<MeshFilter>(), "The vacated path now names an empty node");
+            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform;
+            Assert.IsFalse(saved.Find("Pin").gameObject.activeSelf);
+            Assert.AreEqual(new Vector3(2, 3, 4), saved.Find("Pin").GetComponent<BoxCollider>().size);
+            Assert.IsTrue(saved.Find("Holder/Pin").gameObject.activeSelf);
+            Assert.IsNull(saved.Find("Holder/Pin").GetComponent<BoxCollider>(), "Overrides must not attach to the newly added node");
+            AssertReferenceRebound(prefabPath, prefabBefore, survivingObject, Identity(moved.gameObject));
+        }
+
+        static PivotHierarchyDraft.Step AddHierarchyNode(string parent, string name)
+            => new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.AddEmpty, parentPath = parent, name = name };
+
+        static PivotHierarchyDraft.Step MoveHierarchyNode(string path, string parent)
+            => new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Move, path = path, parentPath = parent };
+
+        static PivotHierarchyDraft.Step RenameHierarchyNode(string path, string name)
+        {
+            var step = new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Rename };
+            step.renames.Add((path, name));
+            return step;
+        }
+
+        FbxNodeRename.Outcome ApplyHierarchyWithImportCount(IReadOnlyList<PivotHierarchyDraft.Step> steps, int imports, bool staged = false)
+        {
+            if (staged) Assume.That(UiJob.BusyReason, Is.Null);
+            FbxNodeRename.Outcome outcome = null;
+            MeshAccessImportWatch.Path = model;
+            MeshAccessImportWatch.Count = 0;
+            try
+            {
+                if (staged)
+                    PumpJob(FbxNodeRename.Stages(new UiJob("Hierarchy regression"), model, "Applying hierarchy",
+                        () => FbxNodeRename.ApplyHierarchy(model, steps), took => outcome = took));
+                else outcome = FbxNodeRename.ApplyHierarchy(model, steps);
+                Assert.AreEqual(imports, MeshAccessImportWatch.Count, "Actual model imports across the complete transaction");
+            }
+            finally { MeshAccessImportWatch.Path = null; }
+            Assert.IsNotNull(outcome);
+            return outcome;
+        }
+
+        static (string guid, long id) Identity(UnityEngine.Object value)
+        {
+            Assert.IsNotNull(value);
+            Assert.IsTrue(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(value, out string guid, out long id));
+            Assert.AreNotEqual(0, id);
+            return (guid, id);
+        }
+
+        static void AssertReferenceRebound(string path, string original, (string guid, long id) before, (string guid, long id) after)
+        {
+            Assert.AreEqual(before.guid, after.guid, "The model's GUID is preserved");
+            Assert.AreNotEqual(before.id, after.id, "The fixture must exercise a changed node FileID");
+            StringAssert.Contains($"fileID: {before.id}, guid: {before.guid}", original);
+            string current = File.ReadAllText(path);
+            StringAssert.DoesNotContain($"fileID: {before.id}, guid: {before.guid}", current, "No reference to the old FileID remains");
+            StringAssert.Contains($"fileID: {after.id}, guid: {after.guid}", current, "The consumer names the final node FileID");
+        }
+
+        string SaveMeshUser(Mesh mesh)
+        {
+            var user = new GameObject("Mesh user");
+            string path = folder + "/MeshUser.prefab";
+            try
+            {
+                user.AddComponent<MeshFilter>().sharedMesh = mesh;
+                user.AddComponent<MeshCollider>().sharedMesh = mesh;
+                Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(user, path));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(user); }
+            return path;
+        }
+
+        string SaveSceneHolding(string prefabPath)
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath), scene);
+            Undo.AddComponent<SphereCollider>(Deep(instance.transform, "Pin").gameObject).radius = .25f;
+            string path = folder + "/HierarchyScene.unity";
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, path));
+            return path;
+        }
+
+        Dictionary<string, byte[]> SavedFiles()
+        {
+            AssetDatabase.SaveAssets();
+            return Directory.GetFiles(folder, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
+        }
+
+        void AssertFilesUnchanged(Dictionary<string, byte[]> before)
+        {
+            CollectionAssert.AreEquivalent(before.Keys, Directory.GetFiles(folder, "*", SearchOption.AllDirectories), "No file was added or removed");
+            foreach (var pair in before) CollectionAssert.AreEqual(pair.Value, File.ReadAllBytes(pair.Key), pair.Key + " changed");
         }
 
         [Test]

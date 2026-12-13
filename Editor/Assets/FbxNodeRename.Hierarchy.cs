@@ -10,9 +10,43 @@ namespace SashaRX.UnityMeshLab
 {
     internal static partial class FbxNodeRename
     {
-        // Simulate the draft against the imported model without changing any Unity object. Every surviving node
-        // keeps its original identity even when a sibling is removed, an ancestor moves, or its path changes.
-        sealed class HierarchyNode
+        // Paths are a snapshot of one hierarchy state. Count same-named siblings once per parent,
+        // rather than walking every node's ancestors and preceding siblings for every lookup.
+        // The same index is used for the imported draft and for the worker-owned SDK document.
+        internal sealed class HierarchyPaths<T> where T : class
+        {
+            readonly Dictionary<string, T> byPath = new Dictionary<string, T>(StringComparer.Ordinal);
+            readonly List<(T node, string path)> entries = new List<(T, string)>();
+            internal T Root { get; }
+            internal IReadOnlyList<(T node, string path)> Entries => entries;
+
+            internal HierarchyPaths(T root, Func<T, string> nameOf, Func<T, IEnumerable<T>> childrenOf)
+            {
+                Root = root;
+                Visit(root, ".", nameOf, childrenOf);
+            }
+
+            internal T Find(string path) => path != null && byPath.TryGetValue(path, out var node) ? node : null;
+
+            void Visit(T node, string path, Func<T, string> nameOf, Func<T, IEnumerable<T>> childrenOf)
+            {
+                byPath.Add(path, node);
+                entries.Add((node, path));
+                var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var child in childrenOf(node))
+                {
+                    string name = nameOf(child);
+                    seen.TryGetValue(name, out int ordinal);
+                    seen[name] = ordinal + 1;
+                    string part = CollisionHierarchyAnalyzer.PathPart(name, ordinal);
+                    Visit(child, path == "." ? part : string.Join("/", path, part), nameOf, childrenOf);
+                }
+            }
+        }
+
+        // Simulate the draft without changing any Unity object. Every surviving node keeps its
+        // original identity even when a sibling is removed, an ancestor moves, or its path changes.
+        internal sealed class HierarchyNode
         {
             internal Transform source;
             internal string name;
@@ -24,23 +58,6 @@ namespace SashaRX.UnityMeshLab
                 var node = new HierarchyNode { source = source, parent = parent, name = source.name };
                 foreach (Transform child in source) node.children.Add(Read(child, node));
                 return node;
-            }
-
-            internal string Path()
-            {
-                var parts = new List<string>();
-                for (var node = this; node.parent != null; node = node.parent)
-                {
-                    int ordinal = 0;
-                    foreach (var sibling in node.parent.children)
-                    {
-                        if (sibling == node) break;
-                        if (sibling.name == node.name) ordinal++;
-                    }
-                    parts.Add(CollisionHierarchyAnalyzer.PathPart(node.name, ordinal));
-                }
-                parts.Reverse();
-                return parts.Count == 0 ? "." : string.Join("/", parts);
             }
 
             internal IEnumerable<HierarchyNode> Walk()
@@ -56,6 +73,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        internal static HierarchyPaths<HierarchyNode> IndexHierarchy(HierarchyNode root)
+            => new HierarchyPaths<HierarchyNode>(root, n => n.name, n => n.children);
+
         /// <summary>Apply a complete hierarchy draft to one FBX document. A refused step refuses the whole draft;
         /// the original IDs are rebound directly to the final IDs after the final import.</summary>
         internal static Outcome ApplyHierarchy(string modelPath, IReadOnlyList<PivotHierarchyDraft.Step> steps,
@@ -66,171 +86,230 @@ namespace SashaRX.UnityMeshLab
             outcome.refusal = ModelRefusal(modelPath, null);
             if (!outcome.Done) return outcome;
             var plan = new Plan { modelPath = modelPath, model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath), hierarchySteps = steps };
-            var modelRoot = plan.model.transform;
-            var root = HierarchyNode.Read(modelRoot);
-            if (expectedPaths != null && !root.Walk().Select(n => n.Path()).SequenceEqual(expectedPaths))
+            var paths = IndexHierarchy(HierarchyNode.Read(plan.model.transform));
+            if (expectedPaths != null && !paths.Entries.Select(e => e.path).SequenceEqual(expectedPaths))
             {
                 outcome.refusal = "the model's hierarchy changed since it was read; refresh the draft";
                 return outcome;
             }
+            var originalPaths = paths.Entries.ToDictionary(e => e.node, e => e.path);
             var removed = new HashSet<Transform>();
             var placed = new HashSet<Transform>();
             foreach (var step in steps)
             {
-                outcome.refusal = SimulateHierarchyStep(root, step, removed, placed);
+                outcome.refusal = SimulateHierarchyStep(paths, step, removed, placed);
                 if (!outcome.Done) return outcome;
+                paths = IndexHierarchy(paths.Root);
             }
 
-            outcome.refusal = OpenWorkRefusal(modelPath);
+            outcome.refusal = HierarchyReferenceRefusal(plan, removed, placed);
             if (!outcome.Done) return outcome;
-            // A single saved-project read for all of the draft's delete and move checks. In particular a mesh
-            // shared by two deleted nodes is not considered retained just because the other delete comes later.
-            if (removed.Count > 0) outcome.refusal = RemovalRefusal(plan, removed.ToArray(), "the removed nodes");
-            else if (placed.Count > 0) SaveAssets();
-            if (outcome.Done && placed.Count > 0)
-            {
-                var ids = new List<long>();
-                foreach (var transform in placed)
-                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(transform, out _, out long id)) ids.Add(id);
-                var files = FileIdRebind.PlacementOverrides(AssetDatabase.AssetPathToGUID(modelPath), ids);
-                if (files.Count > 0)
-                    outcome.refusal = $"{files.Count} scene/prefab file(s) override the place of nodes affected by the hierarchy moves ({string.Join(", ", files.Take(3))}); revert those overrides first";
-            }
-            if (!outcome.Done) return outcome;
-
-            foreach (var node in root.Walk().Skip(1).Where(n => n.source != null))
-            {
-                var item = new Node
-                {
-                    transform = node.source, oldName = node.source.name, newName = node.name,
-                    oldPath = CollisionHierarchyAnalyzer.RelativePath(modelRoot, node.source), newPath = node.Path()
-                };
-                plan.nodes.Add(item);
-                plan.paths[item.oldPath] = item.newPath;
-                if (item.oldName != item.newName) plan.changed.Add(item);
-            }
+            PlanHierarchyNodes(plan, paths, originalPaths);
             plan.inputs = string.Join("\n", steps.Select(s => s.ToString())) + "\n" +
                 string.Join("\n", plan.nodes.Select(n => n.oldPath + " -> " + n.newPath));
             plan.removedWords = $"hierarchy changed ({steps.Count} step(s))";
             return Run(plan, outcome);
         }
 
-        static string SimulateHierarchyStep(HierarchyNode root, PivotHierarchyDraft.Step step,
-            HashSet<Transform> removed, HashSet<Transform> placed)
+        static string HierarchyReferenceRefusal(Plan plan, HashSet<Transform> removed, HashSet<Transform> placed)
         {
-            HierarchyNode Find(string path) => root.Walk().FirstOrDefault(n => n.Path() == path);
-            switch (step.kind)
+            string refusal = OpenWorkRefusal(plan.modelPath);
+            if (refusal != null) return refusal;
+            // A single saved-project read for all of the draft's delete and move checks. A mesh shared
+            // by two deleted nodes is not retained just because the other delete comes later.
+            if (removed.Count > 0) refusal = RemovalRefusal(plan, removed.ToArray(), "the removed nodes");
+            else if (placed.Count > 0) SaveAssets();
+            if (refusal != null || placed.Count == 0) return refusal;
+            var ids = new List<long>();
+            foreach (var transform in placed)
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(transform, out _, out long id)) ids.Add(id);
+            var files = FileIdRebind.PlacementOverrides(AssetDatabase.AssetPathToGUID(plan.modelPath), ids);
+            return files.Count == 0 ? null :
+                $"{files.Count} scene/prefab file(s) override the place of nodes affected by the hierarchy moves ({string.Join(", ", files.Take(3))}); revert those overrides first";
+        }
+
+        static void PlanHierarchyNodes(Plan plan, HierarchyPaths<HierarchyNode> paths,
+            Dictionary<HierarchyNode, string> originalPaths)
+        {
+            foreach (var entry in paths.Entries.Skip(1).Where(e => e.node.source != null))
             {
-                case PivotHierarchyDraft.StepKind.AddEmpty:
+                var node = entry.node;
+                var item = new Node
                 {
-                    var parent = Find(step.parentPath);
-                    if (parent == null) return $"'{step.parentPath}' is not a node of the model";
-                    string problem = NameProblem(step.name);
-                    if (problem != null) return problem;
-                    parent.children.Add(new HierarchyNode { name = step.name, parent = parent });
-                    return null;
-                }
-                case PivotHierarchyDraft.StepKind.Move:
-                {
-                    var node = Find(step.path);
-                    var parent = Find(step.parentPath);
-                    if (node == null || node == root || parent == null || parent.Ancestors().Contains(node) || node.parent == parent)
-                        return $"cannot move '{step.path}' under '{step.parentPath}'";
-                    // Only the two chains below the shared ancestor affect where the instance puts the moved
-                    // node. A new empty node in either chain has no existing override to look for.
-                    var common = node.parent.Ancestors().First(a => parent.Ancestors().Contains(a));
-                    foreach (var at in node.Ancestors().TakeWhile(a => a != common)
-                        .Concat(parent.Ancestors().TakeWhile(a => a != common)))
-                        if (at.source != null) placed.Add(at.source);
-                    node.parent.children.Remove(node);
-                    node.parent = parent;
-                    parent.children.Add(node);
-                    return null;
-                }
-                case PivotHierarchyDraft.StepKind.Remove:
-                {
-                    var node = Find(step.path);
-                    if (node == null || node == root) return $"cannot remove '{step.path}'";
-                    foreach (var below in node.Walk())
-                        if (below.source != null) removed.Add(below.source);
-                    node.parent.children.Remove(node);
-                    return null;
-                }
-                case PivotHierarchyDraft.StepKind.Rename:
-                {
-                    var names = new Dictionary<HierarchyNode, string>();
-                    foreach (var (path, name) in step.renames)
-                    {
-                        var node = Find(path);
-                        if (node == null || node == root) return $"cannot rename '{path}'";
-                        string problem = NameProblem(name);
-                        if (problem != null) return problem;
-                        if (names.ContainsKey(node)) return $"'{path}' is renamed twice";
-                        names.Add(node, name);
-                    }
-                    foreach (var pair in names) pair.Key.name = pair.Value;
-                    foreach (var parent in names.Keys.Select(n => n.parent).Distinct())
-                    {
-                        var clash = parent.children.GroupBy(n => n.name, StringComparer.Ordinal)
-                            .FirstOrDefault(g => g.Count() > 1 && g.Any(names.ContainsKey));
-                        if (clash != null) return $"'{parent.name}' would have two children named '{clash.Key}'";
-                    }
-                    return null;
-                }
-                default: return "unknown hierarchy edit";
+                    transform = node.source, oldName = node.source.name, newName = node.name,
+                    oldPath = originalPaths[node], newPath = entry.path
+                };
+                plan.nodes.Add(item);
+                plan.paths[item.oldPath] = item.newPath;
+                if (item.oldName != item.newName) plan.changed.Add(item);
             }
         }
+
+        internal static string SimulateHierarchyStep(HierarchyPaths<HierarchyNode> paths, PivotHierarchyDraft.Step step,
+            HashSet<Transform> removed, HashSet<Transform> placed)
+            => step.kind switch
+            {
+                PivotHierarchyDraft.StepKind.AddEmpty => SimulateHierarchyAdd(paths, step),
+                PivotHierarchyDraft.StepKind.Move => SimulateHierarchyMove(paths, step, placed),
+                PivotHierarchyDraft.StepKind.Remove => SimulateHierarchyRemove(paths, step, removed),
+                PivotHierarchyDraft.StepKind.Rename => SimulateHierarchyRename(paths, step),
+                _ => "unknown hierarchy edit"
+            };
+
+        static string SiblingNameRefusal(HierarchyNode parent, string name)
+            => parent.children.Any(n => string.Equals(n.name, name, StringComparison.Ordinal))
+                ? $"'{parent.name}' would have two children named '{name}'" : null;
+
+        static string SimulateHierarchyAdd(HierarchyPaths<HierarchyNode> paths, PivotHierarchyDraft.Step step)
+        {
+            var parent = paths.Find(step.parentPath);
+            if (parent == null) return $"'{step.parentPath}' is not a node of the model";
+            string problem = NameProblem(step.name) ?? SiblingNameRefusal(parent, step.name);
+            if (problem != null) return problem;
+            parent.children.Add(new HierarchyNode { name = step.name, parent = parent });
+            return null;
+        }
+
+        static string SimulateHierarchyMove(HierarchyPaths<HierarchyNode> paths, PivotHierarchyDraft.Step step,
+            HashSet<Transform> placed)
+        {
+            var node = paths.Find(step.path);
+            var parent = paths.Find(step.parentPath);
+            if (node == null || node == paths.Root || parent == null || node.parent == parent)
+                return $"cannot move '{step.path}' under '{step.parentPath}'";
+            var ancestors = new HashSet<HierarchyNode>(parent.Ancestors());
+            if (ancestors.Contains(node)) return $"cannot move '{step.path}' under '{step.parentPath}'";
+            string problem = SiblingNameRefusal(parent, node.name);
+            if (problem != null) return problem;
+            // Only the two chains below the shared ancestor affect where an instance puts the moved
+            // node. A new empty node in either chain has no existing override to look for.
+            var common = node.parent.Ancestors().First(ancestors.Contains);
+            placed.UnionWith(node.Ancestors().TakeWhile(a => a != common)
+                .Concat(parent.Ancestors().TakeWhile(a => a != common))
+                .Select(n => n.source).Where(t => t != null));
+            node.parent.children.Remove(node);
+            node.parent = parent;
+            parent.children.Add(node);
+            return null;
+        }
+
+        static string SimulateHierarchyRemove(HierarchyPaths<HierarchyNode> paths, PivotHierarchyDraft.Step step,
+            HashSet<Transform> removed)
+        {
+            var node = paths.Find(step.path);
+            if (node == null || node == paths.Root) return $"cannot remove '{step.path}'";
+            removed.UnionWith(node.Walk().Select(n => n.source).Where(t => t != null));
+            node.parent.children.Remove(node);
+            return null;
+        }
+
+        static string SimulateHierarchyRename(HierarchyPaths<HierarchyNode> paths, PivotHierarchyDraft.Step step)
+        {
+            var names = new Dictionary<HierarchyNode, string>();
+            foreach (var (path, name) in step.renames)
+            {
+                var node = paths.Find(path);
+                if (node == null || node == paths.Root) return $"cannot rename '{path}'";
+                string problem = NameProblem(name);
+                if (problem != null) return problem;
+                if (names.ContainsKey(node)) return $"'{path}' is renamed twice";
+                names.Add(node, name);
+            }
+            string clash = HierarchyRenameRefusal(names);
+            if (clash != null) return clash;
+            foreach (var pair in names) pair.Key.name = pair.Value;
+            return null;
+        }
+
+        static string HierarchyRenameRefusal(Dictionary<HierarchyNode, string> names)
+        {
+            foreach (var parent in names.Keys.Select(n => n.parent).Distinct())
+            {
+                var clash = parent.children.GroupBy(n => names.TryGetValue(n, out var name) ? name : n.name, StringComparer.Ordinal)
+                    .FirstOrDefault(g => g.Count() > 1 && g.Any(names.ContainsKey));
+                if (clash != null) return $"'{parent.name}' would have two children named '{clash.Key}'";
+            }
+            return null;
+        }
+
+        static IEnumerable<FbxNode> FbxHierarchyChildren(FbxNode node)
+        {
+            for (int i = 0; i < node.GetChildCount(); i++) yield return node.GetChild(i);
+        }
+
+        static HierarchyPaths<FbxNode> IndexFbxHierarchy(FbxNode root)
+            => new HierarchyPaths<FbxNode>(root, n => n.GetName(), FbxHierarchyChildren);
+
+        static FbxNode RequiredHierarchyNode(HierarchyPaths<FbxNode> paths, string path)
+            => paths.Find(path) ?? throw new FbxStructureRefusalException($"'{path}' was not found in the FBX at the place the import shows it");
 
         // All steps are applied to the same worker-owned SDK document. Nothing is imported between them.
         static void EditHierarchy(FbxSourceDocument document, FbxNode root, Plan plan)
         {
-            FbxNode At(string path)
-                => (path == "." ? root : FbxNodeAt(root, path))
-                    ?? throw new FbxStructureRefusalException($"'{path}' was not found in the FBX at the place the import shows it");
-            // Confirm the final path of each surviving source node (rather than trusting a name shared by two nodes).
-            var existing = plan.nodes.Select(n => (node: FbxNodeAt(root, n.oldPath), path: n.newPath))
-                .Where(n => n.node != null).ToList();
+            var paths = IndexFbxHierarchy(root);
+            // Resolve original identities once, before an edit can change a sibling ordinal or ancestor path.
+            var existing = plan.nodes.Select(n => CaptureHierarchyNode(paths, n)).ToList();
             foreach (var step in plan.hierarchySteps)
             {
-                switch (step.kind)
-                {
-                    case PivotHierarchyDraft.StepKind.AddEmpty:
-                    {
-                        var parent = At(step.parentPath);
-                        if (parent == document.Scene.GetRootNode() && !plan.preserveHierarchy && parent.GetChildCount() == 1)
-                            throw new FbxStructureRefusalException("a node beside the file's only top node would change which node Unity imports as the model's root");
-                        parent.AddChild(FbxNode.Create(document.Scene, step.name));
-                        break;
-                    }
-                    case PivotHierarchyDraft.StepKind.Move:
-                        MoveNode(document, At(step.path), At(step.parentPath), plan.preserveHierarchy);
-                        break;
-                    case PivotHierarchyDraft.StepKind.Remove:
-                    {
-                        var node = At(step.path);
-                        var parent = node.GetParent();
-                        if (parent == document.Scene.GetRootNode() && !plan.preserveHierarchy && parent.GetChildCount() == 2)
-                            throw new FbxStructureRefusalException("the removal would leave one top node in the file, which Unity would import as the model's root");
-                        FbxStructureEdit.RemoveSubtree(node);
-                        break;
-                    }
-                    case PivotHierarchyDraft.StepKind.Rename:
-                    {
-                        // Resolve every old path before changing any name (including the path's ancestors).
-                        var found = step.renames.Select(r => (node: At(r.path), name: r.name)).ToList();
-                        foreach (var (node, name) in found)
-                        {
-                            var mesh = node.GetMesh();
-                            if (mesh != null && mesh.GetName() == node.GetName() && mesh.GetNodeCount() == 1) mesh.SetName(name);
-                            node.SetName(name);
-                        }
-                        break;
-                    }
-                }
+                EditHierarchyStep(document, paths, plan.preserveHierarchy, step);
+                paths = IndexFbxHierarchy(root);
             }
             foreach (var item in existing)
-                if (FbxNodeAt(root, item.path) != item.node)
+                if (paths.Find(item.path) != item.node)
                     throw new FbxStructureRefusalException($"the final FBX node at '{item.path}' does not match the planned node; the hierarchy was not written");
+            // Temporary node names must not change which mesh belongs to a node. A shared mesh may
+            // become owned by one surviving node only after another node is removed later in the draft.
+            foreach (var item in existing.Where(e => e.mesh != null && e.mesh.GetNodeCount() == 1))
+                item.mesh.SetName(item.node.GetName());
+        }
+
+        static (FbxNode node, string path, FbxMesh mesh) CaptureHierarchyNode(HierarchyPaths<FbxNode> paths, Node planned)
+        {
+            var node = RequiredHierarchyNode(paths, planned.oldPath);
+            var mesh = node.GetMesh();
+            return (node, planned.newPath, mesh != null && mesh.GetName() == node.GetName() ? mesh : null);
+        }
+
+        static void EditHierarchyStep(FbxSourceDocument document, HierarchyPaths<FbxNode> paths,
+            bool preserveHierarchy, PivotHierarchyDraft.Step step)
+        {
+            switch (step.kind)
+            {
+                case PivotHierarchyDraft.StepKind.AddEmpty:
+                    AddHierarchyNode(document, RequiredHierarchyNode(paths, step.parentPath), preserveHierarchy, step.name);
+                    break;
+                case PivotHierarchyDraft.StepKind.Move:
+                    MoveNode(document, RequiredHierarchyNode(paths, step.path), RequiredHierarchyNode(paths, step.parentPath), preserveHierarchy);
+                    break;
+                case PivotHierarchyDraft.StepKind.Remove:
+                    RemoveHierarchyNode(document, RequiredHierarchyNode(paths, step.path), preserveHierarchy);
+                    break;
+                case PivotHierarchyDraft.StepKind.Rename:
+                    RenameHierarchyNodes(paths, step.renames);
+                    break;
+            }
+        }
+
+        static void AddHierarchyNode(FbxSourceDocument document, FbxNode parent, bool preserveHierarchy, string name)
+        {
+            if (parent == document.Scene.GetRootNode() && !preserveHierarchy && parent.GetChildCount() == 1)
+                throw new FbxStructureRefusalException("a node beside the file's only top node would change which node Unity imports as the model's root");
+            parent.AddChild(FbxNode.Create(document.Scene, name));
+        }
+
+        static void RemoveHierarchyNode(FbxSourceDocument document, FbxNode node, bool preserveHierarchy)
+        {
+            var parent = node.GetParent();
+            if (parent == document.Scene.GetRootNode() && !preserveHierarchy && parent.GetChildCount() == 2)
+                throw new FbxStructureRefusalException("the removal would leave one top node in the file, which Unity would import as the model's root");
+            FbxStructureEdit.RemoveSubtree(node);
+        }
+
+        static void RenameHierarchyNodes(HierarchyPaths<FbxNode> paths, IEnumerable<(string path, string name)> renames)
+        {
+            // Resolve every old path before changing any name (including the path's ancestors).
+            var found = renames.Select(r => (node: RequiredHierarchyNode(paths, r.path), name: r.name)).ToList();
+            foreach (var (node, name) in found) node.SetName(name);
         }
     }
 }

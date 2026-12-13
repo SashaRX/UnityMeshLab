@@ -1965,12 +1965,7 @@ namespace SashaRX.UnityMeshLab
             string parentName = parent.GetName();
             string why = PlacementRefusal(node);
             if (why != null) throw new FbxStructureRefusalException($"'{name}' {why}; it cannot be moved under another node keeping its place");
-            for (var at = node; at != null; at = at.GetParent())
-                if (FbxStructureEdit.HasTransformAnimation(at))
-                    throw new FbxStructureRefusalException($"'{name}': '{at.GetName()}' is animated; an animated node keeps its place only under its own parent");
-            for (var at = parent; at != null; at = at.GetParent())
-                if (FbxStructureEdit.HasTransformAnimation(at))
-                    throw new FbxStructureRefusalException($"'{parentName}': '{at.GetName()}' is animated; '{name}' would move with it");
+            RefuseAnimatedMove(node, parent);
             // Unity takes the file's only top-level node as the model's root: the move must not change how many there are.
             var sceneRoot = document.Scene.GetRootNode();
             int before = sceneRoot.GetChildCount();
@@ -1995,22 +1990,39 @@ namespace SashaRX.UnityMeshLab
             // The SDK's own matrix for those values must be the one wanted: the rotation order and its signs are the SDK's.
             if (!Same(FbxPolygonCopy.Affine.Of(new FbxAMatrix(t, r, s)), local))
                 throw new FbxStructureRefusalException($"'{name}': its place under '{parentName}' could not be written as a translation, rotation and scaling");
-            // A child that does not inherit its parent's scale (Rrs) undoes the parent's own local scaling: a
-            // new scaling of the moved node would resize it. Children of the other inherit types take the
-            // parent's global transform, which the move keeps.
-            var oldScaling = node.LclScaling.Get();
-            bool rescaled = Math.Abs(oldScaling.X - s.X) > 1e-9 * Math.Max(1, Math.Abs(s.X))
-                || Math.Abs(oldScaling.Y - s.Y) > 1e-9 * Math.Max(1, Math.Abs(s.Y))
-                || Math.Abs(oldScaling.Z - s.Z) > 1e-9 * Math.Max(1, Math.Abs(s.Z));
-            if (rescaled)
-                for (int i = 0; i < node.GetChildCount(); i++)
-                    if (node.GetChild(i).InheritType.Get() == FbxTransform.EInheritType.eInheritRrs)
-                        throw new FbxStructureRefusalException($"'{name}' would take a new scaling under '{parentName}', and its child '{node.GetChild(i).GetName()}', which does not inherit its parent's scale, would change size");
+            RefuseRescaledMove(node, s, parentName);
             node.GetParent()?.RemoveChild(node);
             parent.AddChild(node);
             node.LclTranslation.Set(new FbxDouble3(t.X, t.Y, t.Z));
             node.LclRotation.Set(new FbxDouble3(r.X, r.Y, r.Z));
             node.LclScaling.Set(new FbxDouble3(s.X, s.Y, s.Z));
+        }
+
+        static void RefuseAnimatedMove(FbxNode node, FbxNode parent)
+        {
+            string name = node.GetName();
+            string parentName = parent.GetName();
+            for (var at = node; at != null; at = at.GetParent())
+                if (FbxStructureEdit.HasTransformAnimation(at))
+                    throw new FbxStructureRefusalException($"'{name}': '{at.GetName()}' is animated; an animated node keeps its place only under its own parent");
+            for (var at = parent; at != null; at = at.GetParent())
+                if (FbxStructureEdit.HasTransformAnimation(at))
+                    throw new FbxStructureRefusalException($"'{parentName}': '{at.GetName()}' is animated; '{name}' would move with it");
+        }
+
+        static void RefuseRescaledMove(FbxNode node, FbxVector4 scaling, string parentName)
+        {
+            // A child that does not inherit its parent's scale (Rrs) undoes the parent's own local scaling: a
+            // new scaling of the moved node would resize it. Children of the other inherit types take the
+            // parent's global transform, which the move keeps.
+            var oldScaling = node.LclScaling.Get();
+            bool rescaled = Math.Abs(oldScaling.X - scaling.X) > 1e-9 * Math.Max(1, Math.Abs(scaling.X))
+                || Math.Abs(oldScaling.Y - scaling.Y) > 1e-9 * Math.Max(1, Math.Abs(scaling.Y))
+                || Math.Abs(oldScaling.Z - scaling.Z) > 1e-9 * Math.Max(1, Math.Abs(scaling.Z));
+            if (rescaled)
+                for (int i = 0; i < node.GetChildCount(); i++)
+                    if (node.GetChild(i).InheritType.Get() == FbxTransform.EInheritType.eInheritRrs)
+                        throw new FbxStructureRefusalException($"'{node.GetName()}' would take a new scaling under '{parentName}', and its child '{node.GetChild(i).GetName()}', which does not inherit its parent's scale, would change size");
         }
 
         // Why the node's local transform is more than a translation, an XYZ rotation and a scaling; null when it is not.

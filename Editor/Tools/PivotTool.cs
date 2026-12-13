@@ -1059,10 +1059,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string HierarchyTooltip =
-            "Writes the edited hierarchy into the FBX: new empty nodes first, then each move, then the removals, then the renames in one go. A moved node keeps its " +
+            "Writes the complete edited hierarchy into the FBX as one transaction: new empty nodes, moves, removals and renames. A moved node keeps its " +
             "place in the scene (its translation, rotation and scaling are set for its new parent), a renamed node's mesh takes its name where " +
-            "it is the node's own, and the scenes and prefabs that use the model are rebound to the moved and renamed objects. Each step reimports " +
-            "the model; a refused step stops the ones after it (those before it are written). The file cannot be undone.";
+            "it is the node's own, and the scenes and prefabs that use the model are rebound to the final objects. The model is imported once after " +
+            "all edits succeed; preserving a renamed mesh's ID may need one additional final import. A step refused before writing leaves the whole " +
+            "FBX unchanged. An import failure after writing is reported separately. The file cannot be undone.";
 
         string HierarchyBlockedBy()
         {
@@ -1094,7 +1095,7 @@ namespace SashaRX.UnityMeshLab
                 () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected), took => outcome = took);
             Run(job.Then((_, error) =>
             {
-                if (error is OperationCanceledException)
+                if (error is OperationCanceledException || (error == null && outcome == null))
                 {
                     resultState = UiState.NotRun;
                     resultLine = "Cancelled before the hierarchy write";
@@ -1105,7 +1106,6 @@ namespace SashaRX.UnityMeshLab
                     resultLine = $"Hierarchy save failed: {error.Message}; check the FBX and import status";
                     UvtLog.Error("[reStruct] " + error);
                 }
-                else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled before the hierarchy write"; }
                 else if (!outcome.Done)
                 {
                     resultState = UiState.Error;
