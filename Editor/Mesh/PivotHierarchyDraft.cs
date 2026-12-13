@@ -1,6 +1,6 @@
 // PivotHierarchyDraft.cs — the Pivot tab's edits of a model's hierarchy before they reach the FBX:
 // names, parents and new empty nodes, held as a tree beside the model's own, and turned into the
-// steps that write them (empty nodes first, then moves, then renames in one go), each step naming
+// steps that write them (empty nodes, moves with temporary names where needed, then final renames), each step naming
 // its nodes by their paths in the file as the steps before it leave it. Pure data: no Unity object.
 using System;
 using System.Collections.Generic;
@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
 
         internal enum StepKind { AddEmpty, Move, Remove, Rename }
 
-        /// <summary>One write into the FBX: paths as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes them, at the time of the step.</summary>
+        /// <summary>One edit of the FBX document: paths as <see cref="CollisionHierarchyAnalyzer.RelativePath"/> writes them, at the time of the step.</summary>
         internal sealed class Step
         {
             public StepKind kind;
@@ -182,7 +182,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Takes <paramref name="id"/> out of the tree: with everything below it, or, with
-        /// <paramref name="keepChildren"/>, giving its children to its parent where it stood. A node of the
+        /// <paramref name="keepChildren"/>, giving its children to its parent, after its own children (where a move puts them in the file). A node of the
         /// model leaves the file with Apply; a new empty node is simply gone. The refusal, or null when done.
         /// </summary>
         internal string Delete(int id, bool keepChildren)
@@ -191,13 +191,20 @@ namespace SashaRX.UnityMeshLab
             var item = items[id];
             var parent = items[item.parent];
             if (keepChildren)
+            {
+                var given = new HashSet<string>(StringComparer.Ordinal);
                 foreach (int child in item.children)
+                {
                     if (SiblingNamed(parent.id, items[child].name, id)) return $"'{parent.name}' has a child named '{items[child].name}' already";
-            int at = parent.children.IndexOf(id);
-            parent.children.RemoveAt(at);
+                    // The children given to the parent must not share a name among themselves either: the file would hold two.
+                    if (!given.Add(items[child].name)) return $"'{item.name}' has two children named '{items[child].name}'; rename one first";
+                }
+            }
+            parent.children.Remove(id);
             if (keepChildren)
             {
-                parent.children.InsertRange(at, item.children);
+                // After the parent's own children, as a move writes them into the file.
+                parent.children.AddRange(item.children);
                 foreach (int child in item.children) items[child].parent = parent.id;
                 item.children.Clear();
             }
@@ -236,21 +243,49 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The writes that turn the model's hierarchy into this one, in order: every new empty node (parents
+        /// The logical edits that turn the model's hierarchy into this one, in order: every new empty node (parents
         /// first), then every move (as the tree is walked, so no node goes under one still below it), then the
-        /// removals (the topmost deleted node of each subtree), then the renames in one step. Between steps
-        /// two children of a parent may share a name (a node comes last
-        /// under its parent, so the ordinals of the others hold); the draft keeps the final names apart.
-        /// Null with the refusal when the draft cannot be written.
+        /// removals (the topmost deleted node of each subtree), then the final names in one step. Before a move,
+        /// a name that those later edits will free is replaced by a unique temporary name, so no add or move creates
+        /// duplicate siblings. Temporary names exist only within the single FBX transaction.
+        /// <paramref name="refusal"/> is always null today: every edit of the draft (Rename, Delete, Move) refuses
+        /// what could not be written as it is made (AddEmpty takes a free name), so a draft always has its steps. Callers still read it, for a check
+        /// that cannot be made before the steps are planned.
         /// </summary>
         internal List<Step> Steps(out string refusal)
         {
             refusal = null;
-            var steps = new List<Step>();
+            return new StepPlan(this).Build();
+        }
+
+        sealed class StepPlan
+        {
+            readonly PivotHierarchyDraft draft;
+            readonly List<Item> live;
+            readonly List<Step> steps = new List<Step>();
             // The file as the steps leave it: nodes by key (source index, or -2 - id for a new one).
-            var sim = new Dictionary<int, (string name, int parent, List<int> children)>();
-            for (int i = 0; i < original.Count; i++) sim[i] = (original[i].name, original[i].parent, new List<int>());
-            for (int i = 1; i < original.Count; i++) sim[original[i].parent].children.Add(i);
+            readonly Dictionary<int, (string name, int parent, List<int> children)> sim = new Dictionary<int, (string, int, List<int>)>();
+            readonly HashSet<string> reservedNames;
+            int nextTemporaryName;
+
+            internal StepPlan(PivotHierarchyDraft draft)
+            {
+                this.draft = draft;
+                live = draft.Walk().Select(w => w.item).ToList();
+                reservedNames = new HashSet<string>(draft.original.Select(n => n.name).Concat(live.Select(n => n.name)), StringComparer.Ordinal);
+                for (int i = 0; i < draft.original.Count; i++)
+                    sim[i] = (draft.original[i].name, draft.original[i].parent, new List<int>());
+                for (int i = 1; i < draft.original.Count; i++) sim[draft.original[i].parent].children.Add(i);
+            }
+
+            internal List<Step> Build()
+            {
+                foreach (var item in live.Where(i => i.source < 0)) Add(item);
+                foreach (var item in live.Where(i => i.source > 0)) Move(item);
+                RemoveDeleted();
+                RenameFinal();
+                return steps;
+            }
 
             string PathOf(int key)
             {
@@ -271,42 +306,72 @@ namespace SashaRX.UnityMeshLab
                 return string.Join("/", parts);
             }
 
-            var walk = Walk().Select(w => w.item).ToList();
-            foreach (var item in walk.Where(i => i.source < 0))
+            bool HasName(int parent, string name) => sim[parent].children.Any(c => sim[c].name == name);
+
+            string TemporaryName()
             {
-                int key = SourceOf(item.id), parent = SourceOf(item.parent);
-                steps.Add(new Step { kind = StepKind.AddEmpty, parentPath = PathOf(parent), name = item.name });
-                sim[key] = (item.name, parent, new List<int>());
+                string name;
+                do { name = "__MeshLabHierarchy_" + nextTemporaryName++; }
+                while (!reservedNames.Add(name));
+                return name;
+            }
+
+            void Add(Item item)
+            {
+                int key = draft.SourceOf(item.id), parent = draft.SourceOf(item.parent);
+                string name = HasName(parent, item.name) ? TemporaryName() : item.name;
+                steps.Add(new Step { kind = StepKind.AddEmpty, parentPath = PathOf(parent), name = name });
+                sim[key] = (name, parent, new List<int>());
                 sim[parent].children.Add(key);
             }
-            foreach (var item in walk.Where(i => i.source > 0))
+
+            void Move(Item item)
             {
-                int key = item.source, parent = SourceOf(item.parent);
-                if (sim[key].parent == parent) continue;
+                int key = item.source, parent = draft.SourceOf(item.parent);
+                if (sim[key].parent == parent) return;
+                if (HasName(parent, sim[key].name))
+                {
+                    string name = TemporaryName();
+                    var rename = new Step { kind = StepKind.Rename };
+                    rename.renames.Add((PathOf(key), name));
+                    steps.Add(rename);
+                    sim[key] = (name, sim[key].parent, sim[key].children);
+                }
                 steps.Add(new Step { kind = StepKind.Move, path = PathOf(key), parentPath = PathOf(parent) });
                 sim[sim[key].parent].children.Remove(key);
                 sim[parent].children.Add(key);
                 sim[key] = (sim[key].name, parent, sim[key].children);
             }
-            // A deleted node leaves the file with all below it there: one step for the topmost of each.
-            var deleted = new HashSet<int>(items.Where(i => i.deleted).Select(i => i.source));
-            foreach (int key in deleted.OrderBy(k => k))
+
+            void RemoveDeleted()
             {
-                bool under = false;
-                int at = sim[key].parent;
-                while (at > 0 && !under)
+                // A deleted node leaves the file with all below it there: one step for the topmost of each.
+                var deleted = new HashSet<int>(draft.items.Where(i => i.deleted).Select(i => i.source));
+                foreach (int key in deleted.OrderBy(k => k))
                 {
-                    under = deleted.Contains(at);
-                    at = sim[at].parent;
+                    if (HasDeletedAncestor(key, deleted)) continue;
+                    steps.Add(new Step { kind = StepKind.Remove, path = PathOf(key) });
+                    sim[sim[key].parent].children.Remove(key);
                 }
-                if (under) continue;
-                steps.Add(new Step { kind = StepKind.Remove, path = PathOf(key) });
-                sim[sim[key].parent].children.Remove(key);
             }
-            var rename = new Step { kind = StepKind.Rename };
-            foreach (var item in walk.Where(IsRenamed)) rename.renames.Add((PathOf(item.source), item.name));
-            if (rename.renames.Count > 0) steps.Add(rename);
-            return steps;
+
+            bool HasDeletedAncestor(int key, HashSet<int> deleted)
+            {
+                for (int at = sim[key].parent; at > 0; at = sim[at].parent)
+                    if (deleted.Contains(at)) return true;
+                return false;
+            }
+
+            void RenameFinal()
+            {
+                var rename = new Step { kind = StepKind.Rename };
+                foreach (var item in live.Where(i => i.id > 0))
+                {
+                    int key = draft.SourceOf(item.id);
+                    if (sim[key].name != item.name) rename.renames.Add((PathOf(key), item.name));
+                }
+                if (rename.renames.Count > 0) steps.Add(rename);
+            }
         }
     }
 }
