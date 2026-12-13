@@ -329,8 +329,8 @@ namespace SashaRX.UnityMeshLab
             return level;
         }
 
-        // The IDs of the objects, everything under them, their components, and the meshes and the model's own materials
-        // they show (a material only they hold in the file goes with them).
+        // The IDs of the objects, everything under them, their components, and the meshes, the model's own materials and
+        // its textures they show (a material only they hold in the file goes with them, and the textures under it).
         static IEnumerable<long> Ids(IEnumerable<Transform> tops, string modelGuid)
         {
             foreach (var top in tops)
@@ -340,7 +340,15 @@ namespace SashaRX.UnityMeshLab
                     objects.AddRange(t.GetComponents<Component>());
                     if (t.TryGetComponent<MeshFilter>(out var filter)) objects.Add(filter.sharedMesh);
                     if (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned)) objects.Add(skinned.sharedMesh);
-                    if (t.TryGetComponent<Renderer>(out var renderer)) objects.AddRange(renderer.sharedMaterials);
+                    if (t.TryGetComponent<Renderer>(out var renderer))
+                        foreach (var material in renderer.sharedMaterials)
+                        {
+                            if (material == null) continue;
+                            objects.Add(material);
+                            // The textures the model made of the file's embedded images go with the material records too.
+                            foreach (string property in material.GetTexturePropertyNames())
+                                if (material.GetTexture(property) is Texture texture) objects.Add(texture);
+                        }
                     foreach (var obj in objects)
                         if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out string owner, out long id) && owner == modelGuid) yield return id;
                 }
