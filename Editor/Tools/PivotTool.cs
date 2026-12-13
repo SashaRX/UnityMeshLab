@@ -179,6 +179,9 @@ namespace SashaRX.UnityMeshLab
         // The hub's refresh (the model changed, an undo or redo): read anew, whatever the signature says.
         public override void OnRefresh()
         {
+            // The model changed through Mesh Lab (a mesh swapped or edited, a write, an undo): its points are read again, not
+            // taken from the cache, whose stamp cannot see an edit that keeps a mesh's vertex count and bounds.
+            meshReads.Clear();
             stale = true;
             Repaint();
             SceneView.RepaintAll();
