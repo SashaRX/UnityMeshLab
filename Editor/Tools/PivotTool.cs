@@ -994,6 +994,8 @@ namespace SashaRX.UnityMeshLab
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            // A change not read yet: the pivot is kept in the model's space of the last read, so the write waits for the next.
+            if (stale || maybeStale || pending) return "The model changed: reading it again";
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
