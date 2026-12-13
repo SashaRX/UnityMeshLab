@@ -1497,7 +1497,10 @@ namespace SashaRX.UnityMeshLab
 
         // ── Mesh Lab's 3D view: the model as the instance shows it, in the instance root's space ──
 
-        bool Ready => target != null && target.instance != null && !stale && !maybeStale && !pending;
+        bool Ready => Shown && !maybeStale && !pending;
+        // The last read stays drawn in the 3D view while a change settles: dropping it would show the context's meshes
+        // for a moment on every drag. Only taking input waits for the read to catch up (Ready).
+        bool Shown => target != null && target.instance != null && !stale;
 
         // The instance's object of each model node, for the meshes the 3D view shows: a node hidden by its eye is left out there too.
         readonly Dictionary<Transform, GameObject> shownObjects = new Dictionary<Transform, GameObject>();
@@ -1505,7 +1508,7 @@ namespace SashaRX.UnityMeshLab
 
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
-            if (!Ready) return false;
+            if (!Shown) return false;
             if (shownObjectsFor != target)
             {
                 shownObjectsFor = target;
@@ -1529,7 +1532,7 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDraw3D(MeshViewport3D view)
         {
-            if (!Ready) return;
+            if (!Shown) return;
             DrawElementsIn3D(view);
             var identity = Matrix4x4.identity;
             var frame = Frame;
