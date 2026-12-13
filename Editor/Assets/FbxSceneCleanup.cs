@@ -248,13 +248,8 @@ namespace SashaRX.UnityMeshLab
         static string UnsavedSceneUsing(string assetPath)
         {
             bool Ours(Object asset) => asset != null && AssetDatabase.IsSubAsset(asset) && AssetDatabase.GetAssetPath(asset) == assetPath;
-            var scenes = new List<Scene>();
-            for (int i = 0; i < SceneManager.sceneCount; i++) scenes.Add(SceneManager.GetSceneAt(i));
-            var stage = PrefabStageUtility.GetCurrentPrefabStage();
-            if (stage != null) scenes.Add(stage.scene);
-            foreach (var scene in scenes)
+            foreach (var scene in UnsavedScenes())
             {
-                if (!scene.isLoaded || !scene.isDirty) continue;
                 foreach (var root in scene.GetRootGameObjects())
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
                     {
@@ -271,15 +266,24 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        // An open scene with unsaved changes whose Animation or Animator components play one of the model's clips.
+        // The open scenes and the prefab being edited that have unsaved changes.
+        static IEnumerable<Scene> UnsavedScenes()
+        {
+            var scenes = new List<Scene>();
+            for (int i = 0; i < SceneManager.sceneCount; i++) scenes.Add(SceneManager.GetSceneAt(i));
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null) scenes.Add(stage.scene);
+            return scenes.Where(scene => scene.isLoaded && scene.isDirty);
+        }
+
+        // An open scene or the prefab being edited, with unsaved changes, whose Animation or Animator components play one
+        // of the model's clips.
         static string UnsavedSceneUsingClips(string assetPath)
         {
             var clips = new HashSet<AnimationClip>(AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<AnimationClip>());
             if (clips.Count == 0) return null;
-            for (int i = 0; i < SceneManager.sceneCount; i++)
+            foreach (var scene in UnsavedScenes())
             {
-                var scene = SceneManager.GetSceneAt(i);
-                if (!scene.isLoaded || !scene.isDirty) continue;
                 foreach (var root in scene.GetRootGameObjects())
                 {
                     foreach (var animation in root.GetComponentsInChildren<Animation>(true))
