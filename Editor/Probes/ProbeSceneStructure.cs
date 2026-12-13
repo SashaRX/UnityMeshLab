@@ -133,7 +133,7 @@ namespace SashaRX.UnityMeshLab
         public bool NeedsCollider = true;
         // A found room with no collider of its own takes one filed beside it (a building's collision in a folder next to its
         // meshes): a collider under the folder this many levels over the room, standing in the room's box by this share of its
-        // own. 0: its own colliders only.
+        // own. 0: its own colliders only. A room with fewer folders over it than this takes none: the scene is no folder.
         public int NeighbourColliderLevels = 1;
         public float NeighbourColliderShare = .5f;
         // A room's box is at least this wide and this tall, m.
@@ -439,11 +439,17 @@ namespace SashaRX.UnityMeshLab
                 int scope = i;
                 for (int level = 0; level < settings.NeighbourColliderLevels && scope >= 0; level++)
                     scope = nodes[scope].parent;
+                // Past the scene's root there is no folder to look in: the whole scene is not the room's neighbour.
+                if (scope < 0)
+                {
+                    neighbourKnown[i] = false;
+                    return false;
+                }
                 var box = totals[i].bounds;
                 bool found = false;
                 foreach (int other in withColliders)
                 {
-                    if (other == i || Under(other, i, nodes) || scope >= 0 && !Under(other, scope, nodes))
+                    if (other == i || Under(other, i, nodes) || !Under(other, scope, nodes))
                         continue;
                     if (ColliderShareIn(nodes[other].colliderBounds, box) >= settings.NeighbourColliderShare)
                     {

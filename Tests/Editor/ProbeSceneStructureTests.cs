@@ -238,10 +238,34 @@ namespace SashaRX.UnityMeshLab.Tests
                 CollectionAssert.Contains(report.Strays, garage);
         }
 
-        // A collider as flat as a floor, a mesh with no thickness, still stands in the room's box.
-        [Test]
-        // A floor as wide as the room's box, on its floor, on its bottom face (Codex, PR 879: there it lost half its thickness to the face) and
-        // under it, out of the room.
+        // A room at the scene's root has no folder to look beside: a collider elsewhere in the scene, standing in its box, does not
+        // make it a room (graphify, PR 879). Put under a folder, the same collider beside it does.
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public void ARoomAtTheRootTakesNoColliderFromAnywhere(bool inFolder, bool kept)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int holder = inFolder ? Folder(nodes, "Garages") : -1;
+            int bare = nodes.Count;
+            int garage = Room(nodes, "Garage", holder, Vector3.zero, 6f, 8f);
+            for (int i = bare; i < nodes.Count; i++)
+                nodes[i].colliders = 0;
+            int other = Room(nodes, "Workshop", holder, new Vector3(20f, 0f, 0f));
+            int elsewhere = Folder(nodes, inFolder ? "Collision" : "Level", holder);
+            nodes[elsewhere].colliders = 0;
+            nodes.Add(new ProbeStructureNode
+            {
+                name = "Garage_COL", parent = elsewhere, colliders = 1, hasColliderBounds = true,
+                colliderBounds = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(6f, 3f, 8f)),
+            });
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(kept ? new[] { garage, other } : new[] { other }, report.Rooms.Select(room => room.node));
+        }
+
+        // A collider as flat as a floor, a mesh with no thickness, still stands in the room's box: a floor as wide as the box, on
+        // the room's floor or on its bottom face (Codex, PR 879: there it lost half its thickness to the face); not one under it.
         [TestCase(0f, true)]
         [TestCase(-.1f, true)]
         [TestCase(-.4f, false)]
