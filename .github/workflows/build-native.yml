@@ -150,7 +150,8 @@ jobs:
   commit:
     needs: [build, foil]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push'
+    # The xatlas and rays binaries are published even when a foil runner failed; foil's are copied where built.
+    if: github.event_name == 'push' && !cancelled() && needs.build.result == 'success'
     permissions:
       contents: write
 
@@ -181,10 +182,11 @@ jobs:
           mkdir -p Plugins/macOS
           cp artifacts/native-macos-latest/libxatlas-unity.dylib Plugins/macOS/
 
-          # foil bridge, all three systems
-          cp artifacts/foil-windows-latest/meshlab_foil.dll Plugins/x86_64/
-          cp artifacts/foil-ubuntu-latest/libmeshlab_foil.so Plugins/x86_64/
-          cp artifacts/foil-macos-latest/libmeshlab_foil.dylib Plugins/macOS/
+          # foil bridge, all three systems: each one that was built (a failed runner keeps the old binary)
+          copy_built() { if [ -f "$1" ]; then cp "$1" "$2"; else echo "::warning::$1 was not built; the committed one stays"; fi; }
+          copy_built artifacts/foil-windows-latest/meshlab_foil.dll Plugins/x86_64/
+          copy_built artifacts/foil-ubuntu-latest/libmeshlab_foil.so Plugins/x86_64/
+          copy_built artifacts/foil-macos-latest/libmeshlab_foil.dylib Plugins/macOS/
 
       - name: Commit and push
         run: |

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using UnityEngine;
 
@@ -205,29 +206,29 @@ namespace SashaRX.UnityMeshLab {
                 }
                 return smallest;
             }
-        }
 
-        // Distance between two segments: zero where they cross.
-        static float SegmentDistance(Vector2 a, Vector2 b, Vector2 c, Vector2 d) {
-            if (Crosses(a, b, c, d)) {
-                return 0f;
+            // Distance between two segments: zero where they cross.
+            static float SegmentDistance(Vector2 a, Vector2 b, Vector2 c, Vector2 d) {
+                if (Crosses(a, b, c, d)) {
+                    return 0f;
+                }
+                return Mathf.Sqrt(Math.Min(Math.Min(PointToSegment(a, c, d), PointToSegment(b, c, d)),
+                    Math.Min(PointToSegment(c, a, b), PointToSegment(d, a, b))));
             }
-            return Mathf.Sqrt(Math.Min(Math.Min(PointToSegment(a, c, d), PointToSegment(b, c, d)),
-                Math.Min(PointToSegment(c, a, b), PointToSegment(d, a, b))));
-        }
 
-        static bool Crosses(Vector2 a, Vector2 b, Vector2 c, Vector2 d) {
-            float d1 = Side(c, d, a), d2 = Side(c, d, b), d3 = Side(a, b, c), d4 = Side(a, b, d);
-            return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
-        }
+            static bool Crosses(Vector2 a, Vector2 b, Vector2 c, Vector2 d) {
+                float d1 = Side(c, d, a), d2 = Side(c, d, b), d3 = Side(a, b, c), d4 = Side(a, b, d);
+                return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+            }
 
-        static float Side(Vector2 a, Vector2 b, Vector2 p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            static float Side(Vector2 a, Vector2 b, Vector2 p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 
-        static float PointToSegment(Vector2 p, Vector2 a, Vector2 b) {
-            Vector2 ab = b - a;
-            float lengthSq = Vector2.Dot(ab, ab);
-            float t = lengthSq > 0f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / lengthSq) : 0f;
-            return (a + ab * t - p).sqrMagnitude;
+            static float PointToSegment(Vector2 p, Vector2 a, Vector2 b) {
+                Vector2 ab = b - a;
+                float lengthSq = Vector2.Dot(ab, ab);
+                float t = lengthSq > 0f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / lengthSq) : 0f;
+                return (a + ab * t - p).sqrMagnitude;
+            }
         }
 
         /// <summary>
@@ -236,72 +237,15 @@ namespace SashaRX.UnityMeshLab {
         /// the connected pieces of the UV layout, numbered in face order. Pure managed: no plugin involved.
         /// </summary>
         internal static RemeshNative.Geometry BuildGeometry(RemeshNative.IndexedMesh input, Vector2[] uv, int[] cornerUv, CancellationToken token) {
-            var sourcePositions = input.positions;
-            var sourceIndices = input.indices;
-            if (uv == null || cornerUv == null || uv.Length == 0 || cornerUv.Length != sourceIndices.Length || sourceIndices.Length % 3 != 0) {
+            if (uv == null || cornerUv == null || uv.Length == 0 || cornerUv.Length != input.indices.Length || input.indices.Length % 3 != 0) {
                 throw new InvalidOperationException("foil unwrap returned a layout that does not match the input faces.");
             }
-            var sourceNormals = input.normals != null && input.normals.Length == sourcePositions.Length
-                ? input.normals : MeshGeometry.AveragedNormals(sourcePositions, sourceIndices, token);
-
-            var positions = new List<Vector3>(uv.Length);
-            var normals = new List<Vector3>(uv.Length);
-            var uvs = new List<Vector2>(uv.Length);
-            var indices = new int[sourceIndices.Length];
-            var vertexOf = new Dictionary<long, int>(uv.Length);
-            // The first output vertex that used each UV index: copies of one welded position share a UV
-            // index without sharing an input vertex, and must still land in one chart.
-            var firstOfUv = new int[uv.Length];
-            for (int i = 0; i < firstOfUv.Length; ++i) {
-                firstOfUv[i] = -1;
-            }
-            var sameUv = new List<(int, int)>();
-            for (int corner = 0; corner < sourceIndices.Length; ++corner) {
-                if ((corner & 4095) == 0) {
-                    token.ThrowIfCancellationRequested();
-                }
-                int source = sourceIndices[corner], uvIndex = cornerUv[corner];
-                if ((uint)source >= (uint)sourcePositions.Length || (uint)uvIndex >= (uint)uv.Length) {
-                    throw new InvalidOperationException("foil unwrap returned a UV index outside its own table.");
-                }
-                long key = ((long)source << 32) | (uint)uvIndex;
-                if (!vertexOf.TryGetValue(key, out int vertex)) {
-                    vertex = positions.Count;
-                    vertexOf[key] = vertex;
-                    positions.Add(sourcePositions[source]);
-                    normals.Add(sourceNormals[source]);
-                    uvs.Add(uv[uvIndex]);
-                    if (firstOfUv[uvIndex] < 0) {
-                        firstOfUv[uvIndex] = vertex;
-                    } else {
-                        sameUv.Add((firstOfUv[uvIndex], vertex));
-                    }
-                }
-                indices[corner] = vertex;
-            }
-
-            var pieces = new DisjointSet(positions.Count);
-            for (int f = 0; f < indices.Length; f += 3) {
-                pieces.Union(indices[f], indices[f + 1]);
-                pieces.Union(indices[f], indices[f + 2]);
-            }
-            foreach (var (first, copy) in sameUv) {
-                pieces.Union(first, copy);
-            }
-            var charts = new int[positions.Count];
-            var chartOfRoot = new Dictionary<int, int>();
-            for (int corner = 0; corner < indices.Length; ++corner) {
-                int vertex = indices[corner], root = pieces.Find(vertex);
-                if (!chartOfRoot.TryGetValue(root, out int chart)) {
-                    chart = chartOfRoot.Count;
-                    chartOfRoot[root] = chart;
-                }
-                charts[vertex] = chart;
-            }
-
+            var split = new SplitVertices(input, uv, token);
+            split.Add(cornerUv, token);
+            var charts = NumberCharts(split, out int chartCount);
             var geometry = new RemeshNative.Geometry {
-                positions = positions.ToArray(), normals = normals.ToArray(), uv = uvs.ToArray(),
-                tangents = new Vector4[positions.Count], indices = indices, charts = charts, chartCount = chartOfRoot.Count,
+                positions = split.positions.ToArray(), normals = split.normals.ToArray(), uv = split.uvs.ToArray(),
+                tangents = new Vector4[split.positions.Count], indices = split.indices, charts = charts, chartCount = chartCount,
             };
             // Tangent frames from the final UV layout, the same rebuild chart merging uses after a re-pack.
             // A vertex it cannot solve keeps a zero direction (w = 1 is only its default handedness) and takes the
@@ -309,12 +253,92 @@ namespace SashaRX.UnityMeshLab {
             for (int i = 0; i < geometry.tangents.Length; ++i) {
                 geometry.tangents[i] = new Vector4(0, 0, 0, 1);
             }
-            var every = new HashSet<int>();
-            for (int chart = 0; chart < geometry.chartCount; ++chart) {
-                every.Add(chart);
-            }
-            UvChartMerge.RebuildChartTangents(geometry, every, token);
+            UvChartMerge.RebuildChartTangents(geometry, new HashSet<int>(Enumerable.Range(0, chartCount)), token);
             return geometry;
+        }
+
+        // One output vertex per distinct (input vertex, UV index) pair, in first-use order.
+        sealed class SplitVertices {
+            internal readonly List<Vector3> positions, normals;
+            internal readonly List<Vector2> uvs;
+            internal readonly int[] indices;
+            // Vertex pairs that share a UV index without sharing an input vertex (copies of one welded
+            // position): they must still land in one chart.
+            internal readonly List<(int, int)> sameUv = new List<(int, int)>();
+            readonly Vector3[] sourcePositions, sourceNormals;
+            readonly int[] sourceIndices;
+            readonly Vector2[] uv;
+            readonly int[] firstOfUv;
+            readonly Dictionary<long, int> vertexOf;
+
+            internal SplitVertices(RemeshNative.IndexedMesh input, Vector2[] uv, CancellationToken token) {
+                sourcePositions = input.positions;
+                sourceIndices = input.indices;
+                sourceNormals = input.normals != null && input.normals.Length == sourcePositions.Length
+                    ? input.normals : MeshGeometry.AveragedNormals(sourcePositions, sourceIndices, token);
+                this.uv = uv;
+                positions = new List<Vector3>(uv.Length);
+                normals = new List<Vector3>(uv.Length);
+                uvs = new List<Vector2>(uv.Length);
+                indices = new int[sourceIndices.Length];
+                vertexOf = new Dictionary<long, int>(uv.Length);
+                firstOfUv = Enumerable.Repeat(-1, uv.Length).ToArray();
+            }
+
+            internal void Add(int[] cornerUv, CancellationToken token) {
+                for (int corner = 0; corner < sourceIndices.Length; ++corner) {
+                    if ((corner & 4095) == 0) {
+                        token.ThrowIfCancellationRequested();
+                    }
+                    indices[corner] = VertexOf(sourceIndices[corner], cornerUv[corner]);
+                }
+            }
+
+            int VertexOf(int source, int uvIndex) {
+                if ((uint)source >= (uint)sourcePositions.Length || (uint)uvIndex >= (uint)uv.Length) {
+                    throw new InvalidOperationException("foil unwrap returned a UV index outside its own table.");
+                }
+                long key = ((long)source << 32) | (uint)uvIndex;
+                if (vertexOf.TryGetValue(key, out int vertex)) {
+                    return vertex;
+                }
+                vertex = positions.Count;
+                vertexOf[key] = vertex;
+                positions.Add(sourcePositions[source]);
+                normals.Add(sourceNormals[source]);
+                uvs.Add(uv[uvIndex]);
+                if (firstOfUv[uvIndex] < 0) {
+                    firstOfUv[uvIndex] = vertex;
+                } else {
+                    sameUv.Add((firstOfUv[uvIndex], vertex));
+                }
+                return vertex;
+            }
+        }
+
+        // Charts are the connected pieces of the UV layout, numbered in face order.
+        static int[] NumberCharts(SplitVertices split, out int chartCount) {
+            var indices = split.indices;
+            var pieces = new DisjointSet(split.positions.Count);
+            for (int f = 0; f < indices.Length; f += 3) {
+                pieces.Union(indices[f], indices[f + 1]);
+                pieces.Union(indices[f], indices[f + 2]);
+            }
+            foreach (var (first, copy) in split.sameUv) {
+                pieces.Union(first, copy);
+            }
+            var charts = new int[split.positions.Count];
+            var chartOfRoot = new Dictionary<int, int>();
+            foreach (int vertex in indices) {
+                int root = pieces.Find(vertex);
+                if (!chartOfRoot.TryGetValue(root, out int chart)) {
+                    chart = chartOfRoot.Count;
+                    chartOfRoot[root] = chart;
+                }
+                charts[vertex] = chart;
+            }
+            chartCount = chartOfRoot.Count;
+            return charts;
         }
     }
 }

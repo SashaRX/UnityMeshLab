@@ -68,8 +68,9 @@ namespace SashaRX.UnityMeshLab {
                 }
                 var flat = new float[checked((int)uvCount * 2)];
                 var result = new Result { uv = new Vector2[uvCount], cornerUv = new int[indices.Length], chartCount = (int)Math.Min(chartCount, int.MaxValue) };
-                if (meshLabFoilCopy(handle, flat, uvCount, result.cornerUv, (uint)indices.Length) != 0) {
-                    throw new InvalidOperationException("foil unwrap output copy failed.");
+                code = meshLabFoilCopy(handle, flat, uvCount, result.cornerUv, (uint)indices.Length);
+                if (code != 0) {
+                    throw new InvalidOperationException("foil unwrap output copy failed: " + Error(code, handle));
                 }
                 for (int i = 0; i < result.uv.Length; ++i) {
                     result.uv[i] = new Vector2(flat[i * 2], flat[i * 2 + 1]);

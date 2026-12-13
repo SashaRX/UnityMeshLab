@@ -784,7 +784,7 @@ namespace SashaRX.UnityMeshLab
                     "Xatlas: xatlas always packs foil's islands again, with the packing options of Islands & packing.", settings.foilPacking);
                 UiStatus.Note(FoilPackingWords(settings));
                 settings.foilStretchLimit = UiFields.Slider("Foil stretch limit",
-                    "How much stretch an island may hold before foil cuts it again (its symmetric Dirichlet limit; 2 is none). " +
+                    "How much stretch an island may hold before foil cuts it again (its symmetric Dirichlet limit: 2 would be an island with no stretch at all, which only a flat piece reaches, so the limit starts at 2.5). " +
                     "Lower gives less stretch and more islands. 4.2 is foil's own default.", settings.foilStretchLimit, 2.5f, 20f);
             }
             using (new EditorGUI.DisabledScope(foil)) {
