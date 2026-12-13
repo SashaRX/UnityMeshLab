@@ -69,8 +69,6 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The scene the plan was made of and what it was asked to take out: the write plans again from them.</summary>
         public FbxSceneGraph graph;
         public FbxSceneFaults faults;
-        /// <summary>The plan saved the project's changed assets before it read their references (an Apply).</summary>
-        public bool savedFirst;
         public bool Changes => refusal == null && edit.Changes;
     }
 
@@ -242,7 +240,6 @@ namespace SashaRX.UnityMeshLab
             plan.sourceHash = graph.contentHash;
             plan.graph = graph;
             plan.faults = faults;
-            plan.savedFirst = saveFirst;
             return plan;
         }
 
@@ -614,22 +611,23 @@ namespace SashaRX.UnityMeshLab
                 else staged = Stage(full, edit, expected);
                 AfterStage?.Invoke(assetPath);
 
-                // The editor stayed open while the worker staged: the file and the maps are read again whole first, then the
-                // plan is made again from what the project and the open scenes hold, with no yield between it and the swap.
+                // The editor stayed open while the worker staged: the open scenes are read ahead, the file and the maps read
+                // again whole on a worker, then the plan is made again from what the project and the open scenes hold, with
+                // no yield from the end of the check to the swap.
+                if (sliced)
+                {
+                    using var scenes = ReadScenesAhead(assetPath);
+                    while (scenes.MoveNext()) yield return .55f + .2f * scenes.Current;
+                }
                 (List<(string path, (long, long) stamp)> read, string changed) verified = default;
                 if (sliced)
                 {
-                    using var wait = UiJob.Wait("Checking the FBX", _ => Verify(full, plan), r => verified = r, .7f);
+                    using var wait = UiJob.Wait("Checking the FBX", _ => Verify(full, plan), r => verified = r, .9f);
                     while (wait.MoveNext()) yield return wait.Current;
                 }
                 else verified = Verify(full, plan);
                 if (verified.changed != null) throw new IOException($"'{assetPath}': {verified.changed}; nothing was written: run Fix again");
 
-                if (sliced)
-                {
-                    using var scenes = ReadScenesAhead(assetPath);
-                    while (scenes.MoveNext()) yield return .75f + .2f * scenes.Current;
-                }
                 string late = StillAllowed(assetPath, plan);
                 if (late != null) throw new IOException($"'{assetPath}': {late} since its scene cleanup was planned; nothing was written: run Fix again");
 
@@ -665,13 +663,15 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Why the staged edit of <paramref name="plan"/> may no longer be written, planned again now from its scene with what
         /// the project and the open scenes hold (references saved meanwhile, a scene changed to use the model, a map changed
-        /// or gone); null when the plan now takes out at least what the edit does. Main thread.
+        /// or gone); null when the plan now takes out at least what the edit does. Saves nothing: what was changed and not
+        /// saved since the plan is seen only in the open scenes and the prefab being edited, which are walked as they stand.
+        /// Main thread.
         /// </summary>
         internal static string StillAllowed(string assetPath, FbxScenePlan plan)
         {
             // A plan made without its scene (by hand): the open scenes alone can be looked at again.
             if (plan.graph == null) return ChangedSinceThePlan(assetPath, plan.edit);
-            var fresh = PlanFor(assetPath, plan.graph, plan.faults, plan.savedFirst);
+            var fresh = PlanFor(assetPath, plan.graph, plan.faults);
             return Narrowed(plan, fresh);
         }
 

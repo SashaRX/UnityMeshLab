@@ -103,8 +103,16 @@ namespace SashaRX.UnityMeshLab
             if (!scene) yield break;
             // Fix's Scene Cleanup also asks whether an open scene with unsaved changes uses the model: walked a few ms a
             // step here, the plan finds the answer while no object changes (FbxSceneCleanup.ReadScenesAhead).
+            // Best effort, as the reads above: a walk that fails leaves no answer, and the plan walks the scenes itself.
             using var scenes = FbxSceneCleanup.ReadScenesAhead(modelPath);
-            while (scenes.MoveNext()) yield return progress;
+            while (true)
+            {
+                bool more;
+                try { more = scenes.MoveNext(); }
+                catch (Exception) { more = false; }
+                if (!more) yield break;
+                yield return progress;
+            }
         }
 
         /// <summary>Tests: forget what was read.</summary>

@@ -579,6 +579,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("wood.png", FbxSceneCleanup.ChangedSince(read));
         }
 
+        // The plan of an Apply saved the project first; its re-plan before the swap saves nothing changed since.
+        [Test]
+        public void ThePlanMadeAgainBeforeTheSwapSavesNothing()
+        {
+            string model = ImportedModel();
+            var plan = FbxSceneCleanup.PlanFor(model, FbxSceneCleanup.Read(AssetFilePath.Physical(model)), FbxSceneFaults.All, saveFirst: true);
+            Assert.IsTrue(plan.Changes, Lines(plan));
+            var material = new Material(Shader.Find("Hidden/InternalErrorShader"));
+            AssetDatabase.CreateAsset(material, project + "/edited.mat");
+            material.renderQueue = 2100;
+            EditorUtility.SetDirty(material);
+            Assert.IsNull(FbxSceneCleanup.StillAllowed(model, plan));
+            Assert.IsTrue(EditorUtility.IsDirty(material), "an asset changed after the plan stays unsaved");
+        }
+
         // An instance of the model in a scene of its own, Cam moved, saved as a prefab of the project: an override of an
         // object the plan takes out, made after the plan.
         static void SaveAPrefabMovingCam(string model, string prefab)
