@@ -186,7 +186,9 @@ namespace SashaRX.UnityMeshLab
             maybeStale = false;
             var selected = SelectedObject();
             var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
-            if (instance == null || target == null || target.instance != instance || target.model != model)
+            // Another instance or model, or the model's file moved (its object kept): read anew.
+            if (instance == null || target == null || target.instance != instance || target.model != model
+                || !string.Equals(target.fbxPath, fbxPath, StringComparison.Ordinal))
             {
                 ReadTarget(selected, instance, model, fbxPath, why);
                 return;
@@ -238,6 +240,7 @@ namespace SashaRX.UnityMeshLab
                 void Add(long value) => h = h * 1000003 + value;
                 Add(instance.GetInstanceID());
                 Add(model.GetInstanceID());
+                Add(StringComparer.Ordinal.GetHashCode(fbxPath ?? ""));
                 Add(FileTicks(fbxPath));
                 // The import settings live in the .meta: a new scale factor or compression reimports other points.
                 Add(FileTicks(fbxPath + ".meta"));
