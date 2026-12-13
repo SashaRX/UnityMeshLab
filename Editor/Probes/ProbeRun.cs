@@ -22,6 +22,15 @@ namespace SashaRX.UnityMeshLab
         public float MinSpacing = new ProbeCandidateSettings().MinSpacing;
         public float RedundancyError = new ProbeLayoutSettings().RedundancyError;
         public bool GlassIsolates = new ProbeLayoutSettings().GlassIsolates;
+        // Volume fill: the open middle of a room gets a probe wherever a place is further than this from every other probe
+        // of the room, metres; 0: none (ProbeCandidateSettings.FillSpacing).
+        public float FillSpacing = 3f;
+        // A probe in the pool of light of every baked lamp of the rooms (ProbeSceneCapture.Lamps).
+        public bool LightSources = true;
+        // Optional Bakery source capture; independent of Unity's local lights and off in old projects.
+        public bool BakeryLightSources;
+
+        public ProbeCandidateSettings Candidates() => new ProbeCandidateSettings { MinSpacing = MinSpacing, GlassIsolates = GlassIsolates, FillSpacing = FillSpacing };
 
         public ProbeLayoutSettings Layout() => new ProbeLayoutSettings { RedundancyError = RedundancyError, GlassIsolates = GlassIsolates };
 
@@ -33,7 +42,7 @@ namespace SashaRX.UnityMeshLab
                 SeedHeight = Space.SeedHeight, SealGap = Space.SealGap, MaxCells = Space.MaxCells, LeakSamples = Space.LeakSamples,
             },
             Margin = Margin, ProxyMaxSize = ProxyMaxSize, MinSpacing = MinSpacing, RedundancyError = RedundancyError,
-            GlassIsolates = GlassIsolates,
+            GlassIsolates = GlassIsolates, FillSpacing = FillSpacing, LightSources = LightSources, BakeryLightSources = BakeryLightSources,
         };
     }
 
@@ -233,7 +242,7 @@ namespace SashaRX.UnityMeshLab
                     around[room] = bounds;
                 }
                 foreach (var pair in around)
-                    if (!zones.ContainsKey(pair.Key))
+                    if (!zones.ContainsKey(pair.Key) && (_rules.Areas == null || _rules.Areas.InVolume(pair.Value.center)))
                         zones.Add(pair.Key, pair.Value);
             }
             return zones;
@@ -551,7 +560,7 @@ namespace SashaRX.UnityMeshLab
         {
             yield return "reading the open space";
             var settings = _outdoor.Copy();
-            string sun = Sun(_scene, settings);
+            string sun = Sun(_scene, settings, _rules);
             string levelSource = null;
             var unwalkable = new List<ProbeTriangle>();
             var level = _within.Length == 0 && !_oneStreet ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource, unwalkable) : new List<ProbeTriangle>();
@@ -578,7 +587,7 @@ namespace SashaRX.UnityMeshLab
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
             // The moving objects over the region and in no room's box: theirs is the open space's; fixed, as the rooms' probes.
             var centres = ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing)
-                .Where(centre => region.ContainsXZ(centre.position) && !scope.Interiors.Any(box => box.ContainsXZ(centre.position)
+                .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.ContainsXZ(centre.position)
                     && centre.position.y >= box.min.y && centre.position.y <= box.max.y)).ToList();
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
             var token = _cancel.Token;
@@ -590,7 +599,7 @@ namespace SashaRX.UnityMeshLab
                 var geometry = triangles.Length > 0 ? new ProbeGeometryIndex(triangles, token) : null;
                 _stage = "the ground the player can stand on";
                 var stops = new ProbeGeometryIndex(colliders.Triangles, token);
-                var surface = ProbeOutdoorSurface.Build(stops, region, navMesh, scope.Interiors, settings, token, scope.Excluded);
+                var surface = ProbeOutdoorSurface.Build(stops, region, navMesh, scope.Interiors, settings, token, scope.Excluded, scope.Volume);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";
@@ -680,11 +689,18 @@ namespace SashaRX.UnityMeshLab
 
         // The scene's sun: RenderSettings.sun, else its brightest directional light that is on. Its shadow is looked at only
         // when its light goes into the probes (baked or mixed); settings get its direction and size. A line for the notes.
-        internal static string Sun(Scene scene, ProbeOutdoorSettings settings)
+        internal static string Sun(Scene scene, ProbeOutdoorSettings settings, ProbeSceneRules rules = null)
         {
             settings.SunDirection = Vector3.zero;
+            settings.SunAngle = 0f;
             if (settings.EdgeSpacing <= 0f)
                 return "The sun's shadow is not looked at: the light's changes are off.";
+            if (settings.BakeryLightSources && ProbeBakeryLights.TrySun(scene, rules ?? new ProbeSceneRules(), out string bakeryName, out var bakeryDirection, out float bakeryAngle))
+            {
+                settings.SunDirection = bakeryDirection;
+                settings.SunAngle = bakeryAngle;
+                return $"Bakery sun: {bakeryName}, approximate shadow angle {bakeryAngle:0.##} degrees.";
+            }
             var light = RenderSettings.sun;
             if (light == null || light.type != LightType.Directional || !light.isActiveAndEnabled || light.gameObject.scene != scene)
                 light = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)
@@ -958,9 +974,11 @@ namespace SashaRX.UnityMeshLab
             public ProbeColliderCapture.Result Colliders;
             public Bounds Region;
             public HashSet<string> Selected;
+            // The baked lamps over the region; none when the run places no probes at light sources.
+            public List<ProbeLamp> Lamps;
         }
 
-        private Captured Capture(IReadOnlyList<string> names)
+        private Captured Capture(IReadOnlyList<string> names, bool captureLamps)
         {
             var sceneZones = ProbeSceneCapture.Zones(_scene, _rules);
             var zones = SceneZones();
@@ -986,6 +1004,8 @@ namespace SashaRX.UnityMeshLab
                 Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
                 Region = region,
                 Selected = new HashSet<string>(names),
+                Lamps = captureLamps && (_settings.LightSources || _settings.BakeryLightSources)
+                    ? ProbeSceneCapture.Lamps(_scene, region, _rules, _settings.LightSources, _settings.BakeryLightSources) : null,
             };
         }
 
@@ -1005,12 +1025,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        private Ahead<T> Start<T>(IReadOnlyList<string> names, Func<Captured, T> work)
+        private Ahead<T> Start<T>(IReadOnlyList<string> names, Func<Captured, T> work, bool captureLamps = false)
         {
             var ahead = new Ahead<T>();
             try
             {
-                var scene = Capture(names);
+                var scene = Capture(names, captureLamps);
                 ahead.Scene = scene;
                 ahead.Work = Task.Run(() => work(scene), _cancel.Token);
                 _started.RemoveAll(task => task.IsCompleted);
@@ -1098,10 +1118,18 @@ namespace SashaRX.UnityMeshLab
 
         // Stages 1 to 4 of a calculation: the scene read here, the space and the candidates started on a worker. The stage
         // names reach the GUI only while the calculation is the one in hand (`turn` is _turn then).
+        private ProbeCandidateSettings CandidateSettings()
+        {
+            var settings = _settings.Candidates();
+            if (_rules.Areas != null && _rules.Areas.HasVolume)
+                settings.VolumeBoxes = _rules.Areas.VolumeBoxes.ToArray();
+            return settings;
+        }
+
         private Ahead<ZoneWork> StartZone(IReadOnlyList<string> names, int turn)
         {
             var token = _cancel.Token;
-            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
+            var candidateSettings = CandidateSettings();
             var space = _settings.Space;
             return Start(names, scene =>
             {
@@ -1110,12 +1138,12 @@ namespace SashaRX.UnityMeshLab
                 var triangles = scene.Snapshot.BuildTriangles(token);
                 var analysis = ProbeSpaceAnalysis.Run(triangles, sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token,
                     done => StageOf(turn, $"space: {done} done"));
-                StageOf(turn, "candidates: corners, openings, furniture");
+                StageOf(turn, "candidates: corners, openings, furniture, lamps, fill");
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index);
+                var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index, scene.Lamps);
                 analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
                 return new ZoneWork { Analysis = analysis, Candidates = found, Geometry = index };
-            });
+            }, captureLamps: true);
         }
 
         private sealed class ZoneWork
@@ -1131,7 +1159,7 @@ namespace SashaRX.UnityMeshLab
             var scene = started.Take();
             var sources = scene.Snapshot.Sources;
             var token = _cancel.Token;
-            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
+            var candidateSettings = CandidateSettings();
             var work = started.Work;
             _work = work;
             while (!work.IsCompleted)
@@ -1308,7 +1336,7 @@ namespace SashaRX.UnityMeshLab
         private IEnumerable<string> RefineAndMeasure(List<ProbeRoomRun> rooms, Refinement refined)
         {
             var token = _cancel.Token;
-            var candidateSettings = new ProbeCandidateSettings { MinSpacing = _settings.MinSpacing, GlassIsolates = _settings.GlassIsolates };
+            var candidateSettings = CandidateSettings();
             var layoutSettings = _settings.Layout();
             var space = _settings.Space;
             // A room's space and triangles do not depend on the probes the rooms before it changed: the next room's are

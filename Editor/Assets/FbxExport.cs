@@ -938,10 +938,10 @@ namespace SashaRX.UnityMeshLab
         /// throws when the exporter produced nothing. For new files; a re-save of an
         /// existing asset goes through <see cref="WriteAtomic"/>.
         /// </summary>
-        internal static void Write(string fbxPath, GameObject root, bool? embedTextures = null, bool normalizedTransforms = false)
+        internal static void Write(string fbxPath, GameObject root, bool normalizedTransforms = false)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            var settings = FbxWriteSettings.FromProject(embedTextures);
+            var settings = FbxWriteSettings.FromProject();
             ExportFile(fbxPath, root, settings, normalizedTransforms);
             if (normalizedTransforms) ConvertNormalizedFile(fbxPath, settings);
             RequireFbxFile(fbxPath);

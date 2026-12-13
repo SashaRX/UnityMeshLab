@@ -243,6 +243,252 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(6, ProbeNavMeshCapture.KeepGround(triangles, .1f, out _, 0f).Count, "No height limit: the top stays");
         }
 
+        // An area that reads the rooms from the scene's structure says so, and the flag and the Volume kind are kept.
+        [Test]
+        public void AnAreaThatReadsTheStructureSaysSoAndIsReadBack()
+        {
+            var area = new ProbeArea { name = "By structure", kind = ProbeAreaKind.Rooms, structure = true };
+            Assert.AreEqual("structure", LightProbesTool.AreaHolds(area));
+            area.boxes.Add(new ProbeAreaBox());
+            Assert.AreEqual("structure, 1 box", LightProbesTool.AreaHolds(area));
+            Assert.AreEqual("empty", LightProbesTool.AreaHolds(new ProbeArea { kind = ProbeAreaKind.Street, structure = true }), "A Rooms area's flag only");
+
+            var set = new ProbeAreaSet { scenePath = "Assets/Scenes/Level.unity" };
+            set.areas.Add(area);
+            set.areas.Add(new ProbeArea { name = "Level", kind = ProbeAreaKind.Volume, boxes = new List<ProbeAreaBox> { new ProbeAreaBox() } });
+            set.Save(_folder);
+
+            var read = ProbeAreaSet.Load(_folder, "Assets/Scenes/Level.unity");
+            Assert.IsTrue(read.areas[0].structure);
+            Assert.IsFalse(read.areas[1].structure);
+            Assert.AreEqual(ProbeAreaKind.Volume, read.areas[1].kind);
+        }
+
+        // The calculation's volume: nothing outside its boxes is calculated. No volume: the whole scene.
+        [Test]
+        public void TheVolumeEndsTheCalculationAtItsSides()
+        {
+            var areas = new ProbeAreaScope();
+            Assert.IsFalse(areas.HasVolume);
+            Assert.IsTrue(areas.InVolume(new Vector3(500f, 0f, 0f)), "No volume: everywhere");
+            Assert.IsFalse(areas.InExcludedBox(new Vector3(500f, 0f, 0f)));
+
+            areas.VolumeBoxes.Add(new Bounds(Vector3.zero, new Vector3(10f, 10f, 10f)));
+            Assert.IsTrue(areas.HasVolume);
+            Assert.IsFalse(areas.IsEmpty);
+            Assert.IsTrue(areas.InVolume(new Vector3(4f, 0f, 0f)));
+            Assert.IsFalse(areas.InVolume(new Vector3(6f, 0f, 0f)));
+            Assert.IsTrue(areas.InExcludedBox(new Vector3(6f, 0f, 0f)), "No probe outside the volume");
+            Assert.IsFalse(areas.InExcludedBox(new Vector3(4f, 0f, 0f)));
+
+            var region = new Bounds(new Vector3(3f, 0f, 0f), new Vector3(10f, 4f, 4f));
+            Assert.IsTrue(areas.Clip(ref region));
+            Assert.AreEqual(-2f, region.min.x, .001f, "The region's own side is kept");
+            Assert.AreEqual(5f, region.max.x, .001f, "Cut at the volume's side");
+            Assert.AreEqual(4f, region.size.y, .001f);
+            var far = new Bounds(new Vector3(100f, 0f, 0f), Vector3.one);
+            Assert.IsFalse(areas.Clip(ref far), "The volume holds none of it");
+        }
+
+        // What of a region lies outside the volume's boxes, as boxes that do not overlap: closed to the open space.
+        [Test]
+        public void ARegionLessTheVolumesBoxesIsCutIntoBoxesThatDoNotOverlap()
+        {
+            var region = new Bounds(Vector3.zero, new Vector3(10f, 10f, 10f));
+            var hole = new Bounds(Vector3.zero, new Vector3(4f, 4f, 4f));
+
+            var pieces = ProbeAreaScope.Outside(region, new[] { hole });
+
+            Assert.AreEqual(6, pieces.Count);
+            Assert.AreEqual(936f, pieces.Sum(piece => piece.size.x * piece.size.y * piece.size.z), .01f, "The region less the box");
+            for (int a = 0; a < pieces.Count; a++)
+            {
+                Assert.AreEqual(0f, ProbeSceneStructure.ShareIn(pieces[a], hole), "Nothing of the box is left");
+                for (int b = a + 1; b < pieces.Count; b++)
+                    Assert.AreEqual(0f, ProbeSceneStructure.ShareIn(pieces[a], pieces[b]), "The pieces do not overlap");
+            }
+            Assert.AreEqual(1, ProbeAreaScope.Outside(region, new[] { new Bounds(new Vector3(50f, 0f, 0f), Vector3.one) }).Count, "A box apart cuts nothing");
+            Assert.IsEmpty(ProbeAreaScope.Outside(hole, new[] { region }), "A region inside a box: nothing left");
+        }
+
+        [Test]
+        public void EnabledVolumeWithoutBoundsIsNotTheWholeScene()
+        {
+            var set = new ProbeAreaSet();
+            var area = new ProbeArea { kind = ProbeAreaKind.Volume };
+            set.areas.Add(area);
+            var scope = set.Resolve(SceneManager.GetActiveScene());
+            Assert.IsTrue(scope.HasVolume);
+            Assert.IsFalse(scope.IsEmpty);
+            Assert.IsFalse(scope.InVolume(Vector3.zero));
+            area.enabled = false;
+            Assert.IsTrue(set.Resolve(SceneManager.GetActiveScene()).InVolume(Vector3.zero));
+        }
+
+        [Test]
+        public void VolumeObjectWithoutGeometryDoesNotExpandToWholeScene()
+        {
+            var marker = Track(new GameObject("Unbounded_VolumeAreaTest"));
+            var set = new ProbeAreaSet();
+            var area = new ProbeArea { kind = ProbeAreaKind.Volume };
+            area.objects.Add(ProbeAreaSet.Reference(marker.transform));
+            set.areas.Add(area);
+
+            var scope = set.Resolve(marker.scene);
+            Assert.IsTrue(scope.Volumes.Contains(marker.transform));
+            Assert.IsEmpty(scope.VolumeBoxes);
+            Assert.IsTrue(scope.HasVolume);
+            Assert.IsFalse(scope.InVolume(Vector3.zero));
+        }
+
+        // A Volume area gives its boxes and the boxes around its objects.
+        [Test]
+        public void AVolumeAreaTakesItsBoxesAndTheBoxesAroundItsObjects()
+        {
+            var building = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            building.name = "Building_VolumeAreaTest";
+            building.transform.position = new Vector3(6000f, 0f, 6000f);
+            building.transform.localScale = new Vector3(8f, 2f, 8f);
+            Physics.SyncTransforms();
+            var scene = building.scene;
+            var set = new ProbeAreaSet { scenePath = scene.path };
+            set.areas.Add(new ProbeArea
+            {
+                name = "Level", kind = ProbeAreaKind.Volume,
+                objects = new List<ProbeAreaObject> { ProbeAreaSet.Reference(building.transform) },
+                boxes = new List<ProbeAreaBox> { new ProbeAreaBox { center = new Vector3(6100f, 0f, 6000f), size = new Vector3(10f, 6f, 10f) } },
+            });
+
+            var scope = set.Resolve(scene);
+
+            Assert.IsTrue(scope.Volumes.Contains(building.transform));
+            Assert.AreEqual(2, scope.VolumeBoxes.Count);
+            Assert.IsTrue(scope.InVolume(new Vector3(6100f, 0f, 6000f)), "The box drawn by hand");
+            Assert.IsTrue(scope.InVolume(new Vector3(6003f, .5f, 6003f)), "The box around the object");
+            Assert.IsFalse(scope.InVolume(new Vector3(6050f, 0f, 6000f)), "Between the two");
+            Assert.IsFalse(scope.IsExcluded(building.transform), "The volume's object is still read");
+        }
+
+        // A room whose middle stands outside the volume is not one of the scene's rooms.
+        [Test]
+        public void ARoomOutsideTheVolumeIsNotListed()
+        {
+            var inside = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            inside.name = "Area_InVolumeAreaTest";
+            inside.transform.position = new Vector3(6200f, 0f, 6000f);
+            var outside = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            outside.name = "Area_OutVolumeAreaTest";
+            outside.transform.position = new Vector3(6300f, 0f, 6000f);
+            var scene = inside.scene;
+            var mine = new[] { inside.transform, outside.transform };
+
+            var all = ProbeSceneCapture.ZoneBoxes(scene, new ProbeSceneRules()).Select(zone => zone.zone).Where(zone => mine.Contains(zone));
+            CollectionAssert.AreEquivalent(mine, all, "No volume: both");
+
+            var areas = new ProbeAreaScope();
+            areas.VolumeBoxes.Add(new Bounds(inside.transform.position, new Vector3(20f, 20f, 20f)));
+            var within = ProbeSceneCapture.ZoneBoxes(scene, new ProbeSceneRules().WithAreas(areas)).Select(zone => zone.zone).Where(zone => mine.Contains(zone));
+            CollectionAssert.AreEqual(new[] { inside.transform }, within);
+        }
+
+        [Test]
+        public void OutsideCentredRoomStillClosesItsIntersectionWithTheVolume()
+        {
+            var room = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            room.name = "Area_OverlappingVolumeTest";
+            room.transform.position = new Vector3(6500f, 0f, 6500f);
+            room.transform.localScale = new Vector3(10f, 4f, 10f);
+            var ground = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            ground.name = "Ground_OverlappingVolumeTest";
+            ground.transform.position = new Vector3(6504f, -3f, 6500f);
+            ground.transform.localScale = new Vector3(20f, 1f, 20f);
+            Physics.SyncTransforms();
+            var areas = new ProbeAreaScope();
+            areas.VolumeBoxes.Add(new Bounds(new Vector3(6505f, 0f, 6500f), new Vector3(4f, 10f, 6f)));
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            Assert.IsFalse(ProbeSceneCapture.ZoneBoxes(room.scene, rules).Any(zone => zone.zone == room.transform));
+            var outside = ProbeOutdoorScope.Read(room.scene, rules, null, new ProbeOutdoorSettings());
+            CollectionAssert.Contains(outside.InteriorNames, room.name);
+            Assert.IsTrue(outside.Excluded.Any(box => box.ContainsXZ(new Vector3(6504f, 0f, 6500f))));
+        }
+
+        [Test]
+        public void AClippedRoomStillBlocksOpenSpaceWhenItsCentreIsOutsideTheVolume()
+        {
+            var room = Track(new GameObject("Area_ClippedRoomTest"));
+            var shell = Track(new GameObject("StaticModules"));
+            shell.transform.SetParent(room.transform, false);
+            var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            floor.transform.SetParent(shell.transform, false);
+            floor.transform.position = new Vector3(7005f, -.1f, 7005f);
+            floor.transform.localScale = new Vector3(10f, .2f, 10f);
+            var roof = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            roof.transform.SetParent(shell.transform, false);
+            roof.transform.position = new Vector3(7005f, 3.1f, 7005f);
+            roof.transform.localScale = new Vector3(10f, .2f, 10f);
+            var street = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            street.transform.position = new Vector3(7011f, -.1f, 7005f);
+            street.transform.localScale = new Vector3(2f, .2f, 10f);
+            Physics.SyncTransforms();
+            var areas = new ProbeAreaScope();
+            areas.VolumeBoxes.Add(new Bounds(new Vector3(7010f, 1.5f, 7005f), new Vector3(4f, 4f, 10f)));
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            var scene = room.scene;
+            var navMesh = Square(new Vector3(7008f, 0f, 7001f), 4f).ToList();
+
+            Assert.IsFalse(ProbeSceneCapture.ZoneBoxes(scene, rules).Any(zone => zone.zone == room.transform), "The room is not selected for interior calculation");
+            var scope = ProbeOutdoorScope.Read(scene, rules, null, new ProbeOutdoorSettings(), navMesh, "test ground");
+            var inside = new Vector3(7009f, .5f, 7003f);
+            Assert.IsTrue(scope.Interiors.Any(box => new Bounds((box.min + box.max) * .5f, box.max - box.min).Contains(inside)),
+                "The intersecting part of the room remains an interior");
+            Assert.AreEqual(1, scope.Volume.Count);
+
+            var colliders = ProbeColliderCapture.Capture(scene, scope.Region, rules);
+            var geometry = new ProbeGeometryIndex(colliders.Triangles, System.Threading.CancellationToken.None);
+            var surface = ProbeOutdoorSurface.Build(geometry, new ProbeBox(scope.Region.min, scope.Region.max), navMesh, scope.Interiors,
+                new ProbeOutdoorSettings(), System.Threading.CancellationToken.None, scope.Excluded, scope.Volume);
+            surface.MarkCover(geometry, new ProbeOutdoorSettings(), System.Threading.CancellationToken.None);
+            int span = surface.SpanAt(inside, 1f);
+            Assert.GreaterOrEqual(span, 0, "The roofed room has ground to classify");
+            Assert.IsTrue(surface.Spans[span].interior);
+            Assert.IsFalse(ProbeOutdoorSurface.Open(surface.Spans[span]), "Open Space must not place street probes inside this room");
+        }
+
+        // The open space ends at the volume's sides, and what its region still holds outside the volume's boxes is closed.
+        [Test]
+        public void TheOpenSpaceIsCutToTheVolume()
+        {
+            var ground = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            ground.name = "Ground_VolumeAreaTest";
+            ground.transform.position = new Vector3(5400f, 0f, 5000f);
+            ground.transform.localScale = new Vector3(40f, 1f, 40f);
+            Physics.SyncTransforms();
+            var areas = new ProbeAreaScope();
+            areas.VolumeBoxes.Add(new Bounds(new Vector3(5400f, 0f, 5000f), new Vector3(20f, 20f, 20f)));
+
+            var one = ProbeOutdoorScope.Read(ground.scene, new ProbeSceneRules().WithAreas(areas), null, new ProbeOutdoorSettings());
+            Assert.AreEqual(5390f, one.Region.min.x, .01f);
+            Assert.AreEqual(5410f, one.Region.max.x, .01f);
+            StringAssert.EndsWith("within the calculation's volume", one.From);
+            CollectionAssert.DoesNotContain(one.InteriorNames, "outside the calculation's volume", "One box: the region is the box's part of the ground");
+
+            // Two boxes corner to corner: the region is the box around both, and the two corners neither takes are closed.
+            areas.VolumeBoxes.Clear();
+            areas.VolumeBoxes.Add(new Bounds(new Vector3(5395f, 0f, 4995f), new Vector3(10f, 20f, 10f)));
+            areas.VolumeBoxes.Add(new Bounds(new Vector3(5405f, 0f, 5005f), new Vector3(10f, 20f, 10f)));
+            var two = ProbeOutdoorScope.Read(ground.scene, new ProbeSceneRules().WithAreas(areas), null, new ProbeOutdoorSettings());
+            Assert.AreEqual(5390f, two.Region.min.x, .01f);
+            Assert.AreEqual(5010f, two.Region.max.z, .01f);
+            CollectionAssert.Contains(two.InteriorNames, "outside the calculation's volume");
+            Assert.AreEqual(two.InteriorNames.Count(name => name == "outside the calculation's volume"), two.Excluded.Count, "Closed: no probe there");
+
+            areas.VolumeBoxes.Clear();
+            areas.VolumeBoxes.Add(new Bounds(new Vector3(9000f, 0f, 9000f), Vector3.one));
+            var error = Assert.Throws<System.InvalidOperationException>(() =>
+                ProbeOutdoorScope.Read(ground.scene, new ProbeSceneRules().WithAreas(areas), null, new ProbeOutdoorSettings()));
+            StringAssert.Contains("volume", error.Message);
+        }
+
         private static IEnumerable<ProbeTriangle> Square(Vector3 corner, float size)
         {
             Vector3 a = corner, b = corner + new Vector3(0f, 0f, size), c = corner + new Vector3(size, 0f, size), d = corner + new Vector3(size, 0f, 0f);

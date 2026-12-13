@@ -1,6 +1,7 @@
 // LightProbesAreas.cs — the Light Probes tab's steps and its Areas step. An area is a part of the open scene picked by hand:
-// a street the open space is calculated over, a group of rooms, or what is left out (ProbeAreaSet, kept per scene under
-// Library/). The step lists the areas in the settings column and shows the chosen one beside it: its objects, rule and boxes.
+// a street the open space is calculated over, a group of rooms, what is left out, or the volume nothing is calculated
+// outside of (ProbeAreaSet, kept per scene under Library/). The step lists the areas in the settings column and shows the
+// chosen one beside it: its objects, rule and boxes.
 // The steps put the tab's work in order: areas, calculation, draft, after a bake.
 
 using System;
@@ -18,12 +19,14 @@ namespace SashaRX.UnityMeshLab
         // Calculate: the rooms. Open Space came last: the values are saved.
         enum Step { Areas, Calculate, Draft, Bake, Groups, OpenSpace }
 
-        static readonly string[] KindNames = { "Street", "Rooms", "Exclude" };
+        static readonly string[] KindNames = { "Street", "Rooms", "Exclude", "Volume" };
         static readonly string[] KindHelp =
         {
             "Open ground: Open Space takes its colliders, and a zone under it is no room",
             "Rooms: an object holding zones names them as one group; an object holding none is a room itself",
             "Left out: its objects are not read, and the open space puts no probe in its boxes",
+            "The calculation's volume: its boxes and the boxes round its objects. With one on, nothing outside is calculated: a room "
+                + "whose middle is outside is not listed, and the open space ends at the volume's sides",
         };
         // The objects missing from the scene that the warning names before "and N more".
         const int MissingShown = 6;
@@ -35,6 +38,7 @@ namespace SashaRX.UnityMeshLab
         bool boxDragged;
         ProbeAreaScope areaScope;
         int areaScopeVersion = -1;
+        bool areaScopeQueued;
         // The box being edited in the Scene view: its area and its index there, -1 for none.
         int editArea = -1, editBox = -1;
         // The area the pane beside the list shows.
@@ -64,6 +68,7 @@ namespace SashaRX.UnityMeshLab
                 areasScene = scene;
                 areas = ProbeAreaSet.Load(scene.path);
                 areaScope = null;
+                areaScopeVersion = -1;
                 editArea = editBox = -1;
                 chosenArea = 0;
                 areaRows = null;
@@ -72,20 +77,66 @@ namespace SashaRX.UnityMeshLab
             return areas;
         }
 
-        ProbeAreaScope AreaScope()
+        internal ProbeAreaScope AreaScope(bool force = false) => ReadAreaScope(force, Event.current != null);
+
+        // Shared by the GUI and synchronous callers; tests exercise both without replacing Unity's global Event.current.
+        internal ProbeAreaScope ReadAreaScope(bool force, bool inGui)
         {
             var set = Areas();
             double now = EditorApplication.timeSinceStartup;
-            // Rules by name, tag or layer may pick other objects after hierarchy changes: read again like the room list, at most once
-            // per ZonesRereadSeconds while drawn; a run reads it again before it starts (RefreshBeforeRun).
-            if (areaScope == null || areaScopeVersion != set.version || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt))
+            // Keep the last snapshot for drawing. Outside GUI events, callers that need fresh rules can read them now.
+            bool needsRead = force || areaScope == null || areaScopeVersion != set.version
+                || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt);
+            if (needsRead && !inGui)
+                RefreshAreaScope();
+            else if (needsRead && !areaScopeQueued && IsActive)
             {
-                areaScope = set.Resolve(SceneManager.GetActiveScene());
-                areaScopeVersion = set.version;
-                areaScopeStale = false;
-                areaScopeReadAt = now;
+                areaScopeQueued = true;
+                SubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
             }
-            return areaScope;
+            return areaScope ?? (areaScope = new ProbeAreaScope());
+        }
+
+        // A placeholder or an older area's snapshot is for drawing only, never for rebuilding room identities.
+        bool AreaScopeReady => areaScope != null && areaScopeVersion >= 0 && areas != null && areaScopeVersion == areas.version
+            && areasScene == SceneManager.GetActiveScene() && !areaScopeQueued;
+
+        // Resolve outside the GUI event; the next frame uses the newly read snapshot.
+        void RefreshAreaScope()
+        {
+            CancelAreaScopeRefresh();
+            var set = Areas();
+            areaScope = set.Resolve(SceneManager.GetActiveScene());
+            areaScopeVersion = set.version;
+            areaScopeStale = false;
+            areaScopeReadAt = EditorApplication.timeSinceStartup;
+            zones = null;
+            zoneReference = null;
+            zoneTree = null;
+            groupInfos = null;
+            RequestRepaint?.Invoke();
+        }
+
+        // A synchronous read or leaving the tab supersedes the queued view refresh: do not read the scene twice.
+        internal void RefreshAreaScopeAfterGui()
+        {
+            // Removing a delayCall cannot remove a delegate from an invocation list the editor already captured.
+            if (!areaScopeQueued)
+                return;
+            CancelAreaScopeRefresh();
+            if (IsActive)
+                using (UiHoldMeter.Measure(ToolName + ": area scope"))
+                    RefreshAreaScope();
+        }
+
+        // EditorApplication owns the shared callback list; each tool owns only its own subscription.
+        static void SubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall += callback;
+        static void UnsubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall -= callback;
+
+        void CancelAreaScopeRefresh()
+        {
+            UnsubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
+            areaScopeQueued = false;
         }
 
         // The areas with only one street among them: the other streets are left for their own run.
@@ -126,6 +177,7 @@ namespace SashaRX.UnityMeshLab
                 + "Scene view. Kept for this scene under Library/; the scene is not changed.");
             if (string.IsNullOrEmpty(set.scenePath))
                 UiStatus.Line(UiState.Warning, "The scene is not saved: its areas are kept only until it is closed.");
+            UiSection.Draw("Scene structure", DrawStructure, "The scene's hierarchy read for rooms, by names, nesting and contents, and what is wrong with it");
             UiSection.Draw("Find rooms automatically", DrawAutomaticAreas, "Rooms read from the geometry alone, with no zone prefix and no areas");
             UiSection.Draw("New area", DrawNewArea, "An area of the objects selected in the Hierarchy; none selected: an empty area");
             if (set.areas.Count == 0)
@@ -134,6 +186,9 @@ namespace SashaRX.UnityMeshLab
             // Read when the tab is laid out: a frame is drawn against one list of the missing.
             if (Event.current.type == EventType.Layout || missingObjects == null)
                 missingObjects = AreaScope().Missing;
+            var scope = AreaScope();
+            if (scope.HasVolume && scope.VolumeBoxes.Count == 0)
+                UiStatus.Line(UiState.Warning, "The enabled Volume has no bounds: add a box or an object with geometry before calculating.");
             if (missingObjects.Count > 0)
                 UiStatus.Message(UiState.Warning, "Objects an area names that the scene no longer has (deleted or renamed and moved): "
                     + string.Join(", ", missingObjects.Take(MissingShown))
@@ -205,6 +260,8 @@ namespace SashaRX.UnityMeshLab
                 parts.Add(MeshValidation.Plural(area.objects.Count, "object", "objects"));
             if (area.HasRule)
                 parts.Add("rule");
+            if (area.structure && area.kind == ProbeAreaKind.Rooms)
+                parts.Add("structure");
             if (area.boxes.Count > 0)
                 parts.Add(MeshValidation.Plural(area.boxes.Count, "box", "boxes"));
             return parts.Count > 0 ? string.Join(", ", parts) : "empty";
@@ -397,6 +454,8 @@ namespace SashaRX.UnityMeshLab
                 () => area.namePrefix = UiFields.Text("Name starts with", "Empty: any name", area.namePrefix),
                 () => area.tag = UiFields.OptionalTag("Tag", "Ticked: objects with this tag", area.tag),
                 () => area.layer = UiFields.OptionalLayer("Layer", "Ticked: objects on this layer", area.layer));
+            if (area.kind == ProbeAreaKind.Rooms)
+                area.structure = UiFields.Check("By structure", StructureRuleHelp, area.structure);
             return EditorGUI.EndChangeCheck();
         }
 

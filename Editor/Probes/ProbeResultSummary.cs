@@ -1,4 +1,4 @@
-// ProbeResultSummary.cs — a run's result as the Light Probes tab words it: what each probe is for (its role), the places
+// ProbeResultSummary.cs — a run's result as the Light Probes tab words it: what each probe is for (its class), the places
 // that need a look grouped by room, and the rooms with a remark. Pure data in and out.
 
 using System.Collections.Generic;
@@ -7,15 +7,22 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    // Why a probe of the result is where it is, as few groups as a person tells apart by colour.
-    internal enum ProbeRole
+    // What a probe of the result is there for, as few classes as a person tells apart by colour. A class is what the probe
+    // does for the light, whichever calculation placed it: a room's and the open space's probes share the classes.
+    internal enum ProbeClass
     {
-        Opening,
-        Wall,
-        Furniture,
-        Added,
+        // Where walls turn: the corners of a room, a wall's protrusion, the outer and inner corners of buildings outside.
+        Corner,
+        // Round what stands in a room: over furniture, low beside it, at its edges.
+        Props,
+        // Where nothing else stands and a place would be left without light of its own: between the places where the light
+        // changes, at the rim, round the level's volume, the open middle of a large room, and what the checks add.
+        Fill,
+        // Where the light changes: both sides of a door and a window, the edge of a cover and of the sun's shadow, the way
+        // into a room, the pool of light of a baked lamp.
+        Light,
         Manual,
-        Outdoor,
+        // The centres of moving objects.
         Moving,
     }
 
@@ -36,9 +43,14 @@ namespace SashaRX.UnityMeshLab
         // A room with fewer probes has no tetrahedron of its own.
         public const int FewProbes = 4;
 
-        public static readonly int RoleCount = System.Enum.GetValues(typeof(ProbeRole)).Length;
+        public static readonly int ClassCount = System.Enum.GetValues(typeof(ProbeClass)).Length;
 
-        public static ProbeRole RoleOf(ProbeCandidatePurpose purpose)
+        // Whether the open space's calculation placed the probe (a moving object's centre is told apart by its room).
+        public static bool IsOpenSpace(ProbeCandidatePurpose purpose) => purpose == ProbeCandidatePurpose.OutdoorLow || purpose == ProbeCandidatePurpose.OutdoorHigh;
+
+        // reason: why the probe stands there, as the calculation wrote it. The open space gives every probe one of two
+        // purposes (low and high), so what its probe is for is read from the reason; a room's probe is told by its purpose.
+        public static ProbeClass ClassOf(ProbeCandidatePurpose purpose, string reason = null)
         {
             switch (purpose)
             {
@@ -48,32 +60,50 @@ namespace SashaRX.UnityMeshLab
                 case ProbeCandidatePurpose.WindowHigh:
                 case ProbeCandidatePurpose.WindowOutsideLow:
                 case ProbeCandidatePurpose.WindowOutsideHigh:
-                    return ProbeRole.Opening;
+                case ProbeCandidatePurpose.Lamp:
+                    return ProbeClass.Light;
                 case ProbeCandidatePurpose.FurnitureTop:
                 case ProbeCandidatePurpose.FurnitureLow:
                 case ProbeCandidatePurpose.FurnitureEdge:
-                    return ProbeRole.Furniture;
+                    return ProbeClass.Props;
                 case ProbeCandidatePurpose.Coverage:
                 case ProbeCandidatePurpose.Isolation:
-                    return ProbeRole.Added;
+                case ProbeCandidatePurpose.Fill:
+                    return ProbeClass.Fill;
                 case ProbeCandidatePurpose.Manual:
-                    return ProbeRole.Manual;
+                    return ProbeClass.Manual;
                 case ProbeCandidatePurpose.OutdoorLow:
                 case ProbeCandidatePurpose.OutdoorHigh:
-                    return ProbeRole.Outdoor;
+                    return OpenSpaceClass(reason);
                 case ProbeCandidatePurpose.MovingCentre:
-                    return ProbeRole.Moving;
+                    return ProbeClass.Moving;
                 default:
-                    return ProbeRole.Wall;
+                    return ProbeClass.Corner;
             }
         }
 
-        // Accepted probes per role, indexed by the role.
-        public static int[] CountByRole(IEnumerable<ProbeCandidate> candidates)
+        // An open-space probe's class by the words its reason starts with. A reason nobody wrote, or one this does not know
+        // (a later kind of place), is a fill: the class that claims nothing about the light.
+        private static ProbeClass OpenSpaceClass(string reason)
         {
-            var counts = new int[RoleCount];
+            if (string.IsNullOrEmpty(reason))
+                return ProbeClass.Fill;
+            if (Starts(reason, ProbeOutdoorPlacement.OuterCornerPrefix) || Starts(reason, ProbeOutdoorPlacement.InnerCornerPrefix))
+                return ProbeClass.Corner;
+            if (Starts(reason, ProbeOutdoorPlacement.CoverEdgePrefix) || Starts(reason, ProbeOutdoorPlacement.SunEdgePrefix)
+                || Starts(reason, ProbeOutdoorPlacement.EntranceReason) || Starts(reason, ProbeOutdoorOptimizer.SunGapPrefix))
+                return ProbeClass.Light;
+            return ProbeClass.Fill;
+        }
+
+        private static bool Starts(string text, string prefix) => text.StartsWith(prefix, System.StringComparison.Ordinal);
+
+        // Accepted probes per class, indexed by the class.
+        public static int[] CountByClass(IEnumerable<ProbeCandidate> candidates)
+        {
+            var counts = new int[ClassCount];
             foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted))
-                counts[(int)RoleOf(candidate.purpose)]++;
+                counts[(int)ClassOf(candidate.purpose, candidate.reason)]++;
             return counts;
         }
 

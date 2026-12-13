@@ -37,6 +37,11 @@ namespace SashaRX.UnityMeshLab
         // The centre of a moving object (ProbeMovingCentres): a network door, a breakable pane. Inside the object on purpose,
         // never moved or removed.
         MovingCentre,
+        // The open middle of a large room (ProbeCandidateSettings.FillSpacing): further than the spacing from every other probe
+        // of the room, at the height things are lit at. Never thinned: the spacing sets how many there are.
+        Fill,
+        // The pool of light of a baked lamp (ProbeLamp): on its axis, between it and what it lights.
+        Lamp,
     }
 
     internal enum ProbeCandidateStatus
@@ -65,6 +70,27 @@ namespace SashaRX.UnityMeshLab
         public string check;
         public int portal = -1;
         public int pair = -1;
+    }
+
+    // A baked point, spot or area light as the candidates see it: where it is, where it shines and how far. Read on the main
+    // thread (ProbeSceneCapture.Lamps); pure data from there on.
+    internal readonly struct ProbeLamp
+    {
+        public readonly string Name;
+        public readonly Vector3 Position;
+        // Where it shines: straight down for a point light, the light's forward for the rest.
+        public readonly Vector3 Axis;
+        public readonly float Range;
+        public readonly int[] FixtureRendererIds;
+
+        public ProbeLamp(string name, Vector3 position, Vector3 axis, float range, int[] fixtureRendererIds = null)
+        {
+            Name = name;
+            Position = position;
+            Axis = axis.sqrMagnitude > 1e-8f ? axis.normalized : Vector3.down;
+            Range = range;
+            FixtureRendererIds = fixtureRendererIds;
+        }
     }
 
     // Stage 3 parameters (spec §10). Angles separate surfaces meeting at a corner from the stair-stepping of a voxelized wall.
@@ -133,6 +159,26 @@ namespace SashaRX.UnityMeshLab
         public float UnderFurnitureCover = .5f;
         public float ConvexShare = .36f;
         public float SliceHeight = 1.2f;
+        // Volume fill: the open middle of a room gets a probe wherever a place is further than this from every other probe of the
+        // room (metres; 0: no fill). Off here, on in ProbeRunSettings: the stages before it are tested without it.
+        public float FillSpacing;
+        // Immutable by convention during a run: null is unrestricted, an empty array allows no positions.
+        public Bounds[] VolumeBoxes;
+        public bool InVolume(Vector3 point) => VolumeBoxes == null || Array.Exists(VolumeBoxes, box => box.Contains(point));
+        // The places tried are a plan lattice of this step at SliceHeight over the local floor (and every FillSpacing above it
+        // in a tall space), at least FillClearance from every surface.
+        public float FillStep = .25f;
+        public float FillClearance = .5f;
+        // Per room: a hall of any size is not filled with more than this many.
+        public int FillLimit = 64;
+        // Light sources. Only the fixture's own mesh around the bulb is passed within this distance; unrelated geometry stops the ray.
+        public float LampFixture = .4f;
+        // A lamp this low over what it lights (a table lamp, a floor light) has no pool a probe could stand in.
+        public float LampMinHeight = .6f;
+        // A lamp with no range (an area light) is taken to light this far.
+        public float LampReach = 10f;
+        // Two lamps whose pools are this close and see each other share one probe (a row of spots over a counter).
+        public float LampSpacing = 1.5f;
     }
 
     // Stage 3: candidates at the inner corners of the eroded reachable volume (§5.1) and paired probes at portals (§6.1),
@@ -143,8 +189,9 @@ namespace SashaRX.UnityMeshLab
             CancellationToken cancel) => Run(space, triangles, sources, settings, cancel, out _);
 
         // geometry: the triangle index the candidates were checked against, for later stages that check added probes the same way.
+        // lamps: the baked lamps over the region (null: none), each gets a probe in its pool of light.
         public static List<ProbeCandidate> Run(ProbeSpaceAnalysis space, ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
-            CancellationToken cancel, out ProbeGeometryIndex geometry)
+            CancellationToken cancel, out ProbeGeometryIndex geometry, IReadOnlyList<ProbeLamp> lamps = null)
         {
             var grid = space.Grid;
             var nearest = new int[grid.Count];
@@ -162,6 +209,8 @@ namespace SashaRX.UnityMeshLab
             AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
             AddProtrusions(space, settings, candidates, cancel);
             AddFurniture(space, sources, settings, candidates);
+            // After the supports of the geometry: a corner or a jamb by a lamp's pool stays, the lamp's probe goes.
+            AddLamps(geometry, sources, lamps, settings, candidates);
 
             foreach (var candidate in candidates)
             {
@@ -169,8 +218,164 @@ namespace SashaRX.UnityMeshLab
                 Check(space, geometry, candidate, settings);
             }
             MarkDuplicates(candidates, settings);
-            KeepSpacing(geometry, candidates, settings);
+            ApplySpacing(geometry, candidates, settings);
+            // Last: the fill is what the probes found so far leave empty.
+            AddFill(space, geometry, distance, settings, candidates, cancel);
             return candidates;
+        }
+
+        // One probe per baked lamp, in its pool of light: on the lamp's axis, SliceHeight off the first surface it lights (the
+        // floor under a ceiling lamp, the wall a spot is aimed at), or half way to it when the lamp hangs lower. There the light
+        // is at its strongest and falls off towards the corners' probes; by the lamp itself a probe would light everything
+        // around as if it hung at the bulb.
+        private static void AddLamps(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, IReadOnlyList<ProbeLamp> lamps, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
+        {
+            if (lamps == null)
+                return;
+            foreach (var lamp in lamps)
+            {
+                float reach = lamp.Range > 0f ? lamp.Range : settings.LampReach;
+                string name = string.IsNullOrEmpty(lamp.Name) ? "a light" : lamp.Name;
+                if (!LitSurface(geometry, sources, lamp, reach, settings, out var lit, out float distance))
+                {
+                    var unlit = Make(lamp.Position, ProbeCandidatePurpose.Lamp, $"Light source: {name}");
+                    Reject(unlit, $"Nothing within its reach ({reach:0.0} m) along its axis: no pool of light to stand in");
+                    candidates.Add(unlit);
+                    continue;
+                }
+                float lift = Mathf.Min(settings.SliceHeight, distance * .5f);
+                var candidate = Make(lit - lamp.Axis * lift, ProbeCandidatePurpose.Lamp,
+                    $"Light source: in the pool of {name}, {lift:0.00} m off what it lights {distance:0.00} m away");
+                if (distance < settings.LampMinHeight)
+                    Reject(candidate, $"The lamp is {distance:0.00} m from what it lights, less than {settings.LampMinHeight:0.00} m: no pool of light to stand in");
+                candidates.Add(candidate);
+            }
+        }
+
+        // The first surface along the lamp's axis that is not its own fixture (nearer than LampFixture), within its reach.
+        private static bool LitSurface(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeLamp lamp, float reach, ProbeCandidateSettings settings, out Vector3 point, out float distance)
+        {
+            point = lamp.Position;
+            distance = 0f;
+            const float step = .01f;
+            // A fixture is a few shells at most: its glass, its shade, its base.
+            for (int pass = 0; pass < 8 && distance < reach; pass++)
+            {
+                if (!geometry.Ray(lamp.Position + lamp.Axis * distance, lamp.Axis, reach - distance, out var hit))
+                    return false;
+                distance += hit.distance;
+                if (distance >= settings.LampFixture || !IsFixture(sources, hit.source, lamp))
+                {
+                    point = lamp.Position + lamp.Axis * distance;
+                    return true;
+                }
+                distance += step;
+            }
+            return false;
+        }
+
+        private static bool IsFixture(IReadOnlyList<ProbeGeometrySource> sources, int source, ProbeLamp lamp)
+        {
+            if (lamp.FixtureRendererIds == null || sources == null || source < 0 || source >= sources.Count)
+                return false;
+            var geometry = sources[source];
+            return !geometry.architecture && geometry.rendererId != 0 && Array.IndexOf(lamp.FixtureRendererIds, geometry.rendererId) >= 0;
+        }
+
+        // Volume fill: the corners, openings and furniture put probes along the walls and around objects, and the middle of a
+        // large room is left to tetrahedra stretched from wall to wall. Each selected zone gets probes in its open middle,
+        // farthest place first, while a place is left further than FillSpacing from every accepted probe of the zone. A room
+        // under about 1.4 spacings across gets none: its corners are near enough.
+        private static void AddFill(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, float[] distance, ProbeCandidateSettings settings, List<ProbeCandidate> candidates,
+            CancellationToken cancel)
+        {
+            if (settings.FillSpacing <= 0f)
+                return;
+            var grid = space.Grid;
+            int step = Mathf.Max(1, Mathf.RoundToInt(settings.FillStep / grid.CellSize));
+            // Cells over the local floor to the first level (a cell's centre is half a cell over its bottom) and between levels.
+            int firstLevel = Mathf.Max(1, Mathf.RoundToInt(settings.SliceHeight / grid.CellSize + .5f));
+            int levelStep = Mathf.Max(1, Mathf.RoundToInt(settings.FillSpacing / grid.CellSize));
+            float clearanceCells = settings.FillClearance / grid.CellSize + .5f;
+            float clearance = clearanceCells * clearanceCells;
+            float spacing = settings.FillSpacing * settings.FillSpacing;
+
+            // The lattice counts from the rooms' corner (the grid's anchor), not from the region's, as the use points do.
+            var anchor = grid.AnchorCell;
+            int firstX = ((anchor.x % step) + step) % step, firstZ = ((anchor.z % step) + step) % step;
+            var places = new List<int>[space.Zones.Count];
+            for (int z = firstZ; z < grid.SizeZ; z += step)
+            {
+                cancel.ThrowIfCancellationRequested();
+                for (int x = firstX; x < grid.SizeX; x += step)
+                {
+                    int floor = -1;
+                    for (int y = 0; y < grid.SizeY; y++)
+                    {
+                        int index = grid.Index(x, y, z);
+                        if ((grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0)
+                        {
+                            floor = y;
+                            continue;
+                        }
+                        int level = y - floor - firstLevel;
+                        if (floor < 0 || level < 0 || level % levelStep != 0 || distance[index] < clearance || !settings.InVolume(grid.Center(index)))
+                            continue;
+                        if (!space.Has(index, ProbeCellStates.Reachable) || space.Has(index, ProbeCellStates.Leak))
+                            continue;
+                        int zone = space.ReachZone[index];
+                        if (zone >= 0 && space.Zones[zone].selected)
+                            (places[zone] ??= new List<int>()).Add(index);
+                    }
+                }
+            }
+
+            for (int zone = 0; zone < places.Length; zone++)
+            {
+                if (places[zone] == null)
+                    continue;
+                string name = space.Zones[zone].name;
+                var points = places[zone].Select(index => grid.Center(index)).ToArray();
+                var gap = new float[points.Length];
+                Array.Fill(gap, float.PositiveInfinity);
+                foreach (var probe in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == name))
+                    Narrow(points, gap, probe.position);
+
+                // Each try looks over every place: a room whose places keep being refused is given up, not tried to the end.
+                int filled = 0;
+                for (int tries = 0; filled < settings.FillLimit && tries < settings.FillLimit * 4; tries++)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    int best = -1;
+                    for (int i = 0; i < gap.Length; i++)
+                    {
+                        if (gap[i] >= spacing && (best < 0 || gap[i] > gap[best]))
+                            best = i;
+                    }
+                    if (best < 0)
+                        break;
+                    string free = float.IsPositiveInfinity(gap[best]) ? "no other probe in the room" : $"{Mathf.Sqrt(gap[best]):0.00} m from the nearest probe of the room";
+                    var candidate = Make(points[best], ProbeCandidatePurpose.Fill, $"Volume fill: the open middle of {name}, {free} (spacing {settings.FillSpacing:0.0} m)");
+                    Check(space, geometry, candidate, settings);
+                    // A place that does not take a probe is passed over; the next farthest is tried.
+                    gap[best] = -1f;
+                    if (candidate.status != ProbeCandidateStatus.Accepted || candidate.zone != name)
+                        continue;
+                    candidates.Add(candidate);
+                    Narrow(points, gap, candidate.position);
+                    filled++;
+                }
+            }
+
+            static void Narrow(Vector3[] points, float[] gap, Vector3 probe)
+            {
+                for (int i = 0; i < points.Length; i++)
+                {
+                    float squared = (points[i] - probe).sqrMagnitude;
+                    if (squared < gap[i])
+                        gap[i] = squared;
+                }
+            }
         }
 
         private static bool Eroded(ProbeSpaceAnalysis space, float[] distance, float threshold, int index) =>
@@ -1015,9 +1220,18 @@ namespace SashaRX.UnityMeshLab
         // nearest surface is allowed if the segment does not cross geometry and stays in the same zone.
         internal static void Check(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidate candidate, ProbeCandidateSettings settings)
         {
+            if (candidate.status != ProbeCandidateStatus.Rejected && !settings.InVolume(candidate.position))
+            {
+                Reject(candidate, "Outside the calculation's volume");
+                return;
+            }
             Place(space, geometry, candidate, settings);
             if (candidate.status == ProbeCandidateStatus.Accepted)
+            {
                 candidate.position += Jitter(space.Grid, candidate.position);
+                if (!settings.InVolume(candidate.position))
+                    Reject(candidate, "Outside the calculation's volume");
+            }
         }
 
         // The probes of a rectangular room lie on one sphere (its corners), where the Delaunay tetrahedralization is not unique and
@@ -1191,10 +1405,10 @@ namespace SashaRX.UnityMeshLab
 
         // Minimum distance between compatible candidates: same zone and in sight of each other (no geometry between), which includes
         // probes along one axis, e.g. a corner and a jamb probe on the same wall line. Earlier candidates win, so portal pairs
-        // outrank corners; a pair is removed only together with its partner.
-        private static void KeepSpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
+        // outrank corners; a pair is removed only together with its partner. A pair of lamps uses the larger of the two thresholds.
+        // Both limits are applied while the accepted set is built, so a rejected lamp can never suppress a later candidate.
+        internal static void ApplySpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
         {
-            float limit = settings.MinSpacing * settings.MinSpacing;
             for (int j = 0; j < candidates.Count; j++)
             {
                 if (candidates[j].status != ProbeCandidateStatus.Accepted)
@@ -1204,10 +1418,15 @@ namespace SashaRX.UnityMeshLab
                     var kept = candidates[i];
                     if (kept.status != ProbeCandidateStatus.Accepted || kept.zone != candidates[j].zone)
                         continue;
+                    bool lamps = kept.purpose == ProbeCandidatePurpose.Lamp && candidates[j].purpose == ProbeCandidatePurpose.Lamp;
+                    float spacing = lamps ? Mathf.Max(settings.MinSpacing, settings.LampSpacing) : settings.MinSpacing;
                     float squared = (kept.position - candidates[j].position).sqrMagnitude;
-                    if (squared >= limit || !geometry.Visible(kept.position, candidates[j].position))
+                    if (squared >= spacing * spacing || !geometry.Visible(kept.position, candidates[j].position))
                         continue;
-                    Reject(candidates[j], $"Closer than {settings.MinSpacing:0.00} m to #{i} ({Mathf.Sqrt(squared):0.00} m), in line of sight");
+                    string why = lamps && settings.LampSpacing >= settings.MinSpacing
+                        ? $"The same pool of light as #{i} ({Mathf.Sqrt(squared):0.00} m away, closer than {spacing:0.00} m)"
+                        : $"Closer than {spacing:0.00} m to #{i} ({Mathf.Sqrt(squared):0.00} m), in line of sight";
+                    Reject(candidates[j], why);
                     int partner = candidates[j].pair;
                     if (partner >= 0 && candidates[partner].status != ProbeCandidateStatus.Rejected)
                         Reject(candidates[partner], $"Its pair #{j} was removed by the minimum distance");

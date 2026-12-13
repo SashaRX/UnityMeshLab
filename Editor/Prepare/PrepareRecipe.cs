@@ -53,6 +53,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The farthest outside [0,1] the Fix step clamps a lightmap UV from, in UV units; farther is left for a repack.</summary>
         public float fixLightmapClamp = FixStep.DefaultMaxClamp;
 
+        /// <summary>What the Fix step's scene cleanup takes out of the model's FBX (FbxSceneCleanup); everything by default.</summary>
+        public FbxSceneFaults fixScene = FbxSceneFaults.All;
+
         public bool preset = true;
 
         /// <summary>The model importer preset the Preset step applies; none skips the step.</summary>
@@ -116,7 +119,7 @@ namespace SashaRX.UnityMeshLab
             return new List<IPrepareStep>
             {
                 validate ? new ValidateStep(requirements) : (IPrepareStep)new SkippedStep(new ValidateStep(), off),
-                fix ? new FixStep(fixLightmapClamp) : (IPrepareStep)new SkippedStep(new FixStep(), off),
+                fix ? new FixStep(fixLightmapClamp, scene: fixScene) : (IPrepareStep)new SkippedStep(new FixStep(), off),
                 preset ? new PresetStep(importerPreset, presetLodScreenPercentages) : (IPrepareStep)new SkippedStep(new PresetStep(null), off),
                 materials ? new MaterialStep() : (IPrepareStep)new SkippedStep(new MaterialStep(), off),
                 lods ? new LodStep(lodCount) : (IPrepareStep)new SkippedStep(new LodStep(), off),

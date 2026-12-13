@@ -924,6 +924,10 @@ namespace SashaRX.UnityMeshLab
 
         const double WalkStepSeconds = 0.008;
 
+        /// <summary>Whether <paramref name="scene"/> uses the model at <paramref name="modelPath"/>: an instance of it or of an
+        /// asset using it, or a component referring to such an asset. The whole scene in one call.</summary>
+        internal static bool SceneUses(Scene scene, string modelPath) => SceneWalk.Holds(scene, modelPath);
+
         // Whether a scene uses the model, read object by object so a caller can stop between objects: a prefab instance
         // whose asset is the model or uses it, or a component referring to such an asset (a mesh, a material, a prefab).
         sealed class SceneWalk : IDisposable

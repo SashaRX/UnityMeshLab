@@ -128,7 +128,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, draft.probes.Count);
             Assert.IsTrue(ProbeDraft.OfOpenSpace(street.purpose, street.zone));
             Assert.IsFalse(ProbeDraft.OfOpenSpace(inRoom.purpose, inRoom.zone));
-            Assert.AreEqual(ProbeRole.Moving, ProbeResultSummary.RoleOf(ProbeCandidatePurpose.MovingCentre));
+            Assert.AreEqual(ProbeClass.Moving, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.MovingCentre));
 
             var moved = ProbeMovingCentres.Candidate(new ProbeMovingCentre { position = new Vector3(12f, 1f, 9f), name = "Kiosk" }, null);
             draft.TakeResult(new[] { moved }, openSpace: true);

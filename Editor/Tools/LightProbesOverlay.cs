@@ -42,12 +42,12 @@ namespace SashaRX.UnityMeshLab
         // A probe's colour by what it is for, two to a row.
         static void DrawOverlayKey()
         {
-            for (int first = 0; first < ProbePalette.Roles.Length; first += KeyColumns)
+            for (int first = 0; first < ProbePalette.Classes.Length; first += KeyColumns)
                 using (new GUILayout.HorizontalScope())
-                    for (int role = first; role < Math.Min(first + KeyColumns, ProbePalette.Roles.Length); role++)
+                    for (int probeClass = first; probeClass < Math.Min(first + KeyColumns, ProbePalette.Classes.Length); probeClass++)
                         using (new GUILayout.HorizontalScope(GUILayout.Width(OverlayKey)))
                         {
-                            UiStatus.Swatch(ProbePalette.Roles[role], RoleShort[role], RoleNames[role], small: true);
+                            UiStatus.Swatch(ProbePalette.Classes[probeClass], ClassShort[probeClass], ClassNames[probeClass], small: true);
                             GUILayout.FlexibleSpace();
                         }
         }

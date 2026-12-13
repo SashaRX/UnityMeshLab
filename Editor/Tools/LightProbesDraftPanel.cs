@@ -47,7 +47,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Button("Take Result", "The calculated probes go into the draft. Probes you added, moved or pinned stay, and a place you deleted "
                         + "a probe from stays empty.", UiRole.Neutral, running ? RunningReason : TakeBlockedBy()))
-                    TakeResultIntoDraft();
+                    Later(TakeResultIntoDraft);
                 if (UiActions.Button(selectedGroup != null ? $"Load {selectedGroup.name}" : "Load Group",
                         "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.",
                         UiRole.Neutral, selectedGroup == null ? "Select a LightProbeGroup in the Hierarchy first." : TargetError(selectedGroup)))
@@ -98,7 +98,7 @@ namespace SashaRX.UnityMeshLab
             if (state.zones.Count != 1)
                 return "LightProbes_Interior";
             Zones();
-            return "LightProbes_" + (roomKeys.NameOf(state.zones[0]) ?? "Interior");
+            return "LightProbes_" + (AreaScopeReady ? roomKeys?.NameOf(state.zones[0]) ?? "Interior" : "Interior");
         }
 
         // Other groups in the same place are named and left alone.

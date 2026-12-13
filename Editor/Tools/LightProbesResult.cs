@@ -23,23 +23,23 @@ namespace SashaRX.UnityMeshLab
             if (sceneChanged)
                 UiStatus.Message(UiState.Stale, "The scene was changed during or after this calculation: the result and the checks of the draft go by the "
                     + "geometry as it was. Calculate again before taking the result into the draft.");
-            // Count and colours in one line where the pane holds both, the colours under the count in a narrow one; a role's full
+            // Count and colours in one line where the pane holds both, the colours under the count in a narrow one; a class's full
             // name is its tooltip.
             bool oneLine = UiFlow.Joined(UiColumns.ResultWidth, UiTheme.ToolbarJoinWidth);
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label($"Result: {MeshValidation.Plural(roleCounts.Sum(), Probe, Probes)}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+                GUILayout.Label($"Result: {MeshValidation.Plural(classCounts.Sum(), Probe, Probes)}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
                 if (oneLine)
                 {
                     GUILayout.Space(UiTheme.SectionGap);
-                    DrawRoleLegend();
+                    DrawClassLegend();
                 }
                 GUILayout.FlexibleSpace();
             }
             if (!oneLine)
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    DrawRoleLegend();
+                    DrawClassLegend();
                     GUILayout.FlexibleSpace();
                 }
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawResultActions, DrawResultLayers);
@@ -53,15 +53,15 @@ namespace SashaRX.UnityMeshLab
             DrawSelectedProbe();
         }
 
-        // The result's probes by what they are for: a swatch of the colour they have in the Scene view, the role and its count.
-        void DrawRoleLegend()
+        // The result's probes by what they are for: a swatch of the colour they have in the Scene view, the class and its count.
+        void DrawClassLegend()
         {
-            for (int role = 0; role < roleCounts.Length; role++)
+            for (int probeClass = 0; probeClass < classCounts.Length; probeClass++)
             {
-                // A role no calculation of rooms gives is named only when the result has it.
-                if (role >= (int)ProbeRole.Manual && roleCounts[role] == 0)
+                // A class no calculation of rooms gives is named only when the result has it.
+                if (probeClass >= (int)ProbeClass.Manual && classCounts[probeClass] == 0)
                     continue;
-                UiStatus.Swatch(ProbePalette.Roles[role], $"{RoleShort[role]} {roleCounts[role]}", RoleNames[role]);
+                UiStatus.Swatch(ProbePalette.Classes[probeClass], $"{ClassShort[probeClass]} {classCounts[probeClass]}", ClassNames[probeClass]);
                 GUILayout.Space(UiTheme.SectionGap);
             }
         }
@@ -71,7 +71,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (UiActions.Button("Take Result into the Draft ›", "The calculated probes go into the draft, where they are edited and written to a "
                     + "LightProbeGroup. Your edits in the draft are kept.", UiRole.Neutral, TakeBlockedBy(), GUILayout.ExpandWidth(false)))
-                TakeResultIntoDraft();
+                Later(TakeResultIntoDraft);
             if (UiActions.Button("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, the places a room is "
                     + "not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason",
                     UiRole.Neutral, null, GUILayout.ExpandWidth(false)))
@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab
                 return "The scene changed after this calculation: calculate again first.";
             if (runScene != SceneManager.GetActiveScene())
                 return "This result is of another scene than the active one.";
-            if (result.Outdoor == null && !roleCounts.Any(count => count > 0))
+            if (result.Outdoor == null && !classCounts.Any(count => count > 0))
                 return "The calculation gave no probes.";
             return "The draft of this scene is not ready yet.";
         }
@@ -182,10 +182,10 @@ namespace SashaRX.UnityMeshLab
             var probe = result.Candidates[selected];
             UiSection.Draw("Selected probe", () =>
             {
-                var role = ProbeResultSummary.RoleOf(probe.purpose);
+                var probeClass = ProbeResultSummary.ClassOf(probe.purpose, probe.reason);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    UiStatus.Swatch(ProbePalette.Role(role), RoleNames[(int)role]);
+                    UiStatus.Swatch(ProbePalette.Class(probeClass), ClassNames[(int)probeClass]);
                     GUILayout.FlexibleSpace();
                 }
                 UiStatus.Note(probe.reason);

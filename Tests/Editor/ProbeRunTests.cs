@@ -272,7 +272,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 // No lattice: the rim of the ground, the hut's walls and the open ground between get a pair at most 12 m apart, a
                 // low and a high probe each, and none in the room's box.
                 var accepted = result.Accepted.ToList();
-                Assert.IsTrue(accepted.All(candidate => ProbeResultSummary.RoleOf(candidate.purpose) == ProbeRole.Outdoor));
+                Assert.IsTrue(accepted.All(candidate => ProbeResultSummary.IsOpenSpace(candidate.purpose)));
                 var inside = hut;
                 inside.Expand(.01f);
                 Assert.IsFalse(accepted.Any(candidate => inside.Contains(candidate.position)));

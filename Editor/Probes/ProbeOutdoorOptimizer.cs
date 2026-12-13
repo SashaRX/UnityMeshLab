@@ -165,13 +165,13 @@ namespace SashaRX.UnityMeshLab
             {
                 if ((Places.Count & 0xFF) == 0)
                     _cancel.ThrowIfCancellationRequested();
-                if (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                if (_surface.InExcluded(point) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance)))
                     continue;
                 Places.Add(PlaceAt(point, span));
             }
             foreach (var (point, span) in _surface.CornerPoints)
             {
-                if (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
+                if (_surface.InExcluded(point) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance)))
                     continue;
                 var place = PlaceAt(point, span);
                 place.corner = true;
