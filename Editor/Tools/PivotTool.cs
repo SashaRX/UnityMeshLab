@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab
         double settleUntil;
         const double SettleSeconds = 0.3;
         // Each mesh's points as last read, kept while the model's file, its import settings and the mesh stand as they were.
-        readonly Dictionary<Mesh, (Vector3[] points, int triangles)> meshReads = new Dictionary<Mesh, (Vector3[], int)>();
+        readonly Dictionary<Mesh, (Vector3[] points, int triangles, int stamp)> meshReads = new Dictionary<Mesh, (Vector3[], int, int)>();
         (GameObject model, long file) meshReadsFor;
         Vector3[] boundsPoints = Array.Empty<Vector3>();
         readonly List<Vector3> boundsEdges = new List<Vector3>();

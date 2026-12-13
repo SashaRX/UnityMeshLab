@@ -207,6 +207,22 @@ namespace SashaRX.UnityMeshLab.Tests
 #endif
 
         [Test]
+        public void MeshStamp_ChangesWhenAPointMovesWithoutTheMeshMarkedDirty()
+        {
+            var mesh = new Mesh();
+            try
+            {
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                mesh.triangles = new[] { 0, 1, 2 };
+                int before = PivotMove.Stamp(mesh);
+                Assert.That(PivotMove.Stamp(mesh), Is.EqualTo(before));
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, new Vector3(0f, -2f, 0f) };
+                Assert.That(PivotMove.Stamp(mesh), Is.Not.EqualTo(before));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
         public void ReadSignature_StandsWhileTheInstanceOrAnotherObjectMovesAndChangesWithItsNodes()
         {
             var instance = new GameObject("PivotSignatureInstance");
