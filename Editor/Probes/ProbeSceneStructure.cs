@@ -290,8 +290,10 @@ namespace SashaRX.UnityMeshLab
             var zs = Cuts(boxes, 2);
             double covered = 0;
             for (int x = 0; x + 1 < xs.Count; x++)
-            for (int y = 0; y + 1 < ys.Count; y++)
-                covered += (double)(xs[x + 1] - xs[x]) * (ys[y + 1] - ys[y]) * CoveredAlongZ(boxes, (xs[x] + xs[x + 1]) * .5f, (ys[y] + ys[y + 1]) * .5f, zs);
+            {
+                for (int y = 0; y + 1 < ys.Count; y++)
+                    covered += (double)(xs[x + 1] - xs[x]) * (ys[y + 1] - ys[y]) * CoveredAlongZ(boxes, (xs[x] + xs[x + 1]) * .5f, (ys[y] + ys[y + 1]) * .5f, zs);
+            }
             return covered;
         }
 
