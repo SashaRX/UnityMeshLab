@@ -155,6 +155,9 @@ namespace SashaRX.UnityMeshLab
         // the chart and pack options below, and the fragmentation search, are xatlas's.
         // Chart repair, optional chart merging and final normals run after either.
         public RemeshUnwrapper unwrapper = RemeshUnwrapper.Xatlas;
+        // foil only: how much stretch an island may hold before foil cuts it again (its symmetric
+        // Dirichlet limit; lower = less stretch, more islands). 4.2 is foil's own default.
+        public float foilStretchLimit = FoilUnwrap.DefaultStretchLimit;
         public RemeshHardEdges hardEdges = RemeshHardEdges.UvIslands;
         public float normalCrease = 60;
         public float normalSmoothing = 1;
@@ -280,7 +283,7 @@ namespace SashaRX.UnityMeshLab
                 !NonNegative(chartRoundness) || !NonNegative(chartStraightness) || !NonNegative(chartNormalSeam) ||
                 chartIterations < 1 || chartIterations > 16 || !NonNegative(maxChartArea) || !NonNegative(maxChartBoundary) ||
                 textureResolution < 64 || textureResolution > 8192 || (textureResolution & (textureResolution - 1)) != 0 ||
-                padding < 1 || padding > 32 || !Finite(projectionDistance) || projectionDistance <= 0 || projectionDistance > 1 ||
+                padding < 1 || padding > 32 || !Finite(foilStretchLimit) || foilStretchLimit < 2.5f || foilStretchLimit > 20f || !Finite(projectionDistance) || projectionDistance <= 0 || projectionDistance > 1 ||
                 dilationRadius < 0 || dilationRadius > MaxDilationRadius ||
                 !Finite(cageSmoothing) || cageSmoothing < 0 || cageSmoothing > 10 ||
                 !Finite(proxyDepth) || proxyDepth < 0.005f || proxyDepth > 1 ||

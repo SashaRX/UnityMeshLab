@@ -769,13 +769,19 @@ namespace SashaRX.UnityMeshLab
             settings.unwrapper = UiFields.Choice("Unwrapper",
                 "Which library cuts the islands and packs them. Xatlas is the default and uses the island and packing options below. " +
                 "Foil chooses its own seams and packing from Texture size and Atlas padding alone: a denser atlas and a faster unwrap on the meshes compared so far, " +
-                "with more stretch. Foil cannot be interrupted, so Cancel takes effect when it returns.", settings.unwrapper);
+                "with more stretch; where its gaps fall short of Atlas padding, xatlas packs its islands again. Foil cannot be interrupted: " +
+                "after Cancel the run waits a few seconds for it, then ends and leaves it to finish unused.", settings.unwrapper);
             bool foil = settings.unwrapper == RemeshUnwrapper.Foil;
             int size = Math.Max(0, Array.IndexOf(TextureSizeValues, settings.textureResolution));
             settings.textureResolution = TextureSizeValues[UiFields.Popup("Texture size", "The atlas's side in pixels.", size, TextureSizes)];
             settings.padding = UiFields.IntSlider("Atlas padding", "Pixels between islands.", settings.padding, 1, 32);
             if (foil && settings.padding > FoilUnwrap.MaxPadding(settings.textureResolution)) {
-                UiStatus.Note($"Foil leaves at most {FoilUnwrap.MaxPadding(settings.textureResolution)} px between islands at this texture size.");
+                UiStatus.Note($"Foil leaves at most {FoilUnwrap.MaxPadding(settings.textureResolution)} px between islands at this texture size; xatlas packs its islands again.");
+            }
+            if (foil) {
+                settings.foilStretchLimit = UiFields.Slider("Foil stretch limit",
+                    "How much stretch an island may hold before foil cuts it again (its symmetric Dirichlet limit; 2 is none). " +
+                    "Lower gives less stretch and more islands. 4.2 is foil's own default.", settings.foilStretchLimit, 2.5f, 20f);
             }
             using (new EditorGUI.DisabledScope(foil)) {
                 settings.reduceUvFragmentation = UiFields.Check("Reduce fragmentation",

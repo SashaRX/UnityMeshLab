@@ -27,6 +27,46 @@ namespace SashaRX.UnityMeshLab.Tests {
         }
 
         [Test]
+        public void StretchLimitDefaultsToFoilsOwnAndIsValidated() {
+            Assert.AreEqual(4.2f, new RemeshSettings().foilStretchLimit);
+            Assert.AreEqual(4.2f, RemeshSettings.FromSavedJson("{\"voxelResolution\":64}").foilStretchLimit);
+            Assert.Throws<ArgumentException>(() => new RemeshSettings { foilStretchLimit = 2f }.Validate());
+            Assert.Throws<ArgumentException>(() => new RemeshSettings { foilStretchLimit = float.NaN }.Validate());
+            Assert.DoesNotThrow(() => new RemeshSettings { foilStretchLimit = 3f }.Validate());
+        }
+
+        // Two unit-area islands, one face each, 'gap' UV units apart along x.
+        static RemeshNative.Geometry TwoIslands(float gap) => new RemeshNative.Geometry {
+            positions = new Vector3[6],
+            uv = new[] {
+                new Vector2(0.1f, 0.1f), new Vector2(0.4f, 0.1f), new Vector2(0.4f, 0.4f),
+                new Vector2(0.4f + gap, 0.1f), new Vector2(0.7f + gap, 0.1f), new Vector2(0.4f + gap, 0.4f),
+            },
+            indices = new[] { 0, 1, 2, 3, 4, 5 },
+            charts = new[] { 0, 0, 0, 1, 1, 1 },
+            chartCount = 2,
+        };
+
+        [Test]
+        public void SmallestGapMeasuresTexelsBetweenIslandsWithinTheDistanceAsked() {
+            // 3 texels apart on a 1024 atlas, looked for up to 8.
+            Assert.That(FoilUnwrap.SmallestGap(TwoIslands(3f / 1024f), 1024, 8f, CancellationToken.None), Is.EqualTo(3f).Within(0.01f));
+            // 12 texels apart is beyond 8: not reported.
+            Assert.That(FoilUnwrap.SmallestGap(TwoIslands(12f / 1024f), 1024, 8f, CancellationToken.None), Is.EqualTo(float.PositiveInfinity));
+            // Touching islands give zero, overlapping ones less.
+            Assert.That(FoilUnwrap.SmallestGap(TwoIslands(0f), 1024, 8f, CancellationToken.None), Is.EqualTo(0f).Within(1e-3f));
+            Assert.That(FoilUnwrap.SmallestGap(TwoIslands(-0.05f), 1024, 8f, CancellationToken.None), Is.LessThan(0f));
+        }
+
+        [Test]
+        public void SmallestGapIgnoresFacesOfOneIsland() {
+            var one = TwoIslands(1f / 1024f);
+            one.charts = new[] { 0, 0, 0, 0, 0, 0 };
+            one.chartCount = 1;
+            Assert.That(FoilUnwrap.SmallestGap(one, 1024, 8f, CancellationToken.None), Is.EqualTo(float.PositiveInfinity));
+        }
+
+        [Test]
         public void SharedUvEdgeKeepsOneChartAndNoExtraVertices() {
             var uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) };
             var result = FoilUnwrap.BuildGeometry(Quad(), uv, new[] { 0, 2, 1, 0, 3, 2 }, CancellationToken.None);

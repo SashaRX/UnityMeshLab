@@ -215,9 +215,18 @@ Before the UV stage the canvas shows the selected model as usual.
    faster than xatlas with these defaults, with more stretch, and on meshes with
    thousands of tiny islands the gap between islands fell below a texel; that
    comparison ran outside Unity. Its packer leaves at most 16/1024 of the atlas
-   between islands (8 px at 512, 32 px at 2048), so a larger Atlas padding is
-   not reached; the tab and the log say so. foil cannot be interrupted: Cancel
-   takes effect when it returns. Overlap repair, Merge charts (which still packs
+   between islands (8 px at 512, 32 px at 2048). After foil, the smallest gap
+   between two islands is measured in texels; where it falls short of Atlas
+   padding (by more than half a texel), or the padding is past what foil's
+   packer can leave, foil's islands are packed again by xatlas, each island as
+   foil cut it, at its texel density. If xatlas cannot pack them, foil's layout
+   is kept and the log says so. *Foil stretch limit* (2.5–20, foil's own 4.2 by
+   default) is how much stretch an island may hold before foil cuts it again:
+   its symmetric Dirichlet limit, where 2 is none; lower gives less stretch and
+   more islands. foil cannot be interrupted: after Cancel the run waits
+   `UiJob.CancelSeconds` (5 s) for it, then ends as cancelled and leaves it to
+   finish on its own, unused, with script reloads held until it has. Overlap
+   repair, Merge charts (which still packs
    through xatlas), final normals and the bake run on foil's result unchanged.
 
    *Islands & packing* exposes the xatlas chart options: max cost (lower = more,
