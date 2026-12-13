@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab
         // Where the files are kept until the import: Library/MeshLab/SaveBatch/<batch>.
         readonly string folder = Path.Combine(Path.GetDirectoryName(UnityEngine.Application.dataPath) ?? ".", "Library", "MeshLab", "SaveBatch",
             Guid.NewGuid().ToString("N"));
+        const string MetaSuffix = ".meta";
+
         readonly List<Ticket> tickets = new List<Ticket>();
         bool autoRefreshHeld;
         bool imported;
@@ -101,10 +103,10 @@ namespace SashaRX.UnityMeshLab
                 kept.file = Path.Combine(folder, name + ".file");
                 File.Copy(full, kept.file, true);
             }
-            string meta = full + ".meta";
+            string meta = full + MetaSuffix;
             if (File.Exists(meta))
             {
-                kept.meta = Path.Combine(folder, name + ".meta");
+                kept.meta = Path.Combine(folder, name + MetaSuffix);
                 File.Copy(meta, kept.meta, true);
                 kept.hadMeta = true;
             }
@@ -142,15 +144,7 @@ namespace SashaRX.UnityMeshLab
             AssetDatabase.StartAssetEditing();
             try
             {
-                foreach (var t in due)
-                {
-                    try
-                    {
-                        if (t.import != null) t.import(t.path, ImportAssetOptions.ForceUpdate);
-                        else AssetDatabase.ImportAsset(t.path, ImportAssetOptions.ForceUpdate);
-                    }
-                    catch (Exception error) { t.Error = error; }
-                }
+                foreach (var t in due) Import(t);
             }
             finally
             {
@@ -164,11 +158,22 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // One file's import inside the batch's pass; its failure is its own.
+        static void Import(Ticket t)
+        {
+            try
+            {
+                if (t.import != null) t.import(t.path, ImportAssetOptions.ForceUpdate);
+                else AssetDatabase.ImportAsset(t.path, ImportAssetOptions.ForceUpdate);
+            }
+            catch (Exception error) { t.Error = error; }
+        }
+
         /// <summary>
         /// Puts the file of <paramref name="ticket"/> back as it was before its write (its steps stopped before the import):
         /// its bytes and its .meta, each whole, and its sidecar mark taken back.
         /// </summary>
-        internal void RollBack(Ticket ticket)
+        internal static void RollBack(Ticket ticket)
         {
             if (ticket == null || ticket.Over || ticket.RolledBack) return;
             ticket.RolledBack = true;
@@ -189,8 +194,9 @@ namespace SashaRX.UnityMeshLab
                 if (kept.hadMeta)
                 {
                     byte[] meta = File.ReadAllBytes(kept.meta);
-                    settingsChanged = !File.Exists(full + ".meta") || !SameBytes(meta, File.ReadAllBytes(full + ".meta"));
-                    if (settingsChanged) WholeFile.WriteAllBytes(full + ".meta", meta);
+                    string metaPath = full + MetaSuffix;
+                    settingsChanged = !File.Exists(metaPath) || !SameBytes(meta, File.ReadAllBytes(metaPath));
+                    if (settingsChanged) WholeFile.WriteAllBytes(metaPath, meta);
                 }
                 // The importer the save set up (Generate Lightmap UVs off, material remaps) reads its .meta again: the file
                 // is the one imported before, so this import brings back what was there.

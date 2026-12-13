@@ -655,7 +655,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 finally
                 {
-                    batch.RollBack(ticket);
+                    ModelImportBatch.RollBack(ticket);
                     FbxSavePhases.Unpark(parked, "import (with the other files)");
                 }
                 if (ticket.RolledBack)
