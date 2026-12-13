@@ -327,7 +327,8 @@ namespace SashaRX.UnityMeshLab
                     return false;
                 if (total.Pieces < settings.MinShellPieces && total.shells == 0)
                     return false;
-                if (settings.NeedsCollider && total.colliders == 0)
+                // Rooms the rules name, and what holds them, stand with or without a collider.
+                if (settings.NeedsCollider && total.colliders == 0 && !nodes[i].room && total.rooms == 0)
                     return false;
                 return total.floor >= settings.FloorShare * size.x * size.z;
             }
