@@ -145,7 +145,7 @@ namespace SashaRX.UnityMeshLab
         {
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
-            EditorApplication.update -= Settled;
+            UpdateHook(Settled, false);
             SceneVisibilityManager.visibilityChanged -= Repaint;
             ShowUnityTools();
             SaveWindowPreferences();
@@ -154,12 +154,19 @@ namespace SashaRX.UnityMeshLab
 
         protected override void OnClosing()
         {
-            EditorApplication.update -= Settled;
+            UpdateHook(Settled, false);
             DropElements();
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
             SceneVisibilityManager.visibilityChanged -= Repaint;
             ShowUnityTools();
+        }
+
+        // EditorApplication.update is a static delegate field: set from a static method, as the selection's is.
+        static void UpdateHook(EditorApplication.CallbackFunction handler, bool on)
+        {
+            EditorApplication.update -= handler;
+            if (on) EditorApplication.update += handler;
         }
 
         // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
@@ -204,7 +211,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // As read (or changed and back again, an undone drag): nothing to read.
                 pending = false;
-                EditorApplication.update -= Settled;
+                UpdateHook(Settled, false);
                 PickSelected(selected, target.nodes[edited].path);
                 return;
             }
@@ -219,14 +226,13 @@ namespace SashaRX.UnityMeshLab
         // Rechecks once no change came for SettleSeconds (EditorApplication.update only while waiting).
         void WaitToSettle()
         {
-            EditorApplication.update -= Settled;
-            EditorApplication.update += Settled;
+            UpdateHook(Settled, true);
         }
 
         void Settled()
         {
             if (EditorApplication.timeSinceStartup < settleUntil) return;
-            EditorApplication.update -= Settled;
+            UpdateHook(Settled, false);
             if (!pending) return;
             var selected = SelectedObject();
             var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
@@ -240,46 +246,61 @@ namespace SashaRX.UnityMeshLab
         // the mesh holds unsaved changes, its materials). Nothing of it is read from a mesh's data.
         internal static long ReadSignature(Transform instance, GameObject model, string fbxPath)
         {
-            unchecked
-            {
-                long h = 17;
-                void Add(long value) => h = h * 1000003 + value;
-                Add(instance.GetInstanceID());
-                Add(model.GetInstanceID());
-                Add(StringComparer.Ordinal.GetHashCode(fbxPath ?? ""));
-                Add(FileTicks(fbxPath));
-                // The import settings live in the .meta: a new scale factor or compression reimports other points.
-                Add(FileTicks(fbxPath + ".meta"));
-                Add(FileTicks(SidecarStore.PathFor(fbxPath)));
-                Add(PivotMove.StageBlock() != null ? 1 : 0);
-                foreach (var t in instance.GetComponentsInChildren<Transform>(true))
-                {
-                    Add(t.GetInstanceID());
-                    Add(t.parent != null ? t.parent.GetInstanceID() : 0);
-                    Add(StringComparer.Ordinal.GetHashCode(t.name));
-                    // A node's own local placement, exactly as stored (the instance root's own left out): the chain of
-                    // them is its placement in the instance's space, and no world-space round trip rounds them.
-                    if (t != instance)
-                    {
-                        // Each component on its own (a float's hash is its bits): a vector's own hash folds signs away.
-                        var p = t.localPosition; var r = t.localRotation; var sc = t.localScale;
-                        Add(p.x.GetHashCode()); Add(p.y.GetHashCode()); Add(p.z.GetHashCode());
-                        Add(r.x.GetHashCode()); Add(r.y.GetHashCode()); Add(r.z.GetHashCode()); Add(r.w.GetHashCode());
-                        Add(sc.x.GetHashCode()); Add(sc.y.GetHashCode()); Add(sc.z.GetHashCode());
-                    }
-                    if (t.TryGetComponent<MeshFilter>(out var filter)) AddMesh(filter.sharedMesh);
-                    if (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned)) AddMesh(skinned.sharedMesh);
-                    if (t.TryGetComponent<Renderer>(out var renderer))
-                        foreach (var material in renderer.sharedMaterials) Add(material != null ? material.GetInstanceID() : 0);
-                }
-                return h;
+            var h = new SignatureHash();
+            h.Add(instance.GetInstanceID());
+            h.Add(model.GetInstanceID());
+            h.Add(StringComparer.Ordinal.GetHashCode(fbxPath ?? ""));
+            h.Add(FileTicks(fbxPath));
+            // The import settings live in the .meta: a new scale factor or compression reimports other points.
+            h.Add(FileTicks(fbxPath + ".meta"));
+            h.Add(FileTicks(SidecarStore.PathFor(fbxPath)));
+            h.Add(PivotMove.StageBlock() != null ? 1 : 0);
+            foreach (var t in instance.GetComponentsInChildren<Transform>(true))
+                h.AddNode(t, t != instance);
+            return h.Value;
+        }
 
-                void AddMesh(Mesh mesh)
+        // The signature's arithmetic: each value folded in turn into one number.
+        struct SignatureHash
+        {
+            long value;
+            bool started;
+
+            public long Value => value;
+
+            public void Add(long next)
+            {
+                if (!started) { value = 17; started = true; }
+                value = unchecked(value * 1000003 + next);
+            }
+
+            // A node: its identity, parent and name, its own local placement exactly as stored (the chain of them is
+            // its placement in the instance's space, with no world-space round trip to round them; the instance root's
+            // own left out), each component on its own (a float's hash is its bits: a vector's own hash folds signs
+            // away), its mesh and the mesh's revision, its materials.
+            public void AddNode(Transform t, bool placement)
+            {
+                Add(t.GetInstanceID());
+                Add(t.parent != null ? t.parent.GetInstanceID() : 0);
+                Add(StringComparer.Ordinal.GetHashCode(t.name));
+                if (placement)
                 {
-                    Add(mesh != null ? mesh.GetInstanceID() : 0);
-                    // Its revision, not only whether it is dirty: a second edit of a dirty mesh counts too.
-                    Add(mesh != null ? EditorUtility.GetDirtyCount(mesh) : 0);
+                    var p = t.localPosition; var r = t.localRotation; var sc = t.localScale;
+                    Add(p.x.GetHashCode()); Add(p.y.GetHashCode()); Add(p.z.GetHashCode());
+                    Add(r.x.GetHashCode()); Add(r.y.GetHashCode()); Add(r.z.GetHashCode()); Add(r.w.GetHashCode());
+                    Add(sc.x.GetHashCode()); Add(sc.y.GetHashCode()); Add(sc.z.GetHashCode());
                 }
+                AddMesh(t.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null);
+                AddMesh(t.TryGetComponent<SkinnedMeshRenderer>(out var skinned) ? skinned.sharedMesh : null);
+                if (!t.TryGetComponent<Renderer>(out var renderer)) return;
+                foreach (var material in renderer.sharedMaterials) Add(material != null ? material.GetInstanceID() : 0);
+            }
+
+            // A mesh and its revision, not only whether it is dirty: a second edit of a dirty mesh counts too.
+            void AddMesh(Mesh mesh)
+            {
+                Add(mesh != null ? mesh.GetInstanceID() : 0);
+                Add(mesh != null ? EditorUtility.GetDirtyCount(mesh) : 0);
             }
         }
 
@@ -329,7 +350,7 @@ namespace SashaRX.UnityMeshLab
         void ReadTarget(GameObject selected, Transform instance, GameObject model, string fbxPath, string why)
         {
             stale = maybeStale = pending = false;
-            EditorApplication.update -= Settled;
+            UpdateHook(Settled, false);
             noTarget = why;
             hoverVertex = hoverBounds = previewHover = previewNode = -1;
             previewDragging = false;

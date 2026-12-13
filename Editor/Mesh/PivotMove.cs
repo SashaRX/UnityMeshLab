@@ -165,24 +165,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!vertices.TryGetValue(mesh, out var points))
                 {
-                    bool keep = known != null && !EditorUtility.IsDirty(mesh);
-                    if (keep && known.TryGetValue(mesh, out var read))
-                    {
-                        points = read.points;
-                        target.triangles += read.triangles;
-                    }
-                    else
-                    {
-                        var readable = MeshAccess.Readable(mesh, out bool copy);
-                        try
-                        {
-                            points = readable.vertices;
-                            int triangles = TriangleCount(readable);
-                            target.triangles += triangles;
-                            if (keep) known[mesh] = (points, triangles);
-                        }
-                        finally { if (copy) Object.DestroyImmediate(readable); }
-                    }
+                    int triangles;
+                    (points, triangles) = PointsOf(mesh, known);
+                    target.triangles += triangles;
                     vertices.Add(mesh, points);
                 }
                 foreach (var v in points)
@@ -198,6 +183,22 @@ namespace SashaRX.UnityMeshLab
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
             target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
             return target;
+        }
+
+        // A mesh's points and triangle count: as read before where the mesh holds no unsaved change, else read now
+        // (and kept for the next read).
+        static (Vector3[] points, int triangles) PointsOf(Mesh mesh, IDictionary<Mesh, (Vector3[] points, int triangles)> known)
+        {
+            bool keep = known != null && !EditorUtility.IsDirty(mesh);
+            if (keep && known.TryGetValue(mesh, out var read)) return read;
+            var readable = MeshAccess.Readable(mesh, out bool copy);
+            try
+            {
+                read = (readable.vertices, TriangleCount(readable));
+                if (keep) known[mesh] = read;
+                return read;
+            }
+            finally { if (copy) Object.DestroyImmediate(readable); }
         }
 
         // The model's meshes as the instance places them, and how its root's space relates to the
