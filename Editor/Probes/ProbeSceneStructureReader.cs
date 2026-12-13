@@ -84,8 +84,15 @@ namespace SashaRX.UnityMeshLab
                 node.colliders = 0;
                 foreach (var collider in colliders)
                 {
-                    if (ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) && (!node.model || !IgnoredWithin(collider.transform, transform)))
-                        node.colliders++;
+                    if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || node.model && IgnoredWithin(collider.transform, transform))
+                        continue;
+                    node.colliders++;
+                    // Where it stands: a room whose collision is filed in a folder beside it finds it by its box.
+                    if (node.hasColliderBounds)
+                        node.colliderBounds.Encapsulate(collider.bounds);
+                    else
+                        node.colliderBounds = collider.bounds;
+                    node.hasColliderBounds = true;
                 }
                 if (node.model || node.openGround)
                 {
