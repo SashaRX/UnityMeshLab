@@ -236,6 +236,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreNotEqual(turned, PivotTool.ReadSignature(instance.transform, model, path),
                     "a node moved alone, its rotation and scale as they were");
                 moved = PivotTool.ReadSignature(instance.transform, model, path);
+                child.transform.localPosition = new Vector3(0, -2, 0);
+                Assert.AreNotEqual(moved, PivotTool.ReadSignature(instance.transform, model, path), "a node mirrored across its parent");
+                moved = PivotTool.ReadSignature(instance.transform, model, path);
 
                 child.name = "Renamed";
                 Assert.AreNotEqual(moved, PivotTool.ReadSignature(instance.transform, model, path), "a node renamed");

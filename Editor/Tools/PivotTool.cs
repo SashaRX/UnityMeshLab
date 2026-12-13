@@ -252,9 +252,11 @@ namespace SashaRX.UnityMeshLab
                     // them is its placement in the instance's space, and no world-space round trip rounds them.
                     if (t != instance)
                     {
-                        Add(t.localPosition.GetHashCode());
-                        Add(t.localRotation.GetHashCode());
-                        Add(t.localScale.GetHashCode());
+                        // Each component on its own (a float's hash is its bits): a vector's own hash folds signs away.
+                        var p = t.localPosition; var r = t.localRotation; var sc = t.localScale;
+                        Add(p.x.GetHashCode()); Add(p.y.GetHashCode()); Add(p.z.GetHashCode());
+                        Add(r.x.GetHashCode()); Add(r.y.GetHashCode()); Add(r.z.GetHashCode()); Add(r.w.GetHashCode());
+                        Add(sc.x.GetHashCode()); Add(sc.y.GetHashCode()); Add(sc.z.GetHashCode());
                     }
                     if (t.TryGetComponent<MeshFilter>(out var filter)) AddMesh(filter.sharedMesh);
                     if (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned)) AddMesh(skinned.sharedMesh);
