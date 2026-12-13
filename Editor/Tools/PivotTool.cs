@@ -1121,7 +1121,9 @@ namespace SashaRX.UnityMeshLab
                         + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
                 }
                 if (outcome?.Done == true || error != null) Context?.RefreshShown();
-                draft = null;
+                // With the FBX unchanged (cancelled, refused, failed before the write) the draft stays for another try:
+                // ReadDraft keeps it while the model reads as it did, and builds it anew if the model changed meanwhile.
+                if (outcome?.Done == true || FbxNodeRename.WrittenBefore(error)) draft = null;
                 stale = true;
                 Repaint();
                 SceneView.RepaintAll();
