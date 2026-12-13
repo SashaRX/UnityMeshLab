@@ -259,6 +259,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TearDown()
         {
             FbxSceneCleanup.AfterStage = null;
+            FbxSceneCleanup.WhileStaging = null;
             if (project != null) AssetDatabase.DeleteAsset(project);
             project = null;
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
@@ -559,6 +560,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(FbxSceneCleanup.Read(full).embedded);
         }
 
+        // The map read and found to hold the image, saved again before the swap: the swap sees it and the image stays.
+        [Test]
+        public void AMapSavedAfterItWasCheckedStopsTheSwap()
+        {
+            string model = ImportedModel(withMap: true), full = AssetFilePath.Physical(model);
+            string map = AssetFilePath.Physical(project + "/wood.png");
+            var plan = PlanOf(model, FbxSceneFaults.EmbeddedMedia);
+            Assert.AreEqual(1, plan.edit.media.Count, Lines(plan));
+            var (read, changed) = FbxSceneCleanup.Verify(full, plan);
+            Assert.IsNull(changed);
+            CollectionAssert.Contains(read.Select(f => Path.GetFileName(f.path)).ToList(), "wood.png", "the map is among the files the swap looks at");
+            Assert.IsNull(FbxSceneCleanup.ChangedSince(read), "nothing saved yet");
+            var bytes = File.ReadAllBytes(map);
+            bytes[bytes.Length - 5] ^= 0xFF;
+            File.WriteAllBytes(map, bytes);
+            File.SetLastWriteTimeUtc(map, File.GetLastWriteTimeUtc(map).AddSeconds(1));
+            Assert.AreEqual("wood.png", FbxSceneCleanup.ChangedSince(read));
+        }
+
         // An instance of the model in a scene of its own, Cam moved, saved as a prefab of the project: an override of an
         // object the plan takes out, made after the plan.
         static void SaveAPrefabMovingCam(string model, string prefab)
@@ -603,10 +623,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assume.That(UiJob.LeftBehind, Is.EqualTo(0), "no stage of an earlier test still runs");
             var before = File.ReadAllBytes(full);
             var earlier = new HashSet<string>(Scratch());
-            using (var steps = FbxSceneCleanup.WriteSteps(model, plan, _ => Assert.Fail("a stopped cleanup has no outcome"), true))
-                Assert.IsTrue(steps.MoveNext(), "the edit is staged on a worker while the editor runs");
-            // A worker still running is left behind and ends on its own, its scratch file discarded as it ends (the abandon
-            // runs before the left-behind task completes); one that had ended was discarded by the stop itself.
+            // The worker is held before it stages, so the stop finds it running whatever the threads' timing.
+            using var hold = new System.Threading.ManualResetEventSlim(false);
+            FbxSceneCleanup.WhileStaging = _ => hold.Wait(10000);
+            try
+            {
+                using (var steps = FbxSceneCleanup.WriteSteps(model, plan, _ => Assert.Fail("a stopped cleanup has no outcome"), true))
+                    Assert.IsTrue(steps.MoveNext(), "the edit is staged on a worker while the editor runs");
+                Assert.AreEqual(1, UiJob.LeftBehind, "the stop left the held worker behind");
+            }
+            finally { hold.Set(); }
+            // The stopped worker is left behind and ends on its own once let go, its scratch file discarded as it ends (the
+            // abandon runs before the left-behind task completes).
             Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() =>
             {
                 UiJob.WatchLeftBehind();

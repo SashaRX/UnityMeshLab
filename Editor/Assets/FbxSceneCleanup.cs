@@ -590,10 +590,11 @@ namespace SashaRX.UnityMeshLab
         /// Writes <paramref name="plan"/> into the model's FBX, whole or not at all, then imports it; hands the outcome to
         /// <paramref name="done"/>. The edited file is made in a scratch file (on a worker inside a job's sliced step,
         /// <paramref name="sliced"/>, else in this call) and only takes the model's place on the main thread after it:
-        /// a job stopped meanwhile leaves the model as it was. Before it does, the cleanup is planned again from what the
-        /// project and the open scenes hold then (<see cref="StillAllowed"/>), and the model's file and the maps that stand
-        /// for the removed images are read again whole (<see cref="Verify"/>): a reference made meanwhile, another save of
-        /// the file or a changed map throws, the file as it was. An error of the edit is thrown (the file as it was).
+        /// a job stopped meanwhile leaves the model as it was. Before it does, the model's file and the maps that stand for
+        /// the removed images are read again whole (<see cref="Verify"/>), then the cleanup is planned again from what the
+        /// project and the open scenes hold (<see cref="StillAllowed"/>), right before the swap, which looks at every file
+        /// read once more (<see cref="ChangedSince"/>): a reference made meanwhile, another save of the file or a changed
+        /// map throws, the file as it was. An error of the edit is thrown (the file as it was).
         /// </summary>
         internal static IEnumerator<float> WriteSteps(string assetPath, FbxScenePlan plan, Action<FbxWriteOutcome> done, bool sliced)
         {
@@ -606,38 +607,40 @@ namespace SashaRX.UnityMeshLab
             {
                 if (sliced)
                 {
-                    using var wait = UiJob.Wait("Cleaning the FBX scene", _ => Stage(full, edit, expected), s => staged = s, .5f, Discard);
+                    using var wait = UiJob.Wait("Cleaning the FBX scene", _ => { WhileStaging?.Invoke(assetPath); return Stage(full, edit, expected); },
+                        s => staged = s, .5f, Discard);
                     while (wait.MoveNext()) yield return wait.Current;
                 }
                 else staged = Stage(full, edit, expected);
                 AfterStage?.Invoke(assetPath);
 
-                // The editor stayed open while the worker staged: what the plan's checks saw may have changed since.
+                // The editor stayed open while the worker staged: the file and the maps are read again whole first, then the
+                // plan is made again from what the project and the open scenes hold, with no yield between it and the swap.
+                (List<(string path, (long, long) stamp)> read, string changed) verified = default;
                 if (sliced)
                 {
-                    using var scenes = ReadScenesAhead(assetPath);
-                    while (scenes.MoveNext()) yield return .6f + .2f * scenes.Current;
-                }
-                string late = StillAllowed(assetPath, plan);
-                if (late != null) throw new IOException($"'{assetPath}': {late} since its scene cleanup was planned; nothing was written: run Fix again");
-
-                ((long, long) checkedSource, string changed) verified = default;
-                if (sliced)
-                {
-                    using var wait = UiJob.Wait("Checking the FBX", _ => Verify(full, plan), r => verified = r, .9f);
+                    using var wait = UiJob.Wait("Checking the FBX", _ => Verify(full, plan), r => verified = r, .7f);
                     while (wait.MoveNext()) yield return wait.Current;
                 }
                 else verified = Verify(full, plan);
                 if (verified.changed != null) throw new IOException($"'{assetPath}': {verified.changed}; nothing was written: run Fix again");
 
+                if (sliced)
+                {
+                    using var scenes = ReadScenesAhead(assetPath);
+                    while (scenes.MoveNext()) yield return .75f + .2f * scenes.Current;
+                }
+                string late = StillAllowed(assetPath, plan);
+                if (late != null) throw new IOException($"'{assetPath}': {late} since its scene cleanup was planned; nothing was written: run Fix again");
+
                 WholeFile.Write(full, temporary =>
                 {
                     File.Copy(staged, temporary, true);
-                    // Its bytes were checked a moment ago (on a worker): a save from elsewhere since then changes its length
-                    // or write time, looked at once the copy is made, the last thing before the swap (WholeFile drops the
-                    // copy on a throw).
-                    if (FbxPolygonSplitFile.SourceFingerprint(full) != verified.checkedSource)
-                        throw new IOException($"'{assetPath}' was saved by something else while its scene was being cleaned: run Fix again");
+                    // The file and the maps were checked a moment ago (on a worker): a save from elsewhere since then changes
+                    // a length or write time, looked at once the copy is made, the last thing before the swap (WholeFile drops
+                    // the copy on a throw).
+                    if (ChangedSince(verified.read) is string saved)
+                        throw new IOException($"'{assetPath}': '{saved}' was saved by something else while its scene was being cleaned: run Fix again");
                 });
             }
             finally { Discard(staged); }
@@ -646,8 +649,18 @@ namespace SashaRX.UnityMeshLab
             done(FbxWriteOutcome.Written);
         }
 
-        /// <summary>Tests: called once the edit is staged, before the write is planned again and the file checked.</summary>
+        /// <summary>Tests: called once the edit is staged, before the file is checked and the write planned again.</summary>
         internal static Action<string> AfterStage { get; set; }
+
+        /// <summary>Tests: called on the worker of a sliced write before it stages the edit.</summary>
+        internal static Action<string> WhileStaging { get; set; }
+
+        /// <summary>
+        /// The first of <paramref name="read"/>'s files (as <see cref="Verify"/> answered them) whose length or write time is
+        /// not what it was then; null when none changed. Cheap: no file is read.
+        /// </summary>
+        internal static string ChangedSince(List<(string path, (long, long) stamp)> read)
+            => read.Where(f => FbxPolygonSplitFile.SourceFingerprint(f.path) != f.stamp).Select(f => Path.GetFileName(f.path)).FirstOrDefault();
 
         /// <summary>
         /// Why the staged edit of <paramref name="plan"/> may no longer be written, planned again now from its scene with what
@@ -697,25 +710,35 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The model's file read again whole: its SHA-256 against the bytes the plan was read from, and each map that stands
-        /// for an image the edit takes out against that image's bytes. Answers the file's length and write time as they were
-        /// read (the swap looks at them again) and what changed, null when nothing did. Pure: safe on a worker.
+        /// for an image the edit takes out against that image's bytes. Answers each file read with its length and write time
+        /// as they were before it was read (the swap looks at them again, <see cref="ChangedSince"/>) and what changed, null
+        /// when nothing did. Pure: safe on a worker.
         /// </summary>
-        internal static ((long, long) checkedSource, string changed) Verify(string full, FbxScenePlan plan)
+        internal static (List<(string path, (long, long) stamp)> read, string changed) Verify(string full, FbxScenePlan plan)
         {
+            var read = new List<(string path, (long, long) stamp)>();
             var before = FbxPolygonSplitFile.SourceFingerprint(full);
-            if (before.length < 0) return (before, "the file is gone");
+            read.Add((full, before));
+            if (before.length < 0) return (read, "the file is gone");
             if (plan.sourceHash != null && !FbxPolygonSplitFile.ContentHashOf(full).SequenceEqual(plan.sourceHash))
-                return (before, "it was saved by something else since its scene was read");
-            if (FbxPolygonSplitFile.SourceFingerprint(full) != before) return (before, "it was saved by something else while it was checked");
+                return (read, "it was saved by something else since its scene was read");
+            if (FbxPolygonSplitFile.SourceFingerprint(full) != before) return (read, "it was saved by something else while it was checked");
             foreach (var medium in plan.graph?.embedded ?? new List<FbxSceneMedium>())
             {
                 if (!plan.edit.media.Contains(medium.id)) continue;
+                string gone = $"the map '{medium.mapFile ?? medium.name}' that stands for its embedded '{medium.name}' changed or is gone";
+                if (medium.mapFile == null) return (read, gone);
                 bool holds;
-                try { holds = medium.mapFile != null && HoldsImage(medium.mapFile, medium); }
+                try
+                {
+                    var stamp = FbxPolygonSplitFile.SourceFingerprint(medium.mapFile);
+                    holds = stamp.length >= 0 && HoldsImage(medium.mapFile, medium) && FbxPolygonSplitFile.SourceFingerprint(medium.mapFile) == stamp;
+                    read.Add((medium.mapFile, stamp));
+                }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { holds = false; }
-                if (!holds) return (before, $"the map '{medium.mapFile ?? medium.name}' that stands for its embedded '{medium.name}' changed or is gone");
+                if (!holds) return (read, gone);
             }
-            return (before, null);
+            return (read, null);
         }
 
         // An open scene with unsaved changes that uses the model (or plays its clips): the plan kept every object, image and
