@@ -299,11 +299,12 @@ namespace SashaRX.UnityMeshLab
                 foreach (var material in renderer.sharedMaterials) Add(material != null ? material.GetInstanceID() : 0);
             }
 
-            // A mesh and its revision, not only whether it is dirty: a second edit of a dirty mesh counts too.
+            // A mesh and its revision (dirty count, vertex count, bounds: all cheap to read), so a second edit of a dirty mesh or one
+            // the Mesh API made without marking it counts too.
             void AddMesh(Mesh mesh)
             {
                 Add(mesh != null ? mesh.GetInstanceID() : 0);
-                Add(mesh != null ? EditorUtility.GetDirtyCount(mesh) : 0);
+                Add(mesh != null ? PivotMove.Stamp(mesh) : 0);
             }
         }
 
