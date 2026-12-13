@@ -167,6 +167,10 @@ namespace SashaRX.UnityMeshLab
         public double Seconds;
         // Set by a run of an open space, which has no zones, no voxel space and no layout: what it read and found instead.
         public ProbeOutdoorRun Outdoor;
+        // A calculation of rooms that went on to the open space around them (ProbeRun.Calculation): the open space's own result
+        // and the rooms' as they came out. Its candidates, links, places and notes are both halves'; Outdoor stays null.
+        public ProbeRunResult OpenSpace;
+        public ProbeRunResult RoomsHalf;
         // Whether glass separated light in this run's checks; a draft measured against it goes by the same.
         public bool GlassIsolates = true;
         // The boxes of the calculation's volume in this run; null when the scene had none. A draft is measured within the same.
@@ -181,6 +185,18 @@ namespace SashaRX.UnityMeshLab
         }
 
         public IEnumerable<ProbeCandidate> Accepted => Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+
+        // This result of rooms with the open space calculated after them: one result of both, each half kept as it came out.
+        internal ProbeRunResult WithOpenSpace(ProbeRunResult openSpace)
+        {
+            var joined = (ProbeRunResult)MemberwiseClone();
+            joined.Candidates = Candidates.Concat(openSpace.Candidates).ToList();
+            joined.Edges = Edges.Concat(openSpace.Edges).ToList();
+            joined.Layout = Layout.Joined(openSpace.Layout);
+            joined.RoomsHalf = this;
+            joined.OpenSpace = openSpace;
+            return joined;
+        }
     }
 
     // One calculation of probes for some zones of a scene, from the scene read by its rules to the laid-out result. The owner
@@ -194,7 +210,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeRun : IDisposable
     {
         private readonly Scene _scene;
-        private readonly ProbeSceneRules _rules;
+        // The rooms' rules, then the open space's when a calculation goes on to it.
+        private ProbeSceneRules _rules;
         private readonly ProbeRunSettings _settings;
         private readonly string[] _zones;
         private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
@@ -271,6 +288,38 @@ namespace SashaRX.UnityMeshLab
                 _openingProbes = openings != null ? openings.Distinct().ToArray() : Array.Empty<Vector3>(),
             };
 
+        // The probes of rooms, then of the open space around them, as one run with one progress and one result
+        // (ProbeRunResult.WithOpenSpace). The open space is checked with the rooms' new probes and `keptRooms` (the probes of the
+        // rooms not calculated now, which stay), its ways into rooms by `keptOpenings` and the new ones at openings. No zones: the
+        // open space alone (Outdoor).
+        public static ProbeRun Calculation(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones,
+            ProbeSceneRules openSpaceRules, ProbeOutdoorSettings openSpace, IEnumerable<Transform> within, ProbeLayout.Tetrahedralizer tetrahedralize,
+            IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, Bounds box)> boxRooms = null)
+        {
+            var names = zones.ToArray();
+            if (names.Length == 0)
+                return Outdoor(scene, openSpaceRules, openSpace, within, tetrahedralize, keptRooms, false, keptOpenings);
+            return new ProbeRun(scene, rules, settings, names, tetrahedralize, boxRooms)
+            {
+                _openSpaceRules = openSpaceRules,
+                _openSpaceAfter = openSpace.Copy(),
+                _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
+                _keptRoomProbes = keptRooms != null ? keptRooms.ToArray() : Array.Empty<Vector3>(),
+                _keptOpenings = keptOpenings != null ? keptOpenings.ToArray() : Array.Empty<Vector3>(),
+                _phaseSpan = RoomsShare,
+            };
+        }
+
+        // The open space after the rooms: its rules and settings, the probes of rooms kept as they are.
+        private ProbeSceneRules _openSpaceRules;
+        private ProbeOutdoorSettings _openSpaceAfter;
+        private Vector3[] _keptRoomProbes = Array.Empty<Vector3>();
+        private Vector3[] _keptOpenings = Array.Empty<Vector3>();
+        // Of a calculation of rooms and the open space, the rooms' share of the progress (on Level_Plan about 380 s of 440).
+        internal const float RoomsShare = .85f;
+        private float _phaseBase, _phaseSpan = 1f;
+        private bool _openSpacePhase;
+
         // A room's probe at an opening: a window's or a door's jambs, on the room's side or the outer face.
         internal static bool OpeningPurpose(ProbeCandidatePurpose purpose) =>
             purpose == ProbeCandidatePurpose.PortalLow || purpose == ProbeCandidatePurpose.PortalHigh
@@ -287,7 +336,7 @@ namespace SashaRX.UnityMeshLab
         {
             get
             {
-                float now = Mathf.Clamp01(_passBase + _passSpan * StageShare(_stage, _outdoor != null));
+                float now = _phaseBase + _phaseSpan * Mathf.Clamp01(_passBase + _passSpan * StageShare(_stage, _outdoor != null));
                 if (now > _shown)
                     _shown = now;
                 return _shown;
@@ -479,6 +528,13 @@ namespace SashaRX.UnityMeshLab
             if (_locked)
                 EditorApplication.UnlockReloadAssemblies();
             _locked = false;
+            // Stopped in the open space after the rooms: the rooms' result stands, cut short.
+            if (_openSpacePhase && Result != null && Result.OpenSpace == null)
+            {
+                Result.Interrupted = true;
+                Result.Layout.Notes.Add(Cancelled ? "Open space: not calculated, the calculation was cancelled in it; the rooms' probes are complete."
+                    : $"Open space: not calculated, {Error ?? "stopped"}; the rooms' probes are complete.");
+            }
             if (Result != null)
             {
                 Result.Seconds = _watch.Elapsed.TotalSeconds;
@@ -491,6 +547,36 @@ namespace SashaRX.UnityMeshLab
         }
 
         private IEnumerable<string> Steps()
+        {
+            foreach (string step in OwnSteps())
+                yield return step;
+            if (_openSpaceAfter == null)
+                yield break;
+            // The rooms are done: the open space around them, checked with their probes as Unity will join them.
+            _cancel.Token.ThrowIfCancellationRequested();
+            var rooms = Result;
+            rooms.Seconds = _watch.Elapsed.TotalSeconds;
+            var accepted = rooms.Accepted.ToList();
+            _openSpacePhase = true;
+            _rules = _openSpaceRules.ForScene(_scene);
+            _outdoor = _openSpaceAfter;
+            _openSpaceAfter = null;
+            _roomProbes = _keptRoomProbes.Concat(accepted.Select(candidate => candidate.position)).Distinct().ToArray();
+            _openingProbes = _keptOpenings.Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position))
+                .Distinct().ToArray();
+            Room = null;
+            _phaseBase = RoomsShare;
+            _phaseSpan = 1f - RoomsShare;
+            _passBase = 0f;
+            _passSpan = 1f;
+            foreach (string step in OutdoorSteps())
+                yield return step;
+            var openSpace = Result;
+            openSpace.Seconds = _watch.Elapsed.TotalSeconds - rooms.Seconds;
+            Result = rooms.WithOpenSpace(openSpace);
+        }
+
+        private IEnumerable<string> OwnSteps()
         {
             if (_outdoor != null)
             {

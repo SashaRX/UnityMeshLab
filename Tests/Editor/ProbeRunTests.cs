@@ -249,6 +249,78 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // Calculate: the rooms, then the open space around them, as one run with one progress and one result of both halves.
+        [Test]
+        public void ACalculationIsTheRoomsThenTheOpenSpaceAroundThem()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var rules = new ProbeSceneRules();
+            float shown = 0f;
+            bool reachedOpenSpace = false;
+            using (var run = ProbeRun.Calculation(scene, rules, Settings(), new[] { "Area_A" }, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run, () =>
+                {
+                    Assert.GreaterOrEqual(run.Progress, shown, "the progress never goes back");
+                    shown = run.Progress;
+                    reachedOpenSpace |= shown >= ProbeRun.RoomsShare;
+                });
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsTrue(reachedOpenSpace, "the open space's part of the progress follows the rooms'");
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNull(result.Outdoor, "one result of both halves, worded as the rooms' with the open space in it");
+                Assert.IsNotNull(result.RoomsHalf);
+                Assert.IsNotNull(result.OpenSpace);
+                Assert.IsNotNull(result.OpenSpace.Outdoor);
+                Assert.IsNotEmpty(result.RoomsHalf.Accepted);
+                Assert.IsTrue(result.RoomsHalf.Accepted.All(candidate => !ProbeResultSummary.IsOpenSpace(candidate.purpose)));
+                Assert.AreEqual(result.RoomsHalf.Candidates.Count + result.OpenSpace.Candidates.Count, result.Candidates.Count);
+                Assert.AreEqual(result.RoomsHalf.Layout.Points.Count + result.OpenSpace.Layout.Points.Count, result.Layout.Points.Count);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith(ProbeLayoutReport.OpenSpaceNote, System.StringComparison.Ordinal)));
+                var report = ProbeRunReport.Lines(result, Settings());
+                Assert.IsTrue(report.Any(line => line.Contains("the open space, calculated after the rooms")), string.Join("\n", report));
+                Assert.IsTrue(report.Any(line => line.StartsWith("rooms: Area_A", System.StringComparison.Ordinal)));
+                Assert.IsTrue(report.Any(line => line.StartsWith("open space", System.StringComparison.Ordinal)));
+            }
+
+            // No room asked for: the open space alone.
+            using (var run = ProbeRun.Calculation(scene, rules, Settings(), new string[0], rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsNotNull(run.Result.Outdoor);
+                Assert.IsNull(run.Result.RoomsHalf);
+            }
+        }
+
+        // Cancelled in the open space: the rooms' result stands, cut short, and says the open space was not calculated.
+        [Test]
+        public void CancellingACalculationInTheOpenSpaceKeepsTheRooms()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var rules = new ProbeSceneRules();
+            using (var run = ProbeRun.Calculation(scene, rules, Settings(), new[] { "Area_A" }, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run, () =>
+                {
+                    if (run.Progress >= ProbeRun.RoomsShare)
+                        run.Cancel();
+                });
+
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNull(result.OpenSpace);
+                Assert.IsTrue(result.Interrupted);
+                Assert.IsNotEmpty(result.Accepted);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Open space: not calculated", System.StringComparison.Ordinal)),
+                    string.Join("\n", result.Layout.Notes));
+            }
+        }
+
         [Test]
         public void AZoneTheSceneDoesNotHaveIsAnError()
         {

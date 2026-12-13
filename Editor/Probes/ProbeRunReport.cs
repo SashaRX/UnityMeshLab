@@ -36,6 +36,17 @@ namespace SashaRX.UnityMeshLab
         // renderers around an unenclosed place (default: left out); `stale` when the scene was changed since the run.
         public static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene = default, bool stale = false)
         {
+            // Rooms and the open space after them: the two halves one after the other, each as it came out.
+            if (result.RoomsHalf != null && result.OpenSpace != null)
+            {
+                var both = Lines(result.RoomsHalf, settings, scene, stale);
+                both.Add("");
+                both.Add("── the open space, calculated after the rooms ──");
+                both.AddRange(Lines(result.OpenSpace, null, scene, stale));
+                both.Add("");
+                both.Add($"time of both: {result.Seconds:0.0} s");
+                return both;
+            }
             var lines = new List<string>
             {
                 $"{DateTime.Now:O} {(string.IsNullOrEmpty(result.ScenePath) ? "(unsaved scene)" : result.ScenePath)}",
