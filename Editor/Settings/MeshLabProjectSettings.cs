@@ -21,7 +21,6 @@ namespace SashaRX.UnityMeshLab
         // ── Output ──
         public string savePath = "Assets/UnityMeshLab/Output";
         public MeshLabFbxFormat fbxFormat = MeshLabFbxFormat.Binary;
-        public bool embedFbxTextures;
 
         // ── UV2 pipeline ──
         public bool sidecarMode;
@@ -213,11 +212,6 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("FBX Export", EditorStyles.boldLabel);
             inst.fbxFormat = (MeshLabFbxFormat)EditorGUILayout.EnumPopup(
                 new GUIContent("Format", "Used by FBX overwrite, export and Remesh saves."), inst.fbxFormat);
-            using (new EditorGUI.DisabledScope(inst.fbxFormat != MeshLabFbxFormat.Binary))
-                inst.embedFbxTextures = EditorGUILayout.Toggle(new GUIContent("Embed textures",
-                    "Include texture files inside binary FBX. Off: keep external texture references."), inst.embedFbxTextures);
-            if (inst.fbxFormat == MeshLabFbxFormat.ASCII)
-                EditorGUILayout.HelpBox("ASCII FBX uses external textures; embedding is disabled.", MessageType.None);
 
             EditorGUILayout.Space(12);
             EditorGUILayout.LabelField("UV2 Pipeline", EditorStyles.boldLabel);
@@ -588,7 +582,6 @@ namespace SashaRX.UnityMeshLab
                 inst.repackPerMesh   = fresh.repackPerMesh;
                 inst.savePath        = fresh.savePath;
                 inst.fbxFormat       = fresh.fbxFormat;
-                inst.embedFbxTextures = fresh.embedFbxTextures;
                 inst.sidecarMode     = fresh.sidecarMode;
                 inst.aoChannelType   = fresh.aoChannelType;
                 inst.aoChannelComp   = fresh.aoChannelComp;

@@ -81,7 +81,7 @@ exists to catch what slipped through.
 | `FbxDocumentInfo` populated: `Original_ApplicationName/Vendor` AND `LastSaved_ApplicationName/Vendor` | Empty SceneInfo is the strongest signal a metadata-stripping tool re-saved the file. `--detect-modified` flags this |
 | Scene unit = meters (or call `FbxSystemUnit::m.ConvertScene` at export) | Unity Scale Factor 0.01 breaks physics, prefab overrides, lightmap-scale, batching |
 | After `ConvertScene`: bake the compensating LclScaling into mesh CPs | SDK puts `0.01` on root child — Unity sees it but downstream batching / physics doesn't |
-| **Embed Media OFF by default**; explicit Binary embedding is supported through Project Settings > Mesh Lab > FBX Export. ASCII never embeds media. | External textures avoid repeated extraction on Unity reimport; enable embedding only when deliberately requested. |
+| **Embed Media always OFF**: Mesh Lab never embeds textures in an FBX it writes (the Project Settings switch was removed). | External textures avoid repeated extraction on Unity reimport. Prepare Fix can also strip media a source file embeds. |
 | No `FbxAnimStack`/`FbxAnimLayer` on static meshes | Max FBX exporter ships a default "Take 001" with zero-curve layers — pure overhead |
 | No orphan vertices (CPs not referenced by any polygon) | They bloat the count, push the AABB outward, break Unity bounds + lightmap-scale heuristics |
 | No degenerate polygons | Lighting glitches, lightmap artifacts |
@@ -231,9 +231,9 @@ Before merging any code that writes FBX:
 7. Skin / blendshape integrity: run `mesh->GetDeformerCount()` test; if non-zero, do not call any CP-mutating op.
 8. Names: ASCII-only.
 9. No `Take 001` empty animation stacks on static exports.
-10. No `Embed Media` by default. Project Settings > Mesh Lab > FBX Export selects
-    the shared output format (Binary by default) and texture embedding (off by
-    default). ASCII always disables embedding. This applies to document saves,
+10. No `Embed Media`, ever. Project Settings > Mesh Lab > FBX Export selects
+    the shared output format (Binary by default); no write embeds textures
+    (only an internal import probe keeps a source's embedded media). This applies to document saves,
     hierarchy rebuilds and Remesh; a source ASCII file is written as Binary with
     the default settings, while its FBX version and authored polygons are kept.
     A source's embedded media is extracted into content-addressed subfolders of
@@ -243,10 +243,8 @@ Before merging any code that writes FBX:
     Referenced project/package maps, including authored external and reused files, are imported before
     committing the FBX write and before importing the model. If the media import
     fails, the existing FBX and its metadata remain untouched;
-    rollback uses AssetDatabase for project/package resources. Explicit
-    embedding resolves external maps against the original FBX directory and
-    refuses a missing map before replacing the target file.
-    With embedding off, existing external texture references are also rebased
+    rollback uses AssetDatabase for project/package resources.
+    Existing external texture references are also rebased
     from the original FBX directory when writing a variant to another folder.
     Unavailable absolute references from another platform (Windows drive/UNC
     paths on Unix, or Unix roots on Windows) retain their authored spelling;

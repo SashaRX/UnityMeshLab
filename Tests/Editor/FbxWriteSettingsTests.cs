@@ -14,15 +14,14 @@ namespace SashaRX.UnityMeshLab.Tests
     public class FbxWriteSettingsTests
     {
         MeshLabFbxFormat previousFormat;
-        bool previousEmbed;
         string folder;
 
         [SetUp]
         public void SetUp()
         {
             var settings = MeshLabProjectSettings.Instance;
-            previousFormat = settings.fbxFormat; previousEmbed = settings.embedFbxTextures;
-            settings.fbxFormat = MeshLabFbxFormat.Binary; settings.embedFbxTextures = false;
+            previousFormat = settings.fbxFormat;
+            settings.fbxFormat = MeshLabFbxFormat.Binary;
             Directory.CreateDirectory(folder = Path.Combine(Path.GetTempPath(), "meshlab-fbx-policy-" + Guid.NewGuid().ToString("N")));
         }
 
@@ -30,36 +29,31 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TearDown()
         {
             var settings = MeshLabProjectSettings.Instance;
-            settings.fbxFormat = previousFormat; settings.embedFbxTextures = previousEmbed;
+            settings.fbxFormat = previousFormat;
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
 
         [Test]
-        public void NewAndOldProjectSettingsDefaultToBinaryWithoutEmbeddedTextures()
+        public void NewAndOldProjectSettingsDefaultToBinary()
         {
             var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
             try
             {
                 JsonUtility.FromJsonOverwrite("{\"savePath\":\"Assets/Existing\"}", settings);
                 Assert.AreEqual(MeshLabFbxFormat.Binary, settings.fbxFormat);
-                Assert.IsFalse(settings.embedFbxTextures);
                 Assert.AreEqual("Assets/Existing", settings.savePath);
-                Assert.IsFalse(new RemeshSettings().embedFbxTextures);
             }
             finally { UnityEngine.Object.DestroyImmediate(settings); }
         }
 
-        [TestCase(MeshLabFbxFormat.Binary, false, false)]
-        [TestCase(MeshLabFbxFormat.Binary, true, true)]
-        [TestCase(MeshLabFbxFormat.ASCII, false, false)]
-        [TestCase(MeshLabFbxFormat.ASCII, true, false)]
-        public void SharedPolicyDisablesEmbeddingForAscii(MeshLabFbxFormat format, bool embed, bool expected)
+        [TestCase(MeshLabFbxFormat.Binary)]
+        [TestCase(MeshLabFbxFormat.ASCII)]
+        public void ProjectPolicyNeverEmbedsTextures(MeshLabFbxFormat format)
         {
-            var settings = MeshLabProjectSettings.Instance;
-            settings.fbxFormat = format; settings.embedFbxTextures = embed;
+            MeshLabProjectSettings.Instance.fbxFormat = format;
             var policy = FbxWriteSettings.FromProject();
             Assert.AreEqual(format == MeshLabFbxFormat.Binary, policy.Binary);
-            Assert.AreEqual(expected, policy.EmbedTextures);
+            Assert.IsFalse(policy.EmbedTextures);
         }
 
         [Test]
@@ -69,13 +63,12 @@ namespace SashaRX.UnityMeshLab.Tests
             UnityEngine.Object[] loaded = null;
             try
             {
-                settings.fbxFormat = MeshLabFbxFormat.ASCII; settings.embedFbxTextures = true;
+                settings.fbxFormat = MeshLabFbxFormat.ASCII;
                 string path = Path.Combine(folder, "settings.asset");
                 UnityEditorInternal.InternalEditorUtility.SaveToSerializedFileAndForget(new UnityEngine.Object[] { settings }, path, true);
                 loaded = UnityEditorInternal.InternalEditorUtility.LoadSerializedFileAndForget(path);
                 var restored = (MeshLabProjectSettings)loaded[0];
                 Assert.AreEqual(MeshLabFbxFormat.ASCII, restored.fbxFormat);
-                Assert.IsTrue(restored.embedFbxTextures, "retains the explicit choice when switching back to Binary");
             }
             finally
             {
@@ -533,39 +526,6 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        [Test]
-        public void BinaryEmbeddingCanBeEnabledExplicitlyForDocumentSave()
-        {
-            string source = Source(true, embedded: true), output = Path.Combine(folder, "embedded.fbx");
-            File.Delete(Path.Combine(folder, "map.png"));
-            MeshLabProjectSettings.Instance.embedFbxTextures = true;
-            using (var document = FbxSourceDocument.Load(source)) document.Save(output);
-            using (var document = FbxSourceDocument.Load(output)) Assert.IsTrue(document.EmbedsMedia);
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        public void EmbeddingResolvesExternalMapsRelativeToTheOriginalDocument(bool binary)
-        {
-            string source = Source(binary, external: true);
-            var original = File.ReadAllBytes(Path.Combine(folder, "map.png"));
-            string relocated = Path.Combine(folder, "relocated"); Directory.CreateDirectory(Path.Combine(relocated, "missing"));
-            string sourceMap = Path.Combine(relocated, "missing", "map.png"); File.WriteAllBytes(sourceMap, original);
-            string relocatedSource = Path.Combine(relocated, "source.fbx"); File.Move(source, relocatedSource); source = relocatedSource;
-            string destination = Path.Combine(folder, "elsewhere"); Directory.CreateDirectory(destination);
-            string output = Path.Combine(destination, "embedded.fbx");
-            MeshLabProjectSettings.Instance.embedFbxTextures = true;
-            using (var document = FbxSourceDocument.Load(source)) document.SaveAtomic(output);
-            File.Delete(source); File.Delete(sourceMap); File.Delete(Path.Combine(folder, "map.png"));
-            using var saved = FbxSourceDocument.Load(output);
-            Assert.IsTrue(saved.EmbedsMedia, "relative-only source maps must be embedded despite scratch import and moved output");
-            MeshLabProjectSettings.Instance.embedFbxTextures = false;
-            saved.Save(Path.Combine(destination, "external.fbx"));
-            string[] extracted = Directory.GetFiles(Path.Combine(destination, "external.fbm"), "*.png", SearchOption.AllDirectories);
-            Assert.AreEqual(1, extracted.Length);
-            CollectionAssert.AreEqual(original, File.ReadAllBytes(extracted[0]));
-        }
-
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(true, true)]
@@ -617,10 +577,6 @@ namespace SashaRX.UnityMeshLab.Tests
             string probe = Path.Combine(folder, "probe.fbx");
             Assert.DoesNotThrow(() => loaded.SaveForImport(probe));
             using (var saved = FbxSourceDocument.Load(probe)) Assert.IsTrue(saved.EmbedsMedia);
-            byte[] original = { 2, 3, 5 }; string output = Path.Combine(folder, "unchanged.fbx"); File.WriteAllBytes(output, original);
-            MeshLabProjectSettings.Instance.embedFbxTextures = true;
-            Assert.Throws<IOException>(() => loaded.SaveAtomic(output), "explicit final embedding still refuses a missing map");
-            CollectionAssert.AreEqual(original, File.ReadAllBytes(output));
         }
 
         [TestCase(false)]
@@ -647,18 +603,6 @@ namespace SashaRX.UnityMeshLab.Tests
             using var saved = FbxSourceDocument.Load(output);
             Assert.IsFalse(saved.EmbedsMedia); Assert.AreEqual(4, saved.Meshes[0].GetPolygonSize(0));
             CollectionAssert.AreEqual(bytes, File.ReadAllBytes(map));
-        }
-
-        [Test]
-        public void MissingExternalMediaRefusesEmbeddingBeforeReplacingTheTarget()
-        {
-            string source = Source(false, external: true), output = Path.Combine(folder, "existing.fbx");
-            byte[] original = { 5, 7, 11 }; File.WriteAllBytes(output, original);
-            MeshLabProjectSettings.Instance.embedFbxTextures = true;
-            using var document = FbxSourceDocument.Load(source);
-            Assert.Throws<IOException>(() => document.SaveAtomic(output));
-            CollectionAssert.AreEqual(original, File.ReadAllBytes(output));
-            Assert.IsFalse(File.Exists(output + ".tmp"));
         }
 
         [TestCase(false)]
@@ -709,9 +653,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Directory.Exists(Path.Combine(folder, "output.fbm")), "no importable media is created");
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void PathOnlyExternalMediaSurvivesVariantSave(bool embed)
+        [Test]
+        public void PathOnlyExternalMediaSurvivesVariantSave()
         {
             string source = Source(false, external: true);
             string text = File.ReadAllText(source);
@@ -724,28 +667,14 @@ namespace SashaRX.UnityMeshLab.Tests
             string moved = Path.Combine(relocated, "source.fbx"); File.Move(source, moved); File.Delete(Path.Combine(folder, "map.png"));
             string destination = Path.Combine(folder, "variant"); Directory.CreateDirectory(destination);
             string output = Path.Combine(destination, "output.fbx");
-            MeshLabProjectSettings.Instance.embedFbxTextures = embed;
             using (var document = FbxSourceDocument.Load(moved)) document.SaveAtomic(output);
-            if (embed)
-            {
-                File.Delete(map);
-                using var saved = FbxSourceDocument.Load(output);
-                Assert.IsTrue(saved.EmbedsMedia);
-                MeshLabProjectSettings.Instance.embedFbxTextures = false;
-                saved.Save(Path.Combine(destination, "extracted.fbx"));
-                string[] maps = Directory.GetFiles(Path.Combine(destination, "extracted.fbm"), "*.png", SearchOption.AllDirectories);
-                Assert.AreEqual(1, maps.Length);
-                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(maps[0]));
-            }
-            else
-            {
-                var references = FbxUvSetNames.ReadMediaReferences(output);
-                Assert.IsTrue(references.Any(r => !string.IsNullOrEmpty(r.filename)), "saved source must still reference its map");
-                foreach (var reference in references.Where(r => !string.IsNullOrEmpty(r.filename)))
-                    Assert.AreEqual(Path.GetFullPath(map), Path.GetFullPath(reference.filename.Replace('/', Path.DirectorySeparatorChar)));
-                using var saved = FbxSourceDocument.Load(output);
-                Assert.AreEqual(4, saved.Meshes[0].GetPolygonSize(0));
-            }
+            var references = FbxUvSetNames.ReadMediaReferences(output);
+            Assert.IsTrue(references.Any(r => !string.IsNullOrEmpty(r.filename)), "saved source must still reference its map");
+            foreach (var reference in references.Where(r => !string.IsNullOrEmpty(r.filename)))
+                Assert.AreEqual(Path.GetFullPath(map), Path.GetFullPath(reference.filename.Replace('/', Path.DirectorySeparatorChar)));
+            using var saved = FbxSourceDocument.Load(output);
+            Assert.AreEqual(4, saved.Meshes[0].GetPolygonSize(0));
+            Assert.IsFalse(saved.EmbedsMedia);
         }
 
         [TestCase(false)]
@@ -857,9 +786,8 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { UnityEditor.AssetDatabase.DeleteAsset(assets); }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void ExistingExternalMapsAreImportedBeforeTheSavedModel(bool embed)
+        [Test]
+        public void ExistingExternalMapsAreImportedBeforeTheSavedModel()
         {
             string source = Source(true);
             string name = "MeshLabExternalImport_" + Guid.NewGuid().ToString("N"), assets = "Assets/" + name;
@@ -881,7 +809,6 @@ namespace SashaRX.UnityMeshLab.Tests
                     document.ExportScene(document.Scene, authored, new FbxWriteSettings(true, false).WriterFormat(document.Manager), io);
                 }
                 Assert.IsNull(UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(map));
-                MeshLabProjectSettings.Instance.embedFbxTextures = embed;
                 using (var document = FbxSourceDocument.Load(authored)) document.SaveAtomic(Path.GetFullPath(assets + "/output.fbx"));
                 Assert.IsNotNull(UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(map), "existing project-local external maps need pre-model import too");
                 CollectionAssert.AreEqual(bytes, File.ReadAllBytes(map), "authored maps remain outside rollback ownership");
