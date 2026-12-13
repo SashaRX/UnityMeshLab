@@ -4,6 +4,7 @@
 // the scene, nothing in it changed. Left out as the scene's capture leaves them: probe tooling, the hand-placed probes' root,
 // an Exclude area's objects.
 
+using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
@@ -162,6 +163,110 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
         }
+
+        // Where a player stands under a roof in a box (ProbeStructureSettings.MinPlayerShare), read through the physics of the
+        // scene's colliders that stop the player (ProbeColliderCapture.StopsPlayer: the hand-placed probes and an Exclude area's
+        // objects left out): the share of the box's columns, at most PlayerColumns of them, where a ray down meets a floor that a
+        // player's capsule stands on, with a collider over the head within RoofReach. NaN when the box has no column. Main thread:
+        // a few hundred physics queries a box, asked only for the found rooms.
+        public static Func<Bounds, float> PlayerSpace(Scene scene, ProbeSceneRules rules, ProbeStructureSettings settings = null)
+        {
+            settings = settings ?? new ProbeStructureSettings();
+            var excluded = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            int layer = rules.playerLayer;
+            int mask = 0;
+            for (int other = 0; other < 32; other++)
+            {
+                if (!Physics.GetIgnoreLayerCollision(layer, other))
+                    mask |= 1 << other;
+            }
+            var overlaps = new Collider[32];
+            Physics.SyncTransforms();
+            // The scene's own physics world: a scene with local physics is not the default one (Codex, PR 881).
+            var physics = scene.GetPhysicsScene();
+            bool Stops(Collider collider) => collider.gameObject.scene == scene && ProbeColliderCapture.StopsPlayer(collider, excluded, layer)
+                && (rules.Areas == null || !rules.Areas.IsExcluded(collider.transform));
+
+            // The first collider that stops the player along a ray, past those that do not.
+            bool Cast(Vector3 origin, Vector3 direction, float reach, out RaycastHit stop)
+            {
+                for (int step = 0; step < MaxPasses && reach > 0f; step++)
+                {
+                    if (!physics.Raycast(origin, direction, out stop, reach, mask, QueryTriggerInteraction.Ignore))
+                        return false;
+                    if (Stops(stop.collider))
+                        return true;
+                    float passed = stop.distance + RayStep;
+                    origin += direction * passed;
+                    reach -= passed;
+                }
+                stop = default;
+                return false;
+            }
+
+            bool Stands(RaycastHit floor)
+            {
+                // On a slope the capsule's foot is lifted by what the floor climbs under its radius.
+                float slope = Mathf.Sqrt(Mathf.Max(0f, 1f - floor.normal.y * floor.normal.y)) / floor.normal.y;
+                float foot = FootGap + settings.PlayerRadius * (1f + slope);
+                var low = floor.point + Vector3.up * foot;
+                var high = floor.point + Vector3.up * Mathf.Max(foot, settings.MinRoomHeight - settings.PlayerRadius);
+                int count = physics.OverlapCapsule(low, high, settings.PlayerRadius, overlaps, mask, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; i++)
+                {
+                    if (Stops(overlaps[i]))
+                        return false;
+                }
+                return Cast(floor.point + Vector3.up * settings.MinRoomHeight, Vector3.up, settings.RoofReach, out _);
+            }
+
+            // A box read once: the analysis runs again over the same nodes when the found rooms are taken.
+            var known = new Dictionary<Bounds, float>();
+            return box =>
+            {
+                if (known.TryGetValue(box, out float share))
+                    return share;
+                return known[box] = Share(box);
+            };
+
+            float Share(Bounds box)
+            {
+                float inset = settings.PlayerRadius;
+                float sizeX = box.size.x - 2f * inset, sizeZ = box.size.z - 2f * inset;
+                if (sizeX <= 0f || sizeZ <= 0f)
+                    return float.NaN;
+                float step = Mathf.Max(settings.PlayerColumnStep, Mathf.Sqrt(sizeX * sizeZ / settings.PlayerColumns));
+                int countX = Mathf.Max(1, Mathf.FloorToInt(sizeX / step) + 1), countZ = Mathf.Max(1, Mathf.FloorToInt(sizeZ / step) + 1);
+                float startX = box.center.x - (countX - 1) * step * .5f, startZ = box.center.z - (countZ - 1) * step * .5f;
+                int roofed = 0;
+                for (int x = 0; x < countX; x++)
+                {
+                    for (int z = 0; z < countZ; z++)
+                    {
+                        var origin = new Vector3(startX + x * step, box.max.y + RayStep, startZ + z * step);
+                        float bottom = box.min.y - RayStep;
+                        // Down through the column, floor after floor: a storey's floor under the roof over it.
+                        for (int floor = 0; floor < MaxPasses && origin.y > bottom; floor++)
+                        {
+                            if (!Cast(origin, Vector3.down, origin.y - bottom, out var hit))
+                                break;
+                            origin.y = hit.point.y - RayStep;
+                            if (hit.normal.y >= FloorNormal && Stands(hit))
+                            {
+                                roofed++;
+                                break;
+                            }
+                        }
+                    }
+                }
+                return roofed / (float)(countX * countZ);
+            }
+        }
+
+        // A floor faces up at least this much (45°); a ray steps this far past what it met; the capsule's foot stands this far
+        // over the floor; a column is passed through at most this many times.
+        private const float FloorNormal = .7f, RayStep = .02f, FootGap = .05f;
+        private const int MaxPasses = 16;
 
         // The analysis's settings with what the project's rules and the scene's areas give it: the names of the shell's
         // containers (the rules' and those a Rooms area already read from the structure) and the calculation's volume.

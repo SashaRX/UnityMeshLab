@@ -243,7 +243,8 @@ namespace SashaRX.UnityMeshLab
             {
                 var rules = ProbeSceneRules.Project.WithAreas(scope);
                 var read = ProbeSceneStructureReader.Read(scene, rules);
-                var report = ProbeSceneStructure.Analyse(read.Nodes, ProbeSceneStructureReader.SettingsFor(rules));
+                var settings = ProbeSceneStructureReader.SettingsFor(rules);
+                var report = ProbeSceneStructure.Analyse(read.Nodes, settings, ProbeSceneStructureReader.PlayerSpace(scene, rules, settings));
                 foreach (var room in report.Rooms)
                 {
                     if (room.reason != ProbeStructureReason.Named)
