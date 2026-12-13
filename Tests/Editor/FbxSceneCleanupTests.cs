@@ -139,10 +139,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var graph = Scene(out _);
             graph.animationStacks = 2;
             graph.animationCurves = 9;
-            graph.embedded.Add("wood.png");
-            var plan = FbxSceneCleanup.Plan(graph, FbxSceneFaults.Animation | FbxSceneFaults.EmbeddedMedia, "m.fbx");
+            graph.embedded.Add(new FbxSceneMedium { id = 50, name = "wood.png" });
+            graph.embedded.Add(new FbxSceneMedium { id = 51, name = "only.png" });
+            var plan = FbxSceneCleanup.Plan(graph, FbxSceneFaults.Animation | FbxSceneFaults.EmbeddedMedia, "m.fbx",
+                mediaKeep: m => m.name == "only.png" ? "its only copy" : null);
             Assert.IsTrue(plan.edit.animation);
-            Assert.IsTrue(plan.edit.media);
+            CollectionAssert.AreEquivalent(new long[] { 50 }, plan.edit.media);
+            StringAssert.Contains("its only copy", plan.kept.Single(k => k.subject == "'only.png'").message);
             Assert.IsEmpty(plan.edit.models);
             StringAssert.Contains("2 animation takes removed (9 curves)", plan.removed.Single(r => r.check == FbxSceneCleanup.AnimationCheck).message);
             Assert.AreEqual("'wood.png'", plan.removed.Single(r => r.check == FbxSceneCleanup.MediaCheck).subject);
@@ -241,7 +244,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, Named("Leg").parent);
             Assert.AreEqual(1, graph.animationStacks);
             Assert.GreaterOrEqual(graph.animationCurves, 1);
-            CollectionAssert.AreEqual(new[] { "wood.png" }, graph.embedded);
+            Assert.AreEqual("wood.png", graph.embedded.Single().name);
+            Assert.IsTrue(FbxSceneCleanup.MapFound(graph.embedded.Single(), folder), "the map stands where the FBX names it");
         }
 
         [Test]
@@ -266,6 +270,20 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var mesh in document.Meshes) Assert.AreEqual(4, mesh.GetPolygonSize(0));
             Assert.IsFalse(document.EmbedsMedia);
             StringAssert.Contains("wood.png", string.Join("|", document.MediaReferences.Select(r => r.filename + r.relative)));
+        }
+
+        [Test]
+        public void AnEmbeddedMapFoundNowhereElseIsLeftEmbedded()
+        {
+            string source = WriteSource(folder);
+            File.Delete(Path.Combine(folder, "wood.png"));
+            var graph = FbxSceneCleanup.Read(source);
+            var medium = graph.embedded.Single();
+            Assert.IsFalse(FbxSceneCleanup.MapFound(medium, Path.Combine(folder, "elsewhere")));
+            var plan = FbxSceneCleanup.Plan(graph, FbxSceneFaults.EmbeddedMedia, "source.fbx",
+                mediaKeep: m => FbxSceneCleanup.MapFound(m, Path.Combine(folder, "elsewhere")) ? null : "its only copy");
+            Assert.IsEmpty(plan.edit.media);
+            Assert.IsFalse(plan.edit.Changes);
         }
 
         [Test]

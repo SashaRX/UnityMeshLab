@@ -359,7 +359,7 @@ namespace SashaRX.UnityMeshLab
                     + "Farther out its faces would be squashed there: it stays Validate's error, for a repack."), recipe.fixLightmapClamp));
                 recipe.fixScene = (FbxSceneFaults)EditorGUILayout.EnumFlagsField(new GUIContent("Scene Cleanup",
                     "What Fix takes out of the model's FBX: cameras and lights, hidden objects, empty dummies, animation takes, "
-                    + "and the textures embedded in the file (their names stay: a material finds the map by name). "
+                    + "and the textures embedded in the file whose map stands as a file (where the FBX names it or beside the model; a map found nowhere stays embedded). "
                     + "An object a scene or prefab uses stays, and the report says why. Only a binary FBX is cleaned."), recipe.fixScene);
             }
             recipe.preset = EditorGUILayout.ToggleLeft(new GUIContent("3  " + PresetStep.StepName, new PresetStep(null).Purpose), recipe.preset);

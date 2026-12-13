@@ -12,8 +12,10 @@
 //   a file saved as binary uses the model (it cannot be read), or an open scene is unsaved;
 // - its going would leave a single object at the top of the file, which Unity would then make
 //   the model's root (every object's ID would change), or none at all.
-// The animation stays while a saved file refers to one of the model's clips. An embedded medium
-// loses its content but keeps its file name: a material that used it finds the map by name.
+// The animation stays while a saved file refers to one of the model's clips, or while a file saved
+// as binary uses the model. An embedded medium loses its content only when its map stands as a
+// file where the FBX names it or beside the model: it keeps its file name, and a material that
+// used it finds the map there; a map found nowhere stays embedded, as its only copy.
 // Only a binary FBX is read; an ASCII one is left as it is.
 
 using System;
@@ -86,7 +88,8 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="model"/> names the file in the words.
         /// </summary>
         internal static FbxScenePlan Plan(FbxSceneGraph graph, FbxSceneFaults faults, string model,
-            Func<FbxSceneNode, string> keep = null, bool topCollapses = true, string animationKeep = null)
+            Func<FbxSceneNode, string> keep = null, bool topCollapses = true, string animationKeep = null,
+            Func<FbxSceneMedium, string> mediaKeep = null)
         {
             var plan = new FbxScenePlan();
             var blocked = new Dictionary<long, string>();
@@ -168,13 +171,19 @@ namespace SashaRX.UnityMeshLab
                         $"{takes} removed ({MeshValidation.Plural(graph.animationCurves, "curve", "curves")})"));
                 }
             }
-            if ((faults & FbxSceneFaults.EmbeddedMedia) != 0 && graph.embedded.Count > 0)
-            {
-                plan.edit.media = true;
-                foreach (string file in graph.embedded)
-                    plan.removed.Add(($"'{file}'", MediaCheck,
-                        $"the copy embedded in '{model}' removed; a material that used it finds the map by its name"));
-            }
+            if ((faults & FbxSceneFaults.EmbeddedMedia) != 0)
+                foreach (var medium in graph.embedded)
+                {
+                    string why = mediaKeep?.Invoke(medium);
+                    if (why != null)
+                    {
+                        plan.kept.Add(($"'{medium.name}'", MediaCheck, $"left embedded in '{model}': {why}"));
+                        continue;
+                    }
+                    plan.edit.media.Add(medium.id);
+                    plan.removed.Add(($"'{medium.name}'", MediaCheck,
+                        $"the copy embedded in '{model}' removed; a material that used it finds the map as a file"));
+                }
             return plan;
         }
 
@@ -196,7 +205,9 @@ namespace SashaRX.UnityMeshLab
                 File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReadOnly) != 0);
             var plan = Plan(graph, faults, assetPath, UnityKeep(assetPath, graph, faults),
                 !((AssetImporter.GetAtPath(assetPath) as ModelImporter)?.preserveHierarchy ?? false),
-                (faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0 ? AnimationKeep(assetPath) : null);
+                (faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0 ? AnimationKeep(assetPath) : null,
+                medium => MapFound(medium, Path.GetDirectoryName(full)) ? null
+                    : "no file of its map stands where the FBX names it or beside the model, so this is its only copy: put the map in the project first");
             if (refusal != null && plan.edit.Changes) plan.refusal = refusal;
             return plan;
         }
@@ -278,8 +289,31 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
+        /// <summary>Whether a medium's map stands as a file: where the FBX names it, relative to the model, or beside it.</summary>
+        internal static bool MapFound(FbxSceneMedium medium, string modelFolder)
+        {
+            bool Exists(string path)
+            {
+                try { return !string.IsNullOrEmpty(path) && File.Exists(path); }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException) { return false; }
+            }
+            string Local(string name) => string.IsNullOrEmpty(name) ? null : name.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+            string filename = Local(medium.filename), relative = Local(medium.relative);
+            try
+            {
+                return (filename != null && Path.IsPathRooted(filename) && Exists(filename))
+                    || (relative != null && !Path.IsPathRooted(relative) && Exists(Path.GetFullPath(Path.Combine(modelFolder, relative))))
+                    || (!string.IsNullOrEmpty(medium.name) && Exists(Path.Combine(modelFolder, medium.name)));
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { return false; }
+        }
+
         static string AnimationKeep(string assetPath)
         {
+            // What a file saved as binary refers to cannot be read: its use of the clips is not known.
+            var binary = FileIdRebind.BinaryDependents(assetPath);
+            if (binary.Count > 0)
+                return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and whether they use its clips cannot be read";
             var ids = new List<long>();
             foreach (var clip in AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<AnimationClip>())
                 if (!clip.name.StartsWith("__preview__", StringComparison.Ordinal)
@@ -290,27 +324,46 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Writes <paramref name="plan"/> into the model's FBX, whole or not at all, then imports it (in its own step); hands
-        /// the outcome to <paramref name="done"/>. The file's edit runs on a worker inside a job's sliced step
-        /// (<paramref name="sliced"/>), else in this call. An error of the edit is thrown (the file as it was).
+        /// Writes <paramref name="plan"/> into the model's FBX, whole or not at all, then imports it; hands the outcome to
+        /// <paramref name="done"/>. The edited file is made in a scratch file (on a worker inside a job's sliced step,
+        /// <paramref name="sliced"/>, else in this call) and only takes the model's place on the main thread after it:
+        /// a job stopped meanwhile leaves the model as it was. An error of the edit is thrown (the file as it was).
         /// </summary>
         internal static IEnumerator<float> WriteSteps(string assetPath, FbxScenePlan plan, Action<FbxWriteOutcome> done, bool sliced)
         {
             if (plan == null || !plan.Changes) { done(FbxWriteOutcome.Unchanged); yield break; }
             string full = AssetFilePath.Physical(assetPath);
             var edit = plan.edit;
-            if (sliced)
+            string staged = null;
+            try
             {
-                using var wait = UiJob.Wait("Cleaning the FBX scene", _ => { Write(full, edit); return true; }, _ => { }, .5f);
-                while (wait.MoveNext()) yield return wait.Current;
+                if (sliced)
+                {
+                    using var wait = UiJob.Wait("Cleaning the FBX scene", _ => Stage(full, edit), s => staged = s, .5f, Discard);
+                    while (wait.MoveNext()) yield return wait.Current;
+                }
+                else staged = Stage(full, edit);
+                WholeFile.Write(full, temporary => File.Copy(staged, temporary, true));
             }
-            else Write(full, edit);
+            finally { Discard(staged); }
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             foreach (var (subject, check, message) in plan.removed) UvtLog.Info($"[FBX Scene Cleanup] {check}: {subject} {message}");
             done(FbxWriteOutcome.Written);
         }
 
-        // The file read and edited whole into a temporary file beside it, which takes its place. Pure: safe on a worker.
-        static void Write(string full, FbxSceneEdit edit) => WholeFile.Write(full, temporary => FbxPolygonSplitFile.ApplyScene(full, temporary, edit));
+        // The file read and edited whole into a scratch file of its own; the model's file is not touched. Pure: safe on a worker.
+        static string Stage(string full, FbxSceneEdit edit)
+        {
+            string staged = Path.Combine(Path.GetTempPath(), "meshlab-scene-" + Guid.NewGuid().ToString("N") + ".fbx");
+            try { FbxPolygonSplitFile.ApplyScene(full, staged, edit); }
+            catch { Discard(staged); throw; }
+            return staged;
+        }
+
+        static void Discard(string staged)
+        {
+            try { if (staged != null && File.Exists(staged)) File.Delete(staged); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { UvtLog.Verbose($"[FBX Scene Cleanup] scratch '{staged}' left: {ex.Message}"); }
+        }
     }
 }

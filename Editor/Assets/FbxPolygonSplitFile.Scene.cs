@@ -39,6 +39,16 @@ namespace SashaRX.UnityMeshLab
         public bool IsDummy => type == "Null" && !geometry && (attribute == null || attribute == "Null");
     }
 
+    /// <summary>A medium (a texture's image) whose content the file holds, with the file names it keeps.</summary>
+    internal sealed class FbxSceneMedium
+    {
+        public long id;
+        /// <summary>Its file name alone, as the report names it.</summary>
+        public string name;
+        /// <summary>The paths the file keeps for it: absolute and relative to the file; either may be empty.</summary>
+        public string filename, relative;
+    }
+
     /// <summary>The scene of an FBX file: its models, its animation and its embedded media.</summary>
     internal sealed class FbxSceneGraph
     {
@@ -46,8 +56,8 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<long, FbxSceneNode> byId = new Dictionary<long, FbxSceneNode>();
         /// <summary>The animation takes (stacks) and the curves they hold.</summary>
         public int animationStacks, animationCurves;
-        /// <summary>The file names of the media whose content the file holds (embedded).</summary>
-        public readonly List<string> embedded = new List<string>();
+        /// <summary>The media whose content the file holds (embedded).</summary>
+        public readonly List<FbxSceneMedium> embedded = new List<FbxSceneMedium>();
 
         public FbxSceneNode Node(long id) => byId.TryGetValue(id, out var node) ? node : null;
 
@@ -95,9 +105,9 @@ namespace SashaRX.UnityMeshLab
         public readonly HashSet<long> models = new HashSet<long>();
         /// <summary>The animation takes, layers and curves are left out.</summary>
         public bool animation;
-        /// <summary>The embedded content of every medium is left out; the media keep their file names.</summary>
-        public bool media;
-        public bool Changes => models.Count > 0 || animation || media;
+        /// <summary>The media whose embedded content is left out; they keep their file names.</summary>
+        public readonly HashSet<long> media = new HashSet<long>();
+        public bool Changes => models.Count > 0 || animation || media.Count > 0;
     }
 
     internal static partial class FbxPolygonSplitFile
@@ -146,7 +156,13 @@ namespace SashaRX.UnityMeshLab
                     case "AnimationStack": graph.animationStacks++; break;
                     case "AnimationCurve": graph.animationCurves++; break;
                     case "Video":
-                        if (HasContent(record)) graph.embedded.Add(MediaName(record));
+                        if (HasContent(record))
+                            graph.embedded.Add(new FbxSceneMedium
+                            {
+                                id = id, name = MediaName(record),
+                                filename = (record.Child("Filename") ?? record.Child("FileName"))?.Text ?? "",
+                                relative = record.Child("RelativeFilename")?.Text ?? "",
+                            });
                         break;
                     case "Pose":
                         foreach (var pose in record.children.Where(c => c.name == "PoseNode"))
@@ -336,9 +352,8 @@ namespace SashaRX.UnityMeshLab
                         if (p.name == "P" && p.properties.Count >= 5 && StringValue(p.properties[0]) == "ActiveAnimStackName" && p.properties[4][0] == 'S')
                             p.properties[4] = StringProperty("");
             }
-            if (edit.media)
-                foreach (var video in objects.children.Where(n => n.name == "Video"))
-                    if (HasContent(video)) video.Child("Content").properties[0] = new byte[] { (byte)'R', 0, 0, 0, 0 };
+            foreach (var video in objects.children.Where(n => n.name == "Video"))
+                if (edit.media.Contains(Id(video)) && HasContent(video)) video.Child("Content").properties[0] = new byte[] { (byte)'R', 0, 0, 0, 0 };
             CountDefinitions(roots, removedByRecord);
         }
 
