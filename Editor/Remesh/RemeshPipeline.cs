@@ -856,7 +856,8 @@ namespace SashaRX.UnityMeshLab
         {
             var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using (token.Register(() => cancelled.TrySetResult(true))) {
-                if (await Task.WhenAny(work, cancelled.Task) == work) return await work;
+                // A result that ends just as Cancel is pressed, before the callback above has run, is not used either.
+                if (await Task.WhenAny(work, cancelled.Task) == work && !token.IsCancellationRequested) return await work;
             }
             if (await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(UiJob.CancelSeconds), CancellationToken.None)) != work) {
                 UiJob.LeaveBehind("Remesh & Bake", phase, work, new CancellationTokenSource());

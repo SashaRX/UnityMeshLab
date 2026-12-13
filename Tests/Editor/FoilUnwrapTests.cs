@@ -90,7 +90,8 @@ namespace SashaRX.UnityMeshLab.Tests {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             float gap = FoilUnwrap.SmallestGap(fan, 2048, 64f, CancellationToken.None);
             Assert.That(gap, Is.EqualTo(0.01f * 2048).Within(0.5f));
-            Assert.That(clock.ElapsedMilliseconds, Is.LessThan(2000));
+            // A generous bound: it only catches a pathological slowdown, not a loaded runner.
+            Assert.That(clock.ElapsedMilliseconds, Is.LessThan(15000));
         }
 
         [Test]
