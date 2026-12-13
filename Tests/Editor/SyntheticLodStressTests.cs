@@ -168,7 +168,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 TestContext.WriteLine("Reduced stress levels not measured: " + reason);
             }
             Write(new SyntheticLodReference.Row { status = "complete", fileCount = models.Count, caseCount = cases, errorCount = 0 });
-            TestContext.WriteLine($"Synthetic stress capture: {cases} measured samples, {models.Count} sources.");
+            TestContext.WriteLine($"Synthetic stress capture: {cases} measured rows (targets and their controls), {models.Count} sources.");
 
             void MeasureTarget(SyntheticLodReference.Case target, string model, bool allControls)
             {

@@ -28,6 +28,8 @@ COUNTS = ("faces", "measured", "aligned", "shifted", "wrongRegion", "splitRefere
 PROPOSED_STOP_SHARE = .1
 
 
+STATUSES = {"measured", "error", "complete", "excluded", "skipped"}
+
 def share(part, whole):
     """A ratio, or None where there is nothing to take a share of."""
     return part / whole if whole else None
@@ -102,12 +104,14 @@ def summarize(rows):
     measured = [r for r in rows if r["status"] == "measured"]
     errors = [r for r in rows if r["status"] == "error"]
     terminal = [r for r in rows if r["status"] == "complete"]
+    # A status the summary does not know was never counted: such a capture is not complete.
+    unknown_statuses = sorted({r["status"] for r in rows} - STATUSES)
     case_rows = len(measured) + sum(1 for r in errors if r.get("level"))
     # Every file leaves at least one row that names it: a measurement, an exclusion or an error.
     files_seen = len({r["model"] for r in rows if r["status"] != "complete" and r.get("model")})
     complete = (len(terminal) == 1 and rows[-1] is terminal[0] and terminal[0]["errorCount"] == len(errors)
                 and terminal[0]["caseCount"] == case_rows and terminal[0]["fileCount"] == files_seen
-                and bool(measured) and not errors)
+                and bool(measured) and not errors and not unknown_statuses)
     unknown = sorted({r.get("profile") or "" for r in measured} - set(PROFILES))
     unknown_kinds = sorted({dimensions(r)[2] for r in measured} - set(SAMPLE_KINDS))
     transfer = [r for r in measured if dimensions(r)[2] == "transfer"]
@@ -120,7 +124,7 @@ def summarize(rows):
         files=terminal[0]["fileCount"] if len(terminal) == 1 else None,
         filesSeen=files_seen,
         models=len({r["model"] for r in measured}), sources=len({(r["model"], r["group"]) for r in measured}),
-        measuredRows=len(measured), errorRows=len(errors), unknownProfiles=unknown, unknownSampleKinds=unknown_kinds,
+        measuredRows=len(measured), errorRows=len(errors), unknownStatuses=unknown_statuses, unknownProfiles=unknown, unknownSampleKinds=unknown_kinds,
         excluded=sum(r["status"] == "excluded" for r in rows), skippedLevels=sum(r["status"] == "skipped" for r in rows),
         atlasSides=sorted({r["atlasSide"] for r in measured}),
         profiles={profile: totals([r for r in transfer if r.get("profile") == profile]) for profile in PROFILES},
@@ -129,7 +133,7 @@ def summarize(rows):
         sampleKinds={kind: totals([r for r in measured if dimensions(r)[2] == kind]) for kind in SAMPLE_KINDS},
         strata=[dict(profile=key[0], scenario=key[1], sampleKind=key[2], injection=key[3], geometry=key[4], totals=totals(grouped[key]))
                 for key in sorted(grouped)],
-        errors=[dict(model=r.get("model"), group=r.get("group"), level=r.get("level"), error=(r.get("error") or "").splitlines()[:1]) for r in errors])
+        errors=[dict(model=r.get("model"), group=r.get("group"), level=r.get("level"), error=((r.get("error") or "").splitlines() or [""])[0]) for r in errors])
     reduced = summary["baselineReduced"]
     summary["proposedStopRule"] = dict(
         share=PROPOSED_STOP_SHARE, decided=False, cohort="baseline transfer, kept and moved", cases=reduced["cases"],

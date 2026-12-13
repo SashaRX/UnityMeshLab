@@ -22,6 +22,7 @@ namespace SashaRX.UnityMeshLab.Tests
             yield return "mirror-chart";
             yield return "collapse-chart";
             yield return "out-of-bounds";
+            if (target.triangles.Length == 0) yield break;
             var charts = SyntheticLodReference.Charts(target.source.positions, target.source.uv2, target.sourceTriangles, out _);
             int first = charts[target.vertexSource[target.triangles[0]]];
             foreach (int v in target.triangles)

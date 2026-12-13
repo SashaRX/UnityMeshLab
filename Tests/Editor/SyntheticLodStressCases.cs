@@ -74,10 +74,14 @@ namespace SashaRX.UnityMeshLab.Tests
                 if (MoveSeam(moved)) yield return moved;
             }
 
-            var combined = Copy(baseline, Combined, corners: true);
-            MirrorAlternateShells(combined);
-            Rescale(combined.uv0);
-            Translate(combined.uv0, TextureOffset);
+            // The shells are mirrored while the vertices are still shared, as in the mirror case; the corners are
+            // split after, for the added seams.
+            var shaped = Copy(baseline, Combined);
+            MirrorAlternateShells(shaped);
+            Rescale(shaped.uv0);
+            Translate(shaped.uv0, TextureOffset);
+            var combined = Copy(shaped, Combined, corners: true);
+            combined.name = shaped.name;
             SplitAlternatingFaces(combined);
             yield return combined;
         }

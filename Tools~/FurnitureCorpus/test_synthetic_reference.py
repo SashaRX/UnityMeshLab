@@ -75,7 +75,11 @@ class SyntheticReferenceTests(unittest.TestCase):
         failed = [row(), dict(schema=1, status="error", model="chair", group="chair", level="chair at 2 %", error="boom\nstack")]
         summary = summarize(failed + [dict(schema=1, status="complete", fileCount=1, caseCount=2, errorCount=1)])
         self.assertFalse(summary["complete"])
-        self.assertEqual(summary["errors"][0]["error"], ["boom"])
+        self.assertEqual(summary["errors"][0]["error"], "boom")
+        odd = [row(), dict(schema=1, status="later", model="chair")]
+        summary = summarize(odd + [dict(schema=1, status="complete", fileCount=1, caseCount=1, errorCount=0)])
+        self.assertFalse(summary["complete"], "a status the summary does not know was never counted")
+        self.assertEqual(summary["unknownStatuses"], ["later"])
         self.assertFalse(summarize(capture([row("other")]))["complete"])
 
     def test_a_capture_that_lost_a_file_or_measured_nothing_is_not_complete(self):

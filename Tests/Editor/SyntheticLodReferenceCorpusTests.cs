@@ -43,7 +43,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
                 .Where(p => string.Equals(Path.GetExtension(p), ".fbx", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(p => p, StringComparer.Ordinal).ToArray();
-            Assert.That(files.Length, Is.InRange(1, 256));
+            Assert.That(files.Length, Is.GreaterThan(0), "No FBX under " + root);
             Directory.CreateDirectory(Path.GetDirectoryName(output));
             using var writer = new StreamWriter(new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.Read));
             writer.AutoFlush = true;
