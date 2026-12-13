@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using UnityEngine;
 
@@ -159,6 +160,64 @@ namespace SashaRX.UnityMeshLab
             // A box stands in for a small piece of furniture: never a shell.
             foreach (var (bounds, source) in _boxes)
                 CopyForRooms(source, bounds, false);
+        }
+
+        // A room the rules name whose shell is filed beside it, not under it (Level_Plan's Area_Service: the garage's props under
+        // the room, its walls one model next to it under the same parent): the room has no architecture of its own, and a large
+        // static piece under no room stands round it, its box holding at least HandOverShare of the room's box and at most
+        // HandOverTimes its volume (no mountain, no road). Each such room with its box grown round those pieces, for AssignAreas
+        // to file them under it as its shell. On the main thread, after the geometry is added.
+        public List<(string room, Bounds box)> BareRooms(IEnumerable<(string room, Bounds box)> rooms)
+        {
+            var bare = new List<(string room, Bounds box)>();
+            var shelled = new HashSet<string>(_sources.Where(source => source.kind == ProbeGeometryClass.Architecture && source.area != null)
+                .Select(source => source.area));
+            var wanted = rooms.Where(room => !shelled.Contains(room.room) && Volume(room.box) > 0f).ToList();
+            if (wanted.Count == 0)
+                return bare;
+            var pieces = new List<Bounds>();
+            foreach (var instance in _instances)
+            {
+                var mesh = _meshes[instance.Mesh];
+                bool free = true;
+                for (int submesh = 0; submesh < mesh.Submeshes.Length && free; submesh++)
+                {
+                    var source = _sources[instance.FirstSource + submesh];
+                    free = source.area == null && !source.moves && !source.transparent && source.kind != ProbeGeometryClass.Glass;
+                }
+                if (!free)
+                    continue;
+                var bounds = WorldBounds(mesh.Vertices, instance.Matrix);
+                if (Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z)) >= ShellMinSize)
+                    pieces.Add(bounds);
+            }
+            foreach (var (room, box) in wanted)
+            {
+                var grown = box;
+                bool found = false;
+                foreach (var piece in pieces)
+                {
+                    if (Volume(piece) > HandOverTimes * Volume(box) || Overlap(box, piece) < HandOverShare * Volume(box))
+                        continue;
+                    grown.Encapsulate(piece);
+                    found = true;
+                }
+                if (found)
+                    bare.Add((room, grown));
+            }
+            return bare;
+        }
+
+        // A piece's box holds at least this share of the room's box and is at most this many times its volume.
+        public const float HandOverShare = .8f, HandOverTimes = 8f;
+
+        private static float Volume(Bounds box) => Mathf.Max(0f, box.size.x) * Mathf.Max(0f, box.size.y) * Mathf.Max(0f, box.size.z);
+
+        private static float Overlap(Bounds a, Bounds b)
+        {
+            var min = Vector3.Max(a.min, b.min);
+            var max = Vector3.Min(a.max, b.max);
+            return Volume(new Bounds((min + max) * .5f, max - min));
         }
 
         private void CopyForRooms(int source, Bounds bounds, bool shell)

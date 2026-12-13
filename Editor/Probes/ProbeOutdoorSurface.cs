@@ -114,8 +114,10 @@ namespace SashaRX.UnityMeshLab
         // the ground the player reaches, no wall across it, gets a pair where the shadow crosses it, SunGapSide each way along it.
         // The error's places, MeasureStep apart, pass a blend within a body's width of a shadow's edge, and leave the edges
         // across it 3 to 7 m long; on Level_Plan the share of the player's points with the sun off by over .25 went from 18 % to
-        // 13 % in two passes (a pair at the middle of the edge or a probe on the crossing did less). 0: none; none with a budget.
-        public int SunGapRounds = 2;
+        // 13 % in two passes (a pair at the middle of the edge or a probe on the crossing did less). One by default: on Level_Plan,
+        // after the same rooms, one pass came to 3 054 open-ground probes against two passes' 3 359, and the rooms' places
+        // leaking light to 328 of 16 893 against 338. 0: none; none with a budget.
+        public int SunGapRounds = 1;
         public float SunGapLength = 3f;
         public float SunGapSide = .8f;
         // A crossing of the sun's shadow within this (across, on its level) of one a pass put a pair by before gets none: the

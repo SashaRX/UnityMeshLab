@@ -92,6 +92,53 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(draft.probes.Any(probe => probe.position == new Vector3(5f, 0f, 0f)));
         }
 
+        // Both halves of one calculation go out before either comes in (Codex, PR 880): a new room probe where an old open-space
+        // one stood is taken, not kept out by the old one and then lost with it.
+        [Test]
+        public void ARoomProbeWhereAnOldOpenSpaceProbeStoodSurvivesTakingBothHalves()
+        {
+            var draft = Draft();
+            var spot = new ProbeCandidate { position = Vector3.zero, purpose = ProbeCandidatePurpose.OutdoorLow };
+            draft.TakeResult(new[] { spot }, true);
+
+            int taken = draft.TakeResults(new[] { At(0f) }, null, new[] { new ProbeCandidate { position = new Vector3(16f, 0f, 50f), purpose = ProbeCandidatePurpose.OutdoorLow } });
+
+            Assert.AreEqual(2, taken);
+            Assert.AreEqual(2, draft.probes.Count);
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == Vector3.zero && probe.purpose == ProbeCandidatePurpose.Corner));
+        }
+
+        // What the open space after a calculation of room A stands beside (Codex, PR 880): B's probes and the user's edits in A,
+        // not A's generated ones; and the places where a new probe of A will not be taken.
+        [Test]
+        public void TheOpenSpaceStandsBesideTheRoomProbesTheDraftWillKeep()
+        {
+            var draft = Draft();
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(1f, 1f, 1f), generatedAt = new Vector3(1f, 1f, 1f), zone = "A",
+                purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Generated });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(2f, 1f, 1f), generatedAt = new Vector3(2f, 1f, 2f), zone = "A",
+                purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Moved });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(3.5f, 1f, 2f), generatedAt = new Vector3(3.5f, 1f, 2f), zone = "A",
+                purpose = ProbeCandidatePurpose.PortalLow, origin = ProbeDraftOrigin.Generated });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(21f, 1f, 1f), generatedAt = new Vector3(21f, 1f, 1f), zone = "B",
+                purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Generated });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(1f, 1f, 30f), generatedAt = new Vector3(1f, 1f, 30f),
+                purpose = ProbeCandidatePurpose.OutdoorLow, origin = ProbeDraftOrigin.Generated });
+            draft.deleted.Add(new Vector3(3f, 1f, 1f));
+
+            var (kept, refused, replaced, neighbours) = draft.BesideRooms(new[] { ("A", new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(5f, 3f, 5f))) });
+
+            CollectionAssert.AreEquivalent(new[] { new Vector3(2f, 1f, 1f), new Vector3(21f, 1f, 1f) }, kept.Select(probe => probe.position));
+            CollectionAssert.IsSubsetOf(new[] { new Vector3(2f, 1f, 2f), new Vector3(3f, 1f, 1f), new Vector3(2f, 1f, 1f) }, refused);
+            CollectionAssert.DoesNotContain(refused, new Vector3(1f, 1f, 1f));
+            CollectionAssert.DoesNotContain(refused, new Vector3(1f, 1f, 30f));
+            // Should A's calculation fail (Codex, PR 880), its generated probe stays and joins the open space's context.
+            // The one at A's doorway is marked, so the open space's checks around that doorway keep it (Codex, PR 880).
+            CollectionAssert.AreEqual(new[] { (new Vector3(1f, 1f, 1f), false), (new Vector3(3.5f, 1f, 2f), true) }, replaced["A"]);
+            // B's own probe, which keeps a new probe of B at A's opening out of the draft (CodeRabbit, PR 880).
+            CollectionAssert.AreEqual(new[] { new Vector3(21f, 1f, 1f) }, neighbours["B"]);
+        }
+
         [Test]
         public void MovingThenClosingOneWindowRefreshesItsOuterFaceAndKeepsTheNeighbour()
         {

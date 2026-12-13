@@ -44,6 +44,10 @@ namespace SashaRX.UnityMeshLab
         // The colliders that stop the player on it (a model's: with those under it); -1: not read (a node built by hand), taken
         // as holding one.
         public int colliders = -1;
+        // The box around those colliders, and each one's box (empty: only the box around them is known).
+        public bool hasColliderBounds;
+        public Bounds colliderBounds;
+        public List<Bounds> colliderBoxes = new List<Bounds>();
         // The floor its own slabs and shells stand over: the sum of their boxes' footprints, m².
         public float floor;
         // The box around its own renderers.
@@ -100,6 +104,8 @@ namespace SashaRX.UnityMeshLab
         Strays,
         // Rooms outside the calculation's volume.
         Volume,
+        // Objects that read as rooms by a name or by their contents and are none: too small, or a part of a named room.
+        NotRoom,
     }
 
     internal enum ProbeStructureSeverity : byte { Note, Warning }
@@ -126,8 +132,34 @@ namespace SashaRX.UnityMeshLab
         // A room found by its contents holds a collider that stops the player: meshes with none to stand on or bump into (a
         // tree, a billboard, a background block) are scenery, however large. Rooms the rules name are kept either way.
         public bool NeedsCollider = true;
+        // A found room with no collider of its own takes one filed beside it (a building's collision in a folder next to its
+        // meshes): a collider under the folder this many levels over the room, standing in the room's box by this share of its
+        // own. 0: its own colliders only. A room with fewer folders over it than this takes none: the scene is no folder.
+        public int NeighbourColliderLevels = 1;
+        public float NeighbourColliderShare = .5f;
         // A room's box is at least this wide and this tall, m.
         public float MinRoomSide = 1.5f, MinRoomHeight = 1.8f;
+        // An object named like the rooms beside it is a room only when its box is a room's size too (MinRoomSide, MinRoomHeight):
+        // a car or a fence filed among the rooms is no room. Off: the name alone makes it one.
+        public bool FamilySize = true;
+        // A found room this share of whose box lies in the rooms the rules name is a part of them (a facade, a layer filed beside
+        // the room), no room of its own. 0: off.
+        public float InsideNamed = .5f;
+        // A found room many times larger than the others (HugeTimes) whose box holds the middles of this share of the other rooms
+        // is the ground or the background around them, no room. 0: off.
+        public float HugeHolds = .5f;
+        // A found room is a place a player stands in under a roof: on at least this share of its columns (ProbeSceneStructureReader.PlayerSpace,
+        // read through the colliders that stop the player) a player stands on a floor with room overhead and a roof within reach.
+        // A car, a fence, a closed block, a roof alone, an office whose inside is filled by its collision are none. A found room of
+        // one model (a car, a truck, a block of scenery; its LODs and parts counted once) takes the higher share: a shell cast as
+        // one model is a room when a player stands in most of it. Rooms the rules name are kept either way; with no reading of the colliders (null), off.
+        // On the Level_Plan replica: offices behind the level's perimeter colliders, fences, cars, a roof alone 0-1 %; passable ruins
+        // 8 %; a truck of one model standing high over the ground 50 %; tents, garages, a cafe, the police shell 12-71 %.
+        public float MinPlayerShare = .05f, OneMeshPlayerShare = .6f;
+        // The player as that reading takes it (its height is MinRoomHeight), m; a roof stands within RoofReach over the head; a
+        // box is read on columns at least PlayerColumnStep apart, at most PlayerColumns of them.
+        public float PlayerRadius = .3f, RoofReach = 6f, PlayerColumnStep = 1f;
+        public int PlayerColumns = 64;
         // The floors and shells of a room stand over at least this share of its footprint.
         public float FloorShare = .5f;
         // Two boxes stand apart when less than this share of one lies in the other.
@@ -242,6 +274,105 @@ namespace SashaRX.UnityMeshLab
             return Volume(max - min) / volume;
         }
 
+        // The share of a's box that lies in any of the boxes, each place counted once however many hold it.
+        public static float ShareInAny(Bounds a, IEnumerable<Bounds> boxes)
+        {
+            float volume = Volume(a.size);
+            if (volume <= 0f)
+                return 0f;
+            var clipped = new List<Bounds>();
+            foreach (var b in boxes)
+            {
+                var min = Vector3.Max(a.min, b.min);
+                var max = Vector3.Min(a.max, b.max);
+                if (max.x > min.x && max.y > min.y && max.z > min.z)
+                    clipped.Add(new Bounds((min + max) * .5f, max - min));
+            }
+            if (clipped.Count == 0)
+                return 0f;
+            if (clipped.Count == 1)
+                return Volume(clipped[0].size) / volume;
+            return (float)Math.Min(1.0, UnionVolume(clipped) / volume);
+        }
+
+        // The volume of the boxes' union, over the cells their faces cut space into.
+        // Whether the share of a's box in any of the boxes reaches `share`. The union is measured only when the answer depends on
+        // it: one box holding the share is enough, and boxes whose shares add up to less cannot hold it together.
+        private static bool InsideAny(Bounds a, List<Bounds> boxes, float share)
+        {
+            float sum = 0f;
+            foreach (var box in boxes)
+            {
+                float one = ShareIn(a, box);
+                if (one >= share)
+                    return true;
+                sum += one;
+            }
+            return sum >= share && ShareInAny(a, boxes) >= share;
+        }
+
+        private static double UnionVolume(List<Bounds> boxes)
+        {
+            var xs = Cuts(boxes, 0);
+            var ys = Cuts(boxes, 1);
+            var zs = Cuts(boxes, 2);
+            double covered = 0;
+            for (int x = 0; x + 1 < xs.Count; x++)
+            {
+                for (int y = 0; y + 1 < ys.Count; y++)
+                    covered += (double)(xs[x + 1] - xs[x]) * (ys[y + 1] - ys[y]) * CoveredAlongZ(boxes, (xs[x] + xs[x + 1]) * .5f, (ys[y] + ys[y + 1]) * .5f, zs);
+            }
+            return covered;
+        }
+
+        private static double CoveredAlongZ(List<Bounds> boxes, float x, float y, List<float> zs)
+        {
+            double length = 0;
+            for (int z = 0; z + 1 < zs.Count; z++)
+            {
+                var middle = new Vector3(x, y, (zs[z] + zs[z + 1]) * .5f);
+                if (boxes.Any(box => Inside(box, middle)))
+                    length += zs[z + 1] - zs[z];
+            }
+            return length;
+        }
+
+        private static List<float> Cuts(List<Bounds> boxes, int axis)
+        {
+            var cuts = boxes.SelectMany(box => new[] { box.min[axis], box.max[axis] }).Distinct().ToList();
+            cuts.Sort();
+            return cuts;
+        }
+
+        private static bool Inside(Bounds box, Vector3 point) =>
+            point.x > box.min.x && point.x < box.max.x && point.y > box.min.y && point.y < box.max.y && point.z > box.min.z && point.z < box.max.z;
+
+        // The share of a collider's box that lies in the room's box. Along an axis where the collider is as flat
+        // as a floor or a wall, it only has to stand within Flat of the room's extent; the other axes are shares as
+        // in ShareIn, so a flat collider neither grows past the room nor loses half of itself on the room's face.
+        public static float ColliderShareIn(Bounds collider, Bounds room)
+        {
+            const float Flat = .05f;
+            float share = 1f;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float min = collider.min[axis], max = collider.max[axis];
+                float roomMin = room.min[axis], roomMax = room.max[axis];
+                if (max - min <= Flat)
+                {
+                    float middle = (min + max) * .5f;
+                    if (middle < roomMin - Flat || middle > roomMax + Flat)
+                        return 0f;
+                    continue;
+                }
+                float overlap = Mathf.Min(max, roomMax) - Mathf.Max(min, roomMin);
+                if (overlap <= 0f)
+                    return 0f;
+                share *= overlap / (max - min);
+            }
+            return share;
+        }
+
         private static float Volume(Vector3 size) => Mathf.Max(0f, size.x) * Mathf.Max(0f, size.y) * Mathf.Max(0f, size.z);
 
         private static float Footprint(Bounds bounds) => bounds.size.x * bounds.size.z;
@@ -252,6 +383,8 @@ namespace SashaRX.UnityMeshLab
         private struct Total
         {
             public int renderers, walls, slabs, shells, baked, rooms, shellNamed;
+            // The models under it (a model is one however many LODs and parts it holds).
+            public int models;
             // Colliders that stop the player; a node built by hand counts as one.
             public int colliders;
             public float floor;
@@ -261,7 +394,10 @@ namespace SashaRX.UnityMeshLab
             public int Pieces => walls + slabs + shells;
         }
 
-        public static ProbeStructureReport Analyse(IReadOnlyList<ProbeStructureNode> nodes, ProbeStructureSettings settings = null)
+        // playerShare: for a box, the share of its columns where a player stands under a roof (ProbeSceneStructureReader.PlayerSpace),
+        // asked only for the found rooms; null: not read, no room dropped by it.
+        public static ProbeStructureReport Analyse(IReadOnlyList<ProbeStructureNode> nodes, ProbeStructureSettings settings = null,
+            Func<Bounds, float> playerShare = null)
         {
             settings = settings ?? new ProbeStructureSettings();
             var report = new ProbeStructureReport();
@@ -289,6 +425,8 @@ namespace SashaRX.UnityMeshLab
                 var node = nodes[i];
                 ref var total = ref totals[i];
                 total.renderers += node.renderers;
+                if (node.model)
+                    total.models++;
                 total.colliders += node.colliders < 0 ? 1 : node.colliders;
                 total.walls += node.walls;
                 total.slabs += node.slabs;
@@ -305,6 +443,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 ref var up = ref totals[node.parent];
                 up.renderers += total.renderers;
+                up.models += total.models;
                 up.colliders += total.colliders;
                 up.walls += total.walls;
                 up.slabs += total.slabs;
@@ -327,10 +466,58 @@ namespace SashaRX.UnityMeshLab
                     return false;
                 if (total.Pieces < settings.MinShellPieces && total.shells == 0)
                     return false;
-                // Rooms the rules name, and what holds them, stand with or without a collider.
-                if (settings.NeedsCollider && total.colliders == 0 && !nodes[i].room && total.rooms == 0)
+                if (total.floor < settings.FloorShare * size.x * size.z)
                     return false;
-                return total.floor >= settings.FloorShare * size.x * size.z;
+                // Rooms the rules name, and what holds them, stand with or without a collider.
+                return !settings.NeedsCollider || total.colliders > 0 || nodes[i].room || total.rooms > 0 || NeighbourCollider(i);
+            }
+
+            // Whether a collider filed outside the object, under the folder NeighbourColliderLevels over it, stands in its box.
+            var withColliders = new List<int>();
+            for (int i = 0; i < count; i++)
+            {
+                if (nodes[i].colliders > 0 && nodes[i].hasColliderBounds)
+                    withColliders.Add(i);
+            }
+            var neighbourKnown = new Dictionary<int, bool>();
+            bool NeighbourCollider(int i)
+            {
+                if (settings.NeighbourColliderLevels <= 0 || withColliders.Count == 0)
+                    return false;
+                if (neighbourKnown.TryGetValue(i, out bool known))
+                    return known;
+                int scope = i;
+                for (int level = 0; level < settings.NeighbourColliderLevels && scope >= 0; level++)
+                    scope = nodes[scope].parent;
+                // Past the scene's root there is no folder to look in: the whole scene is not the room's neighbour.
+                if (scope < 0)
+                {
+                    neighbourKnown[i] = false;
+                    return false;
+                }
+                var box = totals[i].bounds;
+                bool found = false;
+                foreach (int other in withColliders)
+                {
+                    if (other == i || Under(other, i, nodes) || !Under(other, scope, nodes))
+                        continue;
+                    // Each collider on its own: one object may hold the collision of several rooms.
+                    var boxes = nodes[other].colliderBoxes;
+                    if (boxes.Count > 0 ? boxes.Any(collider => ColliderShareIn(collider, box) >= settings.NeighbourColliderShare)
+                        : ColliderShareIn(nodes[other].colliderBounds, box) >= settings.NeighbourColliderShare)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                neighbourKnown[i] = found;
+                return found;
+            }
+
+            bool RoomSized(int i)
+            {
+                var size = totals[i].bounds.size;
+                return size.y >= settings.MinRoomHeight && Mathf.Min(size.x, size.z) >= settings.MinRoomSide;
             }
 
             // Whether an object holds meshes and is no single model: a folder of the hierarchy.
@@ -420,6 +607,7 @@ namespace SashaRX.UnityMeshLab
 
             // Named like the rooms beside it: a folder that read as no room among rooms that share the start of its name.
             var empty = new List<int>();
+            var small = new List<int>();
             foreach (var siblings in report.Groups.Select(parent => children[parent]).Concat(new[] { roots }))
             {
                 var heads = siblings.Where(roomOf.ContainsKey).Select(room => HeadOf(nodes[room].name)).Where(head => head.Length > 0)
@@ -437,9 +625,28 @@ namespace SashaRX.UnityMeshLab
                         empty.Add(sibling);
                         continue;
                     }
+                    if (settings.FamilySize && totals[sibling].hasBounds && !RoomSized(sibling))
+                    {
+                        small.Add(sibling);
+                        continue;
+                    }
                     roomOf[sibling] = ProbeStructureReason.FamilyName;
                     strays.Remove(sibling);
                 }
+            }
+
+            var dropped = Drop(roomOf, totals, settings);
+            foreach (int node in dropped.huge.Select(huge => huge.node).Concat(dropped.inside))
+            {
+                roomOf.Remove(node);
+                strays.Add(node);
+            }
+            // After the huge and the inside are judged with them all: a car among the rooms still counts in the median footprint.
+            var closed = Closed(roomOf, totals, settings, playerShare);
+            foreach (var (node, _) in closed)
+            {
+                roomOf.Remove(node);
+                strays.Add(node);
             }
 
             foreach (var pair in roomOf.OrderBy(pair => pair.Key))
@@ -448,7 +655,125 @@ namespace SashaRX.UnityMeshLab
             report.Prefix = PrefixOf(report.Rooms, nodes);
             report.Containers = Containers(report.Rooms, children, nodes, totals, report.ShellNodes);
             Problems(report, nodes, totals, nested, empty, settings);
+            Dropped(report, nodes, small, dropped, settings);
+            Closed(report, nodes, closed, settings);
             return report;
+        }
+
+        // The found rooms no player stands in under a roof: a car, a fence, a closed block. The rules' own rooms are never dropped.
+        private static List<(int node, float share)> Closed(Dictionary<int, ProbeStructureReason> roomOf, Total[] totals, ProbeStructureSettings settings,
+            Func<Bounds, float> playerShare)
+        {
+            var closed = new List<(int node, float share)>();
+            if (playerShare == null)
+                return closed;
+            foreach (int room in roomOf.Keys.Where(room => roomOf[room] != ProbeStructureReason.Named && totals[room].hasBounds).OrderBy(room => room).ToList())
+            {
+                float share = playerShare(totals[room].bounds);
+                // Not read (no collider anywhere near, a box out of the physics' reach): no verdict.
+                if (float.IsNaN(share) || share < 0f)
+                    continue;
+                // One model, however many LODs or parts its renderers are (Codex, PR 881).
+                float least = totals[room].models <= 1 ? settings.OneMeshPlayerShare : settings.MinPlayerShare;
+                if (share < least)
+                    closed.Add((room, share));
+            }
+            return closed;
+        }
+
+        private static void Closed(ProbeStructureReport report, IReadOnlyList<ProbeStructureNode> nodes, List<(int node, float share)> closed,
+            ProbeStructureSettings settings)
+        {
+            if (closed.Count == 0)
+                return;
+            string listed = string.Join(", ", closed.Take(settings.Listed).Select(room => $"{nodes[room.node].name} ({Mathf.RoundToInt(room.share * 100f)}%)"));
+            string more = closed.Count > settings.Listed ? $" and {closed.Count - settings.Listed} more" : "";
+            report.Problems.Add(new ProbeStructureProblem
+            {
+                kind = ProbeStructureProblemKind.NotRoom, severity = ProbeStructureSeverity.Note, nodes = closed.Select(room => room.node).ToList(),
+                text = $"No player stands in them under a roof, so not taken as rooms (a car, a fence, a closed building): {listed}{more}. "
+                    + "The share is of the box's columns where a player fits on a floor with a roof over the head.",
+            });
+        }
+
+        // The found rooms that are none: the ground or background around the rooms (huge, holding the others' middles), and
+        // parts of the rooms the rules name (lying in their boxes). The rules' own rooms are never dropped.
+        private static ((int node, int holds, int of)[] huge, List<int> inside) Drop(Dictionary<int, ProbeStructureReason> roomOf,
+            Total[] totals, ProbeStructureSettings settings)
+        {
+            var boxed = roomOf.Keys.Where(room => totals[room].hasBounds).OrderBy(room => room).ToList();
+            var holding = Holding(boxed, totals, settings);
+            // Dropping takes four rooms to judge by; a named room's exemption as the surroundings only the two inside it.
+            var huge = boxed.Count < 4 ? Array.Empty<(int node, int holds, int of)>()
+                : holding.Where(pair => roomOf[pair.node] != ProbeStructureReason.Named).ToArray();
+            var inside = new List<int>();
+            if (settings.InsideNamed > 0f)
+            {
+                // A named room around all the others is their surroundings: what lies in it is no part of it.
+                var named = boxed.Where(room => roomOf[room] == ProbeStructureReason.Named && holding.All(pair => pair.node != room))
+                    .Select(room => totals[room].bounds).ToList();
+                // Named boxes may overlap: the part of the room in any of them counts once.
+                inside.AddRange(boxed.Where(room => roomOf[room] != ProbeStructureReason.Named && huge.All(pair => pair.node != room)
+                    && InsideAny(totals[room].bounds, named, settings.InsideNamed)));
+            }
+            return (huge, inside);
+        }
+
+        // The rooms many times larger than the others whose boxes hold most of the others' middles: the ground or the
+        // background around them, whether the rules name it or not.
+        private static List<(int node, int holds, int of)> Holding(List<int> boxed, Total[] totals, ProbeStructureSettings settings)
+        {
+            var holding = new List<(int node, int holds, int of)>();
+            if (settings.HugeHolds <= 0f || boxed.Count < 3)
+                return holding;
+            var areas = boxed.Select(room => Footprint(totals[room].bounds)).OrderBy(area => area).ToList();
+            float median = areas[areas.Count / 2];
+            if (median <= 0f)
+                return holding;
+            foreach (int room in boxed)
+            {
+                var box = totals[room].bounds;
+                if (Footprint(box) < settings.HugeTimes * median)
+                    continue;
+                // In space, not over the footprint alone: a hall's box does not hold the rooms on the floors over it.
+                int holds = boxed.Count(other => other != room && box.Contains(totals[other].bounds.center));
+                if (holds >= settings.HugeHolds * (boxed.Count - 1))
+                    holding.Add((room, holds, boxed.Count - 1));
+            }
+            return holding;
+        }
+
+        private static void Dropped(ProbeStructureReport report, IReadOnlyList<ProbeStructureNode> nodes, List<int> small,
+            ((int node, int holds, int of)[] huge, List<int> inside) dropped, ProbeStructureSettings settings)
+        {
+            string Names(IEnumerable<int> of)
+            {
+                var all = of.ToList();
+                string listed = string.Join(", ", all.Take(settings.Listed).Select(index => nodes[index].name));
+                return all.Count > settings.Listed ? $"{listed} and {all.Count - settings.Listed} more" : listed;
+            }
+            if (dropped.huge.Length > 0)
+            {
+                string listed = string.Join(", ", dropped.huge.Take(settings.Listed).Select(huge => $"{nodes[huge.node].name} (holds {huge.holds} of {huge.of})"));
+                string more = dropped.huge.Length > settings.Listed ? $" and {dropped.huge.Length - settings.Listed} more" : "";
+                report.Problems.Add(new ProbeStructureProblem
+                {
+                    kind = ProbeStructureProblemKind.Huge, severity = ProbeStructureSeverity.Warning, nodes = dropped.huge.Select(huge => huge.node).ToList(),
+                    text = $"Read as the ground or background around the rooms, not as rooms: {listed}{more}. Their boxes hold most of the other rooms.",
+                });
+            }
+            if (dropped.inside.Count > 0)
+                report.Problems.Add(new ProbeStructureProblem
+                {
+                    kind = ProbeStructureProblemKind.NotRoom, severity = ProbeStructureSeverity.Note, nodes = dropped.inside.ToList(),
+                    text = $"Lying in the rooms the rules name, so read as their parts, not as rooms: {Names(dropped.inside)}.",
+                });
+            if (small.Count > 0)
+                report.Problems.Add(new ProbeStructureProblem
+                {
+                    kind = ProbeStructureProblemKind.NotRoom, severity = ProbeStructureSeverity.Note, nodes = small.ToList(),
+                    text = $"Named like the rooms beside them but lower or narrower than a room, so not taken: {Names(small)}.",
+                });
         }
 
         private static void Add(ref Total total, Bounds bounds)

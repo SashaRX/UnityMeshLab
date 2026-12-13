@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab
             + "area. It asks nothing by itself. A room in one of your zones confirms the zone. A New room is a covered place no zone holds: "
             + "make it a zone, Save as Rooms Area, or leave it (a stall, a truck's bed) and the open space keeps it as covered street. A room "
             + "over several zones means a zone's edge is no wall there";
-        const string CalculateFoundHelp = "Calculate the rooms found here as the Rooms step calculates the scene's rooms: each room is its box, and the "
+        const string CalculateFoundHelp = "Calculate the rooms found here as Calculate calculates the scene's rooms: each room is its box, and the "
             + "geometry under no room inside a box is the room's. The result replaces the open space's; take it into the draft as a room's.";
         // Rooms listed under the result; the rest are counted.
         const int FoundRoomsListed = 12;
@@ -154,6 +154,9 @@ namespace SashaRX.UnityMeshLab
                     + "Open to the sky, closed to the player, or too small.");
         }
 
+        // The open ground a result read: an open space's, or the one calculated after the rooms.
+        static ProbeOutdoorSurface SurfaceOf(ProbeRunResult of) => (of?.Outdoor ?? of?.OpenSpace?.Outdoor)?.Surface;
+
         // The result whose open space was read with no rooms named: its found rooms are calculated by the same rules.
         ProbeRunResult classifiedResult;
 
@@ -163,7 +166,7 @@ namespace SashaRX.UnityMeshLab
         // Space result of the tab's own scope leaves out the rooms it names); its rooms found as soon as it ends.
         void FindRoomsAutomatically()
         {
-            if (FoundRoomsClassified && result?.Outdoor?.Surface != null)
+            if (FoundRoomsClassified && SurfaceOf(result) != null)
             {
                 FindRooms();
                 return;
@@ -181,7 +184,7 @@ namespace SashaRX.UnityMeshLab
             if (!findRoomsWhenDone)
                 return;
             findRoomsWhenDone = false;
-            if (result?.Outdoor?.Surface == null)
+            if (SurfaceOf(result) == null)
                 return;
             classifiedResult = result;
             state.step = (int)Step.Areas;
@@ -212,7 +215,7 @@ namespace SashaRX.UnityMeshLab
         void FindRooms()
         {
             var of = result;
-            var surface = of?.Outdoor?.Surface;
+            var surface = SurfaceOf(of);
             if (surface == null)
                 return;
             float column = surface.ColumnSize;

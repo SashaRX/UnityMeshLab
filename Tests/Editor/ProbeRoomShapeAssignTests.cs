@@ -248,5 +248,49 @@ namespace SashaRX.UnityMeshLab.Tests
                 Object.DestroyImmediate(draft);
             }
         }
+        // Level_Plan's Area_Service: the rules name the room, its props are under it, the garage's walls are one model beside it
+        // under the same parent ("No architecture found"). The model standing round the room is handed over as its shell; a
+        // mountain round everything and a room with walls of its own are left as they are.
+        [Test]
+        public void ANamedRoomWhoseWallsStandBesideItTakesThem()
+        {
+            var snapshot = new ProbeGeometrySnapshot();
+            var props = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(5f, 3f, 5f));
+            Block(snapshot, "Garage/Area_Service/Crate", new Bounds(new Vector3(1f, .5f, 1f), Vector3.one), "Area_Service", ProbeGeometryClass.Furniture);
+            Block(snapshot, "Garage/garage_service", new Bounds(new Vector3(0f, 1.75f, 0f), new Vector3(6f, 3.5f, 6f)), null, ProbeGeometryClass.Furniture);
+            Block(snapshot, "Mountain", new Bounds(new Vector3(0f, 0f, 0f), new Vector3(200f, 50f, 200f)), null, ProbeGeometryClass.Furniture);
+            var other = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(5.5f, 3f, 5.5f));
+            Block(snapshot, "Area_Walled/Shell", other, "Area_Walled", ProbeGeometryClass.Architecture);
+
+            var bare = snapshot.BareRooms(new[] { ("Area_Service", props), ("Area_Walled", other) });
+
+            Assert.AreEqual(1, bare.Count, "Only the room with no shell of its own");
+            Assert.AreEqual("Area_Service", bare[0].room);
+            Assert.AreEqual(6f, bare[0].box.size.x, .001f, "Grown round the garage, not the mountain");
+            snapshot.AssignAreas(bare);
+            var triangles = Build(snapshot);
+            var garage = triangles.Where(triangle => snapshot.Sources[triangle.source].path == "Garage/garage_service").ToList();
+            Assert.IsNotEmpty(garage);
+            Assert.IsTrue(garage.All(triangle => AreaOf(snapshot, triangle) == "Area_Service"
+                && snapshot.Sources[triangle.source].kind == ProbeGeometryClass.Architecture), "The garage is the room's shell");
+            Assert.IsTrue(triangles.Where(triangle => snapshot.Sources[triangle.source].path == "Mountain").All(triangle => AreaOf(snapshot, triangle) == null),
+                "The mountain's faces lie outside the room's box");
+        }
+
+        // A box as a mesh of 12 triangles under one source.
+        static void Block(ProbeGeometrySnapshot snapshot, string path, Bounds box, string area, ProbeGeometryClass kind)
+        {
+            var min = box.min;
+            var max = box.max;
+            var vertices = new Vector3[8];
+            for (int i = 0; i < 8; i++)
+                vertices[i] = new Vector3((i & 1) == 0 ? min.x : max.x, (i & 2) == 0 ? min.y : max.y, (i & 4) == 0 ? min.z : max.z);
+            var triangles = new[] { 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5 };
+            int mesh = snapshot.AddMesh(vertices, new[] { triangles });
+            snapshot.AddInstance(mesh, Matrix4x4.identity, new[] { new ProbeGeometrySource
+            {
+                path = path, area = area, kind = kind, architecture = kind == ProbeGeometryClass.Architecture,
+            } });
+        }
     }
 }
