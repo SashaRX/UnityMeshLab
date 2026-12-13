@@ -578,7 +578,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 var settings = new ProbeOutdoorSettings
                 {
                     SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 6, PairsPerRound = 40, Prune = false,
-                    RoundSpacing = roundSpacing, SunGapSpacing = gapSpacing,
+                    // Two passes: the second pass's crossings are the ones the spacing leaves out here.
+                    RoundSpacing = roundSpacing, SunGapSpacing = gapSpacing, SunGapRounds = 2,
                 };
                 var scene = Ground(out int ground);
                 scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);

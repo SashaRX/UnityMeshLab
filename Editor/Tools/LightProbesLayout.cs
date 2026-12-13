@@ -1,6 +1,7 @@
 // LightProbesLayout.cs — the Light Probes tab's frame: the steps in a list on the left, each with its state and the action
-// that belongs to it, and the chosen step beside it (UiSteps); the Rooms and Open Space steps as a column of settings (a few
-// plain ones, the action, the rest under Fine-tuning) and the pane of what they work on and give (UiColumns).
+// that belongs to it, and the chosen step beside it (UiSteps); the Calculate step (the rooms, then the open space around them)
+// as a column of settings (a few plain ones, the action, the rest under Fine-tuning) and the pane of what it works on and
+// gives (UiColumns).
 
 using System;
 using System.Collections.Generic;
@@ -13,8 +14,8 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class LightProbesTool
     {
-        // The steps in the order the work goes (the enum's values are saved: Open Space was added last).
-        static readonly Step[] StepOrder = { Step.Areas, Step.Calculate, Step.OpenSpace, Step.Draft, Step.Bake, Step.Groups };
+        // The steps in the order the work goes (the enum's values are saved: Open Space, now part of Calculate, is shown as it).
+        static readonly Step[] StepOrder = { Step.Areas, Step.Calculate, Step.Draft, Step.Bake, Step.Groups };
 
         // What the widths the user gave the list of steps and a step's settings column are kept under.
         const string StepsKey = "LightProbes.Steps", ColumnsKey = "LightProbes.Columns";
@@ -50,6 +51,8 @@ namespace SashaRX.UnityMeshLab
 
         void DrawStepFrame(bool running)
         {
+            if ((Step)state.step == Step.OpenSpace)
+                state.step = (int)Step.Calculate;
             var steps = new UiStep[StepOrder.Length];
             for (int i = 0; i < steps.Length; i++)
                 steps[i] = StepInList(StepOrder[i], running);
@@ -62,12 +65,7 @@ namespace SashaRX.UnityMeshLab
             var step = (Step)state.step;
             if (step == Step.Calculate)
             {
-                UiColumns.Draw(ColumnsKey, ref scroll, () => DrawRoomsSettings(running), () => DrawRoomsPane(running), width);
-                return;
-            }
-            if (step == Step.OpenSpace)
-            {
-                UiColumns.Draw(ColumnsKey, ref scroll, () => DrawOpenSpaceSettings(running), () => DrawOpenSpacePane(running), width);
+                UiColumns.Draw(ColumnsKey, ref scroll, () => DrawCalculateSettings(running), () => DrawCalculatePane(running), width);
                 return;
             }
             if (step == Step.Bake)
@@ -105,11 +103,9 @@ namespace SashaRX.UnityMeshLab
                 case Step.Areas:
                     return AreasSummary(Areas().areas);
                 case Step.Calculate:
-                    string rooms = $"{TickedRooms()} ticked";
-                    return result != null && result.Outdoor == null ? $"{rooms}, result {result.Accepted.Count()}" : rooms;
-                case Step.OpenSpace:
-                    string scope = ScopeName(EffectiveScope());
-                    return result != null && result.Outdoor != null ? $"{scope}, result {result.Accepted.Count()}" : scope;
+                    int ticked = TickedRooms();
+                    string asked = ticked > 0 ? $"{ticked} rooms + open space" : "open space";
+                    return result != null ? $"{asked}, result {result.Accepted.Count()}" : asked;
                 case Step.Draft:
                     return draft != null && draft.probes.Count > 0 ? MeshValidation.Plural(draft.probes.Count, "probe", "probes") : "empty";
                 case Step.Bake:
@@ -133,10 +129,9 @@ namespace SashaRX.UnityMeshLab
             switch (step)
             {
                 case Step.Areas: return "1  Areas";
-                case Step.Calculate: return "2  Rooms";
-                case Step.OpenSpace: return "3  Open Space";
-                case Step.Draft: return "4  Draft";
-                case Step.Bake: return "5  After a Bake";
+                case Step.Calculate: return "2  Calculate";
+                case Step.Draft: return "3  Draft";
+                case Step.Bake: return "4  After a Bake";
                 default: return "Groups";
             }
         }
@@ -146,8 +141,7 @@ namespace SashaRX.UnityMeshLab
             switch (step)
             {
                 case Step.Areas: return "What of the scene is a street, a group of rooms, or left out";
-                case Step.Calculate: return "Probes inside the buildings, room by room";
-                case Step.OpenSpace: return "Probes on the open ground outside the rooms";
+                case Step.Calculate: return "Probes inside the ticked rooms, then on the open ground outside them";
                 case Step.Draft: return "Take a result, edit it in the Scene view, write it to a LightProbeGroup";
                 case Step.Bake: return "After a bake: dark probes, how well the probes predict each other";
                 default: return "Every LightProbeGroup of the scene";
@@ -164,14 +158,8 @@ namespace SashaRX.UnityMeshLab
             };
             if (step == Step.Calculate)
             {
-                entry.Action = "Calculate Rooms";
-                entry.ActionTooltip = "Calculate the probes of the ticked rooms. " + SceneNotChanged;
-                entry.ActionBlockedBy = RoomsBlockedBy(running, TickedRooms());
-            }
-            else if (step == Step.OpenSpace)
-            {
-                entry.Action = "Calculate Open Space";
-                entry.ActionTooltip = $"Calculate the probes of the open space: {ScopeName(EffectiveScope())}. " + SceneNotChanged;
+                entry.Action = "Calculate";
+                entry.ActionTooltip = CalculateTooltip();
                 entry.ActionBlockedBy = running ? RunningReason : null;
             }
             return entry;
@@ -181,8 +169,8 @@ namespace SashaRX.UnityMeshLab
         // baked probes (the tab's job) on After a Bake.
         float? StepProgress(Step step)
         {
-            if (run != null)
-                return step == (runIsOutdoor ? Step.OpenSpace : Step.Calculate) ? run.Progress : (float?)null;
+            if (step == Step.Calculate)
+                return run?.Progress;
             return step == Step.Bake && Busy ? UvProgress.Current.fraction : (float?)null;
         }
 
@@ -195,9 +183,7 @@ namespace SashaRX.UnityMeshLab
                     // The areas are optional: without them the whole scene is taken.
                     return Areas().areas.Any(area => area.enabled) ? UiState.Ok : UiState.Skipped;
                 case Step.Calculate:
-                    return RunState(false, running);
-                case Step.OpenSpace:
-                    return RunState(true, running);
+                    return RunState(running);
                 case Step.Draft:
                     return draft != null && draft.probes.Count > 0 ? UiState.Ok : UiState.NotRun;
                 case Step.Bake:
@@ -207,12 +193,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // One of the two calculations: going on, not made, made before the scene changed, made with places to look at, or fine.
-        UiState RunState(bool outdoor, bool running)
+        // The calculation: going on, not made, made before the scene changed, made with places to look at, or fine.
+        UiState RunState(bool running)
         {
             if (running)
-                return runIsOutdoor == outdoor ? UiState.Running : UiState.NotRun;
-            if (result == null || (result.Outdoor != null) != outdoor)
+                return UiState.Running;
+            if (result == null)
                 return UiState.NotRun;
             if (sceneChanged)
                 return UiState.Stale;
@@ -244,41 +230,47 @@ namespace SashaRX.UnityMeshLab
         {
             SelectStep(step);
             if (step == Step.Calculate)
-                Later(StartRun);
-            else if (step == Step.OpenSpace)
-                Later(StartOutdoorRun);
+                Later(StartCalculation);
         }
 
         int TickedRooms() => zones != null && zonesScene == SceneManager.GetActiveScene() ? state.zones.Count(zones.ContainsKey) : state.zones.Count;
 
-        // Why Calculate Rooms cannot be pressed now; null when it can.
-        static string RoomsBlockedBy(bool running, int ticked)
+        // What Calculate does now, in words: the ticked rooms, then the open ground.
+        string CalculateTooltip()
         {
-            if (running)
-                return RunningReason;
-            return ticked == 0 ? "Tick rooms in the list first." : null;
+            int ticked = TickedRooms();
+            string ground = ScopeName(EffectiveScope());
+            return (ticked > 0 ? $"Calculate the probes of the {MeshValidation.Plural(ticked, "ticked room", "ticked rooms")}, then of the open space: {ground}."
+                    : $"No room is ticked: calculate the probes of the open space: {ground}.")
+                + " One result; Take Result into the Draft brings both in. " + SceneNotChanged;
         }
 
-        // ── Rooms ──
+        // ── Calculate ──
 
-        void DrawRoomsSettings(bool running)
+        void DrawCalculateSettings(bool running)
         {
-            UiStatus.Note("Probes inside the buildings. Each ticked room's free space is found, probes go to its openings, corners and furniture, and "
-                + "the ones the others predict are taken out. Rooms too large for one grid are calculated one at a time and put together.");
+            UiStatus.Note("Probes inside the ticked rooms, then on the open ground outside them, in one calculation. In a room: its free space is "
+                + "found, probes go to its openings, corners and furniture, and the ones the others predict are taken out; a room too large for "
+                + "one grid is calculated at a coarser voxel. Outside: a sparse start, then pairs where the light the player would see is wrong.");
             UiSection.Draw("Player", DrawPlayerSettings, "Who the probes are for: where the player can get and stand, and what stops the light");
+            // Where: an explicit choice, so a forgotten selection does not narrow the run.
+            UiSection.Draw("Open ground", DrawGround, "The open ground calculated after the rooms");
+            // How many: a preset over the settings that decide the number of probes.
+            UiSection.Draw("Open ground density", DrawDensity, "Sparse: fewer probes, small shadows (a car, a skip) blur on whoever walks by. Dense: "
+                + "more probes, sharper small shadows. Sets the places allowed to fail and how close new pairs may stand (Fine-tuning)");
             UiSection.Gap();
             int ticked = TickedRooms();
-            if (UiActions.Primary(ticked == 0 ? "Calculate Rooms" : $"Calculate {MeshValidation.Plural(ticked, "Room", "Rooms")}",
-                    "Calculate the probes of the ticked rooms. " + SceneNotChanged, RoomsBlockedBy(running, ticked)))
-                Later(StartRun);
+            if (UiActions.Primary(ticked == 0 ? "Calculate Open Space" : $"Calculate {MeshValidation.Plural(ticked, "Room", "Rooms")} + Open Space",
+                    CalculateTooltip(), running ? RunningReason : null))
+                Later(StartCalculation);
             UiSection.Gap();
-            DrawRoomTuning();
+            DrawTuning();
         }
 
-        // What the step works on and gives: the result of the last calculation of rooms over the rooms themselves.
-        void DrawRoomsPane(bool running)
+        // What the step works on and gives: the result of the last calculation over the rooms themselves.
+        void DrawCalculatePane(bool running)
         {
-            if (result == null || result.Outdoor != null || running)
+            if (result == null || running)
             {
                 DrawZones();
                 return;
@@ -316,25 +308,38 @@ namespace SashaRX.UnityMeshLab
                 + "both sides is one (a reception window, a glazed partition).", state.glassIsolates);
         }
 
-        void DrawRoomTuning()
+        // Both engines' detail settings under one fold: the rooms' sections, then the open ground's.
+        void DrawTuning()
         {
             var fresh = new State();
             bool isDefault = Mathf.Approximately(state.cellSize, fresh.cellSize) && Mathf.Approximately(state.margin, fresh.margin)
                 && Mathf.Approximately(state.proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(state.minSpacing, fresh.minSpacing)
                 && Mathf.Approximately(state.redundancyError, fresh.redundancyError)
-                && Mathf.Approximately(state.fillSpacing, fresh.fillSpacing) && state.lightSources == fresh.lightSources;
-            if (!UiSection.Tuning(ref state.showRoomTuning, isDefault, state.ResetRoomTuning))
+                && Mathf.Approximately(state.fillSpacing, fresh.fillSpacing) && state.lightSources == fresh.lightSources
+                && Mathf.Approximately(state.outdoorSpacing, fresh.outdoorSpacing) && Mathf.Approximately(state.outdoorTarget, fresh.outdoorTarget)
+                && state.outdoorBudget == fresh.outdoorBudget && state.outdoorRefine == fresh.outdoorRefine && state.OutdoorIsDefault();
+            if (!UiSection.Tuning(ref state.showRoomTuning, isDefault, () =>
+                {
+                    state.ResetRoomTuning();
+                    state.ResetOutdoorTuning();
+                }))
                 return;
-            UiSection.Draw("Space", () =>
+            DrawRoomTuning();
+            DrawOutdoorTuning();
+        }
+
+        void DrawRoomTuning()
+        {
+            UiSection.Draw("Rooms: space", () =>
             {
                 state.cellSize = Tune("Voxel size, m", "Precision of the space calculation. Half the size is about eight times slower.", state.cellSize, .025f, .2f);
                 state.margin = Tune("Look around rooms, m", "How much of the neighbouring rooms is taken in, to check that light does not leak through walls",
                     state.margin, 0f, 4f);
             }, "How the rooms' free space is found");
-            UiSection.Draw("Objects", () =>
+            UiSection.Draw("Rooms: objects", () =>
                 state.proxyMaxSize = Tune("As boxes up to, m", "Objects no larger than this on every axis count as solid boxes. 0: off", state.proxyMaxSize, 0f, 1.5f),
                 "Furniture and props");
-            UiSection.Draw("Volume and lamps", () =>
+            UiSection.Draw("Rooms: volume and lamps", () =>
             {
                 state.fillSpacing = Tune("Fill every, m",
                     "The open middle of a room gets a probe wherever a place is further than this from every other probe of the room. "
@@ -343,11 +348,13 @@ namespace SashaRX.UnityMeshLab
                 state.lightSources = UiFields.Check("Unity lamps",
                     "A probe in the pool of light of every baked point, spot and area light of the rooms: on the lamp's axis, between it and what it "
                     + "lights. Realtime lights and the sun get none.", state.lightSources);
-                state.bakeryLightSources = UiFields.Check("Bakery lights",
-                    "Include active Bakery Point and Light Mesh components, even when Unity lamps are off. Uses their cutoff and emitting axis; "
-                    + "this shared switch also controls Open Space's sun. Section resets leave it unchanged. No Bakery installation required.", state.bakeryLightSources);
+                state.bakeryLights = UiFields.Check("Bakery lights",
+                    "Where the scene has Bakery's components: a probe at each active Bakery Point and Light Mesh as at a Unity lamp (by its cutoff "
+                    + "and emitting axis, even with Unity lamps off), and Bakery's strongest directional light as the open ground's sun (else "
+                    + "the Unity sun). A scene without them is not changed by it. Defaults leave it unchanged. No Bakery installation required.",
+                    state.bakeryLights);
             }, "Probes where no wall, opening or object puts one");
-            UiSection.Draw("Thinning", () =>
+            UiSection.Draw("Rooms: thinning", () =>
             {
                 state.minSpacing = Tune("Min probe distance, m", "Probes of one room in line of sight closer than this are redundant", state.minSpacing, .1f, 1.5f);
                 state.redundancyError = Tune("Redundancy tolerance",
@@ -356,7 +363,7 @@ namespace SashaRX.UnityMeshLab
             }, "Which probes are taken out as redundant");
         }
 
-        // ── Open Space ──
+        // ── The open ground ──
 
         OutdoorScope EffectiveScope()
         {
@@ -389,39 +396,6 @@ namespace SashaRX.UnityMeshLab
                 default:
                     return "everything outside the rooms";
             }
-        }
-
-        void DrawOpenSpaceSettings(bool running)
-        {
-            UiStatus.Note("Probes on the open ground outside the rooms. A sparse start, then pairs (one low over the ground, one at head height) "
-                + "where the light the player would see is wrong, then the probes no place needs are taken out.");
-            // Where: an explicit choice, so a forgotten selection does not narrow the run.
-            UiSection.Draw("Ground", DrawGround, "The open ground the calculation takes");
-            // How many: a preset over the settings that decide the number of probes.
-            UiSection.Draw("Density", DrawDensity, "Sparse: fewer probes, small shadows (a car, a skip) blur on whoever walks by. Dense: more probes, "
-                + "sharper small shadows. Sets the places allowed to fail and how close new pairs may stand (Fine-tuning)");
-            UiSection.Gap();
-            if (UiActions.Primary("Calculate Open Space", $"Calculate the probes of the open space: {ScopeName(EffectiveScope())}. " + SceneNotChanged
-                    + " Take Result in Draft brings the probes into the draft.", running ? RunningReason : null))
-                Later(StartOutdoorRun);
-            UiSection.Gap();
-            DrawOutdoorTuning();
-        }
-
-        // The result of the last calculation of the open space, or what will fill the pane.
-        void DrawOpenSpacePane(bool running)
-        {
-            if (result == null || result.Outdoor == null || running)
-            {
-                UiEmptyState.Draw(running ? "The calculation is running" : "No result yet",
-                    "Calculate Open Space fills this pane: the probes by what they are for, the places to look at, and Take Result into the Draft.");
-                return;
-            }
-            // Under the settings in a narrow window the two scroll as one: no scroll view of the result's own inside it.
-            if (UiColumns.ResultStacked)
-                DrawResultPanel();
-            else
-                DrawResultScrolled();
         }
 
         void DrawGround()
@@ -471,55 +445,47 @@ namespace SashaRX.UnityMeshLab
 
         void DrawOutdoorTuning()
         {
-            var fresh = new State();
-            bool isDefault = Mathf.Approximately(state.outdoorSpacing, fresh.outdoorSpacing) && Mathf.Approximately(state.outdoorTarget, fresh.outdoorTarget)
-                && state.outdoorBudget == fresh.outdoorBudget && state.outdoorRefine == fresh.outdoorRefine && state.OutdoorIsDefault();
-            if (!UiSection.Tuning(ref state.showOutdoorTuning, isDefault, state.ResetOutdoorTuning))
-                return;
-            UiSection.Draw("1 Start", () =>
+            UiSection.Draw("Open ground: 1 Start", () =>
             {
-                state.bakeryLightSources = UiFields.Check("Bakery lights",
-                    "When available, use Bakery's strongest enabled directional light for the sun and its approximate shadow angle; "
-                    + "otherwise keep the Unity sun. Shared with Rooms; section resets leave it unchanged.", state.bakeryLightSources);
                 state.outdoorSpacing = Tune("Grid step, m", "No two probes of the open ground further apart than this", state.outdoorSpacing, 4f, 32f);
                 state.outdoorRefine = UiFields.Check("Extra where light changes",
                     "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge) and by the ways into rooms", state.outdoorRefine);
             }, "The sparse start: probes where the light changes and over the rest of the ground");
-            UiSection.Draw("2 Goal", () =>
+            UiSection.Draw("Open ground: 2 Goal", () =>
             {
                 state.outdoorTarget = Tune("Allowed wrong places, %", "The rounds stop when no more than this share of the player's places gets the light wrong",
                     state.outdoorTarget, 1f, 40f);
                 state.outdoorBudget = Tune("Probe limit (0: none)", "No round adds past this; the passes across the sun's shadow are off with a limit",
                     state.outdoorBudget, 0, 100000);
             }, "When the rounds stop");
-            UiSection.Draw("3 Wrong place", () =>
+            UiSection.Draw("Open ground: 3 Wrong place", () =>
             {
                 state.outdoorSunTolerance = Tune("Sun tolerance", "How far the probes' blend of the sun may be off (0 shade, 1 full sun), over a body's width",
                     state.outdoorSunTolerance, .05f, .6f);
                 state.outdoorSkyTolerance = Tune("Sky tolerance", "The same for the share of the sky seen (under a canopy, between buildings)",
                     state.outdoorSkyTolerance, .05f, .5f);
             }, "When the light at a player's place counts as wrong");
-            UiSection.Draw("4 Rounds", () =>
+            UiSection.Draw("Open ground: 4 Rounds", () =>
             {
                 state.outdoorMaxRounds = Tune("Max rounds", "The rounds stop earlier at the goal", state.outdoorMaxRounds, 1, 60);
                 state.outdoorRoundSpacing = Tune("New pairs at least, m",
                     "A pair of a round stands at least this far from the pairs of the rounds before, so a small shadow gets no pile of pairs. 0: no limit",
                     state.outdoorRoundSpacing, 0f, 4f);
             }, "Each round puts a pair of probes at the worst wrong places");
-            UiSection.Draw("5 Shadow edges", () =>
+            UiSection.Draw("Open ground: 5 Shadow edges", () =>
             {
-                state.outdoorSunGapRounds = Tune("Passes", "0: none", state.outdoorSunGapRounds, 0, 6);
+                state.outdoorSunGapPasses = Tune("Passes", "0: none", state.outdoorSunGapPasses, 0, 6);
                 state.outdoorSunGapSpacing = Tune("Crossings at least, m", "A crossing this close to one that got a pair gets none. 0: no limit",
                     state.outdoorSunGapSpacing, 0f, 3f);
             }, "Passes put a pair where an edge between two probes crosses the sun's shadow");
-            UiSection.Draw("6 Clean-up", () =>
+            UiSection.Draw("Open ground: 6 Clean-up", () =>
             {
                 state.outdoorPrune = UiFields.Check("Remove unneeded", "Off: every probe the rounds added stays", state.outdoorPrune);
                 using (new EditorGUI.DisabledScope(!state.outdoorPrune))
                     state.outdoorPruneWorsen = Tune("Removal tolerance", "A probe goes when no place gets wrong and no wrong place worse by more than this",
                         state.outdoorPruneWorsen, 0f, .5f);
             }, "Probes no place needs are taken out");
-            UiSection.Draw("7 Merge", () =>
+            UiSection.Draw("Open ground: 7 Merge", () =>
                 state.outdoorMerge = Tune("Merge closer than, m", "Two probes (or pairs) closer than this across become one at their middle when no "
                     + "place gets wrong and no wrong place worse by more than the removal tolerance. 0: off", state.outdoorMerge, 0f, 2f),
                 "Probes put for different places that ended up close become one between them, when no place gets wrong for it");

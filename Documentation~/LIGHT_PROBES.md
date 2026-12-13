@@ -109,7 +109,7 @@ the level that matters, or drag in the object that holds it (its box is the box
 around its renderers and colliders). Several boxes and objects make one volume.
 While a Volume area is on:
 
-* a room whose box has its middle outside the volume is not listed in **2 Rooms**
+* a room whose box has its middle outside the volume is not listed in **2 Calculate**
   and is not calculated;
 * a room the volume cuts gets no probe in its part outside the volume, the
   probes of its moving objects (doors, breakable panes) included; the probes
@@ -189,29 +189,48 @@ its rooms are taken.
 ## The tab
 
 The steps stand in a column on the left, in the order the work goes: **1 Areas**,
-**2 Rooms**, **3 Open Space**, **4 Draft**, **5 After a Bake**, then **Groups**.
-Each shows its state under its name (areas, rooms ticked, the open space's
-ground, the draft's probes), and Rooms and Open Space have their **Calculate**
-button right under them. The chosen step fills the right side: its name, a line
+**2 Calculate**, **3 Draft**, **4 After a Bake**, then **Groups**.
+Each shows its state under its name (areas, rooms ticked, the draft's probes),
+and Calculate has its button right under it. (Rooms and Open Space were two
+steps; a tab saved on Open Space opens on Calculate.) The chosen step fills the right side: its name, a line
 on what it does, its big action button, a few plain settings and the rest under
 **Fine-tuning** (a fold with **Defaults**; **(changed)** when it differs). A tab
 narrower than 760 px shows the steps as a row of tabs instead. While a
 calculation runs, its bar and **Cancel** stand over the steps.
 
-## Calculate (2 Rooms)
+## Calculate
+
+One calculation with two engines inside: the ticked rooms first, then the open
+ground outside them (**Open ground**, below), as one run with one progress bar,
+one **Cancel** and one result (`ProbeRun.Calculation`). The open ground is
+checked with the rooms' new probes and with the draft's probes of the rooms not
+calculated now, as Unity will join them. With no room ticked, the button is
+**Calculate Open Space** and only the open ground is calculated. Cancelled in
+the open ground, the rooms' result stands (cut short, with a note). **Take
+Result into the Draft** brings both halves in, each replacing only its own
+generated probes, and **Save Report** writes the rooms' report and then the
+open ground's. A street area's own **Calculate Open Space** (step 1), the
+right click **Calculate Only This Room** and the found rooms keep their runs.
 
 Tick the rooms in the list (Search, **All shown**, **None**, and **Only rooms with
-hand-placed probes** narrow it) and press **Calculate Rooms**. The list is a tree like the
+hand-placed probes** narrow it) and press **Calculate**. The list is a tree like the
 Hierarchy: each room under the objects that hold it. A group's tick ticks every room
 under it (mixed when only some are ticked); folded groups are remembered, and a search
 unfolds everything it keeps. Drag the line under the list to make it taller or shorter;
 the height is kept between sessions. The editor is not blocked;
 the status line names the stage, and **Cancel** stops the run. Rooms too large for
-one voxel grid are calculated one at a time and put together.
+one voxel grid are calculated one at a time and put together. A room too large
+for one grid alone (over 40 000 000 cells at **Voxel size**) is calculated at
+the coarsest cell that fits, rounded up to the centimetre, up to 0.25 m, the
+same in each pass, and the notes say so (on Level_Plan the Market's hall at
+0.06 m, the Univer's at 0.13 m; both were skipped before). Past 0.25 m it is
+not calculated and the note says why (a background or a whole level filed as a
+room).
 
-Settings. **Player** and **Glass blocks light** are on view in Rooms; the rest of
-Rooms is under its **Fine-tuning**, and Open Space has its own (below). A field's
-tooltip holds its detail.
+Settings. **Player** and **Glass blocks light**, the open ground's **Ground** and
+**Density** are on view; the rest is under one **Fine-tuning**, the rooms'
+sections first, then the open ground's (below). A field's tooltip holds its
+detail.
 
 **The player and the scene**
 
@@ -247,20 +266,22 @@ tooltip holds its detail.
   with nothing in its range, gets none; lamps whose pools are closer than 1.5 m
   and see each other share one. Realtime lights and directional lights get
   none.
-* **Bakery lights** (off by default, independent of Unity lamps): reads active
+* **Bakery lights** (on by default, independent of Unity lamps; a scene without
+  Bakery's components is not changed by it, and a run walks the scene for them
+  once, not for each room): reads active
   Bakery Point Light and Light Mesh components without requiring the Bakery
   package. Point cutoff and projection determine the ray (Omni and Cubemap use
   the same downward heuristic as Unity Point); a mesh uses its triangle-area
   weighted world centre and Bakery emitting normal, including mirrored scale. A Unity companion light on the same
   transform is counted only once. This is still one axial probe per emitter,
-  not a local-light penumbra or intensity-gradient solver. In Open Space, the
+  not a local-light penumbra or intensity-gradient solver. For the open ground, the
   same switch prefers the brightest active Bakery Direct Light as the single
   sun, with an approximate angular width from Shadow Spread; otherwise the
   Unity sun is used. The Bakery sun skips the reference root and ignored objects.
-  The shared Bakery switch survives section-specific tuning resets. Bakery Sky Light has no local probe and its cubemap is not
+  **Defaults** of Fine-tuning leave the switch as it is. Bakery Sky Light has no local probe and its cubemap is not
   sampled by this visibility solver.
 
-**Open space (3 Open Space)**: on view, **Ground** (below) and **Density**:
+**Open ground (in Calculate)**: on view, **Ground** (below) and **Density**:
 *Sparse*, *Balanced* (the defaults), *Dense* and *Maximum* set the places allowed
 to fail (15, 8, 4, 2 %) and how far apart new pairs and crossings stand (2 / 1.5,
 1.5 / 0.75, 1 / 0.5, 0.75 / 0.5 m); other values read as Custom. Under
@@ -274,7 +295,7 @@ to fail (15, 8, 4, 2 %) and how far apart new pairs and crossings stand (2 / 1.5
    allowed** (0.15), the blend of the probes against the light found by rays.
 4. *Rounds*: **Most rounds**; **Pairs of later rounds apart, m** (1.5): a pair
    a round adds stands this far across from the pairs of the rounds before;
-   **Passes across the sun's shadow** (2) and **Crossings of the shadow apart,
+   **Passes across the sun's shadow** (1) and **Crossings of the shadow apart,
    m** (0.75), see below.
 5. *Clean-up*: **Take out probes no place needs** and **Worse a failing place
    may get** (0.1).
@@ -288,8 +309,8 @@ to fail (15, 8, 4, 2 %) and how far apart new pairs and crossings stand (2 / 1.5
 
 ### Open Space
 
-**Open Space** calculates the probes outside the rooms: a lattice over the ground
-the player can stand on. It reads the scene by the same rules.
+The open ground is Calculate's second half: the probes outside the rooms over
+the ground the player can stand on. It reads the scene by the same rules.
 
 * **Ground** says what is calculated: **Streets** (the Street areas, the default
   when there are any), **Everything outside rooms** (the box around the colliders
@@ -352,7 +373,11 @@ pending moves and rejections unapplied.
 The check's places stand 2 m apart and pass any blend within a body's width of
 the sun's shadow, so after it the tetrahedra still cross the shadow's edges
 with edges 3 to 7 m long, and a moving object sees the shadow smeared over
-them. Two passes follow the check (no budget, a sun to look at): the probes and
+them. Passes follow the check (no budget, a sun to look at; one by default,
+**Passes** under Fine-tuning; it was two. On Level_Plan, calculated after the
+same rooms, one pass gave 3 054 open-ground probes against two passes' 3 359,
+and the rooms' places leaking light came to 328 of 16 893 against 338): the
+probes and
 the rooms' are tetrahedralized, each probe gets the sun it sees, and an edge at
 least 3 m long between a probe in the sun and one in the shadow, the others
 predicting the probe badly, no wall across it and its middle over the ground

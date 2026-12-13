@@ -94,6 +94,53 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // A room alone too large for one grid at the cell asked for is calculated with a coarser cell, and the notes say so;
+        // rooms together go one at a time, each coarsened alone and at the same cell in both passes.
+        [Test]
+        public void ARoomTooLargeForOneGridIsCalculatedWithACoarserCell()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 300_000;
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNotEmpty(result.Accepted);
+                Assert.Greater(result.Analysis.Grid.CellSize, settings.Space.CellSize);
+                Assert.LessOrEqual((long)result.Analysis.Grid.SizeX * result.Analysis.Grid.SizeY * result.Analysis.Grid.SizeZ, settings.Space.MaxCells);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Area_A: too large for one grid", System.StringComparison.Ordinal)),
+                    string.Join("\n", result.Layout.Notes));
+            }
+
+            // Two rooms over the limit go one at a time, each at the cell it needs, in both passes.
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsNotNull(run.Result);
+                Assert.AreEqual(2, run.Result.Rooms.Count);
+                Assert.IsTrue(run.Result.Rooms.All(room => room.Error == null), string.Join("\n", run.Result.Rooms.Select(room => room.Error)));
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.Contains("too large for one grid")), string.Join("\n", run.Result.Layout.Notes));
+            }
+        }
+
+        [TestCase(.05f, 59_583_708L, 40_000_000L, .06f)]
+        [TestCase(.05f, 587_680_896L, 40_000_000L, .13f)]
+        [TestCase(.05f, 30_000_000L, 40_000_000L, .05f)]
+        [TestCase(.05f, 0L, 40_000_000L, .05f)]
+        [TestCase(.05f, 400_000_000_000L, 40_000_000L, .25f)]
+        [TestCase(.05f, 4_800_000_000L, 40_000_000L, .25f)]
+        [TestCase(.25f, 50_000_000L, 40_000_000L, .25f)]
+        public void TheCoarserCellHoldsTheGridWithinTheLimit(float cell, long cells, long maxCells, float expected)
+        {
+            Assert.AreEqual(expected, ProbeRun.CoarserCell(cell, cells, maxCells), 1e-5f);
+        }
+
         [Test]
         public void ReadingTheNextRoomAheadGivesTheSameProbes()
         {
@@ -201,6 +248,78 @@ namespace SashaRX.UnityMeshLab.Tests
                 // A second Dispose (the using block's is the third) is ignored.
                 run.Dispose();
                 run.Dispose();
+            }
+        }
+
+        // Calculate: the rooms, then the open space around them, as one run with one progress and one result of both halves.
+        [Test]
+        public void ACalculationIsTheRoomsThenTheOpenSpaceAroundThem()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var rules = new ProbeSceneRules();
+            float shown = 0f;
+            bool reachedOpenSpace = false;
+            using (var run = ProbeRun.Calculation(scene, rules, Settings(), new[] { "Area_A" }, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run, () =>
+                {
+                    Assert.GreaterOrEqual(run.Progress, shown, "the progress never goes back");
+                    shown = run.Progress;
+                    reachedOpenSpace |= shown >= ProbeRun.RoomsShare;
+                });
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsTrue(reachedOpenSpace, "the open space's part of the progress follows the rooms'");
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNull(result.Outdoor, "one result of both halves, worded as the rooms' with the open space in it");
+                Assert.IsNotNull(result.RoomsHalf);
+                Assert.IsNotNull(result.OpenSpace);
+                Assert.IsNotNull(result.OpenSpace.Outdoor);
+                Assert.IsNotEmpty(result.RoomsHalf.Accepted);
+                Assert.IsTrue(result.RoomsHalf.Accepted.All(candidate => !ProbeResultSummary.IsOpenSpace(candidate.purpose)));
+                Assert.AreEqual(result.RoomsHalf.Candidates.Count + result.OpenSpace.Candidates.Count, result.Candidates.Count);
+                Assert.AreEqual(result.RoomsHalf.Layout.Points.Count + result.OpenSpace.Layout.Points.Count, result.Layout.Points.Count);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith(ProbeLayoutReport.OpenSpaceNote, System.StringComparison.Ordinal)));
+                var report = ProbeRunReport.Lines(result, Settings());
+                Assert.IsTrue(report.Any(line => line.Contains("the open space, calculated after the rooms")), string.Join("\n", report));
+                Assert.IsTrue(report.Any(line => line.StartsWith("rooms: Area_A", System.StringComparison.Ordinal)));
+                Assert.IsTrue(report.Any(line => line.StartsWith("open space", System.StringComparison.Ordinal)));
+            }
+
+            // No room asked for: the open space alone.
+            using (var run = ProbeRun.Calculation(scene, rules, Settings(), new string[0], rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsNotNull(run.Result.Outdoor);
+                Assert.IsNull(run.Result.RoomsHalf);
+            }
+        }
+
+        // Cancelled in the open space: the rooms' result stands, cut short, and says the open space was not calculated.
+        [Test]
+        public void CancellingACalculationInTheOpenSpaceKeepsTheRooms()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var rules = new ProbeSceneRules();
+            using (var run = ProbeRun.Calculation(scene, rules, Settings(), new[] { "Area_A" }, rules, new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run, () =>
+                {
+                    if (run.Progress >= ProbeRun.RoomsShare)
+                        run.Cancel();
+                });
+
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNull(result.OpenSpace);
+                Assert.IsTrue(result.Interrupted);
+                Assert.IsNotEmpty(result.Accepted);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Open space: not calculated", System.StringComparison.Ordinal)),
+                    string.Join("\n", result.Layout.Notes));
             }
         }
 

@@ -16,13 +16,14 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class LightProbesTool
     {
-        // Calculate: the rooms. Open Space came last: the values are saved.
+        // Calculate: the rooms, then the open space around them. The values are saved: OpenSpace, a step of its own once, is shown
+        // as Calculate.
         enum Step { Areas, Calculate, Draft, Bake, Groups, OpenSpace }
 
         static readonly string[] KindNames = { "Street", "Rooms", "Exclude", "Volume" };
         static readonly string[] KindHelp =
         {
-            "Open ground: Open Space takes its colliders, and a zone under it is no room",
+            "Open ground: Calculate takes its colliders for the open space, and a zone under it is no room",
             "Rooms: an object holding zones names them as one group; an object holding none is a room itself",
             "Left out: its objects are not read, and the open space puts no probe in its boxes",
             "The calculation's volume: its boxes and the boxes round its objects. With one on, nothing outside is calculated: a room "
@@ -166,7 +167,7 @@ namespace SashaRX.UnityMeshLab
         // ── Areas ──
 
         const string RemoveObjectHelp = "Take the object out of the area";
-        const string NoAreasHint = "Open Space takes every collider outside the rooms, and the rooms are the objects named by the zone prefix. "
+        const string NoAreasHint = "The open space takes every collider outside the rooms, and the rooms are the objects named by the zone prefix. "
             + "Add a Street for open ground filed elsewhere, or several streets to calculate one at a time.";
 
         // The settings column: what an area is, a new one from the selection, the scene's areas to pick one from.
