@@ -22,9 +22,9 @@ namespace SashaRX.UnityMeshLab
     internal static partial class FbxNodeRename
     {
         /// <summary>An error after the FBX was replaced (in its import or the rebind): the file is already changed.</summary>
-        internal sealed class WrittenException : Exception
+        public sealed class WrittenException : Exception
         {
-            internal WrittenException(Exception inner) : base(inner.Message, inner) { }
+            public WrittenException(Exception inner) : base(inner.Message, inner) { }
         }
 
         /// <summary>Whether <paramref name="error"/> came after the FBX was replaced.</summary>
