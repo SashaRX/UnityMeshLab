@@ -182,6 +182,8 @@ namespace SashaRX.UnityMeshLab
             }
             var overlaps = new Collider[32];
             Physics.SyncTransforms();
+            // The scene's own physics world: a scene with local physics is not the default one (Codex, PR 881).
+            var physics = scene.GetPhysicsScene();
             bool Stops(Collider collider) => collider.gameObject.scene == scene && ProbeColliderCapture.StopsPlayer(collider, excluded, layer)
                 && (rules.Areas == null || !rules.Areas.IsExcluded(collider.transform));
 
@@ -190,7 +192,7 @@ namespace SashaRX.UnityMeshLab
             {
                 for (int step = 0; step < MaxPasses && reach > 0f; step++)
                 {
-                    if (!Physics.Raycast(origin, direction, out stop, reach, mask, QueryTriggerInteraction.Ignore))
+                    if (!physics.Raycast(origin, direction, out stop, reach, mask, QueryTriggerInteraction.Ignore))
                         return false;
                     if (Stops(stop.collider))
                         return true;
@@ -209,7 +211,7 @@ namespace SashaRX.UnityMeshLab
                 float foot = FootGap + settings.PlayerRadius * (1f + slope);
                 var low = floor.point + Vector3.up * foot;
                 var high = floor.point + Vector3.up * Mathf.Max(foot, settings.MinRoomHeight - settings.PlayerRadius);
-                int count = Physics.OverlapCapsuleNonAlloc(low, high, settings.PlayerRadius, overlaps, mask, QueryTriggerInteraction.Ignore);
+                int count = physics.OverlapCapsule(low, high, settings.PlayerRadius, overlaps, mask, QueryTriggerInteraction.Ignore);
                 for (int i = 0; i < count; i++)
                 {
                     if (Stops(overlaps[i]))
