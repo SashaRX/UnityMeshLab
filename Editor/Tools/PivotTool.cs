@@ -72,7 +72,10 @@ namespace SashaRX.UnityMeshLab
         // whether what the read depends on changed (ReadSignature, a few microseconds a node) before it reads again.
         bool maybeStale;
         long readFor;
-        // Until when changes come in quick succession (a drag in the Scene view): the read waits for them to stop.
+        // A change seen and not yet read: its signature, and until when the read waits for more changes (a drag in the
+        // Scene view) to stop. Only a new change (another signature) moves the wait on; a repaint does not.
+        bool pending;
+        long pendingFor;
         double settleUntil;
         const double SettleSeconds = 0.3;
         // Each mesh's points as last read, kept while the model's file and the mesh stand as they were.
@@ -188,14 +191,20 @@ namespace SashaRX.UnityMeshLab
                 ReadTarget(selected, instance, model, fbxPath, why);
                 return;
             }
-            if (ReadSignature(instance, model, fbxPath) == readFor)
+            long signature = ReadSignature(instance, model, fbxPath);
+            if (signature == readFor)
             {
+                // As read (or changed and back again, an undone drag): nothing to read.
+                pending = false;
+                EditorApplication.update -= Settled;
                 PickSelected(selected, target.nodes[edited].path);
                 return;
             }
             // Changed: read once no change came for SettleSeconds, the old read shown meanwhile.
+            if (pending && signature == pendingFor) return;
+            pending = true;
+            pendingFor = signature;
             settleUntil = EditorApplication.timeSinceStartup + SettleSeconds;
-            maybeStale = true;
             WaitToSettle();
         }
 
@@ -210,8 +219,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (EditorApplication.timeSinceStartup < settleUntil) return;
             EditorApplication.update -= Settled;
-            if (!maybeStale) return;
-            maybeStale = false;
+            if (!pending) return;
             var selected = SelectedObject();
             var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
             ReadTarget(selected, instance, model, fbxPath, why);
@@ -240,7 +248,8 @@ namespace SashaRX.UnityMeshLab
                     Add(t.parent != null ? t.parent.GetInstanceID() : 0);
                     Add(StringComparer.Ordinal.GetHashCode(t.name));
                     var m = toInstance * t.localToWorldMatrix;
-                    for (int i = 0; i < 12; i++) Add(m[i].GetHashCode());
+                    // Every affine entry: Matrix4x4's index runs by column, the translation at 12–14.
+                    for (int i = 0; i < 15; i++) Add(m[i].GetHashCode());
                     if (t.TryGetComponent<MeshFilter>(out var filter)) AddMesh(filter.sharedMesh);
                     if (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned)) AddMesh(skinned.sharedMesh);
                     if (t.TryGetComponent<Renderer>(out var renderer))
@@ -301,7 +310,8 @@ namespace SashaRX.UnityMeshLab
 
         void ReadTarget(GameObject selected, Transform instance, GameObject model, string fbxPath, string why)
         {
-            stale = maybeStale = false;
+            stale = maybeStale = pending = false;
+            EditorApplication.update -= Settled;
             noTarget = why;
             hoverVertex = hoverBounds = previewHover = previewNode = -1;
             previewDragging = false;
@@ -1448,7 +1458,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Mesh Lab's 3D view: the model as the instance shows it, in the instance root's space ──
 
-        bool Ready => target != null && target.instance != null && !stale && !maybeStale;
+        bool Ready => target != null && target.instance != null && !stale && !maybeStale && !pending;
 
         // The instance's object of each model node, for the meshes the 3D view shows: a node hidden by its eye is left out there too.
         readonly Dictionary<Transform, GameObject> shownObjects = new Dictionary<Transform, GameObject>();

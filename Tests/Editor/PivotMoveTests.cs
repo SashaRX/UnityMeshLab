@@ -229,6 +229,14 @@ namespace SashaRX.UnityMeshLab.Tests
                 long moved = PivotTool.ReadSignature(instance.transform, model, path);
                 Assert.AreNotEqual(read, moved, "a node moved inside the instance");
 
+                child.transform.localRotation = Quaternion.Euler(0, 0, 45);
+                long turned = PivotTool.ReadSignature(instance.transform, model, path);
+                Assert.AreNotEqual(moved, turned, "a node turned inside the instance");
+                child.transform.localPosition = new Vector3(0, 2, 0);
+                Assert.AreNotEqual(turned, PivotTool.ReadSignature(instance.transform, model, path),
+                    "a node moved alone, its rotation and scale as they were");
+                moved = PivotTool.ReadSignature(instance.transform, model, path);
+
                 child.name = "Renamed";
                 Assert.AreNotEqual(moved, PivotTool.ReadSignature(instance.transform, model, path), "a node renamed");
             }
