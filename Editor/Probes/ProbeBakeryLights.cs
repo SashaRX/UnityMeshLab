@@ -19,6 +19,9 @@ namespace SashaRX.UnityMeshLab
         private static bool IsSourceName(string name) =>
             name == PointType || name == DirectType || name == MeshType || name == SkyType;
 
+        // Whether the scene has an active Bakery source at all: a run reads them room by room only where it has.
+        internal static bool InScene(Scene scene) => Sources(scene).Any();
+
         internal static bool HasSourceBelow(GameObject root) => root.GetComponentsInChildren<MonoBehaviour>(true).Any(IsSource);
 
         private static IEnumerable<MonoBehaviour> Sources(Scene scene)

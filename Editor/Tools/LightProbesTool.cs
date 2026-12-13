@@ -60,7 +60,9 @@ namespace SashaRX.UnityMeshLab
             // The open middle of large rooms and the baked lamps' pools of light (ProbeRunSettings).
             public float fillSpacing = new ProbeRunSettings().FillSpacing;
             public bool lightSources = new ProbeRunSettings().LightSources;
-            public bool bakeryLightSources;
+            // Bakery's lights and sun, used where the scene has them (with none the switch changes nothing). A new name: the
+            // switch it replaces was off by default, and its saved value is not taken over.
+            public bool bakeryLights = true;
             public bool showInScene = true, showLinks = true, compareReference;
             // The column the Groups step's list is ordered by; none: as the scene has them.
             public UiSort groupSort;
@@ -113,7 +115,7 @@ namespace SashaRX.UnityMeshLab
                     && Mathf.Approximately(outdoorTarget, fresh.outdoorTarget) && outdoorBudget == fresh.outdoorBudget
                     && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates
                     && Mathf.Approximately(fillSpacing, fresh.fillSpacing) && lightSources == fresh.lightSources
-                    && bakeryLightSources == fresh.bakeryLightSources && OutdoorIsDefault();
+                    && bakeryLights == fresh.bakeryLights && OutdoorIsDefault();
             }
 
             public bool OutdoorIsDefault()
@@ -133,7 +135,7 @@ namespace SashaRX.UnityMeshLab
                 TargetBadShare = Mathf.Clamp(outdoorTarget, 0f, 100f) / 100f,
                 MaxProbes = Mathf.Max(0, outdoorBudget),
                 GlassIsolates = glassIsolates,
-                BakeryLightSources = bakeryLightSources,
+                BakeryLightSources = bakeryLights,
                 EdgeSpacing = outdoorRefine ? new ProbeOutdoorSettings().EdgeSpacing : 0f,
                 SunTolerance = Mathf.Max(.01f, outdoorSunTolerance),
                 SkyTolerance = Mathf.Max(.01f, outdoorSkyTolerance),
@@ -191,7 +193,7 @@ namespace SashaRX.UnityMeshLab
                 glassIsolates = fresh.glassIsolates;
                 fillSpacing = fresh.fillSpacing;
                 lightSources = fresh.lightSources;
-                bakeryLightSources = fresh.bakeryLightSources;
+                bakeryLights = fresh.bakeryLights;
                 outdoorSpacing = fresh.outdoorSpacing;
                 outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
@@ -219,7 +221,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 space.CellSize = cellSize;
                 return new ProbeRunSettings { Space = space, Margin = margin, ProxyMaxSize = proxyMaxSize, MinSpacing = minSpacing, RedundancyError = redundancyError,
-                    GlassIsolates = glassIsolates, FillSpacing = Mathf.Max(0f, fillSpacing), LightSources = lightSources, BakeryLightSources = bakeryLightSources };
+                    GlassIsolates = glassIsolates, FillSpacing = Mathf.Max(0f, fillSpacing), LightSources = lightSources, BakeryLightSources = bakeryLights };
             }
         }
 

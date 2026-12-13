@@ -343,9 +343,10 @@ namespace SashaRX.UnityMeshLab
                 state.lightSources = UiFields.Check("Unity lamps",
                     "A probe in the pool of light of every baked point, spot and area light of the rooms: on the lamp's axis, between it and what it "
                     + "lights. Realtime lights and the sun get none.", state.lightSources);
-                state.bakeryLightSources = UiFields.Check("Bakery lights",
-                    "Include active Bakery Point and Light Mesh components, even when Unity lamps are off. Uses their cutoff and emitting axis; "
-                    + "this shared switch also controls Open Space's sun. Section resets leave it unchanged. No Bakery installation required.", state.bakeryLightSources);
+                state.bakeryLights = UiFields.Check("Bakery lights",
+                    "Where the scene has Bakery's components: a probe at each active Bakery Point and Light Mesh as at a Unity lamp (by its cutoff "
+                    + "and emitting axis, even with Unity lamps off), and Bakery's strongest directional light as Open Space's sun. A scene "
+                    + "without them is not changed by it. Section resets leave it unchanged. No Bakery installation required.", state.bakeryLights);
             }, "Probes where no wall, opening or object puts one");
             UiSection.Draw("Thinning", () =>
             {
@@ -478,9 +479,9 @@ namespace SashaRX.UnityMeshLab
                 return;
             UiSection.Draw("1 Start", () =>
             {
-                state.bakeryLightSources = UiFields.Check("Bakery lights",
-                    "When available, use Bakery's strongest enabled directional light for the sun and its approximate shadow angle; "
-                    + "otherwise keep the Unity sun. Shared with Rooms; section resets leave it unchanged.", state.bakeryLightSources);
+                state.bakeryLights = UiFields.Check("Bakery lights",
+                    "Where the scene has one, Bakery's strongest enabled directional light is the sun, with its approximate shadow angle; "
+                    + "otherwise the Unity sun. Shared with Rooms; section resets leave it unchanged.", state.bakeryLights);
                 state.outdoorSpacing = Tune("Grid step, m", "No two probes of the open ground further apart than this", state.outdoorSpacing, 4f, 32f);
                 state.outdoorRefine = UiFields.Check("Extra where light changes",
                     "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge) and by the ways into rooms", state.outdoorRefine);

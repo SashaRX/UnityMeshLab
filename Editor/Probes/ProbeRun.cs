@@ -1016,8 +1016,8 @@ namespace SashaRX.UnityMeshLab
                 Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
                 Region = region,
                 Selected = new HashSet<string>(names),
-                Lamps = captureLamps && (_settings.LightSources || _settings.BakeryLightSources)
-                    ? ProbeSceneCapture.Lamps(_scene, region, _rules, _settings.LightSources, _settings.BakeryLightSources) : null,
+                Lamps = captureLamps && (_settings.LightSources || BakeryLamps())
+                    ? ProbeSceneCapture.Lamps(_scene, region, _rules, _settings.LightSources, BakeryLamps()) : null,
             };
         }
 
@@ -1155,6 +1155,19 @@ namespace SashaRX.UnityMeshLab
                 analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
                 return new ZoneWork { Analysis = analysis, Candidates = found, Geometry = index };
             }, captureLamps: true);
+        }
+
+        // Bakery's lamps are read where the settings ask for them and the scene has any: a scene without them is walked once,
+        // not for each room. On the main thread (the capture's).
+        private bool? _bakeryInScene;
+
+        private bool BakeryLamps()
+        {
+            if (!_settings.BakeryLightSources)
+                return false;
+            if (_bakeryInScene == null)
+                _bakeryInScene = ProbeBakeryLights.InScene(_scene);
+            return _bakeryInScene.Value;
         }
 
         private sealed class ZoneWork
