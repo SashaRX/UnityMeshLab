@@ -227,7 +227,7 @@ namespace SashaRX.UnityMeshLab
             return node =>
             {
                 if (!unsavedRead) { unsaved = UnsavedSceneUsing(assetPath); unsavedRead = true; }
-                if (unsaved != null) return $"the open scene '{unsaved}' holds the model and has unsaved changes, which may use it: save it first";
+                if (unsaved != null) return $"the open scene '{unsaved}' has unsaved changes and holds the model or shows one of its meshes or materials: save it first";
                 binary ??= FileIdRebind.BinaryDependents(assetPath);
                 if (binary.Count > 0)
                     return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and what they refer to cannot be read";
@@ -243,10 +243,11 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
-        // An open scene (or the prefab being edited) with unsaved changes that holds an instance of the model: what it
-        // does with the model's objects is in no file yet.
+        // An open scene (or the prefab being edited) with unsaved changes that holds an instance of the model, or an
+        // object showing or colliding with one of its meshes or materials: what it does with them is in no file yet.
         static string UnsavedSceneUsing(string assetPath)
         {
+            bool Ours(Object asset) => asset != null && AssetDatabase.IsSubAsset(asset) && AssetDatabase.GetAssetPath(asset) == assetPath;
             var scenes = new List<Scene>();
             for (int i = 0; i < SceneManager.sceneCount; i++) scenes.Add(SceneManager.GetSceneAt(i));
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
@@ -256,10 +257,16 @@ namespace SashaRX.UnityMeshLab
                 if (!scene.isLoaded || !scene.isDirty) continue;
                 foreach (var root in scene.GetRootGameObjects())
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                        if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject)
+                    {
+                        bool uses = PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject)
                             && PrefabUtility.GetCorrespondingObjectFromOriginalSource(t.gameObject) is GameObject source
-                            && AssetDatabase.GetAssetPath(source) == assetPath)
-                            return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
+                            && AssetDatabase.GetAssetPath(source) == assetPath;
+                        uses = uses || (t.TryGetComponent<MeshFilter>(out var filter) && Ours(filter.sharedMesh));
+                        uses = uses || (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned) && Ours(skinned.sharedMesh));
+                        uses = uses || t.GetComponents<MeshCollider>().Any(c => Ours(c.sharedMesh));
+                        uses = uses || (t.TryGetComponent<Renderer>(out var renderer) && renderer.sharedMaterials.Any(Ours));
+                        if (uses) return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
+                    }
             }
             return null;
         }
