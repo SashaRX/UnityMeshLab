@@ -17,16 +17,36 @@ namespace SashaRX.UnityMeshLab
         // A room hidden for a while or a marker without meshes does not give another room of its name a different key.
         public static List<Transform> ZoneObjects(Scene scene, ProbeSceneRules rules)
         {
-            var zones = new List<Transform>();
-            foreach (var root in scene.GetRootGameObjects())
-            {
-                foreach (var transform in root.GetComponentsInChildren<Transform>(true))
-                {
-                    if (rules.IsZone(transform))
-                        zones.Add(transform);
-                }
-            }
+            List<Transform> zones = null;
+            var steps = ZoneObjectsSteps(scene, rules, read => zones = read);
+            while (steps.MoveNext()) { }
             return zones;
+        }
+
+        // The scene's objects a step of the walk asks about.
+        private const int ZoneStep = 256;
+
+        // ZoneObjects in the short steps of a job's sliced stage: a few hundred of the scene's objects a step; take gets them at
+        // the end. An object destroyed between two steps is passed over.
+        public static IEnumerator<float> ZoneObjectsSteps(Scene scene, ProbeSceneRules rules, Action<List<Transform>> take)
+        {
+            var zones = new List<Transform>();
+            var roots = scene.GetRootGameObjects();
+            for (int index = 0; index < roots.Length; index++)
+            {
+                if (roots[index] == null)
+                    continue;
+                var transforms = roots[index].GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < transforms.Length; i++)
+                {
+                    if (transforms[i] != null && rules.IsZone(transforms[i]))
+                        zones.Add(transforms[i]);
+                    if (i % ZoneStep == ZoneStep - 1)
+                        yield return (index + i / (float)transforms.Length) / roots.Length;
+                }
+                yield return (index + 1f) / roots.Length;
+            }
+            take(zones);
         }
 
         private readonly Dictionary<Transform, string> keys = new Dictionary<Transform, string>();

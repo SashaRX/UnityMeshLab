@@ -19,149 +19,183 @@ namespace SashaRX.UnityMeshLab
         public List<Transform> Objects = new List<Transform>();
     }
 
-    internal static class ProbeSceneStructureReader
+    // A scene's hierarchy read into nodes an object a step: from a job's sliced stage (Steps), the editor drawing between the
+    // steps, or all at once (ProbeSceneStructureReader.Read). An object destroyed between two steps is passed over.
+    internal sealed class ProbeSceneStructureReading
     {
-        public static ProbeSceneStructureRead Read(Scene scene, ProbeSceneRules rules, ProbeStructureSettings settings = null)
+        readonly Scene scene;
+        readonly ProbeSceneRules rules;
+        readonly ProbeStructureSettings settings;
+        readonly List<MeshRenderer> renderers = new List<MeshRenderer>();
+        readonly List<Collider> colliders = new List<Collider>();
+        readonly List<MonoBehaviour> behaviours = new List<MonoBehaviour>();
+        // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
+        readonly Dictionary<Transform, bool> within = new Dictionary<Transform, bool>();
+        readonly List<Transform> path = new List<Transform>();
+        Transform reference;
+
+        public ProbeSceneStructureRead Result { get; } = new ProbeSceneStructureRead();
+
+        public ProbeSceneStructureReading(Scene scene, ProbeSceneRules rules, ProbeStructureSettings settings = null)
         {
-            settings = settings ?? new ProbeStructureSettings();
-            var read = new ProbeSceneStructureRead();
+            this.scene = scene;
+            this.rules = rules;
+            this.settings = settings ?? new ProbeStructureSettings();
+        }
+
+        // One object read a step; the progress is the share of the scene's roots done.
+        public IEnumerator<float> Steps()
+        {
             if (!scene.IsValid() || !scene.isLoaded)
-                return read;
-            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
-            var renderers = new List<MeshRenderer>();
-            var colliders = new List<Collider>();
-            var behaviours = new List<MonoBehaviour>();
-            // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
-            var within = new Dictionary<Transform, bool>();
-            var path = new List<Transform>();
+                yield break;
+            reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            var roots = scene.GetRootGameObjects();
             // Each level of the walk: an object's node and the next of its children to read.
             var stack = new Stack<(Transform parent, int node, int next)>();
-            foreach (var root in scene.GetRootGameObjects())
+            for (int index = 0; index < roots.Length; index++)
             {
-                if (!root.activeSelf || root.transform == reference)
+                var root = roots[index];
+                if (root == null || !root.activeSelf || root.transform == reference)
                     continue;
                 int rootNode = Add(root.transform, -1);
-                if (rootNode < 0 || Leaf(read.Nodes[rootNode]))
+                yield return index / (float)roots.Length;
+                if (rootNode < 0 || Leaf(Result.Nodes[rootNode]))
                     continue;
                 stack.Push((root.transform, rootNode, 0));
                 while (stack.Count > 0)
                 {
                     var (parent, node, next) = stack.Pop();
-                    if (next >= parent.childCount)
+                    // Destroyed between two steps: what lies under it is gone with it.
+                    if (parent == null || next >= parent.childCount)
                         continue;
                     stack.Push((parent, node, next + 1));
                     var child = parent.GetChild(next);
                     if (!child.gameObject.activeSelf)
                         continue;
                     int childNode = Add(child, node);
-                    if (childNode >= 0 && !Leaf(read.Nodes[childNode]))
+                    if (childNode >= 0 && !Leaf(Result.Nodes[childNode]))
                         stack.Push((child, childNode, 0));
+                    yield return index / (float)roots.Length;
                 }
             }
-            return read;
+        }
 
-            // Nothing under it is read: a model's parts are counted into it, and open ground is the open space's.
-            bool Leaf(ProbeStructureNode node) => node.model || node.openGround;
+        // Nothing under it is read: a model's parts are counted into it, and open ground is the open space's.
+        static bool Leaf(ProbeStructureNode node) => node.model || node.openGround;
 
-            // The object's node; -1 for one that is not read, with what lies under it.
-            int Add(Transform transform, int parent)
+        // The object's node; -1 for one that is not read, with what lies under it.
+        int Add(Transform transform, int parent)
+        {
+            if (Ignored(transform))
+                return -1;
+            var node = new ProbeStructureNode { name = transform.name, parent = parent };
+            node.room = rules.IsZone(transform);
+            node.shellContainer = rules.Areas != null && rules.Areas.ShellObjects.Contains(transform);
+            node.openGround = !node.room && rules.IsOpenGround(transform);
+            // A mesh switched off is not drawn and not baked: its object is a folder like any other, read through.
+            node.model = (transform.TryGetComponent<MeshRenderer>(out var own) && own.enabled) || transform.TryGetComponent<LODGroup>(out _);
+            // A model's or open ground's colliders with those under it (nothing under them is read); a folder's own (its
+            // children are nodes of their own).
+            if (Leaf(node))
             {
-                if (Ignored(transform))
-                    return -1;
-                var node = new ProbeStructureNode { name = transform.name, parent = parent };
-                node.room = rules.IsZone(transform);
-                node.shellContainer = rules.Areas != null && rules.Areas.ShellObjects.Contains(transform);
-                node.openGround = !node.room && rules.IsOpenGround(transform);
-                // A mesh switched off is not drawn and not baked: its object is a folder like any other, read through.
-                node.model = (transform.TryGetComponent<MeshRenderer>(out var own) && own.enabled) || transform.TryGetComponent<LODGroup>(out _);
-                // A model's or open ground's colliders with those under it (nothing under them is read); a folder's own (its
-                // children are nodes of their own).
-                if (Leaf(node))
+                within.Clear();
+                transform.GetComponentsInChildren(false, colliders);
+            }
+            else
+                transform.GetComponents(colliders);
+            node.colliders = 0;
+            foreach (var collider in colliders)
+            {
+                if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || Leaf(node) && IgnoredWithin(collider.transform, transform))
+                    continue;
+                node.colliders++;
+                // Where it stands: a room whose collision is filed in a folder beside it finds it by its box.
+                if (node.hasColliderBounds)
+                    node.colliderBounds.Encapsulate(collider.bounds);
+                else
+                    node.colliderBounds = collider.bounds;
+                node.hasColliderBounds = true;
+                node.colliderBoxes.Add(collider.bounds);
+            }
+            if (node.model || node.openGround)
+                AddRenderers(node, transform);
+            Result.Nodes.Add(node);
+            Result.Objects.Add(transform);
+            return Result.Nodes.Count - 1;
+        }
+
+        void AddRenderers(ProbeStructureNode node, Transform transform)
+        {
+            within.Clear();
+            transform.GetComponentsInChildren(false, renderers);
+            foreach (var renderer in renderers)
+            {
+                if (!renderer.enabled || IgnoredWithin(renderer.transform, transform))
+                    continue;
+                if (node.openGround)
                 {
-                    within.Clear();
-                    transform.GetComponentsInChildren(false, colliders);
+                    // Ground contributes its extent, not the shell/floor counts that identify a room.
+                    if (node.hasBounds) node.bounds.Encapsulate(renderer.bounds);
+                    else { node.bounds = renderer.bounds; node.hasBounds = true; }
                 }
                 else
-                    transform.GetComponents(colliders);
-                node.colliders = 0;
-                foreach (var collider in colliders)
-                {
-                    if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || Leaf(node) && IgnoredWithin(collider.transform, transform))
-                        continue;
-                    node.colliders++;
-                    // Where it stands: a room whose collision is filed in a folder beside it finds it by its box.
-                    if (node.hasColliderBounds)
-                        node.colliderBounds.Encapsulate(collider.bounds);
-                    else
-                        node.colliderBounds = collider.bounds;
-                    node.hasColliderBounds = true;
-                    node.colliderBoxes.Add(collider.bounds);
-                }
-                if (node.model || node.openGround)
-                {
-                    within.Clear();
-                    transform.GetComponentsInChildren(false, renderers);
-                    foreach (var renderer in renderers)
-                    {
-                        if (!renderer.enabled || IgnoredWithin(renderer.transform, transform))
-                            continue;
-                        if (node.openGround)
-                        {
-                            // Ground contributes its extent, not the shell/floor counts that identify a room.
-                            if (node.hasBounds) node.bounds.Encapsulate(renderer.bounds);
-                            else { node.bounds = renderer.bounds; node.hasBounds = true; }
-                        }
-                        else
-                            ProbeSceneStructure.AddRenderer(node, renderer.bounds,
-                                GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI), settings);
-                    }
-                }
-                read.Nodes.Add(node);
-                read.Objects.Add(transform);
-                return read.Nodes.Count - 1;
+                    ProbeSceneStructure.AddRenderer(node, renderer.bounds,
+                        GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI), settings);
             }
+        }
 
-            // Whether an object under a model is ignored, itself or under an ignored one, up to the model. A model's renderers
-            // share their parents, so each object is asked once. A loop up the parents, not a call per level: a deep hierarchy
-            // must not run out of stack.
-            bool IgnoredWithin(Transform child, Transform root)
+        // Whether an object under a model is ignored, itself or under an ignored one, up to the model. A model's renderers
+        // share their parents, so each object is asked once. A loop up the parents, not a call per level: a deep hierarchy
+        // must not run out of stack.
+        bool IgnoredWithin(Transform child, Transform root)
+        {
+            path.Clear();
+            bool ignored = false;
+            for (var at = child; at != null && at != root; at = at.parent)
             {
-                path.Clear();
-                bool ignored = false;
-                for (var at = child; at != null && at != root; at = at.parent)
+                if (within.TryGetValue(at, out bool known))
                 {
-                    if (within.TryGetValue(at, out bool known))
-                    {
-                        ignored = known;
-                        break;
-                    }
-                    path.Add(at);
+                    ignored = known;
+                    break;
                 }
-                // Down from the topmost object not yet asked: an object is ignored when the one over it is, or by itself.
-                for (int i = path.Count - 1; i >= 0; i--)
-                {
-                    ignored = ignored || Ignored(path[i]);
-                    within[path[i]] = ignored;
-                }
-                return ignored;
+                path.Add(at);
             }
-
-            // The object's own part of ProbeSceneRules.IsIgnored: what is over it was asked on the way down.
-            bool Ignored(Transform transform)
+            // Down from the topmost object not yet asked: an object is ignored when the one over it is, or by itself.
+            for (int i = path.Count - 1; i >= 0; i--)
             {
-                if (rules.Areas != null && rules.Areas.Excluded.Contains(transform))
-                    return true;
-                if (rules.ignoredNamespaces == null || rules.ignoredNamespaces.Count == 0)
-                    return false;
-                transform.GetComponents(behaviours);
-                foreach (var behaviour in behaviours)
-                {
-                    // Missing scripts come back as null.
-                    if (behaviour != null && rules.IgnoresNamespace(behaviour.GetType().Namespace))
-                        return true;
-                }
+                ignored = ignored || Ignored(path[i]);
+                within[path[i]] = ignored;
+            }
+            return ignored;
+        }
+
+        // The object's own part of ProbeSceneRules.IsIgnored: what is over it was asked on the way down.
+        bool Ignored(Transform transform)
+        {
+            if (rules.Areas != null && rules.Areas.Excluded.Contains(transform))
+                return true;
+            if (rules.ignoredNamespaces == null || rules.ignoredNamespaces.Count == 0)
                 return false;
+            transform.GetComponents(behaviours);
+            foreach (var behaviour in behaviours)
+            {
+                // Missing scripts come back as null.
+                if (behaviour != null && rules.IgnoresNamespace(behaviour.GetType().Namespace))
+                    return true;
             }
+            return false;
+        }
+    }
+
+    internal static class ProbeSceneStructureReader
+    {
+        // The whole scene in one call (tests, a synchronous caller): ProbeSceneStructureReading's steps run to their end.
+        public static ProbeSceneStructureRead Read(Scene scene, ProbeSceneRules rules, ProbeStructureSettings settings = null)
+        {
+            var reading = new ProbeSceneStructureReading(scene, rules, settings);
+            var steps = reading.Steps();
+            while (steps.MoveNext()) { }
+            return reading.Result;
         }
 
         // Where a player stands under a roof in a box (ProbeStructureSettings.MinPlayerShare), read through the physics of the
@@ -260,6 +294,57 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
                 return roofed / (float)(countX * countZ);
+            }
+        }
+
+        // Passes of AnalyseSteps at most: the second asks for no box the first did not (see there); a third is a guard.
+        private const int MaxAnalysePasses = 3;
+
+        // The analysis with the player's space (PlayerSpace: physics, the main thread only) read between its passes. A pass is
+        // pure: on a worker with onWorker (a job's sliced step waits for it a frame at a time), else in this call. A box the
+        // physics has not answered yet is answered NaN (no verdict) and listed; the listed boxes are read on the main thread a box
+        // a step, then the pass runs again with their answers. The share is asked only in a pass's last judgement (the found
+        // rooms no player stands in), after every decision it could change, so the second pass asks for the same boxes and is
+        // the analysis Analyse would give with playerShare itself. take gets the report on the main thread.
+        public static IEnumerator<float> AnalyseSteps(IReadOnlyList<ProbeStructureNode> nodes, ProbeStructureSettings settings,
+            Func<Bounds, float> playerShare, bool onWorker, Action<ProbeStructureReport> take)
+        {
+            var answered = new Dictionary<Bounds, float>();
+            for (int pass = 1; ; pass++)
+            {
+                // The pass's own copy and list: a worker left behind by a cancel writes to nothing the main thread reads.
+                var known = new Dictionary<Bounds, float>(answered);
+                var asked = new List<Bounds>();
+                Func<Bounds, float> share = null;
+                if (playerShare != null)
+                    share = box =>
+                    {
+                        if (known.TryGetValue(box, out float value))
+                            return value;
+                        asked.Add(box);
+                        return float.NaN;
+                    };
+                ProbeStructureReport report = null;
+                if (onWorker)
+                {
+                    var wait = UiJob.Wait("Analysing the structure", token => ProbeSceneStructure.Analyse(nodes, settings, share),
+                        analysed => report = analysed, .5f);
+                    while (wait.MoveNext())
+                        yield return wait.Current;
+                }
+                else
+                    report = ProbeSceneStructure.Analyse(nodes, settings, share);
+                if (asked.Count == 0 || pass >= MaxAnalysePasses)
+                {
+                    take(report);
+                    yield break;
+                }
+                for (int i = 0; i < asked.Count; i++)
+                {
+                    if (!answered.ContainsKey(asked[i]))
+                        answered[asked[i]] = playerShare(asked[i]);
+                    yield return .5f + .5f * (i + 1) / asked.Count;
+                }
             }
         }
 

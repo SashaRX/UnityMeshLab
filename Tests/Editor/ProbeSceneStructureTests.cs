@@ -916,6 +916,38 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Not read: every room stays");
         }
 
+        // The analysis in steps (the tab's job: a pass on a worker, the player's space read between passes on the main thread)
+        // gives the report Analyse gives with the share asked directly, asking each box once.
+        [Test]
+        public void TheAnalysisInStepsAsksEachBoxOnceAndGivesTheSameReport()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int kitchen = Room(nodes, "Kitchen", level, new Vector3(0f, 0f, 0f));
+            int hall = Room(nodes, "Hall", level, new Vector3(10f, 0f, 0f));
+            Room(nodes, "Area_Office", level, new Vector3(30f, 0f, 0f), named: true);
+            var shares = new Dictionary<float, float> { [0f] = .5f, [10f] = .03f, [30f] = 0f };
+            var asked = new List<float>();
+            float Share(Bounds box)
+            {
+                float x = Mathf.Round(box.center.x / 10f) * 10f;
+                asked.Add(x);
+                return shares[x];
+            }
+
+            var direct = ProbeSceneStructure.Analyse(nodes, Settings(), Share);
+            asked.Clear();
+            ProbeStructureReport stepped = null;
+            var steps = ProbeSceneStructureReader.AnalyseSteps(nodes, Settings(), Share, false, report => stepped = report);
+            while (steps.MoveNext()) { }
+
+            Assert.IsNotNull(stepped);
+            CollectionAssert.AreEqual(direct.Rooms.Select(room => room.node), stepped.Rooms.Select(room => room.node));
+            CollectionAssert.AreEquivalent(new[] { kitchen }, stepped.Rooms.Where(room => room.reason != ProbeStructureReason.Named).Select(room => room.node));
+            CollectionAssert.AreEqual(new[] { hall }, stepped.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.NotRoom).nodes);
+            CollectionAssert.AreEquivalent(new[] { 0f, 10f }, asked, "Each found room's box once; a named room's never");
+        }
+
         // Real objects through the physics: a room with a ceiling has a player standing in it; a box filled by its collider (a
         // car) and walls with no roof (a pen, a fence) have none.
         [Test]

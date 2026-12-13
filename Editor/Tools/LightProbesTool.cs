@@ -305,6 +305,10 @@ namespace SashaRX.UnityMeshLab
 
         void ForgetZones()
         {
+            // A read in flight was asked for under what is forgotten now: the next frame asks for one again.
+            CancelAreaScopeRefresh();
+            declinedVersion = -2;
+            zoneRead = null;
             areaScope = null;
             areaScopeVersion = -1;
             areaScopeStale = false;
@@ -321,6 +325,7 @@ namespace SashaRX.UnityMeshLab
         // once per ZonesRereadSeconds while the tab is drawn.
         internal void OnHierarchyChanged()
         {
+            hierarchyChanges++;
             zonesStale = true;
             areaScopeStale = true;
             groupsStale = true;
@@ -332,11 +337,22 @@ namespace SashaRX.UnityMeshLab
         double zonesReadAt, areaScopeReadAt;
 
         // A calculation is read from the scene as it is when it starts: whatever changed since the last read, throttled or not.
-        internal void RefreshBeforeRun()
+        // The areas are read as the tab's job (short steps, the structure's analysis on a worker); start runs once they are, on
+        // the main thread, and more adds stages to the read (a street's own scope). With the strip held by another job, the
+        // status says so and nothing starts.
+        internal void RefreshBeforeRun(Action start, Func<UiJob, UiJob> more = null) => AfterAreaRead(() => ReadBeforeRun(start, more));
+
+        void ReadBeforeRun(Action start, Func<UiJob, UiJob> more)
         {
             if (zonesStale || areaScopeStale)
                 ForgetZones();
-            RefreshAreaScope();
+            CancelAreaScopeRefresh();
+            // Nothing is drawn from a half-read scope meanwhile, and no view read is asked for beside this one.
+            areaScopeQueued = true;
+            if (ReadAreaScopeInSteps(start, more))
+                return;
+            areaScopeQueued = false;
+            SetStatus(JobBlockedBy ?? "The areas could not be read now.", true);
         }
 
         internal static bool ZonesNeedReading(bool cached, bool stale, double now, double readAt) =>
@@ -392,7 +408,14 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            RefreshBeforeRun(StartCalculationNow);
+        }
+
+        // With the areas read: the run itself.
+        void StartCalculationNow()
+        {
+            if (!IsActive || run != null)
+                return;
             var scene = SceneManager.GetActiveScene();
             var boxes = Zones();
             var names = state.zones.Where(boxes.ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
@@ -441,7 +464,13 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            RefreshBeforeRun(() => StartRunNow(asked));
+        }
+
+        void StartRunNow(IEnumerable<string> asked)
+        {
+            if (!IsActive || run != null)
+                return;
             var scene = SceneManager.GetActiveScene();
             var names = asked.Where(Zones().ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
             if (names.Count == 0)
@@ -472,7 +501,13 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            RefreshBeforeRun(() => StartBoxRoomsRunNow(boxes, rules));
+        }
+
+        void StartBoxRoomsRunNow(List<(string room, Bounds box)> boxes, ProbeSceneRules rules)
+        {
+            if (!IsActive || run != null)
+                return;
             var scene = SceneManager.GetActiveScene();
             var scope = AreaScope();
             if (scope.HasVolume)
@@ -520,7 +555,18 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            // The street's own scope (the other streets left out) is read in the same job, after the areas.
+            ProbeAreaScope streetScope = null;
+            var scene = SceneManager.GetActiveScene();
+            var set = StreetSet(street);
+            RefreshBeforeRun(() => StartOutdoorRunNow(street, streetScope),
+                job => job.InSlices("Reading the street", () => set.Resolving(scene, true, true, read => streetScope = read)));
+        }
+
+        void StartOutdoorRunNow(int street, ProbeAreaScope streetScope)
+        {
+            if (!IsActive || run != null || streetScope == null)
+                return;
             var scene = SceneManager.GetActiveScene();
             SetResult(null);
             SetStatus("", false);
@@ -530,7 +576,6 @@ namespace SashaRX.UnityMeshLab
             runSettings = null;
             var outdoor = state.OutdoorSettings();
             runRoomBoxes = null;
-            var streetScope = AreaScopeFor(street);
             if (!streetScope.HasStreets)
             {
                 SetStatus($"The street area \"{Areas().areas[street].name}\" picks no object and has no box: nothing to calculate.", true);
@@ -555,7 +600,13 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            RefreshBeforeRun(StartClassifyRunNow);
+        }
+
+        void StartClassifyRunNow()
+        {
+            if (!IsActive || run != null)
+                return;
             var scene = SceneManager.GetActiveScene();
             SetResult(null);
             SetStatus("", false);
@@ -693,9 +744,12 @@ namespace SashaRX.UnityMeshLab
             zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.
             zones = null;
-            var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules);
+            // Read with the scope by its job when they are this scope's: no walk over the scene in a frame.
+            var taken = zoneRead != null && ReferenceEquals(zoneRead.scope, scope) && zoneRead.scene == scene ? zoneRead : null;
+            zoneRead = null;
+            var boxes = taken?.boxes ?? ProbeSceneCapture.ZoneBoxes(scene, rules);
             // Each room by its key: two buildings may each hold a room of one name.
-            var keyed = rules.ForScene(scene);
+            var keyed = taken?.keyed ?? rules.ForScene(scene);
             var keys = boxes.Select(box => keyed.KeyOf(box.zone)).ToList();
             var found = new Dictionary<string, Bounds>();
             for (int i = 0; i < boxes.Count; i++)

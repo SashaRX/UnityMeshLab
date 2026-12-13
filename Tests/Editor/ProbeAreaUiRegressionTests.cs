@@ -66,6 +66,14 @@ namespace SashaRX.UnityMeshLab.Tests
         int PendingReads => EditorApplication.delayCall?.GetInvocationList().Count(callback =>
             ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui)) ?? 0;
 
+        // The tab's job (a read of the areas, an analysis of the structure) advanced to its end, as the editor's updates would.
+        static void Pump()
+        {
+            var job = UiJob.Current;
+            Assert.IsNotNull(job, "A job was started");
+            CollisionGenerateJobTests.Pump(job);
+        }
+
         ProbeAreaScope DrawScope(bool force = false) => tool.ReadAreaScope(force, inGui: true);
         ProbeAreaScope CurrentScope(bool force = false) => tool.ReadAreaScope(force, inGui: false);
 
@@ -92,6 +100,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, PendingReads, "Several views request one read, not one full scene analysis per view.");
 
             tool.RefreshAreaScopeAfterGui();
+            Pump();
             Assert.AreEqual(0, PendingReads);
             var read = DrawScope();
             Assert.IsTrue(read.Rooms.Contains(room.transform), "The deferred read includes rooms inferred from real geometry.");
@@ -116,6 +125,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, PendingReads);
 
             tool.RefreshAreaScopeAfterGui();
+            Pump();
             CollectionAssert.AreEquivalent(new[] { second.transform }, DrawScope().Streets);
         }
 
@@ -150,7 +160,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var captured = EditorApplication.delayCall.GetInvocationList().Cast<EditorApplication.CallbackFunction>()
                 .Single(callback => ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui));
             if (beforeRun)
-                tool.RefreshBeforeRun();
+            {
+                tool.RefreshBeforeRun(() => { });
+                Pump();
+            }
             else
                 CurrentScope(force: true);
             var fresh = CurrentScope();
@@ -172,13 +185,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, PendingReads);
             var first = Room("First unlisted room", Vector3.zero);
 
-            tool.RefreshBeforeRun();
-            Assert.AreEqual(0, PendingReads, "The run's synchronous read supersedes the pending view read.");
+            bool started = false;
+            tool.RefreshBeforeRun(() => started = true);
+            Assert.AreEqual(0, PendingReads, "The run's own read supersedes the pending view read.");
+            Pump();
+            Assert.IsTrue(started, "The run starts once the areas are read.");
             Assert.IsTrue(CurrentScope().Rooms.Contains(first.transform));
 
             // No editor update, hierarchy event or area version bump between the new room and the next run.
             var second = Room("Second unlisted room", Vector3.right * 10f);
-            tool.RefreshBeforeRun();
+            tool.RefreshBeforeRun(() => { });
+            Pump();
             CollectionAssert.AreEquivalent(new[] { first.transform, second.transform }, CurrentScope().Rooms);
         }
 
@@ -202,6 +219,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, PendingReads);
 
             tool.RefreshAreaScopeAfterGui();
+            Pump();
             CollectionAssert.AreEquivalent(new[] { second.transform }, DrawScope().Streets);
         }
 
@@ -214,6 +232,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(tool.ReadZones(inGui: true), "Even a rules-named room must not produce a partial identity list.");
             Assert.AreEqual(1, PendingReads);
             tool.RefreshAreaScopeAfterGui();
+            Pump();
             Assert.IsTrue(tool.ReadZones(inGui: true).Values.Any(bounds => bounds.Contains(Vector3.right * 10f + Vector3.up * 1.5f)));
 
             NewScene();
@@ -221,6 +240,7 @@ namespace SashaRX.UnityMeshLab.Tests
             ByStructure();
             Assert.IsEmpty(tool.ReadZones(inGui: true), "The previous scene's keys must not be published.");
             tool.RefreshAreaScopeAfterGui();
+            Pump();
             Assert.IsTrue(tool.ReadZones(inGui: true).Values.Any(bounds => bounds.Contains(Vector3.right * 20f + Vector3.up * 1.5f)));
         }
 
@@ -236,6 +256,7 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.OnDeactivate();
             Assert.AreEqual(0, PendingReads);
             tool.RefreshAreaScopeAfterGui();
+            Pump();
             Assert.IsNull(item.found, "A callback already handed to the editor must also respect deactivation.");
             tool.OnWindowClosing();
             Assert.AreEqual(0, PendingReads);
@@ -276,11 +297,13 @@ namespace SashaRX.UnityMeshLab.Tests
             Room("Unlisted room", Vector3.zero);
             Room("Second unlisted room", Vector3.right * 20f);
             tool.AnalyseStructure();
+            Pump();
             Assert.AreEqual(2, tool.StructureReport.Found);
             Assert.IsTrue(tool.StructureReport.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer),
                 "Before the rooms are taken their walls are under no container the rules name");
 
             tool.TakeStructureRooms();
+            Pump();
             Assert.AreEqual(2, tool.StructureReport.Found, "The same rooms");
             StringAssert.Contains("2 rooms more", tool.StatusText, "The status counts the rooms of the report as taken");
             Assert.IsFalse(tool.StructureReport.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer),
