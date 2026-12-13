@@ -31,6 +31,7 @@ namespace SashaRX.UnityMeshLab
             var behaviours = new List<MonoBehaviour>();
             // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
             var within = new Dictionary<Transform, bool>();
+            var path = new List<Transform>();
             // Each level of the walk: an object's node and the next of its children to read.
             var stack = new Stack<(Transform parent, int node, int next)>();
             foreach (var root in scene.GetRootGameObjects())
@@ -96,15 +97,27 @@ namespace SashaRX.UnityMeshLab
             }
 
             // Whether an object under a model is ignored, itself or under an ignored one, up to the model. A model's renderers
-            // share their parents, so each object is asked once.
+            // share their parents, so each object is asked once. A loop up the parents, not a call per level: a deep hierarchy
+            // must not run out of stack.
             bool IgnoredWithin(Transform child, Transform root)
             {
-                if (child == null || child == root)
-                    return false;
-                if (within.TryGetValue(child, out bool known))
-                    return known;
-                bool ignored = Ignored(child) || IgnoredWithin(child.parent, root);
-                within[child] = ignored;
+                path.Clear();
+                bool ignored = false;
+                for (var at = child; at != null && at != root; at = at.parent)
+                {
+                    if (within.TryGetValue(at, out bool known))
+                    {
+                        ignored = known;
+                        break;
+                    }
+                    path.Add(at);
+                }
+                // Down from the topmost object not yet asked: an object is ignored when the one over it is, or by itself.
+                for (int i = path.Count - 1; i >= 0; i--)
+                {
+                    ignored = ignored || Ignored(path[i]);
+                    within[path[i]] = ignored;
+                }
                 return ignored;
             }
 

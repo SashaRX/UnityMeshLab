@@ -282,6 +282,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             tool.TakeStructureRooms();
             Assert.AreEqual(2, tool.StructureReport.Found, "The same rooms");
+            StringAssert.Contains("2 rooms more", tool.StatusText, "The status counts the rooms of the report as taken");
             Assert.IsFalse(tool.StructureReport.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer),
                 "Taken by structure, what holds the walls is read as the shell");
         }

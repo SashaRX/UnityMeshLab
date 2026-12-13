@@ -124,8 +124,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The report the section shows; null before the first analysis.
-        internal ProbeStructureReport StructureReport => structure;
+        // The report the section shows: the active scene's, null before its first analysis (another scene's report is not it).
+        internal ProbeStructureReport StructureReport => structureOf == SceneManager.GetActiveScene() ? structure : null;
 
         internal void AnalyseStructure()
         {
@@ -173,10 +173,11 @@ namespace SashaRX.UnityMeshLab
                 set.areas[existing].enabled = true;
             ChooseArea(existing);
             AreasChanged();
-            int found = structure != null ? structure.Found : 0;
-            // The report on screen was read before the rooms were taken: it goes on as the next analysis would give it.
+            // The report on screen was read before the rooms were taken: it goes on as the next analysis would give it. The
+            // count is read after that: with the walls' container read as the shell, taking can find rooms the report had not.
             if (structure != null && structureRead != null && structureSettings != null && structureOf == SceneManager.GetActiveScene())
                 AnalyseStructureAsTaken();
+            int found = StructureReport?.Found ?? 0;
             SetStatus($"The rooms read from the structure are taken: {RoomCount(found)} more in the Rooms step.", false);
         }
 

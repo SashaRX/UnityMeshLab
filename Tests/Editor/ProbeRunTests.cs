@@ -343,6 +343,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre));
                 Assert.IsFalse(run.Result.Layout.Notes.Any(note => note.StartsWith("Moving objects:")));
                 CollectionAssert.AreEqual(new[] { volume }, run.Result.VolumeBoxes);
+                Assert.IsNotEmpty(run.Result.Accepted, "The room's part inside the volume gets probes");
                 Assert.IsTrue(run.Result.Accepted.All(candidate => volume.Contains(candidate.position)));
             }
         }
