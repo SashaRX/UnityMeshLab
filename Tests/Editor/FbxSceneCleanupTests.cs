@@ -287,6 +287,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMapOfTheSameNameWithOtherPixelsIsNoCopy()
+        {
+            string source = WriteSource(folder);
+            Assert.IsNotNull(FbxSceneCleanup.Read(source).embedded.Single().mapFile, "the map beside it holds the embedded bytes");
+            File.WriteAllBytes(Path.Combine(folder, "wood.png"), new byte[] { 1, 2, 3, 4 });
+            var medium = FbxSceneCleanup.Read(source).embedded.Single();
+            Assert.IsNull(medium.mapFile);
+            Assert.IsFalse(FbxSceneCleanup.MapFound(medium, folder));
+        }
+
+        [Test]
         public void ANoChangeEditCopiesTheFileByteForByte()
         {
             string source = WriteSource(folder), output = Path.Combine(folder, "same.fbx");

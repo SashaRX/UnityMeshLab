@@ -139,7 +139,7 @@ namespace SashaRX.UnityMeshLab
             var reshaped = new List<Mesh>();
             var changes = new List<(string subject, string check, string message, string mesh)>();
             FbxScenePlan cleanup = null;
-            bool over = false;
+            bool over = false, cleaned = false;
             try
             {
                 if (scene != FbxSceneFaults.None)
@@ -184,6 +184,7 @@ namespace SashaRX.UnityMeshLab
                         while (steps.MoveNext()) yield return 0.3f * steps.Current;
                     if (written == FbxWriteOutcome.Written)
                     {
+                        cleaned = true;
                         foreach (var (subject, check, message) in cleanup.removed) report.Add(PrepareLevel.Changed, subject, check, message);
                         // A mesh the cleanup took out is gone with its object: its fix has nothing to go into.
                         var left = new HashSet<string>(AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().Select(m => m.name), StringComparer.Ordinal);
@@ -212,7 +213,9 @@ namespace SashaRX.UnityMeshLab
                 over = true;
                 if (outcome == FbxWriteOutcome.NotWritten)
                 {
-                    report.Add(PrepareLevel.Warning, $"'{model}'", "Fix", "the FBX was not written (see the Console); the model is as it was");
+                    report.Add(PrepareLevel.Warning, $"'{model}'", "Fix", cleaned
+                        ? "the mesh fixes were not written (see the Console); the scene cleanup above is in the FBX"
+                        : "the FBX was not written (see the Console); the model is as it was");
                     yield break;
                 }
                 if (outcome == FbxWriteOutcome.Unchanged)
@@ -228,7 +231,9 @@ namespace SashaRX.UnityMeshLab
             }
             finally
             {
-                if (!over) report.Add(PrepareLevel.Warning, $"'{model}'", "Fix", "the fix stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
+                if (!over) report.Add(PrepareLevel.Warning, $"'{model}'", "Fix", cleaned
+                    ? "the fix stopped before its end (Cancel, or an error in the Console): the scene cleanup above is in the FBX, the mesh fixes are not unless the Console says so"
+                    : "the fix stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
                 foreach (var copy in copies) if (copy != null) Object.DestroyImmediate(copy);
             }
         }
@@ -285,7 +290,8 @@ namespace SashaRX.UnityMeshLab
             (FbxSceneGraph graph, string error) read = (null, null);
             (FbxSceneGraph, string) Read()
             {
-                try { return (FbxSceneCleanup.Read(full), null); }
+                // Kept per version of the file: a run's Prefetch read it on a worker, so a Preview finds it read.
+                try { return (ModelFileReads.Scene(full), null); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException) { return (null, ex.Message); }
             }
             if (sliced)

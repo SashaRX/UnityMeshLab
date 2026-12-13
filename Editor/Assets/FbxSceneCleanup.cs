@@ -191,7 +191,14 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The scene of the FBX at <paramref name="fullPath"/>; null for an ASCII FBX. Pure: safe on a worker.</summary>
         internal static FbxSceneGraph Read(string fullPath)
-            => FbxPolygonSplitFile.IsBinaryFbx(fullPath) ? FbxPolygonSplitFile.ReadScene(fullPath) : null;
+        {
+            if (!FbxPolygonSplitFile.IsBinaryFbx(fullPath)) return null;
+            var graph = FbxPolygonSplitFile.ReadScene(fullPath);
+            // The embedded images' copies on disk compared here, off the main thread.
+            string folder = Path.GetDirectoryName(fullPath);
+            foreach (var medium in graph.embedded) medium.mapFile = MapFile(medium, folder);
+            return graph;
+        }
 
         /// <summary>
         /// The cleanup of the model at <paramref name="assetPath"/>, whose scene is <paramref name="graph"/> (null: the file
@@ -211,8 +218,7 @@ namespace SashaRX.UnityMeshLab
             var plan = Plan(graph, faults, assetPath, UnityKeep(assetPath, graph, faults),
                 !((AssetImporter.GetAtPath(assetPath) as ModelImporter)?.preserveHierarchy ?? false),
                 (faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0 ? AnimationKeep(assetPath) : null,
-                medium => MapFound(medium, Path.GetDirectoryName(full)) ? null
-                    : "no file of its map stands where the FBX names it or beside the model, so this is its only copy: put the map in the project first");
+                medium => MediaKeep(assetPath, medium));
             if (refusal != null && plan.edit.Changes) plan.refusal = refusal;
             plan.source = graph.source;
             return plan;
@@ -229,7 +235,8 @@ namespace SashaRX.UnityMeshLab
             List<string> binary = null;
             bool? anyReference = null;
             string unsaved = null;
-            bool unsavedRead = false;
+            bool unsavedRead = false, sidecarRead = false;
+            Uv2DataAsset sidecar = null;
             return node =>
             {
                 if (!unsavedRead) { unsaved = UnsavedSceneUsing(assetPath); unsavedRead = true; }
@@ -237,6 +244,16 @@ namespace SashaRX.UnityMeshLab
                 binary ??= FileIdRebind.BinaryDependents(assetPath);
                 if (binary.Count > 0)
                     return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and what they refer to cannot be read";
+                if (!sidecarRead) { sidecar = SidecarStore.Load(assetPath); sidecarRead = true; }
+                if (sidecar != null)
+                {
+                    var meshes = new HashSet<string>(Transforms(root, graph.PathOf(node), collapsed)
+                        .SelectMany(t => t.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh)
+                            .Concat(t.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r => r.sharedMesh)))
+                        .Where(m => m != null).Select(m => m.name), StringComparer.Ordinal);
+                    if (sidecar.entries.Any(e => meshes.Contains(e.meshName)) || sidecar.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName)))
+                        return "the sidecar keeps UV2 or collision of a mesh of it or under it, which would be left behind";
+                }
                 // One look over the project for every object a check would take out; only when one is used, a look per object.
                 anyReference ??= FileIdRebind.References(guid, graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None)
                     .SelectMany(n => Ids(Transforms(root, graph.PathOf(n), collapsed), guid))).Count > 0;
@@ -323,23 +340,59 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
-        /// <summary>Whether a medium's map stands as a file: where the FBX names it, relative to the model, or beside it.</summary>
-        internal static bool MapFound(FbxSceneMedium medium, string modelFolder)
+        /// <summary>Whether a medium's map stands as a file with the embedded image's bytes: where the FBX names it,
+        /// relative to the model, or beside it.</summary>
+        internal static bool MapFound(FbxSceneMedium medium, string modelFolder) => MapFile(medium, modelFolder) != null;
+
+        /// <summary>The first file where the FBX names the medium's map, relative to the model, or beside it, that holds the
+        /// embedded image byte for byte (a map of that name with other pixels is no copy of it); null when none does. Reads
+        /// the files: on a worker where it can be.</summary>
+        internal static string MapFile(FbxSceneMedium medium, string modelFolder)
         {
-            bool Exists(string path)
-            {
-                try { return !string.IsNullOrEmpty(path) && File.Exists(path); }
-                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException) { return false; }
-            }
             string Local(string name) => string.IsNullOrEmpty(name) ? null : name.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
             string filename = Local(medium.filename), relative = Local(medium.relative);
+            var candidates = new List<string>();
             try
             {
-                return (filename != null && Path.IsPathRooted(filename) && Exists(filename))
-                    || (relative != null && !Path.IsPathRooted(relative) && Exists(Path.GetFullPath(Path.Combine(modelFolder, relative))))
-                    || (!string.IsNullOrEmpty(medium.name) && Exists(Path.Combine(modelFolder, medium.name)));
+                if (filename != null && Path.IsPathRooted(filename)) candidates.Add(filename);
+                if (relative != null && !Path.IsPathRooted(relative)) candidates.Add(Path.GetFullPath(Path.Combine(modelFolder, relative)));
+                if (!string.IsNullOrEmpty(medium.name)) candidates.Add(Path.Combine(modelFolder, medium.name));
             }
-            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { return false; }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { }
+            foreach (string path in candidates)
+            {
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    if (medium.contentHash == null) return path;
+                    if (new FileInfo(path).Length != medium.contentLength) continue;
+                    using var sha = System.Security.Cryptography.SHA256.Create();
+                    using var stream = File.OpenRead(path);
+                    if (sha.ComputeHash(stream).SequenceEqual(medium.contentHash)) return path;
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException || ex is UnauthorizedAccessException) { }
+            }
+            return null;
+        }
+
+        // Why an embedded image must stay: no file holds its bytes (Read compared them; the file still there with its length),
+        // or the project refers to the texture Unity made of it inside the model (the map's file has another ID).
+        static string MediaKeep(string assetPath, FbxSceneMedium medium)
+        {
+            bool found;
+            try { found = medium.mapFile != null && File.Exists(medium.mapFile) && (medium.contentHash == null || new FileInfo(medium.mapFile).Length == medium.contentLength); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { found = false; }
+            if (!found)
+                return "no file with its image stands where the FBX names it or beside the model, so this is its only copy: put the map in the project first";
+            string stem = Path.GetFileNameWithoutExtension(medium.name);
+            var ids = new List<long>();
+            foreach (var texture in AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<Texture>())
+                if (string.Equals(texture.name, stem, StringComparison.OrdinalIgnoreCase)
+                    && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(texture, out _, out long id)) ids.Add(id);
+            if (ids.Count == 0) return null;
+            var files = FileIdRebind.References(AssetDatabase.AssetPathToGUID(assetPath), ids);
+            return files.Count == 0 ? null
+                : $"{files.Count} file(s) use the texture the model holds of it ({string.Join(", ", files.Take(3))}), which would be lost";
         }
 
         static string AnimationKeep(string assetPath)
@@ -379,10 +432,14 @@ namespace SashaRX.UnityMeshLab
                     while (wait.MoveNext()) yield return wait.Current;
                 }
                 else staged = Stage(full, edit);
-                // A save from elsewhere (a DCC tool) since the scene was read would be lost under the staged copy.
-                if (plan.source != default && FbxPolygonSplitFile.SourceFingerprint(full) != plan.source)
-                    throw new IOException($"'{assetPath}' was saved by something else since its scene was read: run Fix again");
-                WholeFile.Write(full, temporary => File.Copy(staged, temporary, true));
+                WholeFile.Write(full, temporary =>
+                {
+                    File.Copy(staged, temporary, true);
+                    // A save from elsewhere (a DCC tool) since the scene was read would be lost under the staged copy: looked
+                    // at once the copy is made, the last thing before the swap (WholeFile drops the copy on a throw).
+                    if (plan.source != default && FbxPolygonSplitFile.SourceFingerprint(full) != plan.source)
+                        throw new IOException($"'{assetPath}' was saved by something else since its scene was read: run Fix again");
+                });
             }
             finally { Discard(staged); }
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);

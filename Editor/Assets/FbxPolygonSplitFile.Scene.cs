@@ -47,6 +47,11 @@ namespace SashaRX.UnityMeshLab
         public string name;
         /// <summary>The paths the file keeps for it: absolute and relative to the file; either may be empty.</summary>
         public string filename, relative;
+        /// <summary>The embedded image's length and SHA-256: a map file stands for it only with the same bytes.</summary>
+        public long contentLength;
+        public byte[] contentHash;
+        /// <summary>A map file with the embedded bytes (FbxSceneCleanup.Read looks for it); null when none was found.</summary>
+        public string mapFile;
     }
 
     /// <summary>The scene of an FBX file: its models, its animation and its embedded media.</summary>
@@ -177,6 +182,8 @@ namespace SashaRX.UnityMeshLab
                                 id = id, name = MediaName(record),
                                 filename = (record.Child("Filename") ?? record.Child("FileName"))?.Text ?? "",
                                 relative = record.Child("RelativeFilename")?.Text ?? "",
+                                contentLength = BitConverter.ToInt32(record.Child("Content").properties[0], 1),
+                                contentHash = ContentHash(record.Child("Content").properties[0]),
                             });
                         break;
                     case "Pose":
@@ -271,6 +278,12 @@ namespace SashaRX.UnityMeshLab
         {
             var content = video.Child("Content");
             return content != null && content.properties.Count > 0 && content.properties[0][0] == 'R' && BitConverter.ToInt32(content.properties[0], 1) > 0;
+        }
+
+        static byte[] ContentHash(byte[] property)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            return sha.ComputeHash(property, 5, BitConverter.ToInt32(property, 1));
         }
 
         static string MediaName(Node video)
