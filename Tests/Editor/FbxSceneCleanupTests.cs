@@ -1,15 +1,20 @@
 // FbxSceneCleanupTests.cs — the scene cleanup of a model's FBX (Prepare Fix's Scene Cleanup):
 // which objects go and which stay with the reason (FbxSceneCleanup.Plan, pure), and the edit of
-// the file's own records (FbxPolygonSplitFile.ApplyScene): what stays is read back as it was.
+// the file's own records (FbxPolygonSplitFile.ApplyScene): what stays is read back as it was;
+// and the guards of its write (FbxSceneCleanup.WriteSteps): another save of the file, a changed map,
+// a reference made after the plan or a stop leave the model as it was, and Preview leaves out the
+// fixes of the meshes Apply takes out.
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using NUnit.Framework;
 using UnityEngine;
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 using Autodesk.Fbx;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 #endif
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -162,6 +167,82 @@ namespace SashaRX.UnityMeshLab.Tests
             var plan = FbxSceneCleanup.Plan(graph, FbxSceneFaults.EmptyDummies, "m.fbx");
             CollectionAssert.DoesNotContain(Removed(graph, plan), "Marker");
         }
+
+        // The write plans again just before the swap: what the staged edit takes out that the fresh plan keeps stops it.
+        static FbxScenePlan Staged(FbxSceneGraph graph, FbxSceneFaults faults, Func<FbxSceneNode, string> keep = null,
+            string animationKeep = null, Func<FbxSceneMedium, string> mediaKeep = null)
+        {
+            var plan = FbxSceneCleanup.Plan(graph, faults, "m.fbx", keep, animationKeep: animationKeep, mediaKeep: mediaKeep);
+            plan.graph = graph;
+            return plan;
+        }
+
+        [Test]
+        public void AStagedEditStandsWhileTheFreshPlanTakesOutAsMuchOrMore()
+        {
+            var graph = Scene(out _);
+            var staged = Staged(graph, FbxSceneFaults.CamerasAndLights);
+            Assert.IsNull(FbxSceneCleanup.Narrowed(staged, Staged(graph, FbxSceneFaults.CamerasAndLights)));
+            Assert.IsNull(FbxSceneCleanup.Narrowed(staged, Staged(graph, FbxSceneFaults.All)), "a plan that takes out more still covers the edit");
+        }
+
+        [Test]
+        public void AnObjectAReferenceNowKeepsStopsTheWriteWithItsReason()
+        {
+            var graph = Scene(out _);
+            var staged = Staged(graph, FbxSceneFaults.All);
+            string late = FbxSceneCleanup.Narrowed(staged, Staged(graph, FbxSceneFaults.All, n => n.name == "Group" ? "a prefab refers to it" : null));
+            StringAssert.Contains("'Group' now stays", late);
+            StringAssert.Contains("a prefab refers to it", late);
+        }
+
+        [Test]
+        public void TheAnimationOrAnImageNowKeptStopsTheWrite()
+        {
+            var graph = Scene(out _);
+            graph.animationStacks = 1;
+            graph.animationCurves = 3;
+            graph.embedded.Add(new FbxSceneMedium { id = 50, name = "wood.png" });
+            var staged = Staged(graph, FbxSceneFaults.Animation | FbxSceneFaults.EmbeddedMedia);
+            Assert.IsTrue(staged.edit.animation && staged.edit.media.Contains(50));
+            StringAssert.Contains("a controller uses its clips",
+                FbxSceneCleanup.Narrowed(staged, Staged(graph, FbxSceneFaults.Animation | FbxSceneFaults.EmbeddedMedia, animationKeep: "a controller uses its clips")));
+            string media = FbxSceneCleanup.Narrowed(staged, Staged(graph, FbxSceneFaults.Animation | FbxSceneFaults.EmbeddedMedia, mediaKeep: _ => "its map changed"));
+            StringAssert.Contains("'wood.png' now stays", media);
+            StringAssert.Contains("its map changed", media);
+        }
+
+        [Test]
+        public void ARefusalNowStopsTheWrite()
+        {
+            var graph = Scene(out _);
+            var fresh = Staged(graph, FbxSceneFaults.All);
+            fresh.refusal = "the file is read-only";
+            Assert.AreEqual("the file is read-only", FbxSceneCleanup.Narrowed(Staged(graph, FbxSceneFaults.All), fresh));
+        }
+
+        [Test]
+        public void AFileOfTheMapsNameIsNoCopyUnlessItHoldsTheImagesBytes()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "meshlab-map-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                var image = new byte[] { 137, 80, 78, 71, 1, 2, 3, 4 };
+                File.WriteAllBytes(Path.Combine(folder, "wood.png"), image);
+                byte[] hash;
+                using (var sha = SHA256.Create()) hash = sha.ComputeHash(image);
+                var unknown = new FbxSceneMedium { id = 1, name = "wood.png", contentLength = image.Length };
+                Assert.IsFalse(FbxSceneCleanup.MapFound(unknown, folder), "an image whose bytes were not hashed has no copy: the name alone is no proof");
+                var known = new FbxSceneMedium { id = 1, name = "wood.png", contentLength = image.Length, contentHash = hash };
+                Assert.IsTrue(FbxSceneCleanup.MapFound(known, folder));
+                var other = (byte[])image.Clone();
+                other[5] ^= 0xFF;
+                File.WriteAllBytes(Path.Combine(folder, "wood.png"), other);
+                Assert.IsFalse(FbxSceneCleanup.MapFound(known, folder), "the same name and length with other bytes is no copy");
+            }
+            finally { Directory.Delete(folder, true); }
+        }
     }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -172,24 +253,47 @@ namespace SashaRX.UnityMeshLab.Tests
         [SetUp]
         public void SetUp() => Directory.CreateDirectory(folder = Path.Combine(Path.GetTempPath(), "meshlab-scene-" + Guid.NewGuid().ToString("N")));
 
-        [TearDown]
-        public void TearDown() { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        string project;
 
-        static FbxNode Quad(FbxScene scene, string name)
+        [TearDown]
+        public void TearDown()
+        {
+            FbxSceneCleanup.AfterStage = null;
+            if (project != null) AssetDatabase.DeleteAsset(project);
+            project = null;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+
+        // A quad; with lightmapU, a UV set and a lightmap UV set (UV1 in Unity) whose first corner stands at (lightmapU, 0).
+        static FbxNode Quad(FbxScene scene, string name, double? lightmapU = null)
         {
             var mesh = FbxMesh.Create(scene, name);
             mesh.InitControlPoints(4);
             var points = new[] { new FbxVector4(0, 0, 0), new FbxVector4(1, 0, 0), new FbxVector4(1, 1, 0), new FbxVector4(0, 1, 0) };
             for (int i = 0; i < 4; i++) mesh.SetControlPointAt(points[i], i);
             mesh.BeginPolygon(); for (int i = 0; i < 4; i++) mesh.AddPolygon(i); mesh.EndPolygon();
+            if (lightmapU is double u)
+            {
+                mesh.CreateLayer();
+                mesh.CreateLayer();
+                for (int layer = 0; layer < 2; layer++)
+                {
+                    var uv = FbxLayerElementUV.Create(mesh, layer == 0 ? "map1" : "lightmap");
+                    uv.SetMappingMode(FbxLayerElement.EMappingMode.eByControlPoint);
+                    uv.SetReferenceMode(FbxLayerElement.EReferenceMode.eDirect);
+                    for (int i = 0; i < 4; i++) uv.GetDirectArray().Add(layer == 1 && i == 0 ? new FbxVector2(u, 0) : new FbxVector2(i == 1 || i == 2 ? 1 : 0, i >= 2 ? 1 : 0));
+                    mesh.GetLayer(layer).SetUVs(uv, FbxLayerElement.EType.eTextureDiffuse);
+                }
+            }
             var node = FbxNode.Create(scene, name);
             node.SetNodeAttribute(mesh);
             return node;
         }
 
         // Bench (a dummy) holds Seat (a quad), Cam, Lamp, Marker (an empty dummy) and Ghost (a hidden quad); Leg (a
-        // quad) stands at the top beside it. An animation take moves Seat; the material's map is embedded.
-        internal static string WriteSource(string folder, string name = "source.fbx", bool embedded = true)
+        // quad) stands at the top beside it. An animation take moves Seat; the material's map is embedded. With lightmapU,
+        // Seat and Ghost have a lightmap UV whose first corner stands at (lightmapU, 0).
+        internal static string WriteSource(string folder, string name = "source.fbx", bool embedded = true, double? lightmapU = null)
         {
             string path = Path.Combine(folder, name);
             using var manager = FbxManager.Create();
@@ -199,12 +303,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var bench = FbxNode.Create(scene, "Bench");
             bench.SetNodeAttribute(FbxNull.Create(scene, "Bench"));
             scene.GetRootNode().AddChild(bench);
-            var seat = Quad(scene, "Seat");
+            var seat = Quad(scene, "Seat", lightmapU);
             bench.AddChild(seat);
             var cam = FbxNode.Create(scene, "Cam"); cam.SetNodeAttribute(FbxCamera.Create(scene, "Cam")); bench.AddChild(cam);
             var lamp = FbxNode.Create(scene, "Lamp"); lamp.SetNodeAttribute(FbxLight.Create(scene, "Lamp")); bench.AddChild(lamp);
             var marker = FbxNode.Create(scene, "Marker"); marker.SetNodeAttribute(FbxNull.Create(scene, "Marker")); bench.AddChild(marker);
-            var ghost = Quad(scene, "Ghost"); ghost.SetVisibility(false); bench.AddChild(ghost);
+            var ghost = Quad(scene, "Ghost", lightmapU); ghost.SetVisibility(false); bench.AddChild(ghost);
             scene.GetRootNode().AddChild(Quad(scene, "Leg"));
 
             var texture = new Texture2D(2, 2);
@@ -350,6 +454,220 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             finally { AssetDatabase.DeleteAsset(assets); }
         }
+
+        // The model written into a folder of its own under Assets/ and imported, the map beside it when asked; the folder
+        // goes in TearDown.
+        string ImportedModel(bool withMap = false, double? lightmapU = null)
+        {
+            string name = "MeshLabSceneCleanup_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", name);
+            project = "Assets/" + name;
+            string source = WriteSource(folder, lightmapU: lightmapU), model = project + "/SM_Bench.fbx";
+            if (withMap)
+            {
+                File.Copy(Path.Combine(folder, "wood.png"), Path.GetFullPath(project + "/wood.png"));
+                AssetDatabase.ImportAsset(project + "/wood.png", ImportAssetOptions.ForceSynchronousImport);
+            }
+            File.Copy(source, Path.GetFullPath(model));
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport);
+            return model;
+        }
+
+        static FbxScenePlan PlanOf(string model, FbxSceneFaults faults)
+            => FbxSceneCleanup.PlanFor(model, FbxSceneCleanup.Read(AssetFilePath.Physical(model)), faults);
+
+        static string Lines(FbxScenePlan plan)
+            => plan.refusal + "\n" + string.Join("\n", plan.removed.Concat(plan.kept).Select(l => $"{l.subject} {l.check}: {l.message}"));
+
+        static string Lines(PrepareResult run)
+            => string.Join("\n", run.Steps.SelectMany(st => st.Report.Lines).Select(l => $"{l.level} {l.subject} {l.check}: {l.message}"));
+
+        static void Write(string model, FbxScenePlan plan)
+        {
+            using var steps = FbxSceneCleanup.WriteSteps(model, plan, _ => { }, false);
+            while (steps.MoveNext()) { }
+        }
+
+        static long Id(string model, string child)
+        {
+            var t = AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Single(c => c.name == child);
+            Assert.IsTrue(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t.gameObject, out _, out long id));
+            return id;
+        }
+
+        // Another save of a file: other bytes of the same length, its write time put back, which a look at its length and
+        // write time alone misses.
+        static byte[] SaveOverSilently(string full, Func<byte[], byte[]> change)
+        {
+            var written = File.GetLastWriteTimeUtc(full);
+            var bytes = change(File.ReadAllBytes(full));
+            File.WriteAllBytes(full, bytes);
+            File.SetLastWriteTimeUtc(full, written);
+            return bytes;
+        }
+
+        // A letter of the first "Bench" in the file changed: a name, the records still read.
+        static byte[] Renamed(byte[] bytes)
+        {
+            var name = System.Text.Encoding.ASCII.GetBytes("Bench");
+            for (int at = 0; at + name.Length <= bytes.Length; at++)
+                if (bytes.Skip(at).Take(name.Length).SequenceEqual(name))
+                {
+                    var copy = (byte[])bytes.Clone();
+                    copy[at] = (byte)'C';
+                    return copy;
+                }
+            Assert.Fail("the file names no Bench");
+            return bytes;
+        }
+
+        static string[] Scratch() => Directory.GetFiles(Path.GetTempPath(), "meshlab-scene-*.fbx");
+
+        [Test]
+        public void AFileSavedAgainAfterItsSceneWasReadIsNotEdited()
+        {
+            string source = WriteSource(folder), output = Path.Combine(folder, "clean.fbx");
+            var graph = FbxSceneCleanup.Read(source);
+            var plan = FbxSceneCleanup.Plan(graph, FbxSceneFaults.All, "source.fbx");
+            var saved = SaveOverSilently(source, Renamed);
+            Assert.AreEqual(graph.source, FbxPolygonSplitFile.SourceFingerprint(source), "its length and write time do not show the save");
+            var error = Assert.Throws<IOException>(() => FbxPolygonSplitFile.ApplyScene(source, output, plan.edit, graph.contentHash));
+            StringAssert.Contains("other bytes", error.Message);
+            Assert.IsFalse(File.Exists(output));
+            CollectionAssert.AreEqual(saved, File.ReadAllBytes(source));
+        }
+
+        [Test]
+        public void ASaveFromElsewhereAfterTheEditWasStagedIsNotOverwritten()
+        {
+            string model = ImportedModel(), full = AssetFilePath.Physical(model);
+            var plan = PlanOf(model, FbxSceneFaults.CamerasAndLights);
+            Assert.IsTrue(plan.Changes, Lines(plan));
+            byte[] saved = null;
+            FbxSceneCleanup.AfterStage = _ => saved = SaveOverSilently(full, Renamed);
+            var error = Assert.Throws<IOException>(() => Write(model, plan));
+            StringAssert.Contains("saved by something else", error.Message);
+            Assert.IsNotNull(saved);
+            CollectionAssert.AreEqual(saved, File.ReadAllBytes(full), "the other save stands");
+        }
+
+        [Test]
+        public void AMapChangedAfterThePlanKeepsTheEmbeddedImage()
+        {
+            string model = ImportedModel(withMap: true), full = AssetFilePath.Physical(model);
+            string map = AssetFilePath.Physical(project + "/wood.png");
+            var plan = PlanOf(model, FbxSceneFaults.EmbeddedMedia);
+            Assert.AreEqual(1, plan.edit.media.Count, Lines(plan));
+            var before = File.ReadAllBytes(full);
+            FbxSceneCleanup.AfterStage = _ => SaveOverSilently(map, bytes => { var copy = (byte[])bytes.Clone(); copy[copy.Length - 5] ^= 0xFF; return copy; });
+            var error = Assert.Throws<IOException>(() => Write(model, plan));
+            StringAssert.Contains("wood.png", error.Message);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "the FBX is as it was");
+            Assert.AreEqual("wood.png", FbxSceneCleanup.Read(full).embedded.Single().name, "the image stays embedded");
+        }
+
+        [Test]
+        public void AMapLeftAsItWasLetsTheEmbeddedImageGo()
+        {
+            string model = ImportedModel(withMap: true), full = AssetFilePath.Physical(model);
+            var plan = PlanOf(model, FbxSceneFaults.EmbeddedMedia);
+            Assert.AreEqual(1, plan.edit.media.Count, Lines(plan));
+            Write(model, plan);
+            Assert.IsEmpty(FbxSceneCleanup.Read(full).embedded);
+        }
+
+        // An instance of the model in a scene of its own, Cam moved, saved as a prefab of the project: an override of an
+        // object the plan takes out, made after the plan.
+        static void SaveAPrefabMovingCam(string model, string prefab)
+        {
+            var stage = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(model), stage);
+                instance.GetComponentsInChildren<Transform>(true).Single(t => t.name == "Cam").localPosition += Vector3.up;
+                Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(instance, prefab));
+            }
+            finally { EditorSceneManager.ClosePreviewScene(stage); }
+        }
+
+        [Test]
+        public void AnOverrideSavedAfterThePlanKeepsTheObjectAndItsId()
+        {
+            string model = ImportedModel(), full = AssetFilePath.Physical(model), prefab = project + "/Holder.prefab";
+            var plan = PlanOf(model, FbxSceneFaults.CamerasAndLights);
+            Assert.IsTrue(plan.edit.models.Contains(plan.graph.nodes.Single(n => n.name == "Cam").id), Lines(plan));
+            long cam = Id(model, "Cam"), seat = Id(model, "Seat");
+            var before = File.ReadAllBytes(full);
+            FbxSceneCleanup.AfterStage = _ => SaveAPrefabMovingCam(model, prefab);
+            var error = Assert.Throws<IOException>(() => Write(model, plan));
+            StringAssert.Contains("'Cam' now stays", error.Message);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "nothing was written");
+            Assert.AreEqual(cam, Id(model, "Cam"), "the overridden object keeps its ID");
+            Assert.AreEqual(seat, Id(model, "Seat"));
+            StringAssert.Contains("Holder.prefab", PlanOf(model, FbxSceneFaults.CamerasAndLights).kept.Single(k => k.subject == "'Cam'").message,
+                "a plan made now keeps it for the prefab");
+            var held = AssetDatabase.LoadAssetAtPath<GameObject>(prefab).GetComponentsInChildren<Transform>(true).Single(t => t.name == "Cam");
+            Assert.AreEqual(Vector3.up, held.localPosition - AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Single(t => t.name == "Cam").localPosition,
+                "the prefab's override still finds its object");
+        }
+
+        [Test]
+        public void AStoppedCleanupLeavesTheModelAndNoScratchFile()
+        {
+            string model = ImportedModel(), full = AssetFilePath.Physical(model);
+            var plan = PlanOf(model, FbxSceneFaults.All);
+            Assert.IsTrue(plan.Changes, Lines(plan));
+            var before = File.ReadAllBytes(full);
+            var earlier = new HashSet<string>(Scratch());
+            using (var steps = FbxSceneCleanup.WriteSteps(model, plan, _ => Assert.Fail("a stopped cleanup has no outcome"), true))
+                Assert.IsTrue(steps.MoveNext(), "the edit is staged on a worker while the editor runs");
+            // A worker still running ends on its own: the scratch file it makes is discarded then.
+            System.Threading.Thread.Sleep(200);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (Scratch().Any(s => !earlier.Contains(s)) && clock.ElapsedMilliseconds < 10000) System.Threading.Thread.Sleep(20);
+            CollectionAssert.IsEmpty(Scratch().Where(s => !earlier.Contains(s)), "no scratch file is left");
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "the model is as it was");
+        }
+
+        [Test]
+        public void APreviewLeavesOutTheFixesOfMeshesApplyTakesOut()
+        {
+            string model = ImportedModel(lightmapU: -0.01);
+            CollectionAssert.AreEquivalent(new[] { "Ghost" }, FbxSceneCleanup.MeshesTakenOut(model, PlanOf(model, FbxSceneFaults.All)));
+            var preview = PrepareRunner.Preview(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(scene: FbxSceneFaults.All) });
+            string previewed = Lines(preview);
+            StringAssert.Contains("Changed 'Seat' Lightmap UV", previewed);
+            StringAssert.DoesNotContain("'Ghost' Lightmap UV", previewed, "the hidden Ghost goes with the cleanup: its clamp has nothing to go into");
+
+            List<string> handed = null;
+            var applied = PrepareRunner.Apply(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(scene: FbxSceneFaults.All,
+                write: (path, entries, meshes) => { handed = entries.Select(e => e.fbxMesh.name).ToList(); return FbxWriteOutcome.Written; }) });
+            string lines = Lines(applied);
+            CollectionAssert.AreEqual(new[] { "Seat" }, handed, lines);
+            StringAssert.Contains("Changed 'Seat' Lightmap UV", lines);
+            StringAssert.DoesNotContain("'Ghost' Lightmap UV", lines);
+        }
+
+        // The cleanup written, the mesh fixes not: the report says the cleanup is in the file.
+        string FixAfterTheCleanup(FbxWriteOutcome outcome)
+        {
+            string model = ImportedModel(lightmapU: -0.01);
+            var result = PrepareRunner.Apply(PrepareTarget.ForAsset(model),
+                new IPrepareStep[] { new FixStep(scene: FbxSceneFaults.All, write: (path, entries, meshes) => outcome) });
+            string lines = Lines(result);
+            StringAssert.Contains($"Changed 'Cam' {FbxSceneCleanup.CamerasCheck}", lines);
+            CollectionAssert.DoesNotContain(AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Select(t => t.name).ToList(), "Cam",
+                "the cleanup is in the file");
+            return lines;
+        }
+
+        [Test]
+        public void MeshFixesNotWrittenAfterTheCleanupSayTheCleanupStands()
+            => StringAssert.Contains("the mesh fixes were not written (see the Console); the scene cleanup above is in the FBX", FixAfterTheCleanup(FbxWriteOutcome.NotWritten));
+
+        [Test]
+        public void MeshFixesAlreadyInTheFileAfterTheCleanupSayOnlyTheCleanupWasWritten()
+            => StringAssert.Contains("only the scene cleanup above was written", FixAfterTheCleanup(FbxWriteOutcome.Unchanged));
     }
 #endif
 }

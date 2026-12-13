@@ -14,8 +14,12 @@
 //   the model's root (every object's ID would change), or none at all.
 // The animation stays while a saved file refers to one of the model's clips, or while a file saved
 // as binary uses the model. An embedded medium loses its content only when its map stands as a
-// file where the FBX names it or beside the model: it keeps its file name, and a material that
-// used it finds the map there; a map found nowhere stays embedded, as its only copy.
+// file with the embedded image's very bytes where the FBX names it or beside the model: it keeps its
+// file name, and a material that used it finds the map there; a map found nowhere stays embedded, as
+// its only copy.
+// The write is planned again on the main thread once the edit is staged (the project and the open
+// scenes as they are then), and it takes the model's place only over the bytes the plan was read
+// from, with every map that stands for a removed image still holding that image's bytes.
 // Only a binary FBX is read; an ASCII one is left as it is.
 
 using System;
@@ -60,6 +64,13 @@ namespace SashaRX.UnityMeshLab
         public string refusal;
         /// <summary>The file as its scene was read (<see cref="FbxSceneGraph.source"/>); the write refuses a file changed since.</summary>
         public (long length, long written) source;
+        /// <summary>The SHA-256 of the bytes the scene was read from (<see cref="FbxSceneGraph.contentHash"/>); null when unknown.</summary>
+        public byte[] sourceHash;
+        /// <summary>The scene the plan was made of and what it was asked to take out: the write plans again from them.</summary>
+        public FbxSceneGraph graph;
+        public FbxSceneFaults faults;
+        /// <summary>The plan saved the project's changed assets before it read their references (an Apply).</summary>
+        public bool savedFirst;
         public bool Changes => refusal == null && edit.Changes;
     }
 
@@ -228,7 +239,48 @@ namespace SashaRX.UnityMeshLab
                 medium => MediaKeep(assetPath, medium));
             if (refusal != null && plan.edit.Changes) plan.refusal = refusal;
             plan.source = graph.source;
+            plan.sourceHash = graph.contentHash;
+            plan.graph = graph;
+            plan.faults = faults;
+            plan.savedFirst = saveFirst;
             return plan;
+        }
+
+        /// <summary>
+        /// The names of the model's meshes <paramref name="plan"/> takes out with their objects, as the model is imported now:
+        /// every mesh an object it takes out (or one under it) shows or collides with, but none an object that stays shows
+        /// too. A path that names several objects (siblings of one name) is not counted: which of them goes cannot be told.
+        /// What a Preview leaves out of the mesh fixes, as Apply finds after its write. Main thread.
+        /// </summary>
+        internal static HashSet<string> MeshesTakenOut(string assetPath, FbxScenePlan plan)
+        {
+            var gone = new HashSet<string>(StringComparer.Ordinal);
+            if (plan?.graph == null || !plan.Changes || plan.edit.models.Count == 0) return gone;
+            var root = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+            if (root == null) return gone;
+            bool collapsed = !((AssetImporter.GetAtPath(assetPath) as ModelImporter)?.preserveHierarchy ?? false)
+                && plan.graph.nodes.Count(n => n.parent == 0) == 1;
+            var going = new HashSet<Transform>();
+            foreach (var node in plan.graph.nodes)
+            {
+                if (!plan.edit.models.Contains(node.id) || (node.parent != 0 && plan.edit.models.Contains(node.parent))) continue;
+                var tops = Transforms(root, plan.graph.PathOf(node), collapsed);
+                if (tops.Count == 1) going.UnionWith(tops[0].GetComponentsInChildren<Transform>(true));
+            }
+            var kept = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                foreach (var mesh in MeshesOf(t))
+                    (going.Contains(t) ? gone : kept).Add(mesh.name);
+            gone.ExceptWith(kept);
+            return gone;
+        }
+
+        static IEnumerable<Mesh> MeshesOf(Transform t)
+        {
+            if (t.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null) yield return filter.sharedMesh;
+            if (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned) && skinned.sharedMesh != null) yield return skinned.sharedMesh;
+            foreach (var collider in t.GetComponents<MeshCollider>())
+                if (collider.sharedMesh != null) yield return collider.sharedMesh;
         }
 
         // Why an object of the model must stay: what the project or the editor holds of it or under it.
@@ -278,6 +330,10 @@ namespace SashaRX.UnityMeshLab
         // scene walk, every serialized reference): what it does with them is in no file yet.
         static string UnsavedSceneUsing(string assetPath)
         {
+            // Read ahead a few ms a step (ReadScenesAhead) and still standing: no object changed, the same scenes unsaved.
+            if (string.Equals(ahead.assetPath, assetPath, StringComparison.Ordinal) && ahead.changes == objectChanges
+                && ahead.unsaved == UnsavedSet())
+                return ahead.scene;
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             var scene = UnsavedScenes().FirstOrDefault(s => FbxNodeRename.SceneUses(s, assetPath));
 #else
@@ -286,6 +342,61 @@ namespace SashaRX.UnityMeshLab
 #endif
             if (!scene.IsValid()) return null;
             return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
+        }
+
+        // What the open scenes with unsaved changes were read to hold, ahead of a plan: the model's path, the scene that
+        // uses it (null: none does), the object changes counted then and the unsaved scenes then.
+        static (string assetPath, string scene, int changes, string unsaved) ahead;
+        // The editor's object changes counted since the first read ahead (an instance dragged in, a mesh put on a filter).
+        static int objectChanges;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        static bool watching;
+
+        static void ObjectsChanged(ref ObjectChangeEventStream stream) => objectChanges++;
+#endif
+
+        static string UnsavedSet() => string.Join(",", UnsavedScenes().Select(s => s.handle));
+
+        static string NameOf(Scene scene) => string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
+
+        /// <summary>
+        /// The open scenes with unsaved changes (and the prefab being edited) read for the model at
+        /// <paramref name="assetPath"/> a few ms a step (FbxNodeRename's scene walk), so the plan that follows in the same
+        /// step finds the answer instead of walking every scene in one call. The answer holds only while no object changes
+        /// and the same scenes stand unsaved; an object changed during the read leaves no answer, and the plan walks the
+        /// scenes itself. Main thread, inside a job's sliced step.
+        /// </summary>
+        internal static IEnumerator<float> ReadScenesAhead(string assetPath)
+        {
+            ahead = default;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (!watching)
+            {
+                watching = true;
+                ObjectChangeEvents.changesPublished += ObjectsChanged;
+            }
+            int before = objectChanges;
+            string unsaved = UnsavedSet();
+            var scenes = UnsavedScenes().ToList();
+            string found = null;
+            for (int i = 0; i < scenes.Count && found == null; i++)
+            {
+                bool? holds = null;
+                using var walk = FbxNodeRename.SceneUsesSteps(scenes[i], assetPath, h => holds = h);
+                while (true)
+                {
+                    // Never resumed after an edit: the walk can hold a SerializedObject between slices.
+                    if (objectChanges != before) yield break;
+                    if (!walk.MoveNext()) break;
+                    yield return (i + walk.Current) / scenes.Count;
+                }
+                // A scene gone meanwhile counts as one that uses the model; the unsaved set below drops the answer anyway.
+                if (holds != false) found = NameOf(scenes[i]);
+            }
+            if (objectChanges == before && UnsavedSet() == unsaved) ahead = (assetPath, found, before, unsaved);
+#else
+            yield break;
+#endif
         }
 
         // The open scenes and the prefab being edited that have unsaved changes.
@@ -359,24 +470,27 @@ namespace SashaRX.UnityMeshLab
         internal static bool MapFound(FbxSceneMedium medium, string modelFolder) => MapFile(medium, modelFolder) != null;
 
         /// <summary>The first file where the FBX names the medium's map relative to the model, or beside it, that holds the
-        /// embedded image byte for byte (a map of that name with other pixels is no copy of it); null when none does. Reads
-        /// the files: on a worker where it can be.</summary>
+        /// embedded image byte for byte (a map of that name with other pixels is no copy of it, and an image whose bytes
+        /// were not hashed has none); null when none does. Reads the files: on a worker where it can be.</summary>
         internal static string MapFile(FbxSceneMedium medium, string modelFolder)
         {
             foreach (string path in MapCandidates(medium, modelFolder))
             {
                 try
                 {
-                    if (!File.Exists(path)) continue;
-                    if (medium.contentHash == null) return path;
-                    if (new FileInfo(path).Length != medium.contentLength) continue;
-                    using var sha = System.Security.Cryptography.SHA256.Create();
-                    using var stream = File.OpenRead(path);
-                    if (sha.ComputeHash(stream).SequenceEqual(medium.contentHash)) return path;
+                    if (HoldsImage(path, medium)) return path;
                 }
                 catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException || ex is UnauthorizedAccessException) { /* an unreadable or malformed path is no candidate */ }
             }
             return null;
+        }
+
+        // Whether the file at path holds the embedded image byte for byte. A medium whose image was not hashed (its bytes
+        // unknown) has no copy: a file of its name alone is no proof, and the embedded image stays.
+        static bool HoldsImage(string path, FbxSceneMedium medium)
+        {
+            if (medium.contentHash == null || !File.Exists(path) || new FileInfo(path).Length != medium.contentLength) return false;
+            return FbxPolygonSplitFile.ContentHashOf(path).SequenceEqual(medium.contentHash);
         }
 
         static Dictionary<string, (long, long)> MapStamps(FbxSceneMedium medium, string modelFolder)
@@ -473,39 +587,132 @@ namespace SashaRX.UnityMeshLab
         /// Writes <paramref name="plan"/> into the model's FBX, whole or not at all, then imports it; hands the outcome to
         /// <paramref name="done"/>. The edited file is made in a scratch file (on a worker inside a job's sliced step,
         /// <paramref name="sliced"/>, else in this call) and only takes the model's place on the main thread after it:
-        /// a job stopped meanwhile leaves the model as it was. An error of the edit is thrown (the file as it was).
+        /// a job stopped meanwhile leaves the model as it was. Before it does, the cleanup is planned again from what the
+        /// project and the open scenes hold then (<see cref="StillAllowed"/>), and the model's file and the maps that stand
+        /// for the removed images are read again whole (<see cref="Verify"/>): a reference made meanwhile, another save of
+        /// the file or a changed map throws, the file as it was. An error of the edit is thrown (the file as it was).
         /// </summary>
         internal static IEnumerator<float> WriteSteps(string assetPath, FbxScenePlan plan, Action<FbxWriteOutcome> done, bool sliced)
         {
             if (plan == null || !plan.Changes) { done(FbxWriteOutcome.Unchanged); yield break; }
             string full = AssetFilePath.Physical(assetPath);
             var edit = plan.edit;
+            byte[] expected = plan.sourceHash;
             string staged = null;
             try
             {
                 if (sliced)
                 {
-                    using var wait = UiJob.Wait("Cleaning the FBX scene", _ => Stage(full, edit), s => staged = s, .5f, Discard);
+                    using var wait = UiJob.Wait("Cleaning the FBX scene", _ => Stage(full, edit, expected), s => staged = s, .5f, Discard);
                     while (wait.MoveNext()) yield return wait.Current;
-                    // The editor stayed open while the worker staged: a scene changed meanwhile to use the model is no
-                    // longer what the plan's checks saw.
-                    string late = ChangedSinceThePlan(assetPath, edit);
-                    if (late != null) throw new IOException($"'{assetPath}': {late} while its scene was being cleaned: save it and run Fix again");
                 }
-                else staged = Stage(full, edit);
+                else staged = Stage(full, edit, expected);
+                AfterStage?.Invoke(assetPath);
+
+                // The editor stayed open while the worker staged: what the plan's checks saw may have changed since.
+                if (sliced)
+                {
+                    using var scenes = ReadScenesAhead(assetPath);
+                    while (scenes.MoveNext()) yield return .6f + .2f * scenes.Current;
+                }
+                string late = StillAllowed(assetPath, plan);
+                if (late != null) throw new IOException($"'{assetPath}': {late} since its scene cleanup was planned; nothing was written: run Fix again");
+
+                ((long, long) checkedSource, string changed) verified = default;
+                if (sliced)
+                {
+                    using var wait = UiJob.Wait("Checking the FBX", _ => Verify(full, plan), r => verified = r, .9f);
+                    while (wait.MoveNext()) yield return wait.Current;
+                }
+                else verified = Verify(full, plan);
+                if (verified.changed != null) throw new IOException($"'{assetPath}': {verified.changed}; nothing was written: run Fix again");
+
                 WholeFile.Write(full, temporary =>
                 {
                     File.Copy(staged, temporary, true);
-                    // A save from elsewhere (a DCC tool) since the scene was read would be lost under the staged copy: looked
-                    // at once the copy is made, the last thing before the swap (WholeFile drops the copy on a throw).
-                    if (plan.source != default && FbxPolygonSplitFile.SourceFingerprint(full) != plan.source)
-                        throw new IOException($"'{assetPath}' was saved by something else since its scene was read: run Fix again");
+                    // Its bytes were checked a moment ago (on a worker): a save from elsewhere since then changes its length
+                    // or write time, looked at once the copy is made, the last thing before the swap (WholeFile drops the
+                    // copy on a throw).
+                    if (FbxPolygonSplitFile.SourceFingerprint(full) != verified.checkedSource)
+                        throw new IOException($"'{assetPath}' was saved by something else while its scene was being cleaned: run Fix again");
                 });
             }
             finally { Discard(staged); }
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             foreach (var (subject, check, message) in plan.removed) UvtLog.Info($"[FBX Scene Cleanup] {check}: {subject} {message}");
             done(FbxWriteOutcome.Written);
+        }
+
+        /// <summary>Tests: called once the edit is staged, before the write is planned again and the file checked.</summary>
+        internal static Action<string> AfterStage { get; set; }
+
+        /// <summary>
+        /// Why the staged edit of <paramref name="plan"/> may no longer be written, planned again now from its scene with what
+        /// the project and the open scenes hold (references saved meanwhile, a scene changed to use the model, a map changed
+        /// or gone); null when the plan now takes out at least what the edit does. Main thread.
+        /// </summary>
+        internal static string StillAllowed(string assetPath, FbxScenePlan plan)
+        {
+            // A plan made without its scene (by hand): the open scenes alone can be looked at again.
+            if (plan.graph == null) return ChangedSinceThePlan(assetPath, plan.edit);
+            var fresh = PlanFor(assetPath, plan.graph, plan.faults, plan.savedFirst);
+            return Narrowed(plan, fresh);
+        }
+
+        /// <summary>
+        /// What <paramref name="staged"/>'s edit takes out that <paramref name="fresh"/> (the same scene planned later) keeps,
+        /// with the reason it gives; null when the fresh plan takes out all of it (or more: the edit stays the smaller one).
+        /// Pure: safe on a worker.
+        /// </summary>
+        internal static string Narrowed(FbxScenePlan staged, FbxScenePlan fresh)
+        {
+            if (fresh.refusal != null) return fresh.refusal;
+            string Kept(string subject, string check)
+                => fresh.kept.Where(k => k.subject == subject && (check == null || k.check == check)).Select(k => k.message).FirstOrDefault();
+            foreach (long id in staged.edit.models)
+            {
+                if (fresh.edit.models.Contains(id)) continue;
+                var node = staged.graph?.Node(id);
+                if (node == null) return "an object it took out now stays";
+                // The reason stands on the object, or on the one above it that the plan now keeps.
+                for (var at = node; at != null; at = at.parent == 0 ? null : staged.graph.Node(at.parent))
+                    if (Kept($"'{at.name}'", null) is string why) return $"'{node.name}' now stays ({why})";
+                return $"'{node.name}' now stays";
+            }
+            if (staged.edit.animation && !fresh.edit.animation)
+                return "the animation now stays ("
+                    + (fresh.kept.Where(k => k.check == AnimationCheck).Select(k => k.message).FirstOrDefault() ?? "a file uses its clips") + ")";
+            foreach (long id in staged.edit.media)
+            {
+                if (fresh.edit.media.Contains(id)) continue;
+                var medium = staged.graph?.embedded.FirstOrDefault(m => m.id == id);
+                string name = medium?.name ?? id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return $"the embedded '{name}' now stays ({Kept($"'{name}'", MediaCheck) ?? "its map is no copy of it any more"})";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The model's file read again whole: its SHA-256 against the bytes the plan was read from, and each map that stands
+        /// for an image the edit takes out against that image's bytes. Answers the file's length and write time as they were
+        /// read (the swap looks at them again) and what changed, null when nothing did. Pure: safe on a worker.
+        /// </summary>
+        internal static ((long, long) checkedSource, string changed) Verify(string full, FbxScenePlan plan)
+        {
+            var before = FbxPolygonSplitFile.SourceFingerprint(full);
+            if (before.length < 0) return (before, "the file is gone");
+            if (plan.sourceHash != null && !FbxPolygonSplitFile.ContentHashOf(full).SequenceEqual(plan.sourceHash))
+                return (before, "it was saved by something else since its scene was read");
+            if (FbxPolygonSplitFile.SourceFingerprint(full) != before) return (before, "it was saved by something else while it was checked");
+            foreach (var medium in plan.graph?.embedded ?? new List<FbxSceneMedium>())
+            {
+                if (!plan.edit.media.Contains(medium.id)) continue;
+                bool holds;
+                try { holds = medium.mapFile != null && HoldsImage(medium.mapFile, medium); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { holds = false; }
+                if (!holds) return (before, $"the map '{medium.mapFile ?? medium.name}' that stands for its embedded '{medium.name}' changed or is gone");
+            }
+            return (before, null);
         }
 
         // An open scene with unsaved changes that uses the model (or plays its clips): the plan kept every object, image and
@@ -518,10 +725,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The file read and edited whole into a scratch file of its own; the model's file is not touched. Pure: safe on a worker.
-        static string Stage(string full, FbxSceneEdit edit)
+        // Only over the bytes the plan was read from (expected): another file under the same name throws.
+        static string Stage(string full, FbxSceneEdit edit, byte[] expected)
         {
             string staged = Path.Combine(Path.GetTempPath(), "meshlab-scene-" + Guid.NewGuid().ToString("N") + ".fbx");
-            try { FbxPolygonSplitFile.ApplyScene(full, staged, edit); }
+            try { FbxPolygonSplitFile.ApplyScene(full, staged, edit, expected); }
             catch { Discard(staged); throw; }
             return staged;
         }

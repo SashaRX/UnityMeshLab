@@ -67,6 +67,9 @@ namespace SashaRX.UnityMeshLab
         public readonly List<FbxSceneMedium> embedded = new List<FbxSceneMedium>();
         /// <summary>The file's length and last write time as it was read: a save from elsewhere since changes one of the two.</summary>
         public (long length, long written) source;
+        /// <summary>The SHA-256 of the bytes the scene was read from: a write takes the model's place only over these bytes
+        /// (a save that keeps the length and the write time is still another file).</summary>
+        public byte[] contentHash;
 
         public FbxSceneNode Node(long id) => byId.TryGetValue(id, out var node) ? node : null;
 
@@ -140,10 +143,25 @@ namespace SashaRX.UnityMeshLab
         internal static FbxSceneGraph ReadScene(string path)
         {
             var source = SourceFingerprint(path);
-            var (_, _, roots, _) = Parse(path);
+            var (file, _, roots, _) = Parse(path);
             var graph = ReadScene(roots);
             graph.source = source;
+            graph.contentHash = Sha256(file, 0, file.Length);
             return graph;
+        }
+
+        /// <summary>The SHA-256 of the file at <paramref name="path"/>, read whole. Pure: safe on a worker.</summary>
+        internal static byte[] ContentHashOf(string path)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            using var stream = File.OpenRead(path);
+            return sha.ComputeHash(stream);
+        }
+
+        static byte[] Sha256(byte[] bytes, int offset, int count)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            return sha.ComputeHash(bytes, offset, count);
         }
 
         /// <summary>The length and last write time of the file at <paramref name="path"/>; (-1, 0) when there is none.</summary>
@@ -283,11 +301,7 @@ namespace SashaRX.UnityMeshLab
             return content != null && content.properties.Count > 0 && content.properties[0][0] == 'R' && BitConverter.ToInt32(content.properties[0], 1) > 0;
         }
 
-        static byte[] ContentHash(byte[] property)
-        {
-            using var sha = System.Security.Cryptography.SHA256.Create();
-            return sha.ComputeHash(property, 5, BitConverter.ToInt32(property, 1));
-        }
+        static byte[] ContentHash(byte[] property) => Sha256(property, 5, BitConverter.ToInt32(property, 1));
 
         static string MediaName(Node video)
         {
@@ -299,11 +313,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Writes the binary FBX at <paramref name="source"/> to <paramref name="destination"/> with <paramref name="edit"/>
         /// made: the models it names left out with what only they use, the animation and the embedded content left out
-        /// when it says so. Throws when a model left out holds one that stays.
+        /// when it says so. Throws when a model left out holds one that stays, and, given <paramref name="expected"/> (the
+        /// SHA-256 of the bytes the edit was planned on), when the file read now holds other bytes.
         /// </summary>
-        internal static void ApplyScene(string source, string destination, FbxSceneEdit edit)
+        internal static void ApplyScene(string source, string destination, FbxSceneEdit edit, byte[] expected = null)
         {
             var (file, wide, roots, position) = Parse(source);
+            if (expected != null && !Sha256(file, 0, file.Length).SequenceEqual(expected))
+                throw new IOException("the file holds other bytes than when its scene was read (saved by something else since)");
             EditScene(roots, edit);
             using var stream = new MemoryStream();
             using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))

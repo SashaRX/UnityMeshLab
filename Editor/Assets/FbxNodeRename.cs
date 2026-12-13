@@ -927,6 +927,23 @@ namespace SashaRX.UnityMeshLab
         /// asset using it, or a component referring to such an asset. The whole scene in one call.</summary>
         internal static bool SceneUses(Scene scene, string modelPath) => SceneWalk.Holds(scene, modelPath);
 
+        /// <summary><see cref="SceneUses"/> a few ms a step (<see cref="WalkStepSeconds"/>), stopping at the first use:
+        /// <paramref name="done"/> gets whether the scene uses the model, or null when the scene was closed meanwhile. The
+        /// caller stops between steps on an object change (the walk can hold a SerializedObject between them).</summary>
+        internal static IEnumerator<float> SceneUsesSteps(Scene scene, string modelPath, Action<bool?> done)
+        {
+            using var walk = new SceneWalk(scene, modelPath);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                if (!scene.IsValid() || !scene.isLoaded) { done(null); yield break; }
+                if (!walk.Step(clock, WalkStepSeconds)) break;
+                yield return walk.Progress;
+                clock.Restart();
+            }
+            done(walk.holds);
+        }
+
         // Whether a scene uses the model, read object by object so a caller can stop between objects: a prefab instance
         // whose asset is the model or uses it, or a component referring to such an asset (a mesh, a material, a prefab).
         sealed class SceneWalk : IDisposable
