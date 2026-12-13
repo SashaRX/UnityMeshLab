@@ -924,6 +924,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(folder + "/Holder.prefab");
             Assert.That(Vector3.Distance(prefab.transform.localScale, own), Is.LessThan(1e-5f), "the prefab's scale is baked");
+            Assert.IsTrue(shown != null, "the open scene is changed in place, not reloaded (its undo history stays)");
+            Assert.IsFalse(SceneManager.GetActiveScene().isDirty, "and saved");
             shown = Root("Shown");
             plain = Root("Plain");
             Assert.That(Vector3.Distance(shown.localScale, own * 1.5f), Is.LessThan(1e-5f), "the scene keeps what it set, divided by the scale baked");

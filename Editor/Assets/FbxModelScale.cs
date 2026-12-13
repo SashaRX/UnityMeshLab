@@ -14,6 +14,7 @@ using Autodesk.Fbx;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -507,16 +508,55 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Every scale of the model's root that a scene or prefab built on the holder sets again (the picked scene, a
-        // prefab nesting the holder's, a variant, another scene) divided by the factor, in their text: the model grew by
-        // it. Each file is written whole or not at all, imported, and reloaded where it is an open scene.
+        // prefab nesting the holder's, a variant, another scene) divided by the factor: the model grew by it. A file not
+        // open is rewritten in its text, whole or not at all, and imported; an open scene is changed on its objects with
+        // Undo and saved, so it is not reloaded and keeps its undo history.
         static List<string> RescaleAbove(string modelPath, Holder holder, List<string> warnings)
         {
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             if (model == null || holder.scene) return new List<string>();
+            var open = new List<Scene>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded && !string.IsNullOrEmpty(scene.path)) open.Add(scene);
+            }
+            var skip = new HashSet<string>(open.Select(s => s.path), StringComparer.OrdinalIgnoreCase) { holder.file };
             var written = FileIdRebind.DivideScaleOverrides(AssetDatabase.AssetPathToGUID(modelPath), Ids(new UnityEngine.Object[] { model.transform }),
-                holder.factor, holder.file, warnings);
+                holder.factor, skip, warnings);
             ImportRewritten(written);
+            foreach (var scene in open)
+                if (RescaleInScene(scene, model.transform, holder.factor))
+                {
+                    EditorSceneManager.MarkSceneDirty(scene);
+                    if (EditorSceneManager.SaveScene(scene)) written.Add(scene.path);
+                    else warnings.Add($"the scene '{scene.path}' could not be saved: save it, or its instances show the model grown by {holder.factor:0.####}");
+                }
             return written;
+        }
+
+        // In an open scene, each instance of the model's root whose scale the scene sets itself, divided by the factor on
+        // the axes it sets (the others follow the prefab, set already); answers whether one changed.
+        static bool RescaleInScene(Scene scene, Transform modelRoot, float factor)
+        {
+            bool changed = false;
+            foreach (var root in scene.GetRootGameObjects())
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (!PrefabUtility.IsPartOfPrefabInstance(t) || PrefabUtility.GetCorrespondingObjectFromOriginalSource(t) != modelRoot) continue;
+                    var source = PrefabUtility.GetCorrespondingObjectFromSource(t);
+                    var mods = PrefabUtility.GetPropertyModifications(t.gameObject);
+                    if (source == null || mods == null) continue;
+                    bool Set(string axis) => mods.Any(m => m.target == source && m.propertyPath == "m_LocalScale." + axis);
+                    bool x = Set("x"), y = Set("y"), z = Set("z");
+                    if (!(x || y || z)) continue;
+                    Undo.RecordObject(t, "Bake Scale");
+                    var scale = t.localScale;
+                    t.localScale = new Vector3(x ? scale.x / factor : scale.x, y ? scale.y / factor : scale.y, z ? scale.z / factor : scale.z);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(t);
+                    changed = true;
+                }
+            return changed;
         }
 
         static void RescaleBelow(Transform node, float k, List<string> warnings, bool undo)

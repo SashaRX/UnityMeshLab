@@ -267,11 +267,11 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Divides by <paramref name="factor"/> every override of the local scale of one of <paramref name="ids"/> (objects
         /// of the asset <paramref name="guid"/>) in the text assets under Assets/, on an instance of it or through a prefab
-        /// built on one, but in <paramref name="skip"/> (whose instances are still followed). What a model's Bake Scale
+        /// built on one, but in the files of <paramref name="skip"/> (whose instances are still followed). What a model's Bake Scale
         /// needs: the model grew by the factor, so every scale set on it again shrinks by it. Answers the files written,
         /// each whole or not at all; a file that could not be written goes to <paramref name="failed"/>, the rest still are.
         /// </summary>
-        internal static List<string> DivideScaleOverrides(string guid, IEnumerable<long> ids, float factor, string skip, List<string> failed)
+        internal static List<string> DivideScaleOverrides(string guid, IEnumerable<long> ids, float factor, ICollection<string> skip, List<string> failed)
         {
             var written = new List<string>();
             if (string.IsNullOrEmpty(guid) || factor <= 0) return written;
@@ -297,7 +297,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!texts.TryGetValue(file, out string text)) text = read != null ? read.Text(file) : File.ReadAllText(file);
                     if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
-                    if (!string.Equals(file, skip, StringComparison.OrdinalIgnoreCase))
+                    if (skip == null || !skip.Contains(file))
                     {
                         int before = unread.Count;
                         string divided = DivideScaleValues(text, source, watched, factor, unread);
