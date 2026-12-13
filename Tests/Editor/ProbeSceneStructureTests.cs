@@ -548,6 +548,67 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(-1, read.Objects.IndexOf(excluded.transform), "Descendants stay folded into their model");
         }
 
+        // A mesh switched off on a folder (a placeholder left on a room's root) does not make the folder a model: what lies under
+        // it is read, and the room is found by what it holds.
+        [Test]
+        public void AMeshSwitchedOffDoesNotCloseItsObjectAsAModel()
+        {
+            var level = Track(new GameObject("Level_DisabledMeshTest"));
+            var kitchen = SceneRoom("Kitchen_DisabledMeshTest", level.transform, new Vector3(7500f, 0f, 7000f));
+            SceneRoom("Hall_DisabledMeshTest", level.transform, new Vector3(7510f, 0f, 7000f));
+            kitchen.AddComponent<MeshFilter>();
+            var placeholder = kitchen.AddComponent<MeshRenderer>();
+            placeholder.enabled = false;
+
+            var read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+
+            int node = read.Objects.IndexOf(kitchen.transform);
+            Assert.GreaterOrEqual(node, 0);
+            Assert.IsFalse(read.Nodes[node].model, "A mesh that is not drawn is no model");
+            Assert.AreEqual(0, read.Nodes[node].renderers);
+            Assert.GreaterOrEqual(read.Objects.IndexOf(kitchen.transform.Find("Shell")), 0, "What lies under it is read");
+            var report = ProbeSceneStructure.Analyse(read.Nodes);
+            Assert.IsTrue(report.Rooms.Any(room => read.Objects[room.node] == kitchen.transform));
+
+            // Switched on, the object is a model again and closes what lies under it.
+            placeholder.enabled = true;
+            var closed = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+            Assert.IsTrue(closed.Nodes[closed.Objects.IndexOf(kitchen.transform)].model);
+            Assert.AreEqual(-1, closed.Objects.IndexOf(kitchen.transform.Find("Shell")));
+        }
+
+        // Several meshes of a model under one excluded folder, some of them deeper: none is counted, and those beside the folder
+        // are, whatever order they are met in.
+        [Test]
+        public void TheReaderOmitsEveryMeshUnderAnExcludedFolderOfAModel()
+        {
+            var model = Track(new GameObject("Model_SharedExclusionTest"));
+            model.transform.position = new Vector3(7600f, 0f, 7000f);
+            model.AddComponent<LODGroup>();
+            var kept = new GameObject("Kept");
+            kept.transform.SetParent(model.transform, false);
+            Piece(kept.transform, model.transform.position, Vector3.one);
+            Piece(kept.transform, model.transform.position + Vector3.right, Vector3.one);
+            var branch = new GameObject("Excluded");
+            branch.transform.SetParent(model.transform, false);
+            Piece(branch.transform, new Vector3(7700f, 0f, 7000f), Vector3.one);
+            var deeper = new GameObject("Deeper");
+            deeper.transform.SetParent(branch.transform, false);
+            Piece(deeper.transform, new Vector3(7710f, 0f, 7000f), Vector3.one);
+            Piece(deeper.transform, new Vector3(7720f, 0f, 7000f), Vector3.one);
+
+            var rules = new ProbeSceneRules();
+            var all = ProbeSceneStructureReader.Read(model.scene, rules);
+            Assert.AreEqual(5, all.Nodes[all.Objects.IndexOf(model.transform)].renderers);
+
+            var scope = new ProbeAreaScope();
+            scope.Excluded.Add(branch.transform);
+            var read = ProbeSceneStructureReader.Read(model.scene, rules.WithAreas(scope));
+            var node = read.Nodes[read.Objects.IndexOf(model.transform)];
+            Assert.AreEqual(2, node.renderers);
+            Assert.Less(node.bounds.size.x, 3f, "The excluded meshes do not stretch the model's box");
+        }
+
         // A Rooms area that reads the structure: the rooms no rule names are the area's, read at every resolve, and what holds
         // their walls is architecture whatever it is named.
         [Test]
