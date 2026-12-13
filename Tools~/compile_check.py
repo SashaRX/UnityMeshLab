@@ -77,7 +77,7 @@ SHIMS = [
      "PrefabUtility.ReplacePrefabAssetOfPrefabInstance and PrefabReplacingSettings are 2022.2+; the shim below stands in."),
     ("**/*.cs", r"EditorSettings\.refreshImportMode", "EditorSettingsShim.refreshImportMode",
      "EditorSettings.refreshImportMode (Parallel Import) is 2021.2+; the shim below stands in."),
-    ("**/*.cs", r"AssetDatabase\.RefreshImportMode\.", "RefreshImportModeShim.",
+    ("**/*.cs", r"AssetDatabase\.RefreshImportMode\b", "RefreshImportModeShim",
      "AssetDatabase.RefreshImportMode is 2021.2+; the shim enum below stands in."),
     ("**/RemeshNormalPreviewPacking.cs", r"UnityEditor\.Build\.NamedBuildTarget\.FromBuildTargetGroup\(([^()]*)\)", r"\1",
      "NamedBuildTarget is 2021.2+; the 2021.1 GetNormalMapEncoding overload takes BuildTargetGroup."),

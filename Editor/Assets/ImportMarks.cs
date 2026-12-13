@@ -73,12 +73,15 @@ namespace SashaRX.UnityMeshLab
         public IEnumerator<string> GetEnumerator()
         {
             var paths = new List<string>();
-            if (Directory.Exists(Folder))
-                foreach (string file in Directory.GetFiles(Folder, "*" + Extension))
-                {
-                    string path = ReadText(file);
-                    if (!string.IsNullOrEmpty(path)) paths.Add(path);
-                }
+            string[] files;
+            // The folder taken away meanwhile (a Clear, the reload's sweep): no marks.
+            try { files = Directory.Exists(Folder) ? Directory.GetFiles(Folder, "*" + Extension) : Array.Empty<string>(); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { files = Array.Empty<string>(); }
+            foreach (string file in files)
+            {
+                string path = ReadText(file);
+                if (!string.IsNullOrEmpty(path)) paths.Add(path);
+            }
             return paths.GetEnumerator();
         }
 

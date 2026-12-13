@@ -228,8 +228,16 @@ namespace SashaRX.UnityMeshLab
 
         public void Dispose()
         {
-            // A file still waiting (its steps never ended nor stopped) is put back too: nothing imports it any more.
-            foreach (var t in tickets) RollBack(t);
+            // A file still waiting (its steps never ended nor stopped) is put back too: nothing imports it any more. One
+            // file that cannot be put back is its own: the others are still put back, and the editor's refresh released.
+            foreach (var t in tickets)
+            {
+                try { RollBack(t); }
+                catch (Exception error)
+                {
+                    UvtLog.Error($"[FBX Export] '{t.path}' could not be put back after the save stopped: {error.Message}. The file holds the save; reimport it.");
+                }
+            }
             ReleaseAutoRefresh();
             try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
