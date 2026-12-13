@@ -295,8 +295,8 @@ namespace SashaRX.UnityMeshLab
             result = UvChartRepair.Apply(result, settings, token);
             result.originalChartCount = original.charts;
             result.originalSmallChartCount = original.smallCharts;
-            result.smallChartCount = best.smallCharts;
             best = UvChartQuality.Measure(result, token);
+            result.smallChartCount = best.smallCharts;
             if (settings.mergeCharts && result.chartCount > 1 && !result.draftUv)
                 UvChartMerge.Apply(result, best, settings, token);
             RemeshNormals.ApplyFinal(result, settings, token);
