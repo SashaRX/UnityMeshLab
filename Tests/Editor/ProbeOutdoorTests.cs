@@ -913,6 +913,58 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1f, index.Distance(Vector2.right, CancellationToken.None));
         }
 
+        // The shell's bottom at a side stands over the ground at that side: a basement (an underpass) on one side of the level put
+        // the whole rim 4 m under the street on Level_Plan.
+        [Test]
+        public void TheEnvelopesBottomFollowsTheGroundAtItsSide()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var optimizer = new ProbeOutdoorOptimizer(null, null, null, settings, null, null, CancellationToken.None);
+            var places = new List<Vector3> { new Vector3(0f, -3.4f, 0f) };
+            for (int x = 20; x <= 80; x += 4)
+                places.Add(new Vector3(x, 1f, 0f));
+            var ground = new ProbeOutdoorOptimizer.PlanIndex(places, settings.EnvelopeSpacing);
+            float street = 1f - settings.MeasureHeight + settings.LowHeight;
+            float basement = -3.4f - settings.MeasureHeight + settings.LowHeight;
+
+            var east = new Vector2(90f, 0f);
+            Assert.AreEqual(street, optimizer.EnvelopeBottom(ground, east, ground.Distance(east, CancellationToken.None), settings.EnvelopeSpacing), 1e-4f,
+                "the street's side keeps the bottom over the street");
+            var west = new Vector2(-6f, 0f);
+            Assert.AreEqual(basement, optimizer.EnvelopeBottom(ground, west, ground.Distance(west, CancellationToken.None), settings.EnvelopeSpacing), 1e-4f,
+                "the basement's side goes down to the basement");
+        }
+
+        // The bottom's points differ in height now, and still crowd each other; the top is a layer of its own.
+        [Test]
+        public void TheEnvelopesBottomPointsAtDifferentHeightsCrowdEachOther()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var optimizer = new ProbeOutdoorOptimizer(null, null, null, settings, null, null, CancellationToken.None);
+            var grid = new[]
+            {
+                (point: new Vector3(0f, .5f, 0f), corner: false, distance: 0f, low: true),
+                (point: new Vector3(5f, 1.6f, 0f), corner: false, distance: 0f, low: true),
+                (point: new Vector3(0f, 9f, 0f), corner: false, distance: 0f, low: false),
+                (point: new Vector3(40f, 2.6f, 0f), corner: false, distance: 0f, low: true),
+            };
+            var shell = optimizer.SelectEnvelope(grid, new List<ProbeCandidate>(), 12f);
+            CollectionAssert.AreEqual(new[] { grid[0].point, grid[2].point, grid[3].point }, shell.Select(probe => probe.position));
+            StringAssert.Contains("low at its side", shell[2].reason);
+            StringAssert.Contains("over the highest place", shell[1].reason);
+        }
+
+        [Test]
+        public void ThePlanIndexGivesTheLowestPointWithinARadius()
+        {
+            var index = new ProbeOutdoorOptimizer.PlanIndex(new[] { new Vector3(0f, 5f, 0f), new Vector3(3f, -2f, 0f), new Vector3(30f, -9f, 0f) }, 4f);
+            Assert.AreEqual(5f, index.LowestWithin(Vector2.zero, 2f, CancellationToken.None));
+            Assert.AreEqual(-2f, index.LowestWithin(Vector2.zero, 3f, CancellationToken.None), "the radius counts in plan, its edge included");
+            Assert.AreEqual(-9f, index.LowestWithin(Vector2.zero, 40f, CancellationToken.None));
+            Assert.IsTrue(float.IsPositiveInfinity(index.LowestWithin(new Vector2(100f, 100f), 5f, CancellationToken.None)));
+            Assert.IsTrue(float.IsPositiveInfinity(new ProbeOutdoorOptimizer.PlanIndex(Enumerable.Empty<Vector3>(), 4f).LowestWithin(Vector2.zero, 5f, CancellationToken.None)));
+        }
+
         // The nearest point in plan by cells gives what a scan of every point gives.
         [Test]
         public void ThePlanIndexFindsTheNearestPoint()
