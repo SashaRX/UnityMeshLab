@@ -99,15 +99,26 @@ namespace SashaRX.UnityMeshLab
         // What the open space calculated after these rooms stands beside once the result is taken: the room probes a Take keeps
         // (of the rooms not calculated, and the user's edits in those calculated), and the places where a new room probe will not
         // be taken (beside a kept probe, where a moved probe was generated, where one was deleted).
-        public (List<ProbeDraftEntry> kept, List<Vector3> refused) BesideRooms(IEnumerable<(string room, Bounds box)> rooms,
-            Func<string, Vector3, string> resolveZone = null)
+        // `replaced`: by calculated room, its probes that go only because it is calculated: they stay when its calculation fails
+        // (Take replaces only the rooms that came out).
+        public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<Vector3>> replaced) BesideRooms(
+            IEnumerable<(string room, Bounds box)> rooms, Func<string, Vector3, string> resolveZone = null)
         {
-            var halves = new[] { new Half(false, rooms), new Half(true, null) };
+            var list = rooms.ToList();
+            var halves = new[] { new Half(false, list), new Half(true, null) };
             var stays = probes.Where(probe => halves.All(half => half.Keeps(probe, resolveZone))).ToList();
             var refused = stays.Select(probe => probe.position)
                 .Concat(stays.Where(probe => probe.origin == ProbeDraftOrigin.Moved).Select(probe => probe.generatedAt))
                 .Concat(deleted).ToList();
-            return (stays.Where(probe => !OfOpenSpace(probe.purpose, probe.zone)).ToList(), refused);
+            var others = new Half(true, null);
+            var replaced = new Dictionary<string, List<Vector3>>();
+            foreach (var room in list.Select(room => room.room).Distinct())
+            {
+                var alone = new Half(false, list.Where(other => other.room == room));
+                replaced[room] = probes.Where(probe => others.Keeps(probe, resolveZone) && !alone.Keeps(probe, resolveZone)
+                    && !OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position).ToList();
+            }
+            return (stays.Where(probe => !OfOpenSpace(probe.purpose, probe.zone)).ToList(), refused, replaced);
         }
 
         // One half of a result: the open space's, or the rooms' with the boxes they were calculated in (null: every room).

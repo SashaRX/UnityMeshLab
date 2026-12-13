@@ -400,7 +400,8 @@ namespace SashaRX.UnityMeshLab
             // The open space is checked with the room probes the draft will hold after Take Result: those of the rooms not
             // calculated now, the user's edits in those calculated, and the new ones the draft will take.
             var roomBoxes = names.Select(name => (name, boxes[name])).ToList();
-            var (kept, refused) = draft != null ? draft.BesideRooms(roomBoxes, resolveRoom) : (new List<ProbeDraftEntry>(), new List<Vector3>());
+            var (kept, refused, replaced) = draft != null ? draft.BesideRooms(roomBoxes, resolveRoom)
+                : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<Vector3>>());
             SetResult(null);
             SetStatus("", false);
             runScene = scene;
@@ -410,7 +411,7 @@ namespace SashaRX.UnityMeshLab
             runRoomBoxes = names.Count > 0 ? roomBoxes : null;
             run = ProbeRun.Calculation(scene, Rules, state.RunSettings(), names, openSpaceRules, state.OutdoorSettings(), within, Lightmapping.Tetrahedralize,
                 kept.Select(probe => probe.position), kept.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position),
-                refused: refused);
+                refused: refused, keptIfFailed: replaced);
             Updates(Tick, true);
         }
 
