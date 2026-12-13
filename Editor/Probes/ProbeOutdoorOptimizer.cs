@@ -2172,6 +2172,36 @@ namespace SashaRX.UnityMeshLab
                                 return true;
                 return false;
             }
+
+            // Takes out the point nearest to this one within the set's size, so it answers no other: whether there was one.
+            public bool TakeNearest(Vector3 point)
+            {
+                var cell = Cell(point);
+                float best = _size * _size;
+                List<Vector3> from = null;
+                int at = -1;
+                for (int x = -1; x <= 1; x++)
+                    for (int y = -1; y <= 1; y++)
+                        for (int z = -1; z <= 1; z++)
+                        {
+                            if (!_cells.TryGetValue(cell + new Vector3Int(x, y, z), out var list))
+                                continue;
+                            for (int i = 0; i < list.Count; i++)
+                            {
+                                float distance = (list[i] - point).sqrMagnitude;
+                                if (distance <= best)
+                                {
+                                    best = distance;
+                                    from = list;
+                                    at = i;
+                                }
+                            }
+                        }
+                if (from == null)
+                    return false;
+                from.RemoveAt(at);
+                return true;
+            }
         }
     }
 }

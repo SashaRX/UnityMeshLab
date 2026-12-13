@@ -557,6 +557,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, draft.NotHeldOf(group), "a loaded group is held whole");
             draft.Add(new Vector3(30f, 0f, 0f), "Area_A");
             Assert.AreEqual(0, draft.NotHeldOf(group), "a probe added after the load takes nothing away");
+
+            // One draft probe within reach of two of the group's holds only one of them.
+            var pair = Group("Group_Pair", new Vector3(20f, 0f, 0f), new[] { Vector3.zero, new Vector3(.18f, 0f, 0f) });
+            var one = Draft();
+            one.Add(new Vector3(20.09f, 0f, 0f), "Area_A");
+            Assert.AreEqual(1, one.NotHeldOf(pair), "a draft probe holds one group probe, not two");
         }
 
         private ProbeDraft Draft() => Track(ProbeDraft.Create(SceneManager.GetActiveScene().path));

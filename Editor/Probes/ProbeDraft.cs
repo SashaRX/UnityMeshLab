@@ -300,15 +300,16 @@ namespace SashaRX.UnityMeshLab
                 + "The probes are not baked yet.";
         }
 
-        // How many of the group's probes the draft holds none of (none of its probes within SameSpot): what a write to the group
-        // takes away. Probes added after a bake into a draft that never loaded the group replace the whole group when written to it.
+        // How many of the group's probes the draft holds none of: what a write to the group takes away. A draft probe within
+        // SameSpot holds one group probe, the nearest it has left, never two. Probes added after a bake into a draft that never
+        // loaded the group replace the whole group when written to it.
         public int NotHeldOf(LightProbeGroup group)
         {
             if (group == null)
                 return 0;
             var spots = new ProbeOutdoorOptimizer.SpatialSet(probes.Select(probe => probe.position), SameSpot);
             var transform = group.transform;
-            return group.probePositions.Count(local => !spots.Near(transform.TransformPoint(local)));
+            return group.probePositions.Count(local => !spots.TakeNearest(transform.TransformPoint(local)));
         }
 
         // Why the draft cannot be written to this group (null: a new group in the active scene), or null.
