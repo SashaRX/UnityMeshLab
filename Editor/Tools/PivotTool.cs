@@ -1066,6 +1066,7 @@ namespace SashaRX.UnityMeshLab
             if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
@@ -1131,6 +1132,7 @@ namespace SashaRX.UnityMeshLab
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
@@ -1196,6 +1198,7 @@ namespace SashaRX.UnityMeshLab
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
@@ -1207,7 +1210,7 @@ namespace SashaRX.UnityMeshLab
         void StartMerge(int kept, List<int> others)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (target == null || draft == null || kept <= 0 || kept >= target.nodes.Count || others.Any(o => o <= 0 || o >= target.nodes.Count)) return;
+            if (target == null || draft == null || ReadingBlockedBy != null || JobBlockedBy != null || kept <= 0 || kept >= target.nodes.Count || others.Any(o => o <= 0 || o >= target.nodes.Count)) return;
             var root = target.nodes[0].model;
             string modelPath = target.fbxPath, name = target.nodes[kept].name;
             string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
