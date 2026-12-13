@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 uv2 = new[] { new Vector2(.1f, .2f), new Vector2(.3f, .4f) },
                 vertPositions = new[] { Vector3.one, Vector3.up },
                 vertexRemap = new[] { 1, 0 },
-                targetUvChannel = 1,
+                targetUvChannel = 2,
             };
             entries.Set(path, new List<MeshUv2Entry> { entry });
             Assert.IsTrue(entries.ContainsKey(path));
@@ -56,6 +56,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(entry.uv2, single.uv2);
             CollectionAssert.AreEqual(entry.vertPositions, single.vertPositions);
             CollectionAssert.AreEqual(entry.vertexRemap, single.vertexRemap);
+            Assert.AreEqual(2, single.targetUvChannel);
             entries.Set(path, null);
             Assert.IsFalse(entries.TryGetValue(path, out _), "None handed over takes them back.");
         }

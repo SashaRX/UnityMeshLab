@@ -34,17 +34,46 @@ namespace SashaRX.UnityMeshLab
                 UvProgress.SetPhase(paths.Count == 1 ? $"Reimporting {System.IO.Path.GetFileName(paths[0])}" : $"Reimporting {paths.Count} models together", 0f);
                 yield return 0f;
                 // Each model's own work first, outside the pass: a sidecar deleted there is gone before any import reads it.
-                if (each != null) foreach (string path in paths) each(path);
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                using (new AssetDatabase.AssetEditingScope())
-                    foreach (string path in paths) AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
-                if (paths.Count > 1) UvtLog.Info(FormattableString.Invariant($"[{title}] {paths.Count} models imported together in {clock.Elapsed.TotalSeconds:F2} s."));
+                // A model's work that fails stops the rest, and the models reached (that one too) are still imported: none
+                // is left with its sidecar gone and its old import.
+                var reached = new List<string>(paths.Count);
+                try
+                {
+                    foreach (string path in paths)
+                    {
+                        reached.Add(path);
+                        each?.Invoke(path);
+                    }
+                }
+                finally { ImportTogether(title, reached); }
                 yield return 1f;
             }
             var job = new UiJob(title).InSlices("Reimporting", Steps).Then((outcome, error) => after?.Invoke(outcome));
             if (job.Start()) return true;
             UvtLog.Warn($"[{title}] not started: {UiJob.BusyReason ?? "another operation holds the editor"}");
             return false;
+        }
+
+        // The models imported in one pass; one model's failed import is its own, the others are still imported, and the
+        // first failure is thrown after the pass.
+        static void ImportTogether(string title, List<string> paths)
+        {
+            Exception first = null;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            using (new AssetDatabase.AssetEditingScope())
+            {
+                foreach (string path in paths)
+                {
+                    try { AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate); }
+                    catch (Exception error)
+                    {
+                        UvtLog.Error($"[{title}] '{path}' failed to import: {error.Message}");
+                        first ??= error;
+                    }
+                }
+            }
+            if (paths.Count > 1) UvtLog.Info(FormattableString.Invariant($"[{title}] {paths.Count} models imported together in {clock.Elapsed.TotalSeconds:F2} s."));
+            if (first != null) throw new InvalidOperationException($"[{title}] a model failed to import: {first.Message}", first);
         }
     }
 }

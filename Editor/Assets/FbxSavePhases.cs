@@ -60,12 +60,15 @@ namespace SashaRX.UnityMeshLab
             return parked;
         }
 
-        /// <summary>The save <see cref="Park"/> set aside goes on: the time it waited belongs to <paramref name="phase"/>.</summary>
+        /// <summary>
+        /// The save <see cref="Park"/> set aside goes on: the time it waited belongs to <paramref name="phase"/>, in its
+        /// own line also when another save is timed now (that one keeps the marks made meanwhile).
+        /// </summary>
         internal static void Unpark(FbxSavePhases parked, string phase)
         {
-            if (parked == null || current != null) return;
-            current = parked;
+            if (parked == null) return;
             parked.Add(phase);
+            if (current == null) current = parked;
         }
 
         /// <summary>The time since the last mark (or the start) belongs to <paramref name="phase"/>.</summary>
