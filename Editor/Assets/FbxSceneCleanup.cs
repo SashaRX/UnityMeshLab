@@ -403,6 +403,26 @@ namespace SashaRX.UnityMeshLab
             return candidates;
         }
 
+        /// <summary>The project path ("Assets/…" or "Packages/…") of a file Unity has imported, or null for a file outside
+        /// the project's Assets and Packages folders or one the AssetDatabase does not hold. Main thread.</summary>
+        internal static string ImportedAssetPath(string file)
+        {
+            try
+            {
+                string full = Path.GetFullPath(file);
+                string project = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, ".."));
+                foreach (string root in new[] { "Assets", "Packages" })
+                {
+                    string folder = Path.Combine(project, root) + Path.DirectorySeparatorChar;
+                    if (!full.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
+                    string asset = root + "/" + full.Substring(folder.Length).Replace('\\', '/');
+                    return string.IsNullOrEmpty(UnityEditor.AssetDatabase.AssetPathToGUID(asset, UnityEditor.AssetPathToGUIDOptions.OnlyExistingAssets)) ? null : asset;
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { }
+            return null;
+        }
+
         // Why an embedded image must stay: no file holds its bytes (Read compared them; the file unchanged since),
         // or the project refers to the texture Unity made of it inside the model (the map's file has another ID).
         static string MediaKeep(string assetPath, FbxSceneMedium medium)
@@ -412,6 +432,9 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { found = false; }
             if (!found)
                 return "no file with its image stands where the FBX names it or beside the model (or it changed since it was compared), so this is its only copy: put the map in the project first";
+            // A file outside Assets/ (or the project's Packages/), or one Unity has not imported, is no texture the model can take.
+            if (ImportedAssetPath(medium.mapFile) == null)
+                return $"its image's file '{medium.mapFile}' is no asset Unity has imported (outside Assets/ or not imported yet), so this is its only copy Unity reads: put the map under Assets/ first";
             // An unsaved scene may use the texture Unity made of it: no file says so yet.
             string unsaved = UnsavedSceneUsing(assetPath);
             if (unsaved != null) return $"the open scene '{unsaved}' has unsaved changes and uses the model, maybe its texture: save it first";
