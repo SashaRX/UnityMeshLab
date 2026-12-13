@@ -133,6 +133,34 @@ namespace SashaRX.UnityMeshLab.Tests
             CheckDraft(second.Id, Vector3.left, false);
         }
 
+        // One calculation of the rooms and the open space after them: Take Result brings both halves, each replacing its own.
+        [Test]
+        public void ACalculationOfRoomsAndOpenSpaceGoesIntoTheDraftAsBothHalves()
+        {
+            var draft = Select(b);
+            ProbeRunResult Both(Vector3 room, Vector3 open)
+            {
+                var rooms = new ProbeRunResult();
+                rooms.Candidates.Add(new ProbeCandidate { position = room, status = ProbeCandidateStatus.Accepted, purpose = ProbeCandidatePurpose.Corner, zone = "Area_Test" });
+                var openSpace = new ProbeRunResult { Outdoor = new ProbeOutdoorRun { Settings = new ProbeOutdoorSettings() } };
+                openSpace.Candidates.Add(new ProbeCandidate { position = open, status = ProbeCandidateStatus.Accepted, purpose = ProbeCandidatePurpose.OutdoorLow });
+                return rooms.WithOpenSpace(openSpace);
+            }
+
+            var first = Both(Vector3.zero, Vector3.right * 10f);
+            tool.SetRunOutcome(b, first, 1, false, null);
+            tool.TakeResultIntoDraft();
+            CollectionAssert.AreEquivalent(new[] { Vector3.zero, Vector3.right * 10f }, draft.probes.Select(p => p.position));
+            Assert.AreEqual(first.Id, draft.takenResultId);
+            Assert.IsTrue(draft.probes.Any(p => ProbeDraft.OfOpenSpace(p.purpose, p.zone)));
+
+            var second = Both(Vector3.forward, Vector3.left * 10f);
+            tool.SetRunOutcome(b, second, 1, false, null);
+            tool.TakeResultIntoDraft();
+            CollectionAssert.AreEquivalent(new[] { Vector3.forward, Vector3.left * 10f }, draft.probes.Select(p => p.position));
+            Assert.AreEqual(second.Id, draft.takenResultId);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void GroupReplacementAndUndoRestoreTheRightWarning(bool fromFinding)
