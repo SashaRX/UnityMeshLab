@@ -66,7 +66,9 @@ namespace SashaRX.UnityMeshLab {
                     : $"[Remesh] {reason}, under Atlas padding {settings.padding} px: its islands were packed again by xatlas.");
                 return "re-packed by xatlas";
             }
-            UvtLog.Warn($"[Remesh] {reason}, and xatlas could not pack foil's islands again: foil's layout is kept.");
+            UvtLog.Warn(settings.foilPacking == RemeshFoilPacking.Xatlas
+                ? "[Remesh] Final packing is xatlas, but xatlas could not pack foil's islands: foil's own layout is kept."
+                : $"[Remesh] {reason}, and xatlas could not pack foil's islands again: foil's layout is kept.");
             return "gaps short, kept";
         }
 
@@ -183,13 +185,20 @@ namespace SashaRX.UnityMeshLab {
                     }
                     // Grouped by island: each piece meets only the pieces of the islands after its own.
                     list.Sort((p, q) => pieces[p].chart.CompareTo(pieces[q].chart));
-                    smallest = Math.Min(smallest, SmallestIn(list));
+                    smallest = Math.Min(smallest, SmallestIn(list, token));
+                    if (smallest <= 0f) {
+                        // Two islands touch or cross: nothing is nearer.
+                        return 0f;
+                    }
                 }
                 return smallest;
             }
 
-            float SmallestIn(List<int> list) {
+            // A cell holding many pieces of many islands (thousands of tiny islands packed tight) costs its pairs:
+            // the token is looked at every few thousand of them, and the search ends at the first pair that touches.
+            float SmallestIn(List<int> list, CancellationToken token) {
                 float smallest = float.PositiveInfinity;
+                int pairs = 0;
                 int nextChart = 0;
                 for (int i = 0; i < list.Count; ++i) {
                     var p = pieces[list[i]];
@@ -200,8 +209,14 @@ namespace SashaRX.UnityMeshLab {
                         }
                     }
                     for (int j = nextChart; j < list.Count; ++j) {
+                        if ((++pairs & 4095) == 0) {
+                            token.ThrowIfCancellationRequested();
+                        }
                         var q = pieces[list[j]];
                         smallest = Math.Min(smallest, SegmentDistance(p.a, p.b, q.a, q.b));
+                        if (smallest <= 0f) {
+                            return 0f;
+                        }
                     }
                 }
                 return smallest;
