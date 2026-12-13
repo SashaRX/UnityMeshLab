@@ -866,6 +866,115 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("nothing to bake", FbxNodeRename.BakeModelScale(model, shown).refusal);
         }
 
+        // Holder.prefab holds the model at holderScale × its own; Other.unity holds an instance of it at otherScale (when
+        // set); Level.unity, left open, holds 'Shown' at shownScale and 'Plain' at the prefab's scale.
+        (Transform shown, Transform plain) ScaledLevel(float holderScale, float shownScale, float? otherScale)
+        {
+            var own = Model.transform.localScale;
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            instance.transform.localScale = own * holderScale;
+            string holder = folder + "/Holder.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, holder);
+            UnityEngine.Object.DestroyImmediate(instance);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(holder);
+            if (otherScale.HasValue)
+            {
+                var other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                var t = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, other)).transform;
+                t.localScale = own * otherScale.Value;
+                EditorSceneManager.SaveScene(other, folder + "/Other.unity");
+            }
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var shown = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, scene)).transform;
+            shown.name = "Shown";
+            shown.position = new Vector3(5, 0, 0);
+            shown.localScale = own * shownScale;
+            var plain = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, scene)).transform;
+            plain.name = "Plain";
+            plain.position = new Vector3(-5, 0, 0);
+            EditorSceneManager.SaveScene(scene, folder + "/Level.unity");
+            return (shown, plain);
+        }
+
+        static List<Vector3> WorldPoints(Transform root, string name)
+        {
+            var t = Deep(root, name);
+            return t.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => t.TransformPoint(v)).ToList();
+        }
+
+        static Transform Root(string name) => SceneManager.GetActiveScene().GetRootGameObjects().First(g => g.name == name).transform;
+
+        static void AssertSamePoints(List<Vector3> before, List<Vector3> after, string what)
+        {
+            Assert.AreEqual(before.Count, after.Count, what);
+            for (int i = 0; i < before.Count; i++)
+                Assert.That(Vector3.Distance(before[i], after[i]), Is.LessThan(1e-3f), what + ": every point stays where it was");
+        }
+
+        [Test]
+        public void BakeModelScaleKeepsTheScaleASceneSetsAgainDividedByTheBakedOne()
+        {
+            var own = Model.transform.localScale;
+            var (shown, plain) = ScaledLevel(2, 3, 4);
+            var shownBefore = WorldPoints(shown, "Pin");
+            var plainBefore = WorldPoints(plain, "Pin");
+
+            var outcome = FbxNodeRename.BakeModelScale(model, shown);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(folder + "/Holder.prefab");
+            Assert.That(Vector3.Distance(prefab.transform.localScale, own), Is.LessThan(1e-5f), "the prefab's scale is baked");
+            shown = Root("Shown");
+            plain = Root("Plain");
+            Assert.That(Vector3.Distance(shown.localScale, own * 1.5f), Is.LessThan(1e-5f), "the scene keeps what it set, divided by the scale baked");
+            Assert.That(Vector3.Distance(plain.localScale, own), Is.LessThan(1e-5f), "an instance that set nothing takes the prefab's");
+            AssertSamePoints(shownBefore, WorldPoints(shown, "Pin"), "the scaled instance");
+            AssertSamePoints(plainBefore, WorldPoints(plain, "Pin"), "the plain instance");
+
+            var other = EditorSceneManager.OpenScene(folder + "/Other.unity", OpenSceneMode.Single);
+            var otherRoot = other.GetRootGameObjects()[0].transform;
+            Assert.That(Vector3.Distance(otherRoot.localScale, own * 2), Is.LessThan(1e-5f), "another scene's scale is divided too");
+            CollectionAssert.Contains(outcome.rebound, folder + "/Other.unity");
+        }
+
+        [Test]
+        public void BakeModelScaleOfAPrefabAtItsOwnScaleBakesTheScenesAndGivesThePrefabItsInverse()
+        {
+            var own = Model.transform.localScale;
+            var (shown, plain) = ScaledLevel(1, 2, null);
+            var shownBefore = WorldPoints(shown, "Crate");
+            var plainBefore = WorldPoints(plain, "Crate");
+
+            var outcome = FbxNodeRename.BakeModelScale(model, shown);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(folder + "/Holder.prefab");
+            Assert.That(Vector3.Distance(prefab.transform.localScale, own * .5f), Is.LessThan(1e-5f), "the prefab takes the inverse of the scale baked");
+            shown = Root("Shown");
+            plain = Root("Plain");
+            Assert.That(Vector3.Distance(shown.localScale, own), Is.LessThan(1e-5f), "the picked instance shows the model at its own scale");
+            AssertSamePoints(shownBefore, WorldPoints(shown, "Crate"), "the scaled instance");
+            AssertSamePoints(plainBefore, WorldPoints(plain, "Crate"), "the plain instance");
+        }
+
+        [Test]
+        public void DivideScaleValues_DividesOnlyTheScaleOverridesOfTheWatchedObjects()
+        {
+            const string guid = "0123456789abcdef0123456789abcdef";
+            string Mod(long id, string g, string path, string value) =>
+                $"    - target: {{fileID: {id}, guid: {g}, type: 3}}\n      propertyPath: {path}\n      value: {value}\n      objectReference: {{fileID: 0}}\n";
+            string text = Mod(400002, guid, "m_LocalScale.x", "3") + Mod(400002, guid, "m_LocalScale.y", "1.5")
+                + Mod(400002, guid, "m_LocalPosition.x", "3") + Mod(400004, guid, "m_LocalScale.x", "3")
+                + Mod(400002, "ffffffffffffffffffffffffffffffff", "m_LocalScale.z", "3");
+            var unread = new List<string>();
+            string divided = FileIdRebind.DivideScaleValues(text, guid, new HashSet<long> { 400002 }, 2, unread);
+            string expected = Mod(400002, guid, "m_LocalScale.x", "1.5") + Mod(400002, guid, "m_LocalScale.y", "0.75")
+                + Mod(400002, guid, "m_LocalPosition.x", "3") + Mod(400004, guid, "m_LocalScale.x", "3")
+                + Mod(400002, "ffffffffffffffffffffffffffffffff", "m_LocalScale.z", "3");
+            Assert.AreEqual(expected, divided);
+            CollectionAssert.IsEmpty(unread);
+        }
+
         [Test]
         public void AnOverrideOfTheMovedNodesPlaceRefusesTheMove()
         {

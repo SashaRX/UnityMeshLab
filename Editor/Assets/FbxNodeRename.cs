@@ -1241,8 +1241,7 @@ namespace SashaRX.UnityMeshLab
 
                 var moved = MovedIds(modelPath, oldIds, outcome.warnings);
                 outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
-                foreach (string file in outcome.rebound) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                ReloadScenes(outcome.rebound);
+                ImportRewritten(outcome.rebound);
                 // Names as taken before the write: the import has replaced the model's objects since.
                 string what = !(plan.moved is null) ? $"'{plan.NameOf(plan.moved)}' moved under '{plan.NameOf(plan.newParent)}'"
                     : !(plan.addedUnder is null) ? $"empty node '{plan.addedName}' added under '{plan.NameOf(plan.addedUnder)}'"
@@ -2196,6 +2195,14 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ── Open scenes ──
+
+        // Files rewritten in their text are imported, in the commit's one call (Unity's import cannot be split), and a
+        // loaded scene among them opened again from its file.
+        static void ImportRewritten(List<string> rewritten)
+        {
+            foreach (string file in rewritten) AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            ReloadScenes(rewritten);
+        }
 
         // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes).
         static void ReloadScenes(List<string> rebound)

@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -232,6 +233,94 @@ namespace SashaRX.UnityMeshLab
         /// of the asset <paramref name="guid"/>) on an instance of it, directly or through a prefab built on one.
         /// </summary>
         internal static List<string> ScaleOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, ScaleOverrideIds);
+
+        static readonly Regex ScaleValue = new Regex(
+            @"(target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\.[xyz]\s*\r?\n\s*value: )([^\r\n]*)",
+            RegexOptions.Compiled, Timeout);
+
+        /// <summary>
+        /// <paramref name="text"/> with every override of the local scale of one of <paramref name="ids"/> (objects of the
+        /// asset <paramref name="guid"/>) divided by <paramref name="factor"/>; <paramref name="unread"/> takes a value that
+        /// is no number, left as it is.
+        /// </summary>
+        internal static string DivideScaleValues(string text, string guid, ICollection<long> ids, float factor, List<string> unread)
+            => ScaleValue.Replace(text, m =>
+            {
+                if (m.Groups[3].Value != guid || !long.TryParse(m.Groups[2].Value, out long id) || !ids.Contains(id)) return m.Value;
+                string value = m.Groups[4].Value.Trim();
+                if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float scale))
+                {
+                    unread?.Add(value);
+                    return m.Value;
+                }
+                return m.Groups[1].Value + FloatText(scale / factor);
+            });
+
+        // A float as Unity writes it: the shortest text that reads back the same.
+        static string FloatText(float value)
+        {
+            string text = value.ToString("R", CultureInfo.InvariantCulture);
+            return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float back) && back == value
+                ? text : value.ToString("G9", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Divides by <paramref name="factor"/> every override of the local scale of one of <paramref name="ids"/> (objects
+        /// of the asset <paramref name="guid"/>) in the text assets under Assets/, on an instance of it or through a prefab
+        /// built on one, but in <paramref name="skip"/> (whose instances are still followed). What a model's Bake Scale
+        /// needs: the model grew by the factor, so every scale set on it again shrinks by it. Answers the files written,
+        /// each whole or not at all; a file that could not be written goes to <paramref name="failed"/>, the rest still are.
+        /// </summary>
+        internal static List<string> DivideScaleOverrides(string guid, IEnumerable<long> ids, float factor, string skip, List<string> failed)
+        {
+            var written = new List<string>();
+            if (string.IsNullOrEmpty(guid) || factor <= 0) return written;
+            // The project as read before the change, brought up to date: the holder was saved since.
+            var read = For(guid);
+            read?.Refresh();
+            if (read != null && !read.Covers(guid)) read = null;
+            var files = read?.Users ?? TextAssets();
+            var texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var changed = new SortedSet<string>(StringComparer.Ordinal);
+            var unread = new List<string>();
+            var pending = new Queue<(string guid, HashSet<long> ids)>();
+            pending.Enqueue((guid, new HashSet<long>(ids)));
+            var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+            while (pending.Count > 0)
+            {
+                var (source, watched) = pending.Dequeue();
+                if (!visited.TryGetValue(source, out var seen)) visited[source] = seen = new HashSet<long>();
+                watched.ExceptWith(seen);
+                if (watched.Count == 0) continue;
+                seen.UnionWith(watched);
+                foreach (string file in files)
+                {
+                    if (!texts.TryGetValue(file, out string text)) text = read != null ? read.Text(file) : File.ReadAllText(file);
+                    if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
+                    if (!string.Equals(file, skip, StringComparison.OrdinalIgnoreCase))
+                    {
+                        int before = unread.Count;
+                        string divided = DivideScaleValues(text, source, watched, factor, unread);
+                        if (unread.Count > before) failed?.Add($"'{file}' sets the model's scale to '{unread[before]}', which is no number: left as it is");
+                        if (divided != text) { text = divided; changed.Add(file); }
+                    }
+                    texts[file] = text;
+                    if (!file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
+                    var inner = InstanceIds(text, source, watched.ToDictionary(id => id, id => id));
+                    string fileGuid = read != null ? read.GuidOf(file) : AssetDatabase.AssetPathToGUID(file);
+                    if (inner.Count > 0 && !string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, new HashSet<long>(inner.Keys)));
+                }
+            }
+            foreach (string file in changed)
+            {
+                try { WholeFile.WriteAllText(file, texts[file]); written.Add(file); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    failed?.Add($"'{file}' could not be written ({ex.Message}): divide the model's scale set there by the factor baked by hand");
+                }
+            }
+            return written;
+        }
 
         static readonly Regex Added = new Regex(
             @"targetCorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32})",

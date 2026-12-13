@@ -1,8 +1,10 @@
 // FbxModelScale.cs — bakes the scale a prefab (or a scene) gives a model into the model's FBX
 // (reStruct's Bake Scale on the root): the meshes' points and the nodes' translations grow by that
 // scale, and the prefab that held the model scaled holds it at the model's own scale, what it added
-// to the model (child objects, colliders, a LODGroup) resized to stand as before. Nothing changes on
-// screen. Refused where anything else uses the model in a way the new size would change.
+// to the model (child objects, colliders, a LODGroup) resized to stand as before. Where scenes or
+// prefabs built on the holder set the model's scale again, each such scale is divided by the one
+// baked. Nothing changes on screen. Refused where anything else uses the model in a way the new size
+// would change.
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 using System;
@@ -21,8 +23,11 @@ namespace SashaRX.UnityMeshLab
         /// Bakes the scale the scene instance <paramref name="instance"/> of the model at <paramref name="modelPath"/>
         /// shows into the FBX: every mesh's points and every node's translation below the root grow by it, and the
         /// prefab or scene holding the model at that scale holds it at the model's own scale again, what it added to
-        /// the model resized with it. Refused for a scale that differs along its axes, one set at more than one
-        /// level, a model used anywhere else (another prefab or scene, or a mesh of it shown elsewhere), a scene or
+        /// the model resized with it. A scale set again by a level above the holder (the scene, a prefab nesting the
+        /// holder's) stays on that level divided by the one baked, in every scene and prefab that sets it, so each
+        /// instance shows the model as before; where the holder shows the model at its own scale, the scale baked is
+        /// the one set closest to it and the holder takes its inverse. Refused for a baked scale that differs along
+        /// its axes, a model used anywhere else (another prefab or scene, or a mesh of it shown elsewhere), a scene or
         /// prefab that places a node of the model or adds to it outside the holder, skinned meshes, sidecar data,
         /// and a holder whose additions could not be resized (a MeshCollider with a mesh of its own).
         /// </summary>
@@ -65,14 +70,24 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Error($"[FBX Rename] '{modelPath}': {outcome.refusal}");
                     return;
                 }
+                // The levels above the holder that set the model's scale again keep it, divided by the one baked.
+                var rescaled = RescaleAbove(modelPath, holder, outcome.warnings);
+                foreach (string file in rescaled.Prepend(holder.file))
+                    if (!outcome.rebound.Contains(file)) outcome.rebound.Add(file);
                 foreach (string warning in outcome.warnings.Skip(before)) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
-                UvtLog.Info($"[FBX Rename] '{modelPath}': its scale {holder.factor:0.####} baked in; '{holder.file}' holds it at its own scale");
+                var imported = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+                var own = imported != null ? imported.transform.localScale : holder.scale;
+                string holds = Vector3.Distance(holder.scale, own) <= 1e-5f * Math.Max(1, own.magnitude)
+                    ? "its own scale" : $"({holder.scale.x:G6}, {holder.scale.y:G6}, {holder.scale.z:G6})";
+                UvtLog.Info($"[FBX Rename] '{modelPath}': the scale {holder.factor:0.####} set in '{holder.bakedFrom}' baked in; '{holder.file}' holds it at {holds}"
+                    + (rescaled.Count > 0 ? $"; the scale set again in {rescaled.Count} scene/prefab file(s) divided by it: {string.Join(", ", rescaled.Take(5))}" : ""));
             };
             return Run(plan, outcome);
         }
 
-        // Where the model is held at the scale that is baked: the file (a prefab asset or the instance's scene), the
-        // model's instance root in it (by its path below the prefab's root; the scene object itself in a scene), and the factor.
+        // Where the model is held: the file that places it (a prefab asset or the instance's scene), the model's instance
+        // root in it (by its path below the prefab's root; the scene object itself in a scene), the factor baked, the scale
+        // the holder takes after the bake, and the file whose scale is baked (the holder's, or a level above it).
         sealed class Holder
         {
             internal string file;
@@ -81,9 +96,14 @@ namespace SashaRX.UnityMeshLab
             internal string path;
             internal float factor;
             internal Vector3 scale;
+            internal string bakedFrom;
         }
 
-        // Where the instance holds the model scaled, or why it cannot be baked from there.
+        // Where the instance holds the model scaled, or why it cannot be baked from there. The picked instance comes
+        // through levels (the scene, the prefabs it nests, the prefab placing the model), and each may set the model's
+        // scale again. The scale baked is the one set closest to the model, the level every use of the model's holder
+        // shares; each level then holds its own scale divided by it (the holder its own scale where the baked one is
+        // its), so every instance, at any level and in any file, shows the model as before.
         static string HolderOf(GameObject model, Transform instance, out Holder holder)
         {
             holder = null;
@@ -94,18 +114,21 @@ namespace SashaRX.UnityMeshLab
             for (var at = PrefabUtility.GetCorrespondingObjectFromSource(instance); at != null; at = PrefabUtility.GetCorrespondingObjectFromSource(at))
                 chain.Add(at);
             if (chain[chain.Count - 1] != model.transform) return "the picked object is not an instance of the model's root";
-            var held = chain[chain.Count - 2];
-            var scale = held.localScale;
-            var different = chain.Take(chain.Count - 1).FirstOrDefault(t => Vector3.Distance(t.localScale, scale) > 1e-5f * Math.Max(1, scale.magnitude));
-            if (different != null)
-                return $"the scale is set at more than one level ('{FileOf(held)}' and '{FileOf(different)}'); keep it in one of them first";
             var own = model.transform.localScale;
             if (Math.Abs(own.x) < 1e-9f || Math.Abs(own.y) < 1e-9f || Math.Abs(own.z) < 1e-9f) return "the model's root is scaled to zero in the FBX";
+            var held = chain[chain.Count - 2];
+            // The level closest to the model that sets a scale of its own.
+            Transform setter = null;
+            for (int i = chain.Count - 2; i >= 0 && setter == null; i--)
+                if (Vector3.Distance(chain[i].localScale, own) > 1e-5f * Math.Max(1, own.magnitude)) setter = chain[i];
+            if (setter == null) return "the model is shown at its own scale: nothing to bake";
+            var scale = setter.localScale;
             float factor = scale.x / own.x;
             if (factor <= 0 || Math.Abs(scale.y / own.y - factor) > 1e-5f * factor || Math.Abs(scale.z / own.z - factor) > 1e-5f * factor)
-                return $"the model is scaled ({scale.x:0.####}, {scale.y:0.####}, {scale.z:0.####}) differently along its axes or mirrored; only one scale for all three can be baked";
+                return $"'{FileOf(setter)}' scales the model ({scale.x:0.####}, {scale.y:0.####}, {scale.z:0.####}) differently along its axes or mirrored; only one scale for all three can be baked";
             if (Math.Abs(factor - 1) < 1e-6f) return "the model is shown at its own scale: nothing to bake";
-            holder = new Holder { file = FileOf(held), scene = chain.Count == 2, factor = factor, scale = own };
+            holder = new Holder { file = FileOf(held), scene = chain.Count == 2, factor = factor, scale = held.localScale / factor, bakedFrom = FileOf(setter) };
+            if (setter == held) holder.scale = own;
             if (holder.scene) holder.sceneObject = GlobalObjectId.GetGlobalObjectIdSlow(held);
             else holder.path = CollisionHierarchyAnalyzer.RelativePath(held.root, held);
             return null;
@@ -130,7 +153,7 @@ namespace SashaRX.UnityMeshLab
         // staged bake reads it on a worker): the files are those the project read covers, else every text asset.
         sealed class UsersSay
         {
-            internal List<string> users, rescaled, placed, added, downstream;
+            internal List<string> users, placed, added, downstream;
 
             internal static UsersSay Read(string modelPath, Holder holder, ModelIds ids, string holderGuid, List<long> watched)
             {
@@ -138,7 +161,6 @@ namespace SashaRX.UnityMeshLab
                 return new UsersSay
                 {
                     users = FileIdRebind.DirectUsers(modelPath, ids.guid).Where(f => f != file).ToList(),
-                    rescaled = FileIdRebind.ScaleOverrides(ids.guid, ids.root).Where(f => f != file).ToList(),
                     placed = FileIdRebind.PlacementOverrides(ids.guid, ids.nodes),
                     added = FileIdRebind.AddedTo(ids.guid, ids.everything).Where(f => f != file).ToList(),
                     downstream = holder.scene || holderGuid == null ? new List<string>() : FileIdRebind.References(holderGuid, watched),
@@ -248,8 +270,6 @@ namespace SashaRX.UnityMeshLab
             timings.Lap(said != null ? "the files using the model (read ahead)" : "reading the files using the model");
             if (say.users.Count > 0)
                 return $"{say.users.Count} other scene/prefab file(s) use the model or its meshes ({string.Join(", ", say.users.Take(3))}): it would grow there. Bake where it is used once";
-            if (say.rescaled.Count > 0)
-                return $"{say.rescaled.Count} scene/prefab file(s) set the model's scale again ({string.Join(", ", say.rescaled.Take(3))}); keep it in '{holder.file}' alone first";
             if (say.placed.Count > 0)
                 return $"{say.placed.Count} scene/prefab file(s) place a node of the model themselves ({string.Join(", ", say.placed.Take(3))}): those values would not grow with it. Revert them first";
             if (say.added.Count > 0)
@@ -484,6 +504,19 @@ namespace SashaRX.UnityMeshLab
                 RescaleBelow(root, k, warnings, holder.scene);
                 return true;
             });
+        }
+
+        // Every scale of the model's root that a scene or prefab built on the holder sets again (the picked scene, a
+        // prefab nesting the holder's, a variant, another scene) divided by the factor, in their text: the model grew by
+        // it. Each file is written whole or not at all, imported, and reloaded where it is an open scene.
+        static List<string> RescaleAbove(string modelPath, Holder holder, List<string> warnings)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            if (model == null || holder.scene) return new List<string>();
+            var written = FileIdRebind.DivideScaleOverrides(AssetDatabase.AssetPathToGUID(modelPath), Ids(new UnityEngine.Object[] { model.transform }),
+                holder.factor, holder.file, warnings);
+            ImportRewritten(written);
+            return written;
         }
 
         static void RescaleBelow(Transform node, float k, List<string> warnings, bool undo)
