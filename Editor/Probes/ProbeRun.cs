@@ -291,10 +291,12 @@ namespace SashaRX.UnityMeshLab
         // The probes of rooms, then of the open space around them, as one run with one progress and one result
         // (ProbeRunResult.WithOpenSpace). The open space is checked with the rooms' new probes and `keptRooms` (the probes of the
         // rooms not calculated now, which stay), its ways into rooms by `keptOpenings` and the new ones at openings. No zones: the
-        // open space alone (Outdoor).
+        // open space alone (Outdoor). A new room probe within ProbeDraft.SameSpot of `refused` (where the draft will not take one: beside a
+        // kept probe, where a moved one was generated or one was deleted) is not counted for the open space.
         public static ProbeRun Calculation(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones,
             ProbeSceneRules openSpaceRules, ProbeOutdoorSettings openSpace, IEnumerable<Transform> within, ProbeLayout.Tetrahedralizer tetrahedralize,
-            IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, Bounds box)> boxRooms = null)
+            IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, Bounds box)> boxRooms = null,
+            IEnumerable<Vector3> refused = null)
         {
             var names = zones.ToArray();
             if (names.Length == 0)
@@ -306,6 +308,7 @@ namespace SashaRX.UnityMeshLab
                 _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
                 _keptRoomProbes = keptRooms != null ? keptRooms.ToArray() : Array.Empty<Vector3>(),
                 _keptOpenings = keptOpenings != null ? keptOpenings.ToArray() : Array.Empty<Vector3>(),
+                _refusedRoomSpots = refused != null ? refused.ToArray() : Array.Empty<Vector3>(),
                 _phaseSpan = RoomsShare,
             };
         }
@@ -315,6 +318,7 @@ namespace SashaRX.UnityMeshLab
         private ProbeOutdoorSettings _openSpaceAfter;
         private Vector3[] _keptRoomProbes = Array.Empty<Vector3>();
         private Vector3[] _keptOpenings = Array.Empty<Vector3>();
+        private Vector3[] _refusedRoomSpots = Array.Empty<Vector3>();
         // Of a calculation of rooms and the open space, the rooms' share of the progress (on Level_Plan about 380 s of 440).
         internal const float RoomsShare = .85f;
         private float _phaseBase, _phaseSpan = 1f;
@@ -556,7 +560,9 @@ namespace SashaRX.UnityMeshLab
             _cancel.Token.ThrowIfCancellationRequested();
             var rooms = Result;
             rooms.Seconds = _watch.Elapsed.TotalSeconds;
-            var accepted = rooms.Accepted.ToList();
+            // As the draft will take them: a new probe where it takes none is not beside the open space.
+            var refused = new ProbeOutdoorOptimizer.SpatialSet(_refusedRoomSpots, ProbeDraft.SameSpot);
+            var accepted = rooms.Accepted.Where(candidate => !refused.Near(candidate.position)).ToList();
             _openSpacePhase = true;
             _rules = _openSpaceRules.ForScene(_scene);
             _outdoor = _openSpaceAfter;

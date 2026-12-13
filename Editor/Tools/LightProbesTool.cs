@@ -397,19 +397,20 @@ namespace SashaRX.UnityMeshLab
             var boxes = Zones();
             var names = state.zones.Where(boxes.ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
             var (openSpaceRules, within) = OpenSpaceRun(scene);
-            // The probes of the rooms not calculated now stay in the draft: the open space is checked with them and the new ones.
-            var calculated = new HashSet<string>(names, StringComparer.Ordinal);
-            var kept = draft != null ? draft.probes.Where(probe => !ProbeDraft.OfOpenSpace(probe.purpose, probe.zone) && !calculated.Contains(probe.zone)).ToList()
-                : new List<ProbeDraftEntry>();
+            // The open space is checked with the room probes the draft will hold after Take Result: those of the rooms not
+            // calculated now, the user's edits in those calculated, and the new ones the draft will take.
+            var roomBoxes = names.Select(name => (name, boxes[name])).ToList();
+            var (kept, refused) = draft != null ? draft.BesideRooms(roomBoxes, resolveRoom) : (new List<ProbeDraftEntry>(), new List<Vector3>());
             SetResult(null);
             SetStatus("", false);
             runScene = scene;
             sceneChanged = false;
             // An open space alone: the interiors' settings do not apply, the report names the open space's own.
             runSettings = names.Count > 0 ? state.RunSettings() : null;
-            runRoomBoxes = names.Count > 0 ? names.Select(name => (name, boxes[name])).ToList() : null;
+            runRoomBoxes = names.Count > 0 ? roomBoxes : null;
             run = ProbeRun.Calculation(scene, Rules, state.RunSettings(), names, openSpaceRules, state.OutdoorSettings(), within, Lightmapping.Tetrahedralize,
-                kept.Select(probe => probe.position), kept.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position));
+                kept.Select(probe => probe.position), kept.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position),
+                refused: refused);
             Updates(Tick, true);
         }
 
@@ -1296,10 +1297,9 @@ namespace SashaRX.UnityMeshLab
             Undo.RecordObject(draft, "Take the result into the draft");
             if (result.Outdoor == null)
                 Zones();
-            // Rooms and the open space after them: each half replaces its own probes, as two calculations would.
+            // Rooms and the open space after them: each half replaces its own probes, both halves' old ones gone before either's new ones come in.
             int taken = result.OpenSpace != null
-                ? draft.TakeResult(result.RoomsHalf.Accepted, false, result.Id, CalculatedRooms(result), ResolveWithBoxRooms(result))
-                    + draft.TakeResult(result.OpenSpace.Accepted, true, result.Id, null, ResolveWithBoxRooms(result))
+                ? draft.TakeResults(result.RoomsHalf.Accepted, CalculatedRooms(result), result.OpenSpace.Accepted, result.Id, ResolveWithBoxRooms(result))
                 : draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null,
                     ResolveWithBoxRooms(result));
             draftSelection.Clear();
