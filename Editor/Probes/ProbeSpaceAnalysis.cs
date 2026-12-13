@@ -35,6 +35,13 @@ namespace SashaRX.UnityMeshLab
         public long MaxCells = 40_000_000;
         public int LeakSamples = 64;
 
+        public ProbeSpaceSettings WithCell(float cellSize)
+        {
+            var copy = (ProbeSpaceSettings)MemberwiseClone();
+            copy.CellSize = cellSize;
+            return copy;
+        }
+
         public static ProbeSpaceSettings Prone() => new ProbeSpaceSettings { PoseRadius = .2f, PoseHeight = .5f };
         public static ProbeSpaceSettings Crouch() => new ProbeSpaceSettings { PoseRadius = .45f, PoseHeight = 1.36f };
         public static ProbeSpaceSettings Stand() => new ProbeSpaceSettings { PoseRadius = .45f, PoseHeight = 1.7f };

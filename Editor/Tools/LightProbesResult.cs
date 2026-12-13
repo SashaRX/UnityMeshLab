@@ -43,7 +43,7 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.FlexibleSpace();
                 }
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawResultActions, DrawResultLayers);
-            if (result.Outdoor != null)
+            if (SurfaceOf(result) != null)
                 UiSection.Draw("Rooms in the geometry", DrawFoundRooms, FoundRoomsHelp);
             UiSection.Gap();
             DrawProblems();
@@ -86,12 +86,12 @@ namespace SashaRX.UnityMeshLab
             if (run != null)
                 return RunningReason;
             if (result == null)
-                return "No calculation yet: Calculate in the Rooms or the Open Space step.";
+                return "No calculation yet: Calculate in step 2.";
             if (sceneChanged)
                 return "The scene changed after this calculation: calculate again first.";
             if (runScene != SceneManager.GetActiveScene())
                 return "This result is of another scene than the active one.";
-            if (result.Outdoor == null && !classCounts.Any(count => count > 0))
+            if (result.Outdoor == null && result.OpenSpace == null && !classCounts.Any(count => count > 0))
                 return "The calculation gave no probes.";
             return "The draft of this scene is not ready yet.";
         }

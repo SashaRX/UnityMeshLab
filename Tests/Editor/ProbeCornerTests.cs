@@ -624,8 +624,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Probes(scene, loose, out _, out var start);
             int pinned = start.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted && ProbeOutdoorPlacement.Pinned(candidate));
             Assert.Greater(pinned, 0, "the street has corners and a door");
-            var settings = new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = pinned + 4 };
-            var probes = Probes(scene, settings, out var optimizer, out var candidates);
+            // From a little over the pinned probes the budget comes down until the set it keeps was trimmed whatever that harmed
+            // (how far depends on how many repairs the street takes; a cycle that was undone does not count).
+            ProbeOutdoorSettings settings = null;
+            List<Vector3> probes = null;
+            ProbeOutdoorOptimizer optimizer = null;
+            List<ProbeCandidate> candidates = null;
+            for (int budget = pinned + 4; budget > pinned - 40; budget -= 4)
+            {
+                settings = new ProbeOutdoorSettings { SunDirection = Sun, MaxProbes = budget };
+                probes = Probes(scene, settings, out optimizer, out candidates);
+                if (optimizer.ForcedTrims > 0)
+                    break;
+            }
             Assert.Greater(optimizer.ForcedTrims, 0, "the budget took probes out whatever they harmed");
             var turns = candidates.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorPlacement.OuterCornerPrefix + ", at the turn")).ToList();
             Assert.IsNotEmpty(turns);
@@ -950,6 +961,41 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(Physics.CheckSphere(point, .05f, Physics.AllLayers, QueryTriggerInteraction.Collide));
                 Assert.IsTrue(solid(point));
                 Assert.IsFalse(solid(point + Vector3.right));
+            }
+            finally
+            {
+                SceneManager.UnloadSceneAsync(scene);
+            }
+        }
+
+        // Where a player stands under a roof is read in the scene's own physics world too (Codex, PR 881).
+        [UnityTest]
+        public IEnumerator PlayerSpaceUsesTheScenesLocalPhysicsWorld()
+        {
+            yield return new EnterPlayMode();
+            var scene = SceneManager.CreateScene("Local player space", new CreateSceneParameters(LocalPhysicsMode.Physics3D));
+            try
+            {
+                var at = new Vector3(3100f, 3000f, 3100f);
+                var room = new GameObject("Room");
+                SceneManager.MoveGameObjectToScene(room, scene);
+                void Piece(Vector3 offset, Vector3 size)
+                {
+                    var piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    piece.transform.SetParent(room.transform, false);
+                    piece.transform.position = at + offset;
+                    piece.transform.localScale = size;
+                }
+                Piece(Vector3.zero, new Vector3(4f, .2f, 4f));
+                Piece(new Vector3(0f, 3f, 0f), new Vector3(4f, .2f, 4f));
+                Piece(new Vector3(0f, 1.5f, 2f), new Vector3(4f, 3f, .2f));
+                Piece(new Vector3(0f, 1.5f, -2f), new Vector3(4f, 3f, .2f));
+                Piece(new Vector3(2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+                Piece(new Vector3(-2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+                var player = ProbeSceneStructureReader.PlayerSpace(scene, new ProbeSceneRules());
+
+                Assert.AreNotEqual(Physics.defaultPhysicsScene, scene.GetPhysicsScene());
+                Assert.Greater(player(new Bounds(at + new Vector3(0f, 1.5f, 0f), new Vector3(4.2f, 3.2f, 4.2f))), .5f);
             }
             finally
             {

@@ -313,6 +313,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Piece(shell.transform, at + new Vector3(0f, 1.5f, -2f), new Vector3(4f, 3f, .2f));
             Piece(shell.transform, at + new Vector3(2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
             Piece(shell.transform, at + new Vector3(-2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+            // A ceiling: a found room is a place a player stands in under a roof.
+            Piece(shell.transform, at + new Vector3(0f, 3f, 0f), new Vector3(4f, .2f, 4f));
             return room;
         }
 

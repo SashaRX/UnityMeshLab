@@ -60,7 +60,9 @@ namespace SashaRX.UnityMeshLab
             // The open middle of large rooms and the baked lamps' pools of light (ProbeRunSettings).
             public float fillSpacing = new ProbeRunSettings().FillSpacing;
             public bool lightSources = new ProbeRunSettings().LightSources;
-            public bool bakeryLightSources;
+            // Bakery's lights and sun, used where the scene has them (with none the switch changes nothing). A new name: the
+            // switch it replaces was off by default, and its saved value is not taken over.
+            public bool bakeryLights = true;
             public bool showInScene = true, showLinks = true, compareReference;
             // The column the Groups step's list is ordered by; none: as the scene has them.
             public UiSort groupSort;
@@ -82,7 +84,8 @@ namespace SashaRX.UnityMeshLab
             public float outdoorSkyTolerance = new ProbeOutdoorSettings().SkyTolerance;
             public float outdoorRoundSpacing = new ProbeOutdoorSettings().RoundSpacing;
             public int outdoorMaxRounds = new ProbeOutdoorSettings().MaxRounds;
-            public int outdoorSunGapRounds = new ProbeOutdoorSettings().SunGapRounds;
+            // A new name: the passes it replaces were two by default, and their saved value is not taken over.
+            public int outdoorSunGapPasses = new ProbeOutdoorSettings().SunGapRounds;
             public float outdoorSunGapSpacing = new ProbeOutdoorSettings().SunGapSpacing;
             public bool outdoorPrune = new ProbeOutdoorSettings().Prune;
             public float outdoorPruneWorsen = new ProbeOutdoorSettings().PruneWorsen;
@@ -90,7 +93,7 @@ namespace SashaRX.UnityMeshLab
             // Open space: the ground it takes (OutdoorScope; -1: the streets if there are any, else everything outside the rooms), and
             // the folds of the detail settings.
             public int outdoorScope = -1;
-            public bool showRoomTuning, showOutdoorTuning;
+            public bool showRoomTuning;
             // After a bake: a probe this many times darker than its neighbours is dark; the dark ones are marked in the Scene view.
             public float darkTimes = 1f / BakedProbeCheck.DarkRatio;
             public bool showDark = true;
@@ -113,7 +116,7 @@ namespace SashaRX.UnityMeshLab
                     && Mathf.Approximately(outdoorTarget, fresh.outdoorTarget) && outdoorBudget == fresh.outdoorBudget
                     && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates
                     && Mathf.Approximately(fillSpacing, fresh.fillSpacing) && lightSources == fresh.lightSources
-                    && bakeryLightSources == fresh.bakeryLightSources && OutdoorIsDefault();
+                    && bakeryLights == fresh.bakeryLights && OutdoorIsDefault();
             }
 
             public bool OutdoorIsDefault()
@@ -121,7 +124,7 @@ namespace SashaRX.UnityMeshLab
                 var fresh = new State();
                 return Mathf.Approximately(outdoorSunTolerance, fresh.outdoorSunTolerance) && Mathf.Approximately(outdoorSkyTolerance, fresh.outdoorSkyTolerance)
                     && Mathf.Approximately(outdoorRoundSpacing, fresh.outdoorRoundSpacing) && outdoorMaxRounds == fresh.outdoorMaxRounds
-                    && outdoorSunGapRounds == fresh.outdoorSunGapRounds && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
+                    && outdoorSunGapPasses == fresh.outdoorSunGapPasses && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
                     && outdoorPrune == fresh.outdoorPrune
                     && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen) && Mathf.Approximately(outdoorMerge, fresh.outdoorMerge);
             }
@@ -133,13 +136,13 @@ namespace SashaRX.UnityMeshLab
                 TargetBadShare = Mathf.Clamp(outdoorTarget, 0f, 100f) / 100f,
                 MaxProbes = Mathf.Max(0, outdoorBudget),
                 GlassIsolates = glassIsolates,
-                BakeryLightSources = bakeryLightSources,
+                BakeryLightSources = bakeryLights,
                 EdgeSpacing = outdoorRefine ? new ProbeOutdoorSettings().EdgeSpacing : 0f,
                 SunTolerance = Mathf.Max(.01f, outdoorSunTolerance),
                 SkyTolerance = Mathf.Max(.01f, outdoorSkyTolerance),
                 RoundSpacing = Mathf.Max(0f, outdoorRoundSpacing),
                 MaxRounds = Mathf.Max(1, outdoorMaxRounds),
-                SunGapRounds = Mathf.Max(0, outdoorSunGapRounds),
+                SunGapRounds = Mathf.Max(0, outdoorSunGapPasses),
                 SunGapSpacing = Mathf.Max(0f, outdoorSunGapSpacing),
                 Prune = outdoorPrune,
                 PruneWorsen = Mathf.Max(0f, outdoorPruneWorsen),
@@ -170,7 +173,7 @@ namespace SashaRX.UnityMeshLab
                 outdoorSkyTolerance = fresh.outdoorSkyTolerance;
                 outdoorRoundSpacing = fresh.outdoorRoundSpacing;
                 outdoorMaxRounds = fresh.outdoorMaxRounds;
-                outdoorSunGapRounds = fresh.outdoorSunGapRounds;
+                outdoorSunGapPasses = fresh.outdoorSunGapPasses;
                 outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
                 outdoorPrune = fresh.outdoorPrune;
                 outdoorPruneWorsen = fresh.outdoorPruneWorsen;
@@ -191,7 +194,7 @@ namespace SashaRX.UnityMeshLab
                 glassIsolates = fresh.glassIsolates;
                 fillSpacing = fresh.fillSpacing;
                 lightSources = fresh.lightSources;
-                bakeryLightSources = fresh.bakeryLightSources;
+                bakeryLights = fresh.bakeryLights;
                 outdoorSpacing = fresh.outdoorSpacing;
                 outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
@@ -200,7 +203,7 @@ namespace SashaRX.UnityMeshLab
                 outdoorSkyTolerance = fresh.outdoorSkyTolerance;
                 outdoorRoundSpacing = fresh.outdoorRoundSpacing;
                 outdoorMaxRounds = fresh.outdoorMaxRounds;
-                outdoorSunGapRounds = fresh.outdoorSunGapRounds;
+                outdoorSunGapPasses = fresh.outdoorSunGapPasses;
                 outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
                 outdoorPrune = fresh.outdoorPrune;
                 outdoorPruneWorsen = fresh.outdoorPruneWorsen;
@@ -219,7 +222,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 space.CellSize = cellSize;
                 return new ProbeRunSettings { Space = space, Margin = margin, ProxyMaxSize = proxyMaxSize, MinSpacing = minSpacing, RedundancyError = redundancyError,
-                    GlassIsolates = glassIsolates, FillSpacing = Mathf.Max(0f, fillSpacing), LightSources = lightSources, BakeryLightSources = bakeryLightSources };
+                    GlassIsolates = glassIsolates, FillSpacing = Mathf.Max(0f, fillSpacing), LightSources = lightSources, BakeryLightSources = bakeryLights };
             }
         }
 
@@ -237,8 +240,6 @@ namespace SashaRX.UnityMeshLab
         ProbeRunSettings runSettings;
         // The run's scene was changed since the run read it: the result is of the geometry as it was.
         bool sceneChanged;
-        // The run going on is the open space's, not the rooms'.
-        bool runIsOutdoor;
         List<ProbeRoomProblems> problems;
         List<(string room, string note)> roomNotes;
         int[] classCounts;
@@ -379,6 +380,53 @@ namespace SashaRX.UnityMeshLab
 
         // ── The run ──
 
+        // The Calculate step: the ticked rooms, then the open space outside them, as one run; with no room ticked, the open space.
+        void StartCalculation()
+        {
+            // Asked for a moment ago: the tab may have been left since, or a run started.
+            if (!IsActive || run != null)
+                return;
+            string blocked = ProbeRun.Blocked();
+            if (blocked != null)
+            {
+                SetStatus(blocked, true);
+                return;
+            }
+            RefreshBeforeRun();
+            var scene = SceneManager.GetActiveScene();
+            var boxes = Zones();
+            var names = state.zones.Where(boxes.ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
+            var (openSpaceRules, within) = OpenSpaceRun(scene);
+            // The open space is checked with the room probes the draft will hold after Take Result: those of the rooms not
+            // calculated now, the user's edits in those calculated, and the new ones the draft will take.
+            var roomBoxes = names.Select(name => (name, boxes[name])).ToList();
+            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, resolveRoom)
+                : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
+                    new Dictionary<string, List<Vector3>>());
+            SetResult(null);
+            SetStatus("", false);
+            runScene = scene;
+            sceneChanged = false;
+            // An open space alone: the interiors' settings do not apply, the report names the open space's own.
+            runSettings = names.Count > 0 ? state.RunSettings() : null;
+            runRoomBoxes = names.Count > 0 ? roomBoxes : null;
+            run = ProbeRun.Calculation(scene, Rules, state.RunSettings(), names, openSpaceRules, state.OutdoorSettings(), within, Lightmapping.Tetrahedralize,
+                kept.Select(probe => probe.position), kept.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position),
+                refused: refused, keptIfFailed: replaced, neighbours: neighbours);
+            Updates(Tick, true);
+        }
+
+        // The open ground the Calculate step chose and the objects that make it (none: every collider outside the rooms): the
+        // streets, everything outside the rooms (the streets still open ground), or the selection.
+        (ProbeSceneRules rules, IEnumerable<Transform> within) OpenSpaceRun(Scene scene)
+        {
+            var ground = EffectiveScope();
+            var rules = ground == OutdoorScope.OutsideRooms && AreaScope().HasStreets ? ProjectRules.WithAreas(AreaScopeOutsideRooms()) : Rules;
+            var within = ground == OutdoorScope.Selection ? Selection.transforms.Where(transform => transform.gameObject.scene == scene).ToList()
+                : new List<Transform>();
+            return (rules, within);
+        }
+
         void StartRun() => StartRun(state.zones);
 
         // The rooms named, those of them in the open scene; the right click of a room calculates it alone.
@@ -408,7 +456,6 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.RunSettings();
             var boxes = Zones();
             runRoomBoxes = names.Select(name => (name, boxes[name])).ToList();
-            runIsOutdoor = false;
             run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
@@ -458,15 +505,11 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.RunSettings();
             // Each room in its shape: Take Result replaces the probes in it, not in the box around it.
             runRoomBoxes = boxes.ToList();
-            runIsOutdoor = false;
             run = new ProbeRun(scene, rules ?? Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes);
             Updates(Tick, true);
         }
 
-        // The open space of the scene: the selected objects' colliders make the region, or every collider outside the rooms.
-        void StartOutdoorRun() => StartOutdoorRun(-1);
-
-        // street: the index of the one street area to calculate, -1 for every street (or the selection).
+        // The open space of one street area alone (its row in the Areas step).
         void StartOutdoorRun(int street)
         {
             if (!IsActive || run != null)
@@ -487,23 +530,16 @@ namespace SashaRX.UnityMeshLab
             runSettings = null;
             var outdoor = state.OutdoorSettings();
             runRoomBoxes = null;
-            var streetScope = street < 0 ? null : AreaScopeFor(street);
-            if (streetScope != null && !streetScope.HasStreets)
+            var streetScope = AreaScopeFor(street);
+            if (!streetScope.HasStreets)
             {
                 SetStatus($"The street area \"{Areas().areas[street].name}\" picks no object and has no box: nothing to calculate.", true);
                 return;
             }
-            // The ground the step chose: the streets, everything outside the rooms (the streets still open ground), or the selection.
-            var ground = EffectiveScope();
-            var rules = street >= 0 ? ProjectRules.WithAreas(streetScope)
-                : ground == OutdoorScope.OutsideRooms && AreaScope().HasStreets ? ProjectRules.WithAreas(AreaScopeOutsideRooms()) : Rules;
-            var within = street < 0 && ground == OutdoorScope.Selection ? Selection.transforms.Where(transform => transform.gameObject.scene == scene)
-                : Enumerable.Empty<Transform>();
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
             var rooms = draft != null ? draft.probes.Where(probe => !ProbeDraft.OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position) : null;
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
-            runIsOutdoor = true;
-            run = ProbeRun.Outdoor(scene, rules, outdoor, within, Lightmapping.Tetrahedralize, rooms, street >= 0, openings);
+            run = ProbeRun.Outdoor(scene, ProjectRules.WithAreas(streetScope), outdoor, Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize, rooms, true, openings);
             Updates(Tick, true);
         }
 
@@ -527,7 +563,6 @@ namespace SashaRX.UnityMeshLab
             sceneChanged = false;
             runSettings = null;
             runRoomBoxes = null;
-            runIsOutdoor = true;
             run = ProbeRun.Outdoor(scene, ProjectRules.WithoutRooms(), state.OutdoorSettings(), Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
@@ -582,7 +617,11 @@ namespace SashaRX.UnityMeshLab
         {
             runScene = scene;
             if (value != null && value.Outdoor == null && value.RoomBoxes == null && runRoomBoxes != null)
+            {
                 value.RoomBoxes = runRoomBoxes;
+                if (value.RoomsHalf != null)
+                    value.RoomsHalf.RoomBoxes = runRoomBoxes;
+            }
             runRoomBoxes = null;
             SetResult(value);
             if (error != null)
@@ -595,7 +634,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
-                state.step = (int)(result.Outdoor != null ? Step.OpenSpace : Step.Calculate);
+                state.step = (int)Step.Calculate;
                 state.showDraft = false;
                 editDraft = false;
             }
@@ -684,7 +723,7 @@ namespace SashaRX.UnityMeshLab
                 ReplaceDraft(SceneManager.GetActiveScene());
                 RebindDraftRooms();
             }
-            // The Rooms step counts the ticked rooms before it lists them: both go by one reading of the scene.
+            // The Calculate step counts the ticked rooms before it lists them: both go by one reading of the scene.
             if ((Step)state.step == Step.Calculate && Event.current.type == EventType.Layout)
                 Zones();
             DrawHeader();
@@ -1225,7 +1264,7 @@ namespace SashaRX.UnityMeshLab
 
         bool CanTakeResult => !sceneChanged && run == null && result != null && draft != null && runScene == SceneManager.GetActiveScene()
             // An open space that came out empty is taken too: it clears the lattice of a calculation before it.
-            && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || classCounts.Any(count => count > 0));
+            && draftScene == runScene && draft.scenePath == runScene.path && (result.Outdoor != null || result.OpenSpace != null || classCounts.Any(count => count > 0));
 
         // The rooms a calculation took, in the boxes it read them in: a run finds a room by name, the first of that name (as
         // ProbeSceneCapture.Zones does), so another room of the name elsewhere keeps its probes.
@@ -1260,8 +1299,11 @@ namespace SashaRX.UnityMeshLab
             Undo.RecordObject(draft, "Take the result into the draft");
             if (result.Outdoor == null)
                 Zones();
-            int taken = draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null,
-                ResolveWithBoxRooms(result));
+            // Rooms and the open space after them: each half replaces its own probes, both halves' old ones gone before either's new ones come in.
+            int taken = result.OpenSpace != null
+                ? draft.TakeResults(result.RoomsHalf.Accepted, CalculatedRooms(result), result.OpenSpace.Accepted, result.Id, ResolveWithBoxRooms(result))
+                : draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null,
+                    ResolveWithBoxRooms(result));
             draftSelection.Clear();
             state.showDraft = true;
             SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);
@@ -1305,6 +1347,8 @@ namespace SashaRX.UnityMeshLab
                 SetDraftMessage(draft.Write(newGroupName, out var written), false);
                 DraftChanged();
                 overlapVersion = -1;
+                // The group holds the draft now: its loss is counted again.
+                writeLossVersion = -1;
                 // The group is not the one that was baked any more: its dark probes cannot be told from their neighbours.
                 measured?.RemoveAll(finding => finding.group == written);
                 dark?.RemoveAll(finding => finding.group == written);
@@ -1611,7 +1655,7 @@ namespace SashaRX.UnityMeshLab
         // The surface under the mouse: the calculation's triangles when there are some, else Unity's own scene pick.
         bool TryHitSurface(Ray ray, out Vector3 point, out Vector3 normal)
         {
-            if (result?.Geometry != null && result.Rooms == null && result.Geometry.Ray(ray.origin, ray.direction, 1000f, out var hit))
+            if (result?.WholeGeometry != null && result.WholeGeometry.Ray(ray.origin, ray.direction, 1000f, out var hit))
             {
                 point = hit.point;
                 normal = Vector3.Dot(hit.normal, ray.direction) > 0f ? -hit.normal : hit.normal;

@@ -88,6 +88,38 @@ namespace SashaRX.UnityMeshLab
         public List<string> Notes = new List<string>();
         // The last set this report's checks tetrahedralized and its lookup: the same set checked again reuses them. Not a result.
         internal ProbeLayout.HullMemo Hulls;
+
+        // This report of rooms with the open space's after it: the places, links and counts of both, the open space's notes
+        // marked as its.
+        internal ProbeLayoutReport Joined(ProbeLayoutReport openSpace)
+        {
+            var joined = (ProbeLayoutReport)MemberwiseClone();
+            joined.Hulls = null;
+            joined.DoorLeaves = DoorLeaves.Concat(openSpace.DoorLeaves).Distinct().ToList();
+            joined.Merged = Merged + openSpace.Merged;
+            joined.Thinned = Thinned + openSpace.Thinned;
+            joined.Optimized = Optimized + openSpace.Optimized;
+            joined.Context = Context + openSpace.Context;
+            joined.Foreign = Foreign + openSpace.Foreign;
+            joined.AddedCoverage = AddedCoverage + openSpace.AddedCoverage;
+            joined.AddedIsolation = AddedIsolation + openSpace.AddedIsolation;
+            joined.Stretched = Stretched + openSpace.Stretched;
+            joined.EdgesThroughWalls = EdgesThroughWalls + openSpace.EdgesThroughWalls;
+            joined.Iterations = Iterations + openSpace.Iterations;
+            joined.Points = Points.Concat(openSpace.Points).ToList();
+            joined.Edges = Edges.Concat(openSpace.Edges).ToList();
+            joined.Notes = Notes.Concat(openSpace.Notes.Select(note => note.StartsWith(OpenSpaceNote, System.StringComparison.Ordinal) ? note : OpenSpaceNote + note))
+                .ToList();
+            joined.Outside = Outside + openSpace.Outside;
+            joined.Leaking = Leaking + openSpace.Leaking;
+            joined.MaxLeak = Mathf.Max(MaxLeak, openSpace.MaxLeak);
+            joined.MeanLeak = joined.Points.Count == 0 ? 0f
+                : (MeanLeak * Points.Count + openSpace.MeanLeak * openSpace.Points.Count) / joined.Points.Count;
+            joined.Tetrahedra = Tetrahedra + openSpace.Tetrahedra;
+            return joined;
+        }
+
+        internal const string OpenSpaceNote = "Open space: ";
     }
 
     // Stage 5: thinning of compatible supports (§8), then coverage and isolation measured on Unity's own tetrahedralization

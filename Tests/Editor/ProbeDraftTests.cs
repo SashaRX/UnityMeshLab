@@ -92,6 +92,53 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(draft.probes.Any(probe => probe.position == new Vector3(5f, 0f, 0f)));
         }
 
+        // Both halves of one calculation go out before either comes in (Codex, PR 880): a new room probe where an old open-space
+        // one stood is taken, not kept out by the old one and then lost with it.
+        [Test]
+        public void ARoomProbeWhereAnOldOpenSpaceProbeStoodSurvivesTakingBothHalves()
+        {
+            var draft = Draft();
+            var spot = new ProbeCandidate { position = Vector3.zero, purpose = ProbeCandidatePurpose.OutdoorLow };
+            draft.TakeResult(new[] { spot }, true);
+
+            int taken = draft.TakeResults(new[] { At(0f) }, null, new[] { new ProbeCandidate { position = new Vector3(16f, 0f, 50f), purpose = ProbeCandidatePurpose.OutdoorLow } });
+
+            Assert.AreEqual(2, taken);
+            Assert.AreEqual(2, draft.probes.Count);
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == Vector3.zero && probe.purpose == ProbeCandidatePurpose.Corner));
+        }
+
+        // What the open space after a calculation of room A stands beside (Codex, PR 880): B's probes and the user's edits in A,
+        // not A's generated ones; and the places where a new probe of A will not be taken.
+        [Test]
+        public void TheOpenSpaceStandsBesideTheRoomProbesTheDraftWillKeep()
+        {
+            var draft = Draft();
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(1f, 1f, 1f), generatedAt = new Vector3(1f, 1f, 1f), zone = "A",
+                purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Generated });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(2f, 1f, 1f), generatedAt = new Vector3(2f, 1f, 2f), zone = "A",
+                purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Moved });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(3.5f, 1f, 2f), generatedAt = new Vector3(3.5f, 1f, 2f), zone = "A",
+                purpose = ProbeCandidatePurpose.PortalLow, origin = ProbeDraftOrigin.Generated });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(21f, 1f, 1f), generatedAt = new Vector3(21f, 1f, 1f), zone = "B",
+                purpose = ProbeCandidatePurpose.Corner, origin = ProbeDraftOrigin.Generated });
+            draft.probes.Add(new ProbeDraftEntry { position = new Vector3(1f, 1f, 30f), generatedAt = new Vector3(1f, 1f, 30f),
+                purpose = ProbeCandidatePurpose.OutdoorLow, origin = ProbeDraftOrigin.Generated });
+            draft.deleted.Add(new Vector3(3f, 1f, 1f));
+
+            var (kept, refused, replaced, neighbours) = draft.BesideRooms(new[] { ("A", new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(5f, 3f, 5f))) });
+
+            CollectionAssert.AreEquivalent(new[] { new Vector3(2f, 1f, 1f), new Vector3(21f, 1f, 1f) }, kept.Select(probe => probe.position));
+            CollectionAssert.IsSubsetOf(new[] { new Vector3(2f, 1f, 2f), new Vector3(3f, 1f, 1f), new Vector3(2f, 1f, 1f) }, refused);
+            CollectionAssert.DoesNotContain(refused, new Vector3(1f, 1f, 1f));
+            CollectionAssert.DoesNotContain(refused, new Vector3(1f, 1f, 30f));
+            // Should A's calculation fail (Codex, PR 880), its generated probe stays and joins the open space's context.
+            // The one at A's doorway is marked, so the open space's checks around that doorway keep it (Codex, PR 880).
+            CollectionAssert.AreEqual(new[] { (new Vector3(1f, 1f, 1f), false), (new Vector3(3.5f, 1f, 2f), true) }, replaced["A"]);
+            // B's own probe, which keeps a new probe of B at A's opening out of the draft (CodeRabbit, PR 880).
+            CollectionAssert.AreEqual(new[] { new Vector3(21f, 1f, 1f) }, neighbours["B"]);
+        }
+
         [Test]
         public void MovingThenClosingOneWindowRefreshesItsOuterFaceAndKeepsTheNeighbour()
         {
@@ -528,6 +575,41 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("measurement A", draft.predictionId);
             Assert.AreEqual(new[] { 1 }, draft.predictionTakenOut);
             Assert.AreEqual(new[] { 7L }, draft.predictionAddedGaps);
+        }
+
+        // Two probes of one result on one spot (Level_Plan's group held 209 such pairs) come into the draft once.
+        [Test]
+        public void AResultsOwnProbesOnOneSpotComeInOnce()
+        {
+            var draft = Draft();
+            var twin = At(1f);
+            twin.position += new Vector3(0f, ProbeDraft.SameSpot * .5f, 0f);
+            Assert.AreEqual(3, draft.TakeResult(new[] { At(0f), At(1f), At(1f), twin, At(2f) }));
+            Assert.AreEqual(3, draft.probes.Count);
+            CollectionAssert.AreEqual(new[] { 0f, 1f, 2f }, draft.probes.Select(probe => probe.position.x));
+            Assert.AreEqual(2, draft.TakeResult(new[] { At(3f), At(3f + ProbeDraft.SameSpot * 2f) }), "probes further apart than SameSpot both come in");
+        }
+
+        // A write replaces the group's probes: the ones the draft does not hold are counted, in the group's own space.
+        [Test]
+        public void TheProbesAWriteWouldTakeFromItsGroupAreCounted()
+        {
+            var group = Group("Group_Loss", new Vector3(10f, 0f, 0f), new[] { Vector3.zero, Vector3.right, Vector3.right * 2f });
+            var draft = Draft();
+            Assert.AreEqual(0, draft.NotHeldOf(null));
+            Assert.AreEqual(3, draft.NotHeldOf(group), "an empty draft holds none of them");
+            draft.Add(new Vector3(11f, 0f, 0f), "Area_A");
+            Assert.AreEqual(2, draft.NotHeldOf(group), "the draft holds the probe at the group's (1, 0, 0)");
+            draft.Import(group);
+            Assert.AreEqual(0, draft.NotHeldOf(group), "a loaded group is held whole");
+            draft.Add(new Vector3(30f, 0f, 0f), "Area_A");
+            Assert.AreEqual(0, draft.NotHeldOf(group), "a probe added after the load takes nothing away");
+
+            // One draft probe within reach of two of the group's holds only one of them.
+            var pair = Group("Group_Pair", new Vector3(20f, 0f, 0f), new[] { Vector3.zero, new Vector3(.18f, 0f, 0f) });
+            var one = Draft();
+            one.Add(new Vector3(20.09f, 0f, 0f), "Area_A");
+            Assert.AreEqual(1, one.NotHeldOf(pair), "a draft probe holds one group probe, not two");
         }
 
         private ProbeDraft Draft() => Track(ProbeDraft.Create(SceneManager.GetActiveScene().path));
