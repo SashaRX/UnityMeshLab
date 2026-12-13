@@ -212,16 +212,21 @@ Before the UV stage the canvas shows the selected model as usual.
    plugin) chooses its own seams and packing from Texture size and Atlas padding
    alone: Reduce UV fragmentation and the island options of Islands & packing do
    not apply; Max island area and border still limit Merge charts, and the
-   packing options apply to Merge charts and to the re-pack for padding below. On the meshes compared so far it packed denser and ran
+   packing options apply to Merge charts and to Final packing below. On the
+   meshes compared so far it packed denser and ran
    faster than xatlas with these defaults, with more stretch, and on meshes with
    thousands of tiny islands the gap between islands fell below a texel; that
    comparison ran outside Unity. Its packer leaves at most 16/1024 of the atlas
-   between islands (8 px at 512, 32 px at 2048). After foil, the smallest gap
-   between two islands is measured in texels; where it falls short of Atlas
-   padding (by more than half a texel), or the padding is past what foil's
-   packer can leave, foil's islands are packed again by xatlas, each island as
-   foil cut it, at its texel density. If xatlas cannot pack them, foil's layout
-   is kept and the log says so. *Foil stretch limit* (2.5–20, foil's own 4.2 by
+   between islands (8 px at 512, 32 px at 2048). **Final packing** (shown with
+   foil) says who places foil's islands in the atlas as the last step of the
+   Unwrap stage; the islands stay as foil cut them. *Auto* (the default) keeps
+   foil's placement, then measures the smallest gap between two islands in
+   texels: where it falls short of Atlas padding by more than half a texel, or
+   the padding is past what foil's packer can leave, xatlas packs the islands
+   again, each at its texel density. *Foil* keeps foil's placement always.
+   *Xatlas* always has xatlas pack them again, with the packing options of
+   Islands & packing. If xatlas cannot pack them, foil's layout is kept and the
+   log says so. *Foil stretch limit* (2.5–20, foil's own 4.2 by
    default) is how much stretch an island may hold before foil cuts it again:
    its symmetric Dirichlet limit, where 2 is none; lower gives less stretch and
    more islands. foil cannot be interrupted: after Cancel the run waits

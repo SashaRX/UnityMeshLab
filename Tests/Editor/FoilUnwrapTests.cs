@@ -35,6 +35,14 @@ namespace SashaRX.UnityMeshLab.Tests {
             Assert.DoesNotThrow(() => new RemeshSettings { foilStretchLimit = 3f }.Validate());
         }
 
+        [Test]
+        public void FinalPackingDefaultsToAutoAlsoForSettingsSavedBeforeTheChoice() {
+            Assert.AreEqual(RemeshFoilPacking.Auto, new RemeshSettings().foilPacking);
+            Assert.AreEqual(RemeshFoilPacking.Auto, RemeshSettings.FromSavedJson("{\"voxelResolution\":64}").foilPacking);
+            var chosen = new RemeshSettings { foilPacking = RemeshFoilPacking.Xatlas };
+            Assert.AreEqual(RemeshFoilPacking.Xatlas, RemeshSettings.FromSavedJson(JsonUtility.ToJson(chosen)).foilPacking);
+        }
+
         // Two unit-area islands, one face each, 'gap' UV units apart along x.
         static RemeshNative.Geometry TwoIslands(float gap) => new RemeshNative.Geometry {
             positions = new Vector3[6],

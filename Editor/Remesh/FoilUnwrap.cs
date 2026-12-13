@@ -40,9 +40,14 @@ namespace SashaRX.UnityMeshLab {
         // less than asked. Where the gap falls short of Atlas padding, foil's islands are packed again by xatlas
         // (each island kept as foil cut it, at its texel density), the packer the xatlas path uses. Says what it did.
         static string KeepPadding(RemeshNative.Geometry geometry, RemeshSettings settings, CancellationToken token) {
+            if (settings.foilPacking == RemeshFoilPacking.Foil) {
+                return "foil's packing kept";
+            }
             int limit = MaxPadding(settings.textureResolution);
             string reason = null;
-            if (settings.padding > limit) {
+            if (settings.foilPacking == RemeshFoilPacking.Xatlas) {
+                reason = "Final packing is xatlas";
+            } else if (settings.padding > limit) {
                 reason = $"foil leaves at most {limit} px between islands at {settings.textureResolution} px";
             } else {
                 // Half a texel of slack: foil places islands on its own grid, so a gap a rounding short is kept.
@@ -55,10 +60,12 @@ namespace SashaRX.UnityMeshLab {
                 return "gaps kept";
             }
             if (UvChartMerge.RepackForRepair(geometry, settings, token)) {
-                UvtLog.Info($"[Remesh] {reason}, under Atlas padding {settings.padding} px: its islands were packed again by xatlas.");
+                UvtLog.Info(settings.foilPacking == RemeshFoilPacking.Xatlas
+                    ? "[Remesh] Final packing is xatlas: foil's islands were packed again by xatlas."
+                    : $"[Remesh] {reason}, under Atlas padding {settings.padding} px: its islands were packed again by xatlas.");
                 return "re-packed by xatlas";
             }
-            UvtLog.Warn($"[Remesh] {reason}, under Atlas padding {settings.padding} px, and xatlas could not pack its islands again: foil's layout is kept.");
+            UvtLog.Warn($"[Remesh] {reason}, and xatlas could not pack foil's islands again: foil's layout is kept.");
             return "gaps short, kept";
         }
 

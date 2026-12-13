@@ -46,6 +46,16 @@ namespace SashaRX.UnityMeshLab
         Foil,
     }
 
+    /// <summary>With foil: who places the islands once foil has cut and packed them.</summary>
+    public enum RemeshFoilPacking {
+        /// <summary>foil's own placement, packed again by xatlas only where two islands stand closer than Atlas padding.</summary>
+        Auto,
+        /// <summary>foil's own placement always, gaps as foil left them.</summary>
+        Foil,
+        /// <summary>foil's islands always placed again by xatlas, with the packing options.</summary>
+        Xatlas,
+    }
+
     /// <summary>What the bake writes into the maps.</summary>
     public enum RemeshBakeMode
     {
@@ -158,6 +168,8 @@ namespace SashaRX.UnityMeshLab
         // foil only: how much stretch an island may hold before foil cuts it again (its symmetric
         // Dirichlet limit; lower = less stretch, more islands). 4.2 is foil's own default.
         public float foilStretchLimit = FoilUnwrap.DefaultStretchLimit;
+        // foil only: who places foil's islands in the atlas at the end of the Unwrap stage.
+        public RemeshFoilPacking foilPacking = RemeshFoilPacking.Auto;
         public RemeshHardEdges hardEdges = RemeshHardEdges.UvIslands;
         public float normalCrease = 60;
         public float normalSmoothing = 1;

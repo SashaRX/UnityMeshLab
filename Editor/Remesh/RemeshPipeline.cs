@@ -203,7 +203,7 @@ namespace SashaRX.UnityMeshLab
                 case Stage.Unwrap: return $"merge{UvChartMerge.Revision}|{s.hardEdges}|{s.normalCrease}|{s.normalSmoothing}|{s.normalWeighting}|{s.textureResolution}|{s.padding}|{s.chartMaxCost}|" +
                     $"{s.chartNormalDeviation}|{s.chartNormalSeam}|{s.chartStraightness}|{s.chartRoundness}|{s.chartIterations}|" +
                     $"{s.maxChartArea}|{s.maxChartBoundary}|{s.packRotate}|{s.packBlockAlign}|{s.packBruteForce}|{s.reduceUvFragmentation}|{s.mergeCharts}|{s.unwrapper}" +
-                    (s.unwrapper == RemeshUnwrapper.Foil ? $"|foil{FoilUnwrap.Revision}|{s.foilStretchLimit:R}" : "");
+                    (s.unwrapper == RemeshUnwrapper.Foil ? $"|foil{FoilUnwrap.Revision}|{s.foilStretchLimit:R}|{s.foilPacking}" : "");
                 default: return $"{s.bakeMode}|{s.bakeFilteredParts}|{s.projectionDistance}|{s.cageSmoothing:F3}|{s.cageFit}|{s.bakeSamples}|{s.transferVertexColor}|{s.transferVertexAlpha}|{s.vertexColorTint}|{s.proxyDepth:F4}|{s.sourceBackfaces}|{s.bakeSourceAO}|{s.multiplySourceAO}|{s.sourceAO?.Key}|{s.dilationRadius}";
             }
         }
