@@ -968,6 +968,41 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // Where a player stands under a roof is read in the scene's own physics world too (Codex, PR 881).
+        [UnityTest]
+        public IEnumerator PlayerSpaceUsesTheScenesLocalPhysicsWorld()
+        {
+            yield return new EnterPlayMode();
+            var scene = SceneManager.CreateScene("Local player space", new CreateSceneParameters(LocalPhysicsMode.Physics3D));
+            try
+            {
+                var at = new Vector3(3100f, 3000f, 3100f);
+                var room = new GameObject("Room");
+                SceneManager.MoveGameObjectToScene(room, scene);
+                void Piece(Vector3 offset, Vector3 size)
+                {
+                    var piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    piece.transform.SetParent(room.transform, false);
+                    piece.transform.position = at + offset;
+                    piece.transform.localScale = size;
+                }
+                Piece(Vector3.zero, new Vector3(4f, .2f, 4f));
+                Piece(new Vector3(0f, 3f, 0f), new Vector3(4f, .2f, 4f));
+                Piece(new Vector3(0f, 1.5f, 2f), new Vector3(4f, 3f, .2f));
+                Piece(new Vector3(0f, 1.5f, -2f), new Vector3(4f, 3f, .2f));
+                Piece(new Vector3(2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+                Piece(new Vector3(-2f, 1.5f, 0f), new Vector3(.2f, 3f, 4f));
+                var player = ProbeSceneStructureReader.PlayerSpace(scene, new ProbeSceneRules());
+
+                Assert.AreNotEqual(Physics.defaultPhysicsScene, scene.GetPhysicsScene());
+                Assert.Greater(player(new Bounds(at + new Vector3(0f, 1.5f, 0f), new Vector3(4.2f, 3.2f, 4.2f))), .5f);
+            }
+            finally
+            {
+                SceneManager.UnloadSceneAsync(scene);
+            }
+        }
+
         [UnityTearDown]
         public IEnumerator ReturnToEditMode()
         {

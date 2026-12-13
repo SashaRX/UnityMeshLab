@@ -148,6 +148,18 @@ namespace SashaRX.UnityMeshLab
         // A found room many times larger than the others (HugeTimes) whose box holds the middles of this share of the other rooms
         // is the ground or the background around them, no room. 0: off.
         public float HugeHolds = .5f;
+        // A found room is a place a player stands in under a roof: on at least this share of its columns (ProbeSceneStructureReader.PlayerSpace,
+        // read through the colliders that stop the player) a player stands on a floor with room overhead and a roof within reach.
+        // A car, a fence, a closed block, a roof alone, an office whose inside is filled by its collision are none. A found room of
+        // one model (a car, a truck, a block of scenery; its LODs and parts counted once) takes the higher share: a shell cast as
+        // one model is a room when a player stands in most of it. Rooms the rules name are kept either way; with no reading of the colliders (null), off.
+        // On the Level_Plan replica: offices behind the level's perimeter colliders, fences, cars, a roof alone 0-1 %; passable ruins
+        // 8 %; a truck of one model standing high over the ground 50 %; tents, garages, a cafe, the police shell 12-71 %.
+        public float MinPlayerShare = .05f, OneMeshPlayerShare = .6f;
+        // The player as that reading takes it (its height is MinRoomHeight), m; a roof stands within RoofReach over the head; a
+        // box is read on columns at least PlayerColumnStep apart, at most PlayerColumns of them.
+        public float PlayerRadius = .3f, RoofReach = 6f, PlayerColumnStep = 1f;
+        public int PlayerColumns = 64;
         // The floors and shells of a room stand over at least this share of its footprint.
         public float FloorShare = .5f;
         // Two boxes stand apart when less than this share of one lies in the other.
@@ -371,6 +383,8 @@ namespace SashaRX.UnityMeshLab
         private struct Total
         {
             public int renderers, walls, slabs, shells, baked, rooms, shellNamed;
+            // The models under it (a model is one however many LODs and parts it holds).
+            public int models;
             // Colliders that stop the player; a node built by hand counts as one.
             public int colliders;
             public float floor;
@@ -380,7 +394,10 @@ namespace SashaRX.UnityMeshLab
             public int Pieces => walls + slabs + shells;
         }
 
-        public static ProbeStructureReport Analyse(IReadOnlyList<ProbeStructureNode> nodes, ProbeStructureSettings settings = null)
+        // playerShare: for a box, the share of its columns where a player stands under a roof (ProbeSceneStructureReader.PlayerSpace),
+        // asked only for the found rooms; null: not read, no room dropped by it.
+        public static ProbeStructureReport Analyse(IReadOnlyList<ProbeStructureNode> nodes, ProbeStructureSettings settings = null,
+            Func<Bounds, float> playerShare = null)
         {
             settings = settings ?? new ProbeStructureSettings();
             var report = new ProbeStructureReport();
@@ -408,6 +425,8 @@ namespace SashaRX.UnityMeshLab
                 var node = nodes[i];
                 ref var total = ref totals[i];
                 total.renderers += node.renderers;
+                if (node.model)
+                    total.models++;
                 total.colliders += node.colliders < 0 ? 1 : node.colliders;
                 total.walls += node.walls;
                 total.slabs += node.slabs;
@@ -424,6 +443,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 ref var up = ref totals[node.parent];
                 up.renderers += total.renderers;
+                up.models += total.models;
                 up.colliders += total.colliders;
                 up.walls += total.walls;
                 up.slabs += total.slabs;
@@ -621,6 +641,13 @@ namespace SashaRX.UnityMeshLab
                 roomOf.Remove(node);
                 strays.Add(node);
             }
+            // After the huge and the inside are judged with them all: a car among the rooms still counts in the median footprint.
+            var closed = Closed(roomOf, totals, settings, playerShare);
+            foreach (var (node, _) in closed)
+            {
+                roomOf.Remove(node);
+                strays.Add(node);
+            }
 
             foreach (var pair in roomOf.OrderBy(pair => pair.Key))
                 report.Rooms.Add(new ProbeStructureRoom { node = pair.Key, reason = pair.Value, bounds = totals[pair.Key].hasBounds ? totals[pair.Key].bounds : default });
@@ -629,7 +656,44 @@ namespace SashaRX.UnityMeshLab
             report.Containers = Containers(report.Rooms, children, nodes, totals, report.ShellNodes);
             Problems(report, nodes, totals, nested, empty, settings);
             Dropped(report, nodes, small, dropped, settings);
+            Closed(report, nodes, closed, settings);
             return report;
+        }
+
+        // The found rooms no player stands in under a roof: a car, a fence, a closed block. The rules' own rooms are never dropped.
+        private static List<(int node, float share)> Closed(Dictionary<int, ProbeStructureReason> roomOf, Total[] totals, ProbeStructureSettings settings,
+            Func<Bounds, float> playerShare)
+        {
+            var closed = new List<(int node, float share)>();
+            if (playerShare == null)
+                return closed;
+            foreach (int room in roomOf.Keys.Where(room => roomOf[room] != ProbeStructureReason.Named && totals[room].hasBounds).OrderBy(room => room).ToList())
+            {
+                float share = playerShare(totals[room].bounds);
+                // Not read (no collider anywhere near, a box out of the physics' reach): no verdict.
+                if (float.IsNaN(share) || share < 0f)
+                    continue;
+                // One model, however many LODs or parts its renderers are (Codex, PR 881).
+                float least = totals[room].models <= 1 ? settings.OneMeshPlayerShare : settings.MinPlayerShare;
+                if (share < least)
+                    closed.Add((room, share));
+            }
+            return closed;
+        }
+
+        private static void Closed(ProbeStructureReport report, IReadOnlyList<ProbeStructureNode> nodes, List<(int node, float share)> closed,
+            ProbeStructureSettings settings)
+        {
+            if (closed.Count == 0)
+                return;
+            string listed = string.Join(", ", closed.Take(settings.Listed).Select(room => $"{nodes[room.node].name} ({Mathf.RoundToInt(room.share * 100f)}%)"));
+            string more = closed.Count > settings.Listed ? $" and {closed.Count - settings.Listed} more" : "";
+            report.Problems.Add(new ProbeStructureProblem
+            {
+                kind = ProbeStructureProblemKind.NotRoom, severity = ProbeStructureSeverity.Note, nodes = closed.Select(room => room.node).ToList(),
+                text = $"No player stands in them under a roof, so not taken as rooms (a car, a fence, a closed building): {listed}{more}. "
+                    + "The share is of the box's columns where a player fits on a floor with a roof over the head.",
+            });
         }
 
         // The found rooms that are none: the ground or background around the rooms (huge, holding the others' middles), and
