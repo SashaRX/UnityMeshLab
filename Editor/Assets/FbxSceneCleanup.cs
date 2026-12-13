@@ -196,7 +196,14 @@ namespace SashaRX.UnityMeshLab
             var graph = FbxPolygonSplitFile.ReadScene(fullPath);
             // The embedded images' copies on disk compared here, off the main thread.
             string folder = Path.GetDirectoryName(fullPath);
-            foreach (var medium in graph.embedded) medium.mapFile = MapFile(medium, folder);
+            foreach (var medium in graph.embedded)
+            {
+                // Stamped before the compare: a change while it reads shows as a changed stamp.
+                var stamp = MapStamps(medium, folder);
+                medium.mapFile = MapFile(medium, folder);
+                if (medium.mapFile != null && stamp.TryGetValue(medium.mapFile, out var before)) medium.mapStamp = before;
+                else medium.mapFile = null;
+            }
             return graph;
         }
 
@@ -348,17 +355,7 @@ namespace SashaRX.UnityMeshLab
         /// the files: on a worker where it can be.</summary>
         internal static string MapFile(FbxSceneMedium medium, string modelFolder)
         {
-            string Local(string name) => string.IsNullOrEmpty(name) ? null : name.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
-            string relative = Local(medium.relative);
-            var candidates = new List<string>();
-            try
-            {
-                // Not the absolute path the FBX keeps: a file outside the project is no map Unity finds.
-                if (relative != null && !Path.IsPathRooted(relative)) candidates.Add(Path.GetFullPath(Path.Combine(modelFolder, relative)));
-                if (!string.IsNullOrEmpty(medium.name)) candidates.Add(Path.Combine(modelFolder, medium.name));
-            }
-            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { }
-            foreach (string path in candidates)
+            foreach (string path in MapCandidates(medium, modelFolder))
             {
                 try
                 {
@@ -374,15 +371,42 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        // Why an embedded image must stay: no file holds its bytes (Read compared them; the file still there with its length),
+        static Dictionary<string, (long, long)> MapStamps(FbxSceneMedium medium, string modelFolder)
+        {
+            var stamps = new Dictionary<string, (long, long)>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in MapCandidates(medium, modelFolder))
+                try { stamps[path] = FbxPolygonSplitFile.SourceFingerprint(path); }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException || ex is UnauthorizedAccessException) { }
+            return stamps;
+        }
+
+        static List<string> MapCandidates(FbxSceneMedium medium, string modelFolder)
+        {
+            string Local(string name) => string.IsNullOrEmpty(name) ? null : name.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+            string relative = Local(medium.relative);
+            var candidates = new List<string>();
+            try
+            {
+                // Not the absolute path the FBX keeps: a file outside the project is no map Unity finds.
+                if (relative != null && !Path.IsPathRooted(relative)) candidates.Add(Path.GetFullPath(Path.Combine(modelFolder, relative)));
+                if (!string.IsNullOrEmpty(medium.name)) candidates.Add(Path.Combine(modelFolder, medium.name));
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { }
+            return candidates;
+        }
+
+        // Why an embedded image must stay: no file holds its bytes (Read compared them; the file unchanged since),
         // or the project refers to the texture Unity made of it inside the model (the map's file has another ID).
         static string MediaKeep(string assetPath, FbxSceneMedium medium)
         {
             bool found;
-            try { found = medium.mapFile != null && File.Exists(medium.mapFile) && (medium.contentHash == null || new FileInfo(medium.mapFile).Length == medium.contentLength); }
+            try { found = medium.mapFile != null && FbxPolygonSplitFile.SourceFingerprint(medium.mapFile) == medium.mapStamp; }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { found = false; }
             if (!found)
-                return "no file with its image stands where the FBX names it or beside the model, so this is its only copy: put the map in the project first";
+                return "no file with its image stands where the FBX names it or beside the model (or it changed since it was compared), so this is its only copy: put the map in the project first";
+            // An unsaved scene may use the texture Unity made of it: no file says so yet.
+            string unsaved = UnsavedSceneUsing(assetPath);
+            if (unsaved != null) return $"the open scene '{unsaved}' has unsaved changes and uses the model, maybe its texture: save it first";
             string stem = Path.GetFileNameWithoutExtension(medium.name);
             var ids = new List<long>();
             foreach (var texture in AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<Texture>())

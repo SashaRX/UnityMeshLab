@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
         public byte[] contentHash;
         /// <summary>A map file with the embedded bytes (FbxSceneCleanup.Read looks for it); null when none was found.</summary>
         public string mapFile;
+        /// <summary>That file's length and last write time when it was compared: a later change voids the comparison.</summary>
+        public (long length, long written) mapStamp;
     }
 
     /// <summary>The scene of an FBX file: its models, its animation and its embedded media.</summary>
