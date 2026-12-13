@@ -607,13 +607,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(steps.MoveNext(), "the edit is staged on a worker while the editor runs");
             // A worker still running is left behind and ends on its own, its scratch file discarded as it ends (the abandon
             // runs before the left-behind task completes); one that had ended was discarded by the stop itself.
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (UiJob.LeftBehind > 0 && clock.ElapsedMilliseconds < 10000)
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() =>
             {
-                System.Threading.Thread.Sleep(20);
                 UiJob.WatchLeftBehind();
-            }
-            Assert.AreEqual(0, UiJob.LeftBehind, "the stopped worker ended");
+                return UiJob.LeftBehind == 0;
+            }, 10000), "the stopped worker ended");
             CollectionAssert.IsEmpty(Scratch().Where(s => !earlier.Contains(s)), "no scratch file is left");
             CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "the model is as it was");
         }
