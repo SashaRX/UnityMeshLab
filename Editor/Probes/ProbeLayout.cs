@@ -95,7 +95,17 @@ namespace SashaRX.UnityMeshLab
         {
             var joined = (ProbeLayoutReport)MemberwiseClone();
             joined.Hulls = null;
-            joined.DoorLeaves = DoorLeaves.ToList();
+            joined.DoorLeaves = DoorLeaves.Concat(openSpace.DoorLeaves).Distinct().ToList();
+            joined.Merged = Merged + openSpace.Merged;
+            joined.Thinned = Thinned + openSpace.Thinned;
+            joined.Optimized = Optimized + openSpace.Optimized;
+            joined.Context = Context + openSpace.Context;
+            joined.Foreign = Foreign + openSpace.Foreign;
+            joined.AddedCoverage = AddedCoverage + openSpace.AddedCoverage;
+            joined.AddedIsolation = AddedIsolation + openSpace.AddedIsolation;
+            joined.Stretched = Stretched + openSpace.Stretched;
+            joined.EdgesThroughWalls = EdgesThroughWalls + openSpace.EdgesThroughWalls;
+            joined.Iterations = Iterations + openSpace.Iterations;
             joined.Points = Points.Concat(openSpace.Points).ToList();
             joined.Edges = Edges.Concat(openSpace.Edges).ToList();
             joined.Notes = Notes.Concat(openSpace.Notes.Select(note => note.StartsWith(OpenSpaceNote, System.StringComparison.Ordinal) ? note : OpenSpaceNote + note))

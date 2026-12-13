@@ -38,6 +38,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(lines.Any(line => line.StartsWith("asked for: ")));
         }
 
+        // Rooms and the open space after them (graphify, PR 880): one header and one stale note for the report of both, and the
+        // joined layout counts both halves.
+        [Test]
+        public void TheReportOfRoomsAndOpenSpaceHasOneHeaderAndCountsBoth()
+        {
+            var rooms = Result(out _);
+            rooms.Layout = new ProbeLayoutReport { Merged = 2, Thinned = 1, AddedCoverage = 4, DoorLeaves = { "Door_A" } };
+            var open = Result(out _);
+            open.Layout = new ProbeLayoutReport { Merged = 3, Thinned = 5, AddedCoverage = 1, DoorLeaves = { "Gate", "Door_A" } };
+            var both = rooms.WithOpenSpace(open);
+
+            var lines = ProbeRunReport.Lines(both, null, default, true);
+
+            Assert.AreEqual(1, lines.Count(line => line.EndsWith("Assets/Flat.unity")), string.Join("\n", lines));
+            Assert.AreEqual(1, lines.Count(line => line.StartsWith("the scene was changed")));
+            Assert.AreEqual(5, both.Layout.Merged);
+            Assert.AreEqual(6, both.Layout.Thinned);
+            Assert.AreEqual(5, both.Layout.AddedCoverage);
+            CollectionAssert.AreEquivalent(new[] { "Door_A", "Gate" }, both.Layout.DoorLeaves);
+        }
+
         [Test]
         public void ARunByRoomsLeavesOutTheLastRoomsSpace()
         {

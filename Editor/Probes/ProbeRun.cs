@@ -556,14 +556,15 @@ namespace SashaRX.UnityMeshLab
                 yield return step;
             if (_openSpaceAfter == null)
                 yield break;
-            // The rooms are done: the open space around them, checked with their probes as Unity will join them.
+            // The rooms are done: the open space around them, checked with their probes as Unity will join them. In its phase from
+            // here, so a Cancel at this point leaves the rooms' result marked as cut short too.
+            _openSpacePhase = true;
             _cancel.Token.ThrowIfCancellationRequested();
             var rooms = Result;
             rooms.Seconds = _watch.Elapsed.TotalSeconds;
             // As the draft will take them: a new probe where it takes none is not beside the open space.
             var refused = new ProbeOutdoorOptimizer.SpatialSet(_refusedRoomSpots, ProbeDraft.SameSpot);
             var accepted = rooms.Accepted.Where(candidate => !refused.Near(candidate.position)).ToList();
-            _openSpacePhase = true;
             _rules = _openSpaceRules.ForScene(_scene);
             _outdoor = _openSpaceAfter;
             _openSpaceAfter = null;

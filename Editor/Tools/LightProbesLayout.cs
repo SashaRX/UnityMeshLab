@@ -169,8 +169,8 @@ namespace SashaRX.UnityMeshLab
         // baked probes (the tab's job) on After a Bake.
         float? StepProgress(Step step)
         {
-            if (run != null)
-                return step == Step.Calculate ? run.Progress : (float?)null;
+            if (step == Step.Calculate)
+                return run?.Progress;
             return step == Step.Bake && Busy ? UvProgress.Current.fraction : (float?)null;
         }
 
