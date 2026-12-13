@@ -27,6 +27,8 @@ namespace SashaRX.UnityMeshLab
         public float FillSpacing = 3f;
         // A probe in the pool of light of every baked lamp of the rooms (ProbeSceneCapture.Lamps).
         public bool LightSources = true;
+        // Optional Bakery source capture; independent of Unity's local lights and off in old projects.
+        public bool BakeryLightSources;
 
         public ProbeCandidateSettings Candidates() => new ProbeCandidateSettings { MinSpacing = MinSpacing, GlassIsolates = GlassIsolates, FillSpacing = FillSpacing };
 
@@ -40,7 +42,7 @@ namespace SashaRX.UnityMeshLab
                 SeedHeight = Space.SeedHeight, SealGap = Space.SealGap, MaxCells = Space.MaxCells, LeakSamples = Space.LeakSamples,
             },
             Margin = Margin, ProxyMaxSize = ProxyMaxSize, MinSpacing = MinSpacing, RedundancyError = RedundancyError,
-            GlassIsolates = GlassIsolates, FillSpacing = FillSpacing, LightSources = LightSources,
+            GlassIsolates = GlassIsolates, FillSpacing = FillSpacing, LightSources = LightSources, BakeryLightSources = BakeryLightSources,
         };
     }
 
@@ -558,7 +560,7 @@ namespace SashaRX.UnityMeshLab
         {
             yield return "reading the open space";
             var settings = _outdoor.Copy();
-            string sun = Sun(_scene, settings);
+            string sun = Sun(_scene, settings, _rules);
             string levelSource = null;
             var unwalkable = new List<ProbeTriangle>();
             var level = _within.Length == 0 && !_oneStreet ? ProbeNavMeshCapture.CaptureLevel(_scene, out levelSource, unwalkable) : new List<ProbeTriangle>();
@@ -687,11 +689,18 @@ namespace SashaRX.UnityMeshLab
 
         // The scene's sun: RenderSettings.sun, else its brightest directional light that is on. Its shadow is looked at only
         // when its light goes into the probes (baked or mixed); settings get its direction and size. A line for the notes.
-        internal static string Sun(Scene scene, ProbeOutdoorSettings settings)
+        internal static string Sun(Scene scene, ProbeOutdoorSettings settings, ProbeSceneRules rules = null)
         {
             settings.SunDirection = Vector3.zero;
+            settings.SunAngle = 0f;
             if (settings.EdgeSpacing <= 0f)
                 return "The sun's shadow is not looked at: the light's changes are off.";
+            if (settings.BakeryLightSources && ProbeBakeryLights.TrySun(scene, rules ?? new ProbeSceneRules(), out string bakeryName, out var bakeryDirection, out float bakeryAngle))
+            {
+                settings.SunDirection = bakeryDirection;
+                settings.SunAngle = bakeryAngle;
+                return $"Bakery sun: {bakeryName}, approximate shadow angle {bakeryAngle:0.##} degrees.";
+            }
             var light = RenderSettings.sun;
             if (light == null || light.type != LightType.Directional || !light.isActiveAndEnabled || light.gameObject.scene != scene)
                 light = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None)
@@ -995,7 +1004,8 @@ namespace SashaRX.UnityMeshLab
                 Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
                 Region = region,
                 Selected = new HashSet<string>(names),
-                Lamps = captureLamps && _settings.LightSources ? ProbeSceneCapture.Lamps(_scene, region, _rules) : null,
+                Lamps = captureLamps && (_settings.LightSources || _settings.BakeryLightSources)
+                    ? ProbeSceneCapture.Lamps(_scene, region, _rules, _settings.LightSources, _settings.BakeryLightSources) : null,
             };
         }
 
