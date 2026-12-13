@@ -894,7 +894,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Model(nodes, "Truck_Body", truck, new Vector3(40f, 1.5f, 0f), new Vector3(8f, 3f, 2.5f));
             int shed = Folder(nodes, "Shed", level);
             Model(nodes, "Shed_Body", shed, new Vector3(50f, 1.5f, 0f), new Vector3(5f, 3f, 5f));
-            var shares = new Dictionary<float, float> { [0f] = .5f, [10f] = .05f, [20f] = float.NaN, [30f] = 0f, [40f] = .3f, [50f] = .6f };
+            var shares = new Dictionary<float, float> { [0f] = .5f, [10f] = .03f, [20f] = float.NaN, [30f] = 0f, [40f] = .5f, [50f] = .7f };
             var asked = new List<float>();
             float Share(Bounds box)
             {
@@ -908,8 +908,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { kitchen, store, named, shed }, report.Rooms.Select(room => room.node));
             CollectionAssert.DoesNotContain(asked, 30f, "A room the rules name is not asked");
             var closed = report.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.NotRoom);
-            CollectionAssert.AreEqual(new[] { hall, truck }, closed.nodes, "A truck of one mesh at 30 % is none; a shed of one mesh at 60 % is a room");
-            StringAssert.Contains("Hall (5%)", closed.text);
+            CollectionAssert.AreEqual(new[] { hall, truck }, closed.nodes, "A truck of one mesh at 50 % is none; a shed of one mesh at 70 % is a room");
+            StringAssert.Contains("Hall (3%)", closed.text);
             CollectionAssert.AreEquivalent(new[] { kitchen, hall, store, named, truck, shed }, ProbeSceneStructure.Analyse(nodes, Settings()).Rooms.Select(room => room.node),
                 "Not read: every room stays");
         }
@@ -928,7 +928,15 @@ namespace SashaRX.UnityMeshLab.Tests
             var rules = new ProbeSceneRules();
             var read = ProbeSceneStructureReader.Read(level.scene, rules);
             var player = ProbeSceneStructureReader.PlayerSpace(level.scene, rules);
-            float ShareOf(GameObject of) => player(read.Nodes[read.Objects.IndexOf(of.transform)].bounds);
+            // The box round every mesh under the object: a node's own box holds only its own renderers, none here.
+            float ShareOf(GameObject of)
+            {
+                var renderers = of.GetComponentsInChildren<Renderer>();
+                var box = renderers[0].bounds;
+                foreach (var renderer in renderers)
+                    box.Encapsulate(renderer.bounds);
+                return player(box);
+            }
 
             Assert.Greater(ShareOf(room), .5f);
             Assert.AreEqual(0f, ShareOf(pen), "Walls with no roof");

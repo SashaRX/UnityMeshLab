@@ -153,7 +153,9 @@ namespace SashaRX.UnityMeshLab
         // A car, a fence, a closed block, a roof alone, an office whose inside is filled by its collision are none. A found room of
         // one mesh (a car, a truck, a block of scenery) takes the higher share: a shell cast as one mesh is a room when a player
         // stands in most of it. Rooms the rules name are kept either way; with no reading of the colliders (null), off.
-        public float MinPlayerShare = .1f, OneMeshPlayerShare = .35f;
+        // On the Level_Plan replica: offices behind the level's perimeter colliders, fences, cars, a roof alone 0-1 %; passable ruins
+        // 8 %; a truck of one mesh standing high over the ground 50 %; tents, garages, a cafe, the police shell 12-71 %.
+        public float MinPlayerShare = .05f, OneMeshPlayerShare = .6f;
         // The player as that reading takes it (its height is MinRoomHeight), m; a roof stands within RoofReach over the head; a
         // box is read on columns at least PlayerColumnStep apart, at most PlayerColumns of them.
         public float PlayerRadius = .3f, RoofReach = 6f, PlayerColumnStep = 1f;
