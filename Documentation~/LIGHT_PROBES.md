@@ -111,6 +111,11 @@ While a Volume area is on:
 
 * a room whose box has its middle outside the volume is not listed in **2 Rooms**
   and is not calculated;
+* a room the volume cuts gets no probe in its part outside the volume, the
+  probes of its moving objects (doors, breakable panes) included; the probes
+  placed by hand outside the volume are left out of the comparison, and the
+  draft's check asks for no probe there (it goes by the volume of the
+  calculation the draft is checked against);
 * the open space's region is cut to the box around the volume's boxes it
   reaches, what of that region lies in none of them is closed like an Exclude
   box, and no probe is put outside the volume. A volume that holds none of the
@@ -130,7 +135,9 @@ by three things a level's hierarchy shows whatever its naming:
 * **contents**: a room holds its shell, at least three walls and floors (or one
   shell cast as one mesh) standing over half of its own footprint, in a box at
   least 1.5 m wide and 1.8 m tall. A mesh is a wall, a floor or a shell by the
-  shape of its box;
+  shape of its box. An object with a mesh of its own is one model, counted with
+  what lies under it; a mesh switched off does not count, so a folder that
+  keeps one (a placeholder on a room's root) is read through like any folder;
 * **nesting**: rooms stand side by side, the layers of one room (walls, props,
   moving things) lie over each other. An object whose folders stand apart as
   rooms is a group of rooms (a level, a building, a floor) and is read through;
@@ -153,7 +160,8 @@ structure** ticked: the rooms the structure reads become rooms of the
 calculation, read again at every calculation, so a room added to the scene
 later is taken too. What the rooms keep their walls and floors under is then
 read as their shell whatever it is named, beside the containers the project's
-rules name. Any Rooms area can have **By structure** ticked; switch the area off
+rules name, and the list of problems below follows at once, without **Analyse
+Again**. Any Rooms area can have **By structure** ticked; switch the area off
 or delete it to go back to the rules alone.
 
 Under the summary the section lists what is wrong with the structure for a
