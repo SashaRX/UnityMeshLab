@@ -841,7 +841,8 @@ namespace SashaRX.UnityMeshLab.Tests
                     PumpJob(FbxNodeRename.Stages(new UiJob("Hierarchy regression"), model, "Applying hierarchy",
                         () => FbxNodeRename.ApplyHierarchy(model, steps), took => outcome = took));
                 else outcome = FbxNodeRename.ApplyHierarchy(model, steps);
-                Assert.AreEqual(imports, MeshAccessImportWatch.Count, "Actual model imports across the complete transaction");
+                Assert.AreEqual(imports, MeshAccessImportWatch.Count,
+                    "Actual model imports across the complete transaction; refusal: " + (outcome?.refusal ?? "none"));
             }
             finally { MeshAccessImportWatch.Path = null; }
             Assert.IsNotNull(outcome);
