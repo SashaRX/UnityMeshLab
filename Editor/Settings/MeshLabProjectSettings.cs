@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab
         // The recipes' format, so a recipe saved before a field existed gets that field's default
         // once (MigrateRecipes); 1 added Validate and its requirements, 2 Fix and its clamp limit,
         // 3 the Prefab step's Static, 4 its LOD group components.
-        const int RecipesVersion = 4;
+        const int RecipesVersion = 5;
         [SerializeField] int recipesVersion;
         // The importer preset before recipes (1.2.112): read once, moved into a recipe (MoveLegacyPreset).
         [SerializeField] internal UnityEditor.Presets.Preset importerPreset;
@@ -101,7 +101,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Brings recipes saved in an older format up to date, once: each recipe from before
         /// Validate has it on with the default requirements (fields its file lacked, which load
-        /// unset), and each from before Fix has it on with the default clamp limit. Whether anything
+        /// unset), each from before Fix has it on with the default clamp limit, and each from before
+        /// the scene cleanup takes all of it. Whether anything
         /// changed; a recipe's later choice is kept.
         /// </summary>
         internal bool MigrateRecipes()
@@ -120,7 +121,8 @@ namespace SashaRX.UnityMeshLab
                     recipe.fixLightmapClamp = FixStep.DefaultMaxClamp;
                 }
                 if (recipesVersion < 3) recipe.prefabStatic = true;
-                recipe.prefabLodComponents = true;
+                if (recipesVersion < 5) recipe.fixScene = FbxSceneFaults.All;
+                if (recipesVersion < 4) recipe.prefabLodComponents = true;
             }
             recipesVersion = RecipesVersion;
             return true;
@@ -355,6 +357,10 @@ namespace SashaRX.UnityMeshLab
                 recipe.fixLightmapClamp = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Lightmap UV Clamp",
                     "How far outside [0,1] a lightmap UV may lie and still be clamped onto the edge, in UV units (0.02: 2% of the lightmap). "
                     + "Farther out its faces would be squashed there: it stays Validate's error, for a repack."), recipe.fixLightmapClamp));
+                recipe.fixScene = (FbxSceneFaults)EditorGUILayout.EnumFlagsField(new GUIContent("Scene Cleanup",
+                    "What Fix takes out of the model's FBX: cameras and lights, hidden objects, empty dummies, animation takes, "
+                    + "and the textures embedded in the file (their names stay: a material finds the map by name). "
+                    + "An object a scene or prefab uses stays, and the report says why. Only a binary FBX is cleaned."), recipe.fixScene);
             }
             recipe.preset = EditorGUILayout.ToggleLeft(new GUIContent("3  " + PresetStep.StepName, new PresetStep(null).Purpose), recipe.preset);
             using (new EditorGUI.DisabledScope(!recipe.preset))

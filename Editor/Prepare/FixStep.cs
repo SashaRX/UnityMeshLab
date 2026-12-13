@@ -12,7 +12,11 @@
 //   their size, a height at most a millionth of their longest edge) are removed: a
 //   collider needs no face that covers nothing, and the mesh holds positions and faces alone,
 //   so it is written whole. A render mesh's are left for Cleanup or the DCC: written whole it
-//   would lose its polygons (quads) and the channels a triangle list does not carry.
+//   would lose its polygons (quads) and the channels a triangle list does not carry;
+// - the recipe's Scene Cleanup (FbxSceneCleanup): cameras and lights, hidden objects, empty
+//   dummies, animation takes and the media embedded in the file taken out, an object a scene
+//   or prefab uses left with the reason. It is written first, on the file's own records, and
+//   the mesh fixes then go into the cleaned file (a mesh it took out takes no fix).
 //
 // It changes the model's file, whichever target the run prepares: a model asset, or a scene
 // object made from one (every object made from the model gets the fix; the file's change has
@@ -21,6 +25,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -54,22 +59,30 @@ namespace SashaRX.UnityMeshLab
         readonly float maxClamp;
         readonly ModelFixes fixes;
         readonly Func<string, IReadOnlyList<MeshEntry>, IReadOnlyList<Mesh>, FbxWriteOutcome> write;
+        readonly FbxSceneFaults scene;
 
         /// <param name="maxClamp">The farthest outside [0,1] a lightmap UV is clamped from; farther is left as it is.</param>
         /// <param name="fixes">The fixes it makes; every one by default.</param>
         /// <param name="write">Writes the entries' UV1 and the meshes' geometry (each the FBX mesh of its name) into the FBX at a path; FbxExport.WriteRepairs when null.</param>
+        /// <param name="scene">What the scene cleanup takes out of the file (<see cref="FbxSceneCleanup"/>); nothing by default.</param>
         internal FixStep(float maxClamp = DefaultMaxClamp, ModelFixes fixes = ModelFixes.All,
-            Func<string, IReadOnlyList<MeshEntry>, IReadOnlyList<Mesh>, FbxWriteOutcome> write = null)
+            Func<string, IReadOnlyList<MeshEntry>, IReadOnlyList<Mesh>, FbxWriteOutcome> write = null,
+            FbxSceneFaults scene = FbxSceneFaults.None)
         {
             this.maxClamp = Mathf.Max(0f, maxClamp);
             this.fixes = fixes;
             this.write = write;
+            this.scene = scene;
         }
 
         public string Name => StepName;
 
+        /// <summary>What the scene cleanup takes out of the model's file.</summary>
+        internal FbxSceneFaults Scene => scene;
+
         public string Purpose => "Simple errors are fixed in the model's FBX: a lightmap UV a little outside [0,1] is clamped into it, "
-            + "and a collision mesh's faces without area are removed.";
+            + "and a collision mesh's faces without area are removed. Its Scene Cleanup takes cameras and lights, hidden objects, "
+            + "empty dummies, animation and embedded media out of the file, leaving what a scene or prefab uses.";
 
         public string SkipReason(PrepareContext context)
         {
@@ -124,10 +137,17 @@ namespace SashaRX.UnityMeshLab
             var copies = new List<Mesh>();
             var entries = new List<MeshEntry>();
             var reshaped = new List<Mesh>();
-            var changes = new List<(string subject, string check, string message)>();
+            var changes = new List<(string subject, string check, string message, string mesh)>();
+            FbxScenePlan cleanup = null;
             bool over = false;
             try
             {
+                if (scene != FbxSceneFaults.None)
+                {
+                    using var read = PlanScene(model, sliced, p => cleanup = p, report);
+                    while (read.MoveNext()) yield return read.Current;
+                }
+
                 // Validate's rule: a mesh no node renders, used by a collision node or a MeshCollider.
                 var collisionOnly = ModelValidation.CollisionOnlyMeshes(AssetDatabase.LoadAssetAtPath<GameObject>(model));
                 var meshes = AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().OrderBy(m => m.name, StringComparer.Ordinal).ToList();
@@ -149,12 +169,37 @@ namespace SashaRX.UnityMeshLab
                     if (collision) PlanFaces(model, working, reshaped, changes, report);
                     else PlanClamp(model, mesh, working, entries, changes, report);
                 }
-                if (changes.Count == 0)
+                bool sceneChanges = cleanup?.Changes == true;
+                if (changes.Count == 0 && !sceneChanges)
                 {
                     if (report.Lines.Count == 0) report.Add(PrepareLevel.Unchanged, $"'{model}'", "Fix", "nothing to fix");
                     over = true;
                     yield break;
                 }
+                if (sceneChanges && apply)
+                {
+                    var written = FbxWriteOutcome.NotWritten;
+                    string failure = null;
+                    using (var steps = WriteScene(model, cleanup, o => written = o, e => failure = e, sliced))
+                        while (steps.MoveNext()) yield return 0.3f * steps.Current;
+                    if (written == FbxWriteOutcome.Written)
+                    {
+                        foreach (var (subject, check, message) in cleanup.removed) report.Add(PrepareLevel.Changed, subject, check, message);
+                        // A mesh the cleanup took out is gone with its object: its fix has nothing to go into.
+                        var left = new HashSet<string>(AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().Select(m => m.name), StringComparer.Ordinal);
+                        entries.RemoveAll(e => e.fbxMesh == null || !left.Contains(e.fbxMesh.name));
+                        reshaped.RemoveAll(m => !left.Contains(m.name));
+                        changes.RemoveAll(c => !left.Contains(c.mesh));
+                    }
+                    else report.Add(PrepareLevel.Warning, $"'{model}'", "Scene cleanup", $"the FBX's scene was not cleaned{(failure != null ? ": " + failure : "")}; the file is as it was");
+                    if (changes.Count == 0)
+                    {
+                        over = true;
+                        yield break;
+                    }
+                }
+                else if (sceneChanges)
+                    foreach (var (subject, check, message) in cleanup.removed) report.Add(PrepareLevel.Changed, subject, check, message);
                 var outcome = FbxWriteOutcome.Written;
                 if (apply && write != null) outcome = write(model, entries, reshaped);
                 else if (apply)
@@ -176,7 +221,7 @@ namespace SashaRX.UnityMeshLab
                     yield break;
                 }
                 // The file is changed either way: the fixes are in it.
-                foreach (var (subject, check, message) in changes) report.Add(PrepareLevel.Changed, subject, check, message);
+                foreach (var (subject, check, message, _) in changes) report.Add(PrepareLevel.Changed, subject, check, message);
                 if (outcome == FbxWriteOutcome.WrittenUnconfigured)
                     report.Add(PrepareLevel.Warning, $"'{model}'", "Fix",
                         "the FBX was written, but an import setting it needs could not be set (see the Console; a read-only .meta, say): the import may not show the fix until it is");
@@ -189,7 +234,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         void PlanClamp(string model, Mesh mesh, Mesh working, List<MeshEntry> entries,
-            List<(string subject, string check, string message)> changes, PrepareReport report)
+            List<(string subject, string check, string message, string mesh)> changes, PrepareReport report)
         {
             var uv = new List<Vector2>();
             working.GetUVs(1, uv);
@@ -206,14 +251,14 @@ namespace SashaRX.UnityMeshLab
             XatlasRepack.ClampUvsToUnit(clamped, out _);
             working.SetUVs(1, clamped);
             entries.Add(new MeshEntry { fbxMesh = mesh, originalMesh = working });
-            changes.Add(($"'{mesh.name}'", Check, $"{count} clamped into [0,1] (up to {F(overshoot)} outside), in '{model}'"));
+            changes.Add(($"'{mesh.name}'", Check, $"{count} clamped into [0,1] (up to {F(overshoot)} outside), in '{model}'", mesh.name));
         }
 
         // The working copy loses its degenerate faces (MeshHygieneUtility: a triangle dropped, a
         // quad dropped or split along its other diagonal). A collision mesh left without a face
         // is not written: nothing would collide.
         static void PlanFaces(string model, Mesh working, List<Mesh> reshaped,
-            List<(string subject, string check, string message)> changes, PrepareReport report)
+            List<(string subject, string check, string message, string mesh)> changes, PrepareReport report)
         {
             int removed = MeshHygieneUtility.RemoveDegenerateFaces(working, out int stuck);
             if (stuck > 0)
@@ -229,7 +274,56 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             reshaped.Add(working);
-            changes.Add(($"'{working.name}'", FacesCheck, $"{count} without area removed from the collision mesh, in '{model}'"));
+            changes.Add(($"'{working.name}'", FacesCheck, $"{count} without area removed from the collision mesh, in '{model}'", working.name));
+        }
+
+        // The scene of the model's file read (on a worker inside a job's sliced step) and its cleanup worked out; what it
+        // leaves and why goes into the report at once. An ASCII or unreadable file is left as it is, with the reason.
+        IEnumerator<float> PlanScene(string model, bool sliced, Action<FbxScenePlan> take, PrepareReport report)
+        {
+            string full = AssetFilePath.Physical(model);
+            (FbxSceneGraph graph, string error) read = (null, null);
+            (FbxSceneGraph, string) Read()
+            {
+                try { return (FbxSceneCleanup.Read(full), null); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException) { return (null, ex.Message); }
+            }
+            if (sliced)
+            {
+                using var wait = UiJob.Wait("Reading the FBX scene", _ => Read(), r => read = r, 0.05f);
+                while (wait.MoveNext()) yield return wait.Current;
+            }
+            else read = Read();
+            if (read.error != null)
+            {
+                report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", $"the FBX's scene could not be read ({read.error}); it is left as it is");
+                yield break;
+            }
+            var plan = FbxSceneCleanup.PlanFor(model, read.graph, scene);
+            if (plan.refusal != null) report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", plan.refusal);
+            foreach (var (subject, check, message) in plan.kept) report.Add(PrepareLevel.Unchanged, subject, check, message);
+            take(plan);
+        }
+
+        // The cleanup written; an error of the write is handed to `failed`, the file as it was.
+        static IEnumerator<float> WriteScene(string model, FbxScenePlan plan, Action<FbxWriteOutcome> done, Action<string> failed, bool sliced)
+        {
+            var steps = FbxSceneCleanup.WriteSteps(model, plan, done, sliced);
+            try
+            {
+                while (true)
+                {
+                    try { if (!steps.MoveNext()) yield break; }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
+                    {
+                        UvtLog.Warn($"[Prepare] Fix: the scene of '{model}' was not cleaned: {ex.Message}");
+                        failed(ex.Message);
+                        yield break;
+                    }
+                    yield return steps.Current;
+                }
+            }
+            finally { steps.Dispose(); }
         }
 
         static string F(float value) => value.ToString("0.####", CultureInfo.InvariantCulture);

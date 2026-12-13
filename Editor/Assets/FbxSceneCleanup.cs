@@ -1,0 +1,316 @@
+// FbxSceneCleanup.cs — the scene of a model's FBX cleaned of what a game model does not take:
+// cameras and lights, hidden objects, empty dummies, animation takes, and the media the file
+// carries inside it (embedded textures). Prepare's Fix step makes it (the recipe's Scene Cleanup).
+//
+// The edit is made on the file's own records (FbxPolygonSplitFile.ApplyScene): nothing is
+// re-exported, every record that stays is copied byte for byte, so the meshes keep their
+// polygons and values and the objects that stay keep their places, and so their IDs in Unity
+// (an object's ID comes from its place in the hierarchy). An object goes with everything under
+// it, and only when all of that goes too; it stays, and the report says why, when:
+// - a skin is bound to it or a bind pose holds it (a bone), or another object of the file uses it;
+// - a scene or a prefab saved as text refers to it, overrides it or adds to it (FileIdRebind),
+//   a file saved as binary uses the model (it cannot be read), or an open scene is unsaved;
+// - its going would leave a single object at the top of the file, which Unity would then make
+//   the model's root (every object's ID would change), or none at all.
+// The animation stays while a saved file refers to one of the model's clips. An embedded medium
+// loses its content but keeps its file name: a material that used it finds the map by name.
+// Only a binary FBX is read; an ASCII one is left as it is.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab
+{
+    /// <summary>What <see cref="FbxSceneCleanup"/> takes out of a model's FBX.</summary>
+    [Flags]
+    internal enum FbxSceneFaults
+    {
+        None = 0,
+        /// <summary>Cameras and lights, with nothing under them that stays.</summary>
+        CamerasAndLights = 1,
+        /// <summary>Objects the file hides (Visibility 0 or Show off), with everything under them.</summary>
+        HiddenObjects = 2,
+        /// <summary>Dummies (Nulls) with nothing under them that stays.</summary>
+        EmptyDummies = 4,
+        /// <summary>The animation takes, with their layers and curves.</summary>
+        Animation = 8,
+        /// <summary>The content of the media the file carries inside it; their file names stay.</summary>
+        EmbeddedMedia = 16,
+        All = CamerasAndLights | HiddenObjects | EmptyDummies | Animation | EmbeddedMedia,
+    }
+
+    /// <summary>A scene cleanup worked out: the edit, what it takes out and what it leaves, with the reasons.</summary>
+    internal sealed class FbxScenePlan
+    {
+        public readonly FbxSceneEdit edit = new FbxSceneEdit();
+        /// <summary>What goes: the subject, the check and the words.</summary>
+        public readonly List<(string subject, string check, string message)> removed = new List<(string, string, string)>();
+        /// <summary>What stays although its check would take it out, and why.</summary>
+        public readonly List<(string subject, string check, string message)> kept = new List<(string, string, string)>();
+        /// <summary>Why the file is not cleaned at all; null when it may be.</summary>
+        public string refusal;
+        public bool Changes => refusal == null && edit.Changes;
+    }
+
+    internal static class FbxSceneCleanup
+    {
+        internal const string CamerasCheck = "Cameras and lights";
+        internal const string HiddenCheck = "Hidden objects";
+        internal const string DummiesCheck = "Empty dummies";
+        internal const string AnimationCheck = "Animation";
+        internal const string MediaCheck = "Embedded media";
+
+        static FbxSceneFaults FaultOf(FbxSceneNode node, FbxSceneFaults faults)
+        {
+            if ((faults & FbxSceneFaults.CamerasAndLights) != 0 && node.IsCameraOrLight) return FbxSceneFaults.CamerasAndLights;
+            if ((faults & FbxSceneFaults.HiddenObjects) != 0 && node.hidden) return FbxSceneFaults.HiddenObjects;
+            if ((faults & FbxSceneFaults.EmptyDummies) != 0 && node.IsDummy) return FbxSceneFaults.EmptyDummies;
+            return FbxSceneFaults.None;
+        }
+
+        static string CheckOf(FbxSceneFaults fault)
+            => fault == FbxSceneFaults.CamerasAndLights ? CamerasCheck : fault == FbxSceneFaults.HiddenObjects ? HiddenCheck : DummiesCheck;
+
+        /// <summary>
+        /// The cleanup of <paramref name="graph"/> for <paramref name="faults"/>. Pure: safe on a worker.
+        /// <paramref name="keep"/> says why an object about to go (with everything under it) must stay, null when it may go;
+        /// <paramref name="topCollapses"/>: one object left at the top of the file would become the model's root
+        /// (the importer's Preserve Hierarchy off); <paramref name="animationKeep"/> says why the animation must stay.
+        /// <paramref name="model"/> names the file in the words.
+        /// </summary>
+        internal static FbxScenePlan Plan(FbxSceneGraph graph, FbxSceneFaults faults, string model,
+            Func<FbxSceneNode, string> keep = null, bool topCollapses = true, string animationKeep = null)
+        {
+            var plan = new FbxScenePlan();
+            var blocked = new Dictionary<long, string>();
+            var asked = new HashSet<long>();
+            HashSet<long> going;
+            while (true)
+            {
+                going = new HashSet<long>(graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None
+                    && !n.bound && !n.usedElsewhere && !blocked.ContainsKey(n.id)).Select(n => n.id));
+                // An object goes only with everything under it, and only when every object that uses it goes too.
+                bool changed = true;
+                while (changed)
+                {
+                    changed = false;
+                    foreach (var node in graph.nodes)
+                    {
+                        if (!going.Contains(node.id)) continue;
+                        if (node.children.All(going.Contains) && node.users.All(u => u == node.id || going.Contains(u))) continue;
+                        going.Remove(node.id);
+                        changed = true;
+                    }
+                }
+                bool again = false;
+                if (keep != null)
+                    foreach (var node in graph.nodes)
+                    {
+                        if (!going.Contains(node.id) || (node.parent != 0 && going.Contains(node.parent)) || !asked.Add(node.id)) continue;
+                        string reason = keep(node);
+                        if (reason == null) continue;
+                        blocked[node.id] = reason;
+                        again = true;
+                    }
+                if (again) continue;
+                var tops = graph.nodes.Where(n => n.parent == 0).ToList();
+                int left = tops.Count(t => !going.Contains(t.id));
+                if (tops.Any(t => going.Contains(t.id)) && (left == 0 || (topCollapses && tops.Count > 1 && left == 1)))
+                {
+                    string reason = left == 0 ? "nothing would be left in the file"
+                        : "one object would be left at the top of the file, and Unity would make it the model's root: the ID of every object would change";
+                    foreach (var top in tops.Where(t => going.Contains(t.id))) blocked[top.id] = reason;
+                    continue;
+                }
+                break;
+            }
+
+            foreach (var node in graph.nodes)
+            {
+                var fault = FaultOf(node, faults);
+                if (fault == FbxSceneFaults.None) continue;
+                string subject = $"'{node.name}'";
+                if (going.Contains(node.id))
+                {
+                    if (node.parent != 0 && going.Contains(node.parent)) continue;
+                    plan.edit.models.UnionWith(graph.Subtree(node).Select(n => n.id));
+                    int under = graph.Subtree(node).Count() - 1;
+                    plan.removed.Add((subject, CheckOf(fault),
+                        "removed" + (under > 0 ? $" with the {MeshValidation.Plural(under, "object", "objects")} under it" : "") + $", from '{model}'"));
+                    continue;
+                }
+                string why = blocked.TryGetValue(node.id, out string reason) ? reason
+                    : node.bound ? "a skin is bound to it, or a bind pose holds it"
+                    : node.usedElsewhere ? "another object of the file uses it"
+                    : node.users.Any(u => u != node.id && !going.Contains(u)) ? "an object that stays uses it (a constraint, a look-at target)"
+                    // A dummy holding what stays is no empty dummy: nothing to say.
+                    : fault == FbxSceneFaults.EmptyDummies ? null
+                    : fault == FbxSceneFaults.HiddenObjects ? "objects that are shown are under it: hide them too, or show it"
+                    : "objects that stay are under it";
+                if (why != null) plan.kept.Add((subject, CheckOf(fault), "left in the file: " + why));
+            }
+
+            if ((faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0)
+            {
+                string takes = MeshValidation.Plural(graph.animationStacks, "animation take", "animation takes");
+                if (animationKeep != null) plan.kept.Add(($"'{model}'", AnimationCheck, $"{takes} left in the file: {animationKeep}"));
+                else
+                {
+                    plan.edit.animation = true;
+                    plan.removed.Add(($"'{model}'", AnimationCheck,
+                        $"{takes} removed ({MeshValidation.Plural(graph.animationCurves, "curve", "curves")})"));
+                }
+            }
+            if ((faults & FbxSceneFaults.EmbeddedMedia) != 0 && graph.embedded.Count > 0)
+            {
+                plan.edit.media = true;
+                foreach (string file in graph.embedded)
+                    plan.removed.Add(($"'{file}'", MediaCheck,
+                        $"the copy embedded in '{model}' removed; a material that used it finds the map by its name"));
+            }
+            return plan;
+        }
+
+        /// <summary>The scene of the FBX at <paramref name="fullPath"/>; null for an ASCII FBX. Pure: safe on a worker.</summary>
+        internal static FbxSceneGraph Read(string fullPath)
+            => FbxPolygonSplitFile.IsBinaryFbx(fullPath) ? FbxPolygonSplitFile.ReadScene(fullPath) : null;
+
+        /// <summary>
+        /// The cleanup of the model at <paramref name="assetPath"/>, whose scene is <paramref name="graph"/> (null: the file
+        /// is ASCII), with what Unity and the project hold of it (references, the importer, open scenes). Main thread.
+        /// </summary>
+        internal static FbxScenePlan PlanFor(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults)
+        {
+            if (graph == null)
+                return new FbxScenePlan { refusal = $"'{assetPath}' is an ASCII FBX: its scene is cleaned only in a binary one" };
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(assetPath);
+            string full = AssetFilePath.Physical(assetPath);
+            string refusal = FbxGeometryCleanup.ReadOnlyReason(assetPath, package?.source,
+                File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReadOnly) != 0);
+            var plan = Plan(graph, faults, assetPath, UnityKeep(assetPath, graph, faults),
+                !((AssetImporter.GetAtPath(assetPath) as ModelImporter)?.preserveHierarchy ?? false),
+                (faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0 ? AnimationKeep(assetPath) : null);
+            if (refusal != null && plan.edit.Changes) plan.refusal = refusal;
+            return plan;
+        }
+
+        // Why an object of the model must stay: what the project or the editor holds of it or under it.
+        static Func<FbxSceneNode, string> UnityKeep(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults)
+        {
+            var root = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+            if (root == null) return _ => "the model is not imported, so what refers to its objects cannot be read";
+            string guid = AssetDatabase.AssetPathToGUID(assetPath);
+            var importer = AssetImporter.GetAtPath(assetPath) as ModelImporter;
+            bool collapsed = !(importer?.preserveHierarchy ?? false) && graph.nodes.Count(n => n.parent == 0) == 1;
+            List<string> binary = null;
+            bool? anyReference = null;
+            string unsaved = null;
+            bool unsavedRead = false;
+            return node =>
+            {
+                if (!unsavedRead) { unsaved = UnsavedSceneUsing(assetPath); unsavedRead = true; }
+                if (unsaved != null) return $"the open scene '{unsaved}' holds the model and has unsaved changes, which may use it: save it first";
+                binary ??= FileIdRebind.BinaryDependents(assetPath);
+                if (binary.Count > 0)
+                    return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and what they refer to cannot be read";
+                // One look over the project for every object a check would take out; only when one is used, a look per object.
+                anyReference ??= FileIdRebind.References(guid, graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None)
+                    .SelectMany(n => Ids(Transforms(root, graph.PathOf(n), collapsed)))).Count > 0;
+                if (anyReference == false) return null;
+                var ids = Ids(Transforms(root, graph.PathOf(node), collapsed)).ToList();
+                if (ids.Count == 0) return null;
+                var files = FileIdRebind.References(guid, ids);
+                return files.Count == 0 ? null
+                    : $"{files.Count} scene/prefab file(s) refer to it or to what is under it, override it or add to it ({string.Join(", ", files.Take(3))})";
+            };
+        }
+
+        // An open scene (or the prefab being edited) with unsaved changes that holds an instance of the model: what it
+        // does with the model's objects is in no file yet.
+        static string UnsavedSceneUsing(string assetPath)
+        {
+            var scenes = new List<Scene>();
+            for (int i = 0; i < SceneManager.sceneCount; i++) scenes.Add(SceneManager.GetSceneAt(i));
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null) scenes.Add(stage.scene);
+            foreach (var scene in scenes)
+            {
+                if (!scene.isLoaded || !scene.isDirty) continue;
+                foreach (var root in scene.GetRootGameObjects())
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                        if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject)
+                            && PrefabUtility.GetCorrespondingObjectFromOriginalSource(t.gameObject) is GameObject source
+                            && AssetDatabase.GetAssetPath(source) == assetPath)
+                            return string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
+            }
+            return null;
+        }
+
+        // The model's objects at a path of the file's names: under the model's root, or the root itself where the file's
+        // one object at the top is the root. Every object of that name where several share it.
+        internal static List<Transform> Transforms(GameObject root, List<string> path, bool collapsed)
+        {
+            var level = new List<Transform> { root.transform };
+            for (int i = collapsed ? 1 : 0; i < path.Count; i++)
+                level = level.SelectMany(t => t.Cast<Transform>().Where(c => c.name == path[i])).ToList();
+            return level;
+        }
+
+        // The IDs of the objects, everything under them, their components and the meshes they show.
+        static IEnumerable<long> Ids(IEnumerable<Transform> tops)
+        {
+            foreach (var top in tops)
+                foreach (var t in top.GetComponentsInChildren<Transform>(true))
+                {
+                    var objects = new List<Object> { t.gameObject };
+                    objects.AddRange(t.GetComponents<Component>());
+                    if (t.TryGetComponent<MeshFilter>(out var filter)) objects.Add(filter.sharedMesh);
+                    if (t.TryGetComponent<SkinnedMeshRenderer>(out var skinned)) objects.Add(skinned.sharedMesh);
+                    foreach (var obj in objects)
+                        if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) yield return id;
+                }
+        }
+
+        static string AnimationKeep(string assetPath)
+        {
+            var ids = new List<long>();
+            foreach (var clip in AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<AnimationClip>())
+                if (!clip.name.StartsWith("__preview__", StringComparison.Ordinal)
+                    && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(clip, out _, out long id)) ids.Add(id);
+            if (ids.Count == 0) return null;
+            var files = FileIdRebind.References(AssetDatabase.AssetPathToGUID(assetPath), ids);
+            return files.Count == 0 ? null : $"{files.Count} file(s) use its clips ({string.Join(", ", files.Take(3))})";
+        }
+
+        /// <summary>
+        /// Writes <paramref name="plan"/> into the model's FBX, whole or not at all, then imports it (in its own step); hands
+        /// the outcome to <paramref name="done"/>. The file's edit runs on a worker inside a job's sliced step
+        /// (<paramref name="sliced"/>), else in this call. An error of the edit is thrown (the file as it was).
+        /// </summary>
+        internal static IEnumerator<float> WriteSteps(string assetPath, FbxScenePlan plan, Action<FbxWriteOutcome> done, bool sliced)
+        {
+            if (plan == null || !plan.Changes) { done(FbxWriteOutcome.Unchanged); yield break; }
+            string full = AssetFilePath.Physical(assetPath);
+            var edit = plan.edit;
+            if (sliced)
+            {
+                using var wait = UiJob.Wait("Cleaning the FBX scene", _ => { Write(full, edit); return true; }, _ => { }, .5f);
+                while (wait.MoveNext()) yield return wait.Current;
+            }
+            else Write(full, edit);
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            foreach (var (subject, check, message) in plan.removed) UvtLog.Info($"[FBX Scene Cleanup] {check}: {subject} {message}");
+            done(FbxWriteOutcome.Written);
+        }
+
+        // The file read and edited whole into a temporary file beside it, which takes its place. Pure: safe on a worker.
+        static void Write(string full, FbxSceneEdit edit) => WholeFile.Write(full, temporary => FbxPolygonSplitFile.ApplyScene(full, temporary, edit));
+    }
+}
