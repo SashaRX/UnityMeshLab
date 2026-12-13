@@ -830,9 +830,12 @@ namespace SashaRX.UnityMeshLab
                 var input = node.simplified;
                 var work = Task.Run(() => RemeshNative.Unwrap(input, options, token), token);
                 // foil has no cancel of its own: past UiJob.CancelSeconds after Cancel the run stops waiting for it.
-                node.geometry = options.unwrapper == RemeshUnwrapper.Foil
-                    ? await UntilCancelled(work, token, "Unwrap (foil)" + (hierarchy ? " on " + node.name : ""))
-                    : await work;
+                if (options.unwrapper == RemeshUnwrapper.Foil) {
+                    string phase = hierarchy ? "Unwrap (foil) on " + node.name : "Unwrap (foil)";
+                    node.geometry = await UntilCancelled(work, token, phase);
+                } else {
+                    node.geometry = await work;
+                }
                 if (node.mesh) Object.DestroyImmediate(node.mesh);
                 node.mesh = BuildResultMesh(node.name + "_LOD0", node.geometry, out node.tangents);
                 charts += node.geometry.chartCount; vertices += node.geometry.positions.Length;
@@ -855,7 +858,7 @@ namespace SashaRX.UnityMeshLab
             using (token.Register(() => cancelled.TrySetResult(true))) {
                 if (await Task.WhenAny(work, cancelled.Task) == work) return await work;
             }
-            if (await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(UiJob.CancelSeconds))) != work) {
+            if (await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(UiJob.CancelSeconds), CancellationToken.None)) != work) {
                 UiJob.LeaveBehind("Remesh & Bake", phase, work, new CancellationTokenSource());
                 throw new OperationCanceledException(token);
             }

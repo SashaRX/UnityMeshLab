@@ -63,85 +63,164 @@ namespace SashaRX.UnityMeshLab {
         }
 
         /// <summary>
-        /// The smallest distance, in texels of a <paramref name="textureResolution"/> atlas, between two faces of
-        /// different islands, looked for only up to <paramref name="within"/> texels: farther apart gives
-        /// <see cref="float.PositiveInfinity"/>, and faces of two islands that overlap give zero or less. Faces are
-        /// sorted into a grid of cells at least <paramref name="within"/> wide, so only faces that share a cell are compared.
+        /// The smallest distance, in texels of a <paramref name="textureResolution"/> atlas, between the borders of two
+        /// islands, looked for only up to <paramref name="within"/> texels: farther apart gives
+        /// <see cref="float.PositiveInfinity"/>, borders that touch or cross give zero. Only island borders are read
+        /// (an edge of one face), cut into pieces no longer than a grid cell, so the work follows the borders' length
+        /// and a long thin face costs no more than its edges; pieces of one island are never compared.
         /// </summary>
         internal static float SmallestGap(RemeshNative.Geometry geometry, int textureResolution, float within, CancellationToken token) {
-            var uv = geometry.uv;
-            var indices = geometry.indices;
-            int faces = indices.Length / 3;
-            if (faces < 2 || geometry.chartCount < 2 || textureResolution <= 0 || !(within > 0f)) {
+            if (geometry.indices.Length < 6 || geometry.chartCount < 2 || textureResolution <= 0 || !(within > 0f)) {
                 return float.PositiveInfinity;
             }
-            float reach = within / textureResolution;
-            // A cell no narrower than the distance looked for, and at most 512 cells a side. The grid starts
-            // 'reach' below the layout and a face is listed in every cell its box grown by 'reach' touches,
-            // so two faces closer than 'reach' always share one.
-            float cell = Math.Max(reach, 1f / 512f);
-            Vector2 min = uv[0], max = uv[0];
-            foreach (var p in uv) {
-                min = Vector2.Min(min, p);
-                max = Vector2.Max(max, p);
-            }
-            int columns = Math.Max(1, (int)Math.Ceiling((max.x - min.x + 2 * reach) / cell));
-            int rows = Math.Max(1, (int)Math.Ceiling((max.y - min.y + 2 * reach) / cell));
-            if ((long)columns * rows > 4_000_000L) {
+            var grid = new GapGrid(geometry, textureResolution, within);
+            if (!grid.Fits) {
                 return float.PositiveInfinity;
             }
-            var cells = new Dictionary<int, List<int>>();
-            var boxes = new Rect[faces];
-            for (int f = 0; f < faces; ++f) {
-                if ((f & 4095) == 0) {
+            grid.AddBorders(BorderEdges(geometry.indices, token), token);
+            float smallest = grid.Smallest(token);
+            return smallest < within ? smallest : float.PositiveInfinity;
+        }
+
+        // The edges of one face only, as vertex pairs: an island's outline (vertices are split along UV seams).
+        static List<(int, int)> BorderEdges(int[] indices, CancellationToken token) {
+            var uses = new Dictionary<long, int>(indices.Length);
+            for (int corner = 0; corner < indices.Length; ++corner) {
+                if ((corner & 4095) == 0) {
                     token.ThrowIfCancellationRequested();
                 }
-                Vector2 a = uv[indices[f * 3]], b = uv[indices[f * 3 + 1]], c = uv[indices[f * 3 + 2]];
-                Vector2 lo = Vector2.Min(a, Vector2.Min(b, c)), hi = Vector2.Max(a, Vector2.Max(b, c));
-                boxes[f] = Rect.MinMaxRect(lo.x, lo.y, hi.x, hi.y);
-                int x0 = Cell(lo.x - min.x, cell, columns), x1 = Cell(hi.x - min.x + 2 * reach, cell, columns);
-                int y0 = Cell(lo.y - min.y, cell, rows), y1 = Cell(hi.y - min.y + 2 * reach, cell, rows);
+                int a = indices[corner], b = indices[corner % 3 == 2 ? corner - 2 : corner + 1];
+                long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                uses.TryGetValue(key, out int count);
+                uses[key] = count + 1;
+            }
+            var border = new List<(int, int)>();
+            foreach (var pair in uses) {
+                if (pair.Value == 1) {
+                    border.Add(((int)(pair.Key >> 32), (int)(pair.Key & 0xFFFFFFFF)));
+                }
+            }
+            return border;
+        }
+
+        // Pieces of island borders in texel space, listed in every cell their box grown by the distance looked
+        // for touches; a cell is at least that distance wide and a piece no longer than a cell, so a piece sits in
+        // at most 3 × 3 cells, and two pieces closer than the distance always share one.
+        sealed class GapGrid {
+            const int MaxCellsASide = 2048;
+            readonly RemeshNative.Geometry geometry;
+            readonly float scale, reach, cell;
+            readonly Vector2 origin;
+            readonly int columns, rows;
+            readonly List<(Vector2 a, Vector2 b, int chart)> pieces = new List<(Vector2, Vector2, int)>();
+            readonly Dictionary<int, List<int>> cells = new Dictionary<int, List<int>>();
+
+            internal GapGrid(RemeshNative.Geometry geometry, int textureResolution, float within) {
+                this.geometry = geometry;
+                scale = textureResolution;
+                reach = within;
+                Vector2 min = geometry.uv[0], max = geometry.uv[0];
+                foreach (var p in geometry.uv) {
+                    min = Vector2.Min(min, p);
+                    max = Vector2.Max(max, p);
+                }
+                Vector2 extent = (max - min) * scale;
+                cell = Math.Max(reach, Math.Max(extent.x, extent.y) / MaxCellsASide);
+                origin = min * scale - new Vector2(reach, reach);
+                columns = (int)Math.Ceiling((extent.x + 2 * reach) / cell) + 1;
+                rows = (int)Math.Ceiling((extent.y + 2 * reach) / cell) + 1;
+            }
+
+            internal bool Fits => cell > 0f && !float.IsInfinity(cell) && (long)columns * rows <= (long)MaxCellsASide * MaxCellsASide * 4;
+
+            internal void AddBorders(List<(int, int)> border, CancellationToken token) {
+                for (int i = 0; i < border.Count; ++i) {
+                    if ((i & 1023) == 0) {
+                        token.ThrowIfCancellationRequested();
+                    }
+                    var (from, to) = border[i];
+                    Vector2 a = geometry.uv[from] * scale, b = geometry.uv[to] * scale;
+                    int steps = Math.Max(1, (int)Math.Ceiling(Vector2.Distance(a, b) / cell));
+                    for (int s = 0; s < steps; ++s) {
+                        Add(Vector2.Lerp(a, b, (float)s / steps), Vector2.Lerp(a, b, (float)(s + 1) / steps), geometry.charts[from]);
+                    }
+                }
+            }
+
+            void Add(Vector2 a, Vector2 b, int chart) {
+                int piece = pieces.Count;
+                pieces.Add((a, b, chart));
+                Vector2 lo = Vector2.Min(a, b) - origin, hi = Vector2.Max(a, b) - origin;
+                int x0 = Column(lo.x - reach), x1 = Column(hi.x + reach), y0 = Row(lo.y - reach), y1 = Row(hi.y + reach);
                 for (int y = y0; y <= y1; ++y) {
                     for (int x = x0; x <= x1; ++x) {
                         int key = y * columns + x;
                         if (!cells.TryGetValue(key, out var list)) {
                             cells[key] = list = new List<int>(4);
                         }
-                        list.Add(f);
+                        list.Add(piece);
                     }
                 }
             }
-            float smallest = float.PositiveInfinity;
-            int compared = 0;
-            foreach (var list in cells.Values) {
+
+            int Column(float offset) => Math.Min(columns - 1, Math.Max(0, (int)(offset / cell)));
+            int Row(float offset) => Math.Min(rows - 1, Math.Max(0, (int)(offset / cell)));
+
+            internal float Smallest(CancellationToken token) {
+                float smallest = float.PositiveInfinity;
+                int visited = 0;
+                foreach (var list in cells.Values) {
+                    if ((++visited & 1023) == 0) {
+                        token.ThrowIfCancellationRequested();
+                    }
+                    // Grouped by island: each piece meets only the pieces of the islands after its own.
+                    list.Sort((p, q) => pieces[p].chart.CompareTo(pieces[q].chart));
+                    smallest = Math.Min(smallest, SmallestIn(list));
+                }
+                return smallest;
+            }
+
+            float SmallestIn(List<int> list) {
+                float smallest = float.PositiveInfinity;
+                int nextChart = 0;
                 for (int i = 0; i < list.Count; ++i) {
-                    int f = list[i];
-                    int chart = geometry.charts[indices[f * 3]];
-                    for (int j = i + 1; j < list.Count; ++j) {
-                        int g = list[j];
-                        if (geometry.charts[indices[g * 3]] == chart || BoxGap(boxes[f], boxes[g]) >= reach) {
-                            continue;
-                        }
-                        if ((++compared & 4095) == 0) {
-                            token.ThrowIfCancellationRequested();
-                        }
-                        float d = UvChartClearance.Distance(uv[indices[f * 3]], uv[indices[f * 3 + 1]], uv[indices[f * 3 + 2]],
-                            uv[indices[g * 3]], uv[indices[g * 3 + 1]], uv[indices[g * 3 + 2]]) * textureResolution;
-                        if (d < smallest) {
-                            smallest = d;
+                    var p = pieces[list[i]];
+                    if (nextChart <= i) {
+                        nextChart = i + 1;
+                        while (nextChart < list.Count && pieces[list[nextChart]].chart == p.chart) {
+                            ++nextChart;
                         }
                     }
+                    for (int j = nextChart; j < list.Count; ++j) {
+                        var q = pieces[list[j]];
+                        smallest = Math.Min(smallest, SegmentDistance(p.a, p.b, q.a, q.b));
+                    }
                 }
+                return smallest;
             }
-            return smallest < within ? smallest : float.PositiveInfinity;
         }
 
-        static int Cell(float offset, float cell, int count) => Math.Min(count - 1, Math.Max(0, (int)(offset / cell)));
+        // Distance between two segments: zero where they cross.
+        static float SegmentDistance(Vector2 a, Vector2 b, Vector2 c, Vector2 d) {
+            if (Crosses(a, b, c, d)) {
+                return 0f;
+            }
+            return Mathf.Sqrt(Math.Min(Math.Min(PointToSegment(a, c, d), PointToSegment(b, c, d)),
+                Math.Min(PointToSegment(c, a, b), PointToSegment(d, a, b))));
+        }
 
-        static float BoxGap(Rect a, Rect b) {
-            float dx = Math.Max(0f, Math.Max(a.xMin - b.xMax, b.xMin - a.xMax));
-            float dy = Math.Max(0f, Math.Max(a.yMin - b.yMax, b.yMin - a.yMax));
-            return Mathf.Sqrt(dx * dx + dy * dy);
+        static bool Crosses(Vector2 a, Vector2 b, Vector2 c, Vector2 d) {
+            float d1 = Side(c, d, a), d2 = Side(c, d, b), d3 = Side(a, b, c), d4 = Side(a, b, d);
+            return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+        }
+
+        static float Side(Vector2 a, Vector2 b, Vector2 p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+
+        static float PointToSegment(Vector2 p, Vector2 a, Vector2 b) {
+            Vector2 ab = b - a;
+            float lengthSq = Vector2.Dot(ab, ab);
+            float t = lengthSq > 0f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / lengthSq) : 0f;
+            return (a + ab * t - p).sqrMagnitude;
         }
 
         /// <summary>

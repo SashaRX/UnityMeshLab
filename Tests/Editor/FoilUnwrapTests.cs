@@ -53,9 +53,36 @@ namespace SashaRX.UnityMeshLab.Tests {
             Assert.That(FoilUnwrap.SmallestGap(TwoIslands(3f / 1024f), 1024, 8f, CancellationToken.None), Is.EqualTo(3f).Within(0.01f));
             // 12 texels apart is beyond 8: not reported.
             Assert.That(FoilUnwrap.SmallestGap(TwoIslands(12f / 1024f), 1024, 8f, CancellationToken.None), Is.EqualTo(float.PositiveInfinity));
-            // Touching islands give zero, overlapping ones less.
+            // Touching islands give zero, and so do crossing ones.
             Assert.That(FoilUnwrap.SmallestGap(TwoIslands(0f), 1024, 8f, CancellationToken.None), Is.EqualTo(0f).Within(1e-3f));
-            Assert.That(FoilUnwrap.SmallestGap(TwoIslands(-0.05f), 1024, 8f, CancellationToken.None), Is.LessThan(0f));
+            Assert.That(FoilUnwrap.SmallestGap(TwoIslands(-0.05f), 1024, 8f, CancellationToken.None), Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void SmallestGapStaysCheapOnAFanOfLongThinFaces() {
+            // A disk of 1,024 long thin faces around one centre, beside one small island: only the borders are read.
+            const int spokes = 1024;
+            var uv = new Vector2[spokes + 4];
+            var indices = new System.Collections.Generic.List<int>();
+            uv[0] = new Vector2(0.3f, 0.5f);
+            for (int i = 0; i < spokes; ++i) {
+                float angle = i * 2f * Mathf.PI / spokes;
+                uv[1 + i] = uv[0] + 0.25f * new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                indices.AddRange(new[] { 0, 1 + i, 1 + (i + 1) % spokes });
+            }
+            uv[spokes + 1] = new Vector2(0.56f, 0.5f);
+            uv[spokes + 2] = new Vector2(0.7f, 0.5f);
+            uv[spokes + 3] = new Vector2(0.56f, 0.6f);
+            indices.AddRange(new[] { spokes + 1, spokes + 2, spokes + 3 });
+            var charts = new int[uv.Length];
+            charts[spokes + 1] = charts[spokes + 2] = charts[spokes + 3] = 1;
+            var fan = new RemeshNative.Geometry {
+                positions = new Vector3[uv.Length], uv = uv, indices = indices.ToArray(), charts = charts, chartCount = 2,
+            };
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            float gap = FoilUnwrap.SmallestGap(fan, 2048, 64f, CancellationToken.None);
+            Assert.That(gap, Is.EqualTo(0.01f * 2048).Within(0.5f));
+            Assert.That(clock.ElapsedMilliseconds, Is.LessThan(2000));
         }
 
         [Test]
