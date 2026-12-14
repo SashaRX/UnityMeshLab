@@ -499,8 +499,9 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("Light probes: the scene's rooms were not read yet; the found rooms are left out of this calculation.");
                 return shapes;
             }
-            // A zone owns a box by its floor (OwnerPoint); the excluded boxes and the volume take it by its middle, as ProbeRun
-            // registers the rooms given by boxes (MostlyWhere): a box that passed here and failed there would get no probes at all.
+            // A zone owns a box by its floor (OwnerPoint); the excluded boxes take it by its middle, and the volume the room by its
+            // shape's middles, as ProbeRun registers the rooms given by boxes (MostlyWhere): a room that passed here and failed
+            // there would get no probes at all.
             var excluded = forCalculation ? scope.ExcludedBoxes.ToList() : new List<Bounds>();
             float margin = new ProbeRoomFinderSettings().WallMargin;
             for (int i = 0; i < rooms.Count; i++)
@@ -508,10 +509,11 @@ namespace SashaRX.UnityMeshLab
                 var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<Bounds>)rooms[i].Boxes : new[] { rooms[i].Box };
                 var free = shape.Where(box =>
                 {
-                    return !ProbeRoomFinder.Owned(box, zoneOwners, margin) && !excluded.Any(cut => cut.Contains(box.center))
-                        && (!forCalculation || scope.InVolume(box.center));
+                    return !ProbeRoomFinder.Owned(box, zoneOwners, margin) && !excluded.Any(cut => cut.Contains(box.center));
                 }).ToList();
-                if (free.Count == 0)
+                // The volume takes a room whole or not at all, by the share of its shape in it (as ProbeRun takes rooms given by
+                // boxes): a room mostly outside is not calculated from its few boxes inside.
+                if (free.Count == 0 || forCalculation && !ProbeRoomFinder.MostlyWhere(free, scope.InVolume))
                     continue;
                 string name = FoundRoomName(i, sceneRooms.Keys);
                 shapes.AddRange(free.Select(box => (name, box)));

@@ -390,6 +390,8 @@ namespace SashaRX.UnityMeshLab
                     if (outcome != UiJobOutcome.Done || found == null || (of != result && of != spaceRead))
                         return;
                     foundRooms = found;
+                    // A pick is a place in the old list: another room may stand there now.
+                    foundRoomPicked = -1;
                     foundRoomsOf = of;
                     namedRooms = named;
                     foundRoomZones = matches;
