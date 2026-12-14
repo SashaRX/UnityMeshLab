@@ -457,7 +457,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The found rooms no zone of the calculation holds, each by the boxes of its shape under its found name: in the
-        // calculation's volume and out of the excluded boxes (ProbeRoomFinder.Unnamed). None: an empty list.
+        // calculation's volume, out of the excluded boxes and out of every zone's box (ProbeRoomFinder.Unnamed). A zone that
+        // MatchZones takes as a group (its box holds other zones) still owns the geometry in its box: the scene's rules file
+        // it under that zone, so a room found there has none of its own and is the zone's to calculate. None: an empty list.
         List<(string room, Bounds box)> UnnamedFoundRooms()
         {
             var rooms = FoundRooms;
@@ -465,7 +467,8 @@ namespace SashaRX.UnityMeshLab
             if (rooms == null || foundRoomZones == null)
                 return shapes;
             var scope = AreaScope();
-            foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, scope.ExcludedBoxes, scope.InVolume))
+            var outOf = scope.ExcludedBoxes.Concat(Zones().Values).ToList();
+            foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, outOf, scope.InVolume))
                 shapes.AddRange(rooms[i].Boxes.Select(box => (FoundRoomName(i), box)));
             return shapes;
         }

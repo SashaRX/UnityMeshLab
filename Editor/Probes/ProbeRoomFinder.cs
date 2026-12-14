@@ -389,7 +389,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The rooms found that no room of the scene holds (MatchZones gave them no zone), in the calculation's volume (inVolume of
-        // the box's middle; null: everywhere) and out of every excluded box: rooms the geometry has and no name gives, which a
+        // the box's middle; null: everywhere) and out of every box given (excluded boxes, and the zones' own: a group zone's
+        // geometry is filed under it, so a room in its box has no architecture of its own): rooms the geometry has and no name gives, which a
         // calculation takes as rooms all the same, each by the boxes of its shape. Their indices, in the rooms' order. Pure data.
         public static List<int> Unnamed(IReadOnlyList<ProbeFoundRoom> rooms, IReadOnlyList<ProbeRoomZoneMatch> matches,
             IEnumerable<Bounds> excluded = null, Func<Vector3, bool> inVolume = null)
