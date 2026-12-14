@@ -478,11 +478,13 @@ namespace SashaRX.UnityMeshLab
             StartCalculationWith(UnnamedFoundRooms());
         }
 
-        // The found rooms no zone of the calculation holds, each by the boxes of its shape under its found name: in the
-        // calculation's volume, out of the excluded boxes and out of every zone's box (ProbeRoomFinder.Unnamed). A zone that
-        // MatchZones takes as a group (its box holds other zones) still owns the geometry in its box: the scene's rules file
-        // it under that zone, so a room found there has none of its own and is the zone's to calculate. None: an empty list.
-        List<(string room, Bounds box)> UnnamedFoundRooms()
+        // The found rooms' pieces no zone of the scene holds, each box of a room's shape under the room's found name: a box whose
+        // floor stands in a zone's box (ProbeRoomFinder.OwnerPoint, a metre over it), or a quarter of which zones cover, is the zone's (a found room never doubles a room the scene has), the rest of the room is
+        // kept, also of a room most of which a zone holds. A zone that MatchZones takes as a group (its box holds other zones)
+        // still owns the geometry in its box: the scene's rules file it under that zone. forCalculation: also out of the excluded
+        // boxes and in the calculation's volume (Calculate); else (Calculate These Rooms, Save as Rooms Area) every piece out of
+        // the zones. None: an empty list.
+        List<(string room, Bounds box)> UnnamedFoundRooms(bool forCalculation = true)
         {
             var rooms = FoundRooms;
             var shapes = new List<(string room, Bounds box)>();
@@ -497,11 +499,24 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("Light probes: the scene's rooms were not read yet; the found rooms are left out of this calculation.");
                 return shapes;
             }
-            var outOf = scope.ExcludedBoxes.Concat(zoneOwners).ToList();
-            foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, outOf, scope.InVolume))
+            // A zone owns a box by its floor (OwnerPoint); the excluded boxes take it by its middle, and the volume the room by its
+            // shape's middles, as ProbeRun registers the rooms given by boxes (MostlyWhere): a room that passed here and failed
+            // there would get no probes at all.
+            var excluded = forCalculation ? scope.ExcludedBoxes.ToList() : new List<Bounds>();
+            float margin = new ProbeRoomFinderSettings().WallMargin;
+            for (int i = 0; i < rooms.Count; i++)
             {
+                var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<Bounds>)rooms[i].Boxes : new[] { rooms[i].Box };
+                var free = shape.Where(box =>
+                {
+                    return !ProbeRoomFinder.Owned(box, zoneOwners, margin) && !excluded.Any(cut => cut.Contains(box.center));
+                }).ToList();
+                // The volume takes a room whole or not at all, by the share of its shape in it (as ProbeRun takes rooms given by
+                // boxes): a room mostly outside is not calculated from its few boxes inside.
+                if (free.Count == 0 || forCalculation && !ProbeRoomFinder.MostlyWhere(free, scope.InVolume))
+                    continue;
                 string name = FoundRoomName(i, sceneRooms.Keys);
-                shapes.AddRange(rooms[i].Boxes.Select(box => (name, box)));
+                shapes.AddRange(free.Select(box => (name, box)));
             }
             return shapes;
         }
@@ -599,9 +614,10 @@ namespace SashaRX.UnityMeshLab
 
         // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them; a room of any
         // shape by several boxes of its name.
-        void StartBoxRoomsRun(List<(string room, Bounds box)> boxes, ProbeSceneRules rules = null)
+        // `boxes` is asked once the areas and the zones are read (RefreshBeforeRun); none: `none` is said and nothing starts.
+        void StartBoxRoomsRun(Func<List<(string room, Bounds box)>> boxes, ProbeSceneRules rules, string none)
         {
-            if (!IsActive || run != null || boxes.Count == 0)
+            if (!IsActive || run != null)
                 return;
             string blocked = ProbeRun.Blocked();
             if (blocked != null)
@@ -609,7 +625,14 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun(() => StartBoxRoomsRunNow(boxes, rules));
+            RefreshBeforeRun(() =>
+            {
+                var now = boxes();
+                if (now.Count > 0)
+                    StartBoxRoomsRunNow(now, rules);
+                else
+                    SetStatus(none, false);
+            });
         }
 
         void StartBoxRoomsRunNow(List<(string room, Bounds box)> boxes, ProbeSceneRules rules)

@@ -30,6 +30,9 @@ namespace SashaRX.UnityMeshLab
         // The result the rooms were found in: another result drops them.
         ProbeRunResult foundRoomsOf;
         bool showFoundRooms = true;
+        // The found room picked in the list (-1: none): on the selection's band there, drawn over the others in the Scene view.
+        int foundRoomPicked = -1;
+        const string FoundRoomKeys = "LightProbes.FoundRooms";
         // The scene's own rooms (zone prefix) when the rooms were found, by key with their boxes, and the one each found room lies in.
         Dictionary<string, Bounds> namedRooms;
         ProbeRoomZoneMatch[] foundRoomZones;
@@ -89,20 +92,66 @@ namespace SashaRX.UnityMeshLab
             }
             UiStatus.Line(UiState.Ok, $"{MeshValidation.Plural(rooms.Count, "room", "rooms")}, {rooms.Sum(room => room.Area):0} m² in all.", FoundRoomsSceneHelp);
             DrawZoneSummary(rooms);
-            for (int i = 0; i < rooms.Count && i < FoundRoomsListed; i++)
+            if (foundRoomPicked >= rooms.Count)
+                foundRoomPicked = -1;
+            bool focused = EditorWindow.focusedWindow is UvToolHub;
+            int listed = Mathf.Min(rooms.Count, Mathf.Max(FoundRoomsListed, foundRoomPicked + 1));
+            for (int i = 0; i < listed; i++)
             {
                 var room = rooms[i];
-                using (new EditorGUILayout.HorizontalScope())
+                using (UiList.Row(i == foundRoomPicked, focused))
                 {
                     UiStatus.Swatch(ProbePalette.FoundRoom(i), "", "The outline of the room's floor in the Scene view is in this colour");
-                    GUILayout.Label($"{FoundRoomTitle(i)}: {room.Area:0} m², floor at {room.Box.min.y + new ProbeRoomFinderSettings().WallMargin:0.0} m",
-                        GUILayout.ExpandWidth(true));
-                    if (UiActions.Row("Frame", "Frame the room in the Scene view", UiTheme.RowButtonWidth))
-                        Frame((room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box).center);
+                    var words = new GUIContent($"{FoundRoomTitle(i)}: {room.Area:0} m², floor at {room.Box.min.y + new ProbeRoomFinderSettings().WallMargin:0.0} m",
+                        "Pick the room: it is drawn over the others in the Scene view, the rest faint");
+                    if (GUILayout.Button(words, EditorStyles.label, GUILayout.ExpandWidth(true)))
+                    {
+                        UiKeys.Claim(FoundRoomKeys);
+                        PickFoundRoom(i == foundRoomPicked ? -1 : i, false);
+                    }
+                    if (UiActions.Row("Frame", "Pick the room and frame it in the Scene view", UiTheme.RowButtonWidth))
+                    {
+                        UiKeys.Claim(FoundRoomKeys);
+                        PickFoundRoom(i, true);
+                    }
                 }
             }
-            if (rooms.Count > FoundRoomsListed)
-                UiStatus.Note($"and {rooms.Count - FoundRoomsListed} more, largest first.");
+            if (rooms.Count > listed)
+                UiStatus.Note($"and {rooms.Count - listed} more, largest first.");
+            FoundRoomListKeys(rooms.Count);
+        }
+
+        // A room picked (or none): the Scene view draws it over the others; frame: and shows it.
+        void PickFoundRoom(int index, bool frame)
+        {
+            foundRoomPicked = index;
+            var rooms = FoundRooms;
+            if (frame && rooms != null && index >= 0 && index < rooms.Count)
+            {
+                var whole = rooms[index].Box;
+                if (SceneView.lastActiveSceneView != null)
+                    SceneView.lastActiveSceneView.Frame(whole, false);
+            }
+            SceneView.RepaintAll();
+            Repaint();
+        }
+
+        // Up / Down pick the room above or below, F frames the picked one.
+        // count: every room, the rows past the listed ones shown as the pick reaches them.
+        void FoundRoomListKeys(int count)
+        {
+            var key = UiKeys.Read(FoundRoomKeys);
+            if (key == UiKey.Frame && foundRoomPicked >= 0)
+            {
+                UiKeys.Use(FoundRoomKeys);
+                Later(() => PickFoundRoom(foundRoomPicked, true));
+            }
+            else if (key == UiKey.Up || key == UiKey.Down)
+            {
+                UiKeys.Use(FoundRoomKeys);
+                int next = foundRoomPicked < 0 ? 0 : foundRoomPicked + (key == UiKey.Up ? -1 : 1);
+                PickFoundRoom(Mathf.Clamp(next, 0, Mathf.Max(0, count - 1)), false);
+            }
         }
 
         // A new result, or none: the rooms of the old one go, and with them the hold on its geometry. Rooms found in the player
@@ -118,6 +167,7 @@ namespace SashaRX.UnityMeshLab
         {
             foundRooms = null;
             foundRoomsOf = null;
+            foundRoomPicked = -1;
             namedRooms = null;
             foundRoomZones = null;
             zoneGroups = null;
@@ -270,18 +320,43 @@ namespace SashaRX.UnityMeshLab
             var rooms = FoundRooms;
             if (rooms == null || rooms.Count == 0)
                 return;
+            // The zones and the areas read in steps first: which rooms the zones hold is never asked of a scene read at once.
+            RefreshBeforeRun(SaveFoundRoomsAreaNow);
+        }
+
+        void SaveFoundRoomsAreaNow()
+        {
+            var rooms = FoundRooms;
+            if (!IsActive || rooms == null || rooms.Count == 0)
+                return;
+            // Only the rooms the scene's zones do not hold already: a zone's room kept again would be calculated twice.
+            var fresh = UnnamedFoundRooms(false);
             var set = Areas();
-            set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
+            // The area kept before goes in either case: rooms the zones have taken since must not stay in it.
+            int removed = set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
+            if (fresh.Count == 0)
+            {
+                if (removed > 0)
+                {
+                    ChooseArea(-1);
+                    AreasChanged();
+                }
+                SetStatus("Every room found is in a zone of the scene already: no area kept"
+                    + (removed > 0 ? $", the area \"{FoundAreaName}\" kept before removed." : "."), false);
+                return;
+            }
             set.areas.Add(new ProbeArea
             {
                 kind = ProbeAreaKind.Rooms,
                 name = FoundAreaName,
                 // Each room in its shape: an L-shaped room's boxes do not reach over its neighbour.
-                boxes = rooms.SelectMany(room => room.Boxes).Select(box => new ProbeAreaBox { center = box.center, size = box.size }).ToList(),
+                boxes = fresh.Select(piece => new ProbeAreaBox { center = piece.box.center, size = piece.box.size }).ToList(),
             });
             ChooseArea(set.areas.Count - 1);
             AreasChanged();
-            SetStatus($"{MeshValidation.Plural(rooms.Count, "room", "rooms")} kept as the area \"{FoundAreaName}\".", false);
+            int kept = fresh.Select(piece => piece.room).Distinct().Count();
+            SetStatus($"{MeshValidation.Plural(kept, "room", "rooms")} kept as the area \"{FoundAreaName}\""
+                + (kept < rooms.Count ? $"; {rooms.Count - kept} in the scene's zones already left out." : "."), false);
         }
 
         // The finder over the places of a result or of the player space read, on a worker, the places read out of the surface there too.
@@ -315,6 +390,8 @@ namespace SashaRX.UnityMeshLab
                     if (outcome != UiJobOutcome.Done || found == null || (of != result && of != spaceRead))
                         return;
                     foundRooms = found;
+                    // A pick is a place in the old list: another room may stand there now.
+                    foundRoomPicked = -1;
                     foundRoomsOf = of;
                     namedRooms = named;
                     foundRoomZones = matches;
@@ -336,15 +413,11 @@ namespace SashaRX.UnityMeshLab
             var rooms = FoundRooms;
             if (rooms == null || rooms.Count == 0)
                 return;
-            var boxes = new List<(string room, Bounds box)>();
-            var taken = FoundInSpace ? null : Zones().Keys;
-            for (int i = 0; i < rooms.Count; i++)
-            {
-                string name = FoundRoomName(i, taken);
-                boxes.AddRange(rooms[i].Boxes.Select(box => (name, box)));
-            }
+            // Only the rooms the scene's zones do not hold already (each zone is its own room to calculate), asked once the zones
+            // and the areas are read in steps.
             // Rooms found with no rooms named are calculated the same way: the scene's named rooms do not keep their geometry.
-            StartBoxRoomsRun(boxes, FoundInSpace ? ProjectRules.WithoutRooms() : null);
+            StartBoxRoomsRun(() => UnnamedFoundRooms(false), FoundInSpace ? ProjectRules.WithoutRooms() : null,
+                "Every room found is in a zone of the scene already: tick the zones to calculate them.");
         }
 
         static GUIStyle foundRoomLabel;
@@ -359,10 +432,18 @@ namespace SashaRX.UnityMeshLab
             if (rooms == null || !showFoundRooms || Event.current.type != EventType.Repaint)
                 return;
             var lift = new Vector3(0f, ProbeRoomFinder.OutlineLift, 0f);
-            for (int i = 0; i < rooms.Count; i++)
+            // The picked room last, over the others, which stay faint while one is picked.
+            bool anyPicked = foundRoomPicked >= 0 && foundRoomPicked < rooms.Count;
+            var order = Enumerable.Range(0, rooms.Count).Where(i => i != foundRoomPicked).ToList();
+            if (anyPicked)
+                order.Add(foundRoomPicked);
+            foreach (int i in order)
             {
                 var room = rooms[i];
+                bool picked = i == foundRoomPicked;
                 var color = ProbePalette.FoundRoom(i);
+                if (anyPicked && !picked)
+                    color.a *= .25f;
                 // The floor under its pieces, faint: where the room is, also from above.
                 foreach (var box in room.Boxes)
                 {
@@ -370,11 +451,17 @@ namespace SashaRX.UnityMeshLab
                     var a = new Vector3(box.min.x, y, box.min.z) + lift;
                     var b = new Vector3(box.max.x, y, box.max.z) + lift;
                     Handles.DrawSolidRectangleWithOutline(new[] { a, new Vector3(a.x, a.y, b.z), b, new Vector3(b.x, a.y, a.z) },
-                        new Color(color.r, color.g, color.b, .12f), Color.clear);
+                        new Color(color.r, color.g, color.b, picked ? .3f : .12f * color.a), Color.clear);
                 }
                 Handles.color = color;
                 for (int p = 0; p + 1 < room.Outline.Length; p += 2)
-                    Handles.DrawLine(room.Outline[p], room.Outline[p + 1], 3f);
+                    Handles.DrawLine(room.Outline[p], room.Outline[p + 1], picked ? 6f : 3f);
+                // The picked room's boxes as wire boxes: its volume, from its floor to its ceiling.
+                if (picked)
+                    foreach (var box in room.Boxes)
+                        Handles.DrawWireCube(box.center, box.size);
+                if (anyPicked && !picked)
+                    continue;
                 var labelled = room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box;
                 var at = new Vector3(labelled.center.x, labelled.min.y + new ProbeRoomFinderSettings().WallMargin + 1f, labelled.center.z);
                 Handles.Label(at, $"{FoundRoomTitle(i)} · {room.Area:0} m²", FoundRoomLabel);
