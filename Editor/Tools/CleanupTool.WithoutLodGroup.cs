@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
                     "Select a model or a mesh in the Hierarchy. Cleanup works on a LODGroup and on meshes without one.");
                 return;
             }
-            var (meshes, _) = StandaloneSelection(selected);
+            int meshes = StandaloneRendererCount.Of(selected, RepaintAfterCount);
             if (meshes < 0)
             {
                 UiStatus.Line(UiState.Running, "Counting the meshes under '" + selected.name + "'…");
@@ -76,11 +76,9 @@ namespace SashaRX.UnityMeshLab
             // One mesh shown: a LODGroup on it, or the meshes of the model it belongs to, the selection's or its parent's.
             if (selected == null) return;
             if (ctx.ShowsStandalone(selected)) DrawAddLodGroup(selected);
-            var (meshes, parentMeshes) = StandaloneSelection(selected);
-            // Still counted: which of the two the button would take is not known yet.
-            if (meshes < 0) return;
-            var whole = meshes > 1 ? selected : selected.transform.parent != null ? selected.transform.parent.gameObject : null;
-            int wholeMeshes = whole == selected ? meshes : parentMeshes;
+            var (whole, wholeMeshes) = StandaloneSelection(selected);
+            // Still counted: which of the two the button would take, or how many it would take, is not known yet.
+            if (wholeMeshes < 0) return;
             if (whole != null && wholeMeshes > 1
                 && UiActions.Button("All " + wholeMeshes + " Meshes Under '" + whole.name + "'", TakeWithoutLodGroupTooltip(whole)))
                 TakeWithoutLodGroup(whole);
@@ -116,13 +114,15 @@ namespace SashaRX.UnityMeshLab
             GUIUtility.ExitGUI();
         }
 
-        // The meshes a model without a LODGroup takes from the selection and from its parent; -1 while counted
-        // (StandaloneRendererCount, a few objects a tick: a level's root took 140–310 ms of a frame).
-        (int meshes, int parentMeshes) StandaloneSelection(GameObject selected)
+        // What a model without a LODGroup would take: the selection when it holds more than one mesh, else its parent,
+        // with the meshes it holds; -1 while either is counted (StandaloneRendererCount, a few objects a tick: a level's
+        // root took 140–310 ms of a frame). The parent is counted only when the selection holds one mesh or none.
+        (GameObject whole, int meshes) StandaloneSelection(GameObject selected)
         {
-            var parent = selected != null ? selected.transform.parent : null;
-            return (StandaloneRendererCount.Of(selected, RepaintAfterCount),
-                    parent != null ? StandaloneRendererCount.Of(parent.gameObject, RepaintAfterCount) : 0);
+            int meshes = StandaloneRendererCount.Of(selected, RepaintAfterCount);
+            if (meshes < 0 || meshes > 1) return (selected, meshes);
+            var parent = selected.transform.parent;
+            return parent == null ? (null, 0) : (parent.gameObject, StandaloneRendererCount.Of(parent.gameObject, RepaintAfterCount));
         }
 
         void RepaintAfterCount() => requestRepaint?.Invoke();

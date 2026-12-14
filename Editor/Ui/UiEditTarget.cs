@@ -72,8 +72,7 @@ namespace SashaRX.UnityMeshLab
             if (link.Level == EditLevel.Instance)
                 return !link.PrefabInstance ? "Scene object" : link.Overrides switch
                 {
-                    EditTargetLink.NotCounted => "Instance",
-                    0 => "Instance",
+                    EditTargetLink.NotCounted or EditTargetLink.CountFailed or 0 => "Instance",
                     1 => "Instance (1 override)",
                     _ => $"Instance ({link.Overrides} overrides)",
                 };
@@ -100,8 +99,7 @@ namespace SashaRX.UnityMeshLab
             if (link.Level != EditLevel.Instance || !link.PrefabInstance) return link.Name;
             return link.Overrides switch
             {
-                EditTargetLink.NotCounted => link.Name,
-                0 => link.Name,
+                EditTargetLink.NotCounted or EditTargetLink.CountFailed or 0 => link.Name,
                 1 => link.Name + "  (1 override)",
                 _ => $"{link.Name}  ({link.Overrides} overrides)",
             };

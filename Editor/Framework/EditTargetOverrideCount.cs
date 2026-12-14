@@ -72,6 +72,8 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex)
             {
                 UvtLog.Warn("[Mesh Lab] The overrides of '" + link.Name + "' could not be counted: " + ex.Message);
+                // Not counted again for this link: a later read of the chain would only fail and warn once more.
+                link.Overrides = EditTargetLink.CountFailed;
                 Stop(link);
                 return;
             }
