@@ -161,7 +161,8 @@ namespace SashaRX.UnityMeshLab.Tests
             // A kerb the player steps on, a block too high to step on, and a ramp up to that block.
             scene.Box(new Vector3(20f, 0f, 0f), new Vector3(30f, .3f, 40f), ground);
             scene.Box(new Vector3(30f, 0f, 0f), new Vector3(40f, 1.5f, 20f), ground);
-            var surface = Build(scene, NavMesh(10f));
+            var steps = new ProbeOutdoorSettings { ClimbHeight = 0f };
+            var surface = Build(scene, NavMesh(10f), settings: steps);
             Assert.IsTrue(Reachable(surface, new Vector3(15f, 0f, 5f)), "past the NavMesh's edge on the same ground");
             Assert.IsTrue(Reachable(surface, new Vector3(25f, .3f, 5f)), "on the kerb");
             Assert.IsFalse(Reachable(surface, new Vector3(35f, 1.5f, 5f)), "on the block");
@@ -169,8 +170,43 @@ namespace SashaRX.UnityMeshLab.Tests
             // The ramp rises 1.2 m over 2.4 m along z, from the kerb at z 22.4 to the block's edge at z 20.
             scene.Quad(new Vector3(30f, .3f, 22.4f), new Vector3(40f, .3f, 22.4f), new Vector3(40f, 1.5f, 20f), new Vector3(30f, 1.5f, 20f), ground);
             scene.Box(new Vector3(30f, 0f, 22.4f), new Vector3(40f, .3f, 40f), ground);
-            var ramped = Build(scene, NavMesh(10f));
+            var ramped = Build(scene, NavMesh(10f), settings: steps);
             Assert.IsTrue(Reachable(ramped, new Vector3(35f, 1.5f, 5f)), "on the block, up the ramp");
+        }
+
+        // The player climbs onto a ledge up to ClimbHeight (a truck's bed, and the floor of a container standing on it, open
+        // at its end), not onto one higher, nor under a slab that leaves no room to rise, nor where a wall at the top's height
+        // stands at the edge.
+        [Test]
+        public void ThePlayerClimbsOntoALedgeNoHigherThanTheClimbHeight()
+        {
+            var scene = Ground(out int ground);
+            // A truck's bed 1.6 m high, a container on it with its floor at 1.8 m, its roof at 4.4 m, open at the end x 20.
+            scene.Box(new Vector3(20f, 0f, 0f), new Vector3(30f, 1.6f, 4f), ground);
+            scene.Box(new Vector3(21f, 1.6f, .5f), new Vector3(29f, 1.8f, 3.5f), ground);
+            scene.Box(new Vector3(21f, 4.2f, .5f), new Vector3(29f, 4.4f, 3.5f), ground);
+            // A block 2.5 m high: higher than a climb.
+            scene.Box(new Vector3(20f, 0f, 20f), new Vector3(24f, 2.5f, 24f), ground);
+            var surface = Build(scene, NavMesh(10f));
+            Assert.IsTrue(Reachable(surface, new Vector3(20.25f, 1.6f, 2f)), "the truck's bed at its end");
+            Assert.IsTrue(Reachable(surface, new Vector3(25f, 1.8f, 2f)), "the container's floor, walked to from the bed");
+            Assert.IsFalse(Reachable(surface, new Vector3(25f, 4.4f, 2f)), "the container's roof, 2.6 m over the bed");
+            Assert.IsFalse(Reachable(surface, new Vector3(22f, 2.5f, 22f)), "the block higher than a climb");
+            Assert.Greater(surface.ClimbedCount, 0);
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Reached by climbing")));
+
+            var steps = Build(scene, NavMesh(10f), settings: new ProbeOutdoorSettings { ClimbHeight = 0f });
+            Assert.IsFalse(Reachable(steps, new Vector3(25f, 1.8f, 2f)), "steps alone");
+            Assert.AreEqual(0, steps.ClimbedCount);
+
+            // A wall along the bed's end at the height of the top: no way over the edge.
+            var walled = Ground(out ground);
+            walled.Box(new Vector3(20f, 0f, 0f), new Vector3(30f, 1.6f, 4f), ground);
+            walled.Box(new Vector3(19.6f, 0f, -1f), new Vector3(19.8f, 4f, 5f), ground);
+            walled.Box(new Vector3(30.2f, 0f, -1f), new Vector3(30.4f, 4f, 5f), ground);
+            walled.Box(new Vector3(19.6f, 0f, -1.2f), new Vector3(30.4f, 4f, -1f), ground);
+            walled.Box(new Vector3(19.6f, 0f, 5f), new Vector3(30.4f, 4f, 5.2f), ground);
+            Assert.IsFalse(Reachable(Build(walled, NavMesh(10f)), new Vector3(25f, 1.6f, 2f)), "walled round");
         }
 
         [Test]
@@ -655,6 +691,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 6, PairsPerRound = 40,
                     RoundSpacing = 0f, SunGapSpacing = 0f, MergeDistance = merge, Prune = false,
+                    // The low wall throws a shadow; its top is no place of the player's here.
+                    ClimbHeight = 0f,
                 };
                 var scene = Ground(out int ground);
                 scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);

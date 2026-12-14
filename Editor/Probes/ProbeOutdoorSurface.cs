@@ -14,6 +14,10 @@ namespace SashaRX.UnityMeshLab
         public float ColumnSize = .5f;
         public float PoseHeight = 1.7f;
         public float StepHeight = .4f;
+        // The player climbs onto a ledge up to this height over where it stands (a vault: a truck's bed, a container's floor, a
+        // crate), when the top is level within ClimbSlope and the body passes over the edge; 0: no climbing, steps alone.
+        public float ClimbHeight = 2.1f;
+        public float ClimbSlope = 10f;
         // Steepest ground the player stands on, degrees from the horizontal.
         public float MaxSlope = 45f;
         // A NavMesh triangle marks the floor of its column within this height of it.
@@ -199,6 +203,8 @@ namespace SashaRX.UnityMeshLab
         public float ceiling;
         public Vector3 normal;
         public bool reachable;
+        // Reached by climbing onto a ledge, or walked to from one.
+        public bool climbed;
         // Inside a room the interior calculation covers: walked through, given no probes here.
         public bool interior;
         // Outside, one step from a roofed place inside a room with nothing in the way: a doorstep.
@@ -242,6 +248,8 @@ namespace SashaRX.UnityMeshLab
         // False when no NavMesh triangle marked a floor: every floor then counts as reachable.
         public bool Seeded { get; private set; }
         public int ReachableCount { get; private set; }
+        // Of them, floors reached by climbing onto a ledge higher than a step (ProbeOutdoorSettings.ClimbHeight).
+        public int ClimbedCount { get; private set; }
         public List<string> Notes { get; } = new List<string>();
         // Points walked round the corners of the walls a metre off their faces (ProbeOutdoorPlacement.Place): the check
         // measures them with the places, so a probe a corner needs is not taken out and a corner that fails gets probes.
@@ -943,6 +951,15 @@ namespace SashaRX.UnityMeshLab
             return Mathf.Min(Mathf.Abs(rise - bySlopeA), Mathf.Abs(rise - bySlopeB)) <= settings.StepHeight;
         }
 
+        // A ledge over the floor higher than a step and no higher than ClimbHeight, its top level, and room over the floor
+        // for the body to rise to it.
+        private static bool IsClimb(ProbeOutdoorSpan a, ProbeOutdoorSpan b, ProbeOutdoorSettings settings)
+        {
+            float rise = b.floor - a.floor;
+            return rise > settings.StepHeight && rise <= settings.ClimbHeight && b.normal.y >= Mathf.Cos(settings.ClimbSlope * Mathf.Deg2Rad)
+                && a.ceiling - b.floor >= settings.PoseHeight;
+        }
+
         private void Cast(ProbeGeometryIndex colliders, IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             float minUp = Mathf.Cos(settings.MaxSlope * Mathf.Deg2Rad) - 1e-4f;
@@ -1016,6 +1033,9 @@ namespace SashaRX.UnityMeshLab
 
             ReachableCount = queue.Count;
             Flood(colliders, columnOf, queue, null, 0, settings, cancel);
+            if (ClimbedCount > 0)
+                Notes.Add($"Reached by climbing onto a ledge {settings.StepHeight:0.##}–{settings.ClimbHeight:0.##} m high (a truck's bed, a container, a crate) "
+                    + $"and what is walked to from there: {ClimbedCount:N0} places.");
         }
 
         // Spreads from the floors in the queue to every floor a player steps to from them; piece (may be null) takes `id` for
@@ -1198,14 +1218,21 @@ namespace SashaRX.UnityMeshLab
                 var b = Spans[i];
                 if (b.reachable || _blocked[i])
                     continue;
-                if (!IsStep(a, b, dx, dz, settings))
+                bool step = IsStep(a, b, dx, dz, settings);
+                if (!step && !IsClimb(a, b, settings))
                     continue;
-                start.y = a.floor;
+                // A climb: the body goes over the edge at the top's height, so the way is looked at from there.
+                start.y = step ? a.floor : b.floor;
                 end.y = b.floor;
                 if (Walled(colliders, start, end, settings))
                     continue;
                 Spans[i].reachable = true;
                 ReachableCount++;
+                if (!step || a.climbed)
+                {
+                    Spans[i].climbed = true;
+                    ClimbedCount++;
+                }
                 queue.Enqueue(i);
             }
         }
