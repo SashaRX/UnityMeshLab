@@ -578,6 +578,28 @@ namespace SashaRX.UnityMeshLab
             return new Vector3(box.center.x, Mathf.Min(floor + 1f, Mathf.Max(floor, box.max.y - wallMargin)), box.center.z);
         }
 
+        // A box of a found room's shape that a zone holds: a zone around its floor (OwnerPoint), or zones over at least OwnedShare of
+        // its volume (a room across a zone's edge, its middle outside). Such a box is the zone's whole: never kept beside it,
+        // as a room's cells matched to a zone (MatchZones) never are.
+        public const float OwnedShare = .25f;
+
+        public static bool Owned(Bounds box, IReadOnlyList<Bounds> owners, float wallMargin)
+        {
+            var at = OwnerPoint(box, wallMargin);
+            float volume = box.size.x * box.size.y * box.size.z, inside = 0f;
+            foreach (var owner in owners)
+            {
+                if (owner.Contains(at))
+                    return true;
+                if (!owner.Intersects(box))
+                    continue;
+                var min = Vector3.Max(owner.min, box.min);
+                var max = Vector3.Min(owner.max, box.max);
+                inside += Mathf.Max(0f, max.x - min.x) * Mathf.Max(0f, max.y - min.y) * Mathf.Max(0f, max.z - min.z);
+            }
+            return volume > 0f && inside >= volume * OwnedShare;
+        }
+
         // The smallest zone box around a point, or null.
         static string SmallestZoneAt(List<KeyValuePair<string, Bounds>> boxes, Vector3 point)
         {

@@ -402,5 +402,16 @@ namespace SashaRX.UnityMeshLab.Tests
             var low = new Bounds(new Vector3(0f, .4f, 0f), new Vector3(2f, 1.4f, 2f));
             Assert.LessOrEqual(ProbeRoomFinder.OwnerPoint(low, .3f).y, low.max.y, "A low room is asked inside its box.");
         }
+
+        [Test]
+        public void ABoxAcrossAZonesEdgeIsTheZones()
+        {
+            // A room x 0-10, a zone over x 0-4: the box's floor point stands outside the zone, but the zone covers 40 % of it.
+            var box = new Bounds(new Vector3(5f, 1.5f, 2f), new Vector3(10f, 3f, 4f));
+            var zones = new List<Bounds> { new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(4f, 3f, 4f)) };
+            Assert.IsTrue(ProbeRoomFinder.Owned(box, zones, .3f));
+            var corner = new List<Bounds> { new Bounds(new Vector3(.5f, 1.5f, 2f), new Vector3(1f, 3f, 4f)) };
+            Assert.IsFalse(ProbeRoomFinder.Owned(box, corner, .3f), "A zone over a tenth of it leaves it unnamed.");
+        }
     }
 }
