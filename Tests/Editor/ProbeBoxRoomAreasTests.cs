@@ -28,7 +28,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return snapshot;
         }
 
-        static readonly List<(string room, Bounds box)> TwoRooms = new List<(string room, Bounds box)>
+        static readonly List<(string room, ProbeTurnedBox box)> TwoRooms = new List<(string room, ProbeTurnedBox box)>
         {
             ("Found room 1", new Bounds(new Vector3(4f, 1.5f, 0f), new Vector3(10f, 3.2f, 4f))),
             ("Found room 2", new Bounds(new Vector3(16f, 1.5f, 0f), new Vector3(10f, 3.2f, 4f))),
@@ -57,7 +57,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void OutsideEveryBoxStaysUnderNoRoom()
         {
             var snapshot = Floor();
-            snapshot.AssignAreas(new List<(string room, Bounds box)> { TwoRooms[0] });
+            snapshot.AssignAreas(new List<(string room, ProbeTurnedBox box)> { TwoRooms[0] });
             CollectionAssert.AreEqual(new[] { "Found room 1", null }, Areas(snapshot));
         }
 
@@ -125,7 +125,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             // An L over [0, 12] × [0, 6] and [0, 6] × [6, 12]; the corner [6, 12] × [6, 12] another room. Walls at x = 6, z = 6,
             // each box past its places by .3 m.
-            var rooms = new List<(string room, Bounds box)>
+            var rooms = new List<(string room, ProbeTurnedBox box)>
             {
                 ("L", Box(-.3f, -.3f, 12.3f, 6.3f)),
                 ("L", Box(-.3f, 5.7f, 6.3f, 12.3f)),

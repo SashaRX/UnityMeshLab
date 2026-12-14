@@ -92,13 +92,13 @@ namespace SashaRX.UnityMeshLab
         // name (or by an old key), resolved against every room in the scene before deciding ownership: two neighbours may share
         // both an old key and the space at a door. An outside probe of an opening belongs to the room it was made for.
         public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null,
-            IEnumerable<(string room, Bounds box)> rooms = null, Func<string, Vector3, string> resolveZone = null) =>
+            IEnumerable<(string room, ProbeTurnedBox box)> rooms = null, Func<string, Vector3, string> resolveZone = null) =>
             Take(resultId, resolveZone, (result, new Half(openSpace, rooms)));
 
         // A calculation of rooms and the open space after them (ProbeRunResult.WithOpenSpace): both halves' own generated probes
         // go before either half's new ones come in, so an old probe of one half does not keep out a new one of the other at the
         // same spot and then leave with its half.
-        public int TakeResults(IEnumerable<ProbeCandidate> roomsResult, IEnumerable<(string room, Bounds box)> rooms,
+        public int TakeResults(IEnumerable<ProbeCandidate> roomsResult, IEnumerable<(string room, ProbeTurnedBox box)> rooms,
             IEnumerable<ProbeCandidate> openSpaceResult, string resultId = null, Func<string, Vector3, string> resolveZone = null) =>
             Take(resultId, resolveZone, (roomsResult, new Half(false, rooms)), (openSpaceResult, new Half(true, null)));
 
@@ -111,7 +111,7 @@ namespace SashaRX.UnityMeshLab
         // not calculated against (one within NeighbourReach of them is not taken).
         public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<(Vector3 position, bool opening)>> replaced,
             Dictionary<string, List<Vector3>> neighbours) BesideRooms(
-            IEnumerable<(string room, Bounds box)> rooms, Func<string, Vector3, string> resolveZone = null)
+            IEnumerable<(string room, ProbeTurnedBox box)> rooms, Func<string, Vector3, string> resolveZone = null)
         {
             var list = rooms.ToList();
             var halves = new[] { new Half(false, list), new Half(true, null) };
@@ -138,14 +138,14 @@ namespace SashaRX.UnityMeshLab
         private sealed class Half
         {
             public readonly bool openSpace;
-            public readonly List<(string room, Bounds box)> taken;
+            public readonly List<(string room, ProbeTurnedBox box)> taken;
             public readonly HashSet<string> takenNames;
 
-            public Half(bool openSpace, IEnumerable<(string room, Bounds box)> rooms)
+            public Half(bool openSpace, IEnumerable<(string room, ProbeTurnedBox box)> rooms)
             {
                 this.openSpace = openSpace;
                 taken = rooms != null && !openSpace
-                    ? rooms.Select(room => { var box = room.box; box.Expand(RoomBoxMargin * 2f); return (room.room, box); }).ToList()
+                    ? rooms.Select(room => (room.room, box: room.box.Grown(RoomBoxMargin))).ToList()
                     : null;
                 takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
             }

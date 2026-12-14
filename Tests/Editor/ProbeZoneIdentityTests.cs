@@ -255,8 +255,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(rows[plain].Holds(old, unresolved.position));
             Assert.IsFalse(rows[literal].Holds(old, unresolved.position));
             var next = new ProbeCandidate { zone = plain, position = boxes[plain].center + Vector3.right, status = ProbeCandidateStatus.Accepted };
-            Assert.AreEqual(1, draft.TakeResult(new[] { next }, rooms: new[] { (plain, boxes[plain]) }, resolveZone: Resolve));
-            Assert.AreEqual(1, draft.TakeResult(new[] { next }, rooms: new[] { (plain, boxes[plain]) }, resolveZone: Resolve));
+            Assert.AreEqual(1, draft.TakeResult(new[] { next }, rooms: new[] { (room: plain, box: (ProbeTurnedBox)boxes[plain]) }, resolveZone: Resolve));
+            Assert.AreEqual(1, draft.TakeResult(new[] { next }, rooms: new[] { (room: plain, box: (ProbeTurnedBox)boxes[plain]) }, resolveZone: Resolve));
             Assert.AreEqual(3, draft.probes.Count);
             CollectionAssert.Contains(draft.probes, neighbour);
             CollectionAssert.Contains(draft.probes, unresolved);
@@ -391,7 +391,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 new ProbeCandidate { position = east.center + Vector3.forward * .5f, zone = "Building_East/Area_A", status = ProbeCandidateStatus.Accepted },
                 new ProbeCandidate { position = east.center + Vector3.back * .5f, zone = "Building_East/Area_A", status = ProbeCandidateStatus.Accepted },
             };
-            int added = draft.TakeResult(result, rooms: new[] { ("Building_East/Area_A", east) },
+            int added = draft.TakeResult(result, rooms: new[] { (room: "Building_East/Area_A", box: (ProbeTurnedBox)east) },
                 resolveZone: (stored, at) => keys.Resolve(stored, at, rooms));
 
             Assert.AreEqual(2, added);

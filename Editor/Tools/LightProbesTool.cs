@@ -484,10 +484,10 @@ namespace SashaRX.UnityMeshLab
         // still owns the geometry in its box: the scene's rules file it under that zone. forCalculation: also out of the excluded
         // boxes and in the calculation's volume (Calculate); else (Calculate These Rooms, Save as Rooms Area) every piece out of
         // the zones. None: an empty list.
-        List<(string room, Bounds box)> UnnamedFoundRooms(bool forCalculation = true)
+        List<(string room, ProbeTurnedBox box)> UnnamedFoundRooms(bool forCalculation = true)
         {
             var rooms = FoundRooms;
-            var shapes = new List<(string room, Bounds box)>();
+            var shapes = new List<(string room, ProbeTurnedBox box)>();
             if (rooms == null || foundRoomZones == null)
                 return shapes;
             var scope = AreaScope();
@@ -502,11 +502,11 @@ namespace SashaRX.UnityMeshLab
             // A zone owns a box by its floor (OwnerPoint); the excluded boxes take it by its middle, and the volume the room by its
             // shape's middles, as ProbeRun registers the rooms given by boxes (MostlyWhere): a room that passed here and failed
             // there would get no probes at all.
-            var excluded = forCalculation ? scope.ExcludedBoxes.ToList() : new List<Bounds>();
+            var excluded = forCalculation ? scope.ExcludedBoxes.ToList() : new List<ProbeTurnedBox>();
             float margin = new ProbeRoomFinderSettings().WallMargin;
             for (int i = 0; i < rooms.Count; i++)
             {
-                var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<Bounds>)rooms[i].Boxes : new[] { rooms[i].Box };
+                var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<ProbeTurnedBox>)rooms[i].Boxes : new ProbeTurnedBox[] { rooms[i].Box };
                 var free = shape.Where(box =>
                 {
                     return !ProbeRoomFinder.Owned(box, zoneOwners, margin) && !excluded.Any(cut => cut.Contains(box.center));
@@ -516,14 +516,14 @@ namespace SashaRX.UnityMeshLab
                 if (free.Count == 0 || forCalculation && !ProbeRoomFinder.MostlyWhere(free, scope.InVolume))
                     continue;
                 string name = FoundRoomName(i, sceneRooms.Keys);
-                shapes.AddRange(free.Select(box => (name, box)));
+                shapes.AddRange(free.Select(box => (room: name, box)));
             }
             return shapes;
         }
 
         // The ticked rooms and the rooms found that no name holds (found: by the boxes of their shapes; null or none: the ticked
         // alone), then the open space outside them all.
-        void StartCalculationWith(List<(string room, Bounds box)> found)
+        void StartCalculationWith(List<(string room, ProbeTurnedBox box)> found)
         {
             var scene = SceneManager.GetActiveScene();
             var boxes = Zones();
@@ -531,8 +531,8 @@ namespace SashaRX.UnityMeshLab
             var (openSpaceRules, within) = OpenSpaceRun(scene);
             // The open space is checked with the room probes the draft will hold after Take Result: those of the rooms not
             // calculated now, the user's edits in those calculated, and the new ones the draft will take.
-            var roomBoxes = names.Select(name => (name, boxes[name])).ToList();
-            List<(string room, Bounds box)> boxRooms = null;
+            var roomBoxes = names.Select(name => (room: name, box: (ProbeTurnedBox)boxes[name])).ToList();
+            List<(string room, ProbeTurnedBox box)> boxRooms = null;
             foundCalculated = 0;
             if (found != null && found.Count > 0)
             {
@@ -607,7 +607,7 @@ namespace SashaRX.UnityMeshLab
             sceneChanged = false;
             runSettings = state.RunSettings();
             var boxes = Zones();
-            runRoomBoxes = names.Select(name => (name, boxes[name])).ToList();
+            runRoomBoxes = names.Select(name => (room: name, box: (ProbeTurnedBox)boxes[name])).ToList();
             run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize);
             Updates(Tick, true);
         }
@@ -615,7 +615,7 @@ namespace SashaRX.UnityMeshLab
         // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them; a room of any
         // shape by several boxes of its name.
         // `boxes` is asked once the areas and the zones are read (RefreshBeforeRun); none: `none` is said and nothing starts.
-        void StartBoxRoomsRun(Func<List<(string room, Bounds box)>> boxes, ProbeSceneRules rules, string none)
+        void StartBoxRoomsRun(Func<List<(string room, ProbeTurnedBox box)>> boxes, ProbeSceneRules rules, string none)
         {
             if (!IsActive || run != null)
                 return;
@@ -635,7 +635,7 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        void StartBoxRoomsRunNow(List<(string room, Bounds box)> boxes, ProbeSceneRules rules)
+        void StartBoxRoomsRunNow(List<(string room, ProbeTurnedBox box)> boxes, ProbeSceneRules rules)
         {
             if (!MayStartNow())
                 return;
@@ -855,7 +855,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The rooms and boxes the rooms run now going read, handed to its result when it ends.
-        List<(string room, Bounds box)> runRoomBoxes;
+        List<(string room, ProbeTurnedBox box)> runRoomBoxes;
 
         internal void SetRunOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
         {
@@ -1541,13 +1541,13 @@ namespace SashaRX.UnityMeshLab
         // The rooms a calculation took, in the boxes it read them in: a run finds a room by name, the first of that name (as
         // ProbeSceneCapture.Zones does), so another room of the name elsewhere keeps its probes.
         // Null when the result does not say its rooms: then, as before, every room's generated probes are replaced.
-        List<(string room, Bounds box)> CalculatedRooms(ProbeRunResult calculated)
+        List<(string room, ProbeTurnedBox box)> CalculatedRooms(ProbeRunResult calculated)
         {
             var requested = calculated.RoomBoxes;
             if (requested == null && calculated.Zones != null)
             {
                 var boxes = Zones();
-                requested = calculated.Zones.Where(boxes.ContainsKey).Select(name => (name, boxes[name])).ToList();
+                requested = calculated.Zones.Where(boxes.ContainsKey).Select(name => (room: name, box: (ProbeTurnedBox)boxes[name])).ToList();
             }
             return calculated.CompletedRoomBoxes(requested);
         }
@@ -1558,7 +1558,7 @@ namespace SashaRX.UnityMeshLab
 
         // The same for the rooms a calculation is about to take (StartCalculationWith): the draft is split by the resolver
         // Take Result will use.
-        Func<string, Vector3, string> ResolveWithBoxRooms(IEnumerable<(string room, Bounds box)> rooms)
+        Func<string, Vector3, string> ResolveWithBoxRooms(IEnumerable<(string room, ProbeTurnedBox box)> rooms)
         {
             // The scene's rooms read if they were not yet: a name of theirs is never taken for a found room.
             var known = zones ?? Zones();
@@ -1584,7 +1584,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool IsFoundRoomName(string name) => name.StartsWith("Found room ", StringComparison.Ordinal);
 
         // The room given by boxes that holds the point: the stored one where it does, else the first that does; null: none.
-        internal static string BoxRoomAt(IReadOnlyList<(string room, Bounds box)> rooms, string stored, Vector3 point)
+        internal static string BoxRoomAt(IReadOnlyList<(string room, ProbeTurnedBox box)> rooms, string stored, Vector3 point)
         {
             if (stored != null && rooms.Any(room => room.room == stored && room.box.Contains(point)))
                 return stored;

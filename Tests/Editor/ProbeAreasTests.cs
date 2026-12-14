@@ -204,7 +204,7 @@ namespace SashaRX.UnityMeshLab.Tests
             off.transform.position = a.transform.position;
             off.probePositions = new[] { Vector3.zero };
             off.enabled = false;
-            var groups = ProbeGroupsOverview.Read(a.gameObject.scene, new List<(string, Bounds)>()).Where(info => info.path.EndsWith("_AreaTest")).ToList();
+            var groups = ProbeGroupsOverview.Read(a.gameObject.scene, new List<(string room, ProbeTurnedBox box)>()).Where(info => info.path.EndsWith("_AreaTest")).ToList();
 
             var copies = ProbeGroupsOverview.Duplicates(groups);
             Assert.AreEqual(2, copies.Values.Sum(list => list.Count), "the twin in A and B's probe on A's");
@@ -439,7 +439,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(ProbeSceneCapture.ZoneBoxes(scene, rules).Any(zone => zone.zone == room.transform), "The room is not selected for interior calculation");
             var scope = ProbeOutdoorScope.Read(scene, rules, null, new ProbeOutdoorSettings(), navMesh, "test ground");
             var inside = new Vector3(7009f, .5f, 7003f);
-            Assert.IsTrue(scope.Interiors.Any(box => new Bounds((box.min + box.max) * .5f, box.max - box.min).Contains(inside)),
+            Assert.IsTrue(scope.Interiors.Any(box => box.Contains(inside)),
                 "The intersecting part of the room remains an interior");
             Assert.AreEqual(1, scope.Volume.Count);
 

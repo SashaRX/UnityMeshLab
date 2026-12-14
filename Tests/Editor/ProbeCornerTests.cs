@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             // As ProbeRun does it: the sparse start of the choice by the error, the corners' faces walls only.
             var geometry = scene.Build();
-            var surface = ProbeOutdoorSurface.Build(geometry, Region, null, interiors, settings, CancellationToken.None);
+            var surface = ProbeOutdoorSurface.Build(geometry, Region, null, interiors?.Select(box => (ProbeTurnedBox)box).ToList(), settings, CancellationToken.None);
             surface.MarkCover(geometry, settings, CancellationToken.None);
             surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
             surface.Classify(geometry, scene.Sources, settings, CancellationToken.None);
@@ -265,7 +265,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var region = new ProbeBox(origin - Vector3.one, origin + Vector3.one);
             var empty = new ProbeGeometryIndex(System.Array.Empty<ProbeTriangle>(), CancellationToken.None);
-            return ProbeOutdoorSurface.Build(empty, region, null, null, new ProbeOutdoorSettings(), CancellationToken.None, excluded);
+            return ProbeOutdoorSurface.Build(empty, region, null, null, new ProbeOutdoorSettings(), CancellationToken.None, excluded?.Select(box => (ProbeTurnedBox)box).ToList());
         }
 
         // The clearance's test is the final check's query (Physics.CheckSphere of 5 cm): a box on the default layer, solid or a

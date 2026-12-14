@@ -99,7 +99,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, draft.probes.Count);
             Assert.AreEqual("Area_B", draft.probes[0].zone);
             Assert.IsEmpty(draft.deleted, "A recalculation may put the room's probes back");
-            Assert.AreEqual(2, draft.TakeResult(new[] { At(0f, "Area_A"), At(2f, "Area_A") }, rooms: new[] { ("Area_A", Box(1f)) }));
+            Assert.AreEqual(2, draft.TakeResult(new[] { At(0f, "Area_A"), At(2f, "Area_A") }, rooms: new[] { (room: "Area_A", box: (ProbeTurnedBox)Box(1f)) }));
         }
 
         [Test]
@@ -109,7 +109,7 @@ namespace SashaRX.UnityMeshLab.Tests
             draft.TakeResult(new[] { At(0f, "Area_A"), At(1f, "Area_A"), At(10f, "Area_B"), At(11f, "Area_B") });
 
             // Area_A calculated alone: two new places, and the far side of its door in Area_B (which has probes) and in Area_C (none).
-            int taken = draft.TakeResult(new[] { At(0.5f, "Area_A"), At(1.5f, "Area_A"), At(9.6f, "Area_B"), At(20f, "Area_C") }, rooms: new[] { ("Area_A", Box(1f)) });
+            int taken = draft.TakeResult(new[] { At(0.5f, "Area_A"), At(1.5f, "Area_A"), At(9.6f, "Area_B"), At(20f, "Area_C") }, rooms: new[] { (room: "Area_A", box: (ProbeTurnedBox)Box(1f)) });
 
             CollectionAssert.AreEquivalent(new[] { 0.5f, 1.5f }, draft.probes.Where(probe => probe.zone == "Area_A").Select(probe => probe.position.x));
             CollectionAssert.AreEquivalent(new[] { 10f, 11f }, draft.probes.Where(probe => probe.zone == "Area_B").Select(probe => probe.position.x),
@@ -130,7 +130,7 @@ namespace SashaRX.UnityMeshLab.Tests
             draft.TakeResult(new[] { At(0f, "Area_Hall"), At(1f, "Area_Hall"), At(300f, "Area_Hall"), At(301f, "Area_Hall") });
 
             // A run by the name took the first hall only (in its box): the second keeps its probes.
-            draft.TakeResult(new[] { At(0.5f, "Area_Hall") }, rooms: new[] { ("Area_Hall", Box(0.5f)) });
+            draft.TakeResult(new[] { At(0.5f, "Area_Hall") }, rooms: new[] { (room: "Area_Hall", box: (ProbeTurnedBox)Box(0.5f)) });
 
             CollectionAssert.AreEquivalent(new[] { 0.5f, 300f, 301f }, draft.probes.Select(probe => probe.position.x));
         }
@@ -141,7 +141,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var draft = Draft();
             // The neighbour Area_C has probes only in another building, 300 m away.
             draft.TakeResult(new[] { At(0f, "Area_A"), At(300f, "Area_C") });
-            draft.TakeResult(new[] { At(0.5f, "Area_A"), At(3f, "Area_C") }, rooms: new[] { ("Area_A", Box(0.5f)) });
+            draft.TakeResult(new[] { At(0.5f, "Area_A"), At(3f, "Area_C") }, rooms: new[] { (room: "Area_A", box: (ProbeTurnedBox)Box(0.5f)) });
             CollectionAssert.AreEquivalent(new[] { 0.5f, 3f, 300f }, draft.probes.Select(probe => probe.position.x));
         }
 
@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var east = Room("Area_Hall", "BuildingB/Area_Hall", new Vector3(50f, 1f, 0f));
             var rooms = ProbeRoomEntry.Index(new[] { west, east });
             var stats = ProbeRoomStats.Of(rooms.Values, new List<(string zone, Vector3 position)>(), null, new[] { "Area_Hall" },
-                new List<(string room, Bounds box)> { ("Area_Hall", west.box) });
+                new List<(string room, ProbeTurnedBox box)> { ("Area_Hall", west.box) });
             Assert.AreEqual(ProbeRoomHealth.Empty, ProbeRoomStats.HealthOf(stats["BuildingA/Area_Hall"]));
             Assert.AreEqual(ProbeRoomHealth.NotCalculated, ProbeRoomStats.HealthOf(stats["BuildingB/Area_Hall"]), "Its twin was calculated, not it");
         }

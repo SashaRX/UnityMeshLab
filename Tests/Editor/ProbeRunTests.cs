@@ -512,7 +512,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNull(run.Error, run.Error);
                 Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre));
                 Assert.IsFalse(run.Result.Layout.Points.Any(point => point.name == "Door_Test"), "Outside the volume: not the room's use point");
-                CollectionAssert.AreEqual(new[] { volume }, run.Result.VolumeBoxes);
+                CollectionAssert.AreEqual(new ProbeTurnedBox[] { volume }, run.Result.VolumeBoxes);
                 Assert.IsNotEmpty(run.Result.Accepted, "The room's part inside the volume gets probes");
                 Assert.IsTrue(run.Result.Accepted.All(candidate => volume.Contains(candidate.position)));
             }
@@ -539,7 +539,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(inHalf, Is.InRange(1, whole.Points.Count - 1), "The fixture: places on both sides of the volume's edge");
 
                 var within = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, Probes(), new ProbeLayoutSettings(), Lightmapping.Tetrahedralize,
-                    new[] { half });
+                    new ProbeTurnedBox[] { half });
                 Assert.AreEqual(inHalf, within.Points.Count);
                 Assert.IsTrue(within.Points.All(point => half.Contains(point.position)));
             }
