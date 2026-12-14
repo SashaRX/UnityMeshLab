@@ -996,6 +996,8 @@ namespace SashaRX.UnityMeshLab
                     .Select(portal => (portal, closed: true)))
                 .Concat(space.Exits.Select(portal => (portal, closed: true)))
                 .ToList();
+            // The leaves that close the opening Leaf looks at, each object once.
+            var closing = new List<ProbeGeometrySource>();
             for (int portalIndex = 0; portalIndex < openings.Count; portalIndex++)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -1014,10 +1016,13 @@ namespace SashaRX.UnityMeshLab
                 float wMin = points.Min(point => Vector3.Dot(point - center, width));
                 float wMax = points.Max(point => Vector3.Dot(point - center, width));
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
+                closing.Clear();
                 if (Leaf(center, normal, width, wMin, wMax, yMin, yMax, closed) is ProbeGeometrySource leafSource)
                 {
                     string leaf = leafSource.group;
-                    leaves.Add((leafSource.group, leafSource.groupCenter));
+                    // Every leaf that takes part (the two wings of a double door), none of them furniture to light.
+                    foreach (var part in closing)
+                        leaves.Add((part.group, part.groupCenter));
                     candidates.Add(new ProbeCandidate
                     {
                         position = center, found = center, purpose = ProbeCandidatePurpose.PortalLow, status = ProbeCandidateStatus.Rejected, portal = portalIndex,
@@ -1077,7 +1082,10 @@ namespace SashaRX.UnityMeshLab
                 var framed = closedToPlayer ? sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.opens && source.groupBounds.Contains(middle)
                     && LeafFits(source.groupBounds, wMax - wMin + grid.CellSize, top - bottom)) : null;
                 if (framed != null)
+                {
+                    closing.Add(framed);
                     return framed;
+                }
                 ProbeGeometrySource found = null;
                 foreach (float u in new[] { .2f, .5f, .8f })
                 {
@@ -1090,6 +1098,8 @@ namespace SashaRX.UnityMeshLab
                             continue;
                         hits++;
                         found ??= sources[hit.source];
+                        if (!closing.Any(part => part.group == sources[hit.source].group && part.groupCenter == sources[hit.source].groupCenter))
+                            closing.Add(sources[hit.source]);
                     }
                     if (hits < 2)
                         return null;
