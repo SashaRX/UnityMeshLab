@@ -1022,7 +1022,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         position = center, found = center, purpose = ProbeCandidatePurpose.PortalLow, status = ProbeCandidateStatus.Rejected, portal = portalIndex,
                         reason = $"Opening {names} closed by the leaf {leaf}",
-                        check = "A static door does not open: for light it is a wall, no paired probes are needed",
+                        check = "What closes it never opens (a static door, a panel, a wall piece): for light it is a wall, no paired probes are needed",
                     });
                     continue;
                 }

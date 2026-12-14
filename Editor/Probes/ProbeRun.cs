@@ -955,13 +955,15 @@ namespace SashaRX.UnityMeshLab
         // Unity samples its light, and its object's renderers (`own`, by instance id) are no wall between that point and the
         // probes around it: a car window's middle stands in the cabin, and its light came "from behind a wall" through the
         // car's own glass and doors. A renderer with a probe anchor is checked at the
-        // anchor, with no box; an object lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the
+        // anchor and an object lit through a Light Probe Proxy Volume by the volume's corners and middle, its model its own geometry all the same. Over the
         // box's footprint at any height (a sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the
         // hand-placed probes' root, an Exclude area's objects and points in its boxes.
         internal static List<(Vector3 point, string what, int[] own)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
         {
             var users = new List<(Vector3, string, int[])>();
             var ids = new List<int>();
+            // Where each renderer of parts is lit from: its own middle, its anchor, or its proxy volume's corners and middle.
+            var points = new List<List<(Vector3 point, string what)>>();
             var parts = new List<(Transform root, Bounds rest, string name, List<ProbeMovingCentres.Leaf> leaves)>();
             var none = new List<ProbeMovingCentres.Leaf>();
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
@@ -979,37 +981,27 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if (Baked(renderer))
                     continue;
-                if (usage == LightProbeUsage.UseProxyVolume)
-                {
-                    var volume = ProxyVolumeOf(renderer);
-                    if (volume != null)
-                    {
-                        foreach (var corner in ProxyCorners(volume, renderer))
-                            if (Within(corner))
-                                users.Add((corner, $"the proxy volume of {renderer.name}", null));
-                        continue;
-                    }
-                }
-                if (renderer.probeAnchor != null)
-                {
-                    if (Within(renderer.probeAnchor.position))
-                        users.Add((renderer.probeAnchor.position, renderer.name, new[] { renderer.GetInstanceID() }));
-                    continue;
-                }
+                var lit = new List<(Vector3 point, string what)>();
+                var volume = usage == LightProbeUsage.UseProxyVolume ? ProxyVolumeOf(renderer) : null;
+                if (volume != null)
+                    lit.AddRange(ProxyCorners(volume, renderer).Select(corner => (corner, $"the proxy volume of {renderer.name}")));
+                else if (renderer.probeAnchor != null)
+                    lit.Add((renderer.probeAnchor.position, renderer.name));
+                else
+                    lit.Add((renderer.bounds.center, renderer.name));
                 parts.Add((transform.root, renderer.bounds, renderer.name, none));
                 ids.Add(renderer.GetInstanceID());
+                points.Add(lit);
             }
-            // Unity lights each renderer from the probes around its own bounds' middle: each is checked there, with its whole
-            // object's renderers as its own geometry.
+            // Unity lights each renderer from the probes around its own bounds' middle (or its anchor, or its proxy volume's
+            // points): each is checked there, with its whole object's renderers as its own geometry.
             foreach (var (_, _, members) in ProbeMovingCentres.ObjectParts(parts))
             {
                 var own = members.Select(member => ids[member]).ToArray();
                 foreach (int member in members)
-                {
-                    var middle = parts[member].rest.center;
-                    if (Within(middle))
-                        users.Add((middle, parts[member].name, own));
-                }
+                    foreach (var (point, what) in points[member])
+                        if (Within(point))
+                            users.Add((point, what, own));
             }
             // Objects of one place are one point; none in an Exclude area's box.
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);

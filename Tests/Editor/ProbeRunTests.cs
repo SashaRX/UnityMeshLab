@@ -923,6 +923,10 @@ namespace SashaRX.UnityMeshLab.Tests
                     foreach (float z in new[] { bounds.min.z, bounds.max.z })
                         expected.Add(new Vector3(x, y, z));
             CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
+            // Its own geometry is no wall for its volume's points, nor for an anchored renderer's anchor.
+            var users = ProbeRun.ProbeUsers(scene, box, rules);
+            Assert.IsTrue(users.Where(user => user.what == "the proxy volume of " + proxy.name).All(user => user.own != null && user.own.Contains(proxy.GetInstanceID())));
+            Assert.IsTrue(users.Where(user => user.what == blend.name).All(user => user.own != null && user.own.Contains(blend.GetInstanceID())));
         }
 
         // Automatic Local: the box of the renderer and of every renderer under it set to Use Proxy Volume, turned with the
