@@ -206,6 +206,35 @@ Before the UV stage the canvas shows the selected model as usual.
    Stage settings persist across domain reloads and tab switches (EditorPrefs);
    *Run all stages* still re-runs everything with the restored values.
 
+   **Unwrapper** chooses who cuts the islands and packs them. *Xatlas* is the
+   default and everything below describes it. *Foil*
+   ([codepawl/foil](https://github.com/codepawl/foil), through the `meshlab_foil`
+   plugin) chooses its own seams and packing from Texture size and Atlas padding
+   alone: Reduce UV fragmentation and the island options of Islands & packing do
+   not apply; Max island area and border still limit Merge charts, and the
+   packing options apply to Merge charts and to Final packing below. On the
+   meshes compared so far it packed denser and ran
+   faster than xatlas with these defaults, with more stretch, and on meshes with
+   thousands of tiny islands the gap between islands fell below a texel; that
+   comparison ran outside Unity. Its packer leaves at most 16/1024 of the atlas
+   between islands (8 px at 512, 32 px at 2048). **Final packing** (shown with
+   foil) says who places foil's islands in the atlas as the last step of the
+   Unwrap stage; the islands stay as foil cut them. *Auto* (the default) keeps
+   foil's placement, then measures the smallest gap between two islands in
+   texels: where it falls short of Atlas padding by more than half a texel, or
+   the padding is past what foil's packer can leave, xatlas packs the islands
+   again, each at its texel density. *Foil* keeps foil's placement always.
+   *Xatlas* always has xatlas pack them again, with the packing options of
+   Islands & packing. If xatlas cannot pack them, foil's layout is kept and the
+   log says so. *Foil stretch limit* (2.5–20, foil's own 4.2 by
+   default) is how much stretch an island may hold before foil cuts it again:
+   its symmetric Dirichlet limit, where 2 is none; lower gives less stretch and
+   more islands. foil cannot be interrupted: after Cancel the run waits
+   `UiJob.CancelSeconds` (5 s) for it, then ends as cancelled and leaves it to
+   finish on its own, unused, with script reloads held until it has. Overlap
+   repair, Merge charts (which still packs
+   through xatlas), final normals and the bake run on foil's result unchanged.
+
    *Islands & packing* exposes the xatlas chart options: max cost (lower = more,
    smaller islands), normal deviation, hard-edge seam weight (islands prefer to
    break on hard edges), straightness, roundness, iterations, max island area and
@@ -442,6 +471,9 @@ Texture snapshots and Unity mesh/asset APIs stay on the main thread.
   space; `ReadLightmaps`/`ReleaseLightmaps` around a Beauty bake).
 - `Editor/Remesh/RemeshNative.cs` — the P/Invoke bridge and the post-unwrap normal /
   tangent regeneration.
+- `Editor/Remesh/FoilUnwrap.cs` — the foil alternative of the Unwrap stage: turns foil's
+  per-corner UVs into the same split-vertex geometry the xatlas path returns;
+  `Editor/FoilNative.cs` — the P/Invoke bridge to `meshlab_foil` (`Native~/foil`).
 - `Editor/Remesh/RemeshBaker.cs` — the CPU projection; `Editor/Remesh/RemeshBeauty.cs` — the
   scene lighting snapshot for Beauty bakes.
 - `Editor/Remesh/RemeshExporter.cs` — the save: maps, materials, meshes, prefab or FBX,

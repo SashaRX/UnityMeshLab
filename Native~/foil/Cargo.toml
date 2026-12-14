@@ -1,0 +1,23 @@
+[package]
+name = "meshlab-foil"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "C ABI bridge that lets Unity Mesh Lab call the foil UV unwrapper"
+
+[lib]
+name = "meshlab_foil"
+crate-type = ["cdylib"]
+
+[dependencies]
+# Pinned to one upstream commit, like meshoptimizer and CoACD in ../CMakeLists.txt:
+# the build never compiles a moving branch. Cargo.lock pins everything below it;
+# CI builds with --locked.
+foil-core = { git = "https://github.com/codepawl/foil", rev = "0ab1d816331d7870a829746404ef6e0852ccd86e" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# The bridge turns a panic inside foil into an error code; that needs unwinding.
+panic = "unwind"

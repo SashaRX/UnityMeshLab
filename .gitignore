@@ -58,3 +58,6 @@ commitmsg.txt
 # Private chat attachments and Python bytecode
 .codex-remote-attachments/
 __pycache__/
+
+# Rust build output of the foil bridge
+Native~/foil/target/
