@@ -1514,8 +1514,9 @@ namespace SashaRX.UnityMeshLab
         // Take Result will use.
         Func<string, Vector3, string> ResolveWithBoxRooms(IEnumerable<(string room, Bounds box)> rooms)
         {
-            var known = zones;
-            var boxRooms = rooms?.Select(room => room.room).Where(name => known == null || !known.ContainsKey(name)).ToHashSet();
+            // The scene's rooms read if they were not yet: a name of theirs is never taken for a found room.
+            var known = zones ?? Zones();
+            var boxRooms = rooms?.Select(room => room.room).Where(name => !known.ContainsKey(name)).ToHashSet();
             if (boxRooms == null || boxRooms.Count == 0 || resolveRoom == null)
                 return resolveRoom;
             var scene = resolveRoom;

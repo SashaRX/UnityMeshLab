@@ -90,6 +90,18 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Every room in no zone is calculated: the names only label what the geometry holds.");
             CollectionAssert.AreEqual(new[] { 1 }, ProbeRoomFinder.Unnamed(rooms, matches, excluded, point => point.x < 25f),
                 "A room in an excluded box or past the calculation's volume is left out.");
+
+            // An L of two boxes whose bounds' middle stands in an excluded box while most of the room is out of it.
+            var ell = new ProbeFoundRoom
+            {
+                Boxes = { new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(10f, 3f, 4f)), new Bounds(new Vector3(4f, 1.5f, 6f), new Vector3(2f, 3f, 8f)) },
+            };
+            ell.Box = ell.Boxes[0];
+            ell.Box.Encapsulate(ell.Boxes[1]);
+            var corner = new[] { new Bounds(new Vector3(0f, 1.5f, 5f), new Vector3(12f, 6f, 4f)) };
+            Assert.IsTrue(corner[0].Contains(ell.Box.center));
+            CollectionAssert.AreEqual(new[] { 0 }, ProbeRoomFinder.Unnamed(new List<ProbeFoundRoom> { ell }, new ProbeRoomZoneMatch[1], corner),
+                "Most of the room is out of the box: it is calculated.");
         }
 
         [Test]

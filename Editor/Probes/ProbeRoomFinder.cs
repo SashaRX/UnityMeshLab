@@ -401,12 +401,21 @@ namespace SashaRX.UnityMeshLab
             {
                 if (i < matches.Count && matches[i].zone != null)
                     continue;
-                var middle = rooms[i].Box.center;
-                if (inVolume != null && !inVolume(middle))
-                    continue;
-                if (left.Any(box => box.Contains(middle)))
-                    continue;
-                unnamed.Add(i);
+                // By the boxes of its shape, not the middle of its bounds (an L or U shaped room may have that in a neighbour's
+                // box, a room across a box's edge only a part in it): taken while most of its volume stands in the volume and
+                // out of every given box.
+                var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<Bounds>)rooms[i].Boxes : new[] { rooms[i].Box };
+                float whole = 0f, taken = 0f;
+                foreach (var part in shape)
+                {
+                    float volume = part.size.x * part.size.y * part.size.z;
+                    whole += volume;
+                    var middle = part.center;
+                    if ((inVolume == null || inVolume(middle)) && !left.Any(box => box.Contains(middle)))
+                        taken += volume;
+                }
+                if (taken > whole * .5f)
+                    unnamed.Add(i);
             }
             return unnamed;
         }
