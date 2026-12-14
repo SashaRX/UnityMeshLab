@@ -56,6 +56,41 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void EachRoomCountsWhatItsHoldsSaysOfEveryProbe()
+        {
+            // Rooms of one name in two buildings, keyed by path, and a unique one; the resolver of the room list tells the halls apart
+            // by box, and an old draft's probe stores a name, a key or nothing known.
+            var list = new[]
+            {
+                Room("Area_Hall", "A/Area_Hall", new Vector3(0f, 1f, 0f)), Room("Area_Hall", "B/Area_Hall", new Vector3(50f, 1f, 0f)),
+                Room("Area_Office", "A/Area_Office", new Vector3(10f, 1f, 0f)),
+            };
+            var boxes = list.ToDictionary(room => room.path, room => room.box);
+            string Resolve(string stored, Vector3 point) => stored == "Area_Hall"
+                ? boxes.Where(pair => pair.Key.EndsWith("Area_Hall") && pair.Value.Contains(point)).Select(pair => pair.Key).FirstOrDefault()
+                : boxes.ContainsKey(stored ?? "") ? stored : null;
+            foreach (var resolver in new System.Func<string, Vector3, string>[] { null, Resolve })
+            {
+                var keyed = list.Select(room => (room.path, room.room, room.box, room.room.name == "Area_Hall" ? room.path : (string)null));
+                var rooms = ProbeRoomEntry.Index(keyed, resolver);
+                var random = new System.Random(7);
+                string[] stored = { "Area_Hall", "A/Area_Hall", "B/Area_Hall", "Area_Office", "Area_Gone", null, "" };
+                var probes = Enumerable.Range(0, 400).Select(_ => (stored[random.Next(stored.Length)],
+                    new Vector3(random.Next(-5, 60), 1f, random.Next(-3, 3)))).ToList();
+                var problems = new List<ProbeRoomProblems>
+                {
+                    new ProbeRoomProblems { Room = "Area_Hall", Places = probes.Take(40).Select(probe => probe.Item2).ToList() },
+                };
+                var stats = ProbeRoomStats.Of(rooms.Values, probes, problems, new string[0]);
+                foreach (var room in rooms.Values)
+                {
+                    Assert.AreEqual(probes.Count(probe => room.Holds(probe.Item1, probe.Item2)), stats[room.Path].Probes, room.Path);
+                    Assert.AreEqual(problems[0].Places.Count(place => room.Holds("Area_Hall", place)), stats[room.Path].Problems, room.Path);
+                }
+            }
+        }
+
+        [Test]
         public void ProbesRemovedFromTheDraftKeepNoPlaceEmpty()
         {
             var draft = Draft();

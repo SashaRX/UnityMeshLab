@@ -51,6 +51,72 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void GroupsReadInStepsAreDescribedOnAWorkerByWhatWasRead()
+        {
+            var lobby = Group("Probes_Lobby_StepsTest", Vector3.zero, new[] { new Vector3(0f, 1f, 0f), new Vector3(1f, 1f, 0f) });
+            var old = Group("Probes_Old_StepsTest", Vector3.zero, new[] { new Vector3(0.05f, 1f, 0f) });
+            List<ProbeGroupInfo> read = null;
+            ProbeSceneStructureReader.RunToEnd(ProbeGroupsOverview.GroupsSteps(scene, groups => read = groups));
+            Assert.AreEqual(2, read.Count);
+            var rooms = new List<(string room, Bounds box)> { ("Area_Lobby", new Bounds(new Vector3(0f, 1f, 0f), Vector3.one)) };
+
+            Dictionary<ProbeGroupInfo, List<int>> copies = null;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                ProbeGroupsOverview.Describe(read, rooms);
+                copies = ProbeGroupsOverview.Duplicates(read);
+            }).Wait();
+
+            var lobbyInfo = read.Single(info => info.group == lobby);
+            CollectionAssert.AreEqual(new[] { ("Area_Lobby", 1) }, lobbyInfo.rooms);
+            CollectionAssert.AreEqual(new[] { "Probes_Old_StepsTest" }, lobbyInfo.overlapsWith);
+            CollectionAssert.AreEqual(new[] { 0 }, copies[read.Single(info => info.group == old)]);
+        }
+
+        [Test]
+        public void AGroupMovedToAnotherSceneDuringTheReadIsNotThisScenes()
+        {
+            var stays = Group("Probes_Stays_StepsTest", Vector3.zero, new[] { Vector3.zero });
+            var leaves = Group("Probes_Leaves_StepsTest", Vector3.zero, new[] { Vector3.one });
+            var other = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                List<ProbeGroupInfo> read = null;
+                using (var steps = ProbeGroupsOverview.GroupsSteps(scene, groups => read = groups))
+                {
+                    // The roots are walked first: the group leaves before its probes are read.
+                    Assert.IsTrue(steps.MoveNext());
+                    SceneManager.MoveGameObjectToScene(leaves.gameObject, other);
+                    while (steps.MoveNext()) { }
+                }
+                CollectionAssert.AreEqual(new[] { stays }, read.Select(info => info.group));
+
+                read = ProbeGroupsOverview.Read(scene, new List<(string room, Bounds box)>());
+                Assert.IsTrue(ProbeGroupsOverview.StillIn(scene, read));
+                SceneManager.MoveGameObjectToScene(stays.gameObject, other);
+                Assert.IsFalse(ProbeGroupsOverview.StillIn(scene, read), "A list with a group gone to another scene is read again");
+            }
+            finally { EditorSceneManager.ClosePreviewScene(other); }
+        }
+
+        [Test]
+        public void AReadTakenInAnotherSceneAfterACancelIsReadAgainOnItsOwn()
+        {
+            var other = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var tool = new LightProbesTool();
+                tool.GroupsReadNotTaken(UiJobOutcome.Cancelled, null, other);
+                Assert.IsTrue(tool.DeclinesGroupsOf(other), "A cancelled read is not asked for again by the next frame");
+
+                tool.TakeGroups(scene, new List<ProbeGroupInfo>(), new Dictionary<ProbeGroupInfo, List<int>>());
+                Assert.IsFalse(tool.DeclinesGroupsOf(scene), "The list taken in another scene follows its Undo steps again");
+                Assert.IsFalse(tool.DeclinesGroupsOf(other));
+            }
+            finally { EditorSceneManager.ClosePreviewScene(other); }
+        }
+
+        [Test]
         public void AGroupWithItsComponentOffCanBeEnabledOnAnActiveObject()
         {
             var group = Group("Probes_ComponentOff_GroupsTest", Vector3.zero, new[] { Vector3.zero });

@@ -173,6 +173,8 @@ namespace SashaRX.UnityMeshLab
             zones = null;
             zoneReference = null;
             zoneTree = null;
+            // The groups are filed under the rooms of this scope: a read of them under the last one is dropped.
+            DropGroupsRead();
             groupInfos = null;
             RequestRepaint?.Invoke();
         }
@@ -258,7 +260,7 @@ namespace SashaRX.UnityMeshLab
         // another scene is active by then.
         internal void AfterAreaRead(Action start)
         {
-            var reading = areaScopeJob;
+            var reading = ViewRead();
             if (reading == null || !reading.IsRunning)
             {
                 start();
@@ -277,6 +279,9 @@ namespace SashaRX.UnityMeshLab
                     SetStatus("Another scene was opened before it could start: nothing was started. Start it again.", false);
             });
         }
+
+        // The view's read in flight, of the areas or of the probe groups (a dropped one until it is over): the strip holds one job.
+        UiJob ViewRead() => new[] { areaScopeJob, groupsJob, groupsDropped }.FirstOrDefault(job => job != null && job.IsRunning);
 
         // Counts the times the tab was left: a start waiting for a read from before is out of date.
         int deferredStarts;
