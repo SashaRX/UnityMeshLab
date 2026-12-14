@@ -1,8 +1,12 @@
 name: Unity Tests
 
-# Every EditMode test of the package, on the self-hosted Windows runner (WSL)
-# where Unity is installed and activated: the same host as the Unity coverage
-# job of sonar-static-analysis.yml, configured by the same repository variables.
+# Every EditMode test of the package, on a self-hosted runner where Unity is
+# installed and activated, picked by the label in vars.UNITY_TESTS_RUNNER
+# (default meshlab-unity), so parallel PRs spread over every such runner:
+# - the WSL host of sonar-static-analysis.yml's coverage job, configured by the
+#   repository variables below;
+# - native Windows runners made by Tools~/setup-windows-runners.ps1, configured by
+#   their .env (MESHLAB_* there win over the repository variables).
 on:
   push:
     branches: [main]
@@ -22,7 +26,7 @@ jobs:
     name: EditMode tests
     # Never run a fork's code on the licensed host.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    runs-on: ${{ vars.UNITY_TESTS_RUNNER || 'meshlab-unity' }}
     timeout-minutes: 100
     env:
       UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
@@ -39,20 +43,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.test.ps1")"
+          winpath() { if command -v wslpath >/dev/null 2>&1; then wslpath -w "$1"; else cygpath -w "$1"; fi; }
+          "${MESHLAB_POWERSHELL:-$POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.test.ps1")"
 
-      - name: Run all EditMode tests on the WSL host
+      - name: Run all EditMode tests
         shell: bash
         run: |
           set -euo pipefail
+          # WSL host: wslpath; native Windows runner (Git Bash): cygpath.
+          winpath() { if command -v wslpath >/dev/null 2>&1; then wslpath -w "$1"; else cygpath -w "$1"; fi; }
+          # A native Windows runner's own paths (its .env) win over the WSL host's repository variables.
+          UNITY_PATH="${MESHLAB_UNITY_PATH:-$UNITY_PATH}"
+          TEMPLATE_PROJECT="${MESHLAB_TEMPLATE_PROJECT:-$TEMPLATE_PROJECT}"
+          POWERSHELL="${MESHLAB_POWERSHELL:-$POWERSHELL}"
+          echo "Runner $RUNNER_NAME: Unity $UNITY_PATH, template $TEMPLATE_PROJECT"
           : "${UNITY_PATH:?Set the UNITY_COVERAGE_EDITOR_PATH repository variable}"
           : "${TEMPLATE_PROJECT:?Set the UNITY_COVERAGE_TEMPLATE_PROJECT repository variable}"
           mkdir -p "$RUNNER_TEMP/unity-editmode"
           # WSL's UNC checkout is remote to Windows; allow this script for this
           # PowerShell process without changing the host execution policy.
-          "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.ps1")" \
-            -Root "$(wslpath -w "$GITHUB_WORKSPACE")" \
-            -Output "$(wslpath -w "$RUNNER_TEMP/unity-editmode")" \
+          "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.ps1")" \
+            -Root "$(winpath "$GITHUB_WORKSPACE")" \
+            -Output "$(winpath "$RUNNER_TEMP/unity-editmode")" \
             -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT"
 
       - name: Upload test results
