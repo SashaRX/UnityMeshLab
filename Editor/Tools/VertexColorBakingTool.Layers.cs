@@ -579,29 +579,34 @@ namespace SashaRX.UnityMeshLab
                 {
                     // A check took other targets meanwhile: their own run follows.
                     if (targets != layerTargets) yield break;
-                    var e = targets[i];
-                    var source = e.renderer != null ? LayerSourceMesh(e) : null;
-                    if (source == null)
-                    {
-                        // Deleted since it was listed: what the stack paints is checked again, and its run follows.
-                        layerDirty = true;
-                        AskLayerCheck(true);
-                        yield break;
-                    }
-                    VertexPaintMesh mesh;
-                    try { mesh = ReadLayerMesh(e, source, worldToModel, i); }
-                    catch (Exception ex)
-                    {
-                        layerFailed = true;
-                        UvtLog.Error("[Vertex Colors] Could not read the meshes for the layers: " + ex.Message);
-                        yield break;
-                    }
+                    var mesh = ReadLayerTarget(targets[i], worldToModel, i);
+                    if (mesh == null) yield break;
                     meshes.Add(mesh);
                     yield return true;
                 }
                 layerModel = new VertexPaintModel(meshes);
             }
             StartLayerTask();
+        }
+
+        // One target's mesh in the model's frame; null when it cannot be read (deleted since it was listed: what the
+        // stack paints is checked again and its run follows; or failed: said in the Console).
+        VertexPaintMesh ReadLayerTarget(MeshEntry e, Matrix4x4 worldToModel, int index)
+        {
+            var source = e.renderer != null ? LayerSourceMesh(e) : null;
+            if (source == null)
+            {
+                layerDirty = true;
+                AskLayerCheck(true);
+                return null;
+            }
+            try { return ReadLayerMesh(e, source, worldToModel, index); }
+            catch (Exception ex)
+            {
+                layerFailed = true;
+                UvtLog.Error("[Vertex Colors] Could not read the meshes for the layers: " + ex.Message);
+                return null;
+            }
         }
 
         void RequestLayers()
@@ -635,24 +640,11 @@ namespace SashaRX.UnityMeshLab
         // asked, reads the meshes and starts the next run for the stack as edited, puts the colours on the model.
         void LayerUpdate()
         {
-            long until = Stopwatch.GetTimestamp() + (long)(LayerStepSeconds * Stopwatch.Frequency);
-            bool busy = layerRead != null || layerPreviewNext >= 0 || layerTask != null;
+            bool busy = LayerBusy;
             using (UiHoldMeter.Measure(ToolName + ": the colour layers"))
             {
                 if (layerTask != null && layerTask.IsCompleted) TakeLayerResult();
-                if (shown && bakeKind == BakeKind.Layers)
-                {
-                    if (layerRead == null && layerCheckDue)
-                    {
-                        layerCheckDue = false;
-                        layerRead = LayerCheckSteps();
-                    }
-                    if (layerRead == null && layerDirty && layerTask == null) layerRead = LayerRunSteps();
-                    while (layerRead != null && Stopwatch.GetTimestamp() < until)
-                        if (!layerRead.MoveNext()) layerRead = null;
-                    while (layerRead == null && layerPreviewNext >= 0 && Stopwatch.GetTimestamp() < until)
-                        StepLayerPreview();
-                }
+                if (shown && bakeKind == BakeKind.Layers) StepLayers(Stopwatch.GetTimestamp() + (long)(LayerStepSeconds * Stopwatch.Frequency));
                 else
                 {
                     layerRead = null;
@@ -660,11 +652,27 @@ namespace SashaRX.UnityMeshLab
                     layerPreviewNext = -1;
                 }
             }
-            bool more = layerTask != null || layerRead != null || layerCheckDue || layerPreviewNext >= 0 ||
-                        layerDirty && shown && bakeKind == BakeKind.Layers;
+            bool more = LayerBusy || layerCheckDue || layerDirty && shown && bakeKind == BakeKind.Layers;
             if (!more) UnhookLayerUpdate();
             // The sidebar's line changes when a read, a run or the preview ends.
-            if (busy != (layerRead != null || layerPreviewNext >= 0 || layerTask != null)) Repaint();
+            if (busy != LayerBusy) Repaint();
+        }
+
+        bool LayerBusy => layerRead != null || layerPreviewNext >= 0 || layerTask != null;
+
+        // The layers' work until the tick's share is spent: a check asked for, else the next run's read, then the preview.
+        void StepLayers(long until)
+        {
+            if (layerRead == null && layerCheckDue)
+            {
+                layerCheckDue = false;
+                layerRead = LayerCheckSteps();
+            }
+            if (layerRead == null && layerDirty && layerTask == null) layerRead = LayerRunSteps();
+            while (layerRead != null && Stopwatch.GetTimestamp() < until)
+                if (!layerRead.MoveNext()) layerRead = null;
+            while (layerRead == null && layerPreviewNext >= 0 && Stopwatch.GetTimestamp() < until)
+                StepLayerPreview();
         }
 
         void TakeLayerResult()
@@ -696,7 +704,9 @@ namespace SashaRX.UnityMeshLab
         internal void CheckLayerTargetsNow()
         {
             var check = LayerCheckSteps();
-            while (check.MoveNext()) { }
+            int steps = 0;
+            while (check.MoveNext()) steps++;
+            UvtLog.Verbose($"[Vertex Colors] The layers' targets checked in {steps + 1} step(s).");
         }
 
         /// <summary>Tests: the targets' meshes read at once, as the ticks read them.</summary>

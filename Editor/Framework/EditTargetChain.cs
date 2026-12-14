@@ -186,7 +186,7 @@ namespace SashaRX.UnityMeshLab
             links.Add(new EditTargetLink(EditLevel.Instance, shown, null)
             {
                 PrefabInstance = instanceRoot != null,
-                Overrides = instanceRoot == null ? 0 : countOverrides ? OverrideCounts(instanceRoot).Sum() : EditTargetLink.NotCounted,
+                Overrides = OverridesOf(instanceRoot, countOverrides),
             });
             if (instanceRoot != null)
             {
@@ -194,6 +194,12 @@ namespace SashaRX.UnityMeshLab
                 WalkAssets(source != null ? source.transform.root.gameObject : null, links);
             }
             return shown;
+        }
+
+        static int OverridesOf(GameObject instanceRoot, bool count)
+        {
+            if (instanceRoot == null) return 0;
+            return count ? OverrideCounts(instanceRoot).Sum() : EditTargetLink.NotCounted;
         }
 
         /// <summary>
