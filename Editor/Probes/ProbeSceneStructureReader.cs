@@ -50,33 +50,42 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var roots = scene.GetRootGameObjects();
-            // Each level of the walk: an object's node and the next of its children to read.
-            var stack = new Stack<(Transform parent, int node, int next)>();
             for (int index = 0; index < roots.Length; index++)
             {
                 var root = roots[index];
                 if (root == null || !root.activeSelf || root.transform == reference)
                     continue;
+                float done = index / (float)roots.Length;
                 int rootNode = Add(root.transform, -1);
-                yield return index / (float)roots.Length;
+                yield return done;
                 if (rootNode < 0 || Leaf(Result.Nodes[rootNode]))
                     continue;
-                stack.Push((root.transform, rootNode, 0));
-                while (stack.Count > 0)
-                {
-                    var (parent, node, next) = stack.Pop();
-                    // Destroyed between two steps: what lies under it is gone with it.
-                    if (parent == null || next >= parent.childCount)
-                        continue;
-                    stack.Push((parent, node, next + 1));
-                    var child = parent.GetChild(next);
-                    if (!child.gameObject.activeSelf)
-                        continue;
-                    int childNode = Add(child, node);
-                    if (childNode >= 0 && !Leaf(Result.Nodes[childNode]))
-                        stack.Push((child, childNode, 0));
-                    yield return index / (float)roots.Length;
-                }
+                var below = Below(root.transform, rootNode);
+                while (below.MoveNext())
+                    yield return done;
+            }
+        }
+
+        // What lies under a root's node, an object a step.
+        IEnumerator<float> Below(Transform root, int rootNode)
+        {
+            // Each level of the walk: an object's node and the next of its children to read.
+            var stack = new Stack<(Transform parent, int node, int next)>();
+            stack.Push((root, rootNode, 0));
+            while (stack.Count > 0)
+            {
+                var (parent, node, next) = stack.Pop();
+                // Destroyed between two steps: what lies under it is gone with it.
+                if (parent == null || next >= parent.childCount)
+                    continue;
+                stack.Push((parent, node, next + 1));
+                var child = parent.GetChild(next);
+                if (!child.gameObject.activeSelf)
+                    continue;
+                int childNode = Add(child, node);
+                if (childNode >= 0 && !Leaf(Result.Nodes[childNode]))
+                    stack.Push((child, childNode, 0));
+                yield return 0f;
             }
         }
 
@@ -96,7 +105,18 @@ namespace SashaRX.UnityMeshLab
             node.model = (transform.TryGetComponent<MeshRenderer>(out var own) && own.enabled) || transform.TryGetComponent<LODGroup>(out _);
             // A model's or open ground's colliders with those under it (nothing under them is read); a folder's own (its
             // children are nodes of their own).
-            if (Leaf(node))
+            AddColliders(node, transform);
+            if (node.model || node.openGround)
+                AddRenderers(node, transform);
+            Result.Nodes.Add(node);
+            Result.Objects.Add(transform);
+            return Result.Nodes.Count - 1;
+        }
+
+        void AddColliders(ProbeStructureNode node, Transform transform)
+        {
+            bool leaf = Leaf(node);
+            if (leaf)
             {
                 within.Clear();
                 transform.GetComponentsInChildren(false, colliders);
@@ -106,7 +126,7 @@ namespace SashaRX.UnityMeshLab
             node.colliders = 0;
             foreach (var collider in colliders)
             {
-                if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || Leaf(node) && IgnoredWithin(collider.transform, transform))
+                if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || leaf && IgnoredWithin(collider.transform, transform))
                     continue;
                 node.colliders++;
                 // Where it stands: a room whose collision is filed in a folder beside it finds it by its box.
@@ -117,11 +137,6 @@ namespace SashaRX.UnityMeshLab
                 node.hasColliderBounds = true;
                 node.colliderBoxes.Add(collider.bounds);
             }
-            if (node.model || node.openGround)
-                AddRenderers(node, transform);
-            Result.Nodes.Add(node);
-            Result.Objects.Add(transform);
-            return Result.Nodes.Count - 1;
         }
 
         void AddRenderers(ProbeStructureNode node, Transform transform)
@@ -193,9 +208,17 @@ namespace SashaRX.UnityMeshLab
         public static ProbeSceneStructureRead Read(Scene scene, ProbeSceneRules rules, ProbeStructureSettings settings = null)
         {
             var reading = new ProbeSceneStructureReading(scene, rules, settings);
-            var steps = reading.Steps();
-            while (steps.MoveNext()) { }
+            RunToEnd(reading.Steps());
             return reading.Result;
+        }
+
+        // Steps run in this call, one after another: the synchronous form of a reading made for a job's sliced stage.
+        internal static void RunToEnd(IEnumerator<float> steps)
+        {
+            while (steps.MoveNext())
+            {
+                // Each step does its own part; nothing waits between them.
+            }
         }
 
         // Where a player stands under a roof in a box (ProbeStructureSettings.MinPlayerShare), read through the physics of the
@@ -310,35 +333,19 @@ namespace SashaRX.UnityMeshLab
             Func<Bounds, float> playerShare, bool onWorker, Action<ProbeStructureReport> take)
         {
             var answered = new Dictionary<Bounds, float>();
-            for (int pass = 1; ; pass++)
+            ProbeStructureReport report = null;
+            for (int pass = 1; pass <= MaxAnalysePasses; pass++)
             {
-                // The pass's own copy and list: a worker left behind by a cancel writes to nothing the main thread reads.
-                var known = new Dictionary<Bounds, float>(answered);
-                var asked = new List<Bounds>();
-                Func<Bounds, float> share = null;
-                if (playerShare != null)
-                    share = box =>
-                    {
-                        if (known.TryGetValue(box, out float value))
-                            return value;
-                        asked.Add(box);
-                        return float.NaN;
-                    };
-                ProbeStructureReport report = null;
-                if (onWorker)
+                List<Bounds> asked = null;
+                var analysis = AnalysisPass(nodes, settings, playerShare == null ? null : answered, onWorker, (analysed, missing) =>
                 {
-                    var wait = UiJob.Wait("Analysing the structure", token => ProbeSceneStructure.Analyse(nodes, settings, share),
-                        analysed => report = analysed, .5f);
-                    while (wait.MoveNext())
-                        yield return wait.Current;
-                }
-                else
-                    report = ProbeSceneStructure.Analyse(nodes, settings, share);
-                if (asked.Count == 0 || pass >= MaxAnalysePasses)
-                {
-                    take(report);
-                    yield break;
-                }
+                    report = analysed;
+                    asked = missing;
+                });
+                while (analysis.MoveNext())
+                    yield return .5f * analysis.Current;
+                if (asked.Count == 0)
+                    break;
                 for (int i = 0; i < asked.Count; i++)
                 {
                     if (!answered.ContainsKey(asked[i]))
@@ -346,6 +353,35 @@ namespace SashaRX.UnityMeshLab
                     yield return .5f + .5f * (i + 1) / asked.Count;
                 }
             }
+            take(report);
+        }
+
+        // One pure pass of the analysis over the shares answered so far (null: the player's space is not read); take gets the
+        // report and the boxes it asked for that were not answered.
+        private static IEnumerator<float> AnalysisPass(IReadOnlyList<ProbeStructureNode> nodes, ProbeStructureSettings settings,
+            Dictionary<Bounds, float> answered, bool onWorker, Action<ProbeStructureReport, List<Bounds>> take)
+        {
+            // The pass's own copy and list: a worker left behind by a cancel writes to nothing the main thread reads.
+            var known = answered == null ? null : new Dictionary<Bounds, float>(answered);
+            var asked = new List<Bounds>();
+            Func<Bounds, float> share = null;
+            if (known != null)
+                share = box =>
+                {
+                    if (known.TryGetValue(box, out float value))
+                        return value;
+                    asked.Add(box);
+                    return float.NaN;
+                };
+            if (!onWorker)
+            {
+                take(ProbeSceneStructure.Analyse(nodes, settings, share), asked);
+                yield break;
+            }
+            var wait = UiJob.Wait("Analysing the structure", token => ProbeSceneStructure.Analyse(nodes, settings, share),
+                analysed => take(analysed, asked), .5f);
+            while (wait.MoveNext())
+                yield return wait.Current;
         }
 
         // A floor faces up at least this much (45°); a ray steps this far past what it met; the capsule's foot stands this far

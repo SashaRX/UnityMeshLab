@@ -202,8 +202,7 @@ namespace SashaRX.UnityMeshLab
         public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules, bool withinVolume = true)
         {
             List<(Transform zone, Bounds bounds)> zones = null;
-            var steps = ZoneBoxesSteps(scene, rules, read => zones = read, withinVolume);
-            while (steps.MoveNext()) { }
+            ProbeSceneStructureReader.RunToEnd(ZoneBoxesSteps(scene, rules, read => zones = read, withinVolume));
             return zones;
         }
 

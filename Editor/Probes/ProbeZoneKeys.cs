@@ -18,8 +18,7 @@ namespace SashaRX.UnityMeshLab
         public static List<Transform> ZoneObjects(Scene scene, ProbeSceneRules rules)
         {
             List<Transform> zones = null;
-            var steps = ZoneObjectsSteps(scene, rules, read => zones = read);
-            while (steps.MoveNext()) { }
+            ProbeSceneStructureReader.RunToEnd(ZoneObjectsSteps(scene, rules, read => zones = read));
             return zones;
         }
 
