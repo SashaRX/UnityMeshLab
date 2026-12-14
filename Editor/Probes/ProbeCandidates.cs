@@ -1101,13 +1101,15 @@ namespace SashaRX.UnityMeshLab
                             && !closing.Any(other => other.group == leaf.group && other.groupCenter == leaf.groupCenter))
                             closing.Add(leaf);
                     }
-                    // The framed object itself loses its furniture probes only as a panel: a cabinet standing in the doorway
-                    // closes it to the player but keeps its own probes.
-                    if (!closing.Contains(framed) && spans.Thin(framed, normal))
+                    // The framed object itself loses its furniture probes only as a panel in the opening's plane: a cabinet
+                    // standing in the doorway, or a thin object beside it whose box takes in the middle, keeps its own probes.
+                    if (!closing.Contains(framed) && Panel(framed))
                         closing.Add(framed);
                     return framed;
                 }
-                ProbeGeometrySource found = null;
+                // What the rays meet first; the first panel among it. A walkable opening is closed only by a panel across it: a
+                // wardrobe or a sofa in front of a doorway the player walks through leaves the opening its probes.
+                ProbeGeometrySource found = null, panel = null;
                 foreach (float u in new[] { .2f, .5f, .8f })
                 {
                     int hits = 0;
@@ -1122,14 +1124,16 @@ namespace SashaRX.UnityMeshLab
                         // A part of what closes it: a leaf's size, no wider than the opening and over half its height (each leaf of
                         // a double door). A sofa or a chair in front of the doorway is hit too, but stays furniture with its probes.
                         var part = sources[hit.source];
-                        if (ClosesOpening(part.groupBounds, wMax - wMin + grid.CellSize, top - bottom) && Panel(part)
-                            && !closing.Any(other => other.group == part.group && other.groupCenter == part.groupCenter))
+                        if (!ClosesOpening(part.groupBounds, wMax - wMin + grid.CellSize, top - bottom) || !Panel(part))
+                            continue;
+                        panel ??= part;
+                        if (!closing.Any(other => other.group == part.group && other.groupCenter == part.groupCenter))
                             closing.Add(part);
                     }
                     if (hits < 2)
                         return null;
                 }
-                return found;
+                return closedToPlayer ? panel ?? found : panel;
             }
         }
 

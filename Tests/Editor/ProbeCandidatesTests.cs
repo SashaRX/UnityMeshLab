@@ -332,11 +332,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 new ProbeGeometrySource { group = "Shutter", kind = ProbeGeometryClass.Architecture, moves = true },
                 // The shell not baked into the lightmaps never moves: a wall all the same.
                 new ProbeGeometrySource { group = "Partition", kind = ProbeGeometryClass.Architecture, architecture = true, moves = true },
+                // A wardrobe (tall furniture) is a wall; a stool is not, nor a wardrobe that opens.
+                new ProbeGeometrySource { group = "Wardrobe", kind = ProbeGeometryClass.Furniture, groupExtents = new Vector3(.6f, 1f, .3f), groupVolume = 1.44f },
+                new ProbeGeometrySource { group = "Stool", kind = ProbeGeometryClass.Furniture, groupExtents = new Vector3(.2f, .05f, .2f), groupVolume = .016f },
+                new ProbeGeometrySource { group = "SlidingWardrobe", kind = ProbeGeometryClass.Furniture, groupExtents = new Vector3(.6f, 1f, .3f), groupVolume = 1.44f, opens = true },
             };
             var walls = ProbeCandidateGenerator.SpacingWallFilter(sources, new ProbeCandidateSettings());
-            CollectionAssert.AreEqual(new[] { true, true, false, false, true }, Enumerable.Range(0, sources.Count).Select(walls.Accepts).ToArray());
+            CollectionAssert.AreEqual(new[] { true, true, false, false, true, true, false, false }, Enumerable.Range(0, sources.Count).Select(walls.Accepts).ToArray());
             var clear = ProbeCandidateGenerator.SpacingWallFilter(sources, new ProbeCandidateSettings { GlassIsolates = false });
-            CollectionAssert.AreEqual(new[] { true, false, false, false, true }, Enumerable.Range(0, sources.Count).Select(clear.Accepts).ToArray());
+            CollectionAssert.AreEqual(new[] { true, false, false, false, true, true, false, false }, Enumerable.Range(0, sources.Count).Select(clear.Accepts).ToArray());
         }
 
         // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.

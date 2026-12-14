@@ -48,6 +48,8 @@ namespace SashaRX.UnityMeshLab
             public string user;
             // An object's own geometry, its sources (ProbeRun.ProbeUsers; null: none): no wall for its own light.
             public HashSet<int> own;
+            // The filter of the lines past own, built by the first line (RayPastOwn).
+            public Func<int, bool> ownRays;
             // Of the last measure; corners: the probes of the place's tetrahedron.
             public bool inside;
             public float sunError, skyError, leak, score;
@@ -443,13 +445,21 @@ namespace SashaRX.UnityMeshLab
 
         // A line through the barrier that goes on through the object's own geometry (own): only another wall stops it, however
         // close to the object's own surface. With no geometry of its own the pass's one filter; with some, the barrier less the
-        // object's sources as a one-off managed filter (a few lines per object a measure).
+        // object's sources as a managed filter built once per object.
         internal static bool RayPastOwn(ProbeGeometryIndex geometry, Vector3 from, Vector3 direction, float distance, ProbeSourceFilter barrier,
             HashSet<int> own, out ProbeSurfaceHit hit)
         {
+            Func<int, bool> others = null;
+            return RayPastOwn(geometry, from, direction, distance, barrier, own, ref others, out hit);
+        }
+
+        // others: the filter of the object's lines, built by its first line and kept by the caller for the rest (Place.ownRays).
+        internal static bool RayPastOwn(ProbeGeometryIndex geometry, Vector3 from, Vector3 direction, float distance, ProbeSourceFilter barrier,
+            HashSet<int> own, ref Func<int, bool> others, out ProbeSurfaceHit hit)
+        {
             if (own == null || own.Count == 0)
                 return geometry.Ray(from, direction, distance, out hit, barrier);
-            Func<int, bool> others = barrier == null ? source => !own.Contains(source) : source => !own.Contains(source) && barrier.Accepts(source);
+            others ??= barrier == null ? source => !own.Contains(source) : source => !own.Contains(source) && barrier.Accepts(source);
             return geometry.Ray(from, direction, distance, out hit, others);
         }
 
@@ -475,7 +485,7 @@ namespace SashaRX.UnityMeshLab
                     sky += weights[k] * light.sky;
                     var direction = corners[k] - place.position;
                     if (direction.sqrMagnitude <= 1e-6f || _geometry == null
-                        || !RayPastOwn(_geometry, place.position, direction.normalized, direction.magnitude, _barrier, place.own, out var hit))
+                        || !RayPastOwn(_geometry, place.position, direction.normalized, direction.magnitude, _barrier, place.own, ref place.ownRays, out var hit))
                         continue;
                     leak += weights[k];
                     if (weights[k] <= heaviest)
