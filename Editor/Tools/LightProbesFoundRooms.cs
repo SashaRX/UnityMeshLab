@@ -334,7 +334,7 @@ namespace SashaRX.UnityMeshLab
                 kind = ProbeAreaKind.Rooms,
                 name = FoundAreaName,
                 // Each room in its shape: an L-shaped room's boxes do not reach over its neighbour.
-                boxes = fresh.Select(piece => new ProbeAreaBox { center = piece.box.center, size = piece.box.size }).ToList(),
+                boxes = fresh.Select(piece => new ProbeAreaBox { center = piece.box.center, size = piece.box.size, yaw = piece.box.yaw }).ToList(),
             });
             ChooseArea(set.areas.Count - 1);
             AreasChanged();
@@ -433,10 +433,8 @@ namespace SashaRX.UnityMeshLab
                 // The floor under its pieces, faint: where the room is, also from above.
                 foreach (var box in room.Boxes)
                 {
-                    float y = box.min.y + new ProbeRoomFinderSettings().WallMargin;
-                    var a = new Vector3(box.min.x, y, box.min.z) + lift;
-                    var b = new Vector3(box.max.x, y, box.max.z) + lift;
-                    Handles.DrawSolidRectangleWithOutline(new[] { a, new Vector3(a.x, a.y, b.z), b, new Vector3(b.x, a.y, a.z) },
+                    float y = box.center.y - box.size.y * .5f + new ProbeRoomFinderSettings().WallMargin + lift.y;
+                    Handles.DrawSolidRectangleWithOutline(box.Footprint(y),
                         new Color(color.r, color.g, color.b, picked ? .3f : .12f * color.a), Color.clear);
                 }
                 Handles.color = color;
@@ -445,11 +443,12 @@ namespace SashaRX.UnityMeshLab
                 // The picked room's boxes as wire boxes: its volume, from its floor to its ceiling.
                 if (picked)
                     foreach (var box in room.Boxes)
-                        Handles.DrawWireCube(box.center, box.size);
+                        using (new Handles.DrawingScope(color, box.Matrix))
+                            Handles.DrawWireCube(Vector3.zero, box.size);
                 if (anyPicked && !picked)
                     continue;
                 var labelled = room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box;
-                var at = new Vector3(labelled.center.x, labelled.min.y + new ProbeRoomFinderSettings().WallMargin + 1f, labelled.center.z);
+                var at = new Vector3(labelled.center.x, labelled.center.y - labelled.size.y * .5f + new ProbeRoomFinderSettings().WallMargin + 1f, labelled.center.z);
                 Handles.Label(at, $"{FoundRoomTitle(i)} · {room.Area:0} m²", FoundRoomLabel);
             }
         }

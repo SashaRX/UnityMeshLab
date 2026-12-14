@@ -174,7 +174,7 @@ namespace SashaRX.UnityMeshLab
         // An enabled volume can have no valid bounds: then nothing is calculated.
         public bool VolumeEnabled;
         // The calculation's volume (ProbeAreaKind.Volume): absent only if disabled and empty.
-        public List<Bounds> Volume = new List<Bounds>();
+        public List<ProbeTurnedBox> Volume = new List<ProbeTurnedBox>();
         // The pairs and names a problem lists before "and N more".
         public int Listed = 6;
     }

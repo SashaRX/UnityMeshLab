@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 new[] { new Vector3(10.05f, 1f, 0f), new Vector3(11f, 1.1f, 0f), new Vector3(50f, 1f, 0f), new Vector3(50.05f, 1f, 0f) });
             var off = Group("Probes_Off_GroupsTest", Vector3.zero, new[] { new Vector3(10f, 1f, 0f) });
             off.gameObject.SetActive(false);
-            var rooms = new List<(string room, Bounds box)> { ("Area_Lobby", new Bounds(new Vector3(10.5f, 1f, 0f), new Vector3(4f, 4f, 4f))) };
+            var rooms = new List<(string room, ProbeTurnedBox box)> { ("Area_Lobby", new Bounds(new Vector3(10.5f, 1f, 0f), new Vector3(4f, 4f, 4f))) };
 
             var groups = ProbeGroupsOverview.Read(scene, rooms);
             Assert.AreEqual(3, groups.Count);
@@ -58,7 +58,7 @@ namespace SashaRX.UnityMeshLab.Tests
             List<ProbeGroupInfo> read = null;
             ProbeSceneStructureReader.RunToEnd(ProbeGroupsOverview.GroupsSteps(scene, groups => read = groups));
             Assert.AreEqual(2, read.Count);
-            var rooms = new List<(string room, Bounds box)> { ("Area_Lobby", new Bounds(new Vector3(0f, 1f, 0f), Vector3.one)) };
+            var rooms = new List<(string room, ProbeTurnedBox box)> { ("Area_Lobby", new Bounds(new Vector3(0f, 1f, 0f), Vector3.one)) };
 
             Dictionary<ProbeGroupInfo, List<int>> copies = null;
             System.Threading.Tasks.Task.Run(() =>
@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 }
                 CollectionAssert.AreEqual(new[] { stays }, read.Select(info => info.group));
 
-                read = ProbeGroupsOverview.Read(scene, new List<(string room, Bounds box)>());
+                read = ProbeGroupsOverview.Read(scene, new List<(string room, ProbeTurnedBox box)>());
                 Assert.IsTrue(ProbeGroupsOverview.StillIn(scene, read));
                 SceneManager.MoveGameObjectToScene(stays.gameObject, other);
                 Assert.IsFalse(ProbeGroupsOverview.StillIn(scene, read), "A list with a group gone to another scene is read again");
@@ -121,7 +121,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var group = Group("Probes_ComponentOff_GroupsTest", Vector3.zero, new[] { Vector3.zero });
             group.enabled = false;
-            var info = ProbeGroupsOverview.Read(scene, new List<(string room, Bounds box)>()).Single(item => item.group == group);
+            var info = ProbeGroupsOverview.Read(scene, new List<(string room, ProbeTurnedBox box)>()).Single(item => item.group == group);
             Assert.IsFalse(info.active, "The component is off: not baked");
 
             var tool = new LightProbesTool();
@@ -133,7 +133,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AGroupWithoutProbesIsListedAtItsPlace()
         {
             var empty = Group("Probes_Empty_GroupsTest", new Vector3(3f, 4f, 5f), new Vector3[0]);
-            var info = ProbeGroupsOverview.Read(scene, new List<(string room, Bounds box)>()).Single(item => item.group == empty);
+            var info = ProbeGroupsOverview.Read(scene, new List<(string room, ProbeTurnedBox box)>()).Single(item => item.group == empty);
             Assert.AreEqual(0, info.Count);
             Assert.Less((new Vector3(3f, 4f, 5f) - info.bounds.center).magnitude, 1e-2f);
             Assert.IsEmpty(info.rooms);

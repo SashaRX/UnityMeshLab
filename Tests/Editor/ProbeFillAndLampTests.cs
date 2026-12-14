@@ -251,7 +251,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var scene = Hall(Matrix4x4.identity);
             var volume = new Bounds(new Vector3(4f, 1.5f, 4f), new Vector3(4f, 3f, 4f));
-            var settings = new ProbeCandidateSettings { FillSpacing = 2f, VolumeBoxes = new[] { volume } };
+            var settings = new ProbeCandidateSettings { FillSpacing = 2f, VolumeBoxes = new ProbeTurnedBox[] { volume } };
             var space = Space(scene);
             var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, settings, CancellationToken.None, out var geometry);
             var report = ProbeLayout.Run(space, geometry, scene.Sources, candidates, settings, new ProbeLayoutSettings(), Lightmapping.Tetrahedralize);

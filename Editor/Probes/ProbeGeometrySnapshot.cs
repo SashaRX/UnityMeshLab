@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
         private long _triangleCount;
         // Rooms given by a box, not by the hierarchy (ProbeRoomFinder's): a triangle under no room whose middle is in one is filed
         // under it, through a copy of its source made by AssignAreas.
-        private (string room, Bounds box)[] _areaBoxes;
+        private (string room, ProbeTurnedBox box)[] _areaBoxes;
         // Each box's room, as an index: a room of any shape is given by several boxes, and its copy of a source is one.
         private int[] _areaRooms;
         private readonly Dictionary<(int source, int room), int> _areaSources = new Dictionary<(int source, int room), int>();
@@ -136,21 +136,19 @@ namespace SashaRX.UnityMeshLab
         // that reaches into one is filed under it, triangle by triangle, when the triangles are built; a triangle in two rooms'
         // boxes (by a wall between them) goes to the room it is deepest in. On the main thread, after the geometry is added: the
         // sources' copies are made here, so building triangles on a worker changes nothing.
-        public void AssignAreas(IReadOnlyList<(string room, Bounds box)> rooms)
+        public void AssignAreas(IReadOnlyList<(string room, ProbeTurnedBox box)> rooms)
         {
             _areaSources.Clear();
             _areaBoxes = null;
             _areaRooms = null;
             if (rooms == null || rooms.Count == 0)
                 return;
-            _areaBoxes = new (string room, Bounds box)[rooms.Count];
+            _areaBoxes = new (string room, ProbeTurnedBox box)[rooms.Count];
             _areaRooms = new int[rooms.Count];
             var roomIndex = new Dictionary<string, int>();
             for (int i = 0; i < rooms.Count; i++)
             {
-                var box = rooms[i].box;
-                box.Expand(AreaBoxMargin * 2f);
-                _areaBoxes[i] = (rooms[i].room, box);
+                _areaBoxes[i] = (rooms[i].room, rooms[i].box.Grown(AreaBoxMargin));
                 if (!roomIndex.TryGetValue(rooms[i].room, out int room))
                     roomIndex.Add(rooms[i].room, room = roomIndex.Count);
                 _areaRooms[i] = room;
@@ -214,11 +212,13 @@ namespace SashaRX.UnityMeshLab
         // mountain, no road), or when at least half of it stands in the room's box grown by HandOverReach (a wall or a slab of
         // the room, the building's shell cut into pieces); the room takes them when together they span at least HandOverShare
         // of its box. Each such room with its box grown round those pieces, for AssignAreas to file them under it as its shell.
-        public List<(string room, Bounds box)> BareRooms(IEnumerable<(string room, Bounds box)> rooms)
+        public List<(string room, ProbeTurnedBox box)> BareRooms(IEnumerable<(string room, ProbeTurnedBox box)> rooms)
         {
-            var bare = new List<(string room, Bounds box)>();
+            var bare = new List<(string room, ProbeTurnedBox box)>();
             var shelled = Shelled();
-            var wanted = rooms.Where(room => !shelled.Contains(room.room) && Volume(room.box) > 0f).ToList();
+            // A turned box is a found room's, found by its walls: never bare.
+            var wanted = rooms.Where(room => !room.box.Turned && !shelled.Contains(room.room) && room.box.Volume > 0f)
+                .Select(room => (room.room, box: room.box.Bounds)).ToList();
             if (wanted.Count == 0)
                 return bare;
             var pieces = new List<Bounds>();
@@ -313,10 +313,11 @@ namespace SashaRX.UnityMeshLab
         // every room's box: up and down count that much less, so a floor by a wall goes by the walls.
         private const float FloorAllowance = .5f;
 
-        private static float Depth(Bounds box, Vector3 point)
+        private static float Depth(ProbeTurnedBox box, Vector3 point)
         {
-            var min = point - box.min;
-            var max = box.max - point;
+            var local = box.Local(point);
+            var min = local + box.Extents;
+            var max = box.Extents - local;
             float across = Mathf.Min(Mathf.Min(min.x, max.x), Mathf.Min(min.z, max.z));
             return Mathf.Min(across, Mathf.Min(min.y, max.y) + FloorAllowance);
         }
@@ -363,14 +364,10 @@ namespace SashaRX.UnityMeshLab
                 return false;
             // A piece inside one of its own room's boxes is that room's, whatever other box holds it too. A piece whose middle
             // is in no room (a slab under a U, its middle between the arms) is shared out to every room it reaches.
-            var bounds = new Bounds(a, Vector3.zero);
-            bounds.Encapsulate(b);
-            bounds.Encapsulate(c);
             for (int box = 0; box < _areaBoxes.Length; box++)
             {
                 var own = _areaBoxes[box].box;
-                if (_areaRooms[box] == filedRoom && own.min.x <= bounds.min.x && own.min.y <= bounds.min.y && own.min.z <= bounds.min.z
-                    && own.max.x >= bounds.max.x && own.max.y >= bounds.max.y && own.max.z >= bounds.max.z)
+                if (_areaRooms[box] == filedRoom && own.Contains(a) && own.Contains(b) && own.Contains(c))
                     return false;
             }
             for (int box = 0; box < _areaBoxes.Length; box++)
@@ -379,30 +376,37 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
+        // In the box's own frame: a turned box (a found room at a slant) cuts along its own sides.
         private bool Overlaps(int box, Vector3 a, Vector3 b, Vector3 c)
         {
-            var bounds = _areaBoxes[box].box;
-            var clip = new Vector4(bounds.min.x + ShareInset, bounds.max.x - ShareInset, bounds.min.z + ShareInset, bounds.max.z - ShareInset);
+            var frame = _areaBoxes[box].box;
+            var half = frame.Extents;
+            var clip = new Vector4(-half.x + ShareInset, half.x - ShareInset, -half.z + ShareInset, half.z - ShareInset);
             if (clip.x >= clip.y || clip.z >= clip.w)
                 return false;
-            if (Mathf.Max(a.y, Mathf.Max(b.y, c.y)) < bounds.min.y || Mathf.Min(a.y, Mathf.Min(b.y, c.y)) > bounds.max.y)
+            Vector3 la = frame.Local(a), lb = frame.Local(b), lc = frame.Local(c);
+            if (Mathf.Max(la.y, Mathf.Max(lb.y, lc.y)) < -half.y || Mathf.Min(la.y, Mathf.Min(lb.y, lc.y)) > half.y)
                 return false;
-            return ClipY(ClipXZ(new List<Vector3> { a, b, c }, clip), bounds.min.y, bounds.max.y).Count >= 3;
+            return ClipY(ClipXZ(new List<Vector3> { la, lb, lc }, clip), -half.y, half.y).Count >= 3;
         }
 
         // The parts of a large piece in each room's boxes, filed under the rooms (where two boxes overlap, by a wall or where
         // one room's boxes meet, the part is in both).
         private void AddParts(List<ProbeTriangle> result, int source, Vector3 a, Vector3 b, Vector3 c, Vector3 normal)
         {
-            float minY = Mathf.Min(a.y, Mathf.Min(b.y, c.y)), maxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
             for (int box = 0; box < _areaBoxes.Length; box++)
             {
-                var bounds = _areaBoxes[box].box;
-                if (maxY < bounds.min.y || minY > bounds.max.y || !_areaSources.TryGetValue((source, _areaRooms[box]), out int copy))
+                // In the box's own frame, back to the world after the cut.
+                var frame = _areaBoxes[box].box;
+                var half = frame.Extents;
+                Vector3 la = frame.Local(a), lb = frame.Local(b), lc = frame.Local(c);
+                float minY = Mathf.Min(la.y, Mathf.Min(lb.y, lc.y)), maxY = Mathf.Max(la.y, Mathf.Max(lb.y, lc.y));
+                if (maxY < -half.y || minY > half.y || !_areaSources.TryGetValue((source, _areaRooms[box]), out int copy))
                     continue;
                 // Cut to the box up and down too: a piece through two storeys gives each room only its own storey's part.
-                var piece = ClipY(ClipXZ(new List<Vector3> { a, b, c }, new Vector4(bounds.min.x, bounds.max.x, bounds.min.z, bounds.max.z)),
-                    bounds.min.y, bounds.max.y);
+                var piece = ClipY(ClipXZ(new List<Vector3> { la, lb, lc }, new Vector4(-half.x, half.x, -half.z, half.z)), -half.y, half.y);
+                for (int i = 0; i < piece.Count; i++)
+                    piece[i] = frame.World(piece[i]);
                 for (int i = 1; i + 1 < piece.Count; i++)
                 {
                     if (Vector3.Cross(piece[i] - piece[0], piece[i + 1] - piece[0]).sqrMagnitude < 1e-12f)

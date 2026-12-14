@@ -126,7 +126,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 purpose = ProbeCandidatePurpose.OutdoorLow, origin = ProbeDraftOrigin.Generated });
             draft.deleted.Add(new Vector3(3f, 1f, 1f));
 
-            var (kept, refused, replaced, neighbours) = draft.BesideRooms(new[] { ("A", new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(5f, 3f, 5f))) });
+            var (kept, refused, replaced, neighbours) = draft.BesideRooms(new[] { (room: "A", box: (ProbeTurnedBox)new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(5f, 3f, 5f))) });
 
             CollectionAssert.AreEquivalent(new[] { new Vector3(2f, 1f, 1f), new Vector3(21f, 1f, 1f) }, kept.Select(probe => probe.position));
             CollectionAssert.IsSubsetOf(new[] { new Vector3(2f, 1f, 2f), new Vector3(3f, 1f, 1f), new Vector3(2f, 1f, 1f) }, refused);
@@ -145,8 +145,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var draft = Draft();
             var both = new[] { "Area_A", "Area_B" };
             var justA = new[] { "Area_A" };
-            var boxA = ("Area_A", new Bounds(new Vector3(2f, 1.35f, 1.5f), new Vector3(4.4f, 3.1f, 3.4f)));
-            var boxB = ("Area_B", new Bounds(new Vector3(2f, 1.35f, 4.8f), new Vector3(4.4f, 3.1f, 3.2f)));
+            var boxA = (room: "Area_A", box: (ProbeTurnedBox)new Bounds(new Vector3(2f, 1.35f, 1.5f), new Vector3(4.4f, 3.1f, 3.4f)));
+            var boxB = (room: "Area_B", box: (ProbeTurnedBox)new Bounds(new Vector3(2f, 1.35f, 4.8f), new Vector3(4.4f, 3.1f, 3.2f)));
             draft.TakeResult(Calculate(true, 1f, both), rooms: new[] { boxA, boxB });
             var oldA = OuterFace().Where(probe => probe.position.z < 0f).Select(probe => probe.position).ToList();
             var neighbour = NeighbourSnapshot();
@@ -284,7 +284,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AResultReplacesOnlyRoomsThatFinishedCalculation()
         {
             var draft = Draft();
-            var boxes = new List<(string room, Bounds box)> { Room("A", 1f), Room("B", 5f), Room("C", 9f) };
+            var boxes = new List<(string room, ProbeTurnedBox box)> { Room("A", 1f), Room("B", 5f), Room("C", 9f) };
             var result = new ProbeRunResult { RoomBoxes = boxes };
             draft.TakeResult(new[] { Outside(1f), Outside(5f, "B"), Outside(9f, "C") }, rooms: result.CompletedRoomBoxes(boxes));
             result.Rooms = new List<ProbeRoomRun> { new ProbeRoomRun { Zone = "A" }, new ProbeRoomRun { Zone = "B", Error = "Failed" } };
@@ -303,7 +303,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { 5.1f, 5.5f }, draft.probes.Select(probe => probe.position.x));
         }
 
-        private static (string room, Bounds box) Room(string name, float x) =>
+        private static (string room, ProbeTurnedBox box) Room(string name, float x) =>
             (name, new Bounds(Vector3.right * x, Vector3.one * 8f));
 
         private static ProbeCandidate Outside(float x, string room = "A", float? jambX = null) => new ProbeCandidate

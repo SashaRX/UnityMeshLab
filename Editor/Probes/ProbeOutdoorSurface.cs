@@ -248,7 +248,7 @@ namespace SashaRX.UnityMeshLab
         public List<(Vector3 point, int span)> CornerPoints { get; } = new List<(Vector3 point, int span)>();
 
         private float _originX, _originZ;
-        private IReadOnlyList<ProbeBox> _excluded, _volume;
+        private IReadOnlyList<ProbeTurnedBox> _excluded, _volume;
         // How many times a NavMesh triangle was found over a column of the region; zero is no NavMesh here.
         private int _navMeshColumns;
         // Floors under the NavMesh's unwalkable part (ProbeNavMeshCapture.Unwalkable): no walk goes in, none is reachable.
@@ -302,7 +302,7 @@ namespace SashaRX.UnityMeshLab
         // interiors: boxes of the rooms calculated as interiors.
         // excluded: the boxes of Exclude areas among the interiors: they stay closed when nothing is over them.
         public static ProbeOutdoorSurface Build(ProbeGeometryIndex colliders, ProbeBox region, IReadOnlyList<ProbeTriangle> navMesh,
-            IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel, IReadOnlyList<ProbeBox> excluded = null, IReadOnlyList<ProbeBox> volume = null)
+            IReadOnlyList<ProbeTurnedBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel, IReadOnlyList<ProbeTurnedBox> excluded = null, IReadOnlyList<ProbeTurnedBox> volume = null)
         {
             float size = settings.ColumnSize;
             var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = size, _excluded = excluded, _volume = volume };
@@ -357,7 +357,7 @@ namespace SashaRX.UnityMeshLab
         // keeps its box for its own calculation. On a worker, before MarkCover.
         public const float RoomProbeReach = 4f;
 
-        public int OpenWithoutRoomProbes(IEnumerable<Vector3> roomProbes, IReadOnlyList<Bounds> calculated, CancellationToken cancel)
+        public int OpenWithoutRoomProbes(IEnumerable<Vector3> roomProbes, IReadOnlyList<ProbeTurnedBox> calculated, CancellationToken cancel)
         {
             if (calculated == null || calculated.Count == 0)
                 return 0;
@@ -943,7 +943,7 @@ namespace SashaRX.UnityMeshLab
             return Mathf.Min(Mathf.Abs(rise - bySlopeA), Mathf.Abs(rise - bySlopeB)) <= settings.StepHeight;
         }
 
-        private void Cast(ProbeGeometryIndex colliders, IReadOnlyList<ProbeBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel)
+        private void Cast(ProbeGeometryIndex colliders, IReadOnlyList<ProbeTurnedBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             float minUp = Mathf.Cos(settings.MaxSlope * Mathf.Deg2Rad) - 1e-4f;
             float top = Region.max.y + 1f, bottom = Region.min.y - 1f;
@@ -971,12 +971,12 @@ namespace SashaRX.UnityMeshLab
             Spans = spans.ToArray();
         }
 
-        private static bool Inside(IReadOnlyList<ProbeBox> boxes, Vector3 point)
+        private static bool Inside(IReadOnlyList<ProbeTurnedBox> boxes, Vector3 point)
         {
             if (boxes == null)
                 return false;
             for (int i = 0; i < boxes.Count; i++)
-                if (boxes[i].ContainsXZ(point) && point.y >= boxes[i].min.y && point.y <= boxes[i].max.y)
+                if (boxes[i].Contains(point))
                     return true;
             return false;
         }

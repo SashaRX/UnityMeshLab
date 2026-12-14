@@ -327,7 +327,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var geometry = scene.Build();
             var excluded = new ProbeBox(new Vector3(.4f, 0f, -.1f), new Vector3(.6f, 1f, .1f));
             var surface = ProbeOutdoorSurface.Build(geometry, new ProbeBox(new Vector3(-1f, -1f, -1f), new Vector3(2f, 3f, 1f)),
-                null, null, settings, CancellationToken.None, new[] { excluded });
+                null, null, settings, CancellationToken.None, new ProbeTurnedBox[] { excluded });
             var probes = new List<ProbeCandidate> { Probe(0f), Probe(1f) };
             var original = Accepted(probes);
             var optimizer = Optimizer(settings, geometry: geometry, surface: surface);

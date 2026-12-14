@@ -146,7 +146,7 @@ namespace SashaRX.UnityMeshLab
         public IReadOnlyList<string> Zones;
         // The rooms a rooms run took, each in the box it was read in when the run started (a run finds a room by its name, the
         // first of that name): what Take Result replaces. Null for an open space, or when the tab did not record them.
-        public List<(string room, Bounds box)> RoomBoxes;
+        public List<(string room, ProbeTurnedBox box)> RoomBoxes;
         // The space, geometry and colliders of the run; of the last room calculated when the rooms went one at a time.
         public ProbeSpaceAnalysis Analysis;
         public ProbeGeometryIndex Geometry;
@@ -177,14 +177,14 @@ namespace SashaRX.UnityMeshLab
         // Whether glass separated light in this run's checks; a draft measured against it goes by the same.
         public bool GlassIsolates = true;
         // The boxes of the calculation's volume in this run; null when the scene had none. A draft is measured within the same.
-        public Bounds[] VolumeBoxes;
+        public ProbeTurnedBox[] VolumeBoxes;
 
-        public List<(string room, Bounds box)> CompletedRoomBoxes(List<(string room, Bounds box)> requested)
+        public List<(string room, ProbeTurnedBox box)> CompletedRoomBoxes(List<(string room, ProbeTurnedBox box)> requested)
         {
             if (Rooms == null)
                 return requested;
             var completed = new HashSet<string>(Rooms.Where(room => room.Error == null).Select(room => room.Zone));
-            return requested?.Where(room => completed.Contains(room.room)).ToList() ?? new List<(string, Bounds)>();
+            return requested?.Where(room => completed.Contains(room.room)).ToList() ?? new List<(string room, ProbeTurnedBox box)>();
         }
 
         // The geometry around every probe of the result, to pick a surface or inspect a probe against; null when the rooms went one
@@ -245,7 +245,7 @@ namespace SashaRX.UnityMeshLab
         // by several boxes of its name): the geometry under no room is filed under the room whose box it stands in
         // (ProbeGeometrySnapshot.AssignAreas). They can be among zones, each as the box around its boxes.
         public ProbeRun(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones, ProbeLayout.Tetrahedralizer tetrahedralize,
-            IReadOnlyList<(string room, Bounds box)> boxRooms = null)
+            IReadOnlyList<(string room, ProbeTurnedBox box)> boxRooms = null)
         {
             _scene = scene;
             // Rooms by their keys: two buildings may each hold a room of one name.
@@ -256,30 +256,30 @@ namespace SashaRX.UnityMeshLab
             _boxRooms = boxRooms?.ToList();
         }
 
-        private readonly List<(string room, Bounds box)> _boxRooms;
+        private readonly List<(string room, ProbeTurnedBox box)> _boxRooms;
 
         // The rooms of the scene by their keys with their boxes, the rooms given by a box among them (a scene's room of the
         // name first).
         private Dictionary<string, Bounds> SceneZones() => SceneZones(out _);
 
         // shapesOf: the boxes of each room given by boxes that was taken (none of the scene's rooms has its name).
-        private Dictionary<string, Bounds> SceneZones(out Dictionary<string, List<Bounds>> shapesOf)
+        private Dictionary<string, Bounds> SceneZones(out Dictionary<string, List<ProbeTurnedBox>> shapesOf)
         {
-            shapesOf = new Dictionary<string, List<Bounds>>();
+            shapesOf = new Dictionary<string, List<ProbeTurnedBox>>();
             var zones = ProbeSceneCapture.Zones(_scene, _rules);
             if (_boxRooms != null)
             {
                 var around = new Dictionary<string, Bounds>();
-                var shapes = new Dictionary<string, List<Bounds>>();
+                var shapes = new Dictionary<string, List<ProbeTurnedBox>>();
                 foreach (var (room, box) in _boxRooms)
                 {
                     if (around.TryGetValue(room, out var bounds))
-                        bounds.Encapsulate(box);
+                        bounds.Encapsulate(box.Bounds);
                     else
-                        bounds = box;
+                        bounds = box.Bounds;
                     around[room] = bounds;
                     if (!shapes.TryGetValue(room, out var shape))
-                        shapes[room] = shape = new List<Bounds>();
+                        shapes[room] = shape = new List<ProbeTurnedBox>();
                     shape.Add(box);
                 }
                 // In the volume by the boxes of its shape, as the tab chose it (ProbeRoomFinder.Unnamed): an L-shaped room's
@@ -330,7 +330,7 @@ namespace SashaRX.UnityMeshLab
         // room, the draft's kept probes; a new probe of a room not calculated within ProbeDraft.NeighbourReach of them is not taken.
         public static ProbeRun Calculation(Scene scene, ProbeSceneRules rules, ProbeRunSettings settings, IEnumerable<string> zones,
             ProbeSceneRules openSpaceRules, ProbeOutdoorSettings openSpace, IEnumerable<Transform> within, ProbeLayout.Tetrahedralizer tetrahedralize,
-            IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, Bounds box)> boxRooms = null,
+            IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, ProbeTurnedBox box)> boxRooms = null,
             IEnumerable<Vector3> refused = null, IReadOnlyDictionary<string, List<(Vector3 position, bool opening)>> keptIfFailed = null,
             IReadOnlyDictionary<string, List<Vector3>> neighbours = null)
         {
@@ -751,16 +751,15 @@ namespace SashaRX.UnityMeshLab
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
             // The moving objects over the region and in no room's box: theirs is the open space's; fixed, as the rooms' probes.
             var centres = (_spaceOnly ? new List<ProbeMovingCentre>() : ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing))
-                .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.ContainsXZ(centre.position)
-                    && centre.position.y >= box.min.y && centre.position.y <= box.max.y)).ToList();
+                .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
             // The boxes of the rooms calculated before the open space in this run: what their calculation left is the open space's.
             // A room given by boxes by the boxes of its shape, not their bounds: an L-shaped room round a room not calculated
             // leaves that room's places closed.
-            Dictionary<string, List<Bounds>> shapesOf = null;
+            Dictionary<string, List<ProbeTurnedBox>> shapesOf = null;
             var sceneZones = _zones != null && _zones.Length > 0 ? SceneZones(out shapesOf) : null;
-            var calculated = sceneZones == null ? new List<Bounds>() : _zones.Where(sceneZones.ContainsKey)
-                .SelectMany(name => shapesOf.TryGetValue(name, out var shape) ? shape : new List<Bounds> { sceneZones[name] }).ToList();
+            var calculated = sceneZones == null ? new List<ProbeTurnedBox>() : _zones.Where(sceneZones.ContainsKey)
+                .SelectMany(name => shapesOf.TryGetValue(name, out var shape) ? shape : new List<ProbeTurnedBox> { sceneZones[name] }).ToList();
             var roomProbes = _roomProbes;
             var token = _cancel.Token;
             var work = Task.Run(() =>
@@ -1221,13 +1220,13 @@ namespace SashaRX.UnityMeshLab
             // (ProbeGeometrySnapshot.OwnShells), else those under no room that make its box (BareRooms). Walls reaching past
             // the region widen it, and the scene is read again over the wider one: the grid, the colliders and the lamps cover
             // the whole shell (Codex, PR 881).
-            var named = names.Where(sceneZones.ContainsKey).Select(name => (name, zones[name])).ToList();
-            snapshot.OwnShells(named.Select(room => room.name));
+            var named = names.Where(sceneZones.ContainsKey).Select(name => (room: name, box: (ProbeTurnedBox)zones[name])).ToList();
+            snapshot.OwnShells(named.Select(room => room.room));
             var bare = snapshot.BareRooms(named);
             var wider = region;
             foreach (var (_, box) in bare)
             {
-                var around = box;
+                var around = box.Bounds;
                 around.Expand(_settings.Margin * 2f);
                 wider.Encapsulate(around);
             }
@@ -1235,12 +1234,12 @@ namespace SashaRX.UnityMeshLab
             {
                 region = wider;
                 snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize);
-                snapshot.OwnShells(named.Select(room => room.name));
+                snapshot.OwnShells(named.Select(room => room.room));
                 bare = snapshot.BareRooms(named);
             }
             var assigned = _boxRooms != null
-                ? _boxRooms.Where(shape => region.Intersects(shape.box) && !sceneZones.ContainsKey(shape.room)).ToList()
-                : new List<(string room, Bounds box)>();
+                ? _boxRooms.Where(shape => shape.box.Intersects(region) && !sceneZones.ContainsKey(shape.room)).ToList()
+                : new List<(string room, ProbeTurnedBox box)>();
             assigned.AddRange(bare);
             if (assigned.Count > 0)
                 snapshot.AssignAreas(assigned);

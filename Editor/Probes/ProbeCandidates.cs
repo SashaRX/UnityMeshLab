@@ -168,7 +168,7 @@ namespace SashaRX.UnityMeshLab
         // room (metres; 0: no fill). Off here, on in ProbeRunSettings: the stages before it are tested without it.
         public float FillSpacing;
         // Immutable by convention during a run: null is unrestricted, an empty array allows no positions.
-        public Bounds[] VolumeBoxes;
+        public ProbeTurnedBox[] VolumeBoxes;
         public bool InVolume(Vector3 point) => VolumeBoxes == null || Array.Exists(VolumeBoxes, box => box.Contains(point));
         // The places tried are a plan lattice of this step at SliceHeight over the local floor (and every FillSpacing above it
         // in a tall space), at least FillClearance from every surface.

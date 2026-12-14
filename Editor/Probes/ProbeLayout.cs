@@ -203,7 +203,7 @@ namespace SashaRX.UnityMeshLab
         // spec §9 on a given set (an edited draft): coverage and isolation at the use points, nothing added or removed. probes:
         // the set as Accepted candidates, plus the neighbours' Context ones from the calculation.
         public static ProbeLayoutReport Measure(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> probes,
-            ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, IReadOnlyList<Bounds> volume = null)
+            ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, IReadOnlyList<ProbeTurnedBox> volume = null)
         {
             var report = new ProbeLayoutReport();
             var barrier = Barrier(space, sources, report, settings);

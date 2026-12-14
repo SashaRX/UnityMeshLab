@@ -67,7 +67,7 @@ namespace SashaRX.UnityMeshLab
             groupsStale = false;
             groupsReadAt = now;
             groupsVersion = Undo.GetCurrentGroup();
-            var rooms = roomBoxes.Select(pair => (pair.Key, pair.Value)).ToList();
+            var rooms = roomBoxes.Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList();
             if (inGui)
             {
                 groupsQueued = rooms;
@@ -82,7 +82,7 @@ namespace SashaRX.UnityMeshLab
 
         // The rooms a frame asked the groups' read for, until the read starts; the job reading them; one whose answer is not taken
         // (the tab left, the rooms forgotten) until it is over; the user cancelled the last read.
-        List<(string, Bounds)> groupsQueued;
+        List<(string room, ProbeTurnedBox box)> groupsQueued;
         Scene groupsQueuedScene;
         UiJob groupsJob, groupsDropped;
         bool groupsDeclined;
@@ -131,7 +131,7 @@ namespace SashaRX.UnityMeshLab
         // The groups read as the tab's job: their components and probes a few a step on the main thread, the rooms they stand in
         // and the probes they share on a worker. What it read is taken only in the scene it read and while no read in one call
         // or leaving the tab dropped it. False when another job holds the strip.
-        bool ReadGroupsInSteps(List<(string, Bounds)> rooms)
+        bool ReadGroupsInSteps(List<(string room, ProbeTurnedBox box)> rooms)
         {
             var scene = groupsQueuedScene;
             List<ProbeGroupInfo> read = null;
@@ -363,7 +363,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             // Read afresh: the cached list may be a second and a half old (a group just switched off).
             int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
-                Zones().Select(pair => (pair.Key, pair.Value)).ToList()));
+                Zones().Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList()));
             SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);
             groupInfos = null;
             SceneView.RepaintAll();

@@ -19,8 +19,8 @@ namespace SashaRX.UnityMeshLab.Tests
             return box;
         }
 
-        static readonly (string room, Bounds box)[] LInTwoBoxes = { ("L", Box(0f, 0f, 12f, 6f)), ("L", Box(0f, 6f, 6f, 12f)) };
-        static readonly (string room, Bounds box) Corner = ("Corner", Box(6f, 6f, 12f, 12f));
+        static readonly (string room, ProbeTurnedBox box)[] LInTwoBoxes = { ("L", Box(0f, 0f, 12f, 6f)), ("L", Box(0f, 6f, 6f, 12f)) };
+        static readonly (string room, ProbeTurnedBox box) Corner = ("Corner", Box(6f, 6f, 12f, 12f));
 
         static ProbeGeometrySnapshot Mesh(Vector3[] vertices, int[] triangles)
         {
@@ -58,7 +58,7 @@ namespace SashaRX.UnityMeshLab.Tests
             // The defect: one box around the L holds the corner room too, and the room given first took every piece in both.
             var inCorner = new Vector3(9f, 0f, 9f);
             var around = Pieces(new[] { inCorner });
-            around.AssignAreas(new List<(string room, Bounds box)> { ("L", Box(0f, 0f, 12f, 12f)), Corner });
+            around.AssignAreas(new List<(string room, ProbeTurnedBox box)> { ("L", Box(0f, 0f, 12f, 12f)), Corner });
             TestContext.WriteLine($"One box around the L: the corner's floor goes to {Areas(around)[0]}.");
 
             var shaped = Pieces(new[] { inCorner });
@@ -142,7 +142,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             // A U: arms [0, 3] and [9, 12] along z [0, 10], a base [0, 12] × [10, 13]; one 12 × 13 slab in two triangles whose
             // middles fall between the arms, in no room.
-            var u = new List<(string room, Bounds box)> { ("U", Box(0f, 0f, 3f, 10f)), ("U", Box(9f, 0f, 12f, 10f)), ("U", Box(0f, 10f, 12f, 13f)) };
+            var u = new List<(string room, ProbeTurnedBox box)> { ("U", Box(0f, 0f, 3f, 10f)), ("U", Box(9f, 0f, 12f, 10f)), ("U", Box(0f, 10f, 12f, 13f)) };
             var snapshot = Mesh(new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 13f), new Vector3(12f, 0f, 0f), new Vector3(12f, 0f, 13f) },
                 new[] { 0, 1, 2, 2, 1, 3 });
             snapshot.AssignAreas(u);
@@ -151,6 +151,24 @@ namespace SashaRX.UnityMeshLab.Tests
             TestContext.WriteLine($"Slab 156 m² under a U of 3 boxes: {inU:0.0} m² filed under the U.");
             Assert.Greater(inU, 3f * 10f * 2f + 12f * 3f, "Every place of the U has its floor.");
             Assert.AreEqual(156f, triangles.Where(triangle => AreaOf(snapshot, triangle) == null).Sum(triangle => triangle.Area), .01f);
+        }
+
+        [Test]
+        public void ATurnedRoomIsFiledTheSlabUnderItsOwnBoxOnly()
+        {
+            // A room 8 × 4 m turned 30° over a slab of 30 × 30 m: the slab reaches past it (ShareInset), so the room is filed the
+            // part of the slab in its turned box, never the corners of the box around it.
+            var room = new ProbeTurnedBox(new Vector3(0f, 1.5f, 0f), new Vector3(8.6f, 3.6f, 4.6f), 30f);
+            var snapshot = Mesh(new[] { new Vector3(-15f, 0f, -15f), new Vector3(-15f, 0f, 15f), new Vector3(15f, 0f, -15f), new Vector3(15f, 0f, 15f) },
+                new[] { 0, 1, 2, 2, 1, 3 });
+            snapshot.AssignAreas(new[] { (room: "Turned", box: room) });
+            var filed = Build(snapshot).Where(triangle => AreaOf(snapshot, triangle) == "Turned").ToList();
+            Assert.IsNotEmpty(filed);
+            var grown = room.Grown(ProbeGeometrySnapshot.AreaBoxMargin + 1e-3f);
+            foreach (var triangle in filed)
+                foreach (var corner in new[] { triangle.a, triangle.b, triangle.c })
+                    Assert.IsTrue(grown.Contains(corner), $"The room's part stays in its turned box: {corner}.");
+            Assert.AreEqual((8.6f + .1f) * (4.6f + .1f), filed.Sum(triangle => triangle.Area), .05f, "The whole footprint of its box, no more.");
         }
 
         [Test]
@@ -163,7 +181,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 box.SetMinMax(new Vector3(x0 - .3f, y0 - .3f, -.3f), new Vector3(x1 + .3f, y0 + 3.3f, 6.3f));
                 return box;
             }
-            var rooms = new List<(string room, Bounds box)> { ("A", Storey(0f, 6f, 0f)), ("B", Storey(6f, 12f, 0f)), ("Up", Storey(0f, 12f, 3.2f)) };
+            var rooms = new List<(string room, ProbeTurnedBox box)> { ("A", Storey(0f, 6f, 0f)), ("B", Storey(6f, 12f, 0f)), ("Up", Storey(0f, 12f, 3.2f)) };
             var snapshot = Mesh(new[] { new Vector3(0f, 0f, 3f), new Vector3(0f, 6f, 3f), new Vector3(12f, 0f, 3f), new Vector3(12f, 6f, 3f) },
                 new[] { 0, 1, 2, 2, 1, 3 });
             snapshot.AssignAreas(rooms);
@@ -174,7 +192,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotEmpty(parts, room);
                 foreach (var triangle in parts)
                     foreach (var corner in new[] { triangle.a, triangle.b, triangle.c })
-                        Assert.IsTrue(corner.y >= box.min.y - .06f && corner.y <= box.max.y + .06f, $"{room}'s part stays in its storey: {corner}.");
+                        Assert.IsTrue(corner.y >= box.Bounds.min.y - .06f && corner.y <= box.Bounds.max.y + .06f, $"{room}'s part stays in its storey: {corner}.");
             }
         }
 
@@ -262,7 +280,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var other = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(5.5f, 3f, 5.5f));
             Block(snapshot, "Area_Walled/Shell", other, "Area_Walled", ProbeGeometryClass.Architecture);
 
-            var bare = snapshot.BareRooms(new[] { ("Area_Service", props), ("Area_Walled", other) });
+            var bare = snapshot.BareRooms(new[] { (room: "Area_Service", box: (ProbeTurnedBox)props), (room: "Area_Walled", box: (ProbeTurnedBox)other) });
 
             Assert.AreEqual(1, bare.Count, "Only the room with no shell of its own");
             Assert.AreEqual("Area_Service", bare[0].room);
@@ -300,7 +318,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeGeometryClass.Furniture, KindOf("Univer/Area_0_1/StaticProps/Crate"), "small: furniture");
             Assert.AreEqual(ProbeGeometryClass.Furniture, KindOf("Univer/Area_0_1/StaticProps/Desk"), "small: furniture");
             Assert.AreEqual(ProbeGeometryClass.Furniture, KindOf("Area_Walled/Rug"), "a room with walls of its own keeps its rules");
-            Assert.IsEmpty(snapshot.BareRooms(new[] { ("Area_0_1", new Bounds(Vector3.up * 1.5f, new Vector3(8f, 3f, 6f))) }), "shelled now");
+            Assert.IsEmpty(snapshot.BareRooms(new[] { (room: "Area_0_1", box: (ProbeTurnedBox)new Bounds(Vector3.up * 1.5f, new Vector3(8f, 3f, 6f))) }), "shelled now");
         }
 
         // Level_Plan's Area_1_0_Roof and Area_6_0: the building's shell is cut into many pieces under no room, none of them
@@ -319,7 +337,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Block(snapshot, "Neighbour/Wall", new Bounds(new Vector3(30f, 1.5f, 0f), new Vector3(.2f, 3f, 6f)), null, ProbeGeometryClass.Furniture);
             Block(snapshot, "Ground", new Bounds(new Vector3(0f, -1f, 0f), new Vector3(300f, 1f, 300f)), null, ProbeGeometryClass.Furniture);
 
-            var bare = snapshot.BareRooms(new[] { ("Area_6_0", room) });
+            var bare = snapshot.BareRooms(new[] { (room: "Area_6_0", box: (ProbeTurnedBox)room) });
 
             Assert.AreEqual(1, bare.Count);
             Assert.AreEqual(6.1f, bare[0].box.size.x, .01f, "grown round the facade, not the neighbour or the ground");
@@ -333,7 +351,7 @@ namespace SashaRX.UnityMeshLab.Tests
             // A single wall by the room is not a room's shell.
             var lone = new ProbeGeometrySnapshot();
             Block(lone, "Fence", new Bounds(new Vector3(3f, 1f, 0f), new Vector3(.2f, 2f, 6f)), null, ProbeGeometryClass.Furniture);
-            Assert.IsEmpty(lone.BareRooms(new[] { ("Area_6_0", room) }));
+            Assert.IsEmpty(lone.BareRooms(new[] { (room: "Area_6_0", box: (ProbeTurnedBox)room) }));
         }
 
         // A box as a mesh of 12 triangles under one source.

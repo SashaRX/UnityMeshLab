@@ -515,7 +515,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(inHalf, Is.InRange(1, whole.Points.Count - 1), "The fixture: places on both sides of the volume's edge");
 
                 var within = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, Probes(), new ProbeLayoutSettings(), Lightmapping.Tetrahedralize,
-                    new[] { half });
+                    new ProbeTurnedBox[] { half });
                 Assert.AreEqual(inHalf, within.Points.Count);
                 Assert.IsTrue(within.Points.All(point => half.Contains(point.position)));
             }

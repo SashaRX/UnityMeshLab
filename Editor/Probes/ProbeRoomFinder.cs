@@ -32,12 +32,13 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
-    // A room found from the geometry alone: its places, its shape as boxes over them (an L, U or T shaped or turned room in
-    // several, none reaching over a neighbour's places), and the box around them all, up to its ceiling.
+    // A room found from the geometry alone: its places, its shape as boxes over them (an L, U or T shaped room in several, a
+    // room at a slant to the world's axes in boxes turned along its walls, none reaching over a neighbour's places), and the
+    // world box around them all, up to its ceiling.
     internal sealed class ProbeFoundRoom
     {
         public List<int> Cells = new List<int>();
-        public List<Bounds> Boxes = new List<Bounds>();
+        public List<ProbeTurnedBox> Boxes = new List<ProbeTurnedBox>();
         // The edges of the room's places where no place of the room is next, at their floor, in pairs (a line from each even
         // point to the next): its footprint as the Scene view draws it. Not at the ceiling: under a sloped or broken roof (a
         // tent, a ruin) those lines float in the air in pieces and read as something else.
@@ -243,9 +244,9 @@ namespace SashaRX.UnityMeshLab
                 room.Boxes = ShapeOf(room.Cells, cells, columnSize, origin, settings,
                     (x, z) => owner.TryGetValue((x, z), out int who) && who != self);
                 room.Outline = OutlineOf(room.Cells, cells, columnSize, origin, settings);
-                room.Box = room.Boxes[0];
+                room.Box = room.Boxes[0].Bounds;
                 foreach (var box in room.Boxes)
-                    room.Box.Encapsulate(box);
+                    room.Box.Encapsulate(box.Bounds);
                 rooms.Add(room);
             }
             return rooms;
@@ -315,9 +316,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A room's places as few boxes: runs of columns along x, a run joined with the runs of the same span in the rows after
-        // it; then joined into few large boxes, the whole room one box where it fills it well (JoinPieces). Each box from the lowest floor to the highest ceiling of its own places.
+        // it; then joined into few large boxes, the whole room one box where it fills it well (JoinPieces). Each box from the
+        // lowest floor to the highest ceiling of its own places. A room at a slant to the world's axes (its walls a staircase of
+        // columns) is laid out again on columns turned along its walls (TurnOf), and takes those boxes when they are fewer.
         // foreign: a column another room's places stand in, which no box of this room takes (null: none).
-        static List<Bounds> ShapeOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings,
+        static List<ProbeTurnedBox> ShapeOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings,
             Func<int, int, bool> foreign = null)
         {
             // Two places of a room over one column (one over the other) stand in the same box.
@@ -329,6 +332,111 @@ namespace SashaRX.UnityMeshLab
                     columns.Add(key, stack = new List<int>());
                 stack.Add(i);
             }
+            var straight = Pieces(columns, columnSize, foreign)
+                .Select(piece => BoxOf(piece, 0f, cells, columnSize, origin, settings)).ToList();
+            if (straight.Count == 1)
+                return straight;
+            float yaw = TurnOf(columns.Keys);
+            if (yaw == 0f)
+                return straight;
+            var turned = TurnedShape(columns, yaw, cells, columnSize, origin, settings, foreign);
+            return turned.Count < straight.Count ? turned : straight;
+        }
+
+        // The room's places on columns turned by yaw about the grid's origin: each turned column is the room's where the
+        // middle of it stands in a column of the room (another room's where it stands in one of another's), so the turned
+        // columns follow the walls the world's columns step along.
+        static List<ProbeTurnedBox> TurnedShape(Dictionary<(int x, int z), List<int>> columns, float yaw, IReadOnlyList<ProbeRoomCell> cells,
+            float columnSize, Vector3 origin, ProbeRoomFinderSettings settings, Func<int, int, bool> foreign)
+        {
+            int minI = int.MaxValue, minK = int.MaxValue, maxI = int.MinValue, maxK = int.MinValue;
+            foreach (var (x, z) in columns.Keys)
+            {
+                var local = Turn(x, z, -yaw);
+                minI = Math.Min(minI, Mathf.FloorToInt(local.x) - 1);
+                maxI = Math.Max(maxI, Mathf.CeilToInt(local.x) + 1);
+                minK = Math.Min(minK, Mathf.FloorToInt(local.y) - 1);
+                maxK = Math.Max(maxK, Mathf.CeilToInt(local.y) + 1);
+            }
+            var turned = new Dictionary<(int x, int z), List<int>>();
+            var turnedForeign = new HashSet<(int x, int z)>();
+            for (int k = minK; k <= maxK; k++)
+                for (int i = minI; i <= maxI; i++)
+                {
+                    var world = Turn(i, k, yaw);
+                    var column = (Mathf.RoundToInt(world.x), Mathf.RoundToInt(world.y));
+                    if (columns.TryGetValue(column, out var stack))
+                        turned.Add((i, k), stack);
+                    else if (foreign != null && foreign(column.Item1, column.Item2))
+                        turnedForeign.Add((i, k));
+                }
+            return Pieces(turned, columnSize, (i, k) => turnedForeign.Contains((i, k)))
+                .Select(piece => BoxOf(piece, yaw, cells, columnSize, origin, settings)).ToList();
+        }
+
+        // A point of the grid (in columns, x and z) turned by yaw degrees about the grid's origin, as Quaternion.Euler(0, yaw, 0)
+        // turns it (ProbeTurnedBox.World).
+        static Vector2 Turn(float x, float z, float yaw)
+        {
+            float rad = yaw * Mathf.Deg2Rad, cos = Mathf.Cos(rad), sin = Mathf.Sin(rad);
+            return new Vector2(x * cos + z * sin, z * cos - x * sin);
+        }
+
+        // How far a room's walls stand turned from the world's axes, in degrees (0: along them): the turn of the smallest
+        // rectangle round its columns, searched a degree at a time and then a tenth, turns within StraightTurn of the axes taken
+        // as none (a ragged room, or one a little off that its straight boxes hold well).
+        const float StraightTurn = 3f;
+
+        static float TurnOf(ICollection<(int x, int z)> columns)
+        {
+            // The corners of the columns along the room's edge are enough for the rectangle round them.
+            var points = new List<Vector2>();
+            foreach (var (x, z) in columns)
+                if (!columns.Contains((x + 1, z)) || !columns.Contains((x - 1, z)) || !columns.Contains((x, z + 1)) || !columns.Contains((x, z - 1)))
+                {
+                    points.Add(new Vector2(x - .5f, z - .5f));
+                    points.Add(new Vector2(x + .5f, z - .5f));
+                    points.Add(new Vector2(x - .5f, z + .5f));
+                    points.Add(new Vector2(x + .5f, z + .5f));
+                }
+            float best = 0f, least = AreaAt(0f);
+            for (int degree = 1; degree < 90; degree++)
+                Try(degree);
+            float coarse = best;
+            for (float tenth = -.9f; tenth <= .9f; tenth += .1f)
+                Try(coarse + tenth);
+            // Within StraightTurn of either axis: none.
+            float off = Mathf.Repeat(best, 90f);
+            if (off < StraightTurn || off > 90f - StraightTurn)
+                return 0f;
+            // The smaller turn of the two that give the same rectangle.
+            return off > 45f ? off - 90f : off;
+
+            void Try(float yaw)
+            {
+                float area = AreaAt(yaw);
+                if (area < least - 1e-4f)
+                    (least, best) = (area, yaw);
+            }
+
+            float AreaAt(float yaw)
+            {
+                float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
+                foreach (var point in points)
+                {
+                    var local = Turn(point.x, point.y, -yaw);
+                    minX = Mathf.Min(minX, local.x);
+                    maxX = Mathf.Max(maxX, local.x);
+                    minZ = Mathf.Min(minZ, local.y);
+                    maxZ = Mathf.Max(maxZ, local.y);
+                }
+                return (maxX - minX) * (maxZ - minZ);
+            }
+        }
+
+        // A room's columns as rectangles of columns, joined into few large ones (JoinPieces).
+        static List<ProbeShapePiece> Pieces(Dictionary<(int x, int z), List<int>> columns, float columnSize, Func<int, int, bool> foreign)
+        {
             var used = new HashSet<(int x, int z)>();
             var pieces = new List<ProbeShapePiece>();
             foreach (var start in columns.Keys.OrderBy(key => key.z).ThenBy(key => key.x))
@@ -363,7 +471,7 @@ namespace SashaRX.UnityMeshLab
                 bool Free(int x, int z) => columns.ContainsKey((x, z)) && !used.Contains((x, z));
             }
             JoinPieces(pieces, columns, columnSize, foreign);
-            return pieces.Select(piece => BoxOf(piece.members, cells, columnSize, origin, settings)).ToList();
+            return pieces;
         }
 
         // A piece of a room's shape: a rectangle of columns and the places in it.
@@ -467,9 +575,14 @@ namespace SashaRX.UnityMeshLab
             x0 = Math.Min(a.x0, b.x0), z0 = Math.Min(a.z0, b.z0), x1 = Math.Max(a.x1, b.x1), z1 = Math.Max(a.z1, b.z1),
         };
 
-        // The columns two pieces touch along (0: they do not touch side to side).
+        // The columns two pieces touch along (0: they do not touch side to side). Two pieces whose rectangles overlap (a piece a
+        // join grew over, the ragged row along a turned room's wall) share the longer side of their overlap and one more: they
+        // join before two that only touch.
         static int SharedSide(ProbeShapePiece a, ProbeShapePiece b)
         {
+            int overX = Math.Min(a.x1, b.x1) - Math.Max(a.x0, b.x0) + 1, overZ = Math.Min(a.z1, b.z1) - Math.Max(a.z0, b.z0) + 1;
+            if (overX > 0 && overZ > 0)
+                return Math.Max(overX, overZ) + 1;
             if (a.x1 + 1 == b.x0 || b.x1 + 1 == a.x0)
                 return Math.Max(0, Math.Min(a.z1, b.z1) - Math.Max(a.z0, b.z0) + 1);
             if (a.z1 + 1 == b.z0 || b.z1 + 1 == a.z0)
@@ -548,7 +661,7 @@ namespace SashaRX.UnityMeshLab
                 // By the boxes of its shape, not the middle of its bounds (an L or U shaped room may have that in a neighbour's
                 // box, a room across a box's edge only a part in it): taken while most of its volume stands in the volume and
                 // out of every given box.
-                var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<Bounds>)rooms[i].Boxes : new[] { rooms[i].Box };
+                var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<ProbeTurnedBox>)rooms[i].Boxes : new ProbeTurnedBox[] { rooms[i].Box };
                 if (MostlyWhere(shape, middle => (inVolume == null || inVolume(middle)) && !left.Any(box => box.Contains(middle))))
                     unnamed.Add(i);
             }
@@ -557,12 +670,12 @@ namespace SashaRX.UnityMeshLab
 
         // Whether most of a shape's volume, box by box at each box's middle, is where `takes` says: the one test of a found
         // room against a volume or boxes (Unnamed, and ProbeRun registering the rooms given by boxes), never its bounds' middle.
-        public static bool MostlyWhere(IEnumerable<Bounds> shape, Func<Vector3, bool> takes)
+        public static bool MostlyWhere(IEnumerable<ProbeTurnedBox> shape, Func<Vector3, bool> takes)
         {
             float whole = 0f, taken = 0f;
             foreach (var part in shape)
             {
-                float volume = part.size.x * part.size.y * part.size.z;
+                float volume = part.Volume;
                 whole += volume;
                 if (takes(part.center))
                     taken += volume;
@@ -619,28 +732,25 @@ namespace SashaRX.UnityMeshLab
             return lines.ToArray();
         }
 
-        static Bounds BoxOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings)
+        // A piece's box: over its rectangle of columns (on columns turned by yaw about the grid's origin) and past it by the
+        // wall margin, from the lowest floor to the highest ceiling of its places.
+        static ProbeTurnedBox BoxOf(ProbeShapePiece piece, float yaw, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin,
+            ProbeRoomFinderSettings settings)
         {
-            float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
             float floor = float.MaxValue, top = float.MinValue;
-            foreach (int i in members)
+            foreach (int i in piece.members)
             {
                 var cell = cells[i];
-                float x = origin.x + cell.x * columnSize, z = origin.z + cell.z * columnSize;
-                minX = Mathf.Min(minX, x);
-                maxX = Mathf.Max(maxX, x);
-                minZ = Mathf.Min(minZ, z);
-                maxZ = Mathf.Max(maxZ, z);
                 floor = Mathf.Min(floor, cell.floor);
                 float ceiling = float.IsInfinity(cell.ceiling) || cell.ceiling - cell.floor > settings.MaxHeight ? cell.floor + settings.MaxHeight : cell.ceiling;
                 top = Mathf.Max(top, ceiling);
             }
-            float pad = columnSize * .5f + settings.WallMargin;
-            var min = new Vector3(minX - pad, floor - settings.WallMargin, minZ - pad);
-            var max = new Vector3(maxX + pad, top + settings.WallMargin, maxZ + pad);
-            var box = new Bounds();
-            box.SetMinMax(min, max);
-            return box;
+            float pad = .5f + settings.WallMargin / columnSize;
+            float x0 = piece.x0 - pad, x1 = piece.x1 + pad, z0 = piece.z0 - pad, z1 = piece.z1 + pad;
+            var middle = Turn((x0 + x1) * .5f, (z0 + z1) * .5f, yaw) * columnSize;
+            float bottom = floor - settings.WallMargin, height = top + settings.WallMargin - bottom;
+            return new ProbeTurnedBox(new Vector3(origin.x + middle.x, bottom + height * .5f, origin.z + middle.y),
+                new Vector3((x1 - x0) * columnSize, height, (z1 - z0) * columnSize), yaw);
         }
     }
 }
