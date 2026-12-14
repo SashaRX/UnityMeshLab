@@ -1093,6 +1093,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         if (leaf.kind == ProbeGeometryClass.Furniture && !leaf.opens && leaf.groupBounds.Intersects(opening)
                             && ClosesOpening(leaf.groupBounds, wMax - wMin + grid.CellSize, top - bottom) && Thin(leaf.groupBounds, normal)
+                            && InPlane(leaf.groupBounds, center, normal)
                             && !closing.Any(other => other.group == leaf.group && other.groupCenter == leaf.groupCenter))
                             closing.Add(leaf);
                     }
@@ -1321,6 +1322,14 @@ namespace SashaRX.UnityMeshLab
         // A panel across an opening of this normal: no deeper than a leaf along it.
         internal static bool Thin(Bounds group, Vector3 normal) =>
             Mathf.Abs(group.size.x * normal.x) + Mathf.Abs(group.size.y * normal.y) + Mathf.Abs(group.size.z * normal.z) <= LeafDepth;
+
+        // A panel standing in the opening's plane (through point, of normal): the plane crosses its box, so it is in the
+        // doorway, not a shallow cabinet in front of it.
+        internal static bool InPlane(Bounds group, Vector3 point, Vector3 normal)
+        {
+            float half = .5f * (Mathf.Abs(group.size.x * normal.x) + Mathf.Abs(group.size.y * normal.y) + Mathf.Abs(group.size.z * normal.z));
+            return Mathf.Abs(Vector3.Dot(group.center - point, normal)) <= half;
+        }
 
         // A leaf of a door across an opening width × height: it fits the opening and stands over half its height.
         internal static bool ClosesOpening(Bounds group, float width, float height) =>

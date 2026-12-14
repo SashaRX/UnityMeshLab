@@ -289,6 +289,9 @@ namespace SashaRX.UnityMeshLab.Tests
             // Beside a closed door, a leaf is a panel in the opening's plane and a wardrobe of a leaf's height is not.
             Assert.IsTrue(ProbeCandidateGenerator.Thin(new Bounds(Vector3.zero, new Vector3(1f, 2.05f, .05f)), Vector3.forward), "a leaf");
             Assert.IsFalse(ProbeCandidateGenerator.Thin(new Bounds(Vector3.zero, new Vector3(.6f, 1.8f, .6f)), Vector3.forward), "a wardrobe");
+            // A shallow cabinet in front of the doorway is thin, but the opening's plane does not cross it.
+            Assert.IsTrue(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.5f, 1f, .02f), new Vector3(1f, 2.05f, .05f)), Vector3.zero, Vector3.forward), "a leaf");
+            Assert.IsFalse(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.3f, .9f, -.25f), new Vector3(.6f, 1.8f, .2f)), Vector3.zero, Vector3.forward), "a shallow cabinet");
         }
 
         // A door's model filed as architecture (Level_Plan's Door_09_Static is furniture in one room, architecture in another)
