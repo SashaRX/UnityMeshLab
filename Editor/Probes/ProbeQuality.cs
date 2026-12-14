@@ -112,8 +112,32 @@ namespace SashaRX.UnityMeshLab
                 if (byRenderer.TryGetValue(renderer, out var own))
                     receiver.own.UnionWith(own);
             }
+            // The rest of the object: its other parts in the same group of the geometry (a door's glass, a window's frame, a car's
+            // other windows), a group no larger than an object and with no architecture in it.
+            var byGroup = new Dictionary<string, List<int>>();
+            var notObject = new HashSet<string>();
+            for (int i = 0; i < sources.Count; i++)
+            {
+                var source = sources[i];
+                if (string.IsNullOrEmpty(source.group))
+                    continue;
+                if (source.architecture || source.groupSize > OwnGroupSize)
+                    notObject.Add(source.group);
+                if (!byGroup.TryGetValue(source.group, out var list))
+                    byGroup[source.group] = list = new List<int>();
+                list.Add(i);
+            }
+            foreach (var receiver in receivers)
+            {
+                var groups = receiver.own.Select(index => sources[index].group).Where(group => !string.IsNullOrEmpty(group) && !notObject.Contains(group)).Distinct().ToList();
+                foreach (string group in groups)
+                    receiver.own.UnionWith(byGroup[group]);
+            }
             return receivers;
         }
+
+        // The largest group of the geometry taken as one object's own (as ProbeMovingCentres.MaxSize).
+        public const float OwnGroupSize = ProbeMovingCentres.MaxSize;
 
         public static List<ProbeReceiver> ObjectReceivers(Scene scene, ProbeBox box, ProbeSceneRules rules, IReadOnlyList<ProbeGeometrySource> sources) =>
             ObjectReceivers(ObjectPoints(scene, rules), box, sources);

@@ -36,6 +36,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(ProbeQuality.Wall(geometry, barrier, centre, past, own, out _), "the wall past it still separates");
         }
 
+        // An object's own surfaces are its parts in its group of the geometry (a door's glass with its leaf), not those of a group
+        // with architecture in it or larger than an object (a room's).
+        [Test]
+        public void AnObjectsOwnSurfacesAreItsGroupsNotARoomsGroup()
+        {
+            var sources = new List<ProbeGeometrySource>
+            {
+                new ProbeGeometrySource { path = "Door/Leaf", rendererId = 1, group = "Door", groupSize = 2.1f },
+                new ProbeGeometrySource { path = "Door/Glass", rendererId = 2, group = "Door", groupSize = 2.1f, transparent = true },
+                new ProbeGeometrySource { path = "Room/Wall", rendererId = 3, group = "Room", groupSize = 8f, architecture = true },
+                new ProbeGeometrySource { path = "Room/Lamp", rendererId = 4, group = "Room", groupSize = 8f },
+            };
+            var points = new List<(Vector3, int, string)> { (new Vector3(0f, 1f, 0f), 1, "Leaf"), (new Vector3(3f, 2f, 0f), 4, "Lamp") };
+            var receivers = ProbeQuality.ObjectReceivers(points, new ProbeBox(new Vector3(-5f, -1f, -5f), new Vector3(5f, 4f, 5f)), sources);
+
+            Assert.AreEqual(2, receivers.Count);
+            CollectionAssert.AreEquivalent(new[] { 0, 1 }, receivers[0].own, "the leaf and its glass");
+            CollectionAssert.AreEquivalent(new[] { 3 }, receivers[1].own, "the lamp alone: its group is a room's");
+        }
+
         [Test]
         public void ReceiversOutsideTheProbesAndBehindAWallAreCounted()
         {
