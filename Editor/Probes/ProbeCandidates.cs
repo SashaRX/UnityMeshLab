@@ -207,13 +207,16 @@ namespace SashaRX.UnityMeshLab
 
             geometry = new ProbeGeometryIndex(triangles, cancel);
             var candidates = new List<ProbeCandidate>();
-            AddPortalPairs(space, geometry, sources, settings, candidates, cancel);
+            // The leaves that close an opening: a door, no piece of furniture to stand probes round (Level_Plan: 48 such probes).
+            // By name and place: instances of one model share a name, and only the one in the opening closes it.
+            var leaves = new HashSet<(string group, Vector3 center)>();
+            AddPortalPairs(space, geometry, sources, settings, candidates, leaves, new ProbeGroupSpans(triangles, sources), cancel);
             AddOutsideOpenings(space, geometry, sources, settings, candidates);
             // Before the corners: a corner of the floor at a large piece of furniture is a support, at a chair it is not.
             MeasureFurniture(triangles, sources, settings, cancel);
             AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
             AddProtrusions(space, settings, candidates, cancel);
-            AddFurniture(space, sources, settings, candidates);
+            AddFurniture(space, sources, settings, candidates, leaves);
             // After the supports of the geometry: a corner or a jamb by a lamp's pool stays, the lamp's probe goes.
             AddLamps(geometry, sources, lamps, settings, candidates);
 
@@ -224,8 +227,9 @@ namespace SashaRX.UnityMeshLab
             }
             MarkDuplicates(candidates, settings);
             // Seen through the shell and large furniture only: a door frame's post, a rail or a trim between two probes of a
-            // corner does not make them two places (Level_Plan's Lobby: a 6 cm post kept two ceiling corners 0.27 m apart).
-            var spacingWalls = ShellWallFilter(sources, settings);
+            // corner does not make them two places, and neither does glass or what opens or moves, which light passes or which
+            // is not baked (Level_Plan's Lobby: a reception's glass kept two ceiling corners 0.27 m apart).
+            var spacingWalls = SpacingWallFilter(sources, settings);
             JoinCorners(geometry, candidates, settings, spacingWalls);
             ApplySpacing(geometry, candidates, settings, spacingWalls);
             // Last: the fill is what the probes found so far leave empty.
@@ -547,6 +551,15 @@ namespace SashaRX.UnityMeshLab
         private static ProbeSourceFilter ShellWallFilter(IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings) =>
             new ProbeSourceFilter(source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings));
 
+        // The walls that make two probes two places: the shell, large furniture and, while it isolates (GlassIsolates, as for
+        // ProbeLayout.Separates), glass; never what opens or moves (it is not baked). The shell never moves, baked or not: its
+        // unbaked pieces stay walls, as for ProbeLayout.Separates.
+        internal static ProbeSourceFilter SpacingWallFilter(IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings) =>
+            new ProbeSourceFilter(source => (sources[source].kind == ProbeGeometryClass.Architecture
+                    || sources[source].kind == ProbeGeometryClass.Glass && settings.GlassIsolates
+                    || sources[source].kind == ProbeGeometryClass.Furniture && IsLarge(sources[source], settings))
+                && !sources[source].opens && (!sources[source].moves || sources[source].architecture));
+
         // The furniture group right above a floor point, within `UnderFurnitureCover`; null when nothing covers it.
         private static string UnderFurniture(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Vector3 point, ProbeCandidateSettings settings) =>
             geometry.Ray(point, Vector3.up, settings.UnderFurnitureCover, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture)
@@ -691,14 +704,17 @@ namespace SashaRX.UnityMeshLab
         // by the outer corners, and the middle of long top edges. A cheap source of candidates; spec §7 checks each against the real
         // triangles and drops those outside the reachable volume (e.g. behind a wardrobe against a wall). A top point pushed into a
         // wall the object stands against comes back over the object, at the offset inside its outline: the back of a sofa.
-        private static void AddFurniture(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
+        private static void AddFurniture(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, List<ProbeCandidate> candidates,
+            ICollection<(string group, Vector3 center)> leaves = null)
         {
             var tops = new List<ProbeCandidate>();
             var lows = new List<ProbeCandidate>();
             float o = settings.Offset;
             // Flat things (a rug, a poster) cover a surface rather than stand in the room. A thing not baked into the lighting (a door
             // that opens, a prop that moves) shapes no baked light: it gets no probes of its own.
-            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupSize >= settings.FurnitureMinSize
+            // A leaf that closes an opening is part of the wall it closes.
+            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && (leaves == null || !leaves.Contains((source.group, source.groupCenter)))
+                    && source.groupSize >= settings.FurnitureMinSize
                     && source.groupThickness >= settings.FurnitureMinThickness && IsLarge(source, settings))
                 .GroupBy(source => (source.group, source.groupCenter)).Select(group => group.First()).ToList();
             // A corner meets only a body that fills its box: beside a door frame or an open rack (tall, mostly air) light still goes round.
@@ -969,7 +985,7 @@ namespace SashaRX.UnityMeshLab
         // For each portal: its plane from the portal cells, then on each jamb line a probe on either side, low and high,
         // each in the reachable volume of its own zone and at the offset from geometry.
         private static void AddPortalPairs(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
-            List<ProbeCandidate> candidates, CancellationToken cancel)
+            List<ProbeCandidate> candidates, HashSet<(string group, Vector3 center)> leaves, ProbeGroupSpans spans, CancellationToken cancel)
         {
             var grid = space.Grid;
             // Walkable portals, then openings in the walls closed for the player by a collider only (spec §6.1): seen open, light
@@ -983,6 +999,8 @@ namespace SashaRX.UnityMeshLab
                     .Select(portal => (portal, closed: true)))
                 .Concat(space.Exits.Select(portal => (portal, closed: true)))
                 .ToList();
+            // The leaves that close the opening Leaf looks at, each object once.
+            var closing = new List<ProbeGeometrySource>();
             for (int portalIndex = 0; portalIndex < openings.Count; portalIndex++)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -1001,13 +1019,18 @@ namespace SashaRX.UnityMeshLab
                 float wMin = points.Min(point => Vector3.Dot(point - center, width));
                 float wMax = points.Max(point => Vector3.Dot(point - center, width));
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
-                if (Leaf(center, normal, width, wMin, wMax, yMin, yMax, closed) is string leaf)
+                closing.Clear();
+                if (Leaf(center, normal, width, wMin, wMax, yMin, yMax, closed) is ProbeGeometrySource leafSource)
                 {
+                    string leaf = leafSource.group;
+                    // Every leaf that takes part (the two wings of a double door), none of them furniture to light.
+                    foreach (var part in closing)
+                        leaves.Add((part.group, part.groupCenter));
                     candidates.Add(new ProbeCandidate
                     {
                         position = center, found = center, purpose = ProbeCandidatePurpose.PortalLow, status = ProbeCandidateStatus.Rejected, portal = portalIndex,
                         reason = $"Opening {names} closed by the leaf {leaf}",
-                        check = "A static door does not open: for light it is a wall, no paired probes are needed",
+                        check = "What closes it never opens (a static door, a panel, a wall piece): for light it is a wall, no paired probes are needed",
                     });
                     continue;
                 }
@@ -1050,19 +1073,43 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // A door in the opening: furniture that never opens across the whole opening, hit at two of three heights on each of
+            // A door in the opening: anything but glass that never opens across the whole opening (a door's model is filed as
+            // furniture in one room and as architecture in another, Level_Plan's Door_09_Static), hit at two of three heights on each of
             // three lines across its width (a post in the middle of a wide opening crosses one line, not the width). In an opening
             // closed to the player also an object whose box takes in the opening's middle (the frame and leaf of a static door, as
             // in the layout's barrier): something there stops the player. A walkable opening is open by the player's own test, so
             // there only a leaf across it closes it, never a box alone: an empty frame round a doorway holds its middle too.
-            string Leaf(Vector3 center, Vector3 normal, Vector3 across, float wMin, float wMax, float bottom, float top, bool closedToPlayer)
+            ProbeGeometrySource Leaf(Vector3 center, Vector3 normal, Vector3 across, float wMin, float wMax, float bottom, float top, bool closedToPlayer)
             {
                 var middle = new Vector3(center.x, (bottom + top) * .5f, center.z);
+                // A panel in the opening's plane, measured on its own triangles along the opening's normal (a box in the
+                // world's axes is no measure of a leaf turned with the building).
+                bool Panel(ProbeGeometrySource part) => spans.Thin(part, normal) && spans.InPlane(part, center, normal);
                 var framed = closedToPlayer ? sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.opens && source.groupBounds.Contains(middle)
                     && LeafFits(source.groupBounds, wMax - wMin + grid.CellSize, top - bottom)) : null;
                 if (framed != null)
-                    return framed.group;
-                string found = null;
+                {
+                    // Every leaf across the opening closes it, a double door's two wings alike, not the first one listed: a panel in
+                    // the opening's plane, never a wardrobe beside it whose box only reaches into it.
+                    var opening = new Bounds(new Vector3(center.x, middle.y, center.z), Vector3.zero);
+                    opening.Encapsulate(center + across * wMin + Vector3.up * (bottom - center.y) - normal * grid.CellSize);
+                    opening.Encapsulate(center + across * wMax + Vector3.up * (top - center.y) + normal * grid.CellSize);
+                    foreach (var leaf in sources)
+                    {
+                        if (leaf.kind == ProbeGeometryClass.Furniture && !leaf.opens && leaf.groupBounds.Intersects(opening)
+                            && ClosesOpening(leaf.groupBounds, wMax - wMin + grid.CellSize, top - bottom) && Panel(leaf)
+                            && !closing.Any(other => other.group == leaf.group && other.groupCenter == leaf.groupCenter))
+                            closing.Add(leaf);
+                    }
+                    // The framed object itself loses its furniture probes only as a panel in the opening's plane: a cabinet
+                    // standing in the doorway, or a thin object beside it whose box takes in the middle, keeps its own probes.
+                    if (!closing.Contains(framed) && Panel(framed))
+                        closing.Add(framed);
+                    return framed;
+                }
+                // What the rays meet first; the first panel among it. A walkable opening is closed only by a panel across it: a
+                // wardrobe or a sofa in front of a doorway the player walks through leaves the opening its probes.
+                ProbeGeometrySource found = null, panel = null;
                 foreach (float u in new[] { .2f, .5f, .8f })
                 {
                     int hits = 0;
@@ -1070,15 +1117,23 @@ namespace SashaRX.UnityMeshLab
                     {
                         var from = center + across * Mathf.Lerp(wMin, wMax, u) - normal * settings.PortalSearch * .5f;
                         from.y = Mathf.Lerp(bottom, top, t);
-                        if (!geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens))
+                        if (!geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind != ProbeGeometryClass.Glass && !sources[source].opens))
                             continue;
                         hits++;
-                        found ??= sources[hit.source].group;
+                        found ??= sources[hit.source];
+                        // A part of what closes it: a leaf's size, no wider than the opening and over half its height (each leaf of
+                        // a double door). A sofa or a chair in front of the doorway is hit too, but stays furniture with its probes.
+                        var part = sources[hit.source];
+                        if (!ClosesOpening(part.groupBounds, wMax - wMin + grid.CellSize, top - bottom) || !Panel(part))
+                            continue;
+                        panel ??= part;
+                        if (!closing.Any(other => other.group == part.group && other.groupCenter == part.groupCenter))
+                            closing.Add(part);
                     }
                     if (hits < 2)
                         return null;
                 }
-                return found;
+                return closedToPlayer ? panel ?? found : panel;
             }
         }
 
@@ -1270,6 +1325,22 @@ namespace SashaRX.UnityMeshLab
 
         internal static bool LeafFits(Bounds group, float width, float height) =>
             Mathf.Max(group.size.x, group.size.z) <= width + LeafMargin && group.size.y <= height + LeafMargin;
+
+        // How deep a door leaf is at most across its opening (a leaf with its frame and handles): a cabinet is deeper.
+        internal const float LeafDepth = .3f;
+
+        // A panel whose extent along an opening's normal runs from min to max: no deeper than a leaf.
+        internal static bool Thin(float min, float max) => max - min <= LeafDepth;
+
+        // A panel of that extent standing in the opening's plane (at plane along the normal): the plane crosses it, so it is
+        // in the doorway, not a shallow cabinet in front of it. A leaf hung on one face of a thick wall stands off the
+        // opening's middle plane by up to half a leaf's depth.
+        internal static bool InPlane(float min, float max, float plane) =>
+            plane >= min - .5f * LeafDepth && plane <= max + .5f * LeafDepth;
+
+        // A leaf of a door across an opening width × height: it fits the opening and stands over half its height.
+        internal static bool ClosesOpening(Bounds group, float width, float height) =>
+            LeafFits(group, width, height) && group.size.y >= height * .5f;
 
         // Where a probe may not stand, as the open space's ProbeRun.ColliderTest has it: touching a collider. Here by the cells
         // the colliders the player collides with touch (ProbeSpaceAnalysis.Collision, a cell ~ the test's 5 cm), so a room's
@@ -1533,6 +1604,66 @@ namespace SashaRX.UnityMeshLab
                         Reject(candidates[j], $"A duplicate of candidate {i}");
                 }
             }
+        }
+    }
+    // The vertices of the objects that can be a door leaf, by object (group and its centre), read once for a calculation: an object's extent along
+    // a direction measured on its own geometry, as a door leaf turned with its building is thin along its opening's normal
+    // while its box in the world's axes is not.
+    internal sealed class ProbeGroupSpans
+    {
+        // The largest object measured, by its box's diagonal: a double door's model with its frame.
+        private const float MaxObject = 5f;
+
+        private readonly Dictionary<(string group, Vector3 center), List<Vector3>> points = new Dictionary<(string, Vector3), List<Vector3>>();
+
+        public ProbeGroupSpans(ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            foreach (var triangle in triangles)
+            {
+                if (triangle.source < 0 || triangle.source >= sources.Count)
+                    continue;
+                var source = sources[triangle.source];
+                // Only what can be a leaf: no glass, and no piece of the shell larger than a door's model.
+                if (source.kind == ProbeGeometryClass.Glass || source.groupBounds.size.magnitude > MaxObject)
+                    continue;
+                if (!points.TryGetValue((source.group, source.groupCenter), out var list))
+                    points[(source.group, source.groupCenter)] = list = new List<Vector3>();
+                list.Add(triangle.a);
+                list.Add(triangle.b);
+                list.Add(triangle.c);
+            }
+        }
+
+        // The object's extent along the direction, from its lowest to its highest vertex; its box's when no triangle is read.
+        public (float min, float max) Span(ProbeGeometrySource source, Vector3 direction)
+        {
+            if (!points.TryGetValue((source.group, source.groupCenter), out var list) || list.Count == 0)
+            {
+                float half = .5f * (Mathf.Abs(source.groupBounds.size.x * direction.x) + Mathf.Abs(source.groupBounds.size.y * direction.y)
+                    + Mathf.Abs(source.groupBounds.size.z * direction.z));
+                float middle = Vector3.Dot(source.groupBounds.center, direction);
+                return (middle - half, middle + half);
+            }
+            float min = float.MaxValue, max = float.MinValue;
+            foreach (var point in list)
+            {
+                float along = Vector3.Dot(point, direction);
+                min = Mathf.Min(min, along);
+                max = Mathf.Max(max, along);
+            }
+            return (min, max);
+        }
+
+        public bool Thin(ProbeGeometrySource source, Vector3 normal)
+        {
+            var (min, max) = Span(source, normal);
+            return ProbeCandidateGenerator.Thin(min, max);
+        }
+
+        public bool InPlane(ProbeGeometrySource source, Vector3 point, Vector3 normal)
+        {
+            var (min, max) = Span(source, normal);
+            return ProbeCandidateGenerator.InPlane(min, max, Vector3.Dot(point, normal));
         }
     }
 }
