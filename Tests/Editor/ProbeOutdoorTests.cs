@@ -259,6 +259,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Reachable(Build(Scene(false), NavMesh(10f), settings: new ProbeOutdoorSettings { JumpGap = 0f }), roof), "jumps off");
             Assert.IsFalse(Reachable(Build(Scene(false), NavMesh(10f), settings: new ProbeOutdoorSettings { JumpGap = 2f }), roof), "a 3 m gap past a 2 m jump");
             Assert.IsFalse(Reachable(Build(Scene(true), NavMesh(10f)), roof), "a wall in the gap");
+
+            // A floor on the roof the bots' graph marks unwalkable, a step up from the roof's edge: a jump starts no climb, so
+            // walking on from where it lands never takes the player onto it.
+            var graph = NavMesh(10f);
+            Vector3 a = new Vector3(30f, 3.3f, 10f), b = new Vector3(30f, 3.3f, 14f), c = new Vector3(31f, 3.3f, 14f), d = new Vector3(31f, 3.3f, 10f);
+            graph.Add(new ProbeTriangle(a, b, c, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+            graph.Add(new ProbeTriangle(a, c, d, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+            var raised = Scene(false);
+            raised.Box(new Vector3(30f, 3f, 10f), new Vector3(31f, 3.3f, 14f), raised.Source("", true, "Step", 4f, .1f));
+            var stepped = Build(raised, graph);
+            Assert.IsTrue(Reachable(stepped, new Vector3(28f, 3f, 12f)), "the roof, jumped to");
+            Assert.IsFalse(Reachable(stepped, new Vector3(30.5f, 3.3f, 12f)), "the unwalkable step on it");
         }
 
         // A drop off a ledge reaches a floor up to DropHeight under it that no walk reaches (a yard walled round); never deeper.

@@ -264,7 +264,7 @@ namespace SashaRX.UnityMeshLab
         public int ReachableCount { get; private set; }
         // Of them, floors reached by climbing onto a ledge higher than a step (ProbeOutdoorSettings.ClimbHeight).
         public int ClimbedCount { get; private set; }
-        // Of them, floors reached by a jump across a gap or a drop off a ledge (JumpGap, DropHeight).
+        // Floors reached by a jump across a gap or a drop off a ledge (JumpGap, DropHeight), not counted as climbed.
         public int JumpedCount { get; private set; }
         public List<string> Notes { get; } = new List<string>();
         // Points walked round the corners of the walls a metre off their faces (ProbeOutdoorPlacement.Place): the check
@@ -1312,13 +1312,15 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 Spans[i].reachable = true;
                 ReachableCount++;
-                if (climbing)
+                // A jump or a drop starts no climb: what is walked to from where it lands never takes the climb's way onto the
+                // unwalkable part.
+                if (leap)
+                    JumpedCount++;
+                else if (climbing)
                 {
                     Spans[i].climbed = true;
                     Spans[i].climbBase = climbBase;
                     ClimbedCount++;
-                    if (leap)
-                        JumpedCount++;
                 }
                 queue.Enqueue(i);
             }
