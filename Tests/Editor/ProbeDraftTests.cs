@@ -417,6 +417,47 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AFileReadAheadOnAWorkerLoadsAsTheFileItselfAndOnlyWhileItStands()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/ReadAhead.unity"));
+            draft.TakeResult(new[] { At(1f), At(2f) }, resultId: "ahead");
+            draft.Save(_folder);
+            ReadAheadAndWait(draft.scenePath);
+            var loaded = Track(ProbeDraft.Load(_folder, draft.scenePath));
+            CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), loaded.probes.Select(probe => probe.position));
+            Assert.AreEqual("ahead", loaded.takenResultId);
+            var again = Track(ProbeDraft.Load(_folder, draft.scenePath));
+            Assert.AreNotSame(loaded.probes, again.probes, "A read ahead is taken once: the second draft has entries of its own");
+            CollectionAssert.AreEqual(loaded.probes.Select(probe => probe.position), again.probes.Select(probe => probe.position));
+
+            ReadAheadAndWait(draft.scenePath);
+            draft.Add(Vector3.up * 3f, "Area_A");
+            draft.Save(_folder);
+            Assert.AreEqual(3, Track(ProbeDraft.Load(_folder, draft.scenePath)).probes.Count, "The file written since the read ahead is read");
+
+            string path = ProbeDraft.PathFor(_folder, draft.scenePath);
+            var stamp = File.GetLastWriteTimeUtc(path);
+            ReadAheadAndWait(draft.scenePath);
+            draft.takenResultId = "aheaD";
+            draft.Save(_folder);
+            File.SetLastWriteTimeUtc(path, stamp);
+            Assert.AreEqual("aheaD", Track(ProbeDraft.Load(_folder, draft.scenePath)).takenResultId,
+                "A write of this editor drops the read ahead even with the same time and length");
+
+            File.WriteAllText(ProbeDraft.PathFor(_folder, "Assets/Scenes/Damaged.unity"), "{");
+            ReadAheadAndWait("Assets/Scenes/Damaged.unity");
+            Assert.AreEqual(0, Track(ProbeDraft.Load(_folder, "Assets/Scenes/Damaged.unity")).probes.Count);
+            Assert.IsTrue(File.Exists(ProbeDraft.PathFor(_folder, "Assets/Scenes/Damaged.unity") + ".corrupt"),
+                "A damaged file is still set aside by the load");
+        }
+
+        private void ReadAheadAndWait(string scenePath)
+        {
+            ProbeDraft.ReadAheadOf(_folder, scenePath);
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => !ProbeDraft.ReadingAhead(_folder, scenePath), 10000));
+        }
+
+        [Test]
         public void ADraftUnchangedSinceItsLastSaveIsNotWrittenAgain()
         {
             var draft = Track(ProbeDraft.Create("Assets/Scenes/Unchanged.unity"));

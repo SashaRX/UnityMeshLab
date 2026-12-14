@@ -476,6 +476,8 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                 Assert.IsNotNull(MeshViewport3D.EncodeColors(posed, MeshViewport3D.Shading.BoneIndices));
                 CollectionAssert.AreEqual(mesh.uv, posed.uv);
                 tool.ClearSourcePreview();
+                // Destroyed a few a tick: the ticks run here at once.
+                UiDestroyLater.DestroyAll();
                 Assert.IsFalse(posed, "owned pose mesh is destroyed");
                 Assert.IsTrue(mesh, "the original skin mesh remains intact");
                 Assert.AreSame(mesh, skin.sharedMesh);

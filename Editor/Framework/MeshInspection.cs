@@ -24,7 +24,12 @@ namespace SashaRX.UnityMeshLab
         readonly List<int> pickTriangles = new List<int>();
         readonly List<int> pickSubmeshTriangles = new List<int>();
 
-        public MeshInspection() { VertexChannels.Changed += Invalidate; }
+        readonly Action<IReadOnlyCollection<Mesh>> invalidateMany;
+        public MeshInspection()
+        {
+            invalidateMany = _ => Clear();
+            VertexChannels.Changed += Invalidate; VertexChannels.ManyChanged += invalidateMany;
+        }
 
         public Mesh Readable(Mesh mesh)
         {
@@ -56,17 +61,27 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        internal bool SupportsMode(Mesh mesh, MeshViewport3D.Shading mode)
+        internal bool SupportsMode(Mesh mesh, MeshViewport3D.Shading mode) => (ModeMask(mesh) & (1 << (int)mode)) != 0;
+
+        /// <summary>The bit of <see cref="ModeMask"/> set when every submesh is triangles.</summary>
+        internal const int OnlyTrianglesBit = 1 << 30;
+
+        /// <summary>The shading modes a mesh has data for, a bit per mode, and <see cref="OnlyTrianglesBit"/>: read once
+        /// per mesh, so a toolbar asks a level's thousands of meshes one lookup each, not a native call per mode.</summary>
+        internal int ModeMask(Mesh mesh)
         {
-            if (!mesh) return false;
+            if (!mesh) return 0;
             int id = mesh.GetInstanceID();
             if (!supportedModes.TryGetValue(id, out int mask)) {
                 for (int i = 0; i < MeshViewport3D.ShadingNames.Length; ++i)
                     if (Supports(mesh, (MeshViewport3D.Shading)i)) mask |= 1 << i;
+                if (HasOnlyTriangles(mesh)) mask |= OnlyTrianglesBit;
                 supportedModes[id] = mask;
             }
-            return (mask & (1 << (int)mode)) != 0;
+            return mask;
         }
+
+        internal bool OnlyTriangles(Mesh mesh) => (ModeMask(mesh) & OnlyTrianglesBit) != 0;
 
         // A model-level summary: only the data the mesh actually carries gets a line,
         // so a plain static mesh never shows skinning or blend-shape noise.
@@ -253,6 +268,6 @@ namespace SashaRX.UnityMeshLab
             foreach (var mesh in copies.Values) if (mesh) Object.DestroyImmediate(mesh);
             copies.Clear(); InvalidateData();
         }
-        public void Dispose() { VertexChannels.Changed -= Invalidate; Clear(); }
+        public void Dispose() { VertexChannels.Changed -= Invalidate; VertexChannels.ManyChanged -= invalidateMany; Clear(); }
     }
 }

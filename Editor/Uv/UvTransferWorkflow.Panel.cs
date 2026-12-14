@@ -139,6 +139,11 @@ namespace SashaRX.UnityMeshLab
         void DrawRendererLodGroupSetup(GameObject selected)
         {
             int meshes = SetupStandaloneSelection(selected).meshes;
+            if (meshes < 0)
+            {
+                UiStatus.Line(UiState.Running, "Counting the meshes under '" + selected.name + "'…");
+                return;
+            }
             if (meshes == 0)
             {
                 UiStatus.Message(UiState.Warning, "No LOD siblings detected, but child renderers found. Add LOD Group gathers " +
@@ -263,21 +268,16 @@ namespace SashaRX.UnityMeshLab
             if (selectionId != setupStandaloneSelectionId)
             {
                 setupStandaloneSelectionId = selectionId;
-                setupStandaloneMeshCount = UvToolContext.StandaloneRenderers(selected).Count;
                 setupStandaloneSiblings = selected != null ? LodGroupUtility.FindLodSiblings(selected) : null;
-                setupStandaloneParentCount = -1;
             }
-            return (setupStandaloneSiblings, setupStandaloneMeshCount);
+            // Counted a few objects a tick (a level's root took 110–270 ms of a frame): -1 meanwhile.
+            return (setupStandaloneSiblings, StandaloneRendererCount.Of(selected, RepaintAfterCount));
         }
 
-        // The meshes under the selection's parent, read with the selection's (SetupStandaloneSelection
-        // is called first and resets it when the selection changes).
-        int SetupStandaloneParentMeshCount(GameObject parent)
-        {
-            if (setupStandaloneParentCount < 0)
-                setupStandaloneParentCount = UvToolContext.StandaloneRenderers(parent).Count;
-            return setupStandaloneParentCount;
-        }
+        // The meshes under the selection's parent; -1 while counted.
+        int SetupStandaloneParentMeshCount(GameObject parent) => StandaloneRendererCount.Of(parent, RepaintAfterCount);
+
+        void RepaintAfterCount() => RequestRepaint?.Invoke();
 
         void AddLodGroupByName(GameObject selected)
         {

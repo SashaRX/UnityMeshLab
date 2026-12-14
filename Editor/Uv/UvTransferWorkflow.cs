@@ -307,9 +307,7 @@ namespace SashaRX.UnityMeshLab
         int setupRendererSelectionId = -1;
         bool setupSelectionHasRenderers;
         int setupStandaloneSelectionId = -1;
-        int setupStandaloneMeshCount;
         List<(GameObject go, int lodIndex)> setupStandaloneSiblings;
-        int setupStandaloneParentCount = -1;
         readonly List<(GameObject go, int lodIndex, int rendererCount, int triangleCount)> cachedSetupDetectedLods =
             new List<(GameObject, int, int, int)>();
 
@@ -393,6 +391,16 @@ namespace SashaRX.UnityMeshLab
             if (!mesh) return;
             if(ctx?.MeshEntries!=null) foreach(var entry in ctx.MeshEntries) entry.forwardUvReference=null;
             var keys = crossLodHints.Where(kv => kv.Value.sourceMesh == mesh).Select(kv => kv.Key).ToArray();
+            foreach (var key in keys) crossLodHints.Remove(key);
+        }
+
+        /// <summary><see cref="InvalidateTransferSource"/> for many meshes in one pass.</summary>
+        internal void InvalidateTransferSources(IReadOnlyCollection<Mesh> meshes)
+        {
+            if (meshes.Count == 0) return;
+            if(ctx?.MeshEntries!=null) foreach(var entry in ctx.MeshEntries) entry.forwardUvReference=null;
+            var gone = new HashSet<Mesh>(meshes);
+            var keys = crossLodHints.Where(kv => !ReferenceEquals(kv.Value.sourceMesh, null) && gone.Contains(kv.Value.sourceMesh)).Select(kv => kv.Key).ToArray();
             foreach (var key in keys) crossLodHints.Remove(key);
         }
 

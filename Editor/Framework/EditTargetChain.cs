@@ -56,8 +56,18 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The model found from the meshes the object renders, not from a prefab link (a prefab built around a model).</summary>
         internal bool FromMeshes { get; set; }
 
-        /// <summary>The instance level's overrides: changed values, added and removed components and objects; 0 elsewhere.</summary>
+        /// <summary>
+        /// The instance level's overrides: changed values, added and removed components and objects; 0 elsewhere;
+        /// <see cref="NotCounted"/> while they are counted (<see cref="EditTargetOverrideCount"/>).
+        /// </summary>
         internal int Overrides { get; set; }
+
+        /// <summary>The overrides of an instance not counted yet: its words leave the number out.</summary>
+        internal const int NotCounted = -1;
+
+        /// <summary>The overrides of an instance that could not be counted: its words leave the number out, and it is
+        /// not counted again (a new read of the chain, after a change of the scene's objects, tries again).</summary>
+        internal const int CountFailed = -2;
 
         /// <summary>The level in a word or two: "Scene object", "Prefab instance", "Variant", "Prefab", "Model".</summary>
         internal string Kind
@@ -132,7 +142,7 @@ namespace SashaRX.UnityMeshLab
 
         static string InstanceWords(int overrides) => overrides switch
         {
-            0 => "Prefab instance",
+            EditTargetLink.NotCounted or EditTargetLink.CountFailed or 0 => "Prefab instance",
             1 => "Prefab instance, 1 override",
             _ => $"Prefab instance, {overrides} overrides",
         };
@@ -142,7 +152,14 @@ namespace SashaRX.UnityMeshLab
         /// root when it is part of one), an object of a prefab open in Prefab Mode, or a prefab or
         /// model asset (any object inside it stands for the asset).
         /// </summary>
-        internal static EditTargetChain Resolve(GameObject selected)
+        internal static EditTargetChain Resolve(GameObject selected) => Resolve(selected, true);
+
+        /// <summary>
+        /// <see cref="Resolve(GameObject)"/>; without <paramref name="countOverrides"/> the instance's overrides are left
+        /// <see cref="EditTargetLink.NotCounted"/>: counting them is a few PrefabUtility calls of up to ~100 ms each on a large
+        /// instance, which the hub makes one an editor tick (<see cref="OverrideCounts"/>), never in a frame of the window.
+        /// </summary>
+        internal static EditTargetChain Resolve(GameObject selected, bool countOverrides)
         {
             if (selected == null) return Empty;
             var links = new List<EditTargetLink>();
@@ -159,20 +176,20 @@ namespace SashaRX.UnityMeshLab
                 shown = selected.transform.root.gameObject;
                 WalkAssets(shown, links);
             }
-            else shown = AddInstance(selected, links);
+            else shown = AddInstance(selected, links, countOverrides);
             AddRenderedModels(shown, links);
             return new EditTargetChain(selected, links);
         }
 
         /// <summary>The scene level of <paramref name="selected"/> and the assets behind it; returns the object it stands for (its nearest instance root).</summary>
-        static GameObject AddInstance(GameObject selected, List<EditTargetLink> links)
+        static GameObject AddInstance(GameObject selected, List<EditTargetLink> links, bool countOverrides)
         {
             var instanceRoot = PrefabUtility.GetNearestPrefabInstanceRoot(selected);
             var shown = instanceRoot != null ? instanceRoot : selected;
             links.Add(new EditTargetLink(EditLevel.Instance, shown, null)
             {
                 PrefabInstance = instanceRoot != null,
-                Overrides = instanceRoot != null ? CountOverrides(instanceRoot) : 0,
+                Overrides = OverridesOf(instanceRoot, countOverrides),
             });
             if (instanceRoot != null)
             {
@@ -180,6 +197,12 @@ namespace SashaRX.UnityMeshLab
                 WalkAssets(source != null ? source.transform.root.gameObject : null, links);
             }
             return shown;
+        }
+
+        static int OverridesOf(GameObject instanceRoot, bool count)
+        {
+            if (instanceRoot == null) return 0;
+            return count ? OverrideCounts(instanceRoot).Sum() : EditTargetLink.NotCounted;
         }
 
         /// <summary>
@@ -225,14 +248,17 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>The overrides an instance holds: changed objects, added and removed components, added objects.</summary>
-        static int CountOverrides(GameObject instanceRoot)
+        /// <summary>
+        /// The overrides an instance holds, a kind at a time (changed objects, added and removed components, added and
+        /// removed objects), one PrefabUtility call for each: their sum is the instance's overrides.
+        /// </summary>
+        internal static IEnumerable<int> OverrideCounts(GameObject instanceRoot)
         {
-            int count = PrefabUtility.GetObjectOverrides(instanceRoot, false).Count;
-            count += PrefabUtility.GetAddedComponents(instanceRoot).Count;
-            count += PrefabUtility.GetRemovedComponents(instanceRoot).Count;
-            count += PrefabUtility.GetAddedGameObjects(instanceRoot).Count;
-            return count + RemovedGameObjects(instanceRoot);
+            yield return PrefabUtility.GetObjectOverrides(instanceRoot, false).Count;
+            yield return PrefabUtility.GetAddedComponents(instanceRoot).Count;
+            yield return PrefabUtility.GetRemovedComponents(instanceRoot).Count;
+            yield return PrefabUtility.GetAddedGameObjects(instanceRoot).Count;
+            yield return RemovedGameObjects(instanceRoot);
         }
 
         static readonly System.Reflection.MethodInfo GetRemovedGameObjects = typeof(PrefabUtility).GetMethod(

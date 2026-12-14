@@ -1259,7 +1259,12 @@ namespace SashaRX.UnityMeshLab
         static void SaveAndReleaseIfHidden(ProbeDraft old)
         {
             if (SaveDraft(old) && old != null && !activeDraftTabs.Any(tab => tab.draft == old))
+            {
+                string scenePath = old.scenePath;
                 UnityEngine.Object.DestroyImmediate(old);
+                // A return to the tab finds the file read already.
+                ProbeDraft.ReadAheadOf(scenePath);
+            }
         }
 
         static ProbeDraft WaitingAt(string path) => unsaved.Find(waiting => waiting != null && waiting.scenePath == path);

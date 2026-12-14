@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged += HierarchyChanged;
             EditorApplication.projectChanged += OnRefresh;
             SubscribeUndo(OnRefresh);
-            SubscribeSourceChanges(SourceChannelsChanged);
+            SubscribeSourceChanges(SourceChannelsChanged, SourcesChannelsChanged);
             SubscribeTick(Tick);
         }
 
@@ -164,7 +164,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged -= HierarchyChanged;
             EditorApplication.projectChanged -= OnRefresh;
             UnsubscribeUndo(OnRefresh);
-            UnsubscribeSourceChanges(SourceChannelsChanged);
+            UnsubscribeSourceChanges(SourceChannelsChanged, SourcesChannelsChanged);
             UnsubscribeTick(Tick);
             // A selection made while away is followed on return.
             lastSelection = null;
@@ -203,13 +203,15 @@ namespace SashaRX.UnityMeshLab
         {
             EditorApplication.update -= tick;
         }
-        static void SubscribeSourceChanges(Action<Mesh> changed)
+        static void SubscribeSourceChanges(Action<Mesh> changed, Action<IReadOnlyCollection<Mesh>> many)
         {
             VertexChannels.Changed += changed;
+            VertexChannels.ManyChanged += many;
         }
-        static void UnsubscribeSourceChanges(Action<Mesh> changed)
+        static void UnsubscribeSourceChanges(Action<Mesh> changed, Action<IReadOnlyCollection<Mesh>> many)
         {
             VertexChannels.Changed -= changed;
+            VertexChannels.ManyChanged -= many;
         }
         static void SubscribeUndo(Undo.UndoRedoCallback refresh)
         {
@@ -279,6 +281,26 @@ namespace SashaRX.UnityMeshLab
                 sourcePreview.ContainsSource(mesh)) OnRefresh();
         }
 
+        // Many meshes at once (a preview's copies going): the meshes this tab reads are gathered once, never looked
+        // for again per mesh (31,824 copies of a level took 401 s that way).
+        void SourcesChannelsChanged(IReadOnlyCollection<Mesh> meshes)
+        {
+            if (sourcePreview.Clearing) return;
+            var watched = new HashSet<Mesh>();
+            foreach (var target in pipeline.Targets)
+            {
+                if (target.source) watched.Add(target.source);
+                if (target.applied) watched.Add(target.applied);
+            }
+            foreach (var renderer in availableRenderers)
+            {
+                var mesh = renderer ? FoliageLodSelection.SharedMesh(renderer) : null;
+                if (mesh) watched.Add(mesh);
+            }
+            sourcePreview.AddSources(watched);
+            if (meshes.Any(mesh => mesh && watched.Contains(mesh))) OnRefresh();
+        }
+
         static void FollowSelectionChanges(Action handler, bool follow)
         {
             Selection.selectionChanged -= handler;
@@ -333,12 +355,13 @@ namespace SashaRX.UnityMeshLab
         {
             availableRenderers = root ? root.GetComponentsInChildren<MeshRenderer>() : Array.Empty<MeshRenderer>();
             var materials = new List<Material>();
+            var listed = new HashSet<Material>();
             submeshCount = 0;
             foreach (var r in availableRenderers)
             {
-                foreach (var m in r.sharedMaterials.Where(m => m && !materials.Contains(m)))
+                foreach (var m in r.sharedMaterials)
                 {
-                    materials.Add(m);
+                    if (m && listed.Add(m)) materials.Add(m);
                 }
 
                 var f = r.GetComponent<MeshFilter>();
@@ -914,6 +937,9 @@ namespace SashaRX.UnityMeshLab
                 items.Add(new MeshViewport3D.Item(proxy, Matrix4x4.identity));
                 return true;
             }
+            // Worked out once for every source: the offset is the bounds of them all, and a level's root has thousands.
+            float offset = preview == Preview.BeforeAfter ? ComparisonOffset() : 0;
+            var targets = TargetsByRenderer();
             foreach (var source in sourcePreview.Sources(previewLod))
             {
                 if (preview == Preview.SelectionMask && source.mask)
@@ -921,8 +947,9 @@ namespace SashaRX.UnityMeshLab
                     items.Add(new MeshViewport3D.Item(source.mask, source.matrix) { ShadingOverride = MeshViewport3D.Shading.VertexColors });
                     continue;
                 }
-                var target = pipeline.Targets.FirstOrDefault(t => t.renderer == source.renderer);
-                AddTargetPreview(items, source, target);
+                FoliageTargetSnapshot target = null;
+                if (source.renderer != null) targets.TryGetValue(source.renderer, out target);
+                AddTargetPreview(items, source, target, offset);
             }
             if (CombinedPreview && proxy)
                 items.Add(new MeshViewport3D.Item(proxy, Matrix4x4.identity) { WireOnly = true, SuppressWire = UsesScatterPreview ? !showSphereEdges : !showProxyEdges });
@@ -945,11 +972,19 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        void AddTargetPreview(List<MeshViewport3D.Item> items, FoliageNormalsPreview.Source source, FoliageTargetSnapshot target)
+        // The pipeline's targets by renderer, the first for a renderer: a lookup instead of a search per source.
+        Dictionary<MeshRenderer, FoliageTargetSnapshot> TargetsByRenderer()
+        {
+            var byRenderer = new Dictionary<MeshRenderer, FoliageTargetSnapshot>();
+            foreach (var target in pipeline.Targets)
+                if (target?.renderer != null && !byRenderer.ContainsKey(target.renderer)) byRenderer.Add(target.renderer, target);
+            return byRenderer;
+        }
+
+        void AddTargetPreview(List<MeshViewport3D.Item> items, FoliageNormalsPreview.Source source, FoliageTargetSnapshot target, float offset)
         {
             var original = target?.original ? target.original : source.mesh;
             var result = target?.working ? target.working : original;
-            float offset = ComparisonOffset();
             if (preview == Preview.BeforeAfter)
             {
                 items.Add(new MeshViewport3D.Item(original, Matrix4x4.Translate(Vector3.left * offset) * source.matrix, source.materials));
@@ -1000,9 +1035,11 @@ namespace SashaRX.UnityMeshLab
         {
             float offset = preview == Preview.BeforeAfter ? ComparisonOffset() : 0;
             float length = (pipeline.Has(FoliageNormalsPipeline.Stage.Capture) ? pipeline.CaptureBounds : sourcePreview.Bounds(previewLod)).size.magnitude * normalLength;
+            var targets = TargetsByRenderer();
             foreach (var source in sourcePreview.Sources(previewLod))
             {
-                var t = pipeline.Targets.FirstOrDefault(target => target.renderer == source.renderer);
+                FoliageTargetSnapshot t = null;
+                if (source.renderer != null) targets.TryGetValue(source.renderer, out t);
                 if (t == null)
                 {
                     if (!pipeline.Has(FoliageNormalsPipeline.Stage.Capture))

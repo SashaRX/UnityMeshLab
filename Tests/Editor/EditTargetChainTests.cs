@@ -133,6 +133,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void OverridesCountedAfterTheFrameMatchTheOnesCountedAtOnce()
+        {
+            var instance = Instantiate(basePrefab);
+            var part = instance.transform.GetChild(0);
+            Undo.RecordObject(part, "Move");
+            part.localPosition = Vector3.one;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(part);
+            Undo.AddComponent<BoxCollider>(instance);
+
+            var chain = EditTargetChain.Resolve(instance, false);
+            Assert.AreEqual(EditTargetLink.NotCounted, chain.Instance.Overrides, "Not counted in the frame that asks");
+            StringAssert.DoesNotContain("override", chain.Summary);
+
+            bool told = false;
+            EditTargetOverrideCount.Start(chain.Instance, () => told = true);
+            Assert.AreSame(chain.Instance, EditTargetOverrideCount.Counting);
+            EditTargetOverrideCount.RunToEnd();
+
+            Assert.IsTrue(told);
+            Assert.IsNull(EditTargetOverrideCount.Counting);
+            Assert.AreEqual(EditTargetChain.Resolve(instance).Instance.Overrides, chain.Instance.Overrides);
+            StringAssert.Contains("2 overrides", chain.Summary);
+        }
+
+        [Test]
         public void RemovedChildCountsAsAnOverride()
         {
             var instance = Instantiate(basePrefab);

@@ -530,8 +530,8 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 var stack = VertexColorStack.Solid(color);
                 Set(tool, "layerStack", stack);
-                tool.GetType().GetMethod("SyncLayerTargets", Fields).Invoke(tool, null);
-                var model = (VertexPaintModel)tool.GetType().GetMethod("ReadLayerModel", Fields).Invoke(tool, null);
+                tool.CheckLayerTargetsNow();
+                var model = tool.ReadLayerModel();
                 Set(tool, "layerModel", model);
                 Set(tool, "layerColors", VertexColorStackEval.Evaluate(stack, model));
                 Set(tool, "layerDirty", false);

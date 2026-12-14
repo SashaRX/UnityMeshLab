@@ -666,26 +666,40 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<Renderer> CollectRenderers(GameObject root, bool lod0Only)
         {
+            var result = new List<Renderer>();
+            using (var steps = CollectRendererSteps(root, lod0Only, result).GetEnumerator())
+                while (steps.MoveNext()) { /* every step at once */ }
+            return result;
+        }
+
+        /// <summary><see cref="CollectRenderers"/> a LODGroup or a renderer a step, into <paramref name="result"/>: a
+        /// level root's 18,493 renderers in one call held the editor 150–180 ms.</summary>
+        internal static IEnumerable<bool> CollectRendererSteps(GameObject root, bool lod0Only, List<Renderer> result)
+        {
             var excluded = new HashSet<Renderer>();
             foreach (var group in root.GetComponentsInChildren<LODGroup>()) {
                 var lods = group.GetLODs();
                 var first = new HashSet<Renderer>(lods.Length > 0 ? lods[0].renderers : Array.Empty<Renderer>());
                 for (int l = 1; l < lods.Length; ++l)
                     foreach (var r in lods[l].renderers) if (!first.Contains(r)) excluded.Add(r);
+                yield return true;
             }
-            var result = new List<Renderer>();
             foreach (var renderer in root.GetComponentsInChildren<Renderer>()) {
-                if (!renderer.enabled || excluded.Contains(renderer)) continue;
-                Mesh mesh;
-                if (renderer is SkinnedMeshRenderer skin) mesh = skin.sharedMesh;
-                else if (renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter)) mesh = filter.sharedMesh;
-                else continue;
-                if (!mesh) continue;
-                if (MeshNaming.IsCollision(renderer.name) || MeshNaming.IsCollision(mesh.name)) continue;
-                if (lod0Only && (IsHigherLodName(renderer.name) || IsHigherLodName(mesh.name))) continue;
-                result.Add(renderer);
+                if (Collected(renderer, excluded, lod0Only)) result.Add(renderer);
+                yield return true;
             }
-            return result;
+        }
+
+        static bool Collected(Renderer renderer, HashSet<Renderer> excluded, bool lod0Only)
+        {
+            if (!renderer || !renderer.enabled || excluded.Contains(renderer)) return false;
+            Mesh mesh;
+            if (renderer is SkinnedMeshRenderer skin) mesh = skin.sharedMesh;
+            else if (renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter)) mesh = filter.sharedMesh;
+            else return false;
+            if (!mesh) return false;
+            if (MeshNaming.IsCollision(renderer.name) || MeshNaming.IsCollision(mesh.name)) return false;
+            return !(lod0Only && (IsHigherLodName(renderer.name) || IsHigherLodName(mesh.name)));
         }
 
         // Repo LOD naming is Name_LOD{N} (see the LOD/collision naming rule); anything

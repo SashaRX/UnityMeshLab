@@ -182,7 +182,14 @@ namespace SashaRX.UnityMeshLab
         {
             QueueSourcePreview(RebuildSourcePreview, false);
             sourcePreviewQueued = false;
-            foreach (var mesh in ownedSourceMeshes) if (mesh) UnityEngine.Object.DestroyImmediate(mesh);
+            sourcePreviewBuild = null;
+            ClearSourceMeshes();
+        }
+
+        // The copies go a few an editor tick (8,458 of them held the tab's leaving 570 ms).
+        void ClearSourceMeshes()
+        {
+            foreach (var mesh in ownedSourceMeshes) if (mesh) UiDestroyLater.Destroy(mesh);
             ownedSourceMeshes.Clear(); sourceEntries.Clear(); sourceRenderers.Clear();
             previewData.sourceVertices = previewData.sourceTriangles = 0;
             previewSourceRoot = null; sourcePreviewDirty = true;
@@ -203,7 +210,10 @@ namespace SashaRX.UnityMeshLab
                 }
                 return;
             }
-            RebuildSourcePreview();
+            ClearSourcePreview();
+            var build = SourcePreviewSteps();
+            bool more = true;
+            while (more) more = build.MoveNext();
         }
 
         static void QueueSourcePreview(EditorApplication.CallbackFunction rebuild, bool queued)
@@ -212,33 +222,87 @@ namespace SashaRX.UnityMeshLab
             if (queued) EditorApplication.update += rebuild;
         }
 
+        // A source's preview is read a few renderers an editor tick (a large root's 560–1,210 ms in one tick before).
+        IEnumerator<bool> sourcePreviewBuild;
+        const double SourcePreviewStepMs = 8;
+
         void RebuildSourcePreview()
         {
             if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
-            var root = source ? source : pipeline.CapturedSource;
-            ClearSourcePreview();
-            previewSourceRoot = root; previewLod0Only = settings.lod0Only; sourcePreviewDirty = false;
-            if (!root) return;
+            if (sourcePreviewBuild == null) sourcePreviewBuild = SourcePreviewSteps();
+            var build = sourcePreviewBuild;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            bool more;
             try {
-                foreach (var renderer in RemeshSource.CollectRenderers(root, settings.lod0Only)) {
-                    Mesh mesh = ReadSourcePreviewMesh(renderer);
-                    if (!mesh || mesh.vertexCount == 0) continue;
-                    if (!mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Position))
-                        throw new InvalidOperationException($"Mesh '{mesh.name}' has no Position vertex component.");
-                    // Preview copies never substitute meshes in the scene's renderers.
-                    sourceEntries.Add(new MeshEntry { originalMesh = mesh, fbxMesh = mesh, previewTexture = SourcePreviewTexture(renderer) });
-                    sourceRenderers.Add(renderer);
-                    previewData.sourceVertices += mesh.vertexCount;
-                    previewData.sourceTriangles += TriangleCount(mesh);
-                }
+                do more = build.MoveNext();
+                while (more && sourcePreviewBuild == build && watch.Elapsed.TotalMilliseconds < SourcePreviewStepMs);
             }
-            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException) {
-                // Do not retain a partial preview or retry this failure every repaint.
+            catch (Exception ex) {
+                // Said in the tab and in the log, never an empty preview without a word, nor a retry every tick.
+                UvtLog.Error("[Remesh] Source preview: " + ex.Message);
+                var root = previewSourceRoot;
                 ClearSourcePreview();
                 previewSourceRoot = root; previewLod0Only = settings.lod0Only; sourcePreviewDirty = false;
                 sourcePreviewError = ex.Message;
+                Repaint();
+                return;
             }
-            finally { Repaint(); }
+            if (sourcePreviewBuild != build) return;
+            if (!more) {
+                sourcePreviewBuild = null;
+                QueueSourcePreview(RebuildSourcePreview, false);
+                sourcePreviewQueued = false;
+            }
+            Repaint();
+        }
+
+        // The entries are shown once every renderer is read: never a part of a source.
+        IEnumerator<bool> SourcePreviewSteps()
+        {
+            var root = source ? source : pipeline.CapturedSource;
+            ClearSourceMeshes();
+            previewSourceRoot = root; previewLod0Only = settings.lod0Only; sourcePreviewDirty = false;
+            if (!root) yield break;
+            var renderers = new List<Renderer>();
+            foreach (bool step in RemeshSource.CollectRendererSteps(root, settings.lod0Only, renderers)) yield return step;
+            var entries = new List<MeshEntry>();
+            var read = new List<Renderer>();
+            int vertices = 0, triangles = 0;
+            foreach (var renderer in renderers) {
+                string error = ReadSourcePreview(renderer, entries, read, ref vertices, ref triangles);
+                if (error != null) {
+                    // Do not retain a partial preview or retry this failure every repaint.
+                    ClearSourceMeshes();
+                    previewSourceRoot = root; previewLod0Only = settings.lod0Only; sourcePreviewDirty = false;
+                    sourcePreviewError = error;
+                    yield break;
+                }
+                yield return true;
+            }
+            sourceEntries.AddRange(entries);
+            sourceRenderers.AddRange(read);
+            previewData.sourceVertices = vertices;
+            previewData.sourceTriangles = triangles;
+        }
+
+        string ReadSourcePreview(Renderer renderer, List<MeshEntry> entries, List<Renderer> read, ref int vertices, ref int triangles)
+        {
+            try {
+                if (!renderer) return null;
+                Mesh mesh = ReadSourcePreviewMesh(renderer);
+                if (!mesh || mesh.vertexCount == 0) return null;
+                if (!mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Position))
+                    throw new InvalidOperationException($"Mesh '{mesh.name}' has no Position vertex component.");
+                // Preview copies never substitute meshes in the scene's renderers.
+                entries.Add(new MeshEntry { originalMesh = mesh, fbxMesh = mesh, previewTexture = SourcePreviewTexture(renderer) });
+                read.Add(renderer);
+                vertices += mesh.vertexCount;
+                triangles += TriangleCount(mesh);
+                return null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException) {
+                return ex.Message;
+            }
         }
 
         Mesh ReadSourcePreviewMesh(Renderer renderer)
@@ -458,6 +522,9 @@ namespace SashaRX.UnityMeshLab
         // The shared 3D canvas shows the selected pipeline stage (in capture space) with
         // the right sidebar's surface and overlay toggles. Source shows the original
         // hierarchy with all UV channels, also before any stage runs.
+        // The placements of the source's transforms during one Get3DContent, each read once.
+        readonly Dictionary<Transform, Matrix4x4?> sourcePlacements = new Dictionary<Transform, Matrix4x4?>();
+
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
             SyncPreviewData();
@@ -466,11 +533,14 @@ namespace SashaRX.UnityMeshLab
                     EnsureHighlight();
                     if (highlight.FillPreview(items)) return true;
                 }
+                var previewRoot = previewSourceRoot ? previewSourceRoot.transform : null;
+                sourcePlacements.Clear();
                 for (int i = 0; i < sourceEntries.Count; ++i) {
                     var renderer = sourceRenderers[i];
                     if (renderer) items.Add(new MeshViewport3D.Item(sourceEntries[i].originalMesh,
-                        PreviewSpace.LocalToRoot(renderer.transform, previewSourceRoot ? previewSourceRoot.transform : null), renderer.sharedMaterials));
+                        PreviewSpace.LocalToRoot(renderer.transform, previewRoot, sourcePlacements), renderer.sharedMaterials));
                 }
+                sourcePlacements.Clear();
                 return true;
             }
             return previews.Fill3D(previewData, items);

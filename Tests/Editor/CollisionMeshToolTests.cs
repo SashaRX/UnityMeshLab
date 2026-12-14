@@ -148,6 +148,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(lineMeshes[i]);
             }
             Call(tool, "DestroyGeneratedMeshes");
+            UiDestroyLater.DestroyAll();   // the view's copies go a few a tick; all of them now
             for (int i = 0; i < sources.Length; ++i)
             {
                 Assert.IsFalse(sources[i]);

@@ -230,7 +230,7 @@ namespace SashaRX.UnityMeshLab
             hierarchyEntriesBuilt = false;
             ScheduleHierarchyRefresh();
             if (!BakeInFlight) ActivatePreview();
-            if (bakeKind == BakeKind.Layers) RequestLayers();
+            if (bakeKind == BakeKind.Layers) { RequestLayers(); AskLayerCheck(true); }
         }
 
         public void BeforeAssetWrite() => RestorePreview();
@@ -248,6 +248,7 @@ namespace SashaRX.UnityMeshLab
             textureLight.Deactivate();
             EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
             SelectionChanges(ScheduleHierarchyRefresh, false);
+            StopHierarchyRead();
             RestorePreview();
             if (previewMaterial != null) UnityEngine.Object.DestroyImmediate(previewMaterial);
             previewMaterial = null;
@@ -304,6 +305,7 @@ namespace SashaRX.UnityMeshLab
 
         void Forget()
         {
+            StopHierarchyRead();
             ForgetLayers();
             CancelGpuJob();
             ClearResults();
@@ -334,27 +336,27 @@ namespace SashaRX.UnityMeshLab
         void RefreshHierarchyEntriesIfNeeded()
         {
             var sel = Selection.activeGameObject;
-            if (hierarchyEntriesBuilt &&
-                hierarchyMode == lastHierarchyMode &&
-                sel == lastHierarchySelection)
-                return;
-
+            bool listed = hierarchyEntriesBuilt && hierarchyMode == lastHierarchyMode;
             // Row-click sets Selection to a descendant so the canvas shows
             // that mesh's UV — keep the original root and mesh list intact.
-            if (hierarchyEntriesBuilt &&
-                hierarchyMode == lastHierarchyMode &&
-                hierarchyRoot != null &&
-                sel != null &&
-                (sel == hierarchyRoot || sel.transform.IsChildOf(hierarchyRoot.transform)))
+            bool underRoot = listed && hierarchyRoot != null && sel != null &&
+                             (sel == hierarchyRoot || sel.transform.IsChildOf(hierarchyRoot.transform));
+            if ((listed && sel == lastHierarchySelection) || underRoot)
             {
+                // Back on the listed root while another was being read: that read would list a root no longer selected.
+                if (hierarchyRead != null && sel != hierarchyReadRoot) StopHierarchyRead();
                 lastHierarchySelection = sel;
                 return;
             }
 
-            RefreshHierarchyEntries();
-            lastHierarchySelection = sel;
-            lastHierarchyMode = hierarchyMode;
-            hierarchyEntriesBuilt = true;
+            // A read of this root in flight is not begun again (a scene's scripts can change the hierarchy every
+            // frame): it is read once more after it ends.
+            if (hierarchyRead != null && sel == hierarchyReadRoot && hierarchyMode == hierarchyReadMode)
+            {
+                hierarchyReadAgain = true;
+                return;
+            }
+            StartHierarchyRead(sel);
         }
 
         void OnEditorHierarchyChanged()
@@ -377,12 +379,54 @@ namespace SashaRX.UnityMeshLab
         void RefreshHierarchyNow()
         {
             hierarchyRefreshQueued = false;
-            // While the preview is on, the MeshFilters hold its clones: the list waits for the model's own meshes.
+            // While the AO preview is on, the MeshFilters hold its clones: the list waits for the model's own meshes.
+            // The colour layers' clones are read through as the model's own meshes (ModelMeshOf).
             if (!shown || !hierarchyMode || previewActive) return;
-            bool layerPreview = HideLayerPreviewForRefresh();
             RefreshHierarchyEntriesIfNeeded();
-            ShowLayerPreviewAfterRefresh(layerPreview);
             Repaint();
+        }
+
+        // The root's meshes read in the editor ticks after a change, a few ms a tick: a level's root holds thousands,
+        // which one GetComponentsInChildren took 70–160 ms to give. The list drawn meanwhile is the last one read.
+        IEnumerator<bool> hierarchyRead;
+        GameObject hierarchyReadRoot;
+        bool hierarchyReadHooked, hierarchyReadMode, hierarchyReadAgain;
+        double hierarchyReadRepaintAt;
+
+        void StartHierarchyRead(GameObject root)
+        {
+            hierarchyReadRoot = root;
+            hierarchyReadMode = hierarchyMode;
+            hierarchyReadAgain = false;
+            hierarchyRead = ReadHierarchySteps(root);
+            if (hierarchyReadHooked) return;
+            EditorUpdates(AdvanceHierarchyRead, true);
+            hierarchyReadHooked = true;
+        }
+
+        void StopHierarchyRead()
+        {
+            hierarchyRead = null;
+            if (!hierarchyReadHooked) return;
+            EditorUpdates(AdvanceHierarchyRead, false);
+            hierarchyReadHooked = false;
+        }
+
+        void AdvanceHierarchyRead()
+        {
+            if (hierarchyRead == null || !shown || !hierarchyMode || previewActive) { StopHierarchyRead(); return; }
+            long until = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(LayerStepSeconds * System.Diagnostics.Stopwatch.Frequency);
+            using (UiHoldMeter.Measure(ToolName + ": reading the root's meshes"))
+            {
+                while (hierarchyRead != null && System.Diagnostics.Stopwatch.GetTimestamp() < until)
+                    if (!hierarchyRead.MoveNext()) StopHierarchyRead();
+            }
+            // The window is drawn when the read ends, and about ten times a second meanwhile, not every tick.
+            if (hierarchyRead == null || EditorApplication.timeSinceStartup >= hierarchyReadRepaintAt)
+            {
+                hierarchyReadRepaintAt = EditorApplication.timeSinceStartup + 0.1;
+                Repaint();
+            }
         }
 
         static void SelectionChanges(Action handler, bool on)
@@ -391,54 +435,77 @@ namespace SashaRX.UnityMeshLab
             if (on) Selection.selectionChanged += handler;
         }
 
-        // Rebuild hierarchy entries from the current selection. Only active
-        // MeshRenderer descendants are collected; collision nodes are skipped.
-        // AO application writes only to the configured vertex channel — no
-        // other mesh data is touched.
-        void RefreshHierarchyEntries()
+        // Rebuild hierarchy entries from the selection, a few objects a step. Only active MeshRenderer
+        // descendants are collected, in the hierarchy's order; collision nodes are skipped. AO application
+        // writes only to the configured vertex channel — no other mesh data is touched.
+        internal IEnumerator<bool> ReadHierarchySteps(GameObject root)
         {
-            // Snapshot user include toggles so selection changes don't reset
-            // checkboxes the user already configured in the mesh list.
-            var prevInclude = new Dictionary<int, bool>();
+            var entries = new List<MeshEntry>();
+            var stack = new Stack<Transform>();
+            if (root != null) stack.Push(root.transform);
+            int read = 0;
+            while (stack.Count > 0)
+            {
+                var t = stack.Pop();
+                // An object skipped counts as read too: a root of many objects off still gives way every few.
+                if ((++read & 31) == 0) yield return true;
+                // Deleted, or turned off since: an object off is off with everything under it.
+                if (t == null || !t.gameObject.activeInHierarchy) continue;
+                for (int c = t.childCount - 1; c >= 0; c--) stack.Push(t.GetChild(c));
+                var entry = HierarchyEntryOf(t);
+                if (entry != null) entries.Add(entry);
+            }
+
+            // The user's include ticks as they stand now, not as they stood when the read began: the list
+            // stays in use while it runs, and a selection change keeps the ticks already set.
+            var include = new Dictionary<int, bool>();
             foreach (var e in hierarchyEntries)
                 if (e?.renderer != null)
-                    prevInclude[e.renderer.GetInstanceID()] = e.include;
-
+                    include[e.renderer.GetInstanceID()] = e.include;
+            foreach (var e in entries)
+                if (include.TryGetValue(e.renderer.GetInstanceID(), out var on))
+                    e.include = on;
             hierarchyEntries.Clear();
-            hierarchyRoot = Selection.activeGameObject;
-            if (hierarchyRoot == null)
-                return;
-
-            var renderers = hierarchyRoot.GetComponentsInChildren<MeshRenderer>(true);
-            foreach (var r in renderers)
+            hierarchyEntries.AddRange(entries);
+            hierarchyRoot = root;
+            lastHierarchySelection = root;
+            lastHierarchyMode = hierarchyMode;
+            hierarchyEntriesBuilt = true;
+            // What the colour layers paint follows the list read.
+            if (bakeKind == BakeKind.Layers) AskLayerCheck(true);
+            if (hierarchyReadAgain)
             {
-                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy)
-                    continue;
-                if (MeshHygieneUtility.IsCollisionNodeName(r.name))
-                    continue;
-                var mf = r.GetComponent<MeshFilter>();
-                if (mf == null || mf.sharedMesh == null)
-                    continue;
-                // Skip empty meshes — they can't participate in AO bake and
-                // would trip GPU compute buffer creation (count must be > 0).
-                if (mf.sharedMesh.vertexCount == 0)
-                    continue;
-
-                var entry = new MeshEntry
-                {
-                    lodIndex = 0,
-                    renderer = r,
-                    meshFilter = mf,
-                    originalMesh = mf.sharedMesh,
-                    fbxMesh = mf.sharedMesh,
-                    meshGroupKey = UvToolContext.ExtractGroupKey(r.name)
-                };
-                if (prevInclude.TryGetValue(r.GetInstanceID(), out var prev))
-                    entry.include = prev;
-                hierarchyEntries.Add(entry);
+                hierarchyReadAgain = false;
+                hierarchyEntriesBuilt = false;
+                ScheduleHierarchyRefresh();
             }
             // fbxOverwriteMap is resynced each paint inside DrawFbxOverwritePicker;
             // no separate sync here.
+        }
+
+        MeshEntry HierarchyEntryOf(Transform t)
+        {
+            var r = t.GetComponent<MeshRenderer>();
+            if (r == null || !r.enabled)
+                return null;
+            if (MeshHygieneUtility.IsCollisionNodeName(r.name))
+                return null;
+            var mf = t.GetComponent<MeshFilter>();
+            var mesh = mf != null ? ModelMeshOf(mf) : null;
+            // Skip empty meshes — they can't participate in AO bake and
+            // would trip GPU compute buffer creation (count must be > 0).
+            if (mesh == null || mesh.vertexCount == 0)
+                return null;
+            var entry = new MeshEntry
+            {
+                lodIndex = 0,
+                renderer = r,
+                meshFilter = mf,
+                originalMesh = mesh,
+                fbxMesh = mesh,
+                meshGroupKey = UvToolContext.ExtractGroupKey(r.name)
+            };
+            return entry;
         }
 
         // Keep fbxOverwriteMap in sync with unique FBX asset paths referenced
@@ -467,14 +534,25 @@ namespace SashaRX.UnityMeshLab
             foreach (var e in hierarchyEntries) if (e.include) included++;
             if (!UiSection.Fold("VertexColors.Meshes", "Meshes", true, $"{included} / {hierarchyEntries.Count} included")) return;
 
+            // An include changed: what the colour layers paint is checked again at once.
+            bool includes = false;
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Row("All", "Include every mesh.", UiTheme.RowButtonWidth))
+                {
                     foreach (var e in hierarchyEntries) e.include = true;
+                    includes = true;
+                }
                 if (UiActions.Row("None", "Leave every mesh out.", UiTheme.RowButtonWidth))
+                {
                     foreach (var e in hierarchyEntries) e.include = false;
+                    includes = true;
+                }
                 if (UiActions.Row("Invert", "Include the meshes left out and leave out the included ones.", UiTheme.RowButtonWidth))
+                {
                     foreach (var e in hierarchyEntries) e.include = !e.include;
+                    includes = true;
+                }
                 GUILayout.FlexibleSpace();
             }
             listVisibleRows = UiFields.IntSlider("Rows", "Rows shown before the list scrolls: the Meshes and Overwrite FBX lists.",
@@ -500,7 +578,9 @@ namespace SashaRX.UnityMeshLab
                 string tooltip = string.IsNullOrEmpty(fbxName) ? "Click to select it" : fbxName + "\nClick to select it";
                 using (UiList.Row())
                 {
-                    e.include = EditorGUILayout.Toggle(e.include, GUILayout.Width(UiTheme.RowIconButtonWidth));
+                    bool include = EditorGUILayout.Toggle(e.include, GUILayout.Width(UiTheme.RowIconButtonWidth));
+                    includes |= include != e.include;
+                    e.include = include;
                     if (GUILayout.Button(new GUIContent(e.renderer.name, tooltip), EditorStyles.label))
                     {
                         Selection.activeGameObject = e.renderer.gameObject;
@@ -510,6 +590,7 @@ namespace SashaRX.UnityMeshLab
             }
             GUILayout.Space((shown - last) * UiTheme.RowHeight);
             EditorGUILayout.EndScrollView();
+            if (includes && bakeKind == BakeKind.Layers) AskLayerCheck(true);
         }
 
         void ClearResults()
@@ -565,9 +646,14 @@ namespace SashaRX.UnityMeshLab
 
             if (hierarchyMode)
             {
-                if (hierarchyRoot == null || hierarchyEntries.Count == 0)
+                // Another root is being read: the list shown is the old root's, and no command takes its meshes.
+                bool readingAnother = hierarchyRead != null && hierarchyReadRoot != hierarchyRoot;
+                if (hierarchyRoot == null || hierarchyEntries.Count == 0 || readingAnother)
                 {
-                    UiEmptyState.Draw("No root selected", "Select a GameObject that has active MeshRenderers under it.");
+                    if (hierarchyRead != null)
+                        UiStatus.Line(UiState.Running, hierarchyReadRoot != null
+                            ? $"Reading the meshes under '{hierarchyReadRoot.name}'…" : "Reading the root's meshes…");
+                    else UiEmptyState.Draw("No root selected", "Select a GameObject that has active MeshRenderers under it.");
                     return false;
                 }
                 UiStatus.Note($"Root: {hierarchyRoot.name} ({hierarchyEntries.Count} meshes)");
@@ -734,7 +820,7 @@ namespace SashaRX.UnityMeshLab
             if (bakeKind != BakeKind.AO && previewActive)
                 RestorePreview();
             if (bakeKind != BakeKind.Layers) RestoreLayerPreview();
-            else RequestLayers();
+            else { RequestLayers(); AskLayerCheck(true); }
             if (bakeKind == BakeKind.AO && !BakeInFlight) ActivatePreview();
             Repaint();
         }
@@ -1026,21 +1112,30 @@ namespace SashaRX.UnityMeshLab
             => FbxSaveSelection.Draw(hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteFoldout, ref fbxOverwriteScroll, listVisibleRows);
 
         bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null && cpuJob == null &&
-            !OnTextures && ActiveEntries().Any(IsSaveEntry);
+            !OnTextures && HoldsSaveResult && ActiveEntries().Any(IsSaveEntry);
+
+        // Something to save at all: an AO result, or meshes the layers were applied to. Asked before the entries: the
+        // footer asks every event, and a level's root holds thousands of them (Hierarchy Mode).
+        bool HoldsSaveResult => bakeKind == BakeKind.AO ? bakedFinalAO != null && bakedFinalAO.Count > 0
+            : bakeKind == BakeKind.Layers && appliedLayerMeshes.Count > 0;
         public bool CanExportFbx => HasSaveEntries && ActiveEntries().Any(e => IsSaveEntry(e) &&
             SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(e.fbxMesh)) &&
             (!hierarchyMode || !fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) || use));
 
         bool IsSaveEntry(MeshEntry entry)
         {
-            if (entry == null || !entry.include || entry.originalMesh == null || MeshNaming.IsCollision(entry.originalMesh.name)) return false;
-            if (bakeKind == BakeKind.Layers) return IsLayerSaveEntry(entry);
-            if (bakeKind != BakeKind.AO) return false;
+            if (entry == null || !entry.include || entry.originalMesh == null) return false;
+            // The result's own tests first: a mesh's name is a string made anew each time it is read.
+            if (bakeKind == BakeKind.Layers) return IsLayerSaveEntry(entry) && !MeshNaming.IsCollision(entry.originalMesh.name);
+            if (bakeKind != BakeKind.AO || bakedFinalAO == null) return false;
+            if (!bakedFinalAO.ContainsKey(entry.originalMesh) && !Baked(entry.repackedMesh) && !Baked(entry.transferredMesh) && !Baked(entry.fbxMesh))
+                return false;
             if (applySelectedRendererOnly && entry.renderer != (Selection.activeGameObject != null
                 ? Selection.activeGameObject.GetComponentInParent<Renderer>() : null)) return false;
-            return bakedFinalAO != null && new[] { entry.originalMesh, entry.repackedMesh, entry.transferredMesh, entry.fbxMesh }
-                .Any(mesh => mesh != null && bakedFinalAO.ContainsKey(mesh));
+            return !MeshNaming.IsCollision(entry.originalMesh.name);
         }
+
+        bool Baked(Mesh mesh) => mesh != null && bakedFinalAO.ContainsKey(mesh);
 
         internal List<MeshEntry> SaveEntries(List<Mesh> owned)
         {

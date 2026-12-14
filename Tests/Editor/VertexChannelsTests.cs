@@ -1,7 +1,11 @@
 // VertexChannelsTests.cs — the scalar vertex channel: decoding, read/write round trips,
 // the submesh write, levels and blend, colour snapshots.
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -163,6 +167,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(255, mesh.colors32[2].r);
             VertexChannels.RestoreColors(mesh, null, null);
             Assert.AreEqual(0, mesh.colors32.Length, "a null snapshot removes the colour stream");
+        }
+    
+        [Test]
+        public void ManyMeshesAreAnnouncedInOneCallAndAFewOneByOne()
+        {
+            var meshes = Enumerable.Range(0, VertexChannels.FewMeshes + 1).Select(_ => new Mesh()).ToList();
+            var one = new List<Mesh>(); var many = new List<IReadOnlyCollection<Mesh>>();
+            Action<Mesh> changed = m => one.Add(m);
+            Action<IReadOnlyCollection<Mesh>> manyChanged = m => many.Add(m);
+            VertexChannels.Changed += changed; VertexChannels.ManyChanged += manyChanged;
+            try
+            {
+                VertexChannels.RaiseChanged(meshes);
+                Assert.IsEmpty(one, "Many meshes are never announced one call each.");
+                Assert.AreEqual(1, many.Count); CollectionAssert.AreEqual(meshes, many[0]);
+                many.Clear();
+                VertexChannels.RaiseChanged(meshes.Take(VertexChannels.FewMeshes).ToList());
+                Assert.IsEmpty(many);
+                CollectionAssert.AreEqual(meshes.Take(VertexChannels.FewMeshes), one);
+                one.Clear();
+                VertexChannels.RaiseChanged(new List<Mesh>());
+                Assert.IsEmpty(one); Assert.IsEmpty(many);
+            }
+            finally
+            {
+                VertexChannels.Changed -= changed; VertexChannels.ManyChanged -= manyChanged;
+                foreach (var m in meshes) Object.DestroyImmediate(m);
+            }
         }
     }
 }

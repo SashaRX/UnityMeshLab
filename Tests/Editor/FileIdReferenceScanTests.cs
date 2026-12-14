@@ -31,6 +31,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void OnePassOverATextNamesEachAssetAsTheScanForItAlone()
+        {
+            var text = new StringBuilder("%YAML 1.1\n");
+            for (int i = 0; i < 400; i++)
+            {
+                string guid = i % 3 == 0 ? Target : Other;
+                text.Append("  - target: {fileID: ").Append(i).Append(", guid: ").Append(guid).Append(", type: 3}\n")
+                    .Append("    propertyPath: m_Local").Append(i % 2 == 0 ? "Scale.x" : "Position.y").Append("\n    value: 1\n");
+                if (i % 7 == 0) text.Append("    targetCorrespondingSourceObject: {fileID: -").Append(i).Append(", guid: ").Append(guid).Append(", type: 3}\n");
+                if (i % 11 == 0) text.Append("m_Mesh: {fileID: ").Append(i * 5).Append(", guid: ").Append(guid).Append("abc, type: 3}\n");
+            }
+            text.Append("fileID: 9223372036854775808, guid: ").Append(Target).Append("\n");
+            string input = text.ToString();
+            foreach (FileIdRebind.Naming naming in System.Enum.GetValues(typeof(FileIdRebind.Naming)))
+            {
+                var all = FileIdRebind.AllIdsIn(naming, input);
+                foreach (string guid in new[] { Target, Other })
+                {
+                    var alone = FileIdRebind.IdsIn(naming, input, guid).ToArray();
+                    CollectionAssert.AreEqual(alone, all.TryGetValue(guid, out var ids) ? ids : new long[0], naming + " " + guid);
+                }
+            }
+        }
+
+        [Test]
         public void InvalidGuidDoesNotMatchARealReference()
         {
             string text = "fileID: 10, guid: " + Target;

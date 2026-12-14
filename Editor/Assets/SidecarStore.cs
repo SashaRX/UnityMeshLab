@@ -114,6 +114,44 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
+        /// <summary>
+        /// <see cref="TryFindFirst"/> over the FBX files <paramref name="meshes"/> come from, a mesh or a file a step
+        /// (a level root's thousands of meshes in one call held a selection change 100–152 ms); calls
+        /// <paramref name="found"/> with the FBX and its sidecar when one has a sidecar, and stops there.
+        /// </summary>
+        internal static IEnumerable<bool> FindFirstSteps(IEnumerable<Mesh> meshes, bool withUv2, Action<string, string> found,
+            IEnumerable<Mesh> otherwise = null)
+        {
+            var paths = new List<string>();
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenMeshes = new HashSet<Mesh>();
+            foreach (var mesh in meshes)
+            {
+                if (mesh == null || !seenMeshes.Add(mesh)) continue;
+                string p = AssetDatabase.GetAssetPath(mesh);
+                if (IsFbxPath(p) && seenPaths.Add(p)) paths.Add(p);
+                yield return true;
+            }
+            // The meshes looked at only when the first gave no FBX file (a runtime mesh loaded, FBX children under it).
+            if (paths.Count == 0 && otherwise != null)
+                foreach (var mesh in otherwise)
+                {
+                    if (mesh == null || !seenMeshes.Add(mesh)) continue;
+                    string p = AssetDatabase.GetAssetPath(mesh);
+                    if (IsFbxPath(p) && seenPaths.Add(p)) paths.Add(p);
+                    yield return true;
+                }
+            foreach (string fbx in paths)
+            {
+                if (TryFindFirst(new[] { fbx }, out var fbxPath, out var sidecarPath, withUv2))
+                {
+                    found(fbxPath, sidecarPath);
+                    yield break;
+                }
+                yield return true;
+            }
+        }
+
         // ── UV2 entries ──
 
         /// <summary>
