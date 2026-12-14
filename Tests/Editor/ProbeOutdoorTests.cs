@@ -77,6 +77,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var tight = new ProbeGeometryIndex(Wall(1f, 0).Concat(Wall(1.0005f, 3)).ToArray(), CancellationToken.None);
             Assert.IsTrue(ProbeOutdoorOptimizer.RayPastOwn(tight, Vector3.zero, Vector3.right, 5f, barrier, own, out hit));
             Assert.AreEqual(3, hit.source);
+            Assert.IsTrue(ProbeQuality.Wall(tight, barrier, Vector3.zero, Vector3.right * 5f, own, out hit), "the quality's test alike");
+            Assert.AreEqual(3, hit.source);
         }
 
         [Test]
@@ -203,7 +205,8 @@ namespace SashaRX.UnityMeshLab.Tests
             // A kerb the player steps on, a block too high to step on, and a ramp up to that block.
             scene.Box(new Vector3(20f, 0f, 0f), new Vector3(30f, .3f, 40f), ground);
             scene.Box(new Vector3(30f, 0f, 0f), new Vector3(40f, 1.5f, 20f), ground);
-            var surface = Build(scene, NavMesh(10f));
+            var steps = new ProbeOutdoorSettings { ClimbHeight = 0f };
+            var surface = Build(scene, NavMesh(10f), settings: steps);
             Assert.IsTrue(Reachable(surface, new Vector3(15f, 0f, 5f)), "past the NavMesh's edge on the same ground");
             Assert.IsTrue(Reachable(surface, new Vector3(25f, .3f, 5f)), "on the kerb");
             Assert.IsFalse(Reachable(surface, new Vector3(35f, 1.5f, 5f)), "on the block");
@@ -211,8 +214,94 @@ namespace SashaRX.UnityMeshLab.Tests
             // The ramp rises 1.2 m over 2.4 m along z, from the kerb at z 22.4 to the block's edge at z 20.
             scene.Quad(new Vector3(30f, .3f, 22.4f), new Vector3(40f, .3f, 22.4f), new Vector3(40f, 1.5f, 20f), new Vector3(30f, 1.5f, 20f), ground);
             scene.Box(new Vector3(30f, 0f, 22.4f), new Vector3(40f, .3f, 40f), ground);
-            var ramped = Build(scene, NavMesh(10f));
+            var ramped = Build(scene, NavMesh(10f), settings: steps);
             Assert.IsTrue(Reachable(ramped, new Vector3(35f, 1.5f, 5f)), "on the block, up the ramp");
+        }
+
+        // Without a NavMesh a ledge visited before the ground round it is still climbed onto from that ground: the pieces are
+        // found by walking, the climbs made from the ground after, whatever order the columns are gone through in.
+        [Test]
+        public void WithoutANavMeshALedgeFirstInTheGridIsClimbedOntoFromTheGround()
+        {
+            var scene = Ground(out int ground);
+            // A crate 1.5 m high in the region's first columns, a block 3 m high further on.
+            scene.Box(new Vector3(0f, 0f, 0f), new Vector3(2f, 1.5f, 2f), ground);
+            scene.Box(new Vector3(20f, 0f, 20f), new Vector3(24f, 3f, 24f), ground);
+            var surface = Build(scene);
+            Assert.IsTrue(Reachable(surface, new Vector3(20f, 0f, 10f)), "the ground");
+            Assert.IsTrue(Reachable(surface, new Vector3(1f, 1.5f, 1f)), "the crate's top, climbed onto");
+            Assert.IsFalse(Reachable(surface, new Vector3(22f, 3f, 22f)), "the block higher than a climb");
+            Assert.IsFalse(Reachable(Build(scene, settings: new ProbeOutdoorSettings { ClimbHeight = 0f }), new Vector3(1f, 1.5f, 1f)),
+                "steps alone leave the crate a piece of its own");
+        }
+
+        // The player climbs onto a ledge up to ClimbHeight (a truck's bed, and the floor of a container standing on it, open
+        // at its end), not onto one higher, nor under a slab that leaves no room to rise, nor where a wall at the top's height
+        // stands at the edge.
+        [Test]
+        public void ThePlayerClimbsOntoALedgeNoHigherThanTheClimbHeight()
+        {
+            var scene = Ground(out int ground);
+            // A truck's bed 1.6 m high, a container on it with its floor at 1.8 m, its roof at 4.4 m, open at the end x 20.
+            scene.Box(new Vector3(20f, 0f, 0f), new Vector3(30f, 1.6f, 4f), ground);
+            scene.Box(new Vector3(21f, 1.6f, .5f), new Vector3(29f, 1.8f, 3.5f), ground);
+            scene.Box(new Vector3(21f, 4.2f, .5f), new Vector3(29f, 4.4f, 3.5f), ground);
+            // A block 2.5 m high: higher than a climb.
+            scene.Box(new Vector3(20f, 0f, 20f), new Vector3(24f, 2.5f, 24f), ground);
+            var surface = Build(scene, NavMesh(10f));
+            Assert.IsTrue(Reachable(surface, new Vector3(20.25f, 1.6f, 2f)), "the truck's bed at its end");
+            Assert.IsTrue(Reachable(surface, new Vector3(25f, 1.8f, 2f)), "the container's floor, walked to from the bed");
+            Assert.IsFalse(Reachable(surface, new Vector3(25f, 4.4f, 2f)), "the container's roof, 2.6 m over the bed");
+            Assert.IsFalse(Reachable(surface, new Vector3(22f, 2.5f, 22f)), "the block higher than a climb");
+            Assert.Greater(surface.ClimbedCount, 0);
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Reached by climbing")));
+
+            var steps = Build(scene, NavMesh(10f), settings: new ProbeOutdoorSettings { ClimbHeight = 0f });
+            Assert.IsFalse(Reachable(steps, new Vector3(25f, 1.8f, 2f)), "steps alone");
+            Assert.AreEqual(0, steps.ClimbedCount);
+
+            // A wall along the bed's end at the height of the top: no way over the edge.
+            var walled = Ground(out ground);
+            walled.Box(new Vector3(20f, 0f, 0f), new Vector3(30f, 1.6f, 4f), ground);
+            walled.Box(new Vector3(19.6f, 0f, -1f), new Vector3(19.8f, 4f, 5f), ground);
+            walled.Box(new Vector3(30.2f, 0f, -1f), new Vector3(30.4f, 4f, 5f), ground);
+            walled.Box(new Vector3(19.6f, 0f, -1.2f), new Vector3(30.4f, 4f, -1f), ground);
+            walled.Box(new Vector3(19.6f, 0f, 5f), new Vector3(30.4f, 4f, 5.2f), ground);
+            Assert.IsFalse(Reachable(Build(walled, NavMesh(10f)), new Vector3(25f, 1.6f, 2f)), "walled round");
+
+            // The bed sticks out under the container's door by a lip no one stands on (a plate over it faces down, as
+            // Level_Plan's trailer's does): the vault reaches past it to the floor, a column on, within ClimbReach.
+            var lipped = Ground(out ground);
+            // The container is as wide as the bed and walled along its sides: its open end is the only way in.
+            lipped.Box(new Vector3(19.8f, 0f, .2f), new Vector3(30f, 1.6f, 3.8f), ground);
+            lipped.Quad(new Vector3(19.8f, 1.7f, .2f), new Vector3(20.3f, 1.7f, .2f), new Vector3(20.3f, 1.7f, 3.8f), new Vector3(19.8f, 1.7f, 3.8f), ground);
+            lipped.Box(new Vector3(20.3f, 1.6f, .2f), new Vector3(30f, 1.8f, 3.8f), ground);
+            lipped.Box(new Vector3(20.3f, 4.2f, .2f), new Vector3(30f, 4.4f, 3.8f), ground);
+            lipped.Box(new Vector3(20.3f, 1.8f, .2f), new Vector3(30f, 4.2f, .3f), ground);
+            lipped.Box(new Vector3(20.3f, 1.8f, 3.7f), new Vector3(30f, 4.2f, 3.8f), ground);
+            lipped.Box(new Vector3(29.9f, 1.8f, .2f), new Vector3(30f, 4.2f, 3.8f), ground);
+            var past = Build(lipped, NavMesh(10f));
+            Assert.Less(past.SpanAt(new Vector3(20f, 1.6f, 2f), .1f), 0, "no floor on the lip");
+            Assert.IsTrue(Reachable(past, new Vector3(25f, 1.8f, 2f)), "the container's floor past the lip");
+            Assert.IsFalse(Reachable(Build(lipped, NavMesh(10f), settings: new ProbeOutdoorSettings { ClimbReach = .5f }), new Vector3(25f, 1.8f, 2f)),
+                "the next column only");
+
+            // A bot's graph that leaves the container's floor unwalkable (bots do not vault) does not keep the player out of
+            // it; the unwalkable ground past the truck, and a block standing on that ground, stay out.
+            var graph = NavMesh(10f);
+            void Unwalkable(float x0, float x1, float z0, float z1, float y)
+            {
+                Vector3 a = new Vector3(x0, y, z0), b = new Vector3(x0, y, z1), c = new Vector3(x1, y, z1), d = new Vector3(x1, y, z0);
+                graph.Add(new ProbeTriangle(a, b, c, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+                graph.Add(new ProbeTriangle(a, c, d, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+            }
+            Unwalkable(20.3f, 30f, .2f, 3.8f, 1.8f);
+            Unwalkable(32f, 40f, 0f, 40f, 0f);
+            lipped.Box(new Vector3(34f, 0f, 10f), new Vector3(36f, 1f, 12f), ground);
+            var bots = Build(lipped, graph);
+            Assert.IsTrue(Reachable(bots, new Vector3(25f, 1.8f, 2f)), "the container's floor the bots' graph leaves out");
+            Assert.IsFalse(Reachable(bots, new Vector3(36f, 0f, 30f)), "the unwalkable ground");
+            Assert.IsFalse(Reachable(bots, new Vector3(35f, 1f, 11f)), "a block on the unwalkable ground");
         }
 
         [Test]
@@ -697,6 +786,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 6, PairsPerRound = 40,
                     RoundSpacing = 0f, SunGapSpacing = 0f, MergeDistance = merge, Prune = false,
+                    // The low wall throws a shadow; its top is no place of the player's here.
+                    ClimbHeight = 0f,
                 };
                 var scene = Ground(out int ground);
                 scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
@@ -858,7 +949,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
             var sign = new Vector3(20f, 9f, 20f);
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (sign, "Sign_Test", (int[])null) });
+                new[] { new ProbeReceiver { position = sign, name = "Sign_Test" } });
             foreach (string _ in optimizer.Run(candidates)) { }
             Assert.AreEqual(1, optimizer.Users);
             Assert.AreEqual(1, optimizer.UsersOutsideFirst, "9 m up, over the probes");
@@ -872,13 +963,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var withShell = settings.Copy();
             withShell.Envelope = true;
             var high = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, withShell, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (new Vector3(20f, 40f, 20f), "Mast_Test", (int[])null) });
+                new[] { new ProbeReceiver { position = new Vector3(20f, 40f, 20f), name = "Mast_Test" } });
             foreach (string _ in high.Run(shelled)) { }
             Assert.IsTrue(shelled.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)).All(candidate => candidate.position.y < 10f));
 
             // A model parked far under the level is not the player's: left out, no probe goes down to it.
             var parked = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (new Vector3(20f, -150f, 20f), "Parked_Test", (int[])null) });
+                new[] { new ProbeReceiver { position = new Vector3(20f, -150f, 20f), name = "Parked_Test" } });
             parked.ReadPlaces();
             Assert.AreEqual(0, parked.Users);
             Assert.AreEqual(1, parked.UsersLeftOut.Count);

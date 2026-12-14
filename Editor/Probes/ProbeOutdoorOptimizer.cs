@@ -33,6 +33,8 @@ namespace SashaRX.UnityMeshLab
             public int RoomPoints, RoomPointsBad;
             // Points of the objects lit by the probes outside them (not among Places, Outside or Bad).
             public int UsersOutside;
+            // Of them, those inside the probes that take light from behind a wall (over LeakTolerance).
+            public int UsersLeaking;
             public float SunMean, SkyMean;
 
             public float BadShare => Places > 0 ? Bad / (float)Places : 0f;
@@ -46,10 +48,8 @@ namespace SashaRX.UnityMeshLab
             // The sun over the body's width: the mean, the least and the most of its points; the sky.
             public float sun, sunLow, sunHigh, sky;
             public string user;
-            // An object's own geometry, its sources (ProbeRun.ProbeUsers; null: none): no wall for its own light.
+            // An object's own geometry sources (ProbeReceiver.own): its surfaces are not a wall between its point and the probes.
             public HashSet<int> own;
-            // The filter of the lines past own, built by the first line (RayPastOwn).
-            public Func<int, bool> ownRays;
             // Of the last measure; corners: the probes of the place's tetrahedron.
             public bool inside;
             public float sunError, skyError, leak, score;
@@ -103,6 +103,8 @@ namespace SashaRX.UnityMeshLab
         public int UsersOutsideFirst { get; private set; } = -1;
         public int UsersOutside { get; private set; }
         public int UsersAdded { get; private set; }
+        // Of them, probes on an object's side of the wall it took light from behind.
+        public int UsersSupported { get; private set; }
         public int Users => Places.Count(place => place.user != null);
         // Objects lit by the probes inside them whose probes behind a wall weigh over LeakTolerance (their light is not
         // checked, only that they are inside), and the objects left out as far under or over the level's places.
@@ -113,27 +115,15 @@ namespace SashaRX.UnityMeshLab
         // sources: as the geometry's triangles name them (null: every triangle casts shadows and is a wall).
         public ProbeOutdoorSurface Surface => _surface;
 
-        private readonly (Vector3 point, string what, int[] own)[] _users;
-        // The sources of each renderer by its instance id, for the objects' own geometry.
-        private readonly Dictionary<int, List<int>> _sourcesOfRenderer = new Dictionary<int, List<int>>();
+        private readonly ProbeReceiver[] _users;
 
         // users: the objects lit by the probes, anywhere in the level's volume, on or off the NavMesh: each must be inside
         // the probes (its anchor or its bounds' middle, a proxy volume's corners).
         public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
-            IEnumerable<(Vector3 point, string what, int[] own)> users = null, IEnumerable<Vector3> openings = null)
+            IEnumerable<ProbeReceiver> users = null, IEnumerable<Vector3> openings = null)
         {
-            _users = (users ?? Enumerable.Empty<(Vector3, string, int[])>()).ToArray();
-            if (sources != null && _users.Length > 0)
-                for (int source = 0; source < sources.Count; source++)
-                {
-                    int id = sources[source].rendererId;
-                    if (id == 0)
-                        continue;
-                    if (!_sourcesOfRenderer.TryGetValue(id, out var list))
-                        _sourcesOfRenderer[id] = list = new List<int>();
-                    list.Add(source);
-                }
+            _users = (users ?? Enumerable.Empty<ProbeReceiver>()).ToArray();
             _openings = (openings ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
             _surface = surface;
             _geometry = geometry;
@@ -202,14 +192,15 @@ namespace SashaRX.UnityMeshLab
             }
             UsersLeftOut.Clear();
             bool ground = Places.Count > 0;
-            foreach (var (point, what, own) in _users)
+            foreach (var receiver in _users)
             {
+                var point = receiver.position;
                 if (ground && (point.y < lowest - _settings.UsersBelow || point.y > highest + _settings.UsersAbove))
                 {
-                    UsersLeftOut.Add($"{what} at Y {point.y:0.#}");
+                    UsersLeftOut.Add($"{receiver.name} at Y {point.y:0.#}");
                     continue;
                 }
-                Places.Add(new Place { position = point, span = -1, user = what, own = OwnSources(own), sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
+                Places.Add(new Place { position = point, span = -1, user = receiver.name, own = receiver.own, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
             }
             RoomChecks = ReadRoomChecks();
         }
@@ -387,7 +378,7 @@ namespace SashaRX.UnityMeshLab
                     if (point.Fails) quality.RoomPointsBad++;
                 }
             UsersOutside = quality.UsersOutside = usersOutside;
-            UsersLeaking = usersLeaking;
+            UsersLeaking = quality.UsersLeaking = usersLeaking;
             if (UsersOutsideFirst < 0)
                 UsersOutsideFirst = usersOutside;
             quality.Places = Places.Count - Users;
@@ -432,17 +423,6 @@ namespace SashaRX.UnityMeshLab
             return lookup;
         }
 
-        private HashSet<int> OwnSources(int[] renderers)
-        {
-            if (renderers == null || renderers.Length == 0)
-                return null;
-            var own = new HashSet<int>();
-            foreach (int id in renderers)
-                if (_sourcesOfRenderer.TryGetValue(id, out var list))
-                    own.UnionWith(list);
-            return own.Count > 0 ? own : null;
-        }
-
         // A line through the barrier that goes on through the object's own geometry (own): only another wall stops it, however
         // close to the object's own surface. With no geometry of its own the pass's one filter; with some, the barrier less the
         // object's sources as a managed filter built once per object.
@@ -484,8 +464,7 @@ namespace SashaRX.UnityMeshLab
                     sun += weights[k] * light.sun;
                     sky += weights[k] * light.sky;
                     var direction = corners[k] - place.position;
-                    if (direction.sqrMagnitude <= 1e-6f || _geometry == null
-                        || !RayPastOwn(_geometry, place.position, direction.normalized, direction.magnitude, _barrier, place.own, ref place.ownRays, out var hit))
+                    if (direction.sqrMagnitude <= 1e-6f || _geometry == null || !Wall(place, corners[k], out var hit))
                         continue;
                     leak += weights[k];
                     if (weights[k] <= heaviest)
@@ -512,6 +491,10 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
         }
+
+        // The first separating surface between a place and a probe. An object's own surfaces are passed through: its point is
+        // inside it, and every line to a probe leaves through them (a car's glass, a crate's lid, a pane's own faces).
+        private bool Wall(Place place, Vector3 probe, out ProbeSurfaceHit hit) => ProbeQuality.Wall(_geometry, _barrier, place.position, probe, place.own, out hit);
 
         // The whole choice: rounds of pairs added at the worst places, then the probes no place needs taken out, then the
         // duplicates. candidates: the start (accepted ones are probes), probes added and removed in it. Steps named for progress.
@@ -1338,7 +1321,7 @@ namespace SashaRX.UnityMeshLab
             var now = Curve[Curve.Count - 1];
             // A place outside the probes takes whatever the hull's face gives it: none is left while a round can add.
             // A point walked round a corner that fails is held as one outside: rounds go on for it while the budget lasts.
-            if ((now.Bad == 0 || now.BadShare <= Target) && now.Outside == 0 && UsersOutside == 0 && now.CornerBad == 0)
+            if ((now.Bad == 0 || now.BadShare <= Target) && now.Outside == 0 && UsersOutside == 0 && UsersLeaking == 0 && now.CornerBad == 0)
                 return false;
             if (Cap > 0 && now.Probes >= Cap)
                 return false;
@@ -1347,7 +1330,7 @@ namespace SashaRX.UnityMeshLab
             var before = Curve[Curve.Count - 2];
             int added = now.Probes - before.Probes;
             // With a budget a round goes on while it gains at all: what the budget allows is spent.
-            int gain = before.Bad + before.UsersOutside - now.Bad - now.UsersOutside;
+            int gain = before.Bad + before.UsersOutside + before.UsersLeaking - now.Bad - now.UsersOutside - now.UsersLeaking;
             return added > 0 && (_settings.MaxProbes > 0 ? gain > 0 : gain >= _settings.MinGainPerProbe * added);
         }
 
@@ -1538,11 +1521,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A probe by each object lit by the probes that is outside them: the first free place a little past it, away from the
-        // probes' middle (so their hull grows over it), else above, below or beside it. The number added.
+        // probes' middle (so their hull grows over it), else above, below or beside it; then one by each that takes light from
+        // behind a wall, on its side of the wall. The number added.
         private int AddNearUsers(List<ProbeCandidate> candidates, int budget)
         {
             var outside = Places.Where(place => place.user != null && !place.inside).ToList();
-            if (outside.Count == 0)
+            // An object inside the probes but lit through a wall is repaired below as well, with none outside.
+            if (outside.Count == 0 && !Places.Any(place => place.user != null && place.inside && place.leak > _settings.LeakTolerance))
                 return 0;
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
             // The middle of the probes: a probe a little past the object, away from it, puts the object inside the hull.
@@ -1571,6 +1556,33 @@ namespace SashaRX.UnityMeshLab
                     added++;
                     break;
                 }
+            }
+            // An object inside the probes that takes light from behind a wall: a probe on its side of that wall, CornerOffset off
+            // the face the line to the heaviest probe behind it meets, at the object's level (a slab: on the object's side of it,
+            // where the line crosses it); else halfway back to the object.
+            foreach (var place in Places.Where(place => place.user != null && place.inside && place.leak > _settings.LeakTolerance).OrderByDescending(place => place.leak))
+            {
+                if (added >= budget)
+                    break;
+                var back = place.position - place.leakHit;
+                var face = place.leakSlab ? (back.sqrMagnitude > 1e-6f ? back.normalized : Vector3.zero) : place.leakFace;
+                if (face == Vector3.zero)
+                    continue;
+                var atWall = place.leakHit + face * _settings.CornerOffset;
+                if (!place.leakSlab)
+                    atWall.y = place.position.y;
+                var spot = new[] { atWall, Vector3.Lerp(atWall, place.position, .5f) }
+                    .FirstOrDefault(point => !existing.Near(point) && !(_surface != null && _surface.InExcluded(point)) && (_geometry == null || _geometry.IsFree(point, _settings.MinClearance)));
+                if (spot == default)
+                    continue;
+                candidates.Add(new ProbeCandidate
+                {
+                    position = spot, found = spot, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
+                    reason = ProbeOutdoorPlacement.RepairPrefix + $"{place.user} took light from behind a wall ({place.leak:0.00})" + ProbeOutdoorPlacement.SupportMark,
+                });
+                existing.Add(spot);
+                added++;
+                UsersSupported++;
             }
             UsersAdded += added;
             return added;
