@@ -103,6 +103,7 @@ namespace SashaRX.UnityMeshLab
             if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             if (elements.lods.Exists(l => l.node == 0)) return "The model's root shows this mesh: put the mesh on a child node first";
