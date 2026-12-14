@@ -384,7 +384,11 @@ namespace SashaRX.UnityMeshLab
             var all = new Dictionary<string, List<long>>(StringComparer.Ordinal);
             void Add(string guid, long id)
             {
-                if (!all.TryGetValue(guid, out var ids)) all.Add(guid, ids = new List<long>());
+                if (!all.TryGetValue(guid, out var ids))
+                {
+                    ids = new List<long>();
+                    all.Add(guid, ids);
+                }
                 ids.Add(id);
             }
             if (naming == Naming.Reference)
@@ -440,7 +444,7 @@ namespace SashaRX.UnityMeshLab
                         // What the file names, worked out once per text (on the worker that read the project, ahead of
                         // the plan): a level's scene searched again by each check held a main-thread step 60 ms.
                         if (!read.Names(file, source)) continue;
-                        named = read.IdsIn(naming, file, source);
+                        named = read.NamedIds(naming, file, source);
                     }
                     else
                     {

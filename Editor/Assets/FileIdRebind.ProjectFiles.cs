@@ -88,11 +88,15 @@ namespace SashaRX.UnityMeshLab
             }
 
             /// <summary>The IDs of <paramref name="assetGuid"/>'s objects <paramref name="file"/> names as <paramref name="naming"/> says.</summary>
-            internal IEnumerable<long> IdsIn(Naming naming, string file, string assetGuid)
+            internal IEnumerable<long> NamedIds(Naming naming, string file, string assetGuid)
             {
                 var n = NamedIn(file);
                 var all = n.ids[(int)naming];
-                if (all == null) n.ids[(int)naming] = all = AllIdsIn(naming, n.text);
+                if (all == null)
+                {
+                    all = AllIdsIn(naming, n.text);
+                    n.ids[(int)naming] = all;
+                }
                 return all.TryGetValue(assetGuid, out var ids) ? ids : Array.Empty<long>();
             }
 
@@ -107,7 +111,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (Naming naming in new[] { Naming.Reference, Naming.Placement, Naming.Scale, Naming.Added })
                     {
                         token.ThrowIfCancellationRequested();
-                        IdsIn(naming, file, guid);
+                        NamedIds(naming, file, guid);
                     }
                 }
             }
