@@ -206,8 +206,9 @@ namespace SashaRX.UnityMeshLab
         public float ceiling;
         public Vector3 normal;
         public bool reachable;
-        // Reached by climbing onto a ledge, or walked to from one.
+        // Reached by climbing onto a ledge, or walked to from one; then the floor the climb started from.
         public bool climbed;
+        public float climbBase;
         // Inside a room the interior calculation covers: walked through, given no probes here.
         public bool interior;
         // Outside, one step from a roofed place inside a room with nothing in the way: a doorstep.
@@ -1229,10 +1230,16 @@ namespace SashaRX.UnityMeshLab
             for (int i = Start[column]; i < Start[column + 1]; i++)
             {
                 var b = Spans[i];
-                if (b.reachable || _blocked[i])
+                if (b.reachable)
                     continue;
                 bool step = !climbOnly && IsStep(a, b, dx, dz, settings);
                 if (!step && !IsClimb(a, b, settings))
+                    continue;
+                // The NavMesh's unwalkable part is no walk's. A floor in it higher than a step over where the climb began is still
+                // climbed onto, and walked over from there: a bot's graph does not vault (a container's floor on a truck's bed).
+                float climbBase = a.climbed ? a.climbBase : a.floor;
+                bool climbing = !step || a.climbed;
+                if (_blocked[i] && !(climbing && b.floor - climbBase > settings.StepHeight))
                     continue;
                 // A climb: the body goes over the edge at the top's height, so the way is looked at from there.
                 start.y = step ? a.floor : b.floor;
@@ -1241,9 +1248,10 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 Spans[i].reachable = true;
                 ReachableCount++;
-                if (!step || a.climbed)
+                if (climbing)
                 {
                     Spans[i].climbed = true;
+                    Spans[i].climbBase = climbBase;
                     ClimbedCount++;
                 }
                 queue.Enqueue(i);

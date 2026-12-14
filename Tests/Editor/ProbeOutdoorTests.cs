@@ -224,6 +224,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(Reachable(past, new Vector3(25f, 1.8f, 2f)), "the container's floor past the lip");
             Assert.IsFalse(Reachable(Build(lipped, NavMesh(10f), settings: new ProbeOutdoorSettings { ClimbReach = .5f }), new Vector3(25f, 1.8f, 2f)),
                 "the next column only");
+
+            // A bot's graph that leaves the container's floor unwalkable (bots do not vault) does not keep the player out of
+            // it; the unwalkable ground past the truck, and a block standing on that ground, stay out.
+            var graph = NavMesh(10f);
+            void Unwalkable(float x0, float x1, float z0, float z1, float y)
+            {
+                Vector3 a = new Vector3(x0, y, z0), b = new Vector3(x0, y, z1), c = new Vector3(x1, y, z1), d = new Vector3(x1, y, z0);
+                graph.Add(new ProbeTriangle(a, b, c, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+                graph.Add(new ProbeTriangle(a, c, d, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+            }
+            Unwalkable(20.3f, 30f, .2f, 3.8f, 1.8f);
+            Unwalkable(32f, 40f, 0f, 40f, 0f);
+            lipped.Box(new Vector3(34f, 0f, 10f), new Vector3(36f, 1f, 12f), ground);
+            var bots = Build(lipped, graph);
+            Assert.IsTrue(Reachable(bots, new Vector3(25f, 1.8f, 2f)), "the container's floor the bots' graph leaves out");
+            Assert.IsFalse(Reachable(bots, new Vector3(36f, 0f, 30f)), "the unwalkable ground");
+            Assert.IsFalse(Reachable(bots, new Vector3(35f, 1f, 11f)), "a block on the unwalkable ground");
         }
 
         [Test]
