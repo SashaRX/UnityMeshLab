@@ -255,7 +255,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(Reachable(surface, new Vector3(22f, 1.5f, 12f)), "the crate, climbed onto");
             Assert.IsTrue(Reachable(surface, roof), "the roof, jumped to from the crate");
             Assert.Greater(surface.JumpedCount, 0);
-            Assert.IsTrue(surface.Notes.Any(note => note.Contains("reached by a jump")));
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Reached by a jump")));
             Assert.IsFalse(Reachable(Build(Scene(false), NavMesh(10f), settings: new ProbeOutdoorSettings { JumpGap = 0f }), roof), "jumps off");
             Assert.IsFalse(Reachable(Build(Scene(false), NavMesh(10f), settings: new ProbeOutdoorSettings { JumpGap = 2f }), roof), "a 3 m gap past a 2 m jump");
             Assert.IsFalse(Reachable(Build(Scene(true), NavMesh(10f)), roof), "a wall in the gap");

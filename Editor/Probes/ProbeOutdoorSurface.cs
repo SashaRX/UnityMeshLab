@@ -219,6 +219,9 @@ namespace SashaRX.UnityMeshLab
         // Reached by climbing onto a ledge, or walked to from one; then the floor the climb started from.
         public bool climbed;
         public float climbBase;
+        // Reached by a jump or a drop, or walked to from where one landed, and not by a climb: a climb that reaches it later
+        // still gives it the climb's way, and the walk on from there.
+        public bool jumped;
         // Inside a room the interior calculation covers: walked through, given no probes here.
         public bool interior;
         // Outside, one step from a roofed place inside a room with nothing in the way: a doorstep.
@@ -264,7 +267,8 @@ namespace SashaRX.UnityMeshLab
         public int ReachableCount { get; private set; }
         // Of them, floors reached by climbing onto a ledge higher than a step (ProbeOutdoorSettings.ClimbHeight).
         public int ClimbedCount { get; private set; }
-        // Floors reached by a jump across a gap or a drop off a ledge (JumpGap, DropHeight), not counted as climbed.
+        // Floors reached by a jump across a gap or a drop off a ledge (JumpGap, DropHeight) and walked to from there, and by no
+        // climb: not counted as climbed.
         public int JumpedCount { get; private set; }
         public List<string> Notes { get; } = new List<string>();
         // Points walked round the corners of the walls a metre off their faces (ProbeOutdoorPlacement.Place): the check
@@ -1070,7 +1074,7 @@ namespace SashaRX.UnityMeshLab
                 Notes.Add($"Reached by climbing onto a ledge {settings.StepHeight:0.##}–{settings.ClimbHeight:0.##} m high (a truck's bed, a container, a crate) "
                     + $"and what is walked to from there: {ClimbedCount:N0} places.");
             if (JumpedCount > 0)
-                Notes.Add($"Of them reached by a jump across a gap up to {settings.JumpGap:0.##} m or a drop up to {settings.DropHeight:0.##} m: {JumpedCount:N0} places.");
+                Notes.Add($"Reached by a jump across a gap up to {settings.JumpGap:0.##} m or a drop up to {settings.DropHeight:0.##} m, and what is walked to from there: {JumpedCount:N0} places.");
         }
 
         // Spreads from the floors in the queue to every floor a player steps to from them; piece (may be null) takes `id` for
@@ -1290,12 +1294,15 @@ namespace SashaRX.UnityMeshLab
             for (int i = Start[column]; i < Start[column + 1]; i++)
             {
                 var b = Spans[i];
-                if (b.reachable)
+                // A floor a jump or a drop reached is taken again by a climb (or a walk on from one): the flood may come to it
+                // by the jump first, and the climb's way onto the unwalkable part goes on from it.
+                bool again = b.reachable && b.jumped && !b.climbed;
+                if (b.reachable && !again)
                     continue;
                 bool step = !climbOnly && !jump && IsStep(a, b, dx, dz, settings);
                 bool climb = !step && !_walkOnly && !jump && IsClimb(a, b, settings);
                 bool leap = !step && !climb && !_walkOnly && (jump ? IsJump(a, b, settings) : !climbOnly && settings.DropHeight > 0f && IsDrop(a, b, settings));
-                if (!step && !climb && !leap)
+                if (!step && !climb && !leap || again && (leap || !climb && !a.climbed))
                     continue;
                 // The NavMesh's unwalkable part is no walk's, jump's or drop's. A floor in it higher than a step over where the
                 // climb began is still climbed onto, and walked over from there: a bot's graph does not vault (a container's floor
@@ -1310,14 +1317,23 @@ namespace SashaRX.UnityMeshLab
                 end.y = step || climb ? b.floor : start.y;
                 if (Walled(colliders, start, end, settings))
                     continue;
-                Spans[i].reachable = true;
-                ReachableCount++;
+                if (again)
+                    JumpedCount--;
+                else
+                {
+                    Spans[i].reachable = true;
+                    ReachableCount++;
+                }
                 // A jump or a drop starts no climb: what is walked to from where it lands never takes the climb's way onto the
                 // unwalkable part.
-                if (leap)
+                if (leap || !climbing && a.jumped)
+                {
+                    Spans[i].jumped = true;
                     JumpedCount++;
+                }
                 else if (climbing)
                 {
+                    Spans[i].jumped = false;
                     Spans[i].climbed = true;
                     Spans[i].climbBase = climbBase;
                     ClimbedCount++;
