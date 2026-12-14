@@ -32,6 +32,9 @@ namespace SashaRX.UnityMeshLab
         // Cracks in the architecture up to this width (e.g. under a threshold between two room modules) are sealed for leak
         // detection; wider openings stay leaks.
         public float SealGap = .3f;
+        // Clusters of an opening's cells in one wall plane at most this far apart are one opening (JoinOpenings): a post in a
+        // doorway, a lintel under a vent, shelves in a jamb.
+        public float OpeningJoinGap = 1f;
         public long MaxCells = 40_000_000;
         public int LeakSamples = 64;
 
@@ -197,7 +200,7 @@ namespace SashaRX.UnityMeshLab
             analysis.FloodReachable(settings, cancel);
             analysis.ReachAir(settings, cancel);
             analysis.Lap("Reachable volume", watch);
-            analysis.FindPortals(cancel);
+            analysis.FindPortals(settings, cancel);
             analysis.CountZones();
             analysis.Lap("Portals", watch);
             return analysis;
@@ -947,14 +950,84 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Reachable cells next to reachable cells of another zone (by ReachZone); grouped into connected portals.
-        private void FindPortals(CancellationToken cancel)
+        private void FindPortals(ProbeSpaceSettings settings, CancellationToken cancel)
         {
+            _openings = settings;
             foreach (int index in GroupPortals(index => Has(index, ProbeCellStates.Reachable), ReachZone, Portals, cancel))
                 State[index] |= (byte)ProbeCellStates.Portal;
             FloodShell(cancel);
             GroupPortals(index => Shell[index], ZoneBelow, ShellPortals, cancel);
             FindExits(cancel);
         }
+
+        // The settings the openings are joined and sized by (JoinOpenings); none: each cluster of cells is an opening.
+        private ProbeSpaceSettings _openings;
+
+        // An opening is one hole in a wall, whatever splits its cells: a post in a wide doorway, the lintel between a door
+        // and the vent over it, shelves standing in a jamb that leave gaps between them. The clusters between the same two
+        // rooms in one wall plane (the same thin axis of the grid, their planes at most two cells apart) and at most
+        // OpeningJoinGap apart along the wall are one opening, its box round them all. A cluster narrower or lower than SealGap
+        // (a crack between two shelves, the space under a door leaf) is no opening and joins nothing: the leak search seals
+        // such cracks too. Each opening gets its probes once (ProbeCandidateGenerator.AddPortalPairs), so a split opening was a clump.
+        internal static List<ProbeSpacePortal> JoinOpenings(List<ProbeSpacePortal> found, float cellSize, float joinGap, float minSize)
+        {
+            // Cracks first: gaps between shelves joined would make a hole the size of the shelving. The cells' centres span a
+            // cell less than the hole; across its plane an opening is as thin as its cells, its two other sides are its width
+            // and its height (or, in a floor, its two sides).
+            var openings = found.Where(portal =>
+                {
+                    int thin = ThinAxis(portal.localBounds);
+                    var size = portal.localBounds.size;
+                    return Enumerable.Range(0, 3).Where(axis => axis != thin).All(axis => size[axis] + cellSize >= minSize);
+                })
+                .Select(portal => new ProbeSpacePortal
+                {
+                    zoneA = portal.zoneA, zoneB = portal.zoneB, bounds = portal.bounds, localBounds = portal.localBounds, cells = portal.cells,
+                }).ToList();
+            bool joined = true;
+            while (joined)
+            {
+                joined = false;
+                for (int i = 0; i < openings.Count && !joined; i++)
+                    for (int j = i + 1; j < openings.Count && !joined; j++)
+                    {
+                        if (!OneOpening(openings[i], openings[j], cellSize, joinGap))
+                            continue;
+                        var a = openings[i];
+                        var b = openings[j];
+                        a.bounds.Encapsulate(b.bounds);
+                        a.localBounds.Encapsulate(b.localBounds);
+                        a.cells += b.cells;
+                        openings.RemoveAt(j);
+                        joined = true;
+                    }
+            }
+            return openings;
+        }
+
+        private static bool OneOpening(ProbeSpacePortal a, ProbeSpacePortal b, float cellSize, float joinGap)
+        {
+            if (a.zoneA != b.zoneA || a.zoneB != b.zoneB)
+                return false;
+            int thin = ThinAxis(a.localBounds);
+            if (thin != ThinAxis(b.localBounds) || Mathf.Abs(a.localBounds.center[thin] - b.localBounds.center[thin]) > 2f * cellSize + 1e-4f)
+                return false;
+            return Enumerable.Range(0, 3).Where(axis => axis != thin)
+                .All(axis => Gap(a.localBounds.min[axis], a.localBounds.max[axis], b.localBounds.min[axis], b.localBounds.max[axis]) <= joinGap);
+        }
+
+        // The axis of the grid an opening's cells are thinnest across: its wall's (or its floor's) normal.
+        private static int ThinAxis(Bounds local)
+        {
+            var size = local.size;
+            int thin = 0;
+            for (int axis = 1; axis < 3; axis++)
+                if (size[axis] < size[thin])
+                    thin = axis;
+            return thin;
+        }
+
+        private static float Gap(float minA, float maxA, float minB, float maxB) => Mathf.Max(0f, Mathf.Max(minA, minB) - Mathf.Min(maxA, maxB));
 
         // Enclosed floor of no zone, in pieces; a piece of at least MinUnzonedArea in plan stands as one more zone (index
         // Zones.Count) for the portal search, and the openings between it and a selected zone are the exits.
@@ -1081,6 +1154,7 @@ namespace SashaRX.UnityMeshLab
 
             var visited = new HashSet<int>();
             var queue = new Queue<int>();
+            var clusters = new List<ProbeSpacePortal>();
             foreach (int start in portalCells)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -1107,7 +1181,7 @@ namespace SashaRX.UnityMeshLab
 
                 var pair = counts.OrderByDescending(item => item.Value).Select(item => item.Key).Take(2).ToList();
                 if (pair.Count == 2)
-                    output.Add(new ProbeSpacePortal { zoneA = Math.Min(pair[0], pair[1]), zoneB = Math.Max(pair[0], pair[1]), bounds = bounds, localBounds = localBounds, cells = cells });
+                    clusters.Add(new ProbeSpacePortal { zoneA = Math.Min(pair[0], pair[1]), zoneB = Math.Max(pair[0], pair[1]), bounds = bounds, localBounds = localBounds, cells = cells });
 
                 void Step(int x, int y, int z)
                 {
@@ -1118,6 +1192,7 @@ namespace SashaRX.UnityMeshLab
                         queue.Enqueue(next);
                 }
             }
+            output.AddRange(_openings != null ? JoinOpenings(clusters, grid.CellSize, _openings.OpeningJoinGap, _openings.SealGap) : clusters);
             return portalCells;
         }
 
