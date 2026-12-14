@@ -205,10 +205,11 @@ for ($n = 1; $n -le $Count; $n++) {
         "MESHLAB_TEMPLATE_PROJECT=$template"
         "MESHLAB_POWERSHELL=$pwsh"
         ('PATH=' + (@($gitBin, (Split-Path -Parent $pwsh), $machinePath, $userPath) -join ';'))
-    ) -join "`r`n"
+    ) -join "`n"
     $envFile = Join-Path $dir '.env'
     $envChanged = !(Test-Path -LiteralPath $envFile) -or ((Get-Content -LiteralPath $envFile -Raw).TrimEnd() -ne $envText)
-    if ($envChanged) { Set-Content -LiteralPath $envFile -Value $envText -Encoding ASCII }
+    # LF only: the runner keeps a CR as part of the value (a path ending in CR is not found).
+    if ($envChanged) { [IO.File]::WriteAllText($envFile, $envText + "`n", [Text.Encoding]::ASCII) }
 
     # Start at logon, hidden, restarted if it exits; one instance at a time.
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" `
