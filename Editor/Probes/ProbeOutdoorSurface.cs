@@ -22,6 +22,13 @@ namespace SashaRX.UnityMeshLab
         // How far ahead the top may be: the vault reaches past a lip no one stands on (a truck's bed that sticks out under a
         // container's door) to the floor beyond. Columns of ColumnSize up to this distance.
         public float ClimbReach = 1f;
+        // A jump across a gap no walk crosses, edge to edge up to JumpGap (to the next roof, over a ditch), landing up to
+        // ClimbHeight higher (a jump and a mantle) or up to DropHeight lower; a drop off a ledge onto a floor up to DropHeight
+        // under it. As the Visibility tab's parkour, from the game's controller: 4 m/s up against gravity 10 m/s² stays 0.8 s in
+        // the air, 4.4 m at a 5.5 m/s sprint; a fall faster than 9 m/s (4 m) hurts. 0: none. The NavMesh's unwalkable part is
+        // never jumped or dropped onto: only a climb takes the player there.
+        public float JumpGap = 4f;
+        public float DropHeight = 4f;
         // Steepest ground the player stands on, degrees from the horizontal.
         public float MaxSlope = 45f;
         // A NavMesh triangle marks the floor of its column within this height of it.
@@ -257,6 +264,8 @@ namespace SashaRX.UnityMeshLab
         public int ReachableCount { get; private set; }
         // Of them, floors reached by climbing onto a ledge higher than a step (ProbeOutdoorSettings.ClimbHeight).
         public int ClimbedCount { get; private set; }
+        // Of them, floors reached by a jump across a gap or a drop off a ledge (JumpGap, DropHeight).
+        public int JumpedCount { get; private set; }
         public List<string> Notes { get; } = new List<string>();
         // Points walked round the corners of the walls a metre off their faces (ProbeOutdoorPlacement.Place): the check
         // measures them with the places, so a probe a corner needs is not taken out and a corner that fails gets probes.
@@ -967,6 +976,23 @@ namespace SashaRX.UnityMeshLab
                 && a.ceiling - b.floor >= settings.PoseHeight;
         }
 
+        // A drop off a ledge onto the next column's floor more than a step and no more than DropHeight under it.
+        private static bool IsDrop(ProbeOutdoorSpan a, ProbeOutdoorSpan b, ProbeOutdoorSettings settings)
+        {
+            float fall = a.floor - b.floor;
+            return fall > settings.StepHeight && fall <= settings.DropHeight && b.ceiling - a.floor >= settings.PoseHeight;
+        }
+
+        // A jump onto a floor columns away: up to ClimbHeight (or a step) higher or DropHeight lower, with room over both
+        // floors for the body at the higher one's height.
+        private static bool IsJump(ProbeOutdoorSpan a, ProbeOutdoorSpan b, ProbeOutdoorSettings settings)
+        {
+            float rise = b.floor - a.floor, top = Mathf.Max(a.floor, b.floor);
+            return rise <= Mathf.Max(settings.StepHeight, settings.ClimbHeight) && -rise <= settings.DropHeight
+                && b.normal.y >= Mathf.Cos(settings.ClimbSlope * Mathf.Deg2Rad)
+                && a.ceiling - top >= settings.PoseHeight && b.ceiling - top >= settings.PoseHeight;
+        }
+
         private void Cast(ProbeGeometryIndex colliders, IReadOnlyList<ProbeTurnedBox> interiors, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             float minUp = Mathf.Cos(settings.MaxSlope * Mathf.Deg2Rad) - 1e-4f;
@@ -1043,6 +1069,8 @@ namespace SashaRX.UnityMeshLab
             if (ClimbedCount > 0)
                 Notes.Add($"Reached by climbing onto a ledge {settings.StepHeight:0.##}–{settings.ClimbHeight:0.##} m high (a truck's bed, a container, a crate) "
                     + $"and what is walked to from there: {ClimbedCount:N0} places.");
+            if (JumpedCount > 0)
+                Notes.Add($"Of them reached by a jump across a gap up to {settings.JumpGap:0.##} m or a drop up to {settings.DropHeight:0.##} m: {JumpedCount:N0} places.");
         }
 
         // Spreads from the floors in the queue to every floor a player steps to from them; piece (may be null) takes `id` for
@@ -1069,6 +1097,15 @@ namespace SashaRX.UnityMeshLab
                         if (x < SizeX - ahead) Spread(colliders, span, column, column + ahead, settings, queue, climbOnly: true);
                         if (z >= ahead) Spread(colliders, span, column, column - ahead * SizeX, settings, queue, climbOnly: true);
                         if (z < SizeZ - ahead) Spread(colliders, span, column, column + ahead * SizeX, settings, queue, climbOnly: true);
+                    }
+                if (settings.JumpGap > 0f && !_walkOnly)
+                    // Edge to edge, columns `ahead` apart leave a gap of ahead - 1 columns between them.
+                    for (int ahead = 2; (ahead - 1) * ColumnSize <= settings.JumpGap + 1e-4f; ahead++)
+                    {
+                        if (x >= ahead) Spread(colliders, span, column, column - ahead, settings, queue, jump: true);
+                        if (x < SizeX - ahead) Spread(colliders, span, column, column + ahead, settings, queue, jump: true);
+                        if (z >= ahead) Spread(colliders, span, column, column - ahead * SizeX, settings, queue, jump: true);
+                        if (z < SizeZ - ahead) Spread(colliders, span, column, column + ahead * SizeX, settings, queue, jump: true);
                     }
             }
             return count;
@@ -1132,8 +1169,8 @@ namespace SashaRX.UnityMeshLab
                 ReachableCount++;
                 queue.Enqueue(i);
             }
-            // The ledges climbed onto from the ground, and what is walked to from them.
-            if (settings.ClimbHeight > 0f)
+            // The ledges climbed onto, the floors jumped or dropped to from the ground, and what is walked to from them.
+            if (settings.ClimbHeight > 0f || settings.JumpGap > 0f || settings.DropHeight > 0f)
                 Flood(colliders, columnOf, queue, null, 0, settings, cancel);
             queue.Clear();
             for (int i = 0; i < Spans.Length; i++)
@@ -1242,9 +1279,10 @@ namespace SashaRX.UnityMeshLab
         // A step from one floor to the next column's: the height may differ from where the slope of either floor leads by the
         // step height, and nothing may stand in the way. Each floor has room to stand by itself; what hangs between the two
         // is found by the upper ray of Walled, which follows the slope.
-        // climbOnly: a column further than the next, reached by a climb alone (ClimbReach).
+        // climbOnly: a column further than the next, reached by a climb alone (ClimbReach); jump: a column further, reached by
+        // a jump alone (JumpGap). The next column is also reached by a drop off a ledge (DropHeight).
         private void Spread(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings, Queue<int> queue,
-            bool climbOnly = false)
+            bool climbOnly = false, bool jump = false)
         {
             var a = Spans[from];
             Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
@@ -1254,18 +1292,22 @@ namespace SashaRX.UnityMeshLab
                 var b = Spans[i];
                 if (b.reachable)
                     continue;
-                bool step = !climbOnly && IsStep(a, b, dx, dz, settings);
-                if (!step && (_walkOnly || !IsClimb(a, b, settings)))
+                bool step = !climbOnly && !jump && IsStep(a, b, dx, dz, settings);
+                bool climb = !step && !_walkOnly && !jump && IsClimb(a, b, settings);
+                bool leap = !step && !climb && !_walkOnly && (jump ? IsJump(a, b, settings) : !climbOnly && settings.DropHeight > 0f && IsDrop(a, b, settings));
+                if (!step && !climb && !leap)
                     continue;
-                // The NavMesh's unwalkable part is no walk's. A floor in it higher than a step over where the climb began is still
-                // climbed onto, and walked over from there: a bot's graph does not vault (a container's floor on a truck's bed).
+                // The NavMesh's unwalkable part is no walk's, jump's or drop's. A floor in it higher than a step over where the
+                // climb began is still climbed onto, and walked over from there: a bot's graph does not vault (a container's floor
+                // on a truck's bed).
                 float climbBase = a.climbed ? a.climbBase : a.floor;
                 bool climbing = !step || a.climbed;
-                if (_blocked[i] && !(climbing && b.floor - climbBase > settings.StepHeight))
+                if (_blocked[i] && (leap || !(climbing && b.floor - climbBase > settings.StepHeight)))
                     continue;
-                // A climb: the body goes over the edge at the top's height, so the way is looked at from there.
-                start.y = step ? a.floor : b.floor;
-                end.y = b.floor;
+                // A climb: the body goes over the edge at the top's height, so the way is looked at from there; a jump or a drop
+                // at the higher floor's.
+                start.y = step ? a.floor : Mathf.Max(a.floor, b.floor);
+                end.y = step || climb ? b.floor : start.y;
                 if (Walled(colliders, start, end, settings))
                     continue;
                 Spans[i].reachable = true;
@@ -1275,6 +1317,8 @@ namespace SashaRX.UnityMeshLab
                     Spans[i].climbed = true;
                     Spans[i].climbBase = climbBase;
                     ClimbedCount++;
+                    if (leap)
+                        JumpedCount++;
                 }
                 queue.Enqueue(i);
             }

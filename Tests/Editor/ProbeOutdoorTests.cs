@@ -235,6 +235,57 @@ namespace SashaRX.UnityMeshLab.Tests
                 "steps alone leave the crate a piece of its own");
         }
 
+        // As the Visibility tab's parkour: a roof out of a climb's reach from the ground is jumped to from a lower one across a
+        // gap up to JumpGap, landing up to ClimbHeight higher; never with jumps off, never across a wider gap, never past a wall.
+        [Test]
+        public void AJumpAcrossAGapReachesARoofNoClimbReaches()
+        {
+            ProbeTestGeometry Scene(bool wall)
+            {
+                var scene = Ground(out int ground);
+                // A crate 1.5 m high, climbed onto from the ground; 3 m past it a roof 3 m high, out of a 2.1 m climb.
+                scene.Box(new Vector3(20f, 0f, 10f), new Vector3(24f, 1.5f, 14f), ground);
+                scene.Box(new Vector3(27f, 0f, 10f), new Vector3(31f, 3f, 14f), ground);
+                if (wall)
+                    scene.Box(new Vector3(25.2f, 0f, 9f), new Vector3(25.6f, 6f, 15f), ground);
+                return scene;
+            }
+            var roof = new Vector3(29f, 3f, 12f);
+            var surface = Build(Scene(false), NavMesh(10f));
+            Assert.IsTrue(Reachable(surface, new Vector3(22f, 1.5f, 12f)), "the crate, climbed onto");
+            Assert.IsTrue(Reachable(surface, roof), "the roof, jumped to from the crate");
+            Assert.Greater(surface.JumpedCount, 0);
+            Assert.IsTrue(surface.Notes.Any(note => note.Contains("reached by a jump")));
+            Assert.IsFalse(Reachable(Build(Scene(false), NavMesh(10f), settings: new ProbeOutdoorSettings { JumpGap = 0f }), roof), "jumps off");
+            Assert.IsFalse(Reachable(Build(Scene(false), NavMesh(10f), settings: new ProbeOutdoorSettings { JumpGap = 2f }), roof), "a 3 m gap past a 2 m jump");
+            Assert.IsFalse(Reachable(Build(Scene(true), NavMesh(10f)), roof), "a wall in the gap");
+        }
+
+        // A drop off a ledge reaches a floor up to DropHeight under it that no walk reaches (a yard walled round); never deeper.
+        [Test]
+        public void ADropOffALedgeReachesAWalledYardNoDeeperThanTheDropHeight()
+        {
+            ProbeTestGeometry Scene()
+            {
+                var scene = Ground(out int ground);
+                // A yard x 20..30, z 20..30 walled round 3 m high, the walls 1 m thick; a crate 1.5 m high against the west wall
+                // outside, from which the wall's top (1.5 m up) is climbed onto and the yard dropped into.
+                scene.Box(new Vector3(19f, 0f, 19f), new Vector3(20f, 3f, 31f), ground);
+                scene.Box(new Vector3(30f, 0f, 19f), new Vector3(31f, 3f, 31f), ground);
+                scene.Box(new Vector3(20f, 0f, 19f), new Vector3(30f, 3f, 20f), ground);
+                scene.Box(new Vector3(20f, 0f, 30f), new Vector3(30f, 3f, 31f), ground);
+                scene.Box(new Vector3(16f, 0f, 24f), new Vector3(19f, 1.5f, 26f), ground);
+                return scene;
+            }
+            // The NavMesh walks the ground outside the yard only.
+            var yard = new Vector3(25f, 0f, 25f);
+            var off = new ProbeOutdoorSettings { JumpGap = 0f };
+            Assert.IsTrue(Reachable(Build(Scene(), NavMesh(15f), settings: off), new Vector3(19.5f, 3f, 25f)), "the wall's top, climbed onto from the crate");
+            Assert.IsTrue(Reachable(Build(Scene(), NavMesh(15f), settings: off), yard), "the yard, dropped into from the wall");
+            Assert.IsFalse(Reachable(Build(Scene(), NavMesh(15f), settings: new ProbeOutdoorSettings { JumpGap = 0f, DropHeight = 2f }), yard),
+                "a 3 m drop past a 2 m one");
+        }
+
         // The player climbs onto a ledge up to ClimbHeight (a truck's bed, and the floor of a container standing on it, open
         // at its end), not onto one higher, nor under a slab that leaves no room to rise, nor where a wall at the top's height
         // stands at the edge.
