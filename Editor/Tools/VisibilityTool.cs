@@ -548,7 +548,8 @@ namespace SashaRX.UnityMeshLab
             s.parkour = UiFields.Check("Parkour",
                 "The player also climbs, jumps and drops onto what no walk reaches: a box, a ledge, a roof, the next roof over a gap. " +
                 "The floors of a NavMesh built from the colliders within the reach below, with no wall in the way, add places; and " +
-                "again from each floor so reached. The level's unwalkable part stays out, but for the rooms an open door leads into.", s.parkour);
+                "again from each floor so reached. The level's unwalkable part is walked, jumped and dropped onto by no one, but a floor of it more than a step " +
+                "up is climbed onto (a container's floor a bots' graph marks unwalkable), and so are the rooms an open door leads into.", s.parkour);
             if (s.parkour)
                 UiFields.NumberRow("Parkour reach, m", "Climb: the highest floor the player gets up onto from where it stands (a mantle, a " +
                     "climb). Jump: the widest gap between two floors' edges the player jumps across. Drop: the deepest the player drops down " +

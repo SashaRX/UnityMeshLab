@@ -69,7 +69,8 @@ namespace SashaRX.UnityMeshLab
         // Parkour: the player also gets onto what a NavMesh built from the colliders walks but no walk reaches (a box, a
         // ledge, a roof, the next roof over a gap): climbing up to climbHeight, jumping across up to jumpGap, dropping down
         // up to dropHeight from where the player already is, again from each place so reached (VisibilityScene.Climbed).
-        // The level's unwalkable part stays out, but for the rooms an open door leads into (OpenedByDoors).
+        // The level's unwalkable part is reached by a climb more than a step up alone (Climbed: a container's floor a bot's graph
+        // does not vault onto), and the rooms an open door leads into are walked (OpenedByDoors).
         public bool parkour = true;
         // Defaults from the game's controller (FPSControllerSettings_Generic, Player health): warp (mantle) up to 2.1 m; a jump
         // of 4 m/s against gravity 10 m/s² stays 0.8 s in the air, 4.4 m at a 5.5 m/s sprint; a fall faster than 9 m/s (4 m)
@@ -1162,17 +1163,22 @@ namespace SashaRX.UnityMeshLab
 
         // The built triangles none of whose points comes near the level's unwalkable part.
         internal static List<ProbeTriangle> OffUnwalkable(List<ProbeTriangle> built, List<ProbeTriangle> unwalkable,
-            System.Threading.CancellationToken cancel = default)
+            System.Threading.CancellationToken cancel = default) => OffUnwalkable(built, unwalkable, out _, cancel);
+
+        // The same, with the triangles near the unwalkable part as `on`.
+        internal static List<ProbeTriangle> OffUnwalkable(List<ProbeTriangle> built, List<ProbeTriangle> unwalkable,
+            out List<ProbeTriangle> on, System.Threading.CancellationToken cancel = default)
         {
             var near = new TriangleCells(unwalkable, UnwalkableReach);
             var kept = new List<ProbeTriangle>(built.Count);
+            on = new List<ProbeTriangle>();
             foreach (var t in built)
             {
                 cancel.ThrowIfCancellationRequested();
                 bool off = true;
                 foreach (var p in Samples(t, 1f))
                     if (near.Any(p, null)) { off = false; break; }
-                if (off) kept.Add(t);
+                (off ? kept : on).Add(t);
             }
             return kept;
         }
