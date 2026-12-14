@@ -723,6 +723,10 @@ namespace SashaRX.UnityMeshLab
                 .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.ContainsXZ(centre.position)
                     && centre.position.y >= box.min.y && centre.position.y <= box.max.y)).ToList();
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
+            // The boxes of the rooms calculated before the open space in this run: what their calculation left is the open space's.
+            var sceneZones = _zones != null && _zones.Length > 0 ? SceneZones() : null;
+            var calculated = sceneZones == null ? new List<Bounds>() : _zones.Where(sceneZones.ContainsKey).Select(name => sceneZones[name]).ToList();
+            var roomProbes = _roomProbes;
             var token = _cancel.Token;
             var work = Task.Run(() =>
             {
@@ -733,6 +737,7 @@ namespace SashaRX.UnityMeshLab
                 _stage = "the ground the player can stand on";
                 var stops = new ProbeGeometryIndex(colliders.Triangles, token);
                 var surface = ProbeOutdoorSurface.Build(stops, region, navMesh, scope.Interiors, settings, token, scope.Excluded, scope.Volume);
+                surface.OpenWithoutRoomProbes(roomProbes, calculated, token);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";
@@ -1129,10 +1134,12 @@ namespace SashaRX.UnityMeshLab
                 throw new InvalidOperationException("No zone is selected.");
             region.Expand(_settings.Margin * 2f);
             var snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize);
-            // A named room whose walls are filed beside it takes them as its shell (ProbeGeometrySnapshot.BareRooms). Walls
-            // reaching past the region widen it, and the scene is read again over the wider one: the grid, the colliders and
-            // the lamps cover the whole shell (Codex, PR 881).
+            // A named room the rules give no walls takes its shell by what the pieces are: its own large static ones
+            // (ProbeGeometrySnapshot.OwnShells), else those under no room that make its box (BareRooms). Walls reaching past
+            // the region widen it, and the scene is read again over the wider one: the grid, the colliders and the lamps cover
+            // the whole shell (Codex, PR 881).
             var named = names.Where(sceneZones.ContainsKey).Select(name => (name, zones[name])).ToList();
+            snapshot.OwnShells(named.Select(room => room.name));
             var bare = snapshot.BareRooms(named);
             var wider = region;
             foreach (var (_, box) in bare)
@@ -1145,6 +1152,7 @@ namespace SashaRX.UnityMeshLab
             {
                 region = wider;
                 snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize);
+                snapshot.OwnShells(named.Select(room => room.name));
                 bare = snapshot.BareRooms(named);
             }
             var assigned = _boxRooms != null

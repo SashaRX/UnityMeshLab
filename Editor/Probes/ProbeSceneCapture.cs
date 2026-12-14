@@ -302,6 +302,8 @@ namespace SashaRX.UnityMeshLab
             string area = rules.ZoneOf(transform);
             bool architecture = rules.IsArchitecture(transform);
             bool moves = !GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+            bool opens = rules.centreComponents != null && rules.centreComponents.Any(name => !string.IsNullOrWhiteSpace(name))
+                ? InMovingObject(transform, rules) : moves;
             bool castsShadows = renderer.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
             var materials = renderer.sharedMaterials;
             var sources = new ProbeGeometrySource[mesh.subMeshCount];
@@ -318,11 +320,21 @@ namespace SashaRX.UnityMeshLab
                     architecture = architecture,
                     transparent = transparent,
                     moves = moves,
+                    opens = opens,
                     castsShadows = castsShadows,
                     material = submesh < materials.Length ? materials[submesh] : null,
                 };
             }
             return sources;
+        }
+
+        // Whether a renderer is part of an object the rules say moves in play (a network door): itself or an object above it.
+        private static bool InMovingObject(Transform transform, ProbeSceneRules rules)
+        {
+            for (var current = transform; current != null; current = current.parent)
+                if (rules.IsCentreObject(current.gameObject))
+                    return true;
+            return false;
         }
 
         private static ProbeGeometryClass Kind(bool transparent, bool architecture)

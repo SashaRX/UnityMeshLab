@@ -226,9 +226,9 @@ namespace SashaRX.UnityMeshLab
                 Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
                 DoorLeaves = doorLeaves.ToList(),
             };
-            // A leaf that moves stays out, as in the layout's own barrier: only the fixed part of a door group stands.
+            // A leaf that opens stays out, as in the layout's own barrier: only the fixed part of a door group stands.
             var barrier = new ProbeSourceFilter(source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture
-                && !sources[source].moves && doorLeaves.Contains(sources[source].group)));
+                && !sources[source].opens && doorLeaves.Contains(sources[source].group)));
             Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
             Diagnose(geometry, barrier, tetrahedra, report, settings);
             return report;
@@ -244,7 +244,7 @@ namespace SashaRX.UnityMeshLab
                 DoorLeaves = doorLeaves.ToList(),
             };
             var barrier = new ProbeSourceFilter(source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture
-                && !sources[source].moves && doorLeaves.Contains(sources[source].group)));
+                && !sources[source].opens && doorLeaves.Contains(sources[source].group)));
             using (ProbeTimings.Measure(ProbeTimings.Evaluate))
                 Evaluate(geometry, barrier, set.Probes, set.Lookup, report, settings, out _);
             Diagnose(geometry, barrier, set.UniqueEdges, set.Stretched, report);
@@ -257,8 +257,15 @@ namespace SashaRX.UnityMeshLab
         {
             var closed = space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
                 .Select(shell => { var bounds = shell.bounds; bounds.Expand(.1f); return bounds; }).ToList();
+            // A walkable opening's leaf too, a door that never opens and stops nobody (no collider on it): by its box round the
+            // opening's middle. Its triangles separate only where they are: a leaf across the opening closes it, an empty frame
+            // round it leaves the hole open (the candidates' Leaf asks for the leaf across it).
+            var walkable = space.Portals.Select(portal => portal.bounds).ToList();
+            bool Fills(Bounds group, Bounds portal) => group.Contains(portal.center)
+                && ProbeCandidateGenerator.LeafFits(group, Mathf.Max(portal.size.x, portal.size.z), portal.size.y);
             var leaves = new HashSet<int>(Enumerable.Range(0, sources.Count)
-                .Where(source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves && closed.Any(bounds => bounds.Intersects(sources[source].groupBounds))));
+                .Where(source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens
+                    && (closed.Any(bounds => bounds.Intersects(sources[source].groupBounds)) || walkable.Any(portal => Fills(sources[source].groupBounds, portal)))));
             report.DoorLeaves = leaves.Select(source => sources[source].group).Distinct().ToList();
             return new ProbeSourceFilter(source => Separates(sources[source], settings) || leaves.Contains(source));
         }

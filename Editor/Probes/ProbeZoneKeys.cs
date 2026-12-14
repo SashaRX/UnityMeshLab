@@ -124,6 +124,28 @@ namespace SashaRX.UnityMeshLab
             return names.Where(pair => pair.Value == leaf || pair.Value == baseName).Select(pair => pair.Key).ToList();
         }
 
+        // A room is calculated unless the user unticked it: a room the list shows for the first time (a room found in the
+        // geometry, a room added to the scene) comes ticked, and `seen` remembers every room the list has shown, so an untick
+        // stays. What is kept is the user's exclusions, not a list of inclusions that each new room would have to join by hand.
+        // The keys are this scene's room keys; `seen` is rebound like the ticks before this is called. True when a tick was added.
+        public static bool TickNew(List<string> ticks, List<string> seen, IEnumerable<string> keys)
+        {
+            var known = new HashSet<string>(seen, StringComparer.Ordinal);
+            bool added = false;
+            foreach (string key in keys.OrderBy(key => key, StringComparer.Ordinal))
+            {
+                if (string.IsNullOrEmpty(key) || !known.Add(key))
+                    continue;
+                seen.Add(key);
+                if (!ticks.Contains(key))
+                {
+                    ticks.Add(key);
+                    added = true;
+                }
+            }
+            return added;
+        }
+
         public void RebindTicks(List<string> ticks)
         {
             for (int i = ticks.Count - 1; i >= 0; i--)

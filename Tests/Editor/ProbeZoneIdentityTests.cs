@@ -196,6 +196,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(reserved.name, rebuilt[reserved]);
         }
 
+        // The real scene's run: 78 named rooms ticked, 14 of the 15 rooms found in the geometry never ticked, so never calculated.
+        // A room the list shows for the first time comes ticked; a room the user unticked stays unticked, the next read too.
+        [Test]
+        public void ARoomTheListShowsForTheFirstTimeIsTickedAndAnUntickStays()
+        {
+            var ticks = new List<string> { "Area_A" };
+            var seen = new List<string>();
+            Assert.IsTrue(ProbeZoneKeys.TickNew(ticks, seen, new[] { "Area_A", "Area_B", "Cafe" }));
+            CollectionAssert.AreEquivalent(new[] { "Area_A", "Area_B", "Cafe" }, ticks);
+            CollectionAssert.AreEquivalent(new[] { "Area_A", "Area_B", "Cafe" }, seen);
+
+            ticks.Remove("Cafe");
+            Assert.IsFalse(ProbeZoneKeys.TickNew(ticks, seen, new[] { "Area_A", "Area_B", "Cafe" }), "an untick is the user's");
+            CollectionAssert.DoesNotContain(ticks, "Cafe");
+
+            Assert.IsTrue(ProbeZoneKeys.TickNew(ticks, seen, new[] { "Area_A", "Area_B", "Cafe", "Garage" }), "a room found later");
+            CollectionAssert.AreEquivalent(new[] { "Area_A", "Area_B", "Garage" }, ticks);
+
+            ticks.Clear();
+            Assert.IsFalse(ProbeZoneKeys.TickNew(ticks, seen, new[] { "Area_A", "Area_B", "Cafe", "Garage" }), "None unticks every room for good");
+            CollectionAssert.IsEmpty(ticks);
+        }
+
         [Test]
         public void CollidingOldPathRebindsByPlaceAndSurvivesAnAmbiguousPartialTake()
         {

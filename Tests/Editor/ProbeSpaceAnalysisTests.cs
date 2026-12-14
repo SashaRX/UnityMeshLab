@@ -194,6 +194,50 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(analysis.Zones.First(zone => zone.name == "Area_Low").reachableCells, 0, "The room is walked");
         }
 
+        // The real scene's clumps: a doorway split by a post into two clusters (Area_2_2_CentralOffice), a vent over a door
+        // (Area_0_19_Modern_Entrance), shelves in a jamb leaving 0.1 m gaps (Area_-1_0 ↔ Area_-1_1), each a portal of its own
+        // and so each 8 probes. One opening per hole in one wall: the post and the lintel are inside it, the gaps are cracks.
+        // A hole in a floor (a stairwell) is an opening too; another wall's door and another pair of rooms stay apart.
+        [Test]
+        public void TheCellsOfOneHoleInAWallAreOneOpeningAndACrackIsNone()
+        {
+            const float cell = .05f;
+            ProbeSpacePortal Cluster(int a, int b, Vector3 min, Vector3 max)
+            {
+                var box = new Bounds((min + max) * .5f, max - min);
+                return new ProbeSpacePortal { zoneA = a, zoneB = b, bounds = box, localBounds = box, cells = 10 };
+            }
+            var found = new System.Collections.Generic.List<ProbeSpacePortal>
+            {
+                // A 2 m doorway in the wall at x = 0, a post between z 0.9 and 1.1, a vent over the door from 2.3 m.
+                Cluster(0, 1, new Vector3(-.05f, 0f, 0f), new Vector3(.05f, 2f, .9f)),
+                Cluster(0, 1, new Vector3(-.05f, 0f, 1.1f), new Vector3(.05f, 2f, 2f)),
+                Cluster(0, 1, new Vector3(-.05f, 2.3f, .7f), new Vector3(.05f, 2.85f, 1.3f)),
+                // Gaps between shelves standing in another doorway's jamb: 0.38 m wide, 0.1 m high.
+                Cluster(0, 1, new Vector3(-.05f, .4f, 6f), new Vector3(.05f, .5f, 6.38f)),
+                Cluster(0, 1, new Vector3(-.05f, .9f, 6f), new Vector3(.05f, 1f, 6.38f)),
+                // A door 4 m further along the same wall, and a door between another pair of rooms at the same place.
+                Cluster(0, 1, new Vector3(-.05f, 0f, 10f), new Vector3(.05f, 2f, 11f)),
+                Cluster(1, 2, new Vector3(-.05f, 0f, 0f), new Vector3(.05f, 2f, .9f)),
+                // A stairwell in the floor between two storeys.
+                Cluster(2, 3, new Vector3(5f, 2.95f, 0f), new Vector3(7f, 3.05f, 1f)),
+            };
+
+            var openings = ProbeSpaceAnalysis.JoinOpenings(found, cell, new ProbeSpaceSettings().OpeningJoinGap, new ProbeSpaceSettings().SealGap);
+
+            Assert.AreEqual(4, openings.Count, string.Join("; ", openings.Select(portal => $"{portal.zoneA}-{portal.zoneB} {portal.localBounds}")));
+            var door = openings.Single(portal => portal.zoneA == 0 && portal.localBounds.min.z < 1f);
+            Assert.AreEqual(0f, door.localBounds.min.z, 1e-4f);
+            Assert.AreEqual(2f, door.localBounds.max.z, 1e-4f, "past the post");
+            Assert.AreEqual(2.85f, door.localBounds.max.y, 1e-4f, "with the vent over it");
+            Assert.AreEqual(30, door.cells);
+            Assert.IsTrue(openings.Any(portal => portal.zoneA == 0 && portal.localBounds.min.z >= 10f), "a door 8 m on is a door of its own");
+            Assert.IsFalse(openings.Any(portal => portal.localBounds.min.z >= 6f && portal.localBounds.max.z <= 6.4f), "the gaps between shelves");
+            Assert.IsTrue(openings.Any(portal => portal.zoneA == 1 && portal.zoneB == 2), "another pair of rooms");
+            Assert.IsTrue(openings.Any(portal => portal.zoneA == 2 && portal.zoneB == 3), "a hole in a floor");
+            Assert.AreEqual(10, found[0].cells, "the clusters given are left as they are");
+        }
+
         // Colliders default to the visible geometry; a test passes a different scene to model invisible walls or pass-through props.
         private static (ProbeTestGeometry scene, ProbeSpaceAnalysis analysis) Analyze(Matrix4x4 world, bool ceilingHole = false, bool closedDoor = false,
             bool partition = false, ProbeSpaceSettings settings = null, bool thresholdGap = false, ProbeTestGeometry colliders = null)

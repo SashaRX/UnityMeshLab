@@ -46,6 +46,9 @@ namespace SashaRX.UnityMeshLab
         sealed class State
         {
             public List<string> zones = new List<string>();
+            // Every room the list has shown in this project: a room not among them is new and comes ticked
+            // (ProbeZoneKeys.TickNew), one among them and not in `zones` was unticked by the user.
+            public List<string> seenZones = new List<string>();
             // Rooms whose probes the Scene view leaves out, and the room list's filters (Groups step aside).
             public List<string> hiddenZones = new List<string>();
             public bool filterEmpty, filterProblems, filterNotCalculated;
@@ -809,6 +812,8 @@ namespace SashaRX.UnityMeshLab
             resolveRoom = (stored, point) => keyed.ZoneKeys.Resolve(stored, point, found);
             ReadRooms(boxes, chains, keys);
             roomKeys.RebindTicks(state.zones);
+            roomKeys.RebindTicks(state.seenZones);
+            ProbeZoneKeys.TickNew(state.zones, state.seenZones, keys);
             return zones;
         }
 
