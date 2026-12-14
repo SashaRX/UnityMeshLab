@@ -291,7 +291,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(ProbeCandidateGenerator.Thin(new Bounds(Vector3.zero, new Vector3(.6f, 1.8f, .6f)), Vector3.forward), "a wardrobe");
             // A shallow cabinet in front of the doorway is thin, but the opening's plane does not cross it.
             Assert.IsTrue(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.5f, 1f, .02f), new Vector3(1f, 2.05f, .05f)), Vector3.zero, Vector3.forward), "a leaf");
-            Assert.IsFalse(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.3f, .9f, -.25f), new Vector3(.6f, 1.8f, .2f)), Vector3.zero, Vector3.forward), "a shallow cabinet");
+            Assert.IsTrue(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.5f, 1f, .12f), new Vector3(1f, 2.05f, .05f)), Vector3.zero, Vector3.forward), "a leaf on a wall's face");
+            Assert.IsFalse(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.3f, .9f, -.4f), new Vector3(.6f, 1.8f, .2f)), Vector3.zero, Vector3.forward), "a shallow cabinet");
         }
 
         // A door's model filed as architecture (Level_Plan's Door_09_Static is furniture in one room, architecture in another)
@@ -318,10 +319,10 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        // Two probes are two places only across the shell or large furniture that stays: glass lets the light through and
-        // what opens or moves is not baked.
+        // Two probes are two places only across the shell, large furniture that stays and glass while it isolates: what opens
+        // or moves is not baked.
         [Test]
-        public void GlassAndWhatOpensOrMovesDoNotMakeTwoPlaces()
+        public void WhatOpensOrMovesDoesNotMakeTwoPlacesNorGlassThatLetsTheLightThrough()
         {
             var sources = new List<ProbeGeometrySource>
             {
@@ -333,7 +334,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 new ProbeGeometrySource { group = "Partition", kind = ProbeGeometryClass.Architecture, architecture = true, moves = true },
             };
             var walls = ProbeCandidateGenerator.SpacingWallFilter(sources, new ProbeCandidateSettings());
-            CollectionAssert.AreEqual(new[] { true, false, false, false, true }, Enumerable.Range(0, sources.Count).Select(walls.Accepts).ToArray());
+            CollectionAssert.AreEqual(new[] { true, true, false, false, true }, Enumerable.Range(0, sources.Count).Select(walls.Accepts).ToArray());
+            var clear = ProbeCandidateGenerator.SpacingWallFilter(sources, new ProbeCandidateSettings { GlassIsolates = false });
+            CollectionAssert.AreEqual(new[] { true, false, false, false, true }, Enumerable.Range(0, sources.Count).Select(clear.Accepts).ToArray());
         }
 
         // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.

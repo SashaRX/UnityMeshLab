@@ -551,11 +551,13 @@ namespace SashaRX.UnityMeshLab
         private static ProbeSourceFilter ShellWallFilter(IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings) =>
             new ProbeSourceFilter(source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings));
 
-        // The walls that make two probes two places: the shell and large furniture, but not glass (light goes through it) and
-        // not what opens or moves (it is not baked). The shell never moves, baked or not: its unbaked pieces stay walls, as
-        // for ProbeLayout.Separates.
+        // The walls that make two probes two places: the shell, large furniture and, while it isolates (GlassIsolates, as for
+        // ProbeLayout.Separates), glass; never what opens or moves (it is not baked). The shell never moves, baked or not: its
+        // unbaked pieces stay walls, as for ProbeLayout.Separates.
         internal static ProbeSourceFilter SpacingWallFilter(IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings) =>
-            new ProbeSourceFilter(source => (sources[source].kind == ProbeGeometryClass.Architecture || sources[source].kind == ProbeGeometryClass.Furniture && IsLarge(sources[source], settings))
+            new ProbeSourceFilter(source => (sources[source].kind == ProbeGeometryClass.Architecture
+                    || sources[source].kind == ProbeGeometryClass.Glass && settings.GlassIsolates
+                    || sources[source].kind == ProbeGeometryClass.Furniture && IsLarge(sources[source], settings))
                 && !sources[source].opens && (!sources[source].moves || sources[source].architecture));
 
         // The furniture group right above a floor point, within `UnderFurnitureCover`; null when nothing covers it.
@@ -1116,7 +1118,8 @@ namespace SashaRX.UnityMeshLab
                         // A part of what closes it: a leaf's size, no wider than the opening and over half its height (each leaf of
                         // a double door). A sofa or a chair in front of the doorway is hit too, but stays furniture with its probes.
                         var part = sources[hit.source];
-                        if (ClosesOpening(part.groupBounds, wMax - wMin + grid.CellSize, top - bottom)
+                        if (ClosesOpening(part.groupBounds, wMax - wMin + grid.CellSize, top - bottom) && Thin(part.groupBounds, normal)
+                            && InPlane(part.groupBounds, center, normal)
                             && !closing.Any(other => other.group == part.group && other.groupCenter == part.groupCenter))
                             closing.Add(part);
                     }
@@ -1328,7 +1331,8 @@ namespace SashaRX.UnityMeshLab
         internal static bool InPlane(Bounds group, Vector3 point, Vector3 normal)
         {
             float half = .5f * (Mathf.Abs(group.size.x * normal.x) + Mathf.Abs(group.size.y * normal.y) + Mathf.Abs(group.size.z * normal.z));
-            return Mathf.Abs(Vector3.Dot(group.center - point, normal)) <= half;
+            // A leaf hung on one face of a thick wall stands off the opening's middle plane by up to half a leaf's depth.
+            return Mathf.Abs(Vector3.Dot(group.center - point, normal)) <= half + .5f * LeafDepth;
         }
 
         // A leaf of a door across an opening width × height: it fits the opening and stands over half its height.
