@@ -453,6 +453,12 @@ namespace SashaRX.UnityMeshLab
         {
             if (!MayStartNow())
                 return;
+            // The rooms were found in the scene read: another scene made active meanwhile is not calculated with none.
+            if (spaceRead == null || spaceReadScene != SceneManager.GetActiveScene())
+            {
+                SetStatus("The scene changed before the calculation could start: Calculate again.", false);
+                return;
+            }
             StartCalculationWith(UnnamedFoundRooms());
         }
 
@@ -802,6 +808,9 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             runScene = scene;
+            // Said for this run only: a later run of another kind says nothing of them.
+            int foundNow = foundCalculated;
+            foundCalculated = 0;
             if (value != null && value.Outdoor == null && value.RoomBoxes == null && runRoomBoxes != null)
             {
                 value.RoomBoxes = runRoomBoxes;
@@ -817,7 +826,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 string cut = result.Interrupted ? (cancelled ? " Cancelled part-way." : " Stopped part-way.") : "";
-                string found = foundCalculated > 0 ? $" {MeshValidation.Plural(foundCalculated, "room", "rooms")} no name holds calculated as rooms." : "";
+                string found = foundNow > 0 ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} no name holds calculated as rooms." : "";
                 SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
