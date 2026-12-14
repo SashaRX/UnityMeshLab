@@ -1104,16 +1104,34 @@ namespace SashaRX.UnityMeshLab
                         if (z < SizeZ - ahead) Spread(colliders, span, column, column + ahead * SizeX, settings, queue, climbOnly: true);
                     }
                 if (settings.JumpGap > 0f && !_walkOnly)
-                    // Edge to edge, columns `ahead` apart leave a gap of ahead - 1 columns between them.
-                    for (int ahead = 2; (ahead - 1) * ColumnSize <= settings.JumpGap + 1e-4f; ahead++)
+                    foreach (var (ox, oz) in JumpOffsets(settings))
                     {
-                        if (x >= ahead) Spread(colliders, span, column, column - ahead, settings, queue, jump: true);
-                        if (x < SizeX - ahead) Spread(colliders, span, column, column + ahead, settings, queue, jump: true);
-                        if (z >= ahead) Spread(colliders, span, column, column - ahead * SizeX, settings, queue, jump: true);
-                        if (z < SizeZ - ahead) Spread(colliders, span, column, column + ahead * SizeX, settings, queue, jump: true);
+                        int tx = x + ox, tz = z + oz;
+                        if (tx >= 0 && tx < SizeX && tz >= 0 && tz < SizeZ)
+                            Spread(colliders, span, column, tz * SizeX + tx, settings, queue, jump: true);
                     }
             }
             return count;
+        }
+
+        // The columns a jump lands in, round the one it leaves in every direction: further than the next column and, edge to
+        // edge (a column's width less than centre to centre), no further than JumpGap, as the Visibility tab's parkour measures.
+        private (int x, int z)[] _jumpOffsets;
+        private float _jumpOffsetsGap = -1f;
+
+        private (int x, int z)[] JumpOffsets(ProbeOutdoorSettings settings)
+        {
+            if (_jumpOffsets != null && _jumpOffsetsGap == settings.JumpGap)
+                return _jumpOffsets;
+            float reach = settings.JumpGap + ColumnSize + 1e-4f;
+            int most = Mathf.FloorToInt(reach / ColumnSize);
+            var offsets = new List<(int x, int z)>();
+            for (int oz = -most; oz <= most; oz++)
+                for (int ox = -most; ox <= most; ox++)
+                    if (Mathf.Max(Mathf.Abs(ox), Mathf.Abs(oz)) >= 2 && Mathf.Sqrt(ox * ox + oz * oz) * ColumnSize <= reach)
+                        offsets.Add((ox, oz));
+            _jumpOffsetsGap = settings.JumpGap;
+            return _jumpOffsets = offsets.ToArray();
         }
 
         // While set, Flood and Spread take steps alone: the pieces of ReachByWalking are what a walk joins, a climb being one way.

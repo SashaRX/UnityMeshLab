@@ -260,6 +260,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Reachable(Build(Scene(false), NavMesh(10f), settings: new ProbeOutdoorSettings { JumpGap = 2f }), roof), "a 3 m gap past a 2 m jump");
             Assert.IsFalse(Reachable(Build(Scene(true), NavMesh(10f)), roof), "a wall in the gap");
 
+            // A roof off the crate's corner, the two apart along both axes: the jump goes across the corner, 2.8 m.
+            var corner = Ground(out int cornerSource);
+            corner.Box(new Vector3(20f, 0f, 10f), new Vector3(24f, 1.5f, 14f), cornerSource);
+            corner.Box(new Vector3(26f, 0f, 16f), new Vector3(30f, 3f, 20f), cornerSource);
+            Assert.IsTrue(Reachable(Build(corner, NavMesh(10f)), new Vector3(28f, 3f, 18f)), "a roof across the crate's corner");
+
             // A floor on the roof the bots' graph marks unwalkable, a step up from the roof's edge: a jump starts no climb, so
             // walking on from where it lands never takes the player onto it.
             var graph = NavMesh(10f);
