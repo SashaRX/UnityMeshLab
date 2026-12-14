@@ -71,8 +71,7 @@ namespace SashaRX.UnityMeshLab
             if (inGui)
             {
                 groupsQueued = rooms;
-                EditorApplication.delayCall -= ReadGroupsAfterGui;
-                EditorApplication.delayCall += ReadGroupsAfterGui;
+                AfterGui(ReadGroupsAfterGui, true);
                 return cached ? groupInfos : new List<ProbeGroupInfo>();
             }
             var read = ProbeGroupsOverview.Read(scene, rooms);
@@ -97,10 +96,18 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
+        // EditorApplication's delayed calls are static: the tab joins and leaves them here, once at most.
+        static void AfterGui(EditorApplication.CallbackFunction call, bool on)
+        {
+            EditorApplication.delayCall -= call;
+            if (on)
+                EditorApplication.delayCall += call;
+        }
+
         // The read a frame asked for, after its GUI event. With the strip held by another job, the next tick asks again.
         void ReadGroupsAfterGui()
         {
-            EditorApplication.delayCall -= ReadGroupsAfterGui;
+            AfterGui(ReadGroupsAfterGui, false);
             var rooms = groupsQueued;
             if (rooms == null)
                 return;
@@ -110,7 +117,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             if (!ReadGroupsInSteps(rooms))
-                EditorApplication.delayCall += ReadGroupsAfterGui;
+                AfterGui(ReadGroupsAfterGui, true);
         }
 
         // The groups read as the tab's job: their components and probes a few a step on the main thread, the rooms they stand in
@@ -169,7 +176,7 @@ namespace SashaRX.UnityMeshLab
         // Leaving the tab, the rooms forgotten: the read asked for or in flight is not the tab's any more.
         void DropGroupsRead()
         {
-            EditorApplication.delayCall -= ReadGroupsAfterGui;
+            AfterGui(ReadGroupsAfterGui, false);
             // What was asked for is read again by the next frame that shows the step.
             if (groupsQueued != null || groupsJob != null && groupsJob.IsRunning)
             {
