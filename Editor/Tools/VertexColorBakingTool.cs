@@ -395,6 +395,7 @@ namespace SashaRX.UnityMeshLab
         IEnumerator<bool> hierarchyRead;
         GameObject hierarchyReadRoot;
         bool hierarchyReadHooked, hierarchyReadMode, hierarchyReadAgain;
+        double hierarchyReadRepaintAt;
 
         void StartHierarchyRead(GameObject root)
         {
@@ -424,7 +425,12 @@ namespace SashaRX.UnityMeshLab
                 while (hierarchyRead != null && System.Diagnostics.Stopwatch.GetTimestamp() < until)
                     if (!hierarchyRead.MoveNext()) StopHierarchyRead();
             }
-            Repaint();
+            // The window is drawn when the read ends, and about ten times a second meanwhile, not every tick.
+            if (hierarchyRead == null || EditorApplication.timeSinceStartup >= hierarchyReadRepaintAt)
+            {
+                hierarchyReadRepaintAt = EditorApplication.timeSinceStartup + 0.1;
+                Repaint();
+            }
         }
 
         static void SelectionChanges(Action handler, bool on)

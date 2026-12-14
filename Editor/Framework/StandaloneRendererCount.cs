@@ -1,7 +1,8 @@
 // StandaloneRendererCount.cs — how many meshes a model without a LODGroup takes from an object
 // (UvToolContext.StandaloneRenderers), counted a few objects an editor tick: Cleanup and UV2 Transfer word it for the
 // selection and its parent on their first frame, and on a level's root one count took 140–310 ms of that frame.
-// A count stands until the hierarchy changes; then the old one is given while the object is counted again.
+// A count stands until the hierarchy or the selection changes; then the old one is given while the object is counted
+// again.
 
 using System;
 using System.Collections.Generic;
@@ -37,6 +38,10 @@ namespace SashaRX.UnityMeshLab
             {
                 EditorApplication.hierarchyChanged -= OnHierarchyChanged;
                 EditorApplication.hierarchyChanged += OnHierarchyChanged;
+                // A renderer switched on or a mesh set tells no hierarchy change: a count is also taken again for a
+                // new selection, the old one given meanwhile.
+                Selection.selectionChanged -= OnHierarchyChanged;
+                Selection.selectionChanged += OnHierarchyChanged;
                 watching = true;
             }
             int id = root.GetInstanceID();

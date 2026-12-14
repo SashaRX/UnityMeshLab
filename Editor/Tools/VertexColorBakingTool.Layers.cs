@@ -573,12 +573,13 @@ namespace SashaRX.UnityMeshLab
             if (layerModel == null)
             {
                 var root = LayerModelRoot(targets);
-                var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
                 var meshes = new List<VertexPaintMesh>(targets.Count);
                 for (int i = 0; i < targets.Count; i++)
                 {
                     // A check took other targets meanwhile: their own run follows.
                     if (targets != layerTargets) yield break;
+                    // Taken at each read with the renderer's own: a root moved between two reads moves both.
+                    var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
                     var mesh = ReadLayerTarget(targets[i], worldToModel, i);
                     if (mesh == null) yield break;
                     meshes.Add(mesh);
@@ -889,6 +890,14 @@ namespace SashaRX.UnityMeshLab
         void ApplyLayers()
         {
             if (layerColors == null || layerColors.Length != layerTargets.Count) return;
+            // An object deleted since the check: nothing is written, what the stack paints is checked again.
+            if (layerTargets.Any(e => e.renderer == null))
+            {
+                AskLayerCheck(true);
+                UvtLog.Warn("[Vertex Colors] An object the stack paints was deleted: the stack is worked out again, then Apply.");
+                Repaint();
+                return;
+            }
             RestoreLayerPreview();
             appliedLayerMeshes.Clear();
             int painted = 0;
