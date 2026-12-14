@@ -486,8 +486,13 @@ namespace SashaRX.UnityMeshLab
             var scope = AreaScope();
             var sceneRooms = Zones();
             // A room's geometry is filed under it wherever its box's middle stands: a room outside the volume holds its own too.
-            var owners = zoneOwners != null && zonesScene == SceneManager.GetActiveScene() ? zoneOwners : sceneRooms.Values.ToList();
-            var outOf = scope.ExcludedBoxes.Concat(owners).ToList();
+            // Without every room's box of this scene no found room is known to be no room's: none is calculated.
+            if (zoneOwners == null || zonesScene != SceneManager.GetActiveScene())
+            {
+                UvtLog.Warn("Light probes: the scene's rooms were not read yet; the found rooms are left out of this calculation.");
+                return shapes;
+            }
+            var outOf = scope.ExcludedBoxes.Concat(zoneOwners).ToList();
             foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, outOf, scope.InVolume))
             {
                 string name = FoundRoomName(i, sceneRooms.Keys);

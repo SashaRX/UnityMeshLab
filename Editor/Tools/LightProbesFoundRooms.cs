@@ -255,7 +255,10 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Warn("Light probes: no rooms found to calculate (" + why + "); the named rooms are calculated without them.");
             Later(() =>
             {
-                if (MayStartNow())
+                // Another scene made active meanwhile is not calculated in its place.
+                if (scene != SceneManager.GetActiveScene())
+                    SetStatus("The scene changed before the calculation could start: Calculate again.", false);
+                else if (MayStartNow())
                     StartCalculationWith(null);
             });
         }
