@@ -515,6 +515,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ATurnedBoxIsOwnedByWhatCoversItNotByItsWorldBoxsCorners()
+        {
+            // A 40 × 4 m room at 45°: two 12 × 12 m zones in the empty corners of its world box touch none of it.
+            var room = new ProbeTurnedBox(new Vector3(0f, 1.5f, 0f), new Vector3(40f, 3f, 4f), 45f);
+            var corners = new List<Bounds>
+            {
+                new Bounds(new Vector3(-9.5f, 1.5f, -9.5f), new Vector3(12f, 3f, 12f)),
+                new Bounds(new Vector3(9.5f, 1.5f, 9.5f), new Vector3(12f, 3f, 12f)),
+            };
+            Assert.IsTrue(corners.All(zone => !room.Contains(zone.center)));
+            Assert.IsFalse(ProbeRoomFinder.Owned(room, corners, .3f));
+            var along = new List<Bounds> { new Bounds(Vector3.up * 1.5f, new Vector3(12f, 3f, 12f)) };
+            Assert.IsTrue(ProbeRoomFinder.Owned(room, along, .3f), "A zone round its middle holds it.");
+        }
+
+        [Test]
         public void ATallRoomIsAskedOfItsZoneOverItsFloor()
         {
             // Floor 0, ceiling 8: a zone 0-3 m holds its floor, though not the box's middle at 4 m.

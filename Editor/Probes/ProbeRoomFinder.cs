@@ -784,6 +784,42 @@ namespace SashaRX.UnityMeshLab
             return ProbeSceneStructure.ShareInAny(box, owners) >= OwnedShare;
         }
 
+        // The same for a turned box: the zones measured against the turned shape itself, never its world box, whose empty corners
+        // a zone may cover without touching the room. A straight box goes the exact way above; a turned one by OwnedSamples³
+        // points spread through it.
+        public static bool Owned(ProbeTurnedBox box, IReadOnlyList<Bounds> owners, float wallMargin)
+        {
+            if (!box.Turned)
+                return Owned(new Bounds(box.center, box.size), owners, wallMargin);
+            float bottom = box.center.y - box.size.y * .5f, top = box.center.y + box.size.y * .5f;
+            float floor = bottom + wallMargin;
+            var at = new Vector3(box.center.x, Mathf.Min(floor + 1f, Mathf.Max(floor, top - wallMargin)), box.center.z);
+            foreach (var owner in owners)
+                if (owner.Contains(at))
+                    return true;
+            var half = box.Extents;
+            int inside = 0, all = OwnedSamples * OwnedSamples * OwnedSamples;
+            for (int x = 0; x < OwnedSamples; x++)
+                for (int y = 0; y < OwnedSamples; y++)
+                    for (int z = 0; z < OwnedSamples; z++)
+                    {
+                        var local = new Vector3(((x + .5f) / OwnedSamples * 2f - 1f) * half.x, ((y + .5f) / OwnedSamples * 2f - 1f) * half.y,
+                            ((z + .5f) / OwnedSamples * 2f - 1f) * half.z);
+                        var point = box.World(local);
+                        foreach (var owner in owners)
+                        {
+                            if (owner.Contains(point))
+                            {
+                                inside++;
+                                break;
+                            }
+                        }
+                    }
+            return inside >= OwnedShare * all;
+        }
+
+        private const int OwnedSamples = 8;
+
         // The smallest zone box around a point, or null.
         static string SmallestZoneAt(List<KeyValuePair<string, Bounds>> boxes, Vector3 point)
         {

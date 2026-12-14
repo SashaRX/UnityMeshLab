@@ -509,7 +509,7 @@ namespace SashaRX.UnityMeshLab
                 var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<ProbeTurnedBox>)rooms[i].Boxes : new ProbeTurnedBox[] { rooms[i].Box };
                 var free = shape.Where(box =>
                 {
-                    return !ProbeRoomFinder.Owned(box.Bounds, zoneOwners, margin) && !excluded.Any(cut => cut.Contains(box.center));
+                    return !ProbeRoomFinder.Owned(box, zoneOwners, margin) && !excluded.Any(cut => cut.Contains(box.center));
                 }).ToList();
                 // The volume takes a room whole or not at all, by the share of its shape in it (as ProbeRun takes rooms given by
                 // boxes): a room mostly outside is not calculated from its few boxes inside.
