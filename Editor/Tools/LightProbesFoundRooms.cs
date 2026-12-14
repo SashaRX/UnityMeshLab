@@ -205,15 +205,21 @@ namespace SashaRX.UnityMeshLab
         {
             bool calculate = calculateAfterSpace;
             calculateAfterSpace = false;
-            if (error != null)
-                SetStatus("Rooms: " + error, true);
-            else if (spaceChangedInRead && value != null)
+            if (spaceChangedInRead && value != null)
             {
                 ForgetSpaceRead();
                 SetStatus("The scene changed while where the player can be was read: nothing is kept. " + (calculate ? "Calculate again." : "Find the rooms again."), false);
             }
-            else if (value == null || SurfaceOf(value) == null)
-                SetStatus(cancelled ? "Cancelled." : "The read of where the player can be gave nothing to look for rooms in.", false);
+            else if (error == null && cancelled)
+                SetStatus("Cancelled.", false);
+            else if (error != null || value == null || SurfaceOf(value) == null)
+            {
+                string why = error ?? "the read of where the player can be gave nothing to look for rooms in";
+                if (calculate)
+                    CalculateWithoutFoundRooms(scene, why);
+                else
+                    SetStatus(error != null ? "Rooms: " + error : "The read of where the player can be gave nothing to look for rooms in.", error != null);
+            }
             else
             {
                 ForgetSpaceRead();
@@ -235,6 +241,23 @@ namespace SashaRX.UnityMeshLab
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
+        }
+
+        // Finding rooms is Calculate's own help, not its condition: a scene where the read of where the player can be fails
+        // (no ground the player's colliders give) or finds nothing still has its named rooms calculated, as without the read.
+        void CalculateWithoutFoundRooms(Scene scene, string why)
+        {
+            if (scene != SceneManager.GetActiveScene())
+            {
+                SetStatus("The scene changed before the calculation could start: Calculate again.", false);
+                return;
+            }
+            UvtLog.Warn("Light probes: no rooms found to calculate (" + why + "); the named rooms are calculated without them.");
+            Later(() =>
+            {
+                if (MayStartNow())
+                    StartCalculationWith(null);
+            });
         }
 
         // The found rooms as one Rooms area, a room in as many boxes as its shape takes, replacing the area saved before under that name.
