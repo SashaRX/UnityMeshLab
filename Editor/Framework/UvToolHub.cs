@@ -1173,12 +1173,7 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.Space(4);
 
                 // ── LOD tri count ──
-                long lodTris = 0;
-                foreach (var e in ctx.ForLod(ctx.PreviewLod))
-                {
-                    Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
-                    if (m != null) lodTris += MeshInspection.TriangleCount(m);
-                }
+                long lodTris = LodTriangles();
                 var triStyle = new GUIStyle(EditorStyles.toolbarButton) {
                     normal = { textColor = new Color(.3f, 1f, .5f) },
                     fontStyle = FontStyle.Bold,
@@ -1218,6 +1213,32 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Y Up", "Use Y as vertical for the perspective camera and floor (Unity convention)."),
             new GUIContent("Z Up", "Use Z as vertical for the perspective camera and floor (3ds Max convention).")
         };
+
+        long lodTrianglesKey = long.MinValue, lodTriangles;
+
+        /// <summary>The triangles of the previewed LOD's meshes, counted again only when its meshes, the LOD or the
+        /// context's version change: counted on every event, a level root's 18,493 meshes took a toolbar 30 ms.</summary>
+        long LodTriangles()
+        {
+            var entries = ctx.ForLod(ctx.PreviewLod);
+            long key;
+            unchecked {
+                key = ((long)ctx.PreviewCacheVersion * 31 + ctx.PreviewLod) * 31 + entries.Count;
+                foreach (var e in entries) {
+                    Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                    key = key * 31 + (ReferenceEquals(m, null) ? 0 : m.GetInstanceID());
+                }
+            }
+            if (key == lodTrianglesKey) return lodTriangles;
+            long triangles = 0;
+            foreach (var e in entries)
+            {
+                Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                if (m != null) triangles += MeshInspection.TriangleCount(m);
+            }
+            lodTrianglesKey = key; lodTriangles = triangles;
+            return triangles;
+        }
 
         void DrawUvChannelToggle()
         {
@@ -1361,7 +1382,7 @@ namespace SashaRX.UnityMeshLab
         // With no mesh shown (every mesh unticked) the canvas stays the UV canvas: its toolbars keep their rows, so the
         // window does not jump as meshes are ticked and unticked.
         bool UseGeometry2D => planarProjection > 0 || viewportItems.Count > 0 && (!canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel) ||
-            viewportItems.Any(item => item.mesh && !MeshInspection.HasOnlyTriangles(item.mesh)));
+            viewportItems.Any(item => item.mesh && !inspection.OnlyTriangles(item.mesh)));
 
         void DrawInspectionToolbar()
         {
@@ -1370,9 +1391,16 @@ namespace SashaRX.UnityMeshLab
             // active mode stays listed (and visibly unsupported) instead of vanishing.
             var modes = new List<MeshViewport3D.Shading>();
             var names = new List<string>(MeshViewport3D.ShadingNames.Length);
+            // Each mesh's modes are looked up once, and counted for every mode from that one lookup.
+            var presentOf = new int[MeshViewport3D.ShadingNames.Length];
+            foreach (var item in viewportItems) {
+                int mask = inspection.ModeMask(item.mesh);
+                for (int mode = 0; mode < presentOf.Length; ++mode)
+                    if ((mask & (1 << mode)) != 0) ++presentOf[mode];
+            }
             for (int mode = 0; mode < MeshViewport3D.ShadingNames.Length; ++mode) {
                 var shading = (MeshViewport3D.Shading)mode;
-                int present = viewportItems.Count(item => inspection.SupportsMode(item.mesh, shading));
+                int present = presentOf[mode];
                 if (present == 0 && shading != viewport.Mode) continue;
                 string label = MeshViewport3D.ShadingNames[mode];
                 // The (n/m) count marks partial support across several meshes; the
@@ -1396,7 +1424,7 @@ namespace SashaRX.UnityMeshLab
             if (UseGeometry2D && !canvas3D && planarProjection == 0)
                 GUILayout.Label("UV layout unavailable · XY geometry", EditorStyles.miniLabel);
             else if (!canvas3D && planarProjection == 0) {
-                int mapped = viewportItems.Count(item => inspection.SupportsMode(item.mesh, MeshViewport3D.Shading.UV0 + ctx.PreviewUvChannel));
+                int mapped = presentOf[(int)MeshViewport3D.Shading.UV0 + Mathf.Clamp(ctx.PreviewUvChannel, 0, 7)];
                 if (mapped < viewportItems.Count) GUILayout.Label($"UV{ctx.PreviewUvChannel}: {mapped}/{viewportItems.Count} meshes", EditorStyles.miniLabel);
             }
             GUILayout.FlexibleSpace();
@@ -1520,14 +1548,17 @@ namespace SashaRX.UnityMeshLab
             }
             bool channelSwitched = canvas.EnsurePreviewChannel(ctx);
             var mode = canvas.CurrentPreviewMode;
+            bool applied = false;
             if (!suspendedPreviewMode.HasValue && mode != UvCanvasView.PreviewMode.Off
                 && (reapplyPreview || contentChanged || dataChanged || channelSwitched)) {
                 ApplyPreviewMode(mode);
                 // Shell/lightmap overrides replace and release materials. Collect their
                 // new references before this frame renders, rather than one frame later.
                 CollectViewportItems();
+                applied = true;
             }
-            uvContentKey = PreviewContentKey();
+            // With nothing changed since it was taken, the key stands: a second pass over a level's entries is not needed.
+            uvContentKey = contentChanged || dataChanged || channelSwitched || applied ? PreviewContentKey() : contentKey;
             previewCacheVersion = ctx.PreviewCacheVersion;
             reapplyPreview = false;
         }

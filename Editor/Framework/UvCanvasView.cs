@@ -98,15 +98,40 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The entries the canvas currently shows.</summary>
         public List<MeshEntry> Entries(UvToolContext ctx) => EntriesOverride ?? ctx.ForLod(ctx.PreviewLod);
-        internal bool HasPreviewChannel(UvToolContext ctx, int channel)
+        internal bool HasPreviewChannel(UvToolContext ctx, int channel) =>
+            channel >= 0 && channel < 8 && (PreviewChannels(ctx) & (1 << channel)) != 0;
+
+        /// <summary>More entries than this keep their channels between frames.</summary>
+        internal const int FewEntries = 64;
+        int channelMask = -1, channelMaskCount, channelMaskVersion, channelMaskGeneration, channelMaskUv;
+        List<MeshEntry> channelMaskEntries;
+
+        /// <summary>The UV channels the shown meshes carry, a bit each, read in one pass over the entries. A long list
+        /// keeps it while the list, the context's version, its preview channel and the frame caches stand (the hub clears
+        /// those when what it shows changes): a level root's 18,493 meshes asked channel by channel held every frame
+        /// 30–60 ms.</summary>
+        internal int PreviewChannels(UvToolContext ctx)
         {
-            foreach (var entry in Entries(ctx))
-            {
+            var entries = Entries(ctx);
+            if (channelMask >= 0 && ReferenceEquals(channelMaskEntries, entries) && channelMaskCount == entries.Count
+                && channelMaskVersion == ctx.PreviewCacheVersion && channelMaskGeneration == previewGeneration
+                && channelMaskUv == ctx.PreviewUvChannel)
+                return channelMask;
+            int mask = 0;
+            foreach (var entry in entries) {
                 // The stream's presence, never its data: reading every mesh's UVs of a level root held a frame 124 ms.
                 var mesh = DisplayMesh(ctx, entry);
-                if (mesh != null && mesh.vertexCount > 0 && UvTopology.HasUv(mesh, channel)) return true;
+                if (mesh == null || mesh.vertexCount == 0) continue;
+                for (int channel = 0; channel < 8; ++channel)
+                    if ((mask & (1 << channel)) == 0 && UvTopology.HasUv(mesh, channel)) mask |= 1 << channel;
+                if (mask == 0xFF) break;
             }
-            return false;
+            if (entries.Count > FewEntries) {
+                channelMask = mask; channelMaskEntries = entries; channelMaskCount = entries.Count;
+                channelMaskVersion = ctx.PreviewCacheVersion; channelMaskGeneration = previewGeneration; channelMaskUv = ctx.PreviewUvChannel;
+            }
+            else channelMask = -1;
+            return mask;
         }
 
         internal bool EnsurePreviewChannel(UvToolContext ctx)
