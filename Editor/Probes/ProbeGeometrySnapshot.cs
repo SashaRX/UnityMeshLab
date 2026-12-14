@@ -43,7 +43,8 @@ namespace SashaRX.UnityMeshLab
         // Part of an object that moves in play by the project's rules (ProbeSceneRules.centreComponents: a network door): a
         // leaf of it opens, and its opening is open. A leaf that is no such object never opens, baked or not: for the light
         // and the probes its opening is a wall (the user's decision, 2026-12-14: "not every door opens"). With no such
-        // components named in the rules, a leaf not baked into the lighting is taken to open, as before.
+        // components named in the rules, a leaf not baked into the lighting is taken to open, as before, but never the shell
+        // (architecture): a level whose walls are not baked still has walls.
         public bool opens;
         // Its renderer casts shadows (Cast Shadows not Off). With `moves`, whether it is in a baked sun's shadow.
         public bool castsShadows = true;
