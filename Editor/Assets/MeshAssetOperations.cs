@@ -1917,6 +1917,9 @@ namespace SashaRX.UnityMeshLab
             FbxSavePhases.Mark("previews off");
             using var plan = FbxStructureWrite.Plan(sourceFbxPath, kv.Value, ctx.SourceLodIndex);
             FbxSavePhases.Mark("plan");
+            // The plan and the reads after it (sidecar, users of the model) in steps of their own: nothing is changed yet,
+            // so a stop here leaves the save as if it never began.
+            if (sliced) yield return 0.02f;
             bool isVariant = !string.IsNullOrEmpty(outputFbxPath)
                 && !string.Equals(outputFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
             var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();

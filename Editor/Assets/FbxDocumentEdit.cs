@@ -128,8 +128,10 @@ namespace SashaRX.UnityMeshLab
 
         // Corner-tag copies are import probes, not user exports: retain the source's
         // container and media so the probe's imported data keeps the same context.
-        internal void SaveForImport(string path)
-            => SaveWithSettings(path, new FbxWriteSettings(Binary, EmbedsMedia), false, requireMedia: false);
+        // importMedia, when given, takes the media files the copy references instead of importing them now: a save on a
+        // worker hands them to the main thread, since an import (and the package list it reads) is Unity's main thread's.
+        internal void SaveForImport(string path, Action<IEnumerable<string>> importMedia = null)
+            => SaveWithSettings(path, new FbxWriteSettings(Binary, EmbedsMedia), false, importMedia, requireMedia: false);
 
         void SaveWithSettings(string path, FbxWriteSettings settings, bool atomic, Action<IEnumerable<string>> importMedia = null, bool? requireMedia = null)
             => SaveWithOwnership(path, settings, atomic, importMedia, requireMedia, null);

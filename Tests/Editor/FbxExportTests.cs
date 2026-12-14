@@ -621,6 +621,49 @@ namespace SashaRX.UnityMeshLab.Tests
                 AssetDatabase.DeleteAsset(folder);
             }
         }
+
+        // The corner-tag copy of a save is written on a worker: nothing of Unity may run there (an import, the package
+        // list). A copy that references a map hands the map back for the main thread to import, and the worker throws
+        // nothing (it threw "GetAllRegisteredPackages can only be called from the main thread" on a model with maps).
+        [Test]
+        public void TheTagCopyOfAModelWithMapsIsWrittenOnAWorkerWithoutUnityCalls()
+        {
+            string folderName = "MeshLabTagCopyMaps_" + System.Guid.NewGuid().ToString("N");
+            string folder = "Assets/" + folderName;
+            AssetDatabase.CreateFolder("Assets", folderName);
+            string staged = Path.Combine(Path.GetFullPath("Temp"), "MeshLabTagsTest", folderName + ".fbx");
+            try
+            {
+                var texture = new Texture2D(2, 2);
+                scratch.Add(texture);
+                texture.SetPixels(new[] { Color.red, Color.green, Color.blue, Color.white });
+                texture.Apply();
+                string mapPath = folder + "/map.png";
+                File.WriteAllBytes(mapPath, texture.EncodeToPNG());
+                AssetDatabase.ImportAsset(mapPath);
+                var material = new Material(Shader.Find("Standard"));
+                scratch.Add(material);
+                material.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(mapPath);
+                var root = Node("Mapped", null, NearbyLightmapSeamMesh(), renderer: true);
+                root.GetComponent<MeshRenderer>().sharedMaterial = material;
+                string path = folder + "/mapped.fbx";
+                FbxExport.Write(path, root, normalizedTransforms: true);
+                string full = Path.GetFullPath(path);
+                Assume.That(FbxUvSetNames.ReadMediaReferences(full).Any(), "the model references its map");
+
+                var worker = System.Threading.Tasks.Task.Run(() => FbxChannelWrite.WriteTagCopy(full, false, staged, onWorker: true));
+                Assert.IsTrue(worker.Wait(60000), "the copy is written");
+                var copy = worker.Result;
+                Assert.IsTrue(File.Exists(staged));
+                Assert.IsTrue(copy.media.Any(file => Path.GetFileName(file) == "map.png"), "the map is handed back: " + string.Join(", ", copy.media));
+                FbxExternalMedia.ImportMedia(copy.media);
+            }
+            finally
+            {
+                if (File.Exists(staged)) File.Delete(staged);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
 #endif
 
         [Test]
