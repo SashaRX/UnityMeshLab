@@ -857,7 +857,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.Contains(ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList(), "Skinned_UserTest");
         }
 
-        // A model's renderers are one object checked at its middle with its box (a car's body and windows), not each its own.
+        // A model's renderers are each checked where Unity samples their light, the middle of their own bounds, and share the model's
+        // geometry as their own (a car's body and windows): none is lit through another part of the same model.
         [Test]
         public void AModelsRenderersLitByTheProbesShareTheirOwnGeometry()
         {

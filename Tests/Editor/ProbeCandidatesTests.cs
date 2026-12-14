@@ -276,6 +276,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted));
         }
 
+        // What a doorway's rays hit closes it only at a leaf's size: a door leaf or each leaf of a double door, never a sofa or a
+        // chair standing in front of it, which keeps its furniture probes.
+        [Test]
+        public void OnlyALeafSizedPartClosesADoorway()
+        {
+            const float width = 1.1f, height = 2.1f;
+            Assert.IsTrue(ProbeCandidateGenerator.ClosesOpening(new Bounds(Vector3.zero, new Vector3(1f, 2.05f, .05f)), width, height), "a leaf");
+            Assert.IsTrue(ProbeCandidateGenerator.ClosesOpening(new Bounds(Vector3.zero, new Vector3(.5f, 2f, .05f)), width, height), "half of a double door");
+            Assert.IsFalse(ProbeCandidateGenerator.ClosesOpening(new Bounds(Vector3.zero, new Vector3(.9f, .8f, .9f)), width, height), "a sofa's end in front");
+            Assert.IsFalse(ProbeCandidateGenerator.ClosesOpening(new Bounds(Vector3.zero, new Vector3(2f, .8f, .9f)), width, height), "a sofa across it");
+        }
+
         // A door's model filed as architecture (Level_Plan's Door_09_Static is furniture in one room, architecture in another)
         // closes its doorway as a leaf all the same, and a leaf that closes a doorway gets no furniture probes of its own.
         [TestCaseSource(nameof(Worlds))]

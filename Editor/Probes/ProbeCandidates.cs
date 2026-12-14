@@ -1099,8 +1099,12 @@ namespace SashaRX.UnityMeshLab
                             continue;
                         hits++;
                         found ??= sources[hit.source];
-                        if (!closing.Any(part => part.group == sources[hit.source].group && part.groupCenter == sources[hit.source].groupCenter))
-                            closing.Add(sources[hit.source]);
+                        // A part of what closes it: a leaf's size, no wider than the opening and over half its height (each leaf of
+                        // a double door). A sofa or a chair in front of the doorway is hit too, but stays furniture with its probes.
+                        var part = sources[hit.source];
+                        if (ClosesOpening(part.groupBounds, wMax - wMin + grid.CellSize, top - bottom)
+                            && !closing.Any(other => other.group == part.group && other.groupCenter == part.groupCenter))
+                            closing.Add(part);
                     }
                     if (hits < 2)
                         return null;
@@ -1297,6 +1301,10 @@ namespace SashaRX.UnityMeshLab
 
         internal static bool LeafFits(Bounds group, float width, float height) =>
             Mathf.Max(group.size.x, group.size.z) <= width + LeafMargin && group.size.y <= height + LeafMargin;
+
+        // A leaf of a door across an opening width × height: it fits the opening and stands over half its height.
+        internal static bool ClosesOpening(Bounds group, float width, float height) =>
+            LeafFits(group, width, height) && group.size.y >= height * .5f;
 
         // Where a probe may not stand, as the open space's ProbeRun.ColliderTest has it: touching a collider. Here by the cells
         // the colliders the player collides with touch (ProbeSpaceAnalysis.Collision, a cell ~ the test's 5 cm), so a room's
