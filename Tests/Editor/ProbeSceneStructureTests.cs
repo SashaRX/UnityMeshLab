@@ -673,6 +673,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeStructureSeverity.Note, inside.severity);
             CollectionAssert.AreEquivalent(new[] { hall, closet }, inside.nodes);
             StringAssert.Contains("Area_4_8 in Area_4_3", inside.text);
+            StringAssert.Contains("box lies inside another room's box", inside.text);
         }
 
         [Test]

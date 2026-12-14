@@ -93,6 +93,8 @@ namespace SashaRX.UnityMeshLab
         private (string room, Bounds box)[] _areaBoxes;
         // Each box's room, as an index: a room of any shape is given by several boxes, and its copy of a source is one.
         private int[] _areaRooms;
+        // Per room box, the other rooms' boxes inside it (HoldsInside), found once in AssignAreas.
+        private int[][] _innerBoxes;
         private readonly Dictionary<(int source, int room), int> _areaSources = new Dictionary<(int source, int room), int>();
         // How far a triangle's middle may stand outside a room's box and still be the room's: a floor or a ceiling on its face.
         public const float AreaBoxMargin = .05f;
@@ -141,6 +143,7 @@ namespace SashaRX.UnityMeshLab
             _areaSources.Clear();
             _areaBoxes = null;
             _areaRooms = null;
+            _innerBoxes = null;
             if (rooms == null || rooms.Count == 0)
                 return;
             _areaBoxes = new (string room, Bounds box)[rooms.Count];
@@ -155,6 +158,10 @@ namespace SashaRX.UnityMeshLab
                     roomIndex.Add(rooms[i].room, room = roomIndex.Count);
                 _areaRooms[i] = room;
             }
+            _innerBoxes = new int[rooms.Count][];
+            for (int i = 0; i < rooms.Count; i++)
+                _innerBoxes[i] = Enumerable.Range(0, rooms.Count)
+                    .Where(other => _areaRooms[other] != _areaRooms[i] && HoldsInside(_areaBoxes[i].box, _areaBoxes[other].box)).ToArray();
             foreach (var instance in _instances)
             {
                 var mesh = _meshes[instance.Mesh];
@@ -355,10 +362,9 @@ namespace SashaRX.UnityMeshLab
         // Whether another room's box holding the point lies inside this box.
         private bool HoldsInner(int box, int source, Vector3 middle)
         {
-            for (int other = 0; other < _areaBoxes.Length; other++)
+            foreach (int other in _innerBoxes[box])
             {
-                if (_areaRooms[other] != _areaRooms[box] && _areaBoxes[other].box.Contains(middle) && _areaSources.ContainsKey((source, _areaRooms[other]))
-                    && HoldsInside(_areaBoxes[box].box, _areaBoxes[other].box))
+                if (_areaBoxes[other].box.Contains(middle) && _areaSources.ContainsKey((source, _areaRooms[other])))
                     return true;
             }
             return false;

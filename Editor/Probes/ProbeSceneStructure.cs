@@ -958,7 +958,7 @@ namespace SashaRX.UnityMeshLab
                 string pairs = string.Join(", ", insideBoxes.Take(settings.Listed).Select(pair => $"{nodes[pair.inner].name} in {nodes[pair.outer].name}"));
                 string more = insideBoxes.Count > settings.Listed ? $" and {insideBoxes.Count - settings.Listed} more" : "";
                 Report(ProbeStructureProblemKind.InsideBox, ProbeStructureSeverity.Note, insideBoxes.SelectMany(pair => new[] { pair.inner, pair.outer }).Distinct(),
-                    $"Rooms whose box lies insideBoxes another room's box: {pairs}{more}. What stands in the inner box is the inner room's.");
+                    $"Rooms whose box lies inside another room's box: {pairs}{more}. What stands in the inner box is the inner room's.");
             }
             if (overlaps.Count > 0)
             {
