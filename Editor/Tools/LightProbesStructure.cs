@@ -165,10 +165,10 @@ namespace SashaRX.UnityMeshLab
                     SetStatus("The areas changed during the analysis: analyse the structure again.", false);
                     return;
                 }
-                // An object read was deleted meanwhile: the report would hold it.
-                if (reading.Result.Objects.Exists(read => read == null))
+                // An object read was deleted, moved or renamed meanwhile: the report would be of the hierarchy as it was.
+                if (!reading.Result.StillAsRead())
                 {
-                    SetStatus("Objects were deleted during the analysis: analyse the structure again.", false);
+                    SetStatus("The hierarchy changed during the analysis: analyse the structure again.", false);
                     return;
                 }
                 structureRead = reading.Result;
@@ -221,13 +221,18 @@ namespace SashaRX.UnityMeshLab
         {
             var read = structureRead;
             var shown = structure;
+            // The areas and the scene as the analysis starts: the report follows them only while they stand.
+            var set = Areas();
+            int version = set.version;
+            var scene = SceneManager.GetActiveScene();
             ProbeStructureReport report = null;
             var job = new UiJob(ToolName).InSlices("Analysing the structure",
                 () => AsTakenSteps(read, shown, structureSettings, structurePlayer, analysed => report = analysed));
             job.Then((outcome, error) =>
             {
                 // Analysed again or dropped meanwhile: this one is not on screen any more.
-                bool done = outcome == UiJobOutcome.Done && report != null && ReferenceEquals(structure, shown);
+                bool done = outcome == UiJobOutcome.Done && report != null && ReferenceEquals(structure, shown)
+                    && ReferenceEquals(set, areas) && set.version == version && scene == SceneManager.GetActiveScene();
                 if (done)
                     structure = report;
                 then(done);

@@ -850,6 +850,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.GreaterOrEqual(reading.Result.Objects.IndexOf(second.transform), 0);
         }
 
+        // A read is still as it was until an object read is renamed, moved under another parent or deleted.
+        [Test]
+        public void AReadSaysWhenItsObjectsChanged()
+        {
+            var level = Track(new GameObject("Level_StillTest"));
+            var first = new GameObject("First_StillTest");
+            first.transform.SetParent(level.transform, false);
+            var second = new GameObject("Second_StillTest");
+            second.transform.SetParent(level.transform, false);
+
+            var read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+            Assert.IsTrue(read.StillAsRead());
+            first.name = "Renamed_StillTest";
+            Assert.IsFalse(read.StillAsRead(), "Renamed");
+            first.name = "First_StillTest";
+            Assert.IsTrue(read.StillAsRead());
+            first.transform.SetParent(second.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "Moved");
+            first.transform.SetParent(level.transform, false);
+            Assert.IsTrue(read.StillAsRead());
+            Object.DestroyImmediate(second);
+            Assert.IsFalse(read.StillAsRead(), "Deleted");
+        }
+
         // A mesh switched off on a folder (a placeholder left on a room's root) does not make the folder a model: what lies under
         // it is read, and the room is found by what it holds.
         [Test]

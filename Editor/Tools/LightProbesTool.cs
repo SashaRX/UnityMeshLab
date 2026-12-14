@@ -557,21 +557,37 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
+            var areasNow = Areas().areas;
+            if (street < 0 || street >= areasNow.Count)
+                return;
+            // The street as the row named it: the list may change while the job waits for a read in flight.
+            var chosen = areasNow[street];
             // The street's own scope (the other streets left out) is read in the same job, after the areas.
             // Read when its stage starts (the job itself may wait for a read in flight): the areas and the scene as they are then.
             ProbeAreaScope streetScope = null;
             var streetScene = default(Scene);
-            RefreshBeforeRun(() => StartOutdoorRunNow(street, streetScope, streetScene),
+            bool streetGone = false;
+            RefreshBeforeRun(() => StartOutdoorRunNow(chosen, streetGone, streetScope, streetScene),
                 job => job.InSlices("Reading the street", () =>
                 {
                     streetScene = SceneManager.GetActiveScene();
-                    return StreetSet(street).Resolving(streetScene, true, true, read => streetScope = read);
+                    streetGone = !Areas().areas.Any(area => ReferenceEquals(area, chosen) && area.enabled);
+                    return streetGone ? Enumerable.Empty<float>().GetEnumerator()
+                        : StreetSet(chosen).Resolving(streetScene, true, true, read => streetScope = read);
                 }));
         }
 
-        void StartOutdoorRunNow(int street, ProbeAreaScope streetScope, Scene streetScene)
+        void StartOutdoorRunNow(ProbeArea street, bool streetGone, ProbeAreaScope streetScope, Scene streetScene)
         {
-            if (!IsActive || run != null || streetScope == null)
+            if (!IsActive || run != null)
+                return;
+            // Removed or switched off while the start waited for the areas' read.
+            if (streetGone)
+            {
+                SetStatus($"The street area \"{street.name}\" was removed or switched off before it could start: nothing was started.", false);
+                return;
+            }
+            if (streetScope == null)
                 return;
             var scene = SceneManager.GetActiveScene();
             // The street was read from another scene than the one now active: not this scene's areas.
@@ -590,7 +606,7 @@ namespace SashaRX.UnityMeshLab
             runRoomBoxes = null;
             if (!streetScope.HasStreets)
             {
-                SetStatus($"The street area \"{Areas().areas[street].name}\" picks no object and has no box: nothing to calculate.", true);
+                SetStatus($"The street area \"{street.name}\" picks no object and has no box: nothing to calculate.", true);
                 return;
             }
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.

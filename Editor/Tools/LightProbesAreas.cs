@@ -321,10 +321,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The areas with only one street among them: the other streets are left for their own run. Read by the run's job.
-        ProbeAreaSet StreetSet(int street)
+        ProbeAreaSet StreetSet(ProbeArea street)
         {
             var set = Areas();
-            return new ProbeAreaSet { scenePath = set.scenePath, areas = set.areas.Where((area, i) => area.kind != ProbeAreaKind.Street || i == street).ToList() };
+            return new ProbeAreaSet { scenePath = set.scenePath, areas = set.areas.Where(area => area.kind != ProbeAreaKind.Street || ReferenceEquals(area, street)).ToList() };
         }
 
         // The areas for the open space of everything outside the rooms: the streets keep their zones open ground but do not make the

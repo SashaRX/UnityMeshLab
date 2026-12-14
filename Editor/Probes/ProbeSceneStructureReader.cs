@@ -17,6 +17,20 @@ namespace SashaRX.UnityMeshLab
         public List<ProbeStructureNode> Nodes = new List<ProbeStructureNode>();
         // The object of each node, by the node's index.
         public List<Transform> Objects = new List<Transform>();
+
+        // Whether the objects read still stand as they were read: none deleted, moved under another parent or renamed since
+        // (a stepped read lets the user edit the scene between two steps). On the main thread.
+        public bool StillAsRead()
+        {
+            for (int i = 0; i < Objects.Count; i++)
+            {
+                var transform = Objects[i];
+                int parent = Nodes[i].parent;
+                if (transform == null || transform.parent != (parent < 0 ? null : Objects[parent]) || transform.name != Nodes[i].name)
+                    return false;
+            }
+            return true;
+        }
     }
 
     // A scene's hierarchy read into nodes an object a step: from a job's sliced stage (Steps), the editor drawing between the
