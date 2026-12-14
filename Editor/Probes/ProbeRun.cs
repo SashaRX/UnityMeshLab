@@ -949,8 +949,8 @@ namespace SashaRX.UnityMeshLab
             usage == LightProbeUsage.BlendProbes || usage == LightProbeUsage.UseProxyVolume;
 
         // The objects of a scene lit by spatial probes inside a box: on and not baked into the lightmaps
-        // (no Contribute GI, or Receive GI from the probes). An object is the renderers of one model: those under one root of the
-        // scene within ProbeMovingCentres.PartGap of each other and together no more than MaxSize across (a car's body, wheels and
+        // (no Contribute GI, or Receive GI from the probes). An object is the renderers of one model: those under one object of
+        // the rules (ProbeSceneRules.ObjectOf) within ProbeMovingCentres.PartGap of each other and together no more than MaxSize across (a car's body, wheels and
         // windows are one object, ProbeMovingCentres.Objects). Each renderer is checked at the middle of its own bounds, where
         // Unity samples its light, and its object's renderers (`own`, by instance id) are no wall between that point and the
         // probes around it: a car window's middle stands in the cabin, and its light came "from behind a wall" through the
@@ -989,7 +989,9 @@ namespace SashaRX.UnityMeshLab
                     lit.Add((renderer.probeAnchor.position, renderer.name));
                 else
                     lit.Add((renderer.bounds.center, renderer.name));
-                parts.Add((transform.root, renderer.bounds, renderer.name, none));
+                // Grouped within the object the rules file it under (ProbeSceneRules.ObjectOf, the scene's root with no object
+                // containers named): a wall piece and a prop beside it under another container are never one model.
+                parts.Add((rules.ObjectOf(transform), renderer.bounds, renderer.name, none));
                 ids.Add(renderer.GetInstanceID());
                 points.Add(lit);
             }

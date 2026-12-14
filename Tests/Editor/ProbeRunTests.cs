@@ -881,6 +881,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(users.All(user => user.own.Length == 3), "its three renderers are each one's own geometry");
         }
 
+        // A wall piece and a prop beside it, each in its own object container of one building: two objects, neither the
+        // other's own geometry (a prop's line to its probes still stops at the wall).
+        [Test]
+        public void APropBesideAWallUnderAnotherContainerIsNotTheWallsModel()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var building = Track(new GameObject("Building_UserTest"));
+            building.transform.position = origin + new Vector3(5f, 1f, 5f);
+            GameObject Part(string container, string name, float x)
+            {
+                var holder = new GameObject(container);
+                holder.transform.SetParent(building.transform, false);
+                var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                part.name = name;
+                part.transform.SetParent(holder.transform, false);
+                part.transform.localPosition = new Vector3(x, 0f, 0f);
+                return part;
+            }
+            var wall = Part("StaticModules", "Wall_UserTest", 0f);
+            var prop = Part("DynamicProps", "Prop_UserTest", 1.1f);
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
+            var propUser = users.Single(user => user.what == prop.name);
+            CollectionAssert.DoesNotContain(propUser.own, wall.GetComponent<Renderer>().GetInstanceID());
+            CollectionAssert.DoesNotContain(users.Single(user => user.what == wall.name).own, prop.GetComponent<Renderer>().GetInstanceID());
+        }
+
         [Test]
         public void OnlySpatialProbeUsersAreCollectedAboveCoverage()
         {
