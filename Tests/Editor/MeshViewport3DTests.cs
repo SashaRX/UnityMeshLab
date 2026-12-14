@@ -126,6 +126,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator ManyPreviewsTakeTurnsOnOneHookAndLeaveItWhenDone()
+        {
+            var works = new List<PreviewWork<int>>();
+            var applied = new HashSet<int>();
+            try
+            {
+                for (int i = 0; i < 300; i++)
+                {
+                    var work = new PreviewWork<int>("test preview"); works.Add(work);
+                    int value = i;
+                    work.Enqueue(() => token => value, v => applied.Add(v));
+                }
+                works[0].Dispose();
+                double deadline = EditorApplication.timeSinceStartup + 20;
+                while (works.Exists(work => work.IsPending) && EditorApplication.timeSinceStartup < deadline) yield return null;
+                Assert.IsFalse(works.Exists(work => work.IsPending));
+                Assert.AreEqual(299, applied.Count, "Every preview publishes, the closed one never.");
+                Assert.IsFalse(applied.Contains(0));
+                for (int i = 0; i < 3 && PreviewWorkTicks.Count > 0; i++) yield return null;
+                Assert.AreEqual(0, PreviewWorkTicks.Count, "Works with nothing left leave the list.");
+            }
+            finally { foreach (var work in works) work.Dispose(); }
+        }
+
+        [UnityTest]
         public IEnumerator ClosingPreviewCancelsRunningWorkerWithoutPublishing()
         {
             using (var started = new ManualResetEventSlim())
