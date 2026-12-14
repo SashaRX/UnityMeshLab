@@ -321,29 +321,35 @@ namespace SashaRX.UnityMeshLab
             char open = '\0';
             for (int i = 0; i < lines.Count; i++)
             {
-                string line = lines[i].TrimEnd('\r');
-                if (open != '\0')
-                {
-                    inString[i] = true;
-                    if (CloseAt(line, 0, open) >= 0) open = '\0';
-                    continue;
-                }
-                var m = QuotedStart.Match(line);
-                if (m.Success && CloseAt(line, m.Groups[1].Index + 1, m.Groups[1].Value[0]) < 0) open = m.Groups[1].Value[0];
+                inString[i] = open != '\0';
+                open = OpenAfter(lines[i].TrimEnd('\r'), open);
             }
             return inString;
+        }
+
+        // The quote a string is still open by after the line, given the one open before it ('\0' for none).
+        static char OpenAfter(string line, char open)
+        {
+            if (open != '\0') return CloseAt(line, 0, open) >= 0 ? '\0' : open;
+            var m = QuotedStart.Match(line);
+            if (!m.Success) return '\0';
+            char quote = m.Groups[1].Value[0];
+            return CloseAt(line, m.Groups[1].Index + 1, quote) < 0 ? quote : '\0';
         }
 
         // Where a scalar quoted by quote closes on the line from position from, or -1: '' is a single quote in a
         // single-quoted one, a backslash escapes in a double-quoted one.
         static int CloseAt(string line, int from, char quote)
         {
-            for (int j = from; j < line.Length; j++)
+            int j = from;
+            while (j < line.Length)
             {
-                if (quote == '"' && line[j] == '\\') j++;
-                else if (line[j] != quote) continue;
-                else if (quote == '\'' && j + 1 < line.Length && line[j + 1] == '\'') j++;
-                else return j;
+                char c = line[j];
+                bool escapes = (quote == '"' && c == '\\')
+                    || (quote == '\'' && c == quote && j + 1 < line.Length && line[j + 1] == '\'');
+                if (escapes) j += 2;
+                else if (c == quote) return j;
+                else j++;
             }
             return -1;
         }
