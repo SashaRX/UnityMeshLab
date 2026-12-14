@@ -239,6 +239,26 @@ namespace SashaRX.UnityMeshLab.Tests
                 string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason}")));
         }
 
+        // An empty frame round a doorway (a static model, its box round the opening's middle) closes nothing: no leaf crosses
+        // the opening, so its pairs stay.
+        [TestCaseSource(nameof(Worlds))]
+        public void AnEmptyDoorFrameLeavesTheDoorwayItsPairs(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            int frame = scene.Source("Area_A", false, "DoorFrame", 2.1f, .24f);
+            scene.Box(new Vector3(1.5f, 0f, 2.98f), new Vector3(1.56f, 2.1f, 3.22f), frame);
+            scene.Box(new Vector3(2.34f, 0f, 2.98f), new Vector3(2.4f, 2.1f, 3.22f), frame);
+            scene.Box(new Vector3(1.56f, 2.04f, 2.98f), new Vector3(2.34f, 2.1f, 3.22f), frame);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            Assert.IsFalse(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")),
+                string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason}")));
+            Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == "Area_A"));
+            Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == "Area_B"));
+        }
+
         // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.
         [TestCaseSource(nameof(Worlds))]
         public void DoorIntoAPartWithoutRoomsGetsTheRoomSideAndIsReported(Matrix4x4 world)

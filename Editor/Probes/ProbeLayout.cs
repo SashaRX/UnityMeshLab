@@ -258,7 +258,8 @@ namespace SashaRX.UnityMeshLab
             var closed = space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
                 .Select(shell => { var bounds = shell.bounds; bounds.Expand(.1f); return bounds; }).ToList();
             // A walkable opening's leaf too, a door that never opens and stops nobody (no collider on it): by its box round the
-            // opening's middle, as the candidates' Leaf finds it.
+            // opening's middle. Its triangles separate only where they are: a leaf across the opening closes it, an empty frame
+            // round it leaves the hole open (the candidates' Leaf asks for the leaf across it).
             var walkable = space.Portals.Select(portal => portal.bounds).ToList();
             bool Fills(Bounds group, Bounds portal) => group.Contains(portal.center)
                 && ProbeCandidateGenerator.LeafFits(group, Mathf.Max(portal.size.x, portal.size.z), portal.size.y);

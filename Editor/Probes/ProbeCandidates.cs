@@ -1001,7 +1001,7 @@ namespace SashaRX.UnityMeshLab
                 float wMin = points.Min(point => Vector3.Dot(point - center, width));
                 float wMax = points.Max(point => Vector3.Dot(point - center, width));
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
-                if (Leaf(center, normal, yMin, yMax, wMax - wMin + grid.CellSize) is string leaf)
+                if (Leaf(center, normal, yMin, yMax, wMax - wMin + grid.CellSize, closed) is string leaf)
                 {
                     candidates.Add(new ProbeCandidate
                     {
@@ -1050,13 +1050,15 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // A door in the closed opening: an object whose box takes in the opening's middle (the frame and leaf of a static door,
-            // as in the layout's barrier), or furniture across the opening at two of three heights (a leaf without a frame).
-            string Leaf(Vector3 center, Vector3 normal, float bottom, float top, float wide)
+            // A door in the opening: furniture that never opens across the opening at two of three heights. In an opening closed
+            // to the player also an object whose box takes in the opening's middle (the frame and leaf of a static door, as in
+            // the layout's barrier): something there stops the player. A walkable opening is open by the player's own test, so
+            // there only a leaf across it closes it, never a box alone: an empty frame round a doorway holds its middle too.
+            string Leaf(Vector3 center, Vector3 normal, float bottom, float top, float wide, bool closedToPlayer)
             {
                 var middle = new Vector3(center.x, (bottom + top) * .5f, center.z);
-                var framed = sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.opens && source.groupBounds.Contains(middle)
-                    && LeafFits(source.groupBounds, wide, top - bottom));
+                var framed = closedToPlayer ? sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.opens && source.groupBounds.Contains(middle)
+                    && LeafFits(source.groupBounds, wide, top - bottom)) : null;
                 if (framed != null)
                     return framed.group;
                 var leaves = new List<string>();
