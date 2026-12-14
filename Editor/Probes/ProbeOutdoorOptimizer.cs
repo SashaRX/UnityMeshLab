@@ -101,9 +101,8 @@ namespace SashaRX.UnityMeshLab
         public int UsersOutsideFirst { get; private set; } = -1;
         public int UsersOutside { get; private set; }
         public int UsersAdded { get; private set; }
-        // Of them, probes on an object's side of the wall it took light from behind; those taken back as they did not help.
+        // Of them, probes on an object's side of the wall it took light from behind.
         public int UsersSupported { get; private set; }
-        public int UsersSupportsTakenBack { get; private set; }
         public int Users => Places.Count(place => place.user != null);
         // Objects lit by the probes inside them whose probes behind a wall weigh over LeakTolerance (their light is not
         // checked, only that they are inside), and the objects left out as far under or over the level's places.
@@ -1336,30 +1335,6 @@ namespace SashaRX.UnityMeshLab
             foreach (string step in MeasureSteps(Positions(candidates), stage, quality => measured = quality))
                 yield return step;
             var fresh = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && !had.Contains(candidate)).ToList();
-            // An object's support that did not lower its weight from behind the wall by MinUserFixGain (and below the tolerance)
-            // goes back out, and its object gets no other: the light it takes comes through another wall than the one met.
-            int useless = 0;
-            foreach (var probe in fresh)
-            {
-                if (!_userSupports.TryGetValue(probe, out var support))
-                    continue;
-                _userSupports.Remove(probe);
-                var (place, before) = support;
-                if (place.leak <= _settings.LeakTolerance || place.leak <= before * (1f - MinUserFixGain))
-                    continue;
-                ProbeCandidateGenerator.Reject(probe, UserSupportTakenBack);
-                _takenBack.Add(probe.position);
-                _usersGivenUp.Add(place);
-                UsersSupportsTakenBack++;
-                useless++;
-                count--;
-            }
-            if (useless > 0)
-            {
-                fresh = fresh.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
-                foreach (string step in MeasureSteps(Positions(candidates), stage, quality => measured = quality))
-                    yield return step;
-            }
             var byPosition = new Dictionary<Vector3, ProbeCandidate>(ExactVector3Comparer.Instance);
             foreach (var probe in fresh)
                 byPosition[probe.position] = probe;
@@ -1388,14 +1363,6 @@ namespace SashaRX.UnityMeshLab
                 yield return step;
             added(Math.Max(0, count));
         }
-
-        // The supports added by objects that take light from behind a wall, with the object and its weight then; the objects
-        // whose support was taken back.
-        private readonly Dictionary<ProbeCandidate, (Place place, float before)> _userSupports = new Dictionary<ProbeCandidate, (Place, float)>();
-        private readonly HashSet<Place> _usersGivenUp = new HashSet<Place>();
-        // An object's support stays when it lowered the object's weight from behind the wall by this share (or below the tolerance).
-        public const float MinUserFixGain = .25f;
-        private const string UserSupportTakenBack = "Taken back: the object's weight from behind the wall hardly fell with it";
 
         private static (int, int) Column(Vector3 position) => (Mathf.RoundToInt(position.x * 100f), Mathf.RoundToInt(position.z * 100f));
 
@@ -1570,7 +1537,7 @@ namespace SashaRX.UnityMeshLab
             // An object inside the probes that takes light from behind a wall: a probe on its side of that wall, CornerOffset off
             // the face the line to the heaviest probe behind it meets, at the object's level (a slab: on the object's side of it,
             // where the line crosses it); else halfway back to the object.
-            foreach (var place in Places.Where(place => place.user != null && place.inside && place.leak > _settings.LeakTolerance && !_usersGivenUp.Contains(place)).OrderByDescending(place => place.leak))
+            foreach (var place in Places.Where(place => place.user != null && place.inside && place.leak > _settings.LeakTolerance).OrderByDescending(place => place.leak))
             {
                 if (added >= budget)
                     break;
@@ -1585,13 +1552,11 @@ namespace SashaRX.UnityMeshLab
                     .FirstOrDefault(point => !existing.Near(point) && !(_surface != null && _surface.InExcluded(point)) && (_geometry == null || _geometry.IsFree(point, _settings.MinClearance)));
                 if (spot == default)
                     continue;
-                var support = new ProbeCandidate
+                candidates.Add(new ProbeCandidate
                 {
                     position = spot, found = spot, purpose = ProbeCandidatePurpose.OutdoorHigh, status = ProbeCandidateStatus.Accepted,
                     reason = ProbeOutdoorPlacement.RepairPrefix + $"{place.user} took light from behind a wall ({place.leak:0.00})" + ProbeOutdoorPlacement.SupportMark,
-                };
-                candidates.Add(support);
-                _userSupports[support] = (place, place.leak);
+                });
                 existing.Add(spot);
                 added++;
                 UsersSupported++;
