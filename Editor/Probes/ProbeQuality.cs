@@ -35,7 +35,8 @@ namespace SashaRX.UnityMeshLab
         // Pairs of probes closer than PairDistance.
         public int ClosePairs;
         public const float PairDistance = .6f;
-        public readonly List<(ProbeReceiver receiver, bool inside, float leak)> Problems = new List<(ProbeReceiver, bool, float)>();
+        // wall: the geometry source of the surface before the heaviest probe seen through one (-1: none).
+        public readonly List<(ProbeReceiver receiver, bool inside, float leak, int wall)> Problems = new List<(ProbeReceiver, bool, float, int)>();
 
         public int Problematic => PlayersOutside + PlayersLeaking + ObjectsOutside + ObjectsLeaking;
     }
@@ -47,22 +48,13 @@ namespace SashaRX.UnityMeshLab
         // Passes through an object's own surfaces on one line to a probe.
         private const int MaxOwnSurfaces = 16;
 
-        // The points the renderers lit by the probes over the box take their light at, each with its renderers' sources. The same
-        // renderers as ProbeRun.ProbeUsers: enabled, reading the probes, not baked, not ignored or excluded. A proxy volume's
-        // corners are its points.
-        public static List<ProbeReceiver> ObjectReceivers(Scene scene, ProbeBox box, ProbeSceneRules rules, IReadOnlyList<ProbeGeometrySource> sources)
+        // The points the renderers lit by the probes take their light at, each with its renderer: enabled, reading the probes, not
+        // baked, not ignored or excluded (as ProbeRun.ProbeUsers). A proxy volume's corners are its points. Read once a run.
+        public static List<(Vector3 point, int renderer, string name)> ObjectPoints(Scene scene, ProbeSceneRules rules)
         {
-            var byRenderer = new Dictionary<int, List<int>>();
-            for (int i = 0; i < sources.Count; i++)
-            {
-                if (!byRenderer.TryGetValue(sources[i].rendererId, out var list))
-                    byRenderer[sources[i].rendererId] = list = new List<int>();
-                list.Add(i);
-            }
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var areas = rules.Areas;
-            bool Within(Vector3 point) => point.x >= box.min.x - 2f && point.x <= box.max.x + 2f && point.z >= box.min.z - 2f && point.z <= box.max.z + 2f;
-            var found = new List<(Vector3 point, Renderer renderer)>();
+            var found = new List<(Vector3, int, string)>();
             foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
             {
                 if (!renderer.enabled || !ProbeRun.UsesSpatialProbes(renderer.lightProbeUsage) || ProbeRun.Baked(renderer))
@@ -77,38 +69,54 @@ namespace SashaRX.UnityMeshLab
                     if (volume != null)
                     {
                         foreach (var corner in ProbeRun.ProxyCorners(volume, renderer))
-                            if (Within(corner))
-                                found.Add((corner, renderer));
+                            if (areas == null || !areas.InExcludedBox(corner))
+                                found.Add((corner, renderer.GetInstanceID(), renderer.name));
                         continue;
                     }
                 }
                 var anchor = renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center;
-                if (Within(anchor))
-                    found.Add((anchor, renderer));
+                if (areas == null || !areas.InExcludedBox(anchor))
+                    found.Add((anchor, renderer.GetInstanceID(), renderer.name));
             }
+            return found;
+        }
+
+        // The receivers of the points within the box (in plan, 2 m round it), the points closer than ObjectMerge one, each with
+        // the geometry sources of its renderers (indices into `sources`, the list the geometry checked against is built of).
+        public static List<ProbeReceiver> ObjectReceivers(IEnumerable<(Vector3 point, int renderer, string name)> points, ProbeBox box,
+            IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            var byRenderer = new Dictionary<int, List<int>>();
+            for (int i = 0; i < sources.Count; i++)
+            {
+                if (!byRenderer.TryGetValue(sources[i].rendererId, out var list))
+                    byRenderer[sources[i].rendererId] = list = new List<int>();
+                list.Add(i);
+            }
+            bool Within(Vector3 point) => point.x >= box.min.x - 2f && point.x <= box.max.x + 2f && point.z >= box.min.z - 2f && point.z <= box.max.z + 2f;
             var receivers = new List<ProbeReceiver>();
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), ObjectMerge);
-            var at = new Dictionary<Vector3, ProbeReceiver>();
-            foreach (var (point, renderer) in found)
+            foreach (var (point, renderer, name) in points)
             {
-                if (areas != null && areas.InExcludedBox(point))
+                if (!Within(point))
                     continue;
                 ProbeReceiver receiver;
                 if (kept.Near(point))
-                {
                     receiver = receivers.OrderBy(other => (other.position - point).sqrMagnitude).First();
-                }
                 else
                 {
                     kept.Add(point);
-                    receiver = new ProbeReceiver { position = point, name = renderer.name, own = new HashSet<int>() };
+                    receiver = new ProbeReceiver { position = point, name = name, own = new HashSet<int>() };
                     receivers.Add(receiver);
                 }
-                if (byRenderer.TryGetValue(renderer.GetInstanceID(), out var own))
+                if (byRenderer.TryGetValue(renderer, out var own))
                     receiver.own.UnionWith(own);
             }
             return receivers;
         }
+
+        public static List<ProbeReceiver> ObjectReceivers(Scene scene, ProbeBox box, ProbeSceneRules rules, IReadOnlyList<ProbeGeometrySource> sources) =>
+            ObjectReceivers(ObjectPoints(scene, rules), box, sources);
 
         // The receivers against a probe set as Unity tetrahedralizes it. barrier: what separates light (ProbeLayout.Separates
         // and the closed leaves); ownPassThrough off measures as the layouts have (an object's own surface is a wall).
@@ -130,20 +138,28 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (receiver.IsObject) report.ObjectsOutside++;
                     else report.PlayersOutside++;
-                    report.Problems.Add((receiver, false, 0f));
+                    report.Problems.Add((receiver, false, 0f, -1));
                     continue;
                 }
+                int wall = -1;
+                float heaviest = 0f;
                 for (int k = 0; k < 4; k++)
                 {
                     var target = hull.Vertices[found][k].position;
-                    if (Behind(geometry, barrier, receiver.position, target, ownPassThrough ? receiver.own : null))
-                        leak += weights[k];
+                    if (!Wall(geometry, barrier, receiver.position, target, ownPassThrough ? receiver.own : null, out var hit))
+                        continue;
+                    leak += weights[k];
+                    if (weights[k] > heaviest)
+                    {
+                        heaviest = weights[k];
+                        wall = hit.source;
+                    }
                 }
                 if (leak > settings.LeakThreshold)
                 {
                     if (receiver.IsObject) report.ObjectsLeaking++;
                     else report.PlayersLeaking++;
-                    report.Problems.Add((receiver, true, leak));
+                    report.Problems.Add((receiver, true, leak, wall));
                 }
             }
             if (solid != null)
@@ -152,15 +168,17 @@ namespace SashaRX.UnityMeshLab
             return report;
         }
 
-        // Whether a separating surface stands between the two points, the receiver's own surfaces passed through.
-        public static bool Behind(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, Vector3 from, Vector3 to, HashSet<int> own)
+        // The first separating surface between two points, the receiver's own surfaces (null: none) passed through: the one test of
+        // light from behind a wall for a receiver, in the measure, the rooms' layout and the open ground.
+        public static bool Wall(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, Vector3 from, Vector3 to, HashSet<int> own, out ProbeSurfaceHit hit)
         {
+            hit = default;
             var origin = from;
             for (int pass = 0; pass <= MaxOwnSurfaces; pass++)
             {
                 var direction = to - origin;
                 float distance = direction.magnitude;
-                if (distance < 1e-4f || !geometry.Ray(origin, direction / distance, distance, out var hit, barrier))
+                if (distance < 1e-4f || !geometry.Ray(origin, direction / distance, distance, out hit, barrier))
                     return false;
                 if (own == null || !own.Contains(hit.source))
                     return true;

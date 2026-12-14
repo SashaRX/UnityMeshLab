@@ -31,9 +31,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var near = new Vector3(-2f, .5f, 0f);
             var past = new Vector3(5f, .5f, 0f);
 
-            Assert.IsTrue(ProbeQuality.Behind(geometry, barrier, centre, near, null), "as the layouts measured it: its own shell a wall");
-            Assert.IsFalse(ProbeQuality.Behind(geometry, barrier, centre, near, own), "its own shell passed through");
-            Assert.IsTrue(ProbeQuality.Behind(geometry, barrier, centre, past, own), "the wall past it still separates");
+            Assert.IsTrue(ProbeQuality.Wall(geometry, barrier, centre, near, null, out _), "as the layouts measured it: its own shell a wall");
+            Assert.IsFalse(ProbeQuality.Wall(geometry, barrier, centre, near, own, out _), "its own shell passed through");
+            Assert.IsTrue(ProbeQuality.Wall(geometry, barrier, centre, past, own, out _), "the wall past it still separates");
         }
 
         [Test]

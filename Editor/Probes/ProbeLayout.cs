@@ -57,6 +57,10 @@ namespace SashaRX.UnityMeshLab
     {
         public Vector3 position;
         public string zone;
+        // An object lit by the probes (its point is where its renderers read them; null: the player's capsule) and the geometry
+        // sources of its own renderers, passed through by the check of light from behind a wall (ProbeQuality.Wall).
+        public string name;
+        public HashSet<int> own;
         public bool inside;
         public float leak;
         public int worst = -1;
@@ -278,7 +282,8 @@ namespace SashaRX.UnityMeshLab
         // The window yields to the editor between them, so the editor stays responsive and the run can be cancelled; the
         // number of steps is bounded (iterations, added probes, removable candidates).
         public static IEnumerable<string> Steps(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> candidates,
-            ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, ProbeLayoutReport report)
+            ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, ProbeLayoutReport report,
+            IReadOnlyList<ProbeReceiver> objects = null)
         {
             var barrier = Barrier(space, sources, report, settings);
             var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
@@ -292,6 +297,7 @@ namespace SashaRX.UnityMeshLab
             }
             report.Merged = Merge(geometry, candidates, settings);
             report.Points = UsePoints(space, geometry, settings).Where(point => candidateSettings.InVolume(point.position)).ToList();
+            report.Points.AddRange(ObjectPoints(space, objects).Where(point => candidateSettings.InVolume(point.position)));
             yield return "Use points";
 
             int added = 0;
@@ -315,7 +321,7 @@ namespace SashaRX.UnityMeshLab
                         break;
                     var groups = isolation
                         ? IsolationProbes(space, geometry, barrier, candidates, point, candidateSettings, settings)
-                        : new[] { new[] { new ProbeCandidate { position = point.position, found = point.position, purpose = ProbeCandidatePurpose.Coverage, reason = "Coverage: a use point outside the hull of the probes" } } };
+                        : CoverageProbes(point);
                     // The first group that places anything wins: a wall column (low and high), else a single fallback probe.
                     foreach (var group in groups)
                     {
@@ -402,6 +408,40 @@ namespace SashaRX.UnityMeshLab
             }
             return merged;
         }
+
+        // The objects lit by the probes whose point is in a selected zone's box, as use points of that zone: the layout serves
+        // them as it serves the player (their probes are no longer forced into them; docs: the probes' rethink).
+        private static IEnumerable<ProbeUsePoint> ObjectPoints(ProbeSpaceAnalysis space, IReadOnlyList<ProbeReceiver> objects)
+        {
+            if (objects == null)
+                yield break;
+            var selected = space.Zones.Where(zone => zone.selected).ToList();
+            foreach (var receiver in objects)
+            {
+                var zone = selected.FirstOrDefault(candidate => candidate.bounds.Contains(receiver.position));
+                if (zone != null)
+                    yield return new ProbeUsePoint { position = receiver.position, zone = zone.name, name = receiver.name, own = receiver.own };
+            }
+        }
+
+        // Probes for a use point outside the hull, each group alone: at the player's point itself; an object's point is inside it,
+        // so a probe a little off it on each side and above (the first the checks accept stands).
+        private static IEnumerable<ProbeCandidate[]> CoverageProbes(ProbeUsePoint point)
+        {
+            ProbeCandidate Make(Vector3 position, string reason) =>
+                new ProbeCandidate { position = position, found = position, purpose = ProbeCandidatePurpose.Coverage, reason = reason };
+            if (point.name == null)
+            {
+                yield return new[] { Make(point.position, "Coverage: a use point outside the hull of the probes") };
+                yield break;
+            }
+            foreach (float distance in ObjectCoverageReach)
+                foreach (var direction in ObjectCoverageDirections)
+                    yield return new[] { Make(point.position + direction * distance, $"Coverage: {point.name} was outside the hull of the probes") };
+        }
+
+        private static readonly float[] ObjectCoverageReach = { .5f, 1f };
+        private static readonly Vector3[] ObjectCoverageDirections = { Vector3.up, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
 
         // Centres of the player capsule over reachable standing cells of the selected zones, on a coarse plan grid, at a few heights.
         // Only where a capsule centre can be: at least the pose radius from any visible surface (a standing cell without a collider
@@ -511,8 +551,7 @@ namespace SashaRX.UnityMeshLab
                 for (int k = 0; k < 4; k++)
                 {
                     var probe = hull.Vertices[found][k];
-                    var direction = probe.position - point.position;
-                    if (direction.sqrMagnitude < 1e-8f || !geometry.Ray(point.position, direction.normalized, direction.magnitude, out _, barrier))
+                    if (!ProbeQuality.Wall(geometry, barrier, point.position, probe.position, point.own, out _))
                         continue;
                     point.leak += weights[k];
                     if (weights[k] > worstWeight)
@@ -988,7 +1027,7 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             var target = candidates[point.worst].position;
             var direction = (target - point.position).normalized;
-            if (!geometry.Ray(point.position, direction, (target - point.position).magnitude, out var hit, barrier))
+            if (!ProbeQuality.Wall(geometry, barrier, point.position, target, point.own, out var hit))
                 yield break;
             var normal = Vector3.Dot(hit.normal, direction) > 0f ? -hit.normal : hit.normal;
             var reason = $"Isolation: at {point.position:F2} the weight of probes from behind the wall is {point.leak:0.00} (most of it from #{point.worst})";
