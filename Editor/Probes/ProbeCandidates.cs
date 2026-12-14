@@ -1084,7 +1084,19 @@ namespace SashaRX.UnityMeshLab
                     && LeafFits(source.groupBounds, wMax - wMin + grid.CellSize, top - bottom)) : null;
                 if (framed != null)
                 {
-                    closing.Add(framed);
+                    // Every leaf across the opening closes it, a double door's two wings alike, not the first one listed.
+                    var opening = new Bounds(new Vector3(center.x, middle.y, center.z), Vector3.zero);
+                    opening.Encapsulate(center + across * wMin + Vector3.up * (bottom - center.y) - normal * grid.CellSize);
+                    opening.Encapsulate(center + across * wMax + Vector3.up * (top - center.y) + normal * grid.CellSize);
+                    foreach (var leaf in sources)
+                    {
+                        if (leaf.kind == ProbeGeometryClass.Furniture && !leaf.opens && leaf.groupBounds.Intersects(opening)
+                            && ClosesOpening(leaf.groupBounds, wMax - wMin + grid.CellSize, top - bottom)
+                            && !closing.Any(other => other.group == leaf.group && other.groupCenter == leaf.groupCenter))
+                            closing.Add(leaf);
+                    }
+                    if (!closing.Contains(framed))
+                        closing.Add(framed);
                     return framed;
                 }
                 ProbeGeometrySource found = null;
