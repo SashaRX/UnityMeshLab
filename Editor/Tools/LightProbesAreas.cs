@@ -261,9 +261,13 @@ namespace SashaRX.UnityMeshLab
             var scene = SceneManager.GetActiveScene();
             reading.Then((outcome, error) =>
             {
+                if (asked != deferredStarts || !IsActive)
+                    return;
                 // Asked in another scene than the one now active: what it would start is not the scene the user asked about.
-                if (asked == deferredStarts && IsActive && scene == SceneManager.GetActiveScene())
+                if (scene == SceneManager.GetActiveScene())
                     start();
+                else
+                    SetStatus("Another scene was opened before it could start: nothing was started. Start it again.", false);
             });
         }
 
