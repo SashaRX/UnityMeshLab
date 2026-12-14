@@ -371,6 +371,33 @@ namespace SashaRX.UnityMeshLab.Tests
             return zone.transform;
         }
 
+        // Rooms are found in where the player can be, not in a placement: the read places no probe, measures nothing and gives a
+        // result that cannot stand as a calculation's (Find Rooms Automatically).
+        [Test]
+        public void ThePlayerSpaceReadForRoomsPlacesNoProbe()
+        {
+            OpenGround(out _);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.PlayerSpace(scene, new ProbeSceneRules().WithoutRooms(), new ProbeOutdoorSettings()))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsTrue(result.SpaceOnly);
+                Assert.IsNotNull(result.Outdoor?.Surface);
+                Assert.IsNotEmpty(result.Outdoor.Surface.Spans);
+                Assert.IsEmpty(result.Candidates);
+                Assert.IsEmpty(result.Accepted);
+                Assert.IsNull(result.Analysis);
+                Assert.IsNull(result.Rooms);
+                Assert.IsNull(result.Geometry, "the scene's geometry is not held with the rooms");
+                Assert.IsEmpty(result.Edges);
+                Assert.IsEmpty(result.Layout.Points);
+            }
+        }
+
         [Test]
         public void OpenSpaceIsTheGroundOutsideTheRoomsWithALatticeOverIt()
         {

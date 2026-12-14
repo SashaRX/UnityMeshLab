@@ -278,7 +278,7 @@ namespace SashaRX.UnityMeshLab
             ReleaseDebug();
             // A run in flight and a result outlive the tab's absence, and so does the watch over their scene. The watch over
             // bakes stays too (a check's start set it): what a check found is dropped by the next bake, here or away.
-            if ((run == null && result == null) || sceneChanged)
+            if (!WatchesScene)
                 SceneChanges(OnSceneChanged, false);
             SaveWindowPreferences();
             SceneView.RepaintAll();
@@ -382,21 +382,31 @@ namespace SashaRX.UnityMeshLab
             if (on) ObjectChangeEvents.changesPublished += handler;
         }
 
+        // Whether a change of the scene still matters to something the tab holds: a run or a result not yet out of date, a
+        // player space read in flight or kept.
+        bool WatchesScene => ((run != null || result != null) && !sceneChanged) || (run != null && runIsSpace) || spaceRead != null;
+
         // A change to the run's scene while it is calculated or after: the result no longer describes the scene.
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            if ((run == null && result == null) || sceneChanged)
+            // A player space read describes the geometry it was read from: a change of that scene during the read discards
+            // it at its end (SpaceOutcome), after it drops it and the rooms found in it.
+            if (run != null && runIsSpace && !spaceChangedInRead && ProbeSceneChanges.Affects(ref stream, spaceRunScene))
+                spaceChangedInRead = true;
+            if (spaceRead != null && ProbeSceneChanges.Affects(ref stream, spaceReadScene))
             {
-                if (!IsActive)
-                    SceneChanges(OnSceneChanged, false);
-                return;
+                ForgetSpaceRead();
+                SetStatus("The scene changed: the rooms found in it before are dropped. Find them again.", false);
+                RequestRepaint?.Invoke();
+                SceneView.RepaintAll();
             }
-            if (!ProbeSceneChanges.Affects(ref stream, runScene))
-                return;
-            sceneChanged = true;
-            if (!IsActive)
+            if (((run != null && !runIsSpace) || result != null) && !sceneChanged && ProbeSceneChanges.Affects(ref stream, runScene))
+            {
+                sceneChanged = true;
+                RequestRepaint?.Invoke();
+            }
+            if (!IsActive && !WatchesScene)
                 SceneChanges(OnSceneChanged, false);
-            RequestRepaint?.Invoke();
         }
 
         // ── The run ──
@@ -632,9 +642,10 @@ namespace SashaRX.UnityMeshLab
             Updates(Tick, true);
         }
 
-        // The whole scene's open space read with no rooms named (ProbeSceneRules.WithoutRooms): no zone prefix, area, street or
-        // selection limits it, so the rooms found in it are every room the geometry holds.
-        void StartClassifyRun()
+        // Where the player can be in the whole scene, read with no rooms named (ProbeSceneRules.WithoutRooms): no zone prefix, area, street or
+        // selection limits it, so the rooms found in it are every room the geometry holds. No probe is placed: the result on
+        // screen stays as it is (SpaceOutcome).
+        void StartSpaceRun()
         {
             if (!IsActive || run != null)
                 return;
@@ -644,23 +655,28 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun(StartClassifyRunNow);
+            RefreshBeforeRun(StartSpaceRunNow);
         }
 
-        void StartClassifyRunNow()
+        void StartSpaceRunNow()
         {
             if (!MayStartNow())
                 return;
-            var scene = SceneManager.GetActiveScene();
-            SetResult(null);
             SetStatus("", false);
-            runScene = scene;
-            sceneChanged = false;
-            runSettings = null;
-            runRoomBoxes = null;
-            run = ProbeRun.Outdoor(scene, ProjectRules.WithoutRooms(), state.OutdoorSettings(), Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize);
+            spaceRunScene = SceneManager.GetActiveScene();
+            spaceChangedInRead = false;
+            // Watched while it runs, the tab left or not.
+            SceneChanges(OnSceneChanged, true);
+            run = ProbeRun.PlayerSpace(spaceRunScene, ProjectRules.WithoutRooms(), state.OutdoorSettings());
+            runIsSpace = true;
             Updates(Tick, true);
         }
+
+        // The run in flight reads where the player can be (StartSpaceRun), of this scene: its end goes to SpaceOutcome.
+        bool runIsSpace;
+        // The read's scene changed while it ran: its places are no longer the scene's.
+        bool spaceChangedInRead;
+        Scene spaceRunScene;
 
         // One step of the run per editor update; the window is repainted a few times a second for the stage and the clock.
         void Tick()
@@ -702,6 +718,12 @@ namespace SashaRX.UnityMeshLab
                     UiJob.LeaveBehind(ToolName, stage, work, cancellation);
             }
             ended.Dispose();
+            if (runIsSpace)
+            {
+                runIsSpace = false;
+                SpaceOutcome(spaceRunScene, ended.Result, ended.Seconds, ended.Cancelled, ended.Error);
+                return;
+            }
             SetRunOutcome(runScene, ended.Result, ended.Seconds, ended.Cancelled, ended.Error);
         }
 
@@ -710,6 +732,12 @@ namespace SashaRX.UnityMeshLab
 
         internal void SetRunOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
         {
+            // A read of where the player can be holds no probe: it never stands as the result.
+            if (value != null && value.SpaceOnly)
+            {
+                SpaceOutcome(scene, value, seconds, cancelled, error);
+                return;
+            }
             runScene = scene;
             if (value != null && value.Outdoor == null && value.RoomBoxes == null && runRoomBoxes != null)
             {
@@ -733,7 +761,6 @@ namespace SashaRX.UnityMeshLab
                 state.showDraft = false;
                 editDraft = false;
             }
-            FoundRoomsAfterRun();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
@@ -1226,6 +1253,9 @@ namespace SashaRX.UnityMeshLab
                 SetResult(null);
                 SetStatus("The scene changed: the result was dropped.", false);
             }
+            // The rooms read for another scene go with the read.
+            if (spaceRead != null && spaceReadScene != scene)
+                ForgetSpaceRead();
             OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
             if (draft != null && draftScene == scene && draft.scenePath == scene.path)
                 return draft;
