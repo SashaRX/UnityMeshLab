@@ -749,6 +749,10 @@ namespace SashaRX.UnityMeshLab
                 return cached ? zones : new Dictionary<string, Bounds>();
             // RefreshAreaScope may have cleared the previous room list.
             cached = zones != null && zonesScene == scene;
+            // The user cancelled the read of a scope out of date: the list on screen stays as it is, not read again in this
+            // event from the old scope, until the areas change or the tab is opened again.
+            if (inGui && areaScopeStale && AreaScopeDeclined(Areas()))
+                return cached ? zones : new Dictionary<string, Bounds>();
             if (!ZonesNeedReading(cached, zonesStale, now, zonesReadAt))
                 return zones;
             var rules = ProjectRules.WithAreas(scope);

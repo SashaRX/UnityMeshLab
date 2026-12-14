@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -275,13 +276,46 @@ namespace SashaRX.UnityMeshLab.Tests
             CollisionGenerateJobTests.Pump(job);
             Assert.IsNull(UiJob.Current);
 
-            // The room list's refresh after a hierarchy change forces a read: still none after the user's cancel.
+            // The room list's refresh after a hierarchy change forces a read: still none after the user's cancel, and the list
+            // is not read in the event from the old scope either.
             DrawScope(force: true);
             Assert.AreEqual(0, PendingReads, "A cancelled read stays stopped until the areas change or the tab is opened again.");
 
             tool.Areas().version++;
             DrawScope();
             Assert.AreEqual(1, PendingReads, "An edit of the areas reads them again.");
+        }
+
+        // The read timestamps put past the throttle: the next frame reads again what is stale.
+        void PastThrottle()
+        {
+            foreach (var name in new[] { "zonesReadAt", "areaScopeReadAt" })
+                typeof(LightProbesTool).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).SetValue(tool, -1000.0);
+        }
+
+        [Test]
+        public void ACancelledStaleReadKeepsTheRoomListOnScreen()
+        {
+            Room("Area_0", Vector3.zero);
+            Assert.IsEmpty(tool.ReadZones(inGui: true));
+            tool.RefreshAreaScopeAfterGui();
+            Pump();
+            var listed = tool.ReadZones(inGui: true);
+            Assert.IsNotEmpty(listed, "The room list was read");
+
+            Room("Area_1", Vector3.right * 20f);
+            tool.OnHierarchyChanged();
+            PastThrottle();
+            Assert.AreSame(listed, tool.ReadZones(inGui: true), "A stale list stays on screen while its read is queued");
+            tool.RefreshAreaScopeAfterGui();
+            var read = UiJob.Current;
+            Assert.IsNotNull(read, "The stale scope is read again");
+            read.Cancel();
+            CollisionGenerateJobTests.Pump(read);
+
+            PastThrottle();
+            Assert.AreSame(listed, tool.ReadZones(inGui: true), "No room list is read in the GUI event from the scope whose read was cancelled");
+            Assert.AreEqual(0, PendingReads);
         }
 
         [Test]
