@@ -75,6 +75,8 @@ SHIMS = [
      "The 2021.1 references lack the public preview-scene loader used in the real Unity save/reopen test."),
     ("**/*.cs", r"PrefabUtility\.ReplacePrefabAssetOfPrefabInstance\(", "PrefabReplaceShim.ReplacePrefabAssetOfPrefabInstance(",
      "PrefabUtility.ReplacePrefabAssetOfPrefabInstance and PrefabReplacingSettings are 2022.2+; the shim below stands in."),
+    ("**/FbxNestedPrefabDropTests.cs", r"PrefabUtility\.RemoveUnusedOverrides\(", "PrefabUnusedOverridesShim.RemoveUnusedOverrides(",
+     "PrefabUtility.RemoveUnusedOverrides is absent from the 2021.1 references; the Unity 6000.2.6f2 public signature is checked in copied tests only."),
     ("**/*.cs", r"EditorSettings\.refreshImportMode", "EditorSettingsShim.refreshImportMode",
      "EditorSettings.refreshImportMode (Parallel Import) is 2021.2+; the shim below stands in."),
     ("**/*.cs", r"AssetDatabase\.RefreshImportMode\b", "RefreshImportModeShim",
@@ -129,6 +131,11 @@ namespace UnityEditor
     {
         public static void ReplacePrefabAssetOfPrefabInstance(UnityEngine.GameObject prefabInstanceRoot, UnityEngine.GameObject prefabAssetRoot,
             PrefabReplacingSettings settings, InteractionMode mode) => throw new System.NotSupportedException();
+    }
+    public static class PrefabUnusedOverridesShim
+    {
+        public static void RemoveUnusedOverrides(UnityEngine.GameObject[] prefabInstances, InteractionMode action) =>
+            throw new System.NotSupportedException();
     }
 }
 namespace UnityEditor.SceneManagement

@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab.Tests
         // (one mesh of two quads apart, Pair_LOD0) too; with a plank, Plank (a 20 × 10 × 40 box turned 30° about Y
         // inside its node, the node itself turned 10° about X) with Peg (a quad) below it; with a stretch, Stretch (a quad
         // scaled 2, 3, 0.5 and turned 20° about Y) with Tip (a quad) below it.
-        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false, bool stretch = false,
+        internal static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false, bool stretch = false,
             bool duplicatePins = false, bool nestedHolder = false, string crateMeshName = "Crate", bool thirdPin = false)
         {
             using var manager = FbxManager.Create();
