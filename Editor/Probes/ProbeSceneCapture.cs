@@ -302,8 +302,10 @@ namespace SashaRX.UnityMeshLab
             string area = rules.ZoneOf(transform);
             bool architecture = rules.IsArchitecture(transform);
             bool moves = !GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+            // With no moving objects named in the rules, a piece not baked into the lighting is taken to open, unless it is the
+            // shell: the level's walls are walls for the light whether they are baked or not.
             bool opens = rules.centreComponents != null && rules.centreComponents.Any(name => !string.IsNullOrWhiteSpace(name))
-                ? InMovingObject(transform, rules) : moves;
+                ? InMovingObject(transform, rules) : moves && !architecture;
             bool castsShadows = renderer.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
             var materials = renderer.sharedMaterials;
             var sources = new ProbeGeometrySource[mesh.subMeshCount];
