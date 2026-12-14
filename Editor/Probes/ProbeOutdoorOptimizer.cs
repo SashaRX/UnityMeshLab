@@ -1876,10 +1876,9 @@ namespace SashaRX.UnityMeshLab
                 foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                     yield return step;
                 RoomPointsBadFirst = now.RoomPointsBad;
-                // A probe behind a wall whose support stayed, or that had none to put, is done with; one whose support went back
-                // (a place it served failed for it) gets its next point in a later round, ComposeTries points in all.
-                var done = new HashSet<Vector3>(ExactVector3Comparer.Instance);
-                var triedAt = new Dictionary<Vector3, HashSet<Vector3>>(ExactVector3Comparer.Instance);
+                // Which probes behind a wall get a support tried, and which first (ProbeSupportQueue); the rounds end when none
+                // is left to try, ComposeRounds only guards against a loop that would not end.
+                var queue = new ProbeSupportQueue(ComposeTries);
                 var behind = new Dictionary<ProbeCandidate, Vector3>();
                 for (int round = 0; round < Math.Max(1, _settings.ComposeRounds); round++)
                 {
@@ -1890,24 +1889,21 @@ namespace SashaRX.UnityMeshLab
                     var before = Checked.Concat(RoomPoints).ToDictionary(place => place, place => place.score);
                     var groups = RoomPoints.Where(point => point.inside && point.Fails && point.leak > _settings.LeakTolerance && point.leakCorner >= 0)
                         .GroupBy(point => point.corners[point.leakCorner])
-                        .Where(group => group.Count() >= ComposeMinPoints && !done.Contains(group.Key)
-                            && (!triedAt.TryGetValue(group.Key, out var at) || at.Count < ComposeTries))
-                        .OrderByDescending(group => group.Count()).ThenBy(group => Hash(group.Key)).ToList();
+                        .Where(group => group.Count() >= ComposeMinPoints);
+                    var order = queue.Order(groups, group => group.Key, group => group.Count(), Hash);
                     var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance, _cancel);
                     var added = new List<ProbeCandidate>();
-                    foreach (var group in groups)
+                    foreach (var group in order)
                     {
                         if (added.Count >= left)
                             break;
                         _cancel.ThrowIfCancellationRequested();
-                        if (!triedAt.TryGetValue(group.Key, out var tried))
-                            triedAt[group.Key] = tried = new HashSet<Vector3>(ExactVector3Comparer.Instance);
                         var middle = group.Aggregate(Vector3.zero, (sum, point) => sum + point.position) / group.Count();
                         bool put = false;
                         foreach (var point in group.OrderBy(point => (point.position - middle).sqrMagnitude).Take(ComposeTries))
                         {
                             var at = point.position;
-                            if (tried.Contains(at) || existing.Near(at) || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
+                            if (queue.Tried(group.Key, at) || existing.Near(at) || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
                                 continue;
                             var support = new ProbeCandidate
                             {
@@ -1918,13 +1914,13 @@ namespace SashaRX.UnityMeshLab
                             candidates.Add(support);
                             existing.Add(at);
                             added.Add(support);
-                            tried.Add(at);
+                            queue.Try(group.Key, at);
                             behind[support] = group.Key;
                             put = true;
                             break;
                         }
                         if (!put)
-                            done.Add(group.Key);
+                            queue.Close(group.Key);
                     }
                     if (added.Count == 0)
                         break;
@@ -1964,7 +1960,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     Supports += kept.Count;
                     foreach (var support in kept)
-                        done.Add(behind[support]);
+                        queue.Close(behind[support]);
                 }
                 foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                     yield return step;
