@@ -104,5 +104,28 @@ namespace SashaRX.UnityMeshLab.Tests
             var probes = new List<Vector3> { Vector3.zero, new Vector3(.5f, 0f, 0f), new Vector3(.55f, 0f, .1f), new Vector3(3f, 0f, 0f) };
             Assert.AreEqual(3, ProbeQuality.ClosePairs(probes, .6f));
         }
+    
+        [Test]
+        public void AnObjectsOwnGeometryIsFoundAgainInAnotherSnapshot()
+        {
+            // The check of the assembled set reads the scene again: the same renderers stand at other indices there.
+            var first = new List<ProbeGeometrySource>
+            {
+                new ProbeGeometrySource { path = "Wall", rendererId = 7, kind = ProbeGeometryClass.Architecture },
+                new ProbeGeometrySource { path = "Kiosk/Glass", rendererId = 3, kind = ProbeGeometryClass.Glass },
+            };
+            var receivers = ProbeQuality.ObjectReceivers(new[] { (new Vector3(0f, 1f, 0f), 3, "Kiosk") }, new ProbeBox(Vector3.one * -5f, Vector3.one * 5f), first);
+            Assert.AreEqual(1, receivers.Count);
+            var point = new ProbeUsePoint { position = receivers[0].position, zone = "Room", name = "Kiosk", own = receivers[0].own, ownRenderers = receivers[0].ownRenderers };
+            var second = new List<ProbeGeometrySource>
+            {
+                new ProbeGeometrySource { path = "Floor", rendererId = 9, kind = ProbeGeometryClass.Architecture },
+                new ProbeGeometrySource { path = "Kiosk/Glass", rendererId = 3, kind = ProbeGeometryClass.Glass },
+                new ProbeGeometrySource { path = "Wall", rendererId = 7, kind = ProbeGeometryClass.Architecture },
+            };
+            var again = ProbeLayout.ForMeasure(new[] { point }, second);
+            Assert.AreEqual("Kiosk", again[0].name);
+            CollectionAssert.AreEquivalent(new[] { 1 }, again[0].own, "The glass at its index in the second snapshot, the wall not.");
+        }
     }
 }

@@ -1779,7 +1779,8 @@ namespace SashaRX.UnityMeshLab
                 layout.MaxLeak = Mathf.Max(layout.MaxLeak, part.MaxLeak);
                 layout.MeanLeak += part.MeanLeak * part.Points.Count;
                 // `worst` indexes the room's own candidate list, so it is left out.
-                layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, inside = point.inside, leak = point.leak }));
+                layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, name = point.name, own = point.own,
+                    ownRenderers = point.ownRenderers, inside = point.inside, leak = point.leak }));
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
                 layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
                 if (room.Final == null)

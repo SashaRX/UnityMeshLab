@@ -18,6 +18,8 @@ namespace SashaRX.UnityMeshLab
         public string name;
         // The geometry sources of the object's own renderers: passed through by the check from behind a wall.
         public HashSet<int> own;
+        // Their renderers (ProbeGeometrySource.rendererId): the same geometry in another snapshot of the scene.
+        public HashSet<int> ownRenderers;
 
         public bool IsObject => name != null;
     }
@@ -125,6 +127,8 @@ namespace SashaRX.UnityMeshLab
                     receiver.own.UnionWith(parts);
             }
             AddOwnGroups(receivers, sources);
+            foreach (var receiver in receivers)
+                receiver.ownRenderers = new HashSet<int>(receiver.own.Select(source => sources[source].rendererId));
             return receivers;
         }
 

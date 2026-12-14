@@ -64,6 +64,8 @@ namespace SashaRX.UnityMeshLab
         // sources of its own renderers, passed through by the check of light from behind a wall (ProbeQuality.Wall).
         public string name;
         public HashSet<int> own;
+        // The renderers of those sources (ProbeGeometrySource.rendererId): `own` again in another snapshot of the scene (MeasureAt).
+        public HashSet<int> ownRenderers;
         public bool inside;
         public float leak;
         public int worst = -1;
@@ -230,7 +232,7 @@ namespace SashaRX.UnityMeshLab
         {
             var report = new ProbeLayoutReport
             {
-                Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
+                Points = ForMeasure(points, sources),
                 DoorLeaves = doorLeaves.ToList(),
             };
             // A leaf that opens stays out, as in the layout's own barrier: only the fixed part of a door group stands.
@@ -247,7 +249,7 @@ namespace SashaRX.UnityMeshLab
         {
             var report = new ProbeLayoutReport
             {
-                Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
+                Points = ForMeasure(points, sources),
                 DoorLeaves = doorLeaves.ToList(),
             };
             var barrier = new ProbeSourceFilter(source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture
@@ -256,6 +258,37 @@ namespace SashaRX.UnityMeshLab
                 Evaluate(geometry, barrier, set.Probes, set.Lookup, report, settings, out _);
             Diagnose(geometry, barrier, set.UniqueEdges, set.Stretched, report);
             return report;
+        }
+
+        // The use points afresh for a check on another snapshot of the scene: an object's own geometry found again in its sources
+        // by its renderers (indices differ from one snapshot to the next), so its own walls are passed through as in the layout.
+        internal static List<ProbeUsePoint> ForMeasure(IEnumerable<ProbeUsePoint> points, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            Dictionary<int, List<int>> byRenderer = null;
+            var result = new List<ProbeUsePoint>();
+            foreach (var point in points)
+            {
+                var copy = new ProbeUsePoint { position = point.position, zone = point.zone, name = point.name, ownRenderers = point.ownRenderers };
+                if (point.ownRenderers != null && point.ownRenderers.Count > 0)
+                {
+                    if (byRenderer == null)
+                    {
+                        byRenderer = new Dictionary<int, List<int>>();
+                        for (int i = 0; i < sources.Count; i++)
+                        {
+                            if (!byRenderer.TryGetValue(sources[i].rendererId, out var list))
+                                byRenderer[sources[i].rendererId] = list = new List<int>();
+                            list.Add(i);
+                        }
+                    }
+                    copy.own = new HashSet<int>();
+                    foreach (int renderer in point.ownRenderers)
+                        if (byRenderer.TryGetValue(renderer, out var parts))
+                            copy.own.UnionWith(parts);
+                }
+                result.Add(copy);
+            }
+            return result;
         }
 
         // §9.1: the shell and glass, and whatever fills an opening closed for the player (a door leaf that is furniture is
@@ -448,7 +481,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var zone = selected.FirstOrDefault(candidate => candidate.bounds.Contains(receiver.position));
                 if (zone != null)
-                    yield return new ProbeUsePoint { position = receiver.position, zone = zone.name, name = receiver.name, own = receiver.own };
+                    yield return new ProbeUsePoint { position = receiver.position, zone = zone.name, name = receiver.name, own = receiver.own, ownRenderers = receiver.ownRenderers };
             }
         }
 
