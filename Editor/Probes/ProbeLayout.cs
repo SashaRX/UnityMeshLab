@@ -303,26 +303,37 @@ namespace SashaRX.UnityMeshLab
             int added = 0;
             var pending = new List<(ProbeUsePoint point, float before, List<ProbeCandidate> probes)>();
             var givenUp = new List<ProbeUsePoint>();
+            // Points outside the hull no probe could be placed for (an object's point by the ceiling, in a corner of furniture):
+            // left to the report, so they do not take the round's fixes from the points a probe can help.
+            var noPlace = new HashSet<ProbeUsePoint>();
             for (report.Iterations = 1; report.Iterations <= settings.Iterations; report.Iterations++)
             {
                 var problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 if (TakeBackUseless(pending, givenUp, report, settings))
                     problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 // Next to a point given up the cause is the same wall: no new columns there either.
-                problems = problems.Where(problem => givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
+                problems = problems.Where(problem => !noPlace.Contains(problem.point)
+                    && givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
                 yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}";
                 if (problems.Count == 0 || added >= settings.MaxAdded)
                     break;
-                int fixedNow = 0;
+                int fixedNow = 0, fixes = 0, tries = 0, noPlaceBefore = noPlace.Count;
                 string lastRefusal = null;
-                foreach (var (point, isolation) in Spread(problems, settings))
+                // Worst first, at most FixesPerIteration fixes a round and none close to another made in it: one probe usually
+                // fixes a neighbourhood. A point no probe can be placed for takes no fix (at most TriesPerFix tries a fix).
+                var fixedAt = new List<Vector3>();
+                foreach (var (point, isolation) in Worst(problems))
                 {
-                    if (added >= settings.MaxAdded)
+                    if (added >= settings.MaxAdded || fixes >= settings.FixesPerIteration || tries >= settings.FixesPerIteration * TriesPerFix)
                         break;
+                    if (fixedAt.Any(at => (at - point.position).magnitude < settings.FixSeparation))
+                        continue;
+                    tries++;
                     var groups = isolation
                         ? IsolationProbes(space, geometry, barrier, candidates, point, candidateSettings, settings)
                         : CoverageProbes(point);
                     // The first group that places anything wins: a wall column (low and high), else a single fallback probe.
+                    bool any = false;
                     foreach (var group in groups)
                     {
                         int placed = 0;
@@ -351,10 +362,21 @@ namespace SashaRX.UnityMeshLab
                         if (isolation && placed > 0)
                             pending.Add((point, point.leak, kept));
                         if (placed > 0)
+                        {
+                            any = true;
                             break;
+                        }
                     }
+                    if (any)
+                    {
+                        fixes++;
+                        fixedAt.Add(point.position);
+                    }
+                    else if (!isolation)
+                        noPlace.Add(point);
                 }
-                if (fixedNow == 0)
+                // A round that only found points with no place for a probe goes on with the others.
+                if (fixedNow == 0 && noPlace.Count == noPlaceBefore)
                 {
                     report.Notes.Add("Problems are left that adding a probe cannot fix (no valid place nearby)" + (lastRefusal != null ? $"; the last refusal: {lastRefusal}." : "."));
                     break;
@@ -1000,20 +1022,12 @@ namespace SashaRX.UnityMeshLab
             return any;
         }
 
-        // Worst problems first, at most a few per round and not two close together: one probe usually fixes a neighbourhood.
-        private static IEnumerable<(ProbeUsePoint point, bool isolation)> Spread(List<(ProbeUsePoint point, bool isolation)> problems, ProbeLayoutSettings settings)
-        {
-            var chosen = new List<(ProbeUsePoint point, bool isolation)>();
-            foreach (var problem in problems.OrderBy(problem => problem.isolation ? 1 : 0).ThenByDescending(problem => problem.point.leak))
-            {
-                if (chosen.Count >= settings.FixesPerIteration)
-                    break;
-                if (chosen.Any(other => (other.point.position - problem.point.position).magnitude < settings.FixSeparation))
-                    continue;
-                chosen.Add(problem);
-            }
-            return chosen;
-        }
+        // Points outside the hull first, then by their weight from behind a wall.
+        private static IEnumerable<(ProbeUsePoint point, bool isolation)> Worst(List<(ProbeUsePoint point, bool isolation)> problems) =>
+            problems.OrderBy(problem => problem.isolation ? 1 : 0).ThenByDescending(problem => problem.point.leak);
+
+        // Problem points tried in a round for each fix it may make.
+        private const int TriesPerFix = 4;
 
         // On the use point's side of the wall that separates it from the probe with the largest behind-the-wall weight, narrowing
         // the mixing layer where it matters (§9.1). First the pair of that probe (§6.1: mirrored through the wall, same height
