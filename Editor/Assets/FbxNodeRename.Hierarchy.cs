@@ -77,15 +77,18 @@ namespace SashaRX.UnityMeshLab
             => new HierarchyPaths<HierarchyNode>(root, n => n.name, n => n.children);
 
         /// <summary>Apply a complete hierarchy draft to one FBX document. A refused step refuses the whole draft;
-        /// the original IDs are rebound directly to the final IDs after the final import.</summary>
+        /// the original IDs are rebound directly to the final IDs after the final import. With <paramref name="dropUses"/>,
+        /// what scenes and prefabs set on the removed nodes (overrides, added components and objects, references) is taken
+        /// out of them with the write instead of refusing it; the outcome's <see cref="Outcome.droppable"/> names those files
+        /// when the write is refused for them alone.</summary>
         internal static Outcome ApplyHierarchy(string modelPath, IReadOnlyList<PivotHierarchyDraft.Step> steps,
-            IReadOnlyList<string> expectedPaths = null)
+            IReadOnlyList<string> expectedPaths = null, bool dropUses = false)
         {
             var outcome = new Outcome();
             if (steps == null || steps.Count == 0) { outcome.refusal = "no hierarchy edit"; return outcome; }
             outcome.refusal = ModelRefusal(modelPath, null);
             if (!outcome.Done) return outcome;
-            var plan = new Plan { modelPath = modelPath, model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath), hierarchySteps = steps };
+            var plan = new Plan { modelPath = modelPath, model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath), hierarchySteps = steps, dropUses = dropUses };
             var paths = IndexHierarchy(HierarchyNode.Read(plan.model.transform));
             if (expectedPaths != null && !paths.Entries.Select(e => HierarchyStamp(e.path, e.node.source)).SequenceEqual(expectedPaths))
             {
@@ -102,7 +105,8 @@ namespace SashaRX.UnityMeshLab
                 paths = IndexHierarchy(paths.Root);
             }
 
-            outcome.refusal = HierarchyReferenceRefusal(plan, removed, placed);
+            outcome.refusal = HierarchyReferenceRefusal(plan, removed, placed, outcome.unsavedScenes, out bool forUses);
+            if (forUses) outcome.droppable.AddRange(plan.usersOfRemoved);
             if (!outcome.Done) return outcome;
             PlanHierarchyNodes(plan, paths, originalPaths);
             plan.inputs = string.Join("\n", steps.Select(s => s.ToString())) + "\n" +
@@ -122,14 +126,22 @@ namespace SashaRX.UnityMeshLab
                 $"{path}|{p.x:R},{p.y:R},{p.z:R}|{r.x:R},{r.y:R},{r.z:R},{r.w:R}|{sc.x:R},{sc.y:R},{sc.z:R}|{node.childCount}|{(mesh != null ? mesh.vertexCount : -1)}");
         }
 
-        static string HierarchyReferenceRefusal(Plan plan, HashSet<Transform> removed, HashSet<Transform> placed)
+        static string HierarchyReferenceRefusal(Plan plan, HashSet<Transform> removed, HashSet<Transform> placed,
+            List<string> unsaved, out bool forUses)
         {
-            string refusal = OpenWorkRefusal(plan.modelPath);
+            forUses = false;
+            string refusal = OpenWorkRefusal(plan.modelPath, unsaved);
             if (refusal != null) return refusal;
             // A single saved-project read for all of the draft's delete and move checks. A mesh shared
             // by two deleted nodes is not retained just because the other delete comes later.
-            if (removed.Count > 0) refusal = RemovalRefusal(plan, removed.ToArray(), "the removed nodes");
+            if (removed.Count > 0)
+            {
+                refusal = RemovalRefusal(plan, removed.ToArray(), "the removed nodes");
+                forUses = refusal != null && plan.usersOfRemoved.Count > 0;
+            }
             else if (placed.Count > 0) SaveAssets();
+            // A removed node's own placement is no move: it leaves, with what was set on it.
+            placed.ExceptWith(removed);
             if (refusal != null || placed.Count == 0) return refusal;
             var ids = new List<long>();
             foreach (var transform in placed)

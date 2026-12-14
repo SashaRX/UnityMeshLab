@@ -1220,6 +1220,52 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AHierarchyRemovalRefusedForWhatPrefabsSetOnTheNodeDropsItWhenAsked()
+        {
+            // The variant adds a collider and a child to Pin and turns Pin off; a prefab built on it holds an instance of it
+            // whose own constraint refers to Pin. Holder (Pin's parent) is removed; Crate keeps the variant's override.
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            var pinThere = Deep(instance.transform, "Pin");
+            pinThere.gameObject.AddComponent<BoxCollider>();
+            new GameObject("AddedUnderPin").transform.SetParent(pinThere, false);
+            pinThere.gameObject.SetActive(false);
+            Deep(instance.transform, "Crate").localScale = new Vector3(2, 2, 2);
+            string variantPath = folder + "/Variant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
+            UnityEngine.Object.DestroyImmediate(instance);
+            var outer = new GameObject("Outer");
+            var held = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(variantPath));
+            held.transform.SetParent(outer.transform, false);
+            var look = outer.AddComponent<UnityEngine.Animations.LookAtConstraint>();
+            look.AddSource(new UnityEngine.Animations.ConstraintSource { sourceTransform = Deep(held.transform, "Pin"), weight = 1 });
+            string outerPath = folder + "/OuterOfVariant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(outer, outerPath);
+            UnityEngine.Object.DestroyImmediate(outer);
+
+            var steps = new[] { new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Holder[0]" } };
+            var refused = FbxNodeRename.ApplyHierarchy(model, steps);
+            Assert.IsFalse(refused.Done, "what the prefabs set on Pin would be lost");
+            CollectionAssert.Contains(refused.droppable, variantPath);
+            Assert.IsNotNull(Deep(Model.transform, "Pin"), "a refused removal leaves the file as it was");
+
+            var outcome = FbxNodeRename.ApplyHierarchy(model, steps, null, true);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsNull(Deep(Model.transform, "Holder"), "the node leaves the file");
+            AssetDatabase.ImportAsset(variantPath);
+            AssetDatabase.ImportAsset(outerPath);
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath);
+            Assert.IsNull(Deep(variant.transform, "Pin"));
+            Assert.IsNull(Deep(variant.transform, "AddedUnderPin"), "a child added to the removed node goes with it");
+            Assert.IsEmpty(variant.GetComponentsInChildren<BoxCollider>(true), "a component added to it goes with it");
+            Assert.AreEqual(new Vector3(2, 2, 2), Deep(variant.transform, "Crate").localScale, "an override of a kept node stays");
+            StringAssert.DoesNotContain("AddedUnderPin", System.IO.File.ReadAllText(variantPath));
+            var outerAsset = AssetDatabase.LoadAssetAtPath<GameObject>(outerPath);
+            Assert.IsNull(outerAsset.GetComponent<UnityEngine.Animations.LookAtConstraint>().GetSource(0).sourceTransform,
+                "a reference to the removed node names nothing");
+            Assert.IsTrue(outcome.warnings.Exists(w => w.Contains(variantPath)), "the result says what the variant lost");
+        }
+
+        [Test]
         public void AMergedMeshTakesTheOthersPolygonsWhereTheyWereAndTheyLeave()
         {
             var crate = Deep(Model.transform, "Crate");

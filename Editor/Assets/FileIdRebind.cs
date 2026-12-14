@@ -42,9 +42,20 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>As above; a file that could not be written goes to <paramref name="failed"/> with the reason, and the others are still written.</summary>
         internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed)
+            => Apply(guid, moved, failed, null, null);
+
+        /// <summary>
+        /// As above, and first, with the files' old IDs: what the files set on the objects <paramref name="dropped"/> (which
+        /// left the asset) taken out of them by <see cref="Drop"/>, through the prefabs built on an instance of it;
+        /// <paramref name="droppedWords"/> takes a line per file of what it lost. Each file is written once, whole or not at all.
+        /// </summary>
+        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed,
+            ICollection<long> dropped, List<string> droppedWords)
         {
             var written = new List<string>();
-            if (string.IsNullOrEmpty(guid) || moved == null || moved.Count == 0) return written;
+            bool dropping = dropped != null && dropped.Count > 0;
+            if (string.IsNullOrEmpty(guid) || ((moved == null || moved.Count == 0) && !dropping)) return written;
+            moved ??= new Dictionary<long, long>();
             // The project as read before the change, brought up to date: only the files changed since are read again.
             var read = For(guid);
             read?.Refresh();
@@ -55,8 +66,9 @@ namespace SashaRX.UnityMeshLab
             if (read != null)
                 foreach (string file in files) texts[file] = read.Text(file);
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (dropping) DropAll(guid, dropped, files, texts, changed, read, droppedWords);
             var pending = new Queue<(string guid, IReadOnlyDictionary<long, long> moved)>();
-            pending.Enqueue((guid, moved));
+            if (moved.Count > 0) pending.Enqueue((guid, moved));
             // A prefab never holds itself, so each step goes one level up the nesting and the queue ends.
             while (pending.Count > 0)
             {
@@ -74,6 +86,41 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             return written;
+        }
+
+        // Drop through every file, then through the files built on a prefab that lost objects, one nesting level a step.
+        static void DropAll(string guid, ICollection<long> dropped, List<string> files, Dictionary<string, string> texts,
+            HashSet<string> changed, ProjectFiles read, List<string> words)
+        {
+            var lost = new Dictionary<string, Dropped>(StringComparer.OrdinalIgnoreCase);
+            var pending = new Queue<(string guid, HashSet<long> ids)>();
+            pending.Enqueue((guid, new HashSet<long>(dropped)));
+            var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+            while (pending.Count > 0)
+            {
+                var (source, ids) = pending.Dequeue();
+                if (!visited.TryGetValue(source, out var seen)) visited[source] = seen = new HashSet<long>();
+                ids.ExceptWith(seen);
+                if (ids.Count == 0) continue;
+                seen.UnionWith(ids);
+                foreach (string file in files)
+                {
+                    if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
+                    if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
+                    if (!lost.TryGetValue(file, out var count)) lost[file] = count = new Dropped();
+                    string after = Drop(text, source, ids, count, out var gone);
+                    texts[file] = after;
+                    if (after != text) changed.Add(file);
+                    if (gone.Count > 0 && file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string fileGuid = read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file);
+                        if (!string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, gone));
+                    }
+                }
+            }
+            if (words == null) return;
+            foreach (var pair in lost.Where(p => p.Value.Any).OrderBy(p => p.Key, StringComparer.Ordinal))
+                words.Add($"'{pair.Key}' lost what it set on the removed nodes: {pair.Value.Words()}");
         }
 
         static void RewriteFile(string file, string source, IReadOnlyDictionary<long, long> map, Dictionary<string, string> texts,

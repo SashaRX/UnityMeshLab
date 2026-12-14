@@ -44,6 +44,11 @@ namespace SashaRX.UnityMeshLab
             internal int renamed;
             internal readonly List<string> rebound = new List<string>();
             internal readonly List<string> warnings = new List<string>();
+            /// <summary>Refused only because these open scenes, saved before, hold the model with unsaved changes: saving them lets it go on.</summary>
+            internal readonly List<string> unsavedScenes = new List<string>();
+            /// <summary>Refused only because scenes or prefabs set something on the removed nodes: those files. The same
+            /// change with what they set dropped (<c>dropUses</c>) goes through.</summary>
+            internal readonly List<string> droppable = new List<string>();
             internal bool Done => refusal == null;
         }
 
@@ -87,6 +92,12 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<Transform> mergedAway = new List<Transform>();
             /// <summary>What the write did, in words read before the reimport destroys the nodes that left.</summary>
             internal string removedWords;
+            /// <summary>Whether what scenes and prefabs set on the removed nodes is dropped from them rather than refusing the write.</summary>
+            internal bool dropUses;
+            /// <summary>The IDs of the removed objects whose uses the rebind drops (with <see cref="dropUses"/>).</summary>
+            internal readonly HashSet<long> dropped = new HashSet<long>();
+            /// <summary>The files that set something on the removed objects (filled by the removal check).</summary>
+            internal readonly List<string> usersOfRemoved = new List<string>();
             internal IReadOnlyList<PivotHierarchyDraft.Step> hierarchySteps;
             /// <summary>The node turned onto its mesh's least box (AlignToBox), and whether it turns to the model's axes; null otherwise.</summary>
             internal Transform aligned;
@@ -569,8 +580,17 @@ namespace SashaRX.UnityMeshLab
                 foreach (var (_, obj) in Objects(t))
                     if (!(obj is Mesh shared && kept.Contains(shared)) && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids.Add(id);
             var files = FileIdRebind.References(AssetDatabase.AssetPathToGUID(plan.modelPath), ids);
-            return files.Count == 0 ? null
-                : $"{files.Count} scene/prefab file(s) override, add to or refer to {what} " +
+            if (files.Count == 0) return null;
+            plan.usersOfRemoved.Clear();
+            plan.usersOfRemoved.AddRange(files);
+            // Asked for: what those files set on the removed objects leaves them with the write (FileIdRebind.Drop).
+            if (plan.dropUses)
+            {
+                plan.dropped.UnionWith(ids);
+                return null;
+            }
+            return
+                $"{files.Count} scene/prefab file(s) override, add to or refer to {what} " +
                   $"({string.Join(", ", files.Take(3))}); that would be lost. Revert or remove those first";
         }
 
@@ -1267,7 +1287,8 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 var moved = MovedIds(modelPath, oldIds, outcome.warnings);
-                outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings));
+                outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings,
+                    plan.dropped, outcome.warnings));
                 // All rewritten references are already on disk; import them together before reopening any scene.
                 ImportRewritten(outcome.rebound);
                 // Names as taken before the write: the import has replaced the model's objects since.
@@ -1467,16 +1488,27 @@ namespace SashaRX.UnityMeshLab
 
         // A scene or prefab that holds the model and is open with unsaved changes would lose its
         // overrides of the renamed objects: its file is rebound, but what is open is not.
-        static string OpenWorkRefusal(string modelPath)
+        static string OpenWorkRefusal(string modelPath) => OpenWorkRefusal(modelPath, null);
+
+        // As above; unsaved takes the paths of the saved scenes whose unsaved changes alone refuse it (none when an untitled
+        // scene or an open prefab does): saving them lets the change go on.
+        static string OpenWorkRefusal(string modelPath, List<string> unsaved)
         {
+            string refusal = null;
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
                 if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path)) || !Holds(scene, modelPath)) continue;
-                return string.IsNullOrEmpty(scene.path)
-                    ? "an unsaved scene holds the model; save it first"
-                    : $"the scene '{scene.name}' holds the model and has unsaved changes; save it first";
+                if (string.IsNullOrEmpty(scene.path))
+                {
+                    unsaved?.Clear();
+                    return "an unsaved scene holds the model; save it first";
+                }
+                refusal ??= $"the scene '{scene.name}' holds the model and has unsaved changes; save it first";
+                if (unsaved == null) return refusal;
+                unsaved.Add(scene.path);
             }
+            if (refusal != null) return refusal;
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             // Through the project's files a staged change read (no dependency walk of the asset); else its dependencies.
             if (stage != null && Uses(stage.assetPath, modelPath, new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)))

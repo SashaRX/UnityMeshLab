@@ -126,6 +126,13 @@ namespace SashaRX.UnityMeshLab
         // ── The last write ──
         string resultLine;
         UiState resultState;
+        // A hierarchy write refused for something the user can let go of here, and the draft's steps it was refused for; the
+        // offer stands while the draft holds the same steps. dropOffer: the files that set something on the removed nodes
+        // (Apply, Dropping Their Uses). saveOffer: the open scenes holding the model with unsaved changes (Save Scenes & Apply),
+        // and whether that write was already dropping the uses.
+        List<string> dropOffer, saveOffer;
+        bool saveOfferDrops;
+        string offerSteps;
 
         // ── Lifecycle ──
 
@@ -972,6 +979,15 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Button(count > 0 ? $"Apply Names & Hierarchy ({count})" : "Apply Names & Hierarchy",
                     HierarchyTooltip, UiRole.Overwrite, HierarchyBlockedBy()))
                     Later(StartHierarchyWrite);
+                if (OfferStands() && saveOffer != null && UiActions.Button(saveOffer.Count == 1 ? "Save Scene & Apply" : $"Save {saveOffer.Count} Scenes & Apply",
+                    SaveScenesTooltip(), UiRole.Overwrite, HierarchyBlockedBy()))
+                {
+                    var scenes = saveOffer;
+                    bool drops = saveOfferDrops;
+                    Later(() => SaveScenesAndWrite(scenes, drops));
+                }
+                if (OfferStands() && dropOffer != null && UiActions.Button("Apply, Dropping Their Uses", DropUsesTooltip(), UiRole.Danger, HierarchyBlockedBy()))
+                    Later(() => StartHierarchyWrite(true));
                 if (UiActions.Button("Revert", "Drops every edit of the hierarchy not yet applied.", UiRole.Danger,
                     draft.Changed ? null : "Nothing edited"))
                 {
@@ -1273,19 +1289,64 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
-        void StartHierarchyWrite()
+        static string StepsKey(IReadOnlyList<PivotHierarchyDraft.Step> steps)
+            => steps == null ? null : string.Join("\n", steps.Select(s => s.ToString()));
+
+        bool OfferStands()
+        {
+            if ((dropOffer == null && saveOffer == null) || draft == null) return false;
+            if (StepsKey(draft.Steps(out _)) == offerSteps) return true;
+            dropOffer = saveOffer = null;
+            return false;
+        }
+
+        string SaveScenesTooltip()
+            => "Saves the open scenes that hold the model and have unsaved changes, then applies the hierarchy: the rebind rewrites " +
+               "their files, so what is open must be what is saved. " + (saveOffer == null ? "" : $"The scenes: {string.Join(", ", saveOffer)}.");
+
+        // The scenes named, if still open with unsaved changes, saved as Ctrl+S saves them; then the same write again.
+        void SaveScenesAndWrite(List<string> paths, bool dropUses)
+        {
+            saveOffer = null;
+            foreach (string path in paths)
+            {
+                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
+                if (!scene.IsValid() || !scene.isLoaded || !scene.isDirty) continue;
+                if (!UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene))
+                {
+                    resultState = UiState.Error;
+                    resultLine = $"Nothing written: the scene '{scene.name}' could not be saved";
+                    Repaint();
+                    return;
+                }
+            }
+            StartHierarchyWrite(dropUses);
+        }
+
+        string DropUsesTooltip()
+            => "Writes the hierarchy and takes out of the scene/prefab files that use the removed nodes what they set on them: their " +
+               "overrides, the components and child objects added to them (with everything below those children), and references to them, " +
+               "which then point at nothing. Files built on a prefab that loses something lose it too. The files are changed on disk: " +
+               "Undo does not bring them back. " + (dropOffer == null ? "" :
+               $"The files: {string.Join(", ", dropOffer.Take(6))}{(dropOffer.Count > 6 ? $" and {dropOffer.Count - 6} more" : "")}.");
+
+        void StartHierarchyWrite() => StartHierarchyWrite(false);
+
+        void StartHierarchyWrite(bool dropUses)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (target == null || draft == null || HierarchyBlockedBy() != null) return;
             var steps = draft.Steps(out _);
             if (steps == null || steps.Count == 0) return;
+            string stepsKey = StepsKey(steps);
+            dropOffer = saveOffer = null;
             string modelPath = target.fbxPath, file = System.IO.Path.GetFileName(modelPath);
             var expected = target.nodes.Select(n => FbxNodeRename.HierarchyStamp(n.parent < 0 ? "." :
                 CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model), n.model)).ToList();
             FbxNodeRename.Outcome outcome = null;
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
                 $"Applying {steps.Count} hierarchy step(s) in {file}",
-                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected), took => outcome = took);
+                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses), took => outcome = took);
             Run(job.Then((_, error) =>
             {
                 if (error is OperationCanceledException || (error == null && outcome == null))
@@ -1306,6 +1367,18 @@ namespace SashaRX.UnityMeshLab
                     resultState = UiState.Error;
                     resultLine = "Nothing written: " + outcome.refusal;
                     UvtLog.Warn("[reStruct] " + resultLine);
+                    offerSteps = stepsKey;
+                    if (outcome.unsavedScenes.Count > 0)
+                    {
+                        saveOffer = outcome.unsavedScenes.ToList();
+                        saveOfferDrops = dropUses;
+                        resultLine += ". Save Scene & Apply does both";
+                    }
+                    else if (outcome.droppable.Count > 0 && !dropUses)
+                    {
+                        dropOffer = outcome.droppable.ToList();
+                        resultLine += ". Or Apply, Dropping Their Uses: what they set on the removed nodes leaves them";
+                    }
                 }
                 else
                 {
