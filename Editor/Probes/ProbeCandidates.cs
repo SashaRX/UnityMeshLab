@@ -207,13 +207,15 @@ namespace SashaRX.UnityMeshLab
 
             geometry = new ProbeGeometryIndex(triangles, cancel);
             var candidates = new List<ProbeCandidate>();
-            AddPortalPairs(space, geometry, sources, settings, candidates, cancel);
+            // The leaves that close an opening: a door, no piece of furniture to stand probes round (Level_Plan: 48 such probes).
+            var leaves = new HashSet<string>();
+            AddPortalPairs(space, geometry, sources, settings, candidates, leaves, cancel);
             AddOutsideOpenings(space, geometry, sources, settings, candidates);
             // Before the corners: a corner of the floor at a large piece of furniture is a support, at a chair it is not.
             MeasureFurniture(triangles, sources, settings, cancel);
             AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
             AddProtrusions(space, settings, candidates, cancel);
-            AddFurniture(space, sources, settings, candidates);
+            AddFurniture(space, sources, settings, candidates, leaves);
             // After the supports of the geometry: a corner or a jamb by a lamp's pool stays, the lamp's probe goes.
             AddLamps(geometry, sources, lamps, settings, candidates);
 
@@ -224,8 +226,9 @@ namespace SashaRX.UnityMeshLab
             }
             MarkDuplicates(candidates, settings);
             // Seen through the shell and large furniture only: a door frame's post, a rail or a trim between two probes of a
-            // corner does not make them two places (Level_Plan's Lobby: a 6 cm post kept two ceiling corners 0.27 m apart).
-            var spacingWalls = ShellWallFilter(sources, settings);
+            // corner does not make them two places, and neither does glass or what opens or moves, which light passes or which
+            // is not baked (Level_Plan's Lobby: a reception's glass kept two ceiling corners 0.27 m apart).
+            var spacingWalls = SpacingWallFilter(sources, settings);
             JoinCorners(geometry, candidates, settings, spacingWalls);
             ApplySpacing(geometry, candidates, settings, spacingWalls);
             // Last: the fill is what the probes found so far leave empty.
@@ -547,6 +550,12 @@ namespace SashaRX.UnityMeshLab
         private static ProbeSourceFilter ShellWallFilter(IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings) =>
             new ProbeSourceFilter(source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings));
 
+        // The walls that make two probes two places: the shell and large furniture, but not glass (light goes through it) and
+        // not what opens or moves (it is not baked).
+        internal static ProbeSourceFilter SpacingWallFilter(IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings) =>
+            new ProbeSourceFilter(source => (sources[source].kind == ProbeGeometryClass.Architecture || sources[source].kind == ProbeGeometryClass.Furniture && IsLarge(sources[source], settings))
+                && !sources[source].opens && !sources[source].moves);
+
         // The furniture group right above a floor point, within `UnderFurnitureCover`; null when nothing covers it.
         private static string UnderFurniture(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Vector3 point, ProbeCandidateSettings settings) =>
             geometry.Ray(point, Vector3.up, settings.UnderFurnitureCover, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture)
@@ -691,14 +700,17 @@ namespace SashaRX.UnityMeshLab
         // by the outer corners, and the middle of long top edges. A cheap source of candidates; spec §7 checks each against the real
         // triangles and drops those outside the reachable volume (e.g. behind a wardrobe against a wall). A top point pushed into a
         // wall the object stands against comes back over the object, at the offset inside its outline: the back of a sofa.
-        private static void AddFurniture(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
+        private static void AddFurniture(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, List<ProbeCandidate> candidates,
+            ICollection<string> leaves = null)
         {
             var tops = new List<ProbeCandidate>();
             var lows = new List<ProbeCandidate>();
             float o = settings.Offset;
             // Flat things (a rug, a poster) cover a surface rather than stand in the room. A thing not baked into the lighting (a door
             // that opens, a prop that moves) shapes no baked light: it gets no probes of its own.
-            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupSize >= settings.FurnitureMinSize
+            // A leaf that closes an opening is part of the wall it closes.
+            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && (leaves == null || !leaves.Contains(source.group))
+                    && source.groupSize >= settings.FurnitureMinSize
                     && source.groupThickness >= settings.FurnitureMinThickness && IsLarge(source, settings))
                 .GroupBy(source => (source.group, source.groupCenter)).Select(group => group.First()).ToList();
             // A corner meets only a body that fills its box: beside a door frame or an open rack (tall, mostly air) light still goes round.
@@ -969,7 +981,7 @@ namespace SashaRX.UnityMeshLab
         // For each portal: its plane from the portal cells, then on each jamb line a probe on either side, low and high,
         // each in the reachable volume of its own zone and at the offset from geometry.
         private static void AddPortalPairs(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
-            List<ProbeCandidate> candidates, CancellationToken cancel)
+            List<ProbeCandidate> candidates, HashSet<string> leaves, CancellationToken cancel)
         {
             var grid = space.Grid;
             // Walkable portals, then openings in the walls closed for the player by a collider only (spec §6.1): seen open, light
@@ -1003,6 +1015,7 @@ namespace SashaRX.UnityMeshLab
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
                 if (Leaf(center, normal, width, wMin, wMax, yMin, yMax, closed) is string leaf)
                 {
+                    leaves.Add(leaf);
                     candidates.Add(new ProbeCandidate
                     {
                         position = center, found = center, purpose = ProbeCandidatePurpose.PortalLow, status = ProbeCandidateStatus.Rejected, portal = portalIndex,
@@ -1050,7 +1063,8 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // A door in the opening: furniture that never opens across the whole opening, hit at two of three heights on each of
+            // A door in the opening: anything but glass that never opens across the whole opening (a door's model is filed as
+            // furniture in one room and as architecture in another, Level_Plan's Door_09_Static), hit at two of three heights on each of
             // three lines across its width (a post in the middle of a wide opening crosses one line, not the width). In an opening
             // closed to the player also an object whose box takes in the opening's middle (the frame and leaf of a static door, as
             // in the layout's barrier): something there stops the player. A walkable opening is open by the player's own test, so
@@ -1070,7 +1084,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         var from = center + across * Mathf.Lerp(wMin, wMax, u) - normal * settings.PortalSearch * .5f;
                         from.y = Mathf.Lerp(bottom, top, t);
-                        if (!geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens))
+                        if (!geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind != ProbeGeometryClass.Glass && !sources[source].opens))
                             continue;
                         hits++;
                         found ??= sources[hit.source].group;

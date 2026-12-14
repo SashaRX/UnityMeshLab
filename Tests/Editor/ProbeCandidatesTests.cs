@@ -276,6 +276,46 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted));
         }
 
+        // A door's model filed as architecture (Level_Plan's Door_09_Static is furniture in one room, architecture in another)
+        // closes its doorway as a leaf all the same, and a leaf that closes a doorway gets no furniture probes of its own.
+        [TestCaseSource(nameof(Worlds))]
+        public void ALeafOfAnyClassClosesItsDoorwayAndGetsNoFurnitureProbes(Matrix4x4 world)
+        {
+            foreach (var kind in new[] { ProbeGeometryClass.Furniture, ProbeGeometryClass.Architecture })
+            {
+                var scene = ProbeTestGeometry.Rooms(world, closedDoor: true);
+                var leaf = scene.Sources.First(source => source.group == "DoorLeaf");
+                leaf.kind = kind;
+                leaf.architecture = kind == ProbeGeometryClass.Architecture;
+                leaf.opens = false;
+                var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
+                    ProbeSpaceSettings.Prone(), CancellationToken.None);
+                var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+                var portal = candidates.Where(candidate => candidate.portal >= 0).ToList();
+                // As architecture the leaf may seal the doorway for the voxels already: then there is no opening to close.
+                Assert.IsTrue(portal.Any(candidate => candidate.reason.Contains("closed by the leaf DoorLeaf")) || kind == ProbeGeometryClass.Architecture && portal.Count == 0,
+                    kind + "\n" + string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason}")));
+                Assert.IsFalse(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted), kind.ToString());
+                Assert.IsFalse(candidates.Any(candidate => candidate.reason != null && candidate.reason.Contains("object DoorLeaf")), kind.ToString());
+            }
+        }
+
+        // Two probes are two places only across the shell or large furniture that stays: glass lets the light through and
+        // what opens or moves is not baked.
+        [Test]
+        public void GlassAndWhatOpensOrMovesDoNotMakeTwoPlaces()
+        {
+            var sources = new List<ProbeGeometrySource>
+            {
+                new ProbeGeometrySource { group = "Wall", kind = ProbeGeometryClass.Architecture },
+                new ProbeGeometrySource { group = "Reception", kind = ProbeGeometryClass.Glass },
+                new ProbeGeometrySource { group = "Door", kind = ProbeGeometryClass.Architecture, opens = true },
+                new ProbeGeometrySource { group = "Shutter", kind = ProbeGeometryClass.Architecture, moves = true },
+            };
+            var walls = ProbeCandidateGenerator.SpacingWallFilter(sources, new ProbeCandidateSettings());
+            CollectionAssert.AreEqual(new[] { true, false, false, false }, Enumerable.Range(0, sources.Count).Select(walls.Accepts).ToArray());
+        }
+
         // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.
         [TestCaseSource(nameof(Worlds))]
         public void DoorIntoAPartWithoutRoomsGetsTheRoomSideAndIsReported(Matrix4x4 world)
