@@ -201,28 +201,54 @@ namespace SashaRX.UnityMeshLab
         // among the scene's areas (ProbeAreaKind.Volume), only the zones whose box has its middle in it.
         public static List<(Transform zone, Bounds bounds)> ZoneBoxes(Scene scene, ProbeSceneRules rules, bool withinVolume = true)
         {
-            var zones = new List<(Transform zone, Bounds bounds)>();
-            foreach (var root in scene.GetRootGameObjects())
-            {
-                foreach (var transform in root.GetComponentsInChildren<Transform>(false))
-                {
-                    if (!rules.IsZone(transform))
-                        continue;
-                    var all = transform.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
-                    var shell = all.Where(renderer => rules.IsArchitecture(renderer.transform, transform)).ToArray();
-                    var renderers = shell.Length > 0 ? shell : all;
-                    if (renderers.Length == 0)
-                        continue;
-                    var bounds = renderers[0].bounds;
-                    foreach (var renderer in renderers)
-                        bounds.Encapsulate(renderer.bounds);
-                    // The calculation's volume: a room whose middle stands outside it is not one of the scene's rooms.
-                    if (withinVolume && rules.Areas != null && !rules.Areas.InVolume(bounds.center))
-                        continue;
-                    zones.Add((transform, bounds));
-                }
-            }
+            List<(Transform zone, Bounds bounds)> zones = null;
+            ProbeSceneStructureReader.RunToEnd(ZoneBoxesSteps(scene, rules, read => zones = read, withinVolume));
             return zones;
+        }
+
+        // The scene's objects a step of the zones' walk asks about.
+        private const int ZoneStep = 256;
+
+        // ZoneBoxes in the short steps of a job's sliced stage: a few hundred of the scene's objects a step. An object destroyed
+        // between two steps is passed over; take gets the boxes at the end.
+        public static IEnumerator<float> ZoneBoxesSteps(Scene scene, ProbeSceneRules rules, Action<List<(Transform zone, Bounds bounds)>> take,
+            bool withinVolume = true)
+        {
+            var zones = new List<(Transform zone, Bounds bounds)>();
+            var roots = scene.GetRootGameObjects();
+            for (int index = 0; index < roots.Length; index++)
+            {
+                if (roots[index] == null)
+                    continue;
+                var transforms = roots[index].GetComponentsInChildren<Transform>(false);
+                for (int i = 0; i < transforms.Length; i++)
+                {
+                    var transform = transforms[i];
+                    if (transform != null && rules.IsZone(transform) && ZoneBox(transform, rules, withinVolume, out var bounds))
+                        zones.Add((transform, bounds));
+                    if (i % ZoneStep == ZoneStep - 1)
+                        yield return (index + i / (float)transforms.Length) / roots.Length;
+                }
+                yield return (index + 1f) / roots.Length;
+            }
+            // A room destroyed after the step that boxed it is no room.
+            zones.RemoveAll(zone => zone.zone == null);
+            take(zones);
+        }
+
+        private static bool ZoneBox(Transform transform, ProbeSceneRules rules, bool withinVolume, out Bounds bounds)
+        {
+            bounds = default;
+            var all = transform.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
+            var shell = all.Where(renderer => rules.IsArchitecture(renderer.transform, transform)).ToArray();
+            var renderers = shell.Length > 0 ? shell : all;
+            if (renderers.Length == 0)
+                return false;
+            bounds = renderers[0].bounds;
+            foreach (var renderer in renderers)
+                bounds.Encapsulate(renderer.bounds);
+            // The calculation's volume: a room whose middle stands outside it is not one of the scene's rooms.
+            return !withinVolume || rules.Areas == null || rules.Areas.InVolume(bounds.center);
         }
 
         // The root that holds the probes placed by hand; it is kept out of the geometry. Null when the scene has none.

@@ -72,10 +72,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // These rules with the keys of a scene's rooms: a room is filed by its key, which tells two rooms of one name apart.
-        public ProbeSceneRules ForScene(Scene scene)
+        public ProbeSceneRules ForScene(Scene scene) => WithZoneKeys(ProbeZoneKeys.Of(ProbeZoneKeys.ZoneObjects(scene, this)));
+
+        // These rules with the keys of rooms read before (ProbeZoneKeys.ZoneObjectsSteps over these rules): ForScene in steps.
+        public ProbeSceneRules WithZoneKeys(ProbeZoneKeys keys)
         {
             var copy = (ProbeSceneRules)MemberwiseClone();
-            copy._zoneKeys = ProbeZoneKeys.Of(ProbeZoneKeys.ZoneObjects(scene, copy));
+            copy._zoneKeys = keys;
             return copy;
         }
 

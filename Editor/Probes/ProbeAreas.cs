@@ -150,13 +150,92 @@ namespace SashaRX.UnityMeshLab
             return item.found;
         }
 
+        // By its path first, kept when the object there has the entry's id: looking an id up searches the whole scene (about
+        // 200 ms an entry in a level), reading an object's id does not. Then by the id; the path's object when that finds none.
         private static Transform Look(Scene scene, ProbeAreaObject item)
         {
+            var byPath = string.IsNullOrEmpty(item.path) ? null : FindByPath(scene, item.path);
+            if (byPath != null && (string.IsNullOrEmpty(item.id) || GlobalObjectId.GetGlobalObjectIdSlow(byPath.gameObject).ToString() == item.id))
+                return byPath;
             if (!string.IsNullOrEmpty(item.id) && GlobalObjectId.TryParse(item.id, out var id)
                 && GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) is GameObject found && found.scene == scene)
                 return found.transform;
-            return string.IsNullOrEmpty(item.path) ? null : FindByPath(scene, item.path);
+            return byPath;
         }
+
+        // Look for several entries in steps: each by its path a step, the ids of the objects the paths found read in one call,
+        // the entries left looked up by their ids in one search of the scene. An entry two areas share is looked up once.
+        private static IEnumerator<float> FindAll(Scene scene, List<ProbeAreaObject> items)
+        {
+            var wanted = items.Where(item => item.found == null || item.found.gameObject.scene != scene).Distinct().ToList();
+            if (wanted.Count == 0)
+                yield break;
+            var byPath = new Transform[wanted.Count];
+            for (int i = 0; i < wanted.Count; i++)
+            {
+                byPath[i] = string.IsNullOrEmpty(wanted[i].path) ? null : FindByPath(scene, wanted[i].path);
+                yield return 0f;
+            }
+            yield return .5f;
+            // From the paths' check to the cache, one step: nothing moves between them.
+            DropMoved(wanted, byPath);
+            var verified = Verified(wanted, byPath);
+            var byId = ById(wanted, verified);
+            for (int i = 0; i < wanted.Count; i++)
+            {
+                var found = verified.Contains(i) ? null : FoundById(wanted[i], byId);
+                wanted[i].found = found != null && found.scene == scene ? found.transform : byPath[i];
+            }
+            yield return 1f;
+        }
+
+        // The paths were read a step each: an object renamed or moved meanwhile is no longer at its entry's path. Dropped, the
+        // entry is looked up again by the next read (the change marks this one out of date).
+        private static void DropMoved(List<ProbeAreaObject> wanted, Transform[] byPath)
+        {
+            for (int i = 0; i < wanted.Count; i++)
+            {
+                if (byPath[i] != null && ProbeSceneCapture.PathOf(byPath[i]) != wanted[i].path)
+                    byPath[i] = null;
+            }
+        }
+
+        // The entries whose path's object is theirs: it has their id (read for them all in one call), or they keep none.
+        private static HashSet<int> Verified(List<ProbeAreaObject> wanted, Transform[] byPath)
+        {
+            var verified = new HashSet<int>(Enumerable.Range(0, wanted.Count).Where(i => byPath[i] != null && string.IsNullOrEmpty(wanted[i].id)));
+            var withIds = Enumerable.Range(0, wanted.Count).Where(i => byPath[i] != null && !string.IsNullOrEmpty(wanted[i].id)).ToList();
+            if (withIds.Count == 0)
+                return verified;
+            var ids = new GlobalObjectId[withIds.Count];
+            GlobalObjectId.GetGlobalObjectIdsSlow(withIds.Select(i => (UnityEngine.Object)byPath[i].gameObject).ToArray(), ids);
+            verified.UnionWith(withIds.Where((entry, k) => ids[k].ToString() == wanted[entry].id));
+            return verified;
+        }
+
+        // The objects of the entries left, by their ids, each id once, in one search of the scene.
+        private static Dictionary<string, GameObject> ById(List<ProbeAreaObject> wanted, HashSet<int> verified)
+        {
+            var parsed = new Dictionary<string, GlobalObjectId>();
+            for (int i = 0; i < wanted.Count; i++)
+            {
+                string key = wanted[i].id;
+                if (!verified.Contains(i) && !string.IsNullOrEmpty(key) && !parsed.ContainsKey(key) && GlobalObjectId.TryParse(key, out var id))
+                    parsed[key] = id;
+            }
+            var found = new Dictionary<string, GameObject>();
+            if (parsed.Count == 0)
+                return found;
+            var keys = parsed.Keys.ToList();
+            var objects = new UnityEngine.Object[keys.Count];
+            GlobalObjectId.GlobalObjectIdentifiersToObjectsSlow(keys.Select(key => parsed[key]).ToArray(), objects);
+            for (int k = 0; k < keys.Count; k++)
+                found[keys[k]] = objects[k] as GameObject;
+            return found;
+        }
+
+        private static GameObject FoundById(ProbeAreaObject item, Dictionary<string, GameObject> byId) =>
+            !string.IsNullOrEmpty(item.id) && byId.TryGetValue(item.id, out var found) ? found : null;
 
         private static Transform FindByPath(Scene scene, string path)
         {
@@ -195,75 +274,155 @@ namespace SashaRX.UnityMeshLab
         }
 
         // What the enabled areas pick in the scene now. structure: false leaves out the rooms an area reads from the scene's
-        // structure, for the reading that shows which rooms the rules and the areas name without it.
+        // structure, for the reading that shows which rooms the rules and the areas name without it. In one call: Resolving's
+        // steps run to their end.
         public ProbeAreaScope Resolve(Scene scene, bool structure = true)
+        {
+            ProbeAreaScope scope = null;
+            ProbeSceneStructureReader.RunToEnd(Resolving(scene, structure, false, read => scope = read));
+            return scope;
+        }
+
+        // The scene's objects a step of the rules' walk asks about.
+        private const int RuleStep = 256;
+
+        // What Resolve reads, in the short steps of a job's sliced stage: an area's object a step, the scene's objects a few
+        // hundred a step for the rules, then the structure (an object a step, its analysis on a worker with onWorker, the
+        // player's space a box a step). The areas are taken as they are when it starts; an object destroyed between two steps
+        // is passed over. take gets the scope at the end, on the main thread.
+        public IEnumerator<float> Resolving(Scene scene, bool structure, bool onWorker, Action<ProbeAreaScope> take)
         {
             var scope = new ProbeAreaScope();
             var enabled = areas.Where(area => area.enabled).ToList();
             if (enabled.Count == 0 || !scene.IsValid() || !scene.isLoaded)
-                return scope;
-            scope.VolumeEnabled = enabled.Any(area => area.kind == ProbeAreaKind.Volume);
-            var ruled = enabled.Where(area => area.HasRule).ToList();
-            foreach (var area in enabled)
             {
-                var picked = scope.Of(area.kind);
-                foreach (var item in area.objects)
-                {
-                    var found = Find(scene, item);
-                    if (found != null)
-                        picked.Add(found);
-                    else
-                        scope.Missing.Add($"{area.name}: {item.path}");
-                }
-                scope.BoxesOf(area.kind).AddRange(area.boxes.Select(box => box.Bounds));
+                take(scope);
+                yield break;
             }
-            if (ruled.Count > 0)
+            scope.VolumeEnabled = enabled.Any(area => area.kind == ProbeAreaKind.Volume);
+            bool readsStructure = structure && enabled.Any(area => area.structure && area.kind == ProbeAreaKind.Rooms);
+            float rulesShare = readsStructure ? .3f : 1f;
+            var listed = enabled.Select(area => (area, objects: area.objects.ToList())).ToList();
+            using (var finding = FindAll(scene, listed.SelectMany(entry => entry.objects).ToList()))
             {
-                foreach (var root in scene.GetRootGameObjects())
-                {
-                    foreach (var transform in root.GetComponentsInChildren<Transform>(true))
-                    {
-                        foreach (var area in ruled)
-                        {
-                            // The highest match only: what lies under it is picked with it.
-                            if (area.Matches(transform) && !Under(transform.parent, area))
-                                scope.Of(area.kind).Add(transform);
-                        }
-                    }
-                }
+                while (finding.MoveNext())
+                    yield return 0f;
+            }
+            foreach (var (area, objects) in listed)
+                Pick(scene, area, objects, scope);
+            using (var walk = RuleSteps(scene, enabled.Where(area => area.HasRule).ToList(), scope))
+            {
+                while (walk.MoveNext())
+                    yield return rulesShare * walk.Current;
             }
             // The volume's objects by the boxes around them.
-            foreach (var picked in scope.Volumes)
+            foreach (var picked in scope.Volumes.ToList())
             {
-                if (BoxAround(picked, out var box))
+                if (picked != null && BoxAround(picked, out var box))
                     scope.VolumeBoxes.Add(box);
+                yield return rulesShare;
             }
             // The rooms the structure reads, over the rules with every area above: what a rule or a street already takes stays.
-            if (structure && enabled.Any(area => area.structure && area.kind == ProbeAreaKind.Rooms))
+            if (readsStructure)
             {
-                var rules = ProbeSceneRules.Project.WithAreas(scope);
-                var read = ProbeSceneStructureReader.Read(scene, rules);
-                var settings = ProbeSceneStructureReader.SettingsFor(rules);
-                var report = ProbeSceneStructure.Analyse(read.Nodes, settings, ProbeSceneStructureReader.PlayerSpace(scene, rules, settings));
-                foreach (var room in report.Rooms)
+                // Disposed with this iterator: a job's Cancel reaches the analysis's worker wait.
+                using (var steps = StructureSteps(scene, scope, onWorker))
                 {
-                    if (room.reason != ProbeStructureReason.Named)
-                        scope.Rooms.Add(read.Objects[room.node]);
+                    while (steps.MoveNext())
+                        yield return rulesShare + (1f - rulesShare) * steps.Current;
                 }
-                // What the rooms keep their walls and floors under, by its contents: read as the shell whatever it is named.
-                foreach (int node in report.ShellNodes)
-                    scope.ShellObjects.Add(read.Objects[node]);
             }
-            return scope;
+            take(scope);
+        }
 
-            bool Under(Transform parent, ProbeArea area)
+        // An area's objects (looked up already) and boxes into the scope; what the scene no longer has into Missing.
+        private static void Pick(Scene scene, ProbeArea area, List<ProbeAreaObject> objects, ProbeAreaScope scope)
+        {
+            var picked = scope.Of(area.kind);
+            foreach (var item in objects)
             {
-                for (; parent != null; parent = parent.parent)
+                var found = item.found != null && item.found.gameObject.scene == scene ? item.found : null;
+                if (found != null)
+                    picked.Add(found);
+                else
+                    scope.Missing.Add($"{area.name}: {item.path}");
+            }
+            scope.BoxesOf(area.kind).AddRange(area.boxes.Select(box => box.Bounds));
+        }
+
+        // The rules' walk over the scene, a few hundred objects a step.
+        private static IEnumerator<float> RuleSteps(Scene scene, List<ProbeArea> ruled, ProbeAreaScope scope)
+        {
+            // No area with a rule: the scene is not walked.
+            if (ruled.Count == 0)
+                yield break;
+            var roots = scene.GetRootGameObjects();
+            for (int index = 0; index < roots.Length; index++)
+            {
+                if (roots[index] == null)
+                    continue;
+                var transforms = roots[index].GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < transforms.Length; i++)
                 {
-                    if (area.Matches(parent))
-                        return true;
+                    if (transforms[i] != null)
+                        PickByRules(transforms[i], ruled, scope);
+                    if (i % RuleStep == RuleStep - 1)
+                        yield return (index + i / (float)transforms.Length) / roots.Length;
                 }
-                return false;
+                yield return (index + 1f) / roots.Length;
+            }
+        }
+
+        // The highest match only of each ruled area: what lies under it is picked with it.
+        private static void PickByRules(Transform transform, List<ProbeArea> ruled, ProbeAreaScope scope)
+        {
+            foreach (var area in ruled)
+            {
+                if (area.Matches(transform) && !Under(transform.parent, area))
+                    scope.Of(area.kind).Add(transform);
+            }
+        }
+
+        private static bool Under(Transform parent, ProbeArea area)
+        {
+            for (; parent != null; parent = parent.parent)
+            {
+                if (area.Matches(parent))
+                    return true;
+            }
+            return false;
+        }
+
+        // The structure's rooms and shell into the scope: the scene read an object a step, the analysis between its passes.
+        private static IEnumerator<float> StructureSteps(Scene scene, ProbeAreaScope scope, bool onWorker)
+        {
+            var rules = ProbeSceneRules.Project.WithAreas(scope);
+            var reading = new ProbeSceneStructureReading(scene, rules);
+            using (var read = reading.Steps())
+            {
+                while (read.MoveNext())
+                    yield return .5f * read.Current;
+            }
+            var settings = ProbeSceneStructureReader.SettingsFor(rules);
+            var player = ProbeSceneStructureReader.PlayerSpace(scene, rules, settings);
+            yield return .5f;
+            ProbeStructureReport report = null;
+            using (var analyse = ProbeSceneStructureReader.AnalyseSteps(reading.Result.Nodes, settings, player, onWorker, analysed => report = analysed))
+            {
+                while (analyse.MoveNext())
+                    yield return .5f + .5f * analyse.Current;
+            }
+            var objects = reading.Result.Objects;
+            foreach (var room in report.Rooms)
+            {
+                if (room.reason != ProbeStructureReason.Named && objects[room.node] != null)
+                    scope.Rooms.Add(objects[room.node]);
+            }
+            // What the rooms keep their walls and floors under, by its contents: read as the shell whatever it is named.
+            foreach (int node in report.ShellNodes)
+            {
+                if (objects[node] != null)
+                    scope.ShellObjects.Add(objects[node]);
             }
         }
     }
@@ -287,6 +446,23 @@ namespace SashaRX.UnityMeshLab
         public HashSet<Transform> ShellObjects { get; } = new HashSet<Transform>();
         // Objects an area names that the scene no longer has, as "area: path".
         public List<string> Missing { get; } = new List<string>();
+
+        // A copy whose sets and lists are its own: a variant of a scope read once, with no second reading of the scene.
+        public ProbeAreaScope Copy()
+        {
+            var copy = new ProbeAreaScope { VolumeEnabled = VolumeEnabled, StreetsMakeRegion = StreetsMakeRegion };
+            copy.Streets.UnionWith(Streets);
+            copy.Rooms.UnionWith(Rooms);
+            copy.Excluded.UnionWith(Excluded);
+            copy.Volumes.UnionWith(Volumes);
+            copy.StreetBoxes.AddRange(StreetBoxes);
+            copy.RoomBoxes.AddRange(RoomBoxes);
+            copy.ExcludedBoxes.AddRange(ExcludedBoxes);
+            copy.VolumeBoxes.AddRange(VolumeBoxes);
+            copy.ShellObjects.UnionWith(ShellObjects);
+            copy.Missing.AddRange(Missing);
+            return copy;
+        }
 
         public bool IsEmpty => Streets.Count == 0 && Rooms.Count == 0 && Excluded.Count == 0 && StreetBoxes.Count == 0 && RoomBoxes.Count == 0
             && ExcludedBoxes.Count == 0 && !HasVolume && ShellObjects.Count == 0;

@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab
         // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
         string RunLine()
         {
-            string where = string.IsNullOrEmpty(run.Room) ? "Calculating" : char.ToUpperInvariant(run.Room[0]) + run.Room.Substring(1);
+            string where = runIsSpace ? "Reading where the player can be, for rooms" : string.IsNullOrEmpty(run.Room) ? "Calculating" : char.ToUpperInvariant(run.Room[0]) + run.Room.Substring(1);
             int name = where.IndexOf(" (", StringComparison.Ordinal);
             if (name > 0)
                 where = where.Substring(0, name);

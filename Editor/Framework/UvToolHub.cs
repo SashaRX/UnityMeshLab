@@ -820,7 +820,11 @@ namespace SashaRX.UnityMeshLab
             float fraction = working ? background.WorkProgress : 0f;
             var label = working ? new GUIContent(tools[index].ToolName, HubTabBar.ProgressTooltip(tools[index].ToolName, fraction)) : new GUIContent(tools[index].ToolName);
             if (GUI.Button(rect, label, EditorStyles.toolbarButton) && index != activeToolIndex)
+            {
+                // A hold of this event is the switch (the old tab let go, the new one opened and drawn): named after it.
+                UiHoldMeter.Pressed("the " + tools[index].ToolName + " tab");
                 SwitchTool(index);
+            }
             GUI.backgroundColor = bg;
             if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
             if (working && Event.current.type == EventType.Repaint) DrawTabProgress(rect, fraction);
@@ -861,7 +865,11 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!debug && tools[i] is IUvToolDebugOnly) continue;
                 int index = i;
-                menu.AddItem(new GUIContent(tools[i].ToolName), i == activeToolIndex, () => SwitchTool(index));
+                menu.AddItem(new GUIContent(tools[i].ToolName), i == activeToolIndex, () =>
+                {
+                    UiHoldMeter.Pressed("the " + tools[index].ToolName + " tab");
+                    SwitchTool(index);
+                });
             }
             menu.DropDown(rect);
         }

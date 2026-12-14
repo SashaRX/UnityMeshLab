@@ -1119,8 +1119,10 @@ namespace SashaRX.UnityMeshLab
             "prefab sets, adds to or places what the bake would change.\n\n" +
             "On the root: bakes the scale the prefab (or the scene) gives the model into the FBX. The model's points and its nodes' " +
             "positions grow by it, the prefab holds the model at scale 1 again, and what the prefab added to it (child objects, " +
-            "box/sphere/capsule colliders, a LODGroup) is resized to stand as before. Refused for a scale that differs along its axes or " +
-            "is set at more than one level, a model used by another prefab or scene, skinned meshes and sidecar data.";
+            "box/sphere/capsule colliders, a LODGroup) is resized to stand as before. Where the scene, or a prefab nesting the prefab, " +
+            "scales it again, that scale stays there divided by the one baked, in every scene and prefab, so every instance looks as " +
+            "before (a prefab at scale 1 under a scaled scene instance: the instance's scale is baked and the prefab takes its inverse). " +
+            "Refused for a baked scale that differs along its axes, a model used by another prefab or scene, skinned meshes and sidecar data.";
 
         string BakeScaleBlockedBy(PivotHierarchyDraft.Item item)
         {
@@ -1170,8 +1172,8 @@ namespace SashaRX.UnityMeshLab
                     else
                     {
                         resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = (source == 0 ? $"The scale of '{name}' baked into the FBX; its prefab holds it at scale 1"
-                            : $"The scale of '{name}' baked into its mesh") + $"; {outcome.rebound.Count} scene/prefab file(s) rebound"
+                        resultLine = (source == 0 ? $"The scale of '{name}' baked into the FBX; {outcome.rebound.Count} scene/prefab file(s) updated to show it as before"
+                            : $"The scale of '{name}' baked into its mesh; {outcome.rebound.Count} scene/prefab file(s) rebound")
                             + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
                         Context?.RefreshShown();
                     }
