@@ -356,6 +356,26 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { a, b, facade, annex }, ProbeSceneStructure.Analyse(nodes, settings).Rooms.Select(room => room.node));
         }
 
+        // A found room round a room the rules name (a Shell holding the Lobby) would calculate the named room twice: it is the
+        // named room's building, no room. A found room beside the named one stays a room.
+        [Test]
+        public void AFoundRoomHoldingANamedRoomIsNoRoom()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int lobby = Room(nodes, "Area_1_1_Lobby", level, new Vector3(0f, 0f, 0f), 6f, 6f, named: true);
+            int shell = Room(nodes, "Shell", level, new Vector3(1f, 0f, 0f), 10f, 9f);
+            int annex = Room(nodes, "Annex", level, new Vector3(40f, 0f, 0f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            CollectionAssert.AreEqual(new[] { lobby, annex }, report.Rooms.Select(room => room.node));
+            CollectionAssert.Contains(report.Strays, shell);
+            var problem = report.Problems.Single(issue => issue.kind == ProbeStructureProblemKind.NotRoom);
+            CollectionAssert.AreEqual(new[] { shell }, problem.nodes);
+            Assert.IsFalse(report.Problems.Any(issue => issue.kind == ProbeStructureProblemKind.Overlap), "No room is doubled");
+        }
+
         // In a small scene, a named background around two found rooms is still their surroundings, not a room they are parts of
         // (Codex, PR 879): both are kept, though three rooms are too few to drop a background.
         [Test]

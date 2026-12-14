@@ -110,7 +110,10 @@ namespace SashaRX.UnityMeshLab
                         PickFoundRoom(i == foundRoomPicked ? -1 : i, false);
                     }
                     if (UiActions.Row("Frame", "Pick the room and frame it in the Scene view", UiTheme.RowButtonWidth))
+                    {
+                        UiKeys.Claim(FoundRoomKeys);
                         PickFoundRoom(i, true);
+                    }
                 }
             }
             if (rooms.Count > listed)

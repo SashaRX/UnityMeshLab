@@ -478,13 +478,13 @@ namespace SashaRX.UnityMeshLab
             StartCalculationWith(UnnamedFoundRooms());
         }
 
-        // The found rooms no zone of the scene holds, each by the boxes of its shape under its found name: out of the excluded
-        // boxes and out of every zone's box (ProbeRoomFinder.Unnamed), and with inVolume in the calculation's volume. A zone that
-        // MatchZones takes as a group (its box holds other zones) still owns the geometry in its box: the scene's rules file
-        // it under that zone, so a room found there has none of its own and is the zone's to calculate. A piece of a room taken
-        // that stands in a zone's box is left to the zone: a found room never doubles a room the scene has. Calculate, Calculate
-        // These Rooms and Save as Rooms Area take the same. None: an empty list.
-        List<(string room, Bounds box)> UnnamedFoundRooms(bool inVolume = true)
+        // The found rooms' pieces no zone of the scene holds, each box of a room's shape under the room's found name: a box whose
+        // middle stands in a zone's box is the zone's (a found room never doubles a room the scene has), the rest of the room is
+        // kept, also of a room most of which a zone holds. A zone that MatchZones takes as a group (its box holds other zones)
+        // still owns the geometry in its box: the scene's rules file it under that zone. forCalculation: also out of the excluded
+        // boxes and in the calculation's volume (Calculate); else (Calculate These Rooms, Save as Rooms Area) every piece out of
+        // the zones. None: an empty list.
+        List<(string room, Bounds box)> UnnamedFoundRooms(bool forCalculation = true)
         {
             var rooms = FoundRooms;
             var shapes = new List<(string room, Bounds box)>();
@@ -499,11 +499,15 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("Light probes: the scene's rooms were not read yet; the found rooms are left out of this calculation.");
                 return shapes;
             }
-            var outOf = scope.ExcludedBoxes.Concat(zoneOwners).ToList();
-            foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, outOf, inVolume ? scope.InVolume : null))
+            var outOf = forCalculation ? scope.ExcludedBoxes.Concat(zoneOwners).ToList() : zoneOwners.ToList();
+            for (int i = 0; i < rooms.Count; i++)
             {
+                var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<Bounds>)rooms[i].Boxes : new[] { rooms[i].Box };
+                var free = shape.Where(box => !outOf.Any(owner => owner.Contains(box.center)) && (!forCalculation || scope.InVolume(box.center))).ToList();
+                if (free.Count == 0)
+                    continue;
                 string name = FoundRoomName(i, sceneRooms.Keys);
-                shapes.AddRange(rooms[i].Boxes.Where(box => !zoneOwners.Any(zone => zone.Contains(box.center))).Select(box => (name, box)));
+                shapes.AddRange(free.Select(box => (name, box)));
             }
             return shapes;
         }

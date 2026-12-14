@@ -143,7 +143,8 @@ namespace SashaRX.UnityMeshLab
         // a car or a fence filed among the rooms is no room. Off: the name alone makes it one.
         public bool FamilySize = true;
         // A found room this share of whose box lies in the rooms the rules name is a part of them (a facade, a layer filed beside
-        // the room), no room of its own. 0: off.
+        // the room), no room of its own; and one whose box holds this share of a named room's box is their building (a Shell
+        // round the Lobby and the Stairs), no room of its own either: a found room never doubles a room the rules name. 0: off.
         public float InsideNamed = .5f;
         // A found room many times larger than the others (HugeTimes) whose box holds the middles of this share of the other rooms
         // is the ground or the background around them, no room. 0: off.
@@ -636,7 +637,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             var dropped = Drop(roomOf, totals, settings);
-            foreach (int node in dropped.huge.Select(huge => huge.node).Concat(dropped.inside))
+            foreach (int node in dropped.huge.Select(huge => huge.node).Concat(dropped.inside).Concat(dropped.around))
             {
                 roomOf.Remove(node);
                 strays.Add(node);
@@ -698,7 +699,7 @@ namespace SashaRX.UnityMeshLab
 
         // The found rooms that are none: the ground or background around the rooms (huge, holding the others' middles), and
         // parts of the rooms the rules name (lying in their boxes). The rules' own rooms are never dropped.
-        private static ((int node, int holds, int of)[] huge, List<int> inside) Drop(Dictionary<int, ProbeStructureReason> roomOf,
+        private static ((int node, int holds, int of)[] huge, List<int> inside, List<int> around) Drop(Dictionary<int, ProbeStructureReason> roomOf,
             Total[] totals, ProbeStructureSettings settings)
         {
             var boxed = roomOf.Keys.Where(room => totals[room].hasBounds).OrderBy(room => room).ToList();
@@ -707,6 +708,7 @@ namespace SashaRX.UnityMeshLab
             var huge = boxed.Count < 4 ? Array.Empty<(int node, int holds, int of)>()
                 : holding.Where(pair => roomOf[pair.node] != ProbeStructureReason.Named).ToArray();
             var inside = new List<int>();
+            var around = new List<int>();
             if (settings.InsideNamed > 0f)
             {
                 // A named room around all the others is their surroundings: what lies in it is no part of it.
@@ -715,8 +717,11 @@ namespace SashaRX.UnityMeshLab
                 // Named boxes may overlap: the part of the room in any of them counts once.
                 inside.AddRange(boxed.Where(room => roomOf[room] != ProbeStructureReason.Named && huge.All(pair => pair.node != room)
                     && InsideAny(totals[room].bounds, named, settings.InsideNamed)));
+                // A found room round a named one: the named room's building, the named rooms in it already calculated.
+                around.AddRange(boxed.Where(room => roomOf[room] != ProbeStructureReason.Named && huge.All(pair => pair.node != room)
+                    && !inside.Contains(room) && named.Any(box => ShareIn(box, totals[room].bounds) >= settings.InsideNamed)));
             }
-            return (huge, inside);
+            return (huge, inside, around);
         }
 
         // The rooms many times larger than the others whose boxes hold most of the others' middles: the ground or the
@@ -744,7 +749,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         private static void Dropped(ProbeStructureReport report, IReadOnlyList<ProbeStructureNode> nodes, List<int> small,
-            ((int node, int holds, int of)[] huge, List<int> inside) dropped, ProbeStructureSettings settings)
+            ((int node, int holds, int of)[] huge, List<int> inside, List<int> around) dropped, ProbeStructureSettings settings)
         {
             string Names(IEnumerable<int> of)
             {
@@ -767,6 +772,12 @@ namespace SashaRX.UnityMeshLab
                 {
                     kind = ProbeStructureProblemKind.NotRoom, severity = ProbeStructureSeverity.Note, nodes = dropped.inside.ToList(),
                     text = $"Lying in the rooms the rules name, so read as their parts, not as rooms: {Names(dropped.inside)}.",
+                });
+            if (dropped.around.Count > 0)
+                report.Problems.Add(new ProbeStructureProblem
+                {
+                    kind = ProbeStructureProblemKind.NotRoom, severity = ProbeStructureSeverity.Note, nodes = dropped.around.ToList(),
+                    text = $"Holding rooms the rules name, so read as their building, not as rooms (no room twice): {Names(dropped.around)}.",
                 });
             if (small.Count > 0)
                 report.Problems.Add(new ProbeStructureProblem
