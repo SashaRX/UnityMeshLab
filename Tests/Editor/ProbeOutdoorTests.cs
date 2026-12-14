@@ -203,16 +203,45 @@ namespace SashaRX.UnityMeshLab.Tests
             // A kerb the player steps on, a block too high to step on, and a ramp up to that block.
             scene.Box(new Vector3(20f, 0f, 0f), new Vector3(30f, .3f, 40f), ground);
             scene.Box(new Vector3(30f, 0f, 0f), new Vector3(40f, 1.5f, 20f), ground);
-            var surface = Build(scene, NavMesh(10f));
+            var steps = new ProbeOutdoorSettings { ClimbHeight = 0f };
+            var surface = Build(scene, NavMesh(10f), settings: steps);
             Assert.IsTrue(Reachable(surface, new Vector3(15f, 0f, 5f)), "past the NavMesh's edge on the same ground");
             Assert.IsTrue(Reachable(surface, new Vector3(25f, .3f, 5f)), "on the kerb");
-            Assert.IsFalse(Reachable(surface, new Vector3(35f, 1.5f, 5f)), "on the block");
+            Assert.IsFalse(Reachable(surface, new Vector3(35f, 1.5f, 5f)), "on the block, with no climbing");
+            Assert.IsTrue(Reachable(Build(scene, NavMesh(10f)), new Vector3(35f, 1.5f, 5f)), "on the block, climbed onto from the kerb");
 
             // The ramp rises 1.2 m over 2.4 m along z, from the kerb at z 22.4 to the block's edge at z 20.
             scene.Quad(new Vector3(30f, .3f, 22.4f), new Vector3(40f, .3f, 22.4f), new Vector3(40f, 1.5f, 20f), new Vector3(30f, 1.5f, 20f), ground);
             scene.Box(new Vector3(30f, 0f, 22.4f), new Vector3(40f, .3f, 40f), ground);
-            var ramped = Build(scene, NavMesh(10f));
+            var ramped = Build(scene, NavMesh(10f), settings: steps);
             Assert.IsTrue(Reachable(ramped, new Vector3(35f, 1.5f, 5f)), "on the block, up the ramp");
+        }
+
+        // An open container on a trailer (Level_Plan's Cargo_Open_Through_Green_01): its floor 1.85 m up, its doors open at
+        // one end. The player climbs in through the doors; not through its walls, and not onto a ledge higher than the climb.
+        [Test]
+        public void ThePlayerClimbsIntoAnOpenContainerButNotThroughItsWalls()
+        {
+            var scene = Ground(out int ground);
+            int box = scene.Source("", false, "Container", 6f, .1f);
+            // Floor x 20..26, z 18..20.4, 1.85 m up on the trailer; walls on both long sides and the far end; roof at 4.4 m.
+            scene.Box(new Vector3(20f, 0f, 18f), new Vector3(26f, 1.85f, 20.4f), box);
+            scene.Box(new Vector3(20f, 1.85f, 17.9f), new Vector3(26f, 4.4f, 18f), box);
+            scene.Box(new Vector3(20f, 1.85f, 20.4f), new Vector3(26f, 4.4f, 20.5f), box);
+            scene.Box(new Vector3(25.9f, 1.85f, 18f), new Vector3(26f, 4.4f, 20.4f), box);
+            scene.Box(new Vector3(20f, 4.4f, 17.9f), new Vector3(26f, 4.5f, 20.5f), box);
+            // A wall 2.6 m tall with its top wide enough to stand on: past the climb.
+            scene.Box(new Vector3(30f, 0f, 30f), new Vector3(36f, 2.6f, 33f), ground);
+
+            var surface = Build(scene, NavMesh(10f));
+            Assert.IsTrue(Reachable(surface, new Vector3(23f, 1.85f, 19.2f)), "in the container, through its open doors");
+            Assert.IsFalse(Reachable(surface, new Vector3(33f, 2.6f, 31.5f)), "on top of a ledge higher than the climb");
+            Assert.IsFalse(Reachable(Build(scene, NavMesh(10f), settings: new ProbeOutdoorSettings { ClimbHeight = 0f }), new Vector3(23f, 1.85f, 19.2f)),
+                "no climbing: steps alone");
+
+            // Its doors shut: a wall at the near end too, and nothing leads in.
+            scene.Box(new Vector3(20f, 1.85f, 18f), new Vector3(20.1f, 4.4f, 20.4f), box);
+            Assert.IsFalse(Reachable(Build(scene, NavMesh(10f)), new Vector3(23f, 1.85f, 19.2f)), "behind shut doors");
         }
 
         [Test]

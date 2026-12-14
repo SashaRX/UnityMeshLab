@@ -14,6 +14,10 @@ namespace SashaRX.UnityMeshLab
         public float ColumnSize = .5f;
         public float PoseHeight = 1.7f;
         public float StepHeight = .4f;
+        // A ledge up to this height over the floor beside it the player climbs onto (and drops from): the floor of a container
+        // on a trailer, a loading dock, a low wall. Only where the body fits over the ledge and nothing walls the way. 0: steps
+        // alone. A climb no higher than LevelGap adds no level of its own.
+        public float ClimbHeight = 2f;
         // Steepest ground the player stands on, degrees from the horizontal.
         public float MaxSlope = 45f;
         // A NavMesh triangle marks the floor of its column within this height of it.
@@ -935,6 +939,21 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
+        // A climb between two neighbouring floors further apart in height than a step: up to ClimbHeight, with the body's
+        // half over the ledge under the lower floor's ceiling, and nothing walling the way over the ledge at the upper floor.
+        private static bool Climbs(ProbeGeometryIndex colliders, ProbeOutdoorSpan a, ProbeOutdoorSpan b, Vector3 start, Vector3 end, ProbeOutdoorSettings settings)
+        {
+            float rise = b.floor - a.floor;
+            if (!(settings.ClimbHeight > settings.StepHeight) || Mathf.Abs(rise) > settings.ClimbHeight)
+                return false;
+            var (low, high) = rise > 0f ? (a, b) : (b, a);
+            if (low.ceiling < high.floor + settings.PoseHeight * .5f || high.ceiling - high.floor < settings.PoseHeight)
+                return false;
+            start.y = high.floor;
+            end.y = high.floor;
+            return !Walled(colliders, start, end, settings);
+        }
+
         // The height between two neighbouring floors may differ from where the slope of either leads by the step height.
         private static bool IsStep(ProbeOutdoorSpan a, ProbeOutdoorSpan b, float dx, float dz, ProbeOutdoorSettings settings)
         {
@@ -1198,11 +1217,14 @@ namespace SashaRX.UnityMeshLab
                 var b = Spans[i];
                 if (b.reachable || _blocked[i])
                     continue;
-                if (!IsStep(a, b, dx, dz, settings))
-                    continue;
-                start.y = a.floor;
-                end.y = b.floor;
-                if (Walled(colliders, start, end, settings))
+                if (IsStep(a, b, dx, dz, settings))
+                {
+                    start.y = a.floor;
+                    end.y = b.floor;
+                    if (Walled(colliders, start, end, settings))
+                        continue;
+                }
+                else if (!Climbs(colliders, a, b, start, end, settings))
                     continue;
                 Spans[i].reachable = true;
                 ReachableCount++;

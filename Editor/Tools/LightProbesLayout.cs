@@ -448,6 +448,8 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Open ground: 1 Start", () =>
             {
                 state.outdoorSpacing = Tune("Grid step, m", "No two probes of the open ground further apart than this", state.outdoorSpacing, 4f, 32f);
+                state.outdoorClimb = Tune("Climb height, m", "The highest ledge the player climbs onto from the ground beside it (a container on a trailer, "
+                    + "a loading dock), so its floor gets probes; a ledge walled off by colliders stays out. 0: steps alone", state.outdoorClimb, 0f, 3f);
                 state.outdoorRefine = UiFields.Check("Extra where light changes",
                     "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge) and by the ways into rooms", state.outdoorRefine);
             }, "The sparse start: probes where the light changes and over the rest of the ground");

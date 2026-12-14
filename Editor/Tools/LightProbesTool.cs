@@ -76,6 +76,8 @@ namespace SashaRX.UnityMeshLab
             // Open space: the most metres between two probes of the open ground. A new name: the lattice step it replaces
             // meant another thing, and its saved value is not taken over.
             public float outdoorSpacing = new ProbeOutdoorSettings().MaxSpacing;
+            // Open space: the highest ledge the player climbs onto (a container on a trailer); 0: steps alone.
+            public float outdoorClimb = new ProbeOutdoorSettings().ClimbHeight;
             // Open space: the share of the player's places allowed to fail, and the most probes (0: no budget).
             public float outdoorTarget = new ProbeOutdoorSettings().TargetBadShare * 100f;
             public int outdoorBudget;
@@ -125,7 +127,7 @@ namespace SashaRX.UnityMeshLab
             public bool OutdoorIsDefault()
             {
                 var fresh = new State();
-                return Mathf.Approximately(outdoorSunTolerance, fresh.outdoorSunTolerance) && Mathf.Approximately(outdoorSkyTolerance, fresh.outdoorSkyTolerance)
+                return Mathf.Approximately(outdoorClimb, fresh.outdoorClimb) && Mathf.Approximately(outdoorSunTolerance, fresh.outdoorSunTolerance) && Mathf.Approximately(outdoorSkyTolerance, fresh.outdoorSkyTolerance)
                     && Mathf.Approximately(outdoorRoundSpacing, fresh.outdoorRoundSpacing) && outdoorMaxRounds == fresh.outdoorMaxRounds
                     && outdoorSunGapPasses == fresh.outdoorSunGapPasses && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
                     && outdoorPrune == fresh.outdoorPrune
@@ -136,6 +138,7 @@ namespace SashaRX.UnityMeshLab
             public ProbeOutdoorSettings OutdoorSettings() => new ProbeOutdoorSettings
             {
                 MaxSpacing = Mathf.Max(2f, outdoorSpacing),
+                ClimbHeight = Mathf.Max(0f, outdoorClimb),
                 TargetBadShare = Mathf.Clamp(outdoorTarget, 0f, 100f) / 100f,
                 MaxProbes = Mathf.Max(0, outdoorBudget),
                 GlassIsolates = glassIsolates,
@@ -169,6 +172,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var fresh = new State();
                 outdoorSpacing = fresh.outdoorSpacing;
+                outdoorClimb = fresh.outdoorClimb;
                 outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
                 outdoorRefine = fresh.outdoorRefine;
@@ -199,6 +203,7 @@ namespace SashaRX.UnityMeshLab
                 lightSources = fresh.lightSources;
                 bakeryLights = fresh.bakeryLights;
                 outdoorSpacing = fresh.outdoorSpacing;
+                outdoorClimb = fresh.outdoorClimb;
                 outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
                 outdoorRefine = fresh.outdoorRefine;
