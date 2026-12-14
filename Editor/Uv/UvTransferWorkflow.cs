@@ -307,9 +307,7 @@ namespace SashaRX.UnityMeshLab
         int setupRendererSelectionId = -1;
         bool setupSelectionHasRenderers;
         int setupStandaloneSelectionId = -1;
-        int setupStandaloneMeshCount;
         List<(GameObject go, int lodIndex)> setupStandaloneSiblings;
-        int setupStandaloneParentCount = -1;
         readonly List<(GameObject go, int lodIndex, int rendererCount, int triangleCount)> cachedSetupDetectedLods =
             new List<(GameObject, int, int, int)>();
 

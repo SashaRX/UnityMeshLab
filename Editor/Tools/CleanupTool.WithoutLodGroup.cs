@@ -12,12 +12,6 @@ namespace SashaRX.UnityMeshLab
 {
     public partial class CleanupTool
     {
-        // The meshes a model without a LODGroup would take from the selection and from its parent,
-        // read once per selection, not on every repaint.
-        int standaloneSelectionId = -1;
-        int standaloneSelectionMeshes;
-        int standaloneParentMeshes;
-
         /// <summary>
         /// The model the tab works on: the LODGroup's object, or without one the object whose meshes
         /// it shows (the mesh itself when one is shown alone); null when nothing is shown.
@@ -47,6 +41,11 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             var (meshes, _) = StandaloneSelection(selected);
+            if (meshes < 0)
+            {
+                UiStatus.Line(UiState.Running, "Counting the meshes under '" + selected.name + "'…");
+                return;
+            }
             if (meshes == 0)
             {
                 UiEmptyState.Draw("No meshes under '" + selected.name + "'",
@@ -115,18 +114,15 @@ namespace SashaRX.UnityMeshLab
             GUIUtility.ExitGUI();
         }
 
-        // The meshes a model without a LODGroup takes from the selection and from its parent.
+        // The meshes a model without a LODGroup takes from the selection and from its parent; -1 while counted
+        // (StandaloneRendererCount, a few objects a tick: a level's root took 140–310 ms of a frame).
         (int meshes, int parentMeshes) StandaloneSelection(GameObject selected)
         {
-            int id = selected != null ? selected.GetInstanceID() : -1;
-            if (id != standaloneSelectionId)
-            {
-                standaloneSelectionId = id;
-                standaloneSelectionMeshes = UvToolContext.StandaloneRenderers(selected).Count;
-                var parent = selected != null ? selected.transform.parent : null;
-                standaloneParentMeshes = parent != null ? UvToolContext.StandaloneRenderers(parent.gameObject).Count : 0;
-            }
-            return (standaloneSelectionMeshes, standaloneParentMeshes);
+            var parent = selected != null ? selected.transform.parent : null;
+            return (StandaloneRendererCount.Of(selected, RepaintAfterCount),
+                    parent != null ? StandaloneRendererCount.Of(parent.gameObject, RepaintAfterCount) : 0);
         }
+
+        void RepaintAfterCount() => requestRepaint?.Invoke();
     }
 }
