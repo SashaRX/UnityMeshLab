@@ -453,8 +453,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (state.roomsFromGeometry)
             {
-                calculateAfterSpace = true;
-                StartSpaceRunNow();
+                StartSpaceRunNow(true);
                 return;
             }
             StartCalculationWith(null);
@@ -726,13 +725,17 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun(StartSpaceRunNow);
+            RefreshBeforeRun(() => StartSpaceRunNow(false));
         }
 
-        void StartSpaceRunNow()
+        // forCalculate: the read is Calculate's first part, its rooms calculated after it; set with each read that starts, so a
+        // plain Find Rooms after a Calculate that never started reads the whole scene.
+        void StartSpaceRunNow(bool forCalculate)
         {
+            calculateAfterSpace = false;
             if (!MayStartNow())
                 return;
+            calculateAfterSpace = forCalculate;
             SetStatus("", false);
             spaceRunScene = SceneManager.GetActiveScene();
             spaceChangedInRead = false;
