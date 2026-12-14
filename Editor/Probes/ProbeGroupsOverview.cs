@@ -12,6 +12,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeGroupInfo
     {
         public LightProbeGroup group;
+        // The group's name and path as they were read: Describe, on a worker, names the groups a group shares probes with.
+        public string name;
         public string path;
         // Baked: the component on and its GameObject active in the Hierarchy.
         public bool active;
@@ -35,33 +37,70 @@ namespace SashaRX.UnityMeshLab
 
         public static bool IsActive(LightProbeGroup group) => group.enabled && group.gameObject.activeInHierarchy;
 
-        // Every LightProbeGroup of the scene, inactive ones too, in Hierarchy order, with its probes in world space.
+        // Every LightProbeGroup of the scene, inactive ones too, in Hierarchy order, with its probes in world space. In one call:
+        // GroupsSteps run to their end, then Describe.
         public static List<ProbeGroupInfo> Read(Scene scene, IReadOnlyList<(string room, Bounds box)> rooms)
         {
-            var groups = new List<ProbeGroupInfo>();
-            if (!scene.IsValid() || !scene.isLoaded)
-                return groups;
-            foreach (var root in scene.GetRootGameObjects())
-            {
-                foreach (var group in root.GetComponentsInChildren<LightProbeGroup>(true))
-                {
-                    var transform = group.transform;
-                    var positions = (group.probePositions ?? Array.Empty<Vector3>()).Select(transform.TransformPoint).ToArray();
-                    groups.Add(new ProbeGroupInfo
-                    {
-                        group = group,
-                        path = ProbeSceneCapture.PathOf(transform),
-                        active = IsActive(group),
-                        positions = positions,
-                        bounds = BoundsOf(positions, transform.position),
-                    });
-                }
-            }
+            List<ProbeGroupInfo> groups = null;
+            ProbeSceneStructureReader.RunToEnd(GroupsSteps(scene, read => groups = read));
             Describe(groups, rooms);
             return groups;
         }
 
-        // The rooms each group's probes stand in, and the probes active groups share: only they are baked.
+        // The scene's groups in the short steps of a job's sliced stage: a root's components a step, then a group's probes a step.
+        // take gets them at the end, not yet described: Describe and Duplicates are pure data, for a worker. A group destroyed
+        // between two steps is passed over.
+        public static IEnumerator<float> GroupsSteps(Scene scene, Action<List<ProbeGroupInfo>> take)
+        {
+            var groups = new List<ProbeGroupInfo>();
+            if (!scene.IsValid() || !scene.isLoaded)
+            {
+                take(groups);
+                yield break;
+            }
+            // Each group once, in the order first found: one moved under a root read later is not listed twice.
+            var found = new List<LightProbeGroup>();
+            var seen = new HashSet<LightProbeGroup>();
+            var roots = scene.GetRootGameObjects();
+            for (int index = 0; index < roots.Length; index++)
+            {
+                if (roots[index] != null)
+                    found.AddRange(roots[index].GetComponentsInChildren<LightProbeGroup>(true).Where(seen.Add));
+                yield return .5f * (index + 1f) / roots.Length;
+            }
+            for (int i = 0; i < found.Count; i++)
+            {
+                var group = found[i];
+                // Destroyed, or moved to another scene between two steps: not this scene's.
+                if (group != null && group.gameObject.scene == scene)
+                    groups.Add(InfoOf(group));
+                yield return .5f + .5f * (i + 1f) / found.Count;
+            }
+            take(groups);
+        }
+
+        // Whether every group read is still in the scene it was read from: one moved to another scene since is not that scene's.
+        public static bool StillIn(Scene scene, IReadOnlyList<ProbeGroupInfo> groups) =>
+            groups.All(info => info.group == null || info.group.gameObject.scene == scene);
+
+        // A group as the list keeps it: everything a worker reads of it, read here on the main thread.
+        private static ProbeGroupInfo InfoOf(LightProbeGroup group)
+        {
+            var transform = group.transform;
+            var positions = (group.probePositions ?? Array.Empty<Vector3>()).Select(transform.TransformPoint).ToArray();
+            return new ProbeGroupInfo
+            {
+                group = group,
+                name = group.name,
+                path = ProbeSceneCapture.PathOf(transform),
+                active = IsActive(group),
+                positions = positions,
+                bounds = BoundsOf(positions, transform.position),
+            };
+        }
+
+        // The rooms each group's probes stand in, and the probes active groups share: only they are baked. Pure data: safe on a
+        // worker.
         public static void Describe(IReadOnlyList<ProbeGroupInfo> groups, IReadOnlyList<(string room, Bounds box)> rooms)
         {
             foreach (var info in groups)
@@ -133,7 +172,7 @@ namespace SashaRX.UnityMeshLab
                     info.sharedWithOthers++;
                 others.UnionWith(foreign);
             }
-            info.overlapsWith = others.OrderBy(other => other).Select(other => groups[other].group != null ? groups[other].group.name : groups[other].path).ToList();
+            info.overlapsWith = others.OrderBy(other => other).Select(other => groups[other].name ?? groups[other].path).ToList();
         }
 
         // The probes in the cell of a position and in the 26 around it.
