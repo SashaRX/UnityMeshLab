@@ -65,6 +65,65 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AFoundRoomIsNeverCalculatedUnderASceneRoomsName()
+        {
+            // A scene room named as a found room would be: the run would take its box and geometry for the found room's shape.
+            Assert.AreEqual("Found room 3", LightProbesTool.FoundRoomName(2, new HashSet<string> { "Kitchen" }));
+            Assert.AreEqual("Found room 3 (2)", LightProbesTool.FoundRoomName(2, new HashSet<string> { "Found room 3" }));
+            Assert.AreEqual("Found room 3 (3)", LightProbesTool.FoundRoomName(2, new HashSet<string> { "Found room 3", "Found room 3 (2)" }));
+            Assert.AreEqual("Found room 1", LightProbesTool.FoundRoomName(0, null));
+        }
+
+        // The found rooms are named by their order by area: when a change of the geometry turns two round, a probe goes with
+        // the room it stands in, not with the name it was stored under.
+        [Test]
+        public void AFoundRoomsProbeGoesWithTheRoomItStandsIn()
+        {
+            var rooms = new List<(string room, Bounds box)>
+            {
+                ("Found room 1", new Bounds(new Vector3(10f, 1.5f, 0f), new Vector3(6f, 3f, 6f))),
+                ("Found room 2", new Bounds(Vector3.up * 1.5f, new Vector3(4f, 3f, 4f))),
+                ("Found room 2", new Bounds(new Vector3(0f, 1.5f, 3f), new Vector3(2f, 3f, 2f))),
+            };
+            Assert.AreEqual("Found room 2", LightProbesTool.BoxRoomAt(rooms, "Found room 1", new Vector3(0f, 1f, 0f)), "stored under the other room's name");
+            Assert.AreEqual("Found room 2", LightProbesTool.BoxRoomAt(rooms, "Found room 2", new Vector3(0f, 1f, 3.5f)), "in the second box of its shape");
+            Assert.AreEqual("Found room 1", LightProbesTool.BoxRoomAt(rooms, null, new Vector3(10f, 1f, 1f)));
+            Assert.IsNull(LightProbesTool.BoxRoomAt(rooms, "Found room 1", new Vector3(30f, 1f, 0f)), "in no room: the caller keeps the stored name");
+            Assert.IsTrue(LightProbesTool.IsFoundRoomName("Found room 3 (2)"));
+            Assert.IsFalse(LightProbesTool.IsFoundRoomName("Area_Kitchen"));
+        }
+
+        [Test]
+        public void ARoomNoNameHoldsIsCalculatedUnlessExcludedOrOutsideTheVolume()
+        {
+            ProbeFoundRoom At(float x) => new ProbeFoundRoom { Box = new Bounds(new Vector3(x, 1.5f, 0f), new Vector3(4f, 3f, 4f)) };
+            var rooms = new List<ProbeFoundRoom> { At(0f), At(10f), At(20f), At(30f) };
+            var matches = new[]
+            {
+                new ProbeRoomZoneMatch { zone = "Area_Hall", share = 1f, zones = 1, keys = new[] { "Area_Hall" } },
+                default, default, default,
+            };
+            var excluded = new[] { new Bounds(new Vector3(20f, 1.5f, 0f), new Vector3(6f, 6f, 6f)) };
+
+            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, ProbeRoomFinder.Unnamed(rooms, matches),
+                "Every room in no zone is calculated: the names only label what the geometry holds.");
+            CollectionAssert.AreEqual(new[] { 1 }, ProbeRoomFinder.Unnamed(rooms, matches, excluded, point => point.x < 25f),
+                "A room in an excluded box or past the calculation's volume is left out.");
+
+            // An L of two boxes whose bounds' middle stands in an excluded box while most of the room is out of it.
+            var ell = new ProbeFoundRoom
+            {
+                Boxes = { new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(10f, 3f, 4f)), new Bounds(new Vector3(4f, 1.5f, 6f), new Vector3(2f, 3f, 8f)) },
+            };
+            ell.Box = ell.Boxes[0];
+            ell.Box.Encapsulate(ell.Boxes[1]);
+            var corner = new[] { new Bounds(new Vector3(0f, 1.5f, 5f), new Vector3(12f, 6f, 4f)) };
+            Assert.IsTrue(corner[0].Contains(ell.Box.center));
+            CollectionAssert.AreEqual(new[] { 0 }, ProbeRoomFinder.Unnamed(new List<ProbeFoundRoom> { ell }, new ProbeRoomZoneMatch[1], corner),
+                "Most of the room is out of the box: it is calculated.");
+        }
+
+        [Test]
         public void ARoomOverTwoZonesKeepsBothZonesKeys()
         {
             var cells = Rect(0, 0, 12, 12).ToList();   // one room 6 × 6 m, half in each zone

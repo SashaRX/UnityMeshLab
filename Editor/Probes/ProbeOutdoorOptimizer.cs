@@ -421,6 +421,26 @@ namespace SashaRX.UnityMeshLab
             return lookup;
         }
 
+        // A line through the barrier that goes on through the object's own geometry (own): only another wall stops it, however
+        // close to the object's own surface. With no geometry of its own the pass's one filter; with some, the barrier less the
+        // object's sources as a managed filter built once per object.
+        internal static bool RayPastOwn(ProbeGeometryIndex geometry, Vector3 from, Vector3 direction, float distance, ProbeSourceFilter barrier,
+            HashSet<int> own, out ProbeSurfaceHit hit)
+        {
+            Func<int, bool> others = null;
+            return RayPastOwn(geometry, from, direction, distance, barrier, own, ref others, out hit);
+        }
+
+        // others: the filter of the object's lines, built by its first line and kept by the caller for the rest (Place.ownRays).
+        internal static bool RayPastOwn(ProbeGeometryIndex geometry, Vector3 from, Vector3 direction, float distance, ProbeSourceFilter barrier,
+            HashSet<int> own, ref Func<int, bool> others, out ProbeSurfaceHit hit)
+        {
+            if (own == null || own.Count == 0)
+                return geometry.Ray(from, direction, distance, out hit, barrier);
+            others ??= barrier == null ? source => !own.Contains(source) : source => !own.Contains(source) && barrier.Accepts(source);
+            return geometry.Ray(from, direction, distance, out hit, others);
+        }
+
         private void MeasurePlace(Place place, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup)
         {
             place.inside = false;

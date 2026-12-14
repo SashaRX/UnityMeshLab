@@ -237,7 +237,8 @@ namespace SashaRX.UnityMeshLab
         private static GameObject FoundById(ProbeAreaObject item, Dictionary<string, GameObject> byId) =>
             !string.IsNullOrEmpty(item.id) && byId.TryGetValue(item.id, out var found) ? found : null;
 
-        private static Transform FindByPath(Scene scene, string path)
+        // The object at a Hierarchy path (ProbeSceneCapture.PathOf), the first of a name at each level; null when none is there.
+        internal static Transform FindByPath(Scene scene, string path)
         {
             var names = path.Split('/');
             var current = scene.GetRootGameObjects().Select(root => root.transform).FirstOrDefault(root => root.name == names[0]);

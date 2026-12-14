@@ -167,6 +167,9 @@ namespace SashaRX.UnityMeshLab
         public double Seconds;
         // Set by a run of an open space, which has no zones, no voxel space and no layout: what it read and found instead.
         public ProbeOutdoorRun Outdoor;
+        // A read of where the player can be alone (ProbeRun.PlayerSpace): the places where the player can be and their kinds, the rooms'
+        // material; no probe, no check, nothing to take into the draft or to save as a report of probes.
+        public bool SpaceOnly;
         // A calculation of rooms that went on to the open space around them (ProbeRun.Calculation): the open space's own result
         // and the rooms' as they came out. Its candidates, links, places and notes are both halves'; Outdoor stays null.
         public ProbeRunResult OpenSpace;
@@ -229,6 +232,8 @@ namespace SashaRX.UnityMeshLab
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
         private Vector3[] _openingProbes = Array.Empty<Vector3>();
         private bool _oneStreet;
+        // A read of where the player can be alone (PlayerSpace): it stops once the places are classified.
+        private bool _spaceOnly;
         private Transform[] _within;
         private IEnumerator<string> _steps;
         private bool _locked;
@@ -255,12 +260,17 @@ namespace SashaRX.UnityMeshLab
 
         // The rooms of the scene by their keys with their boxes, the rooms given by a box among them (a scene's room of the
         // name first).
-        private Dictionary<string, Bounds> SceneZones()
+        private Dictionary<string, Bounds> SceneZones() => SceneZones(out _);
+
+        // shapesOf: the boxes of each room given by boxes that was taken (none of the scene's rooms has its name).
+        private Dictionary<string, Bounds> SceneZones(out Dictionary<string, List<Bounds>> shapesOf)
         {
+            shapesOf = new Dictionary<string, List<Bounds>>();
             var zones = ProbeSceneCapture.Zones(_scene, _rules);
             if (_boxRooms != null)
             {
                 var around = new Dictionary<string, Bounds>();
+                var shapes = new Dictionary<string, List<Bounds>>();
                 foreach (var (room, box) in _boxRooms)
                 {
                     if (around.TryGetValue(room, out var bounds))
@@ -268,10 +278,18 @@ namespace SashaRX.UnityMeshLab
                     else
                         bounds = box;
                     around[room] = bounds;
+                    if (!shapes.TryGetValue(room, out var shape))
+                        shapes[room] = shape = new List<Bounds>();
+                    shape.Add(box);
                 }
+                // In the volume by the boxes of its shape, as the tab chose it (ProbeRoomFinder.Unnamed): an L-shaped room's
+                // bounds may have their middle past an L-shaped volume.
                 foreach (var pair in around)
-                    if (!zones.ContainsKey(pair.Key) && (_rules.Areas == null || _rules.Areas.InVolume(pair.Value.center)))
+                    if (!zones.ContainsKey(pair.Key) && (_rules.Areas == null || ProbeRoomFinder.MostlyWhere(shapes[pair.Key], _rules.Areas.InVolume)))
+                    {
                         zones.Add(pair.Key, pair.Value);
+                        shapesOf.Add(pair.Key, shapes[pair.Key]);
+                    }
             }
             return zones;
         }
@@ -281,6 +299,16 @@ namespace SashaRX.UnityMeshLab
         // as Unity will join them; null: none.
         // oneStreet: the run is of one street area the user picked (the rules hold it): its region, not the level's NavMesh.
         // openings: of the rooms' probes, those at an opening (OpeningPurpose); points in the rooms by them are checked too.
+        // Where the player can be in the whole scene and nothing more: the open space read with the rules given (for the rooms found in the
+        // geometry: no rooms named), the places the player can be, what covers them, their kinds and the walls between rooms. No
+        // probe is placed or checked: its result is SpaceOnly, the rooms' material and never a placement to look at or take.
+        public static ProbeRun PlayerSpace(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings)
+        {
+            var run = Outdoor(scene, rules, settings, Enumerable.Empty<Transform>(), null);
+            run._spaceOnly = true;
+            return run;
+        }
+
         public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
             ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false, IEnumerable<Vector3> openings = null) =>
             new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
@@ -697,6 +725,9 @@ namespace SashaRX.UnityMeshLab
 
         // What the moving objects' probes are: at the centres of their renderers that are not baked, or at the sides of their
         // leaves that take part in the bake.
+        private static string SkippedCollidersNote(int skipped)
+            => $"Colliders of a kind that is not read (terrain, wheel): {skipped}. Ground made of them is missing here.";
+
         private static string MovingNote(List<ProbeMovingCentre> centres, string kept) =>
             $"Moving objects: {centres.Count} probes at the sides of their leaves that take part in the bake (Contribute GI: a probe at the centre would be "
             + "in the leaf's shade), " + kept + " The other moving objects get no probe in them: their points are checked as the player's are.";
@@ -733,13 +764,17 @@ namespace SashaRX.UnityMeshLab
             navMesh.AddRange(unwalkable.Where(triangle => triangle.Bounds.Intersects(regionBox)));
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
             // The moving leaves over the region and in no room's box: their sides are the open space's; fixed, as the rooms' probes.
-            var centres = ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing)
+            var centres = (_spaceOnly ? new List<ProbeMovingCentre>() : ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing))
                 .Where(centre => centre.side && region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.ContainsXZ(centre.position)
                     && centre.position.y >= box.min.y && centre.position.y <= box.max.y)).ToList();
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
             // The boxes of the rooms calculated before the open space in this run: what their calculation left is the open space's.
-            var sceneZones = _zones != null && _zones.Length > 0 ? SceneZones() : null;
-            var calculated = sceneZones == null ? new List<Bounds>() : _zones.Where(sceneZones.ContainsKey).Select(name => sceneZones[name]).ToList();
+            // A room given by boxes by the boxes of its shape, not their bounds: an L-shaped room round a room not calculated
+            // leaves that room's places closed.
+            Dictionary<string, List<Bounds>> shapesOf = null;
+            var sceneZones = _zones != null && _zones.Length > 0 ? SceneZones(out shapesOf) : null;
+            var calculated = sceneZones == null ? new List<Bounds>() : _zones.Where(sceneZones.ContainsKey)
+                .SelectMany(name => shapesOf.TryGetValue(name, out var shape) ? shape : new List<Bounds> { sceneZones[name] }).ToList();
             var roomProbes = _roomProbes;
             var token = _cancel.Token;
             var work = Task.Run(() =>
@@ -754,11 +789,16 @@ namespace SashaRX.UnityMeshLab
                 surface.OpenWithoutRoomProbes(roomProbes, calculated, token);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
-                _stage = "the sun's shadow";
-                surface.MarkSun(geometry, snapshot.Sources, settings, token);
+                if (!_spaceOnly)
+                {
+                    _stage = "the sun's shadow";
+                    surface.MarkSun(geometry, snapshot.Sources, settings, token);
+                }
                 _stage = "the kinds of places";
                 surface.Classify(geometry, snapshot.Sources, settings, token);
                 surface.MarkRoomWalls(stops, settings, token);
+                if (_spaceOnly)
+                    return (geometry: geometry, surface: surface, candidates: new List<ProbeCandidate>(), placed: default(ProbeOutdoorPlacement.Counts));
                 _stage = "probes where the light changes";
                 // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
                 // Without geometry nothing is measured: the probes where the light changes stay.
@@ -776,6 +816,23 @@ namespace SashaRX.UnityMeshLab
             while (!work.IsCompleted)
                 yield return null;
             var found = work.GetAwaiter().GetResult();
+            if (_spaceOnly)
+            {
+                // A cancel after the worker ended: no read is handed over, no search for rooms follows it.
+                token.ThrowIfCancellationRequested();
+                var read = new ProbeLayoutReport();
+                read.Notes.Add($"Player space: the open space of the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m, read for its rooms. No probe placed.");
+                read.Notes.AddRange(found.surface.Notes);
+                if (colliders.Skipped > 0)
+                    read.Notes.Add(SkippedCollidersNote(colliders.Skipped));
+                Result = new ProbeRunResult
+                {
+                    // Only the places are kept: the geometry and the colliders, the scene's whole, are not held with the rooms.
+                    ScenePath = _scene.path, Zones = _zones, Layout = read, SpaceOnly = true,
+                    Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built },
+                };
+                yield break;
+            }
             var measured = new ProbeLayoutReport();
             foreach (string step in MeasureOutdoor(found.surface, found.geometry, snapshot.Sources, settings, found.candidates, measured, fixedProbes))
                 yield return step;
@@ -806,7 +863,7 @@ namespace SashaRX.UnityMeshLab
             layout.MaxLeak = measured.MaxLeak;
             layout.MeanLeak = measured.MeanLeak;
             if (colliders.Skipped > 0)
-                layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
+                layout.Notes.Add(SkippedCollidersNote(colliders.Skipped));
             var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
             if (accepted.Length == 0)
                 layout.Notes.Add(found.surface.Spans.Length == 0 ? "No ground with room to stand was found under the region."
@@ -963,13 +1020,23 @@ namespace SashaRX.UnityMeshLab
             usage == LightProbeUsage.BlendProbes || usage == LightProbeUsage.UseProxyVolume;
 
         // The objects of a scene lit by spatial probes inside a box: on and not baked into the lightmaps
-        // (no Contribute GI, or Receive GI from the probes). Each by its anchor or its bounds' middle; an object
-        // lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the box's footprint at any height (a
-        // sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the hand-placed probes' root, an
-        // Exclude area's objects and points in its boxes.
-        internal static List<(Vector3 point, string what)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
+        // (no Contribute GI, or Receive GI from the probes). An object is the renderers of one model: those under one object of
+        // the rules (ProbeSceneRules.ObjectOf) within ProbeMovingCentres.PartGap of each other and together no more than MaxSize across (a car's body, wheels and
+        // windows are one object, ProbeMovingCentres.Objects). Each renderer is checked at the middle of its own bounds, where
+        // Unity samples its light, and its object's renderers (`own`, by instance id) are no wall between that point and the
+        // probes around it: a car window's middle stands in the cabin, and its light came "from behind a wall" through the
+        // car's own glass and doors. A renderer with a probe anchor is checked at the
+        // anchor and an object lit through a Light Probe Proxy Volume by the volume's corners and middle, its model its own geometry all the same. Over the
+        // box's footprint at any height (a sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the
+        // hand-placed probes' root, an Exclude area's objects and points in its boxes.
+        internal static List<(Vector3 point, string what, int[] own)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
         {
-            var users = new List<(Vector3, string)>();
+            var users = new List<(Vector3, string, int[])>();
+            var ids = new List<int>();
+            // Where each renderer of parts is lit from: its own middle, its anchor, or its proxy volume's corners and middle.
+            var points = new List<List<(Vector3 point, string what)>>();
+            var parts = new List<(Transform root, Bounds rest, string name, List<ProbeMovingCentres.Leaf> leaves)>();
+            var none = new List<ProbeMovingCentres.Leaf>();
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var areas = rules.Areas;
             bool Over(Bounds bounds) => bounds.max.x >= box.min.x - 2f && bounds.min.x <= box.max.x + 2f && bounds.max.z >= box.min.z - 2f && bounds.min.z <= box.max.z + 2f;
@@ -985,28 +1052,44 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if (Baked(renderer))
                     continue;
-                if (usage == LightProbeUsage.UseProxyVolume)
-                {
-                    var volume = ProxyVolumeOf(renderer);
-                    if (volume != null)
-                    {
-                        foreach (var corner in ProxyCorners(volume, renderer))
-                            if (Within(corner))
-                                users.Add((corner, $"the proxy volume of {renderer.name}"));
-                        continue;
-                    }
-                }
-                var anchor = renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center;
-                if (Within(anchor))
-                    users.Add((anchor, renderer.name));
+                var lit = new List<(Vector3 point, string what)>();
+                var volume = usage == LightProbeUsage.UseProxyVolume ? ProxyVolumeOf(renderer) : null;
+                if (volume != null)
+                    lit.AddRange(ProxyCorners(volume, renderer).Select(corner => (corner, $"the proxy volume of {renderer.name}")));
+                else if (renderer.probeAnchor != null)
+                    lit.Add((renderer.probeAnchor.position, renderer.name));
+                else
+                    lit.Add((renderer.bounds.center, renderer.name));
+                // Grouped within the object the rules file it under (ProbeSceneRules.ObjectOf, the scene's root with no object
+                // containers named): a wall piece and a prop beside it under another container are never one model.
+                parts.Add((rules.ObjectOf(transform), renderer.bounds, renderer.name, none));
+                ids.Add(renderer.GetInstanceID());
+                points.Add(lit);
             }
-            // Objects of one place are one point; none in an Exclude area's box.
-            var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
+            // Unity lights each renderer from the probes around its own bounds' middle (or its anchor, or its proxy volume's
+            // points): each is checked there, with its whole object's renderers as its own geometry.
+            foreach (var (_, _, members) in ProbeMovingCentres.ObjectParts(parts))
+            {
+                var own = members.Select(member => ids[member]).ToArray();
+                foreach (int member in members)
+                    foreach (var (point, what) in points[member])
+                        if (Within(point))
+                            users.Add((point, what, own));
+            }
+            // Points of one object at one place are one point (one own set per object: the same array); objects apart keep their
+            // own points there, since each sees through other geometry. None in an Exclude area's box.
+            var kept = new Dictionary<object, ProbeOutdoorOptimizer.SpatialSet>();
+            var noOwn = new object();
             return users.Where(user =>
             {
-                if (areas != null && areas.InExcludedBox(user.Item1) || kept.Near(user.Item1))
+                if (areas != null && areas.InExcludedBox(user.Item1))
                     return false;
-                kept.Add(user.Item1);
+                object key = (object)user.Item3 ?? noOwn;
+                if (!kept.TryGetValue(key, out var near))
+                    kept[key] = near = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
+                if (near.Near(user.Item1))
+                    return false;
+                near.Add(user.Item1);
                 return true;
             }).ToList();
         }

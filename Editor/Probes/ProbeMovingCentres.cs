@@ -153,20 +153,29 @@ namespace SashaRX.UnityMeshLab
         // another, and together no more than MaxSize across, wherever the hierarchy files them; doors along a corridor stand
         // apart and stay objects of their own. The object is named by the part named first. Pure data: the root only groups.
         internal static List<(string name, Bounds rest, List<Leaf> leaves)> Objects(
+            IReadOnlyList<(Transform root, Bounds rest, string name, List<Leaf> leaves)> parts, List<string> skipped = null) =>
+            ObjectParts(parts, skipped).Select(group => (group.name, group.rest, group.members.SelectMany(member => parts[member].leaves).ToList())).ToList();
+
+        // The same objects with the parts each is made of, by their index in parts.
+        internal static List<(string name, Bounds rest, List<int> members)> ObjectParts(
             IReadOnlyList<(Transform root, Bounds rest, string name, List<Leaf> leaves)> parts, List<string> skipped = null)
         {
             var join = new DisjointSet(parts.Count);
-            for (int i = 0; i < parts.Count; i++)
-                for (int j = i + 1; j < parts.Count; j++)
+            // Root by root, swept along x: only parts whose boxes come within PartGap along x are compared (a level's thousands
+            // of objects lit by the probes, ProbeRun.ProbeUsers, are no pair by pair).
+            foreach (var root in Enumerable.Range(0, parts.Count).GroupBy(i => parts[i].root))
+            {
+                var order = root.OrderBy(i => parts[i].rest.min.x).ToArray();
+                for (int a = 0; a < order.Length; a++)
                 {
-                    if (parts[i].root != parts[j].root)
-                        continue;
-                    var near = parts[i].rest;
+                    var near = parts[order[a]].rest;
                     near.Expand(PartGap * 2f);
-                    if (near.Intersects(parts[j].rest))
-                        join.Union(i, j);
+                    for (int b = a + 1; b < order.Length && parts[order[b]].rest.min.x <= near.max.x; b++)
+                        if (near.Intersects(parts[order[b]].rest))
+                            join.Union(order[a], order[b]);
                 }
-            var objects = new List<(string name, Bounds rest, List<Leaf> leaves)>();
+            }
+            var objects = new List<(string name, Bounds rest, List<int> members)>();
             foreach (var group in Enumerable.Range(0, parts.Count).GroupBy(join.Find).OrderBy(group => group.Key))
             {
                 var members = group.ToList();
@@ -177,11 +186,11 @@ namespace SashaRX.UnityMeshLab
                 {
                     string name = parts[members[0]].name;
                     skipped?.Add($"{name} and {members.Count - 1} more: moving parts of one object, one probe at their middle");
-                    objects.Add((name, rest, members.SelectMany(member => parts[member].leaves).ToList()));
+                    objects.Add((name, rest, members));
                     continue;
                 }
                 foreach (int member in members)
-                    objects.Add((parts[member].name, parts[member].rest, parts[member].leaves));
+                    objects.Add((parts[member].name, parts[member].rest, new List<int> { member }));
             }
             return objects;
         }

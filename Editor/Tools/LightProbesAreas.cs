@@ -124,7 +124,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The rooms the job that read a scope read with it (ProbeSceneCapture.ZoneBoxes and the rooms' keys, a walk over the scene
-        // each): the room list's next reading of that scope takes them instead of walking the scene in a frame.
+        // each): the room list's next reading of that scope takes them instead of walking the scene in a frame. The boxes are of
+        // every room, the calculation's volume or not: the list keeps those in it, the found rooms are kept out of all (zoneOwners).
         sealed class ZoneRead
         {
             public ProbeAreaScope scope;
@@ -141,7 +142,7 @@ namespace SashaRX.UnityMeshLab
             var rules = ProjectRules.WithAreas(scope);
             List<(Transform zone, Bounds bounds)> boxes = null;
             List<Transform> objects = null;
-            using (var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => boxes = read))
+            using (var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => boxes = read, withinVolume: false))
             {
                 while (steps.MoveNext())
                     yield return .5f * steps.Current;
@@ -172,6 +173,8 @@ namespace SashaRX.UnityMeshLab
             zones = null;
             zoneReference = null;
             zoneTree = null;
+            // The groups are filed under the rooms of this scope: a read of them under the last one is dropped.
+            DropGroupsRead();
             groupInfos = null;
             RequestRepaint?.Invoke();
         }
@@ -257,7 +260,7 @@ namespace SashaRX.UnityMeshLab
         // another scene is active by then.
         internal void AfterAreaRead(Action start)
         {
-            var reading = areaScopeJob;
+            var reading = ViewRead();
             if (reading == null || !reading.IsRunning)
             {
                 start();
@@ -276,6 +279,9 @@ namespace SashaRX.UnityMeshLab
                     SetStatus("Another scene was opened before it could start: nothing was started. Start it again.", false);
             });
         }
+
+        // The view's read in flight, of the areas or of the probe groups (a dropped one until it is over): the strip holds one job.
+        UiJob ViewRead() => new[] { areaScopeJob, groupsJob, groupsDropped }.FirstOrDefault(job => job != null && job.IsRunning);
 
         // Counts the times the tab was left: a start waiting for a read from before is out of date.
         int deferredStarts;

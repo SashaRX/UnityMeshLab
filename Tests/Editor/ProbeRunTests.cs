@@ -371,6 +371,33 @@ namespace SashaRX.UnityMeshLab.Tests
             return zone.transform;
         }
 
+        // Rooms are found in where the player can be, not in a placement: the read places no probe, measures nothing and gives a
+        // result that cannot stand as a calculation's (Find Rooms Automatically).
+        [Test]
+        public void ThePlayerSpaceReadForRoomsPlacesNoProbe()
+        {
+            OpenGround(out _);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            using (var run = ProbeRun.PlayerSpace(scene, new ProbeSceneRules().WithoutRooms(), new ProbeOutdoorSettings()))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsTrue(result.SpaceOnly);
+                Assert.IsNotNull(result.Outdoor?.Surface);
+                Assert.IsNotEmpty(result.Outdoor.Surface.Spans);
+                Assert.IsEmpty(result.Candidates);
+                Assert.IsEmpty(result.Accepted);
+                Assert.IsNull(result.Analysis);
+                Assert.IsNull(result.Rooms);
+                Assert.IsNull(result.Geometry, "the scene's geometry is not held with the rooms");
+                Assert.IsEmpty(result.Edges);
+                Assert.IsEmpty(result.Layout.Points);
+            }
+        }
+
         [Test]
         public void OpenSpaceIsTheGroundOutsideTheRoomsWithALatticeOverIt()
         {
@@ -882,6 +909,59 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.Contains(ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList(), "Skinned_UserTest");
         }
 
+        // A model's renderers are each checked where Unity samples their light, the middle of their own bounds, and share the model's
+        // geometry as their own (a car's body and windows): none is lit through another part of the same model.
+        [Test]
+        public void AModelsRenderersLitByTheProbesShareTheirOwnGeometry()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var car = Track(new GameObject("Car_UserTest"));
+            car.transform.position = origin + new Vector3(5f, 1f, 5f);
+            foreach (var x in new[] { -1f, 0f, 1f })
+            {
+                var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                part.name = "CarPart_UserTest";
+                part.transform.SetParent(car.transform, false);
+                part.transform.localPosition = new Vector3(x, 0f, 0f);
+            }
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
+            // Each renderer where Unity samples its light, the middle of its own bounds; the whole model its own geometry.
+            Assert.AreEqual(3, users.Count);
+            foreach (float x in new[] { -1f, 0f, 1f })
+                Assert.IsTrue(users.Any(user => Vector3.Distance(car.transform.position + new Vector3(x, 0f, 0f), user.point) < 1e-4f));
+            Assert.IsTrue(users.All(user => user.own.Length == 3), "its three renderers are each one's own geometry");
+        }
+
+        // A wall piece and a prop beside it, each in its own object container of one building: two objects, neither the
+        // other's own geometry (a prop's line to its probes still stops at the wall).
+        [Test]
+        public void APropBesideAWallUnderAnotherContainerIsNotTheWallsModel()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var building = Track(new GameObject("Building_UserTest"));
+            building.transform.position = origin + new Vector3(5f, 1f, 5f);
+            GameObject Part(string container, string name, float x)
+            {
+                var holder = new GameObject(container);
+                holder.transform.SetParent(building.transform, false);
+                var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                part.name = name;
+                part.transform.SetParent(holder.transform, false);
+                part.transform.localPosition = new Vector3(x, 0f, 0f);
+                return part;
+            }
+            var wall = Part("StaticModules", "Wall_UserTest", 0f);
+            var prop = Part("DynamicProps", "Prop_UserTest", 1.1f);
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
+            var propUser = users.Single(user => user.what == prop.name);
+            CollectionAssert.DoesNotContain(propUser.own, wall.GetComponent<Renderer>().GetInstanceID());
+            CollectionAssert.DoesNotContain(users.Single(user => user.what == wall.name).own, prop.GetComponent<Renderer>().GetInstanceID());
+        }
+
         [Test]
         public void OnlySpatialProbeUsersAreCollectedAboveCoverage()
         {
@@ -906,7 +986,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var proxy = RendererAt(LightProbeUsage.UseProxyVolume, 14);
             var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
             var rules = new ProbeSceneRules();
-            List<(Vector3 point, string what)> Points() => ProbeRun.ProbeUsers(scene, box, rules)
+            List<(Vector3 point, string what)> Points() => ProbeRun.ProbeUsers(scene, box, rules).Select(user => (user.point, user.what))
                 .Where(user => user.what.Contains("UsageTest_")).ToList();
 
             // A renderer without a proxy component falls back to its anchor or bounds.
@@ -924,6 +1004,10 @@ namespace SashaRX.UnityMeshLab.Tests
                     foreach (float z in new[] { bounds.min.z, bounds.max.z })
                         expected.Add(new Vector3(x, y, z));
             CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
+            // Its own geometry is no wall for its volume's points, nor for an anchored renderer's anchor.
+            var users = ProbeRun.ProbeUsers(scene, box, rules);
+            Assert.IsTrue(users.Where(user => user.what == "the proxy volume of " + proxy.name).All(user => user.own != null && user.own.Contains(proxy.GetInstanceID())));
+            Assert.IsTrue(users.Where(user => user.what == blend.name).All(user => user.own != null && user.own.Contains(blend.GetInstanceID())));
         }
 
         // Automatic Local: the box of the renderer and of every renderer under it set to Use Proxy Volume, turned with the

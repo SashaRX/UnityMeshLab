@@ -277,9 +277,11 @@ namespace SashaRX.UnityMeshLab
             return new ProbeSourceFilter(source => Separates(sources[source], settings) || leaves.Contains(source));
         }
 
-        // The shell separates light, and glass unless the settings take it as clear.
+        // The one rule of a wall for the light, in rooms and in the open space alike: the shell separates light, and glass unless
+        // the settings take it as clear; never what opens (a door, a breakable pane of a moving object, ProbeGeometrySource.opens),
+        // whose opening is open in play whatever class the rules file it under. A leaf that never opens stays a wall.
         internal static bool Separates(ProbeGeometrySource source, ProbeLayoutSettings settings) =>
-            source.kind == ProbeGeometryClass.Architecture || source.kind == ProbeGeometryClass.Glass && settings.GlassIsolates;
+            (source.kind == ProbeGeometryClass.Architecture || source.kind == ProbeGeometryClass.Glass && settings.GlassIsolates) && !source.opens;
 
         // The same work as short steps on the main thread (each about one tetrahedralization and its checks), named for progress.
         // The window yields to the editor between them, so the editor stays responsive and the run can be cancelled; the
