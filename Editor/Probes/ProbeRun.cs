@@ -784,6 +784,8 @@ namespace SashaRX.UnityMeshLab
             var found = work.GetAwaiter().GetResult();
             if (_spaceOnly)
             {
+                // A cancel after the worker ended: no read is handed over, no search for rooms follows it.
+                token.ThrowIfCancellationRequested();
                 var read = new ProbeLayoutReport();
                 read.Notes.Add($"Player space: the open space of the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m, read for its rooms. No probe placed.");
                 read.Notes.AddRange(found.surface.Notes);
