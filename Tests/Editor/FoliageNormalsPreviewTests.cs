@@ -374,7 +374,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(MeshViewport3D.Shading.VertexColors, items.Single().ShadingOverride);
                 var mask = source.mask; var copy = source.mesh;
                 for (int draw = 0; draw < 10; draw++) { items.Clear(); tool.Get3DContent(items); Assert.AreSame(mask, items.Single().mesh); }
-                tool.sourcePreview.Dispose(); Assert.IsFalse(mask); Assert.IsFalse(copy);
+                tool.sourcePreview.Dispose(); UiDestroyLater.DestroyAll(); Assert.IsFalse(mask); Assert.IsFalse(copy);
                 Assert.IsTrue(leaf.mesh);
             }
         }
