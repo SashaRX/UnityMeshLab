@@ -309,11 +309,14 @@ namespace SashaRX.UnityMeshLab
             // Points outside the hull no probe could be placed for (an object's point by the ceiling, in a corner of furniture):
             // left to the report, so they do not take the round's fixes from the points a probe can help.
             var noPlace = new HashSet<ProbeUsePoint>();
+            // An object's coverage probes, kept only if they take it inside the hull.
+            var pendingObjects = new List<(ProbeUsePoint point, List<ProbeCandidate> probes)>();
             var (maxAdded, fixesPerRound) = Budget(report.Points.Count, settings);
             for (report.Iterations = 1; report.Iterations <= settings.Iterations; report.Iterations++)
             {
                 var problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
-                if (TakeBackUseless(pending, givenUp, report, settings))
+                bool takenBack = TakeBackUseless(pending, givenUp, report, settings);
+                if (TakeBackOutside(pendingObjects, noPlace, report) || takenBack)
                     problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 // Next to a point given up the cause is the same wall: no new columns there either.
                 problems = problems.Where(problem => !noPlace.Contains(problem.point)
@@ -365,6 +368,8 @@ namespace SashaRX.UnityMeshLab
                         fixedNow += placed;
                         if (isolation && placed > 0)
                             pending.Add((point, point.leak, kept));
+                        else if (point.name != null && placed > 0)
+                            pendingObjects.Add((point, kept));
                         if (placed > 0)
                         {
                             any = true;
@@ -386,10 +391,11 @@ namespace SashaRX.UnityMeshLab
                     break;
                 }
             }
-            if (pending.Count > 0)
+            if (pending.Count > 0 || pendingObjects.Count > 0)
             {
                 Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 TakeBackUseless(pending, givenUp, report, settings);
+                TakeBackOutside(pendingObjects, noPlace, report);
             }
             if (givenUp.Count > 0)
                 report.Notes.Add($"Isolation is not fixed by probes at {givenUp.Count} points: the added probes hardly lowered the weight from behind the wall and were removed (the points are in the list of problems).");
@@ -1020,6 +1026,27 @@ namespace SashaRX.UnityMeshLab
                     report.AddedIsolation--;
                 }
                 givenUp.Add(point);
+                any = true;
+            }
+            pending.Clear();
+            return any;
+        }
+
+        // An object's coverage probes that left it outside the hull go back out; the object is left to the report.
+        private static bool TakeBackOutside(List<(ProbeUsePoint point, List<ProbeCandidate> probes)> pending, HashSet<ProbeUsePoint> noPlace, ProbeLayoutReport report)
+        {
+            bool any = false;
+            foreach (var (point, probes) in pending)
+            {
+                if (point.inside)
+                    continue;
+                foreach (var probe in probes)
+                {
+                    probe.status = ProbeCandidateStatus.Rejected;
+                    probe.check = $"Did not help: {point.name} stayed outside the hull of the probes";
+                    report.AddedCoverage--;
+                }
+                noPlace.Add(point);
                 any = true;
             }
             pending.Clear();

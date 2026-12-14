@@ -443,6 +443,30 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // One room of the doorway alone: its probes stop on its side of the door, so the door's point stays outside them (the other
+        // room's or the open ground's probes take it in). No probe goes into the door, and a probe a coverage repair put by it that
+        // left it outside is taken back.
+        [Test]
+        public void OneRoomOfADoorwayLeavesTheDoorOutsideWithNoProbeForIt()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var door = MovingCube("Door_Test", World.MultiplyPoint3x4(new Vector3(1.95f, 1.05f, 3.1f)), new Vector3(.9f, 2.1f, .05f));
+            var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            using (var run = new ProbeRun(scene, rules, Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre));
+                var collider = door.GetComponent<Collider>();
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => collider.bounds.Contains(candidate.position)), "No probe in the door");
+                var point = run.Result.Layout.Points.Single(use => use.name == "Door_Test");
+                Assert.AreEqual("Area_A", point.zone);
+                Assert.IsFalse(point.inside, "On the room's edge: outside its probes alone");
+                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.reason != null && candidate.reason.Contains("Door_Test")), "No coverage probe left for it");
+            }
+        }
+
         // The calculation's volume ends the room's probes: a moving door of the room that stands outside it is not served, the run
         // remembers the volume, and nothing accepted lies outside it.
         [Test]
