@@ -156,16 +156,20 @@ namespace SashaRX.UnityMeshLab
             IReadOnlyList<(Transform root, Bounds rest, string name, List<Leaf> leaves)> parts, List<string> skipped = null)
         {
             var join = new DisjointSet(parts.Count);
-            for (int i = 0; i < parts.Count; i++)
-                for (int j = i + 1; j < parts.Count; j++)
+            // Root by root, swept along x: only parts whose boxes come within PartGap along x are compared (a level's thousands
+            // of objects lit by the probes, ProbeRun.ProbeUsers, are no pair by pair).
+            foreach (var root in Enumerable.Range(0, parts.Count).GroupBy(i => parts[i].root))
+            {
+                var order = root.OrderBy(i => parts[i].rest.min.x).ToArray();
+                for (int a = 0; a < order.Length; a++)
                 {
-                    if (parts[i].root != parts[j].root)
-                        continue;
-                    var near = parts[i].rest;
+                    var near = parts[order[a]].rest;
                     near.Expand(PartGap * 2f);
-                    if (near.Intersects(parts[j].rest))
-                        join.Union(i, j);
+                    for (int b = a + 1; b < order.Length && parts[order[b]].rest.min.x <= near.max.x; b++)
+                        if (near.Intersects(parts[order[b]].rest))
+                            join.Union(order[a], order[b]);
                 }
+            }
             var objects = new List<(string name, Bounds rest, List<Leaf> leaves)>();
             foreach (var group in Enumerable.Range(0, parts.Count).GroupBy(join.Find).OrderBy(group => group.Key))
             {

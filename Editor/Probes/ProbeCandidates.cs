@@ -208,7 +208,8 @@ namespace SashaRX.UnityMeshLab
             geometry = new ProbeGeometryIndex(triangles, cancel);
             var candidates = new List<ProbeCandidate>();
             // The leaves that close an opening: a door, no piece of furniture to stand probes round (Level_Plan: 48 such probes).
-            var leaves = new HashSet<string>();
+            // By name and place: instances of one model share a name, and only the one in the opening closes it.
+            var leaves = new HashSet<(string group, Vector3 center)>();
             AddPortalPairs(space, geometry, sources, settings, candidates, leaves, cancel);
             AddOutsideOpenings(space, geometry, sources, settings, candidates);
             // Before the corners: a corner of the floor at a large piece of furniture is a support, at a chair it is not.
@@ -701,7 +702,7 @@ namespace SashaRX.UnityMeshLab
         // triangles and drops those outside the reachable volume (e.g. behind a wardrobe against a wall). A top point pushed into a
         // wall the object stands against comes back over the object, at the offset inside its outline: the back of a sofa.
         private static void AddFurniture(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, List<ProbeCandidate> candidates,
-            ICollection<string> leaves = null)
+            ICollection<(string group, Vector3 center)> leaves = null)
         {
             var tops = new List<ProbeCandidate>();
             var lows = new List<ProbeCandidate>();
@@ -709,7 +710,7 @@ namespace SashaRX.UnityMeshLab
             // Flat things (a rug, a poster) cover a surface rather than stand in the room. A thing not baked into the lighting (a door
             // that opens, a prop that moves) shapes no baked light: it gets no probes of its own.
             // A leaf that closes an opening is part of the wall it closes.
-            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && (leaves == null || !leaves.Contains(source.group))
+            var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && (leaves == null || !leaves.Contains((source.group, source.groupCenter)))
                     && source.groupSize >= settings.FurnitureMinSize
                     && source.groupThickness >= settings.FurnitureMinThickness && IsLarge(source, settings))
                 .GroupBy(source => (source.group, source.groupCenter)).Select(group => group.First()).ToList();
@@ -981,7 +982,7 @@ namespace SashaRX.UnityMeshLab
         // For each portal: its plane from the portal cells, then on each jamb line a probe on either side, low and high,
         // each in the reachable volume of its own zone and at the offset from geometry.
         private static void AddPortalPairs(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
-            List<ProbeCandidate> candidates, HashSet<string> leaves, CancellationToken cancel)
+            List<ProbeCandidate> candidates, HashSet<(string group, Vector3 center)> leaves, CancellationToken cancel)
         {
             var grid = space.Grid;
             // Walkable portals, then openings in the walls closed for the player by a collider only (spec §6.1): seen open, light
@@ -1013,9 +1014,10 @@ namespace SashaRX.UnityMeshLab
                 float wMin = points.Min(point => Vector3.Dot(point - center, width));
                 float wMax = points.Max(point => Vector3.Dot(point - center, width));
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
-                if (Leaf(center, normal, width, wMin, wMax, yMin, yMax, closed) is string leaf)
+                if (Leaf(center, normal, width, wMin, wMax, yMin, yMax, closed) is ProbeGeometrySource leafSource)
                 {
-                    leaves.Add(leaf);
+                    string leaf = leafSource.group;
+                    leaves.Add((leafSource.group, leafSource.groupCenter));
                     candidates.Add(new ProbeCandidate
                     {
                         position = center, found = center, purpose = ProbeCandidatePurpose.PortalLow, status = ProbeCandidateStatus.Rejected, portal = portalIndex,
@@ -1069,14 +1071,14 @@ namespace SashaRX.UnityMeshLab
             // closed to the player also an object whose box takes in the opening's middle (the frame and leaf of a static door, as
             // in the layout's barrier): something there stops the player. A walkable opening is open by the player's own test, so
             // there only a leaf across it closes it, never a box alone: an empty frame round a doorway holds its middle too.
-            string Leaf(Vector3 center, Vector3 normal, Vector3 across, float wMin, float wMax, float bottom, float top, bool closedToPlayer)
+            ProbeGeometrySource Leaf(Vector3 center, Vector3 normal, Vector3 across, float wMin, float wMax, float bottom, float top, bool closedToPlayer)
             {
                 var middle = new Vector3(center.x, (bottom + top) * .5f, center.z);
                 var framed = closedToPlayer ? sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.opens && source.groupBounds.Contains(middle)
                     && LeafFits(source.groupBounds, wMax - wMin + grid.CellSize, top - bottom)) : null;
                 if (framed != null)
-                    return framed.group;
-                string found = null;
+                    return framed;
+                ProbeGeometrySource found = null;
                 foreach (float u in new[] { .2f, .5f, .8f })
                 {
                     int hits = 0;
@@ -1087,7 +1089,7 @@ namespace SashaRX.UnityMeshLab
                         if (!geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind != ProbeGeometryClass.Glass && !sources[source].opens))
                             continue;
                         hits++;
-                        found ??= sources[hit.source].group;
+                        found ??= sources[hit.source];
                     }
                     if (hits < 2)
                         return null;
