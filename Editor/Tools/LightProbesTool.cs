@@ -627,18 +627,17 @@ namespace SashaRX.UnityMeshLab
                     volume.VolumeBoxes.AddRange(scope.VolumeBoxes);
                     rules = rules.WithAreas(volume);
                 }
-                var included = boxes.GroupBy(shape => shape.room).Where(group =>
-                {
-                    var bounds = group.First().box;
-                    foreach (var shape in group) bounds.Encapsulate(shape.box);
-                    return scope.InVolume(bounds.center);
-                }).Select(group => group.Key).ToHashSet();
+                // By the boxes of its shape, as the run takes it (ProbeRun.SceneZones): an L-shaped room's bounds may have
+                // their middle in the volume while most of it lies outside.
+                var included = boxes.GroupBy(shape => shape.room)
+                    .Where(group => ProbeRoomFinder.MostlyWhere(group.Select(shape => shape.box).ToList(), scope.InVolume))
+                    .Select(group => group.Key).ToHashSet();
                 boxes = boxes.Where(shape => included.Contains(shape.room)).ToList();
             }
             var names = boxes.Select(shape => shape.room).Distinct().ToList();
             if (names.Count == 0)
             {
-                SetStatus("None of the rooms has its centre in the calculation's volume.", true);
+                SetStatus("None of the rooms lies mostly in the calculation's volume.", true);
                 return;
             }
             SetResult(null);
@@ -1540,11 +1539,36 @@ namespace SashaRX.UnityMeshLab
         {
             // The scene's rooms read if they were not yet: a name of theirs is never taken for a found room.
             var known = zones ?? Zones();
-            var boxRooms = rooms?.Select(room => room.room).Where(name => !known.ContainsKey(name)).ToHashSet();
+            var shapes = rooms?.Where(room => !known.ContainsKey(room.room)).ToList();
+            var boxRooms = shapes?.Select(room => room.room).ToHashSet();
             if (boxRooms == null || boxRooms.Count == 0 || resolveRoom == null)
                 return resolveRoom;
             var scene = resolveRoom;
-            return (stored, point) => stored != null && boxRooms.Contains(stored) ? stored : scene(stored, point);
+            return (stored, point) =>
+            {
+                // A found room's probe goes with the room it stands in: the names follow the rooms' order by area, which a
+                // change of the geometry may turn round.
+                if (stored == null || boxRooms.Contains(stored) || IsFoundRoomName(stored))
+                {
+                    string at = BoxRoomAt(shapes, stored, point);
+                    if (at != null)
+                        return at;
+                }
+                return stored != null && boxRooms.Contains(stored) ? stored : scene(stored, point);
+            };
+        }
+
+        internal static bool IsFoundRoomName(string name) => name.StartsWith("Found room ", StringComparison.Ordinal);
+
+        // The room given by boxes that holds the point: the stored one where it does, else the first that does; null: none.
+        internal static string BoxRoomAt(IReadOnlyList<(string room, Bounds box)> rooms, string stored, Vector3 point)
+        {
+            if (stored != null && rooms.Any(room => room.room == stored && room.box.Contains(point)))
+                return stored;
+            foreach (var (room, box) in rooms)
+                if (box.Contains(point))
+                    return room;
+            return null;
         }
 
         internal void TakeResultIntoDraft()

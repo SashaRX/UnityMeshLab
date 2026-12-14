@@ -205,7 +205,8 @@ namespace SashaRX.UnityMeshLab
         {
             bool calculate = calculateAfterSpace;
             calculateAfterSpace = false;
-            if (spaceChangedInRead && value != null)
+            // Changed during the read, also one that failed: nothing of it is kept and no calculation starts from it.
+            if (spaceChangedInRead && !(error == null && cancelled))
             {
                 ForgetSpaceRead();
                 SetStatus("The scene changed while where the player can be was read: nothing is kept. " + (calculate ? "Calculate again." : "Find the rooms again."), false);

@@ -74,6 +74,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Found room 1", LightProbesTool.FoundRoomName(0, null));
         }
 
+        // The found rooms are named by their order by area: when a change of the geometry turns two round, a probe goes with
+        // the room it stands in, not with the name it was stored under.
+        [Test]
+        public void AFoundRoomsProbeGoesWithTheRoomItStandsIn()
+        {
+            var rooms = new List<(string room, Bounds box)>
+            {
+                ("Found room 1", new Bounds(new Vector3(10f, 1.5f, 0f), new Vector3(6f, 3f, 6f))),
+                ("Found room 2", new Bounds(Vector3.up * 1.5f, new Vector3(4f, 3f, 4f))),
+                ("Found room 2", new Bounds(new Vector3(0f, 1.5f, 3f), new Vector3(2f, 3f, 2f))),
+            };
+            Assert.AreEqual("Found room 2", LightProbesTool.BoxRoomAt(rooms, "Found room 1", new Vector3(0f, 1f, 0f)), "stored under the other room's name");
+            Assert.AreEqual("Found room 2", LightProbesTool.BoxRoomAt(rooms, "Found room 2", new Vector3(0f, 1f, 3.5f)), "in the second box of its shape");
+            Assert.AreEqual("Found room 1", LightProbesTool.BoxRoomAt(rooms, null, new Vector3(10f, 1f, 1f)));
+            Assert.IsNull(LightProbesTool.BoxRoomAt(rooms, "Found room 1", new Vector3(30f, 1f, 0f)), "in no room: the caller keeps the stored name");
+            Assert.IsTrue(LightProbesTool.IsFoundRoomName("Found room 3 (2)"));
+            Assert.IsFalse(LightProbesTool.IsFoundRoomName("Area_Kitchen"));
+        }
+
         [Test]
         public void ARoomNoNameHoldsIsCalculatedUnlessExcludedOrOutsideTheVolume()
         {
