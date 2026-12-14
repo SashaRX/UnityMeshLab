@@ -22,14 +22,17 @@ namespace SashaRX.UnityMeshLab
         Volume,
     }
 
-    // A volume of the scene drawn by hand, in world axes.
+    // A volume of the scene: drawn by hand in world axes, or a found room's box saved as an area, turned along the room's
+    // walls by yaw degrees about up (0 in a file from before: along the world's axes).
     [Serializable]
     internal sealed class ProbeAreaBox
     {
         public Vector3 center;
         public Vector3 size = new Vector3(10f, 6f, 10f);
+        public float yaw;
 
-        public Bounds Bounds => new Bounds(center, size);
+        public ProbeTurnedBox Box => new ProbeTurnedBox(center, size, yaw);
+        public Bounds Bounds => Box.Bounds;
     }
 
     // An object of the Hierarchy an area holds: by its id (it survives a rename and a move) and by its path, to say what is
@@ -348,7 +351,7 @@ namespace SashaRX.UnityMeshLab
                 else
                     scope.Missing.Add($"{area.name}: {item.path}");
             }
-            scope.BoxesOf(area.kind).AddRange(area.boxes.Select(box => box.Bounds));
+            scope.BoxesOf(area.kind).AddRange(area.boxes.Select(box => box.Box));
         }
 
         // The rules' walk over the scene, a few hundred objects a step.
@@ -436,11 +439,12 @@ namespace SashaRX.UnityMeshLab
         public HashSet<Transform> Excluded { get; } = new HashSet<Transform>();
         // The objects of the Volume areas; their boxes are among VolumeBoxes.
         public HashSet<Transform> Volumes { get; } = new HashSet<Transform>();
-        public List<Bounds> StreetBoxes { get; } = new List<Bounds>();
-        public List<Bounds> RoomBoxes { get; } = new List<Bounds>();
-        public List<Bounds> ExcludedBoxes { get; } = new List<Bounds>();
+        // Boxes may be turned about up (ProbeTurnedBox): a found room at a slant saved as an area keeps its turn.
+        public List<ProbeTurnedBox> StreetBoxes { get; } = new List<ProbeTurnedBox>();
+        public List<ProbeTurnedBox> RoomBoxes { get; } = new List<ProbeTurnedBox>();
+        public List<ProbeTurnedBox> ExcludedBoxes { get; } = new List<ProbeTurnedBox>();
         // The calculation's volume: empty, the whole scene.
-        public List<Bounds> VolumeBoxes { get; } = new List<Bounds>();
+        public List<ProbeTurnedBox> VolumeBoxes { get; } = new List<ProbeTurnedBox>();
         // An enabled but empty volume is an empty calculation, not an unrestricted scene.
         public bool VolumeEnabled { get; set; }
         // Exact containers inferred from their geometry, not all scene objects sharing a name.
@@ -477,7 +481,7 @@ namespace SashaRX.UnityMeshLab
         public HashSet<Transform> Of(ProbeAreaKind kind) => kind == ProbeAreaKind.Street ? Streets : kind == ProbeAreaKind.Rooms ? Rooms
             : kind == ProbeAreaKind.Volume ? Volumes : Excluded;
 
-        public List<Bounds> BoxesOf(ProbeAreaKind kind) => kind == ProbeAreaKind.Street ? StreetBoxes : kind == ProbeAreaKind.Rooms ? RoomBoxes
+        public List<ProbeTurnedBox> BoxesOf(ProbeAreaKind kind) => kind == ProbeAreaKind.Street ? StreetBoxes : kind == ProbeAreaKind.Rooms ? RoomBoxes
             : kind == ProbeAreaKind.Volume ? VolumeBoxes : ExcludedBoxes;
 
         public bool HasVolume => VolumeEnabled || VolumeBoxes.Count > 0;
@@ -496,9 +500,9 @@ namespace SashaRX.UnityMeshLab
                 if (!box.Intersects(region))
                     continue;
                 if (any)
-                    around.Encapsulate(box);
+                    around.Encapsulate(box.Bounds);
                 else
-                    around = box;
+                    around = box.Bounds;
                 any = true;
             }
             if (!any)

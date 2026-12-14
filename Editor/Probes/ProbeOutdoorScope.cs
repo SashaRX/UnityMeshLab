@@ -12,13 +12,13 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeOutdoorScope
     {
         public Bounds Region;
-        // The boxes of the rooms the open space gives no probes in.
-        public List<ProbeBox> Interiors = new List<ProbeBox>();
+        // The boxes of the rooms the open space gives no probes in (a found room's turned along its walls).
+        public List<ProbeTurnedBox> Interiors = new List<ProbeTurnedBox>();
         public List<string> InteriorNames = new List<string>();
         // The Exclude areas' boxes among the interiors: never opened as open space.
-        public List<ProbeBox> Excluded = new List<ProbeBox>();
+        public List<ProbeTurnedBox> Excluded = new List<ProbeTurnedBox>();
         // Explicit volume membership also constrains probes beyond the clipped region (the envelope).
-        public List<ProbeBox> Volume = new List<ProbeBox>();
+        public List<ProbeTurnedBox> Volume = new List<ProbeTurnedBox>();
         // Where the region came from, in words.
         public string From;
         public int Colliders;
@@ -109,8 +109,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!areas.Clip(ref outside))
                     throw new InvalidOperationException("The calculation's volume holds none of the open space: move or size its box in the Areas step.");
-                beyond = ProbeAreaScope.Outside(outside, areas.VolumeBoxes);
-                scope.Volume.AddRange(areas.VolumeBoxes.Select(box => new ProbeBox(box.min, box.max)));
+                beyond = ProbeAreaScope.Outside(outside, areas.VolumeBoxes.Select(box => box.Bounds).ToList());
+                scope.Volume.AddRange(areas.VolumeBoxes);
                 scope.From += ", within the calculation's volume";
             }
             scope.Region = outside;
@@ -122,10 +122,10 @@ namespace SashaRX.UnityMeshLab
                 bool outsideVolume = areas != null && !areas.InVolume(bounds.center);
                 if ((!outsideVolume && open.Contains(zone)) || !bounds.Intersects(outside))
                     continue;
-                scope.Interiors.Add(new ProbeBox(bounds.min, bounds.max));
+                scope.Interiors.Add(bounds);
                 scope.InteriorNames.Add(zone.name);
                 if (outsideVolume)
-                    scope.Excluded.Add(new ProbeBox(bounds.min, bounds.max));
+                    scope.Excluded.Add(bounds);
             }
             if (areas != null)
             {
@@ -133,19 +133,19 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!box.Intersects(outside))
                         continue;
-                    scope.Interiors.Add(new ProbeBox(box.min, box.max));
+                    scope.Interiors.Add(box);
                     scope.InteriorNames.Add(name);
                     if (name == "an excluded box")
-                        scope.Excluded.Add(new ProbeBox(box.min, box.max));
+                        scope.Excluded.Add(box);
                 }
             }
             if (beyond != null)
             {
                 foreach (var box in beyond)
                 {
-                    scope.Interiors.Add(new ProbeBox(box.min, box.max));
+                    scope.Interiors.Add(box);
                     scope.InteriorNames.Add("outside the calculation's volume");
-                    scope.Excluded.Add(new ProbeBox(box.min, box.max));
+                    scope.Excluded.Add(box);
                 }
             }
             return scope;
