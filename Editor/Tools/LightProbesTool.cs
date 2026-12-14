@@ -499,7 +499,9 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("Light probes: the scene's rooms were not read yet; the found rooms are left out of this calculation.");
                 return shapes;
             }
-            var outOf = forCalculation ? scope.ExcludedBoxes.Concat(zoneOwners).ToList() : zoneOwners.ToList();
+            // A zone owns a box by its floor (OwnerPoint); the excluded boxes and the volume take it by its middle, as ProbeRun
+            // registers the rooms given by boxes (MostlyWhere): a box that passed here and failed there would get no probes at all.
+            var excluded = forCalculation ? scope.ExcludedBoxes.ToList() : new List<Bounds>();
             float margin = new ProbeRoomFinderSettings().WallMargin;
             for (int i = 0; i < rooms.Count; i++)
             {
@@ -507,7 +509,8 @@ namespace SashaRX.UnityMeshLab
                 var free = shape.Where(box =>
                 {
                     var at = ProbeRoomFinder.OwnerPoint(box, margin);
-                    return !outOf.Any(owner => owner.Contains(at)) && (!forCalculation || scope.InVolume(at));
+                    return !zoneOwners.Any(owner => owner.Contains(at)) && !excluded.Any(cut => cut.Contains(box.center))
+                        && (!forCalculation || scope.InVolume(box.center));
                 }).ToList();
                 if (free.Count == 0)
                     continue;
