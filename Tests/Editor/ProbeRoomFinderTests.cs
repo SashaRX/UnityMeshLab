@@ -263,7 +263,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assert.IsEmpty(Find(new ProbeRoomCell[0]));
         }
-    
+
         // Rooms of any shape: an L, U or T shaped room, or one turned off the grid, is given by boxes over its own places.
 
         // The places of rooms told apart by a function, with a thin wall wherever two neighbouring places are of two rooms.
@@ -512,6 +512,32 @@ namespace SashaRX.UnityMeshLab.Tests
             var rooms = Find(Rect(0, 0, 24, 12).Concat(Rect(8, 12, 16, 20)));
             Assert.AreEqual(1, rooms.Count);
             Assert.IsTrue(rooms[0].Boxes.All(box => !box.Turned), "Walls along the world's axes: no turn.");
+        }
+
+        [Test]
+        public void ATallRoomIsAskedOfItsZoneOverItsFloor()
+        {
+            // Floor 0, ceiling 8: a zone 0-3 m holds its floor, though not the box's middle at 4 m.
+            var box = new Bounds(new Vector3(0f, 4f, 0f), new Vector3(6f, 8.6f, 6f));
+            var zone = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(8f, 3f, 8f));
+            var at = ProbeRoomFinder.OwnerPoint(box, .3f);
+            Assert.IsTrue(zone.Contains(at), $"Asked at {at}");
+            Assert.IsFalse(zone.Contains(box.center));
+            var low = new Bounds(new Vector3(0f, .4f, 0f), new Vector3(2f, 1.4f, 2f));
+            Assert.LessOrEqual(ProbeRoomFinder.OwnerPoint(low, .3f).y, low.max.y, "A low room is asked inside its box.");
+        }
+
+        [Test]
+        public void ABoxAcrossAZonesEdgeIsTheZones()
+        {
+            // A room x 0-10, a zone over x 0-4: the box's floor point stands outside the zone, but the zone covers 40 % of it.
+            var box = new Bounds(new Vector3(5f, 1.5f, 2f), new Vector3(10f, 3f, 4f));
+            var zones = new List<Bounds> { new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(4f, 3f, 4f)) };
+            Assert.IsTrue(ProbeRoomFinder.Owned(box, zones, .3f));
+            var corner = new List<Bounds> { new Bounds(new Vector3(.5f, 1.5f, 2f), new Vector3(1f, 3f, 4f)) };
+            Assert.IsFalse(ProbeRoomFinder.Owned(box, corner, .3f), "A zone over a tenth of it leaves it unnamed.");
+            var stacked = new List<Bounds> { corner[0], corner[0], corner[0] };
+            Assert.IsFalse(ProbeRoomFinder.Owned(box, stacked, .3f), "Zones over one another count that tenth once.");
         }
     }
 }

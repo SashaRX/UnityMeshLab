@@ -320,15 +320,31 @@ namespace SashaRX.UnityMeshLab
             var rooms = FoundRooms;
             if (rooms == null || rooms.Count == 0)
                 return;
+            // The zones and the areas read in steps first: which rooms the zones hold is never asked of a scene read at once.
+            RefreshBeforeRun(SaveFoundRoomsAreaNow);
+        }
+
+        void SaveFoundRoomsAreaNow()
+        {
+            var rooms = FoundRooms;
+            if (!IsActive || rooms == null || rooms.Count == 0)
+                return;
             // Only the rooms the scene's zones do not hold already: a zone's room kept again would be calculated twice.
             var fresh = UnnamedFoundRooms(false);
+            var set = Areas();
+            // The area kept before goes in either case: rooms the zones have taken since must not stay in it.
+            int removed = set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
             if (fresh.Count == 0)
             {
-                SetStatus("Every room found is in a zone of the scene already: no area kept.", false);
+                if (removed > 0)
+                {
+                    ChooseArea(-1);
+                    AreasChanged();
+                }
+                SetStatus("Every room found is in a zone of the scene already: no area kept"
+                    + (removed > 0 ? $", the area \"{FoundAreaName}\" kept before removed." : "."), false);
                 return;
             }
-            var set = Areas();
-            set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
             set.areas.Add(new ProbeArea
             {
                 kind = ProbeAreaKind.Rooms,
@@ -374,6 +390,8 @@ namespace SashaRX.UnityMeshLab
                     if (outcome != UiJobOutcome.Done || found == null || (of != result && of != spaceRead))
                         return;
                     foundRooms = found;
+                    // A pick is a place in the old list: another room may stand there now.
+                    foundRoomPicked = -1;
                     foundRoomsOf = of;
                     namedRooms = named;
                     foundRoomZones = matches;
@@ -395,15 +413,11 @@ namespace SashaRX.UnityMeshLab
             var rooms = FoundRooms;
             if (rooms == null || rooms.Count == 0)
                 return;
-            // Only the rooms the scene's zones do not hold already (each zone is its own room to calculate).
-            var boxes = UnnamedFoundRooms(false);
-            if (boxes.Count == 0)
-            {
-                SetStatus("Every room found is in a zone of the scene already: tick the zones to calculate them.", false);
-                return;
-            }
+            // Only the rooms the scene's zones do not hold already (each zone is its own room to calculate), asked once the zones
+            // and the areas are read in steps.
             // Rooms found with no rooms named are calculated the same way: the scene's named rooms do not keep their geometry.
-            StartBoxRoomsRun(boxes, FoundInSpace ? ProjectRules.WithoutRooms() : null);
+            StartBoxRoomsRun(() => UnnamedFoundRooms(false), FoundInSpace ? ProjectRules.WithoutRooms() : null,
+                "Every room found is in a zone of the scene already: tick the zones to calculate them.");
         }
 
         static GUIStyle foundRoomLabel;

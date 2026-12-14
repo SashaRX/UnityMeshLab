@@ -673,13 +673,32 @@ namespace SashaRX.UnityMeshLab
             AddRoomCentres(Result.Candidates, Result.Layout);
         }
 
-        // The moving objects' probes of the rooms calculated (ProbeMovingCentres), each filed under the first of the rooms whose
-        // box holds it. Added to the result as it is: no check moves or removes them.
+        // The points the renderers lit by the probes read them at (ProbeQuality.ObjectPoints), read once a run on the main thread.
+        private List<(Vector3 point, int renderer, string name)> _objectPoints;
+        private List<(Vector3 point, int renderer, string name)> ObjectPoints() => _objectPoints ??= ProbeQuality.ObjectPoints(_scene, _rules);
+
+        // The objects lit by the probes over a room calculation's selected zones, with their own sources in that calculation's
+        // list: the layout serves them as use points (ProbeLayout.Steps).
+        private List<ProbeReceiver> RoomReceivers(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            var zones = space.Zones.Where(zone => zone.selected).ToList();
+            if (zones.Count == 0)
+                return null;
+            var box = zones[0].bounds;
+            foreach (var zone in zones.Skip(1))
+                box.Encapsulate(zone.bounds);
+            return ProbeQuality.ObjectReceivers(ObjectPoints(), new ProbeBox(box.min, box.max), sources);
+        }
+
+        // The probes at the sides of the moving leaves of the rooms calculated (ProbeMovingCentres), each filed under the first of
+        // the rooms whose box holds it. Added to the result as they are: no check moves or removes them.
         private void AddRoomCentres(List<ProbeCandidate> candidates, ProbeLayoutReport layout)
         {
             if (candidates == null || layout == null)
                 return;
-            var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing);
+            // Only the sides of the leaves that take part in the bake: an object's centre is in its model (a crate, a pane, a door
+            // on its network), where a probe takes the model's dark; the object is a use point of the layout instead.
+            var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing).Where(centre => centre.side).ToList();
             if (centres.Count == 0)
                 return;
             var zones = SceneZones();
@@ -709,14 +728,9 @@ namespace SashaRX.UnityMeshLab
         private static string SkippedCollidersNote(int skipped)
             => $"Colliders of a kind that is not read (terrain, wheel): {skipped}. Ground made of them is missing here.";
 
-        private static string MovingNote(List<ProbeMovingCentre> centres, string kept)
-        {
-            int sides = centres.Count(centre => centre.side);
-            string note = $"Moving objects: {centres.Count - sides} probes at the centres of their renderers that are not baked (network doors, breakable panes)";
-            if (sides > 0)
-                note += $", {sides} at the sides of their leaves that take part in the bake (Contribute GI: a probe at the centre would be in the leaf's shade)";
-            return note + ", " + kept;
-        }
+        private static string MovingNote(List<ProbeMovingCentre> centres, string kept) =>
+            $"Moving objects: {centres.Count} probes at the sides of their leaves that take part in the bake (Contribute GI: a probe at the centre would be "
+            + "in the leaf's shade), " + kept + " The other moving objects get no probe in them: their points are checked as the player's are.";
 
         // The open space: the scene is read here, the ground and the probes are worked out on a worker, the links between the
         // probes come from Unity's tetrahedra. The lighting check needs render geometry; collider clearance always runs.
@@ -749,9 +763,9 @@ namespace SashaRX.UnityMeshLab
             // The level NavMesh's unwalkable part goes along: the walk over the colliders is not let into it.
             navMesh.AddRange(unwalkable.Where(triangle => triangle.Bounds.Intersects(regionBox)));
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
-            // The moving objects over the region and in no room's box: theirs is the open space's; fixed, as the rooms' probes.
+            // The moving leaves over the region and in no room's box: their sides are the open space's; fixed, as the rooms' probes.
             var centres = (_spaceOnly ? new List<ProbeMovingCentre>() : ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing))
-                .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
+                .Where(centre => centre.side && region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
             // The boxes of the rooms calculated before the open space in this run: what their calculation left is the open space's.
             // A room given by boxes by the boxes of its shape, not their bounds: an L-shaped room round a room not calculated
@@ -952,7 +966,7 @@ namespace SashaRX.UnityMeshLab
             ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes)
         {
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
-                geometry != null && settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null, _openingProbes)
+                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null, _openingProbes)
             {
                 Solid = ColliderTest(_scene),
             };
@@ -1170,7 +1184,7 @@ namespace SashaRX.UnityMeshLab
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
                 + (optimizer.Merged > 0 ? $" Merged with a probe closer than {settings.MergeDistance:0.##} m into one between them: {optimizer.Merged}." : "")
                 + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
-                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded}; their light is not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them." : "")
+                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded} (of them {optimizer.UsersSupported} on an object's side of a wall it took light from behind); their sun and sky are not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them at the end." : "")
                 + (optimizer.UsersLeftOut.Count > 0 ? $" Left out as far under or over the level's places: {optimizer.UsersLeftOut.Count} ({string.Join(", ", optimizer.UsersLeftOut.Take(5))}{(optimizer.UsersLeftOut.Count > 5 ? ", …" : "")})." : "")
                 + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
                 + (optimizer.KeptOverBudget > 0 ? $" Over the budget of {settings.MaxProbes} by {optimizer.KeptOverBudget}: what is left to take out stands at a corner, by a way into a room, supports a repair or is the shell; kept rather than taken out unchecked." : "")
@@ -1481,7 +1495,7 @@ namespace SashaRX.UnityMeshLab
             var watchLayout = System.Diagnostics.Stopwatch.StartNew();
             var layout = new ProbeLayoutReport();
             foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
-                         _settings.Layout(), _tetrahedralize, layout))
+                         _settings.Layout(), _tetrahedralize, layout, RoomReceivers(spaceAnalysis, sources)))
             {
                 token.ThrowIfCancellationRequested();
                 yield return step;
@@ -1693,7 +1707,7 @@ namespace SashaRX.UnityMeshLab
                 var (roomSpace, geometry) = work.GetAwaiter().GetResult();
                 var layout = new ProbeLayoutReport();
                 foreach (string step in ProbeAssembly.RefineRoom(zone, roomSpace, geometry, scene.Snapshot.Sources, refined.Candidates, candidateSettings, layoutSettings,
-                             _tetrahedralize, layout))
+                             _tetrahedralize, layout, RoomReceivers(roomSpace, scene.Snapshot.Sources)))
                 {
                     token.ThrowIfCancellationRequested();
                     yield return step;
@@ -1764,7 +1778,8 @@ namespace SashaRX.UnityMeshLab
                 layout.MaxLeak = Mathf.Max(layout.MaxLeak, part.MaxLeak);
                 layout.MeanLeak += part.MeanLeak * part.Points.Count;
                 // `worst` indexes the room's own candidate list, so it is left out.
-                layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, inside = point.inside, leak = point.leak }));
+                layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, name = point.name, own = point.own,
+                    ownRenderers = point.ownRenderers, inside = point.inside, leak = point.leak }));
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
                 layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
                 if (room.Final == null)
