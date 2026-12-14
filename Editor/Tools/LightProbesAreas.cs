@@ -230,14 +230,28 @@ namespace SashaRX.UnityMeshLab
 
         // Another of the tab's jobs starts now, or once the view's read of the areas in flight is over (it is short): the strip
         // holds one job at a time, and a read cancelled for it would leave the job waiting for its end anyway.
-        void AfterAreaRead(Action start)
+        // A start left waiting is dropped when the tab is left or the window closes meanwhile (DropDeferredStarts): leaving
+        // cancels the read, and its end must not start work behind a tab the user left or a window that is gone.
+        internal void AfterAreaRead(Action start)
         {
             var reading = areaScopeJob;
-            if (reading != null && reading.IsRunning)
-                reading.Then((outcome, error) => start());
-            else
+            if (reading == null || !reading.IsRunning)
+            {
                 start();
+                return;
+            }
+            int asked = deferredStarts;
+            reading.Then((outcome, error) =>
+            {
+                if (asked == deferredStarts)
+                    start();
+            });
         }
+
+        // Counts the times the tab was left: a start waiting for a read from before is out of date.
+        int deferredStarts;
+
+        void DropDeferredStarts() => deferredStarts++;
 
         // The view's read, asked for by a frame: started after the GUI event, as a job. With the strip held by another job it
         // waits for the next editor tick, and so on until that job is over.

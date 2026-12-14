@@ -285,6 +285,33 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AStartWaitingForTheReadIsDroppedWhenTheTabIsLeft()
+        {
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
+            DrawScope();
+            tool.RefreshAreaScopeAfterGui();
+            var read = UiJob.Current;
+            Assert.IsNotNull(read, "A read was started");
+            bool waited = false;
+            tool.AfterAreaRead(() => waited = true);
+            Assert.IsFalse(waited, "A start waits for the read in flight");
+            CollisionGenerateJobTests.Pump(read);
+            Assert.IsTrue(waited, "and follows its end");
+
+            tool.Areas().version++;
+            DrawScope();
+            tool.RefreshAreaScopeAfterGui();
+            read = UiJob.Current;
+            Assert.IsNotNull(read, "A second read was started");
+            bool dropped = true;
+            tool.AfterAreaRead(() => dropped = false);
+            tool.OnDeactivate();
+            CollisionGenerateJobTests.Pump(read);
+            Assert.IsTrue(dropped, "The tab left meanwhile: the start is dropped with the read");
+            Assert.IsNull(UiJob.Current);
+        }
+
+        [Test]
         public void TakingStructureRoomsReenablesTheExistingAreaWithoutLosingItsContents()
         {
             var room = Room("Unlisted room", Vector3.zero);
