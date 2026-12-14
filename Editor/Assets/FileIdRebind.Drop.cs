@@ -134,7 +134,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (doc.type != PrefabInstanceClass || !InstanceOf(doc)) continue;
                     for (int i = doc.start + 1; i < doc.end; i++)
-                        if (!cut[i]) InstanceLine(i, doc.end);
+                        if (!cut[i] && !inString[i]) InstanceLine(i, doc.end);
                     foreach (long id in removed) gone.Add((doc.id ^ id) & InstanceMask);
                 }
                 gone.Remove(0);

@@ -34,6 +34,8 @@ PrefabInstance:
     - target: {{fileID: {KeptGo}, guid: {Model}, type: 3}}
       propertyPath: m_Name
       value: 'a long name
+        - target: {{fileID: 113, guid: {Model}, type: 3}}
+        - {{fileID: 113, guid: {Model}, type: 3}}
         wrapped'
       objectReference: {{fileID: 0}}
     - target: {{fileID: {KeptGo}, guid: {Model}, type: 3}}
@@ -149,7 +151,9 @@ LODGroup:
             StringAssert.Contains("m_RemovedComponents: []", text, "an emptied list is written as Unity writes one");
             StringAssert.Contains("m_AddedGameObjects: []", text);
             StringAssert.Contains("m_StaticEditorFlags", text, "an override of a kept node stays");
-            StringAssert.Contains("value: 'a long name\n        wrapped'", text, "with its value over two lines");
+            StringAssert.Contains($"value: 'a long name\n        - target: {{fileID: 113, guid: {Model}, type: 3}}\n"
+                + $"        - {{fileID: 113, guid: {Model}, type: 3}}\n        wrapped'", text,
+                "with its value over several lines, text in it that reads like an override or a removed entry kept");
             StringAssert.Contains("objectReference: {fileID: 0}\n    m_RemovedComponents", text, "its reference to the removed node names nothing");
             StringAssert.Contains($"&{Inner(KeptGo)} stripped", text);
             StringAssert.Contains("&900", text, "a component added to a kept node stays");
