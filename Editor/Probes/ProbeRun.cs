@@ -231,6 +231,10 @@ namespace SashaRX.UnityMeshLab
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
         private Vector3[] _openingProbes = Array.Empty<Vector3>();
+        // The rooms' existing capsule checkpoints, guarded by the final support step on the combined probe set.
+        // These keep the room calculation's lattice and heights; they are not sampled again around the probes.
+        private ProbeUsePoint[] _roomUsePoints = Array.Empty<ProbeUsePoint>();
+        private string[] _roomDoorLeaves = Array.Empty<string>();
         private bool _oneStreet;
         // A read of where the player can be alone (PlayerSpace): it stops once the places are classified.
         private bool _spaceOnly;
@@ -449,6 +453,9 @@ namespace SashaRX.UnityMeshLab
         public string Error { get; private set; }
         // Set when the run finished; a room-by-room run that was stopped still gives what it had put together (Interrupted).
         public ProbeRunResult Result { get; private set; }
+        // Optional support placement diagnostics and batch size for comparing grouped and individual placement.
+        public Action<ProbeComposeDiagnostic> ComposeTrace { get; set; }
+        public int ComposeBatchSize { get; set; } = 48;
 
         // Why a calculation cannot start now, or null.
         public static string Blocked()
@@ -616,6 +623,9 @@ namespace SashaRX.UnityMeshLab
                 .Distinct().ToArray();
             _openingProbes = _keptOpenings.Concat(failed.Where(probe => probe.opening).Select(probe => probe.position))
                 .Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position)).Distinct().ToArray();
+            _roomUsePoints = rooms.Layout.Points.Where(point => point.name == null)
+                .Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToArray();
+            _roomDoorLeaves = rooms.Layout.DoorLeaves.ToArray();
             Room = null;
             _phaseBase = RoomsShare;
             _phaseSpan = 1f - RoomsShare;
@@ -966,9 +976,12 @@ namespace SashaRX.UnityMeshLab
             ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes)
         {
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
-                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null, _openingProbes)
+                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null,
+                _openingProbes, _roomUsePoints, _roomDoorLeaves)
             {
                 Solid = ColliderTest(_scene),
+                ComposeTrace = ComposeTrace,
+                ComposeBatchSize = ComposeBatchSize,
             };
             if (geometry == null)
             {
@@ -1181,6 +1194,10 @@ namespace SashaRX.UnityMeshLab
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
                 + (last.RoomPlaces > 0 ? $" Points in the rooms by their openings checked with them: {last.RoomPlaces}, failing {last.RoomBad}; pairs taken back for making one fail: {optimizer.TakenBackForRooms}." : "")
                 + (optimizer.RoomPointsBadFirst >= 0 ? $" The whole set at the end: {optimizer.RoomPoints.Count} points round the rooms' probes, {optimizer.RoomPointsBadFirst} failing, {last.RoomPointsBad} after {optimizer.Supports} supports in the rooms against light through their walls ({optimizer.SupportsTakenBack} taken back)." : "")
+                + (optimizer.RoomPointsBadFirst >= 0 ? $" Support placement: {optimizer.ComposeRoundsRun} rounds, {optimizer.ComposeMeasurements} measurements; stopped: {optimizer.ComposeStopReason}. "
+                    + $"Rejected in batches: {optimizer.SupportsBatchRejected}; retried individually: {optimizer.SupportsIsolatedRetried}, of which kept: {optimizer.SupportsIsolatedKept}." : "")
+                + (last.RoomCapsules > 0 ? $" Fixed room capsule centres checked on the final set: {last.RoomCapsules}; outside: {last.RoomCapsulesOutside}; "
+                    + $"leaking: {last.RoomCapsulesLeaking} (blocked weight > {settings.LeakTolerance:R}, exact threshold)." : "")
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
                 + (optimizer.Merged > 0 ? $" Merged with a probe closer than {settings.MergeDistance:0.##} m into one between them: {optimizer.Merged}." : "")
                 + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")

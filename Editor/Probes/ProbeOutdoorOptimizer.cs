@@ -31,6 +31,8 @@ namespace SashaRX.UnityMeshLab
             public int RoomPlaces, RoomBad;
             // Points round the rooms' probes (RoomPoints), measured only while composing.
             public int RoomPoints, RoomPointsBad;
+            // The already calculated rooms' capsule centres, guarded during Compose on the same final probe set.
+            public int RoomCapsules, RoomCapsulesOutside, RoomCapsulesLeaking;
             // Points of the objects lit by the probes outside them (not among Places, Outside or Bad).
             public int UsersOutside;
             // Of them, those inside the probes that take light from behind a wall (over LeakTolerance).
@@ -48,6 +50,9 @@ namespace SashaRX.UnityMeshLab
             // The sun over the body's width: the mean, the least and the most of its points; the sky.
             public float sun, sunLow, sunHigh, sky;
             public string user;
+            public string zone;
+            // A room capsule's layout promises coverage and isolation, not an outdoor sun/sky approximation.
+            public bool leakOnly;
             // An object's own geometry sources (ProbeReceiver.own): its surfaces are not a wall between its point and the probes.
             public HashSet<int> own;
             // Of the last measure; corners: the probes of the place's tetrahedron.
@@ -81,7 +86,7 @@ namespace SashaRX.UnityMeshLab
         // The rooms' probes at their openings (a window's or a door's jambs, inside and on the outer face).
         private readonly Vector3[] _openings;
         private readonly CancellationToken _cancel;
-        private readonly ProbeSourceFilter _casts, _barrier;
+        private readonly ProbeSourceFilter _casts, _barrier, _roomBarrier;
         private readonly Vector3[] _sunRays, _skyRays;
         private readonly bool _sun;
         private readonly Dictionary<Vector3, (float sun, float sky)> _light = new Dictionary<Vector3, (float, float)>(ExactVector3Comparer.Instance);
@@ -121,7 +126,8 @@ namespace SashaRX.UnityMeshLab
         // the probes (its anchor or its bounds' middle, a proxy volume's corners).
         public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
-            IEnumerable<ProbeReceiver> users = null, IEnumerable<Vector3> openings = null)
+            IEnumerable<ProbeReceiver> users = null, IEnumerable<Vector3> openings = null, IEnumerable<ProbeUsePoint> roomUsePoints = null,
+            IEnumerable<string> roomDoorLeaves = null)
         {
             _users = (users ?? Enumerable.Empty<ProbeReceiver>()).ToArray();
             _openings = (openings ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
@@ -130,12 +136,19 @@ namespace SashaRX.UnityMeshLab
             _settings = settings;
             _tetrahedralize = tetrahedralize;
             _rooms = (rooms ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
+            ComposeChecks = (roomUsePoints ?? Enumerable.Empty<ProbeUsePoint>()).Where(point => point.name == null)
+                .Select(point => new Place { position = point.position, zone = point.zone, span = -1, leakOnly = true }).ToList();
             _cancel = cancel;
             var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
             _casts = sources == null ? null
                 : new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
             _barrier = sources == null ? null
                 : new ProbeSourceFilter(source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout));
+            var leaves = new HashSet<string>(roomDoorLeaves ?? Enumerable.Empty<string>());
+            // The same fixed furniture leaves as ProbeLayout.MeasureAt. Opening leaves remain excluded.
+            _roomBarrier = sources == null ? null : new ProbeSourceFilter(source => source >= 0 && source < sources.Count
+                && (ProbeLayout.Separates(sources[source], layout) || (sources[source].kind == ProbeGeometryClass.Furniture
+                    && !sources[source].opens && leaves.Contains(sources[source].group))));
             _sun = settings.SunDirection.sqrMagnitude > 1e-6f;
             _sunRays = _sun ? ProbeOutdoorSurface.SunRays(settings.SunDirection.normalized, settings.SunAngle) : Array.Empty<Vector3>();
             _skyRays = SkyRays(Mathf.Max(4, settings.SkyRays));
@@ -320,6 +333,8 @@ namespace SashaRX.UnityMeshLab
 
         private int Tetrahedralize(IReadOnlyCollection<Vector3> probes, out int[] indices, out Vector3[] positions)
         {
+            if (_composing)
+                ComposeMeasurements++;
             var all = probes.Concat(_rooms).Distinct().ToArray();
             indices = null;
             positions = null;
@@ -333,13 +348,15 @@ namespace SashaRX.UnityMeshLab
             var quality = new Quality { Probes = own, Places = Places.Count - Users };
             if (all < 4 || indices == null)
             {
-                foreach (var place in Checked)
-                {
-                    place.inside = false;
-                    place.score = float.PositiveInfinity;
-                }
+                foreach (var place in _composing ? ComposeGuarded : Checked)
+                    ResetMeasurement(place);
                 quality.Outside = quality.Bad = quality.Places;
                 quality.RoomPlaces = quality.RoomBad = RoomChecks.Count;
+                if (_composing)
+                {
+                    quality.RoomPoints = quality.RoomPointsBad = RoomPoints.Count;
+                    quality.RoomCapsules = quality.RoomCapsulesOutside = ComposeChecks.Count;
+                }
                 quality.UsersOutside = UsersOutside = Users;
                 if (UsersOutsideFirst < 0)
                     UsersOutsideFirst = UsersOutside;
@@ -387,12 +404,25 @@ namespace SashaRX.UnityMeshLab
                 if (check.Fails) quality.RoomBad++;
             }
             if (_composing)
+            {
                 foreach (var point in RoomPoints)
                 {
+                    if ((quality.RoomPoints & 0xFF) == 0)
+                        _cancel.ThrowIfCancellationRequested();
                     MeasurePlace(point, indices, positions, lookup);
                     quality.RoomPoints++;
                     if (point.Fails) quality.RoomPointsBad++;
                 }
+                foreach (var point in ComposeChecks)
+                {
+                    if ((quality.RoomCapsules & 0xFF) == 0)
+                        _cancel.ThrowIfCancellationRequested();
+                    MeasurePlace(point, indices, positions, lookup);
+                    quality.RoomCapsules++;
+                    if (!point.inside) quality.RoomCapsulesOutside++;
+                    else if (point.leak > _settings.LeakTolerance) quality.RoomCapsulesLeaking++;
+                }
+            }
             UsersOutside = quality.UsersOutside = usersOutside;
             UsersLeaking = quality.UsersLeaking = usersLeaking;
             if (UsersOutsideFirst < 0)
@@ -459,11 +489,20 @@ namespace SashaRX.UnityMeshLab
             return geometry.Ray(from, direction, distance, out hit, others);
         }
 
-        private void MeasurePlace(Place place, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup)
+        private static void ResetMeasurement(Place place)
         {
             place.inside = false;
             place.score = float.PositiveInfinity;
             place.leakCorner = -1;
+            place.sunError = place.skyError = place.leak = place.sunBlend = 0f;
+            place.leakHit = place.leakFace = Vector3.zero;
+            place.leakSlab = false;
+            Array.Clear(place.corners, 0, place.corners.Length);
+        }
+
+        private void MeasurePlace(Place place, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup)
+        {
+            ResetMeasurement(place);
             lookup.TryGetValue(Vector3Int.FloorToInt(place.position / LookupCell), out var list);
             var corners = new Vector3[4];
             foreach (int t in (list ?? Enumerable.Empty<int>()).Concat(lookup[BigCell]))
@@ -503,14 +542,16 @@ namespace SashaRX.UnityMeshLab
                     place.corners[k] = corners[k];
                 place.skyError = Mathf.Abs(sky - place.sky);
                 place.leak = leak;
-                place.score = Mathf.Max(place.sunError / _settings.SunTolerance, place.skyError / _settings.SkyTolerance, leak / _settings.LeakTolerance);
+                place.score = place.leakOnly ? leak / _settings.LeakTolerance
+                    : Mathf.Max(place.sunError / _settings.SunTolerance, place.skyError / _settings.SkyTolerance, leak / _settings.LeakTolerance);
                 return;
             }
         }
 
         // The first separating surface between a place and a probe. An object's own surfaces are passed through: its point is
         // inside it, and every line to a probe leaves through them (a car's glass, a crate's lid, a pane's own faces).
-        private bool Wall(Place place, Vector3 probe, out ProbeSurfaceHit hit) => ProbeQuality.Wall(_geometry, _barrier, place.position, probe, place.own, out hit);
+        private bool Wall(Place place, Vector3 probe, out ProbeSurfaceHit hit) =>
+            ProbeQuality.Wall(_geometry, place.leakOnly ? _roomBarrier : _barrier, place.position, probe, place.own, out hit);
 
         // The whole choice: rounds of pairs added at the worst places, then the probes no place needs taken out, then the
         // duplicates. candidates: the start (accepted ones are probes), probes added and removed in it. Steps named for progress.
@@ -1792,11 +1833,22 @@ namespace SashaRX.UnityMeshLab
         // Supports a round puts at most: many at once change each other's tetrahedra and fail places none of them would alone.
         private const int ComposePerRound = 48;
         private bool _composing;
+        // Internal comparison hook: the normal run retains the same limit of 48; one tests placement in isolation.
+        internal int ComposeBatchSize { get; set; } = ComposePerRound;
+        public Action<ProbeComposeDiagnostic> ComposeTrace { get; set; }
+        public int ComposeRoundsRun { get; private set; }
+        public int ComposeMeasurements { get; private set; }
+        public int SupportsBatchRejected { get; private set; }
+        public int SupportsIsolatedRetried { get; private set; }
+        public int SupportsIsolatedKept { get; private set; }
+        public string ComposeStopReason { get; private set; }
 
         // Points round the rooms' probes (RoomPointReach, RoomPointRise), seen from the probe with no wall between, and round
         // the open ground's probes (OpenPointReach, OpenPointDrop), a wall between: free of the geometry, in a room (as
         // RoomChecks), RoomPointSpacing apart. Only the last step measures them, and nothing earlier is held back by them.
         public List<Place> RoomPoints { get; private set; } = new List<Place>();
+        public List<Place> ComposeChecks { get; }
+        private IEnumerable<Place> ComposeGuarded => Checked.Concat(RoomPoints).Concat(ComposeChecks).Distinct();
         // Of the last run: supports the last step put, and those it took back for a place that failed for them.
         public int Supports { get; private set; }
         public int SupportsTakenBack { get; private set; }
@@ -1847,17 +1899,139 @@ namespace SashaRX.UnityMeshLab
             return points;
         }
 
-        // The last step: the whole set tetrahedralized, the points round the rooms' probes (and in the rooms round the open
-        // ground's) measured. The points that take their heaviest light through a wall or a slab, grouped by the probe it
-        // comes from (ComposeMinPoints or more), get a support among them (the one nearest their middle that is free, not by
-        // a probe, not in a collider and not tried for that probe before): the probe on the far side then makes no tetrahedron
-        // with them. Round by round (ComposePerRound at most), the most-blamed probes first, while the budget lasts, each
-        // until a support of its stays or ComposeTries points were tried; a support a place, a room's point by its opening or a point round
-        // the rooms that passed fails for (it is among that point's probes) goes back, after PrunePutBacks put-backs the
-        // round goes back whole, and so does a round that fails no fewer points round the rooms.
+        private Dictionary<Place, ProbeComposeState> ComposeBefore() =>
+            ComposeGuarded.ToDictionary(place => place, place => new ProbeComposeState(place, ComposeTrace != null));
+
+        private void TraceCompose(int round, int pass, string mode, string outcome, string reason, int badBefore, int badAfter,
+            int batchSize = 0, ProbeCandidate support = null, Vector3 source = default, int attempt = 0,
+            IReadOnlyList<ProbeComposeChange> changes = null, ProbeComposeZoneDiagnostic[] zones = null)
+        {
+            if (ComposeTrace == null)
+                return;
+            ComposeTrace(new ProbeComposeDiagnostic
+            {
+                round = round, pass = pass, mode = mode, outcome = outcome, reason = reason,
+                badBefore = badBefore, badAfter = badAfter, batchSize = batchSize,
+                support = support == null ? default : support.position, source = source, attempt = attempt,
+                regressionCount = changes?.Count ?? 0,
+                points = changes == null ? Array.Empty<ProbeComposePointDiagnostic>() : changes.Select(ProbeComposePointDiagnostic.Of).ToArray(),
+                zones = zones ?? Array.Empty<ProbeComposeZoneDiagnostic>(),
+            });
+        }
+
+        private static string ComposeRejection(IReadOnlyList<ProbeComposeChange> changes) =>
+            changes.Count == 0 ? "Taken back: its trial failed no fewer points round the rooms"
+                : "Taken back: trial worsened " + changes.Count + " checked points; " + changes[0].Describe();
+
+        // Validate a batch first, retaining cooperating supports when the whole set is safe. A batch's co-corners are only
+        // suspects: retry removed supports one at a time against the layout actually retained, with a fresh baseline each
+        // time. Every retained trial must improve the room points and pass all independent error channels and room capsules.
+        private IEnumerable<string> ValidateCompose(List<ProbeCandidate> candidates, List<ProbeCandidate> added,
+            Dictionary<ProbeCandidate, Vector3> behind, ProbeSupportQueue queue, int round, int badBefore,
+            Action<Quality, HashSet<ProbeCandidate>> done)
+        {
+            var roundBefore = ComposeBefore();
+            var before = roundBefore;
+            var kept = new HashSet<ProbeCandidate>(added);
+            var committed = new HashSet<ProbeCandidate>();
+            Quality now = default;
+            try
+            {
+                // A cancellation/disposal point while this trial's cleanup is active, before native tetrahedralization.
+                yield return ComposeStage;
+                _cancel.ThrowIfCancellationRequested();
+                int pass = 0;
+                while (true)
+                {
+                    foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
+                        yield return step;
+                    var harmed = ProbeComposeGuard.Changes(before, _settings, ComposeTrace != null);
+                    if (harmed.Count == 0 || kept.Count == 0)
+                        break;
+                    var back = ProbeComposeGuard.TakeBack(harmed, kept, pass >= _settings.PrunePutBacks);
+                    foreach (var support in added.Where(back.Contains))
+                    {
+                        string why = ComposeRejection(harmed);
+                        ProbeCandidateGenerator.Reject(support, why);
+                        kept.Remove(support);
+                        SupportsBatchRejected++;
+                        TraceCompose(round, pass, "batch", "rejected", why, badBefore, now.RoomPointsBad,
+                            added.Count, support, behind[support], queue.Tries(behind[support]), harmed);
+                    }
+                    pass++;
+                }
+                if (kept.Count > 0 && now.RoomPointsBad >= badBefore)
+                {
+                    foreach (var support in added.Where(kept.Contains))
+                    {
+                        const string why = "Taken back: its batch failed no fewer points round the rooms";
+                        ProbeCandidateGenerator.Reject(support, why);
+                        SupportsBatchRejected++;
+                        TraceCompose(round, pass, "batch", "rejected", why, badBefore, now.RoomPointsBad,
+                            added.Count, support, behind[support], queue.Tries(behind[support]));
+                    }
+                    kept.Clear();
+                    foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
+                        yield return step;
+                }
+                committed.UnionWith(kept);
+                foreach (var support in added.Where(kept.Contains))
+                    TraceCompose(round, pass, "batch", "kept", "safe improvement", badBefore, now.RoomPointsBad,
+                        added.Count, support, behind[support], queue.Tries(behind[support]));
+
+                // A single rejected support was already tested alone. No extra queue attempt is spent replaying the same
+                // site from a rejected batch, and no new probes enter a trial beyond that round's original budget.
+                if (added.Count > 1)
+                    foreach (var support in added.Where(candidate => !kept.Contains(candidate)).ToList())
+                    {
+                        _cancel.ThrowIfCancellationRequested();
+                        before = ComposeBefore();
+                        int singleBefore = now.RoomPointsBad;
+                        support.status = ProbeCandidateStatus.Accepted;
+                        support.check = null;
+                        SupportsIsolatedRetried++;
+                        foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
+                            yield return step;
+                        var harmed = ProbeComposeGuard.Changes(before, _settings, ComposeTrace != null, roundBefore);
+                        if (harmed.Count == 0 && now.RoomPointsBad < singleBefore)
+                        {
+                            kept.Add(support);
+                            committed.Add(support);
+                            SupportsIsolatedKept++;
+                            TraceCompose(round, 0, "individual", "kept", "safe improvement", singleBefore, now.RoomPointsBad,
+                                1, support, behind[support], queue.Tries(behind[support]));
+                        }
+                        else
+                        {
+                            string why = ComposeRejection(harmed);
+                            ProbeCandidateGenerator.Reject(support, why);
+                            TraceCompose(round, 0, "individual", "rejected", why, singleBefore, now.RoomPointsBad,
+                                1, support, behind[support], queue.Tries(behind[support]), harmed);
+                            // Restore the measurements as well as the accepted set before testing the next support.
+                            foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
+                                yield return step;
+                        }
+                    }
+                done(now, kept);
+            }
+            finally
+            {
+                // Cancellation, iterator disposal or tetrahedralization failure must never publish an unvalidated support.
+                // Supports whose safety and gain were already measured remain committed. No Unity calls from cleanup.
+                foreach (var support in added)
+                    if (!committed.Contains(support) && support.status == ProbeCandidateStatus.Accepted)
+                        ProbeCandidateGenerator.Reject(support, "Taken back: support validation did not finish");
+            }
+        }
+
+        // The last step measures the whole set. The queue offers new walls before retries and scans all alternative sites
+        // until it finds a free, untried one. ComposeTries still limits actual placements; ComposeRounds is intentionally a
+        // hard guard because accepted supports can themselves create new queue keys. No lighting tolerance is relaxed.
         internal IEnumerable<string> Compose(List<ProbeCandidate> candidates)
         {
-            Supports = SupportsTakenBack = 0;
+            Supports = SupportsTakenBack = SupportsBatchRejected = SupportsIsolatedRetried = SupportsIsolatedKept = 0;
+            ComposeRoundsRun = ComposeMeasurements = 0;
+            ComposeStopReason = "disabled-or-unavailable";
             RoomPointsBadFirst = -1;
             if (!_settings.Compose || _rooms.Length == 0 || _surface == null || _geometry == null || _tetrahedralize == null)
                 yield break;
@@ -1868,7 +2042,10 @@ namespace SashaRX.UnityMeshLab
                 yield return ComposeStage;
             RoomPoints = read.GetAwaiter().GetResult();
             if (RoomPoints.Count == 0)
+            {
+                ComposeStopReason = "no-room-points";
                 yield break;
+            }
             _composing = true;
             try
             {
@@ -1876,35 +2053,56 @@ namespace SashaRX.UnityMeshLab
                 foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                     yield return step;
                 RoomPointsBadFirst = now.RoomPointsBad;
-                // Which probes behind a wall get a support tried, and which first (ProbeSupportQueue); the rounds end when none
-                // is left to try, ComposeRounds only guards against a loop that would not end.
+                var capsuleBefore = ComposeTrace == null ? null
+                    : ComposeChecks.ToDictionary(point => point, point => new ProbeComposeState(point));
                 var queue = new ProbeSupportQueue(ComposeTries);
                 var behind = new Dictionary<ProbeCandidate, Vector3>();
+                ComposeStopReason = "round-limit";
                 for (int round = 0; round < Math.Max(1, _settings.ComposeRounds); round++)
                 {
-                    int left = Math.Min(ComposePerRound, _settings.MaxProbes > 0 ? _settings.MaxProbes - Positions(candidates).Count : int.MaxValue);
+                    int left = Math.Min(Mathf.Clamp(ComposeBatchSize, 1, ComposePerRound),
+                        _settings.MaxProbes > 0 ? _settings.MaxProbes - Positions(candidates).Count : int.MaxValue);
                     if (left <= 0 || now.RoomPointsBad == 0)
+                    {
+                        ComposeStopReason = left <= 0 ? "probe-budget" : "all-room-points-pass";
                         break;
+                    }
                     int badBefore = now.RoomPointsBad;
-                    var before = Checked.Concat(RoomPoints).ToDictionary(place => place, place => place.score);
                     var groups = RoomPoints.Where(point => point.inside && point.Fails && point.leak > _settings.LeakTolerance && point.leakCorner >= 0)
                         .GroupBy(point => point.corners[point.leakCorner])
                         .Where(group => group.Count() >= ComposeMinPoints);
                     var order = queue.Order(groups, group => group.Key, group => group.Count(), Hash);
                     var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance, _cancel);
+                    var proposed = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.DuplicateDistance, _cancel);
                     var added = new List<ProbeCandidate>();
-                    foreach (var group in order)
+                    // A cancellation during site selection also removes the not-yet-validated batch.
+                    bool validated = false;
+                    try
                     {
-                        if (added.Count >= left)
-                            break;
-                        _cancel.ThrowIfCancellationRequested();
-                        var middle = group.Aggregate(Vector3.zero, (sum, point) => sum + point.position) / group.Count();
-                        bool put = false;
-                        foreach (var point in group.OrderBy(point => (point.position - middle).sqrMagnitude).Take(ComposeTries))
+                        foreach (var group in order)
                         {
-                            var at = point.position;
-                            if (queue.Tried(group.Key, at) || existing.Near(at) || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
+                            if (added.Count >= left)
+                                break;
+                            bool blockedByBatch = false;
+                            string Unavailable(Vector3 at)
+                            {
+                                _cancel.ThrowIfCancellationRequested();
+                                if (existing.Near(at)) return "near-existing-probe";
+                                if (proposed.Near(at)) { blockedByBatch = true; return "near-current-batch"; }
+                                if (!_geometry.IsFree(at, _settings.MinClearance)) return "geometry-clearance";
+                                if (Occupied(at)) return "collider-occupied";
+                                return null;
+                            }
+                            void Skipped(Vector3 at, string why) => TraceCompose(round + 1, 0, "site", "skipped", why,
+                                badBefore, badBefore, added.Count, new ProbeCandidate { position = at }, group.Key, queue.Tries(group.Key));
+                            if (!queue.Next(group.Key, group.Select(point => point.position), Unavailable, out var at,
+                                ComposeTrace == null ? null : Skipped))
+                            {
+                                // Another tentative support may disappear in rollback. That temporary conflict does not close this wall.
+                                if (!blockedByBatch)
+                                    queue.Close(group.Key);
                                 continue;
+                            }
                             var support = new ProbeCandidate
                             {
                                 position = at, found = at, purpose = ProbeCandidatePurpose.OutdoorLow, status = ProbeCandidateStatus.Accepted,
@@ -1912,58 +2110,45 @@ namespace SashaRX.UnityMeshLab
                                     + ProbeOutdoorPlacement.SupportMark,
                             };
                             candidates.Add(support);
-                            existing.Add(at);
+                            proposed.Add(at);
                             added.Add(support);
                             queue.Try(group.Key, at);
                             behind[support] = group.Key;
-                            put = true;
-                            break;
+                            TraceCompose(round + 1, 0, "site", "selected", "eligible", badBefore, badBefore,
+                                added.Count, support, group.Key, queue.Tries(group.Key));
                         }
-                        if (!put)
-                            queue.Close(group.Key);
-                    }
-                    if (added.Count == 0)
-                        break;
-                    var fresh = new HashSet<Vector3>(added.Select(support => support.position), ExactVector3Comparer.Instance);
-                    var kept = new HashSet<ProbeCandidate>(added);
-                    // Each pass takes back at least one support, so the loop ends with kept or back empty.
-                    int pass = 0;
-                    while (true)
-                    {
-                        foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
-                            yield return step;
-                        var harmed = Checked.Concat(RoomPoints).Where(place => place.Fails && (before[place] <= 1f + 1e-3f || place.score > before[place] + _settings.PruneWorsen)).ToList();
-                        if (harmed.Count == 0 || kept.Count == 0)
-                            break;
-                        var back = pass < _settings.PrunePutBacks
-                            ? new HashSet<ProbeCandidate>(harmed.SelectMany(place => place.corners).Where(fresh.Contains)
-                                .SelectMany(corner => kept.Where(support => support.position == corner)))
-                            : new HashSet<ProbeCandidate>(kept);
-                        if (back.Count == 0)
-                            break;
-                        foreach (var support in back)
+                        if (added.Count == 0)
                         {
-                            ProbeCandidateGenerator.Reject(support, "Taken back: a place that passed failed for it");
-                            kept.Remove(support);
-                            SupportsTakenBack++;
+                            ComposeStopReason = order.Count == 0 ? "queue-empty" : "no-eligible-sites";
+                            break;
                         }
-                        pass++;
-                    }
-                    if (kept.Count > 0 && now.RoomPointsBad >= badBefore)
-                    {
-                        foreach (var support in kept)
-                            ProbeCandidateGenerator.Reject(support, "Taken back: its round failed no fewer points round the rooms");
-                        SupportsTakenBack += kept.Count;
-                        kept.Clear();
-                        foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
+                        ComposeRoundsRun = round + 1;
+                        HashSet<ProbeCandidate> kept = null;
+                        foreach (string step in ValidateCompose(candidates, added, behind, queue, round + 1, badBefore,
+                            (quality, accepted) => { now = quality; kept = accepted; }))
                             yield return step;
+                        validated = true;
+                        Supports += kept.Count;
+                        SupportsTakenBack += added.Count - kept.Count;
+                        foreach (var support in kept)
+                            queue.Close(behind[support]);
                     }
-                    Supports += kept.Count;
-                    foreach (var support in kept)
-                        queue.Close(behind[support]);
+                    finally
+                    {
+                        if (!validated)
+                            foreach (var support in added)
+                                // ValidateCompose keeps verified supports on disposal; site selection has no such commitments.
+                                if (ComposeRoundsRun < round + 1 && support.status == ProbeCandidateStatus.Accepted)
+                                    ProbeCandidateGenerator.Reject(support, "Taken back: support selection did not finish");
+                    }
                 }
+                if (now.RoomPointsBad == 0)
+                    ComposeStopReason = "all-room-points-pass";
                 foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
                     yield return step;
+                TraceCompose(ComposeRoundsRun, 0, "compose", "finished", ComposeStopReason, RoomPointsBadFirst,
+                    Curve[Curve.Count - 1].RoomPointsBad, zones: capsuleBefore == null ? null
+                        : ProbeComposeZoneDiagnostic.Compare(ComposeChecks, capsuleBefore, _settings.LeakTolerance));
             }
             finally
             {

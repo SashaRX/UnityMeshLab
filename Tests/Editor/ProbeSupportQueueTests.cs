@@ -7,7 +7,43 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public class ProbeSupportQueueTests
     {
-        static uint Hash(Vector3 position) => (uint)(position.x * 73856093f) ^ (uint)(position.z * 19349663f);
+        static uint Hash(Vector3 position) => unchecked((uint)System.BitConverter.SingleToInt32Bits(position.x) * 73856093u
+            ^ (uint)System.BitConverter.SingleToInt32Bits(position.z) * 19349663u);
+
+        [Test]
+        public void IneligibleCentralSitesDoNotHideFurtherAlternatives()
+        {
+            var queue = new ProbeSupportQueue(4);
+            var wall = new Vector3(-32.76f, 11.09f, -87.23f);
+            var sites = Enumerable.Range(-3, 7).Select(x => new Vector3(x, 0f, 0f)).ToArray();
+            var eligible = new HashSet<Vector3> { sites[0], sites[1], sites[5], sites[6] };
+            queue.Try(wall, sites[1]);
+            var skipped = new List<(Vector3 at, string why)>();
+            Assert.IsTrue(queue.Next(wall, sites, at => eligible.Contains(at) ? null : "blocked", out var next,
+                (at, why) => skipped.Add((at, why))));
+            Assert.AreEqual(sites[5], next, "the fifth raw site is the next available placement");
+            Assert.AreEqual(1, queue.Tries(wall), "rejected sites are not placement attempts");
+            Assert.That(skipped.Count, Is.GreaterThanOrEqualTo(4));
+            queue.Try(wall, next);
+            Assert.IsTrue(queue.Next(wall, sites, at => eligible.Contains(at) ? null : "blocked", out var third));
+            queue.Try(wall, third);
+            Assert.IsTrue(queue.Next(wall, sites, at => eligible.Contains(at) ? null : "blocked", out var fourth));
+            queue.Try(wall, fourth);
+            Assert.AreEqual(4, queue.Tries(wall));
+            Assert.IsFalse(queue.Next(wall, sites, _ => null, out _), "the four actual placement limit still holds");
+        }
+
+        [Test]
+        public void EqualDistanceSitesHaveAnOrderIndependentOfEnumeration()
+        {
+            var sites = new[] { Vector3.left, Vector3.right, Vector3.forward, Vector3.back };
+            var first = new ProbeSupportQueue(4);
+            var second = new ProbeSupportQueue(4);
+            Assert.IsTrue(first.Next(Vector3.up, sites, _ => null, out var a));
+            Assert.IsTrue(second.Next(Vector3.up, sites.Reverse(), _ => null, out var b));
+            Assert.AreEqual(Vector3.left, a);
+            Assert.AreEqual(a, b);
+        }
 
         // A wall with many points whose support keeps going back, and many small walls never tried: the small walls each
         // get their first try before the big one gets its second, and the rounds go on until every wall had its tries.

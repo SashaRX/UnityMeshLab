@@ -39,6 +39,32 @@ namespace SashaRX.UnityMeshLab
         // Its support stayed, or it has no place left to put one.
         public void Close(Vector3 probe) => _closed.Add(probe);
 
+        // Try up to _tries placements, not just the first _tries raw points. A nearby probe, collider, or previously tried
+        // position does not spend a placement attempt and must not hide a valid alternative further from the middle.
+        public bool Next(Vector3 probe, IEnumerable<Vector3> points, Func<Vector3, string> unavailable, out Vector3 next,
+            Action<Vector3, string> skipped = null)
+        {
+            next = default;
+            if (!Open(probe))
+                return false;
+            var sites = points.Distinct(ExactVector3Comparer.Instance).ToList();
+            if (sites.Count == 0)
+                return false;
+            var middle = sites.Aggregate(Vector3.zero, (sum, point) => sum + point) / sites.Count;
+            foreach (var at in sites.OrderBy(point => (point - middle).sqrMagnitude).ThenBy(point => point.x).ThenBy(point => point.y).ThenBy(point => point.z))
+            {
+                string why = Tried(probe, at) ? "already-tried" : unavailable(at);
+                if (why != null)
+                {
+                    skipped?.Invoke(at, why);
+                    continue;
+                }
+                next = at;
+                return true;
+            }
+            return false;
+        }
+
         // The open ones of a round's groups: fewer tries first, then more points, then a fixed order by position.
         public List<TGroup> Order<TGroup>(IEnumerable<TGroup> groups, Func<TGroup, Vector3> probe, Func<TGroup, int> points, Func<Vector3, uint> hash)
         {
