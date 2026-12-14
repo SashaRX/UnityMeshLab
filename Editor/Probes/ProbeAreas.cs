@@ -310,14 +310,10 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var (area, objects) in listed)
                 Pick(scene, area, objects, scope);
-            var ruled = enabled.Where(area => area.HasRule).ToList();
-            if (ruled.Count > 0)
+            using (var walk = RuleSteps(scene, enabled.Where(area => area.HasRule).ToList(), scope))
             {
-                using (var walk = RuleSteps(scene, ruled, scope))
-                {
-                    while (walk.MoveNext())
-                        yield return rulesShare * walk.Current;
-                }
+                while (walk.MoveNext())
+                    yield return rulesShare * walk.Current;
             }
             // The volume's objects by the boxes around them.
             foreach (var picked in scope.Volumes.ToList())
@@ -357,6 +353,9 @@ namespace SashaRX.UnityMeshLab
         // The rules' walk over the scene, a few hundred objects a step.
         private static IEnumerator<float> RuleSteps(Scene scene, List<ProbeArea> ruled, ProbeAreaScope scope)
         {
+            // No area with a rule: the scene is not walked.
+            if (ruled.Count == 0)
+                yield break;
             var roots = scene.GetRootGameObjects();
             for (int index = 0; index < roots.Length; index++)
             {

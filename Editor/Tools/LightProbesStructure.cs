@@ -166,7 +166,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 // An object read was deleted meanwhile: the report would hold it.
-                if (reading.Result.Objects.Any(read => read == null))
+                if (reading.Result.Objects.Exists(read => read == null))
                 {
                     SetStatus("Objects were deleted during the analysis: analyse the structure again.", false);
                     return;

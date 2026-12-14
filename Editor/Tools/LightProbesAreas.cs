@@ -204,14 +204,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 areaScopeQueued = false;
-                if (outcome == UiJobOutcome.Cancelled)
-                {
-                    declinedVersion = set.version;
-                    declinedScene = scene;
-                    SetStatus("Reading the areas was cancelled: the rooms are listed once the areas change or the tab is opened again.", false);
-                }
-                else if (outcome == UiJobOutcome.Failed)
-                    SetStatus("Reading the areas: " + error?.Message, true);
+                SayReadEnd(outcome, error, set, scene);
                 // Another scene, or the areas edited while they were read: the next frame asks for a read of them as they are.
                 if (outcome != UiJobOutcome.Done || read == null || !ReferenceEquals(set, areas) || set.version != version
                     || scene != SceneManager.GetActiveScene())
@@ -234,6 +227,19 @@ namespace SashaRX.UnityMeshLab
                 return true;
             areaScopeJob = previous;
             return false;
+        }
+
+        // A read of the areas cancelled (declined until the areas or the scene change) or failed, said in the status.
+        void SayReadEnd(UiJobOutcome outcome, Exception error, ProbeAreaSet set, Scene scene)
+        {
+            if (outcome == UiJobOutcome.Cancelled)
+            {
+                declinedVersion = set.version;
+                declinedScene = scene;
+                SetStatus("Reading the areas was cancelled: the rooms are listed once the areas change or the tab is opened again.", false);
+            }
+            else if (outcome == UiJobOutcome.Failed)
+                SetStatus("Reading the areas: " + error?.Message, true);
         }
 
         // A calculation whose read was dropped (the areas forgotten, edited or another scene meanwhile) does not start: the
