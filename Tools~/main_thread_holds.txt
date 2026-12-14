@@ -101,7 +101,8 @@ Editor/Tools/CollisionMeshTool.cs | fbx-load | 1 | On a worker (the save's Readi
 Editor/Tools/TextureAoBakePanel.cs | import | 1 | The baked texture's import after its write on a worker.
 Editor/Uv/UvTransferInputPreparation.cs | import | 1 | the in-call fallback (batch mode, inside another job, a stage reached without a click); a click prepares the inputs as a ModelReimport job first (UvTransferWorkflow.PrepareTransferInputsAsync), one model a step.
 Editor/Uv2AssetPostprocessor.cs | import | 1 | PrepareImportSettings: the model reimported once when its import settings had to change before a UV2 apply.
-Editor/Assets/ModelReimport.cs | import | 1 | One model's import a step of a reimport job (Reset UV2, Reset Pipeline State): Unity's import of one model cannot be split.
+Editor/Assets/ModelReimport.cs | import | 1 | The models of a reimport job (Reset UV2, Reset Pipeline State, Prepare UV input) imported together in one pass of the asset database, in one step; Unity's import cannot be split.
 Editor/Bench/BenchmarkSweep.cs | block-wait | 2 | DEBT (debug UI): git probes for a sweep's manifest wait for git, 2 s at most each.
 Editor/Bench/TransferPerformanceProfile.cs | block-wait | 1 | DEBT (debug UI): a native profiling process waited for, 180 s at most.
 Editor/Framework/UvToolHub.cs | block-wait | 2 | Backup from main: git waited for on the job's worker (ExtractFromMain, RunGit), never on the main thread.
+Editor/Assets/ModelImportBatch.cs | import | 2 | The written files of a save queued between StartAssetEditing and StopAssetEditing and imported in one pass (with Parallel Import on, side by side in the import workers); and a file put back after a stop whose .meta the save had changed, imported once to read its settings again. Unity's import cannot be split.

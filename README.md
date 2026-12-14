@@ -237,6 +237,7 @@ The editor assembly `SashaRX.UnityMeshLab.Editor` (namespace `SashaRX.UnityMeshL
 | [CoACD](https://github.com/SarahWeiii/CoACD) | Convex decomposition of closed meshes (the default engine), built without its OpenVDB preprocessing | MIT |
 | [CDT](https://github.com/artem-ogre/CDT) | Constrained Delaunay triangulation inside CoACD (header-only, unmodified) | MPL-2.0 |
 | [Embree 4.3.3](https://github.com/RenderKit/embree) | Ray and nearest-point queries (`meshlab-rays`, Windows and Linux; licence text in `Native~/third_party/LICENSE-EMBREE.txt`) | Apache-2.0 |
+| [foil](https://github.com/codepawl/foil) | Second UV unwrapper for Remesh & Bake's Unwrap stage (`meshlab_foil`, a Rust library; licence text in `Native~/third_party/LICENSE-FOIL.txt`; links rayon and serde, MIT / Apache-2.0) | MIT |
 | [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest) (`com.unity.formats.fbx`) | FBX writes; the FBX code compiles behind `LIGHTMAP_UV_TOOL_FBX_EXPORTER`, set when the package is present | Unity Companion |
 
 This repository is licensed under **MIT**. All vendored dependencies are MIT / BSD / Apache-2.0 compatible; CDT, compiled into the plugin through CoACD, is MPL-2.0 (file-level copyleft: its own files stay MPL-2.0, its source is at the link above).
@@ -327,6 +328,16 @@ ctest --test-dir build
 ```
 
 Requirements: CMake 3.20+, C++17 compiler. xatlas and V-HACD are vendored in `Native~/third_party/`; meshoptimizer, CoACD (with its CDT submodule) and Embree (for `meshlab-rays`, `-DMESHLAB_RAYS=OFF` to leave it out) are fetched by CMake FetchContent at the pinned commits.
+
+The foil bridge (`meshlab_foil`) is a separate Rust library and needs a Rust toolchain (1.80+: the locked rayon 1.12 needs it):
+
+```bash
+cd Native~/foil
+cargo test --release --locked
+cargo build --release --locked   # target/release/meshlab_foil.dll, libmeshlab_foil.so or .dylib
+```
+
+foil is fetched by cargo at the commit pinned in `Native~/foil/Cargo.toml`; `Cargo.lock` pins everything it depends on.
 
 ## Documentation
 
