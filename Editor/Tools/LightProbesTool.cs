@@ -612,9 +612,10 @@ namespace SashaRX.UnityMeshLab
 
         // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them; a room of any
         // shape by several boxes of its name.
-        void StartBoxRoomsRun(List<(string room, Bounds box)> boxes, ProbeSceneRules rules = null)
+        // `boxes` is asked once the areas and the zones are read (RefreshBeforeRun); none: `none` is said and nothing starts.
+        void StartBoxRoomsRun(Func<List<(string room, Bounds box)>> boxes, ProbeSceneRules rules, string none)
         {
-            if (!IsActive || run != null || boxes.Count == 0)
+            if (!IsActive || run != null)
                 return;
             string blocked = ProbeRun.Blocked();
             if (blocked != null)
@@ -622,7 +623,14 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun(() => StartBoxRoomsRunNow(boxes, rules));
+            RefreshBeforeRun(() =>
+            {
+                var now = boxes();
+                if (now.Count > 0)
+                    StartBoxRoomsRunNow(now, rules);
+                else
+                    SetStatus(none, false);
+            });
         }
 
         void StartBoxRoomsRunNow(List<(string room, Bounds box)> boxes, ProbeSceneRules rules)
