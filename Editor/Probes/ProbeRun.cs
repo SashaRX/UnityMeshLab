@@ -260,12 +260,17 @@ namespace SashaRX.UnityMeshLab
 
         // The rooms of the scene by their keys with their boxes, the rooms given by a box among them (a scene's room of the
         // name first).
-        private Dictionary<string, Bounds> SceneZones()
+        private Dictionary<string, Bounds> SceneZones() => SceneZones(out _);
+
+        // shapesOf: the boxes of each room given by boxes that was taken (none of the scene's rooms has its name).
+        private Dictionary<string, Bounds> SceneZones(out Dictionary<string, List<Bounds>> shapesOf)
         {
+            shapesOf = new Dictionary<string, List<Bounds>>();
             var zones = ProbeSceneCapture.Zones(_scene, _rules);
             if (_boxRooms != null)
             {
                 var around = new Dictionary<string, Bounds>();
+                var shapes = new Dictionary<string, List<Bounds>>();
                 foreach (var (room, box) in _boxRooms)
                 {
                     if (around.TryGetValue(room, out var bounds))
@@ -273,10 +278,18 @@ namespace SashaRX.UnityMeshLab
                     else
                         bounds = box;
                     around[room] = bounds;
+                    if (!shapes.TryGetValue(room, out var shape))
+                        shapes[room] = shape = new List<Bounds>();
+                    shape.Add(box);
                 }
+                // In the volume by the boxes of its shape, as the tab chose it (ProbeRoomFinder.Unnamed): an L-shaped room's
+                // bounds may have their middle past an L-shaped volume.
                 foreach (var pair in around)
-                    if (!zones.ContainsKey(pair.Key) && (_rules.Areas == null || _rules.Areas.InVolume(pair.Value.center)))
+                    if (!zones.ContainsKey(pair.Key) && (_rules.Areas == null || ProbeRoomFinder.MostlyWhere(shapes[pair.Key], _rules.Areas.InVolume)))
+                    {
                         zones.Add(pair.Key, pair.Value);
+                        shapesOf.Add(pair.Key, shapes[pair.Key]);
+                    }
             }
             return zones;
         }
@@ -742,8 +755,12 @@ namespace SashaRX.UnityMeshLab
                     && centre.position.y >= box.min.y && centre.position.y <= box.max.y)).ToList();
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
             // The boxes of the rooms calculated before the open space in this run: what their calculation left is the open space's.
-            var sceneZones = _zones != null && _zones.Length > 0 ? SceneZones() : null;
-            var calculated = sceneZones == null ? new List<Bounds>() : _zones.Where(sceneZones.ContainsKey).Select(name => sceneZones[name]).ToList();
+            // A room given by boxes by the boxes of its shape, not their bounds: an L-shaped room round a room not calculated
+            // leaves that room's places closed.
+            Dictionary<string, List<Bounds>> shapesOf = null;
+            var sceneZones = _zones != null && _zones.Length > 0 ? SceneZones(out shapesOf) : null;
+            var calculated = sceneZones == null ? new List<Bounds>() : _zones.Where(sceneZones.ContainsKey)
+                .SelectMany(name => shapesOf.TryGetValue(name, out var shape) ? shape : new List<Bounds> { sceneZones[name] }).ToList();
             var roomProbes = _roomProbes;
             var token = _cancel.Token;
             var work = Task.Run(() =>
