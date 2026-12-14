@@ -17,16 +17,25 @@ namespace SashaRX.UnityMeshLab
         public List<ProbeStructureNode> Nodes = new List<ProbeStructureNode>();
         // The object of each node, by the node's index.
         public List<Transform> Objects = new List<Transform>();
+        // How many children each node's object had when they were read; -1 where they were not (a model, open ground).
+        public List<int> ChildCounts = new List<int>();
+        // The scene read and how many roots it had then; -1 before a read.
+        public Scene Scene;
+        public int RootCount = -1;
 
-        // Whether the objects read still stand as they were read: none deleted, moved under another parent or renamed since
-        // (a stepped read lets the user edit the scene between two steps). On the main thread.
+        // Whether the objects read still stand as they were read: none deleted, moved under another parent or renamed, and none
+        // added to the scene's roots or to an object whose children were read (a stepped read lets the user edit the scene
+        // between two steps). On the main thread.
         public bool StillAsRead()
         {
+            if (RootCount >= 0 && (!Scene.IsValid() || !Scene.isLoaded || Scene.rootCount != RootCount))
+                return false;
             for (int i = 0; i < Objects.Count; i++)
             {
                 var transform = Objects[i];
                 int parent = Nodes[i].parent;
-                if (transform == null || transform.parent != (parent < 0 ? null : Objects[parent]) || transform.name != Nodes[i].name)
+                if (transform == null || transform.parent != (parent < 0 ? null : Objects[parent]) || transform.name != Nodes[i].name
+                    || (ChildCounts[i] >= 0 && transform.childCount != ChildCounts[i]))
                     return false;
             }
             return true;
@@ -66,6 +75,8 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var roots = scene.GetRootGameObjects();
+            Result.Scene = scene;
+            Result.RootCount = roots.Length;
             for (int index = 0; index < roots.Length; index++)
             {
                 var root = roots[index];
@@ -92,7 +103,7 @@ namespace SashaRX.UnityMeshLab
             // Each level of the walk: an object's node, its children as they stood when it was reached (a child deleted between
             // two steps shifts no sibling out of the walk) and the next of them to read.
             var stack = new Stack<(int node, Transform[] children, int next)>();
-            stack.Push((rootNode, Children(root), 0));
+            stack.Push((rootNode, Children(rootNode, root), 0));
             while (stack.Count > 0)
             {
                 var (node, children, next) = stack.Pop();
@@ -105,14 +116,16 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 int childNode = Add(child, node);
                 if (childNode >= 0 && !Leaf(Result.Nodes[childNode]))
-                    stack.Push((childNode, Children(child), 0));
+                    stack.Push((childNode, Children(childNode, child), 0));
                 yield return 0f;
             }
         }
 
-        static Transform[] Children(Transform parent)
+        // A node's children as they stand now, their count kept for StillAsRead.
+        Transform[] Children(int node, Transform parent)
         {
             var children = new Transform[parent.childCount];
+            Result.ChildCounts[node] = children.Length;
             for (int i = 0; i < children.Length; i++)
                 children[i] = parent.GetChild(i);
             return children;
@@ -139,6 +152,7 @@ namespace SashaRX.UnityMeshLab
                 AddRenderers(node, transform);
             Result.Nodes.Add(node);
             Result.Objects.Add(transform);
+            Result.ChildCounts.Add(-1);
             return Result.Nodes.Count - 1;
         }
 

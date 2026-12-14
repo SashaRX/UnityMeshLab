@@ -865,7 +865,11 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!debug && tools[i] is IUvToolDebugOnly) continue;
                 int index = i;
-                menu.AddItem(new GUIContent(tools[i].ToolName), i == activeToolIndex, () => SwitchTool(index));
+                menu.AddItem(new GUIContent(tools[i].ToolName), i == activeToolIndex, () =>
+                {
+                    UiHoldMeter.Pressed("the " + tools[index].ToolName + " tab");
+                    SwitchTool(index);
+                });
             }
             menu.DropDown(rect);
         }

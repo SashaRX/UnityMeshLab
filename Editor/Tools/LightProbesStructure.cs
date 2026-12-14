@@ -232,7 +232,8 @@ namespace SashaRX.UnityMeshLab
             {
                 // Analysed again or dropped meanwhile: this one is not on screen any more.
                 bool done = outcome == UiJobOutcome.Done && report != null && ReferenceEquals(structure, shown)
-                    && ReferenceEquals(set, areas) && set.version == version && scene == SceneManager.GetActiveScene();
+                    && ReferenceEquals(set, areas) && set.version == version && scene == SceneManager.GetActiveScene()
+                    && read.StillAsRead();
                 if (done)
                     structure = report;
                 then(done);

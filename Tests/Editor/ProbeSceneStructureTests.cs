@@ -850,7 +850,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.GreaterOrEqual(reading.Result.Objects.IndexOf(second.transform), 0);
         }
 
-        // A read is still as it was until an object read is renamed, moved under another parent or deleted.
+        // A read is still as it was until an object read is renamed, moved under another parent or deleted, or an object is
+        // added to the scene's roots or under an object whose children were read.
         [Test]
         public void AReadSaysWhenItsObjectsChanged()
         {
@@ -869,6 +870,15 @@ namespace SashaRX.UnityMeshLab.Tests
             first.transform.SetParent(second.transform, false);
             Assert.IsFalse(read.StillAsRead(), "Moved");
             first.transform.SetParent(level.transform, false);
+            Assert.IsTrue(read.StillAsRead());
+            var added = new GameObject("Added_StillTest");
+            added.transform.SetParent(first.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "Added under an object whose children were read");
+            Object.DestroyImmediate(added);
+            Assert.IsTrue(read.StillAsRead());
+            var root = new GameObject("Root_StillTest");
+            Assert.IsFalse(read.StillAsRead(), "A root added");
+            Object.DestroyImmediate(root);
             Assert.IsTrue(read.StillAsRead());
             Object.DestroyImmediate(second);
             Assert.IsFalse(read.StillAsRead(), "Deleted");
