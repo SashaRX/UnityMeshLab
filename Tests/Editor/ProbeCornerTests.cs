@@ -431,6 +431,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(geometry.IsFree(probe.position, settings.MinClearance));
         }
 
+        // The real scene's supports inside Volvol_Truck: its collider is a concave MeshCollider, which the physics query takes
+        // for a surface, so a point deep inside it touches nothing. Its model is closed: a probe inside a closed body of the
+        // seen geometry is moved out like one in a collider.
+        [Test]
+        public void ClearanceMovesAProbeOutOfAClosedModelThePhysicsDoesNotSee()
+        {
+            var from = new Vector3(5000f, 7000f, 5000f);
+            var rendered = new ProbeTestGeometry(Matrix4x4.identity);
+            int truck = rendered.Source("", false, "Volvol_Truck", 2f, 1f);
+            rendered.Box(from - new Vector3(1f, .5f, .5f), from + new Vector3(1f, .5f, .5f), truck);
+            var geometry = rendered.Build();
+            var settings = new ProbeOutdoorSettings();
+            Assert.IsTrue(ProbeCandidateGenerator.InsideSolid(geometry, from, Quaternion.identity));
+            var optimizer = new ProbeOutdoorOptimizer(ClearanceSurface(from), geometry, rendered.Sources, settings, null, null, CancellationToken.None)
+            {
+                Solid = point => false,
+            };
+            Assert.IsTrue(optimizer.Occupied(from));
+            var probe = new ProbeCandidate { position = from, reason = "Support in a room: test" };
+            foreach (string _ in optimizer.Clear(new List<ProbeCandidate> { probe })) { }
+
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status, probe.check);
+            Assert.IsFalse(ProbeCandidateGenerator.InsideSolid(geometry, probe.position, Quaternion.identity), $"out of the truck: {probe.position - from}");
+            Assert.IsTrue(geometry.IsFree(probe.position, settings.MinClearance));
+            Assert.AreEqual(1, optimizer.Cleared);
+            var outside = from + Vector3.up * 1.5f;
+            Assert.IsFalse(optimizer.Occupied(outside), "over the truck a probe stands");
+        }
+
         [Test]
         public void ClearanceYieldsWhileEveryRealColliderEscapeIsExcluded()
         {

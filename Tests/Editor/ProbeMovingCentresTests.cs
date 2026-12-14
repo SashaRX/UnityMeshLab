@@ -65,6 +65,47 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(ProbeMovingCentres.Find(SceneManager.GetActiveScene(), new ProbeSceneRules(), .35f));
         }
 
+        // Level_Plan's cars: each window a breakable network object of its own (Taz2109_Glass_A..G under one holder, another
+        // car's under its doors), each window's centre a probe inside the cabin, and the check's pairs round the car against
+        // their light through its body: clumps of 13-17. A model's moving parts are one object, one probe; doors along a
+        // corridor are not one model.
+        [Test]
+        public void TheMovingPartsOfOneModelAreOneObjectWithOneProbe()
+        {
+            var windows = Track(new GameObject("Cars_Windows_Test")).transform;
+            var car = new GameObject("Car_Test").transform;
+            car.SetParent(windows, false);
+            Transform Glass(string door, Vector3 at, Vector3 size)
+            {
+                var holder = new GameObject(door).transform;
+                holder.SetParent(car, false);
+                var glass = Marked(door + "_Window", holder);
+                Cube("Pane", glass, at, size);
+                return glass;
+            }
+            Glass("Door_LeftForward", new Vector3(100f, 1.2f, -.8f), new Vector3(.9f, .5f, .02f));
+            Glass("Door_LeftBack", new Vector3(101.1f, 1.2f, -.8f), new Vector3(.9f, .5f, .02f));
+            Glass("Door_RightForward", new Vector3(100f, 1.2f, .8f), new Vector3(.9f, .5f, .02f));
+            Glass("Door_RightBack", new Vector3(101.1f, 1.2f, .8f), new Vector3(.9f, .5f, .02f));
+            Glass("Front", new Vector3(99.3f, 1.2f, 0f), new Vector3(.02f, .5f, 1.4f));
+            Glass("Back", new Vector3(101.8f, 1.2f, 0f), new Vector3(.02f, .5f, 1.4f));
+            var doors = Track(new GameObject("Doors_Test")).transform;
+            Cube("Leaf", Marked("Door_A_Test", doors), new Vector3(120f, 1.05f, 0f), new Vector3(.9f, 2.1f, .05f));
+            Cube("Leaf", Marked("Door_B_Test", doors), new Vector3(122f, 1.05f, 0f), new Vector3(.9f, 2.1f, .05f));
+
+            var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            var skipped = new List<string>();
+            var centres = ProbeMovingCentres.Find(SceneManager.GetActiveScene(), rules, .35f, skipped)
+                .Where(centre => (centre.position - Origin).magnitude < 200f && centre.position.x - Origin.x > 90f).ToList();
+
+            var cars = centres.Where(centre => centre.position.x - Origin.x < 110f).ToList();
+            Assert.AreEqual(1, cars.Count, string.Join(", ", centres.Select(centre => $"{centre.name} {centre.position - Origin}")));
+            Assert.AreEqual(Origin.x + 100.55f, cars[0].position.x, .01f, "the middle of the windows");
+            Assert.AreEqual(Origin.z, cars[0].position.z, .01f);
+            Assert.IsTrue(skipped.Any(why => why.Contains("moving parts of one object")), string.Join("; ", skipped));
+            Assert.AreEqual(2, centres.Count(centre => centre.position.x - Origin.x > 110f), "two doors 2 m apart are two objects");
+        }
+
         [Test]
         public void ALeafInTheBakeGetsAProbeAtEachSideWhereItOpensNotAtItsCentre()
         {

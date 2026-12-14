@@ -349,6 +349,42 @@ namespace SashaRX.UnityMeshLab
                 Notes.Add($"Places in rooms' boxes with nothing over them (roofs, courtyards filed as rooms) taken as open space: {opened * ColumnSize * ColumnSize:0} m².");
         }
 
+        // A place in the box of a room calculated in this run (`calculated`) is the room's only where the room put probes:
+        // `roomProbes` are the rooms' probes, those calculated now and those the draft keeps. A place there with no room probe
+        // within RoomProbeReach is one the room's calculation left (a found room's box over a passage its calculation never
+        // reached, a landing it took no probe in: Level_Plan's arch through Building_D_Ruins, Area_3_4_RoofMidLanding), and is
+        // the open space's. One decision per place: what the rooms leave, the open space takes. A room not calculated now
+        // keeps its box for its own calculation. On a worker, before MarkCover.
+        public const float RoomProbeReach = 4f;
+
+        public int OpenWithoutRoomProbes(IEnumerable<Vector3> roomProbes, IReadOnlyList<Bounds> calculated, CancellationToken cancel)
+        {
+            if (calculated == null || calculated.Count == 0)
+                return 0;
+            var near = new ProbeOutdoorOptimizer.SpatialSet(roomProbes ?? Enumerable.Empty<Vector3>(), RoomProbeReach, cancel);
+            int opened = 0;
+            for (int column = 0; column < ColumnCount; column++)
+            {
+                if (column % SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var center = ColumnCenter(column);
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                {
+                    if (!Spans[i].interior || !Spans[i].reachable)
+                        continue;
+                    center.y = Spans[i].floor + 1f;
+                    if (InExcluded(center) || near.Near(center) || !calculated.Any(box => box.Contains(center)))
+                        continue;
+                    Spans[i].interior = false;
+                    opened++;
+                }
+            }
+            if (opened > 0)
+                Notes.Add($"Places in rooms' boxes with no room probe within {RoomProbeReach:0} m (a room not calculated, a passage its calculation did not reach) "
+                    + $"taken as open space: {opened * ColumnSize * ColumnSize:0} m².");
+            return opened;
+        }
+
         // The ground around the places is worked out for blocks of this many metres (Classify).
         private const float GroundBlock = 4f;
 

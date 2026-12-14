@@ -100,6 +100,7 @@ namespace SashaRX.UnityMeshLab
                 kept.Add(position);
                 centres.Add(new ProbeMovingCentre { position = position, name = name, side = side });
             }
+            var parts = new List<(Transform owner, Bounds rest, List<Leaf> leaves)>();
             foreach (var owner in all.Where(whole.ContainsKey))
             {
                 if (reference != null && owner.IsChildOf(reference) || rules.IsIgnored(owner))
@@ -123,19 +124,66 @@ namespace SashaRX.UnityMeshLab
                     if (sides < 2)
                         skipped?.Add($"{owner.name}: {2 - sides} of a leaf's sides in a collider however near the leaf");
                 }
-                if (!free.TryGetValue(owner, out var rest))
-                    continue;
+                if (free.TryGetValue(owner, out var rest))
+                    parts.Add((owner, rest, leaves));
+            }
+            foreach (var (name, rest, leaves) in Objects(parts.Select(part => (part.owner.root, part.rest, part.owner.name, part.leaves)).ToList(), skipped))
+            {
                 var centre = rest.center;
                 if (rest.size.y < FlatHeight)
                     centre.y = rest.max.y + FlatLift;
                 if (leaves.Any(leaf => leaf.Holds(centre, SideGap)))
                 {
-                    skipped?.Add($"{owner.name}: the centre of its other renderers is in a leaf that takes part in the bake; the leaf's sides have its probes");
+                    skipped?.Add($"{name}: the centre of its other renderers is in a leaf that takes part in the bake; the leaf's sides have its probes");
                     continue;
                 }
-                Add(centre, owner.name, false);
+                Add(centre, name, false);
             }
             return centres;
+        }
+
+        // Moving parts closer than this to each other (their boxes) are parts of one object.
+        public const float PartGap = .3f;
+
+        // The moving objects whose centres get a probe. A model's moving parts are one object: a car's windows, each a breakable
+        // network object of its own (Level_Plan's Taz2109_Window/Taz2109_Glass_A..G), are one object of the car, its centre
+        // the middle of them all. Each window's centre was a probe of its own, seven inside the cabin 0.5-0.8 m apart, and the
+        // check put pairs round the car against their light through its body: a clump of 17 (another car's six windows, each
+        // under its own door, 13). Parts are one object when they stand under one root of the scene, each within PartGap of
+        // another, and together no more than MaxSize across, wherever the hierarchy files them; doors along a corridor stand
+        // apart and stay objects of their own. The object is named by the part named first. Pure data: the root only groups.
+        internal static List<(string name, Bounds rest, List<Leaf> leaves)> Objects(
+            IReadOnlyList<(Transform root, Bounds rest, string name, List<Leaf> leaves)> parts, List<string> skipped = null)
+        {
+            var join = new DisjointSet(parts.Count);
+            for (int i = 0; i < parts.Count; i++)
+                for (int j = i + 1; j < parts.Count; j++)
+                {
+                    if (parts[i].root != parts[j].root)
+                        continue;
+                    var near = parts[i].rest;
+                    near.Expand(PartGap * 2f);
+                    if (near.Intersects(parts[j].rest))
+                        join.Union(i, j);
+                }
+            var objects = new List<(string name, Bounds rest, List<Leaf> leaves)>();
+            foreach (var group in Enumerable.Range(0, parts.Count).GroupBy(join.Find).OrderBy(group => group.Key))
+            {
+                var members = group.ToList();
+                var rest = parts[members[0]].rest;
+                foreach (int member in members)
+                    rest.Encapsulate(parts[member].rest);
+                if (members.Count > 1 && Mathf.Max(rest.size.x, rest.size.y, rest.size.z) <= MaxSize)
+                {
+                    string name = parts[members[0]].name;
+                    skipped?.Add($"{name} and {members.Count - 1} more: moving parts of one object, one probe at their middle");
+                    objects.Add((name, rest, members.SelectMany(member => parts[member].leaves).ToList()));
+                    continue;
+                }
+                foreach (int member in members)
+                    objects.Add((parts[member].name, parts[member].rest, parts[member].leaves));
+            }
+            return objects;
         }
 
         // Whether a renderer lit by the probes shades them in the bake: it contributes to the global illumination and casts

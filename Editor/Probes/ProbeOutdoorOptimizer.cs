@@ -471,6 +471,13 @@ namespace SashaRX.UnityMeshLab
         // Where a probe may not stand: Unity's own check of a point (the run gives ProbeRun.ColliderTest, Physics.CheckSphere of
         // 5 cm on the default raycast layers, triggers as the project has them). Null: nothing is checked.
         public Func<Vector3, bool> Solid;
+
+        // Where a probe may not stand, every probe of the open space alike (the start, the rounds, the supports, the merge):
+        // touching a collider (Solid), or inside a closed body of the seen geometry, where most rays from the point end on the
+        // back of surfaces (ProbeCandidateGenerator.InsideSolid, as a room's probes are held to). A concave MeshCollider (a
+        // truck's) is a surface to the physics queries, so a point deep inside one touches nothing; its model is closed.
+        internal bool Occupied(Vector3 point) => (Solid != null && Solid(point))
+            || (_geometry != null && ProbeCandidateGenerator.InsideSolid(_geometry, point, Quaternion.identity));
         // Of the last run: probes moved out of a collider, and those with no free place near that were taken out.
         public int Cleared { get; private set; }
         public int ClearedOut { get; private set; }
@@ -573,7 +580,7 @@ namespace SashaRX.UnityMeshLab
                     Keep(_gapCrossings, crossing, _settings.SunGapSpacing);
                     foreach (var point in new[] { crossing - along, crossing + along })
                     {
-                        if (existing.Near(point) || _surface.InExcluded(point) || !_geometry.IsFree(point, _settings.MinClearance) || (Solid != null && Solid(point)))
+                        if (existing.Near(point) || _surface.InExcluded(point) || !_geometry.IsFree(point, _settings.MinClearance) || Occupied(point))
                             continue;
                         existing.Add(point);
                         candidates.Add(new ProbeCandidate
@@ -625,7 +632,7 @@ namespace SashaRX.UnityMeshLab
         // including cheap rejections, so one deeply embedded probe cannot monopolize an editor update.
         internal IEnumerable<string> Clear(List<ProbeCandidate> candidates)
         {
-            if (Solid == null)
+            if (Solid == null && _geometry == null)
                 yield break;
             yield return ClearStage;
             _cancel.ThrowIfCancellationRequested();
@@ -642,7 +649,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (candidate.status != ProbeCandidateStatus.Accepted)
                     continue;
-                if (Solid(candidate.position))
+                if (Occupied(candidate.position))
                     stuck.Add(candidate);
                 else
                     free.Add(candidate.position);
@@ -666,7 +673,7 @@ namespace SashaRX.UnityMeshLab
                         _cancel.ThrowIfCancellationRequested();
                     }
                     if ((_surface != null && _surface.InExcluded(at)) || others.Near(at)
-                        || (_geometry != null && !_geometry.IsFree(at, _settings.MinClearance)) || Solid(at))
+                        || (_geometry != null && !_geometry.IsFree(at, _settings.MinClearance)) || Occupied(at))
                         continue;
                     destination = at;
                     others.Add(at);
@@ -1793,7 +1800,7 @@ namespace SashaRX.UnityMeshLab
                         foreach (var point in group.OrderBy(point => (point.position - middle).sqrMagnitude).Take(ComposeTries))
                         {
                             var at = point.position;
-                            if (existing.Near(at) || !_geometry.IsFree(at, _settings.MinClearance) || Solid != null && Solid(at))
+                            if (existing.Near(at) || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
                                 continue;
                             var support = new ProbeCandidate
                             {
@@ -2023,7 +2030,7 @@ namespace SashaRX.UnityMeshLab
                 var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * .5f;
                 var to = kept.Select(probe => probe.position + shift).ToArray();
                 if (to.Any(point => (_surface != null && _surface.InExcluded(point)) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
-                    || (Solid != null && Solid(point))))
+                    || Occupied(point)))
                     continue;
                 // Probes on two sides of anything (a slab, a wall, a fence) are no one probe, and a probe moves through nothing.
                 if (Separated(pair.Value.at, pair.Value.other) || kept.Where((probe, k) => Separated(probe.position, to[k])).Any())

@@ -277,6 +277,65 @@ namespace SashaRX.UnityMeshLab.Tests
                 "The mountain's faces lie outside the room's box");
         }
 
+        // Level_Plan's Univer Area_0_1: the room's walls and floors are under the room but in a props container, so the rules
+        // call every piece furniture and the room has no architecture ("No architecture found"). Its large static pieces are
+        // its shell; a crate, a moving door and a room the rules give walls are left as they are.
+        [Test]
+        public void ANamedRoomWhoseWallsTheRulesCallPropsTakesItsLargePiecesAsItsShell()
+        {
+            var snapshot = new ProbeGeometrySnapshot();
+            Block(snapshot, "Univer/Area_0_1/StaticProps/Floor", new Bounds(new Vector3(0f, -.1f, 0f), new Vector3(8f, .2f, 6f)), "Area_0_1", ProbeGeometryClass.Furniture);
+            Block(snapshot, "Univer/Area_0_1/StaticProps/Wall", new Bounds(new Vector3(4f, 1.5f, 0f), new Vector3(.2f, 3f, 6f)), "Area_0_1", ProbeGeometryClass.Furniture);
+            Block(snapshot, "Univer/Area_0_1/StaticProps/Crate", new Bounds(new Vector3(1f, .5f, 1f), Vector3.one), "Area_0_1", ProbeGeometryClass.Furniture);
+            Block(snapshot, "Univer/Area_0_1/StaticProps/Desk", new Bounds(new Vector3(-2f, .4f, 1f), new Vector3(1.6f, .8f, .8f)), "Area_0_1", ProbeGeometryClass.Furniture);
+            Block(snapshot, "Area_Walled/Shell", new Bounds(new Vector3(20f, 1.5f, 0f), new Vector3(5f, 3f, 5f)), "Area_Walled", ProbeGeometryClass.Architecture);
+            Block(snapshot, "Area_Walled/Rug", new Bounds(new Vector3(20f, .01f, 0f), new Vector3(3f, .02f, 3f)), "Area_Walled", ProbeGeometryClass.Furniture);
+
+            var given = snapshot.OwnShells(new[] { "Area_0_1", "Area_Walled" });
+
+            CollectionAssert.AreEqual(new[] { "Area_0_1" }, given);
+            ProbeGeometryClass KindOf(string path) => snapshot.Sources.First(source => source.path == path).kind;
+            Assert.AreEqual(ProbeGeometryClass.Architecture, KindOf("Univer/Area_0_1/StaticProps/Floor"));
+            Assert.AreEqual(ProbeGeometryClass.Architecture, KindOf("Univer/Area_0_1/StaticProps/Wall"));
+            Assert.AreEqual(ProbeGeometryClass.Furniture, KindOf("Univer/Area_0_1/StaticProps/Crate"), "small: furniture");
+            Assert.AreEqual(ProbeGeometryClass.Furniture, KindOf("Univer/Area_0_1/StaticProps/Desk"), "small: furniture");
+            Assert.AreEqual(ProbeGeometryClass.Furniture, KindOf("Area_Walled/Rug"), "a room with walls of its own keeps its rules");
+            Assert.IsEmpty(snapshot.BareRooms(new[] { ("Area_0_1", new Bounds(Vector3.up * 1.5f, new Vector3(8f, 3f, 6f))) }), "shelled now");
+        }
+
+        // Level_Plan's Area_1_0_Roof and Area_6_0: the building's shell is cut into many pieces under no room, none of them
+        // round the room (each 0.01-0.08 of its box). The pieces that stand in the room's box make its shell together; a
+        // neighbour's wall far off and the ground under the whole level are not the room's.
+        [Test]
+        public void ANamedRoomTakesItsShellCutIntoPieces()
+        {
+            var snapshot = new ProbeGeometrySnapshot();
+            var room = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(6f, 3f, 6f));
+            Block(snapshot, "Building/Area_6_0/Bench", new Bounds(new Vector3(1f, .3f, 1f), new Vector3(1.5f, .6f, .5f)), "Area_6_0", ProbeGeometryClass.Furniture);
+            Block(snapshot, "Building/SM_Facade_N", new Bounds(new Vector3(0f, 1.5f, 3f), new Vector3(6f, 3f, .2f)), null, ProbeGeometryClass.Furniture);
+            Block(snapshot, "Building/SM_Facade_S", new Bounds(new Vector3(0f, 1.5f, -3f), new Vector3(6f, 3f, .2f)), null, ProbeGeometryClass.Furniture);
+            Block(snapshot, "Building/SM_Facade_E", new Bounds(new Vector3(3f, 1.5f, 0f), new Vector3(.2f, 3f, 6f)), null, ProbeGeometryClass.Furniture);
+            Block(snapshot, "Building/SM_Slab", new Bounds(new Vector3(0f, -.1f, 0f), new Vector3(6f, .2f, 6f)), null, ProbeGeometryClass.Furniture);
+            Block(snapshot, "Neighbour/Wall", new Bounds(new Vector3(30f, 1.5f, 0f), new Vector3(.2f, 3f, 6f)), null, ProbeGeometryClass.Furniture);
+            Block(snapshot, "Ground", new Bounds(new Vector3(0f, -1f, 0f), new Vector3(300f, 1f, 300f)), null, ProbeGeometryClass.Furniture);
+
+            var bare = snapshot.BareRooms(new[] { ("Area_6_0", room) });
+
+            Assert.AreEqual(1, bare.Count);
+            Assert.AreEqual(6.1f, bare[0].box.size.x, .01f, "grown round the facade, not the neighbour or the ground");
+            snapshot.AssignAreas(bare);
+            var triangles = Build(snapshot);
+            Assert.IsTrue(triangles.Where(triangle => snapshot.Sources[triangle.source].path.StartsWith("Building/SM_"))
+                .All(triangle => AreaOf(snapshot, triangle) == "Area_6_0" && snapshot.Sources[triangle.source].kind == ProbeGeometryClass.Architecture),
+                "the facade and the slab are the room's shell");
+            Assert.IsTrue(triangles.Where(triangle => snapshot.Sources[triangle.source].path == "Neighbour/Wall").All(triangle => AreaOf(snapshot, triangle) == null));
+
+            // A single wall by the room is not a room's shell.
+            var lone = new ProbeGeometrySnapshot();
+            Block(lone, "Fence", new Bounds(new Vector3(3f, 1f, 0f), new Vector3(.2f, 2f, 6f)), null, ProbeGeometryClass.Furniture);
+            Assert.IsEmpty(lone.BareRooms(new[] { ("Area_6_0", room) }));
+        }
+
         // A box as a mesh of 12 triangles under one source.
         static void Block(ProbeGeometrySnapshot snapshot, string path, Bounds box, string area, ProbeGeometryClass kind)
         {

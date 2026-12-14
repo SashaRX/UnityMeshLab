@@ -37,15 +37,23 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCaseSource(nameof(Worlds))]
         public void PortalGetsPairsOnBothSides(Matrix4x4 world)
         {
-            var (_, candidates) = Generate(world);
-            var portal = candidates.Where(candidate => candidate.portal >= 0).ToList();
-            Assert.AreEqual(8, portal.Count, "Two jambs × low/high × two sides");
-            foreach (var candidate in portal)
+            // The 0.9 m door: one line in its middle (PortalOneLine), low and high on each side; a wide opening gets both jambs.
+            foreach (var (oneLine, expected) in new[] { (new ProbeCandidateSettings().PortalOneLine, 4), (.5f, 8) })
             {
-                Assert.AreEqual(ProbeCandidateStatus.Accepted, candidate.status, candidate.check);
-                var partner = candidates[candidate.pair];
-                Assert.AreEqual(candidate.purpose, partner.purpose);
-                Assert.AreNotEqual(candidate.zone, partner.zone);
+                var scene = ProbeTestGeometry.Rooms(world);
+                var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources,
+                    new ProbeCandidateSettings { PortalOneLine = oneLine }, CancellationToken.None);
+                var portal = candidates.Where(candidate => candidate.portal >= 0).ToList();
+                Assert.AreEqual(expected, portal.Count, expected == 4 ? "One line × low/high × two sides" : "Two jambs × low/high × two sides");
+                foreach (var candidate in portal)
+                {
+                    Assert.AreEqual(ProbeCandidateStatus.Accepted, candidate.status, candidate.check);
+                    var partner = candidates[candidate.pair];
+                    Assert.AreEqual(candidate.purpose, partner.purpose);
+                    Assert.AreNotEqual(candidate.zone, partner.zone);
+                    if (expected == 4)
+                        StringAssert.Contains(": middle,", candidate.reason);
+                }
             }
         }
 
@@ -110,6 +118,35 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Room B is not reachable when only A is selected");
         }
 
+        // The real scene's ProtrusionHigh inside a door leaf's BoxCollider: a room's probes were held to the seen geometry
+        // alone. A collider the model does not show (an invisible block in a corner, a collider wider than its model) holds
+        // no probe of the room, whichever stage put it there; without it the corner has its probes.
+        [TestCaseSource(nameof(Worlds))]
+        public void NoProbeOfARoomStandsInACollider(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var colliders = ProbeTestGeometry.Rooms(world);
+            var min = new Vector3(0f, 0f, 0f);
+            var max = new Vector3(.6f, 2.7f, .6f);
+            colliders.Box(min, max, colliders.Source("Area_A", false, "InvisibleBlock", .6f, .6f));
+            bool InBlock(ProbeCandidate candidate)
+            {
+                var local = world.inverse.MultiplyPoint3x4(candidate.position);
+                return local.x > min.x - .05f && local.x < max.x + .05f && local.y > min.y - .05f && local.y < max.y + .05f
+                    && local.z > min.z - .05f && local.z < max.z + .05f;
+            }
+
+            var open = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            Assert.IsTrue(open.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && InBlock(candidate)), "the corner without the block has probes");
+
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, colliders.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var blocked = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            var inside = blocked.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && InBlock(candidate)).ToList();
+            Assert.IsEmpty(inside, string.Join("\n", inside.Select(candidate => $"{candidate.purpose} {candidate.position:F2} {candidate.reason}")));
+            Assert.IsTrue(blocked.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == "Area_A"), "the room keeps its probes");
+        }
+
         // A thing not baked into the lighting (a door that opens, a prop that moves) shapes no baked light: no probes of its own.
         [TestCaseSource(nameof(Worlds))]
         public void WardrobeThatMovesGetsNoProbesOfItsOwn(Matrix4x4 world)
@@ -166,12 +203,14 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        // A leaf that is not baked into the lighting moves in play (a door that opens): the opening stays an opening for the light.
+        // A leaf of a door that opens in play (a network door, ProbeGeometrySource.opens): the opening stays an opening for the light.
         [TestCaseSource(nameof(Worlds))]
         public void MovingDoorLeafLeavesPairsOnBothSides(Matrix4x4 world)
         {
             var scene = ProbeTestGeometry.Rooms(world, closedDoor: true);
-            scene.Sources.First(source => source.group == "DoorLeaf").moves = true;
+            var leaf = scene.Sources.First(source => source.group == "DoorLeaf");
+            leaf.moves = true;
+            leaf.opens = true;
             var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
                 ProbeSpaceSettings.Prone(), CancellationToken.None);
             var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
@@ -180,6 +219,61 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(accepted.Any(candidate => candidate.zone == "Area_A") && accepted.Any(candidate => candidate.zone == "Area_B"),
                 string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason} | {candidate.check}")));
             Assert.IsFalse(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")));
+        }
+
+        // The user (2026-12-14): "not every door opens, no probes there". A leaf not baked into the lighting that is no moving
+        // object of the rules never opens: its doorway is a wall for the probes, as a static door's.
+        [TestCaseSource(nameof(Worlds))]
+        public void ADoorThatNeverOpensGetsNoPairsBakedOrNot(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, closedDoor: true);
+            var leaf = scene.Sources.First(source => source.group == "DoorLeaf");
+            leaf.moves = true;
+            leaf.opens = false;
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            Assert.IsTrue(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")));
+            Assert.IsFalse(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted),
+                string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason}")));
+        }
+
+        // An empty frame round a doorway (a static model, its box round the opening's middle) closes nothing: no leaf crosses
+        // the opening, so its pairs stay.
+        [TestCaseSource(nameof(Worlds))]
+        public void AnEmptyDoorFrameLeavesTheDoorwayItsPairs(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            int frame = scene.Source("Area_A", false, "DoorFrame", 2.1f, .24f);
+            scene.Box(new Vector3(1.5f, 0f, 2.98f), new Vector3(1.56f, 2.1f, 3.22f), frame);
+            scene.Box(new Vector3(2.34f, 0f, 2.98f), new Vector3(2.4f, 2.1f, 3.22f), frame);
+            scene.Box(new Vector3(1.56f, 2.04f, 2.98f), new Vector3(2.34f, 2.1f, 3.22f), frame);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            Assert.IsFalse(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")),
+                string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason}")));
+            Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == "Area_A"));
+            Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == "Area_B"));
+        }
+
+        // A static post in the middle of a doorway crosses its middle line, not its width: the passages on either side of it
+        // stay one open doorway with its pairs.
+        [TestCaseSource(nameof(Worlds))]
+        public void APostInTheMiddleOfADoorwayDoesNotCloseIt(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            int post = scene.Source("Area_A", false, "DoorPost", 2.1f, .06f);
+            scene.Box(new Vector3(1.92f, 0f, 3.02f), new Vector3(1.98f, 2.1f, 3.18f), post);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            Assert.IsFalse(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")),
+                string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason}")));
+            Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted));
         }
 
         // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.

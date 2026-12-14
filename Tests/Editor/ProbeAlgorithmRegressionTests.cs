@@ -40,6 +40,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(probes.Any(p => p.status == ProbeCandidateStatus.Accepted && p.position.z < 2.5f), Is.True, "Open door keeps its pairs.");
         }
 
+        // The real scene's corners: one physical corner found as two clusters 0.45 m apart (a threshold, a trim), an other end
+        // 0.27 m from the voxels' end, a corner 0.4 m from the jamb of a door in it. One room, one end: one probe; the other end,
+        // another room and a corner a metre on stay.
+        [Test]
+        public void OneCornerOfARoomIsOneVerticalOfProbes()
+        {
+            ProbeCandidate At(float x, float y, float z, ProbeCandidatePurpose purpose, string zone = "A") =>
+                new ProbeCandidate { position = new Vector3(x, y, z), found = new Vector3(x, y, z), zone = zone, purpose = purpose, status = ProbeCandidateStatus.Accepted };
+            var probes = new List<ProbeCandidate>
+            {
+                At(5f, .15f, 5f, ProbeCandidatePurpose.PortalLow),
+                At(0f, .15f, 0f, ProbeCandidatePurpose.CornerLow),
+                At(.45f, .3f, 0f, ProbeCandidatePurpose.CornerLow),
+                At(0f, 2.55f, 0f, ProbeCandidatePurpose.CornerHigh),
+                At(0f, 2.55f, .27f, ProbeCandidatePurpose.CornerHigh),
+                At(5.4f, .15f, 5f, ProbeCandidatePurpose.CornerLow),
+                At(.3f, .15f, 0f, ProbeCandidatePurpose.CornerLow, "B"),
+                At(1.2f, .15f, 0f, ProbeCandidatePurpose.CornerLow),
+            };
+            ProbeCandidateGenerator.JoinCorners(EmptyGeometry(), probes, new ProbeCandidateSettings(), new ProbeSourceFilter(_ => true));
+            CollectionAssert.AreEqual(new[] { true, true, false, true, false, false, true, true },
+                probes.Select(probe => probe.status == ProbeCandidateStatus.Accepted).ToArray(),
+                string.Join("\n", probes.Select(probe => $"{probe.purpose} {probe.position} {probe.status} {probe.check}")));
+            StringAssert.Contains("jamb", probes[5].check);
+        }
+
         [TestCase((int)ProbeCandidateStatus.Ambiguous)]
         [TestCase((int)ProbeCandidateStatus.Context)]
         public void A2_NonAcceptedCandidateDoesNotRemoveAcceptedPortalPair(int blocker)
