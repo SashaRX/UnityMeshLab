@@ -49,6 +49,8 @@ namespace SashaRX.UnityMeshLab
         static readonly Regex SourceReference = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         // What stands before a reference that is a YAML value: an indent, a list's dash, a key. Text in a string has more.
         static readonly Regex ValuePrefix = new Regex(@"^\s*(?:- )?(?:[A-Za-z_][A-Za-z0-9_]*: )?$", RegexOptions.Compiled, DropMatchTimeout);
+        // A scalar that opens with a quote: its quote, after the indent, a list's dash, a key.
+        static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:[A-Za-z_][A-Za-z0-9_]*: )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex InstanceSource = new Regex(@"m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
         const int GameObjectClass = 1, TransformClass = 4, RectTransformClass = 224, SceneRootsClass = 1660057539;
 
@@ -104,6 +106,8 @@ namespace SashaRX.UnityMeshLab
             readonly List<Doc> docs;
             // The document each line is of (null before the first header).
             readonly Doc[] docOf;
+            // The lines that go on a quoted string from a line above: text, never a reference.
+            readonly bool[] inString;
             readonly string source;
             readonly ICollection<long> removed;
             readonly Dropped count;
@@ -117,6 +121,7 @@ namespace SashaRX.UnityMeshLab
                 docOf = new Doc[lines.Count];
                 foreach (var doc in docs)
                     for (int i = doc.start; i < doc.end; i++) docOf[i] = doc;
+                inString = StringLines(lines);
                 this.source = source;
                 this.removed = removed;
                 this.count = count;
@@ -195,7 +200,7 @@ namespace SashaRX.UnityMeshLab
             {
                 for (int i = 0; i < lines.Count; i++)
                 {
-                    if (cut[i]) continue;
+                    if (cut[i] || inString[i]) continue;
                     var item = LocalItem.Match(lines[i].TrimEnd('\r'));
                     if (item.Success && long.TryParse(item.Groups[1].Value, out long itemId) && gone.Contains(itemId)
                         && Structural(i))
@@ -305,6 +310,40 @@ namespace SashaRX.UnityMeshLab
                 }
                 return -1;
             }
+        }
+
+        // The lines that carry on a quoted scalar opened on a line above (Unity writes a long string over several lines).
+        static bool[] StringLines(List<string> lines)
+        {
+            var inString = new bool[lines.Count];
+            char open = '\0';
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string line = lines[i].TrimEnd('\r');
+                if (open != '\0')
+                {
+                    inString[i] = true;
+                    if (CloseAt(line, 0, open) >= 0) open = '\0';
+                    continue;
+                }
+                var m = QuotedStart.Match(line);
+                if (m.Success && CloseAt(line, m.Groups[1].Index + 1, m.Groups[1].Value[0]) < 0) open = m.Groups[1].Value[0];
+            }
+            return inString;
+        }
+
+        // Where a scalar quoted by quote closes on the line from position from, or -1: '' is a single quote in a
+        // single-quoted one, a backslash escapes in a double-quoted one.
+        static int CloseAt(string line, int from, char quote)
+        {
+            for (int j = from; j < line.Length; j++)
+            {
+                if (quote == '"' && line[j] == '\\') j++;
+                else if (line[j] != quote) continue;
+                else if (quote == '\'' && j + 1 < line.Length && line[j + 1] == '\'') j++;
+                else return j;
+            }
+            return -1;
         }
 
         // Whether a matched reference is a YAML value (a key's, a list entry's), not text inside a string value.
