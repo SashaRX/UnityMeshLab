@@ -1327,8 +1327,14 @@ namespace SashaRX.UnityMeshLab
             => "Writes the hierarchy and takes out of the scene/prefab files that use the removed nodes what they set on them: their " +
                "overrides, the components and child objects added to them (with everything below those children), and references to them, " +
                "which then point at nothing. Files built on a prefab that loses something lose it too. The files are changed on disk: " +
-               "Undo does not bring them back. " + (dropOffer == null ? "" :
-               $"The files: {string.Join(", ", dropOffer.Take(6))}{(dropOffer.Count > 6 ? $" and {dropOffer.Count - 6} more" : "")}.");
+               "Undo does not bring them back. " + FileList(dropOffer);
+
+        static string FileList(List<string> files)
+        {
+            if (files == null) return "";
+            string more = files.Count > 6 ? $" and {files.Count - 6} more" : "";
+            return $"The files: {string.Join(", ", files.Take(6))}{more}.";
+        }
 
         void StartHierarchyWrite() => StartHierarchyWrite(false);
 
@@ -1347,55 +1353,63 @@ namespace SashaRX.UnityMeshLab
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
                 $"Applying {steps.Count} hierarchy step(s) in {file}",
                 () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses), took => outcome = took);
-            Run(job.Then((_, error) =>
-            {
-                if (error is OperationCanceledException || (error == null && outcome == null))
-                {
-                    resultState = UiState.NotRun;
-                    resultLine = "Cancelled before the hierarchy write";
-                }
-                else if (error != null)
-                {
-                    resultState = UiState.Error;
-                    resultLine = FbxNodeRename.WrittenBefore(error)
-                        ? $"FBX written, but its import or rebind failed: {error.Message}; check the import status"
-                        : $"Hierarchy save failed: {error.Message}; the FBX is unchanged";
-                    UvtLog.Error("[reStruct] " + error);
-                }
-                else if (!outcome.Done)
-                {
-                    resultState = UiState.Error;
-                    resultLine = "Nothing written: " + outcome.refusal;
-                    UvtLog.Warn("[reStruct] " + resultLine);
-                    offerSteps = stepsKey;
-                    if (outcome.unsavedScenes.Count > 0)
-                    {
-                        saveOffer = outcome.unsavedScenes.ToList();
-                        saveOfferDrops = dropUses;
-                        resultLine += ". Save Scene & Apply does both";
-                    }
-                    else if (outcome.droppable.Count > 0 && !dropUses)
-                    {
-                        dropOffer = outcome.droppable.ToList();
-                        resultLine += ". Or Apply, Dropping Their Uses: what they set on the removed nodes leaves them";
-                    }
-                }
-                else
-                {
-                    resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                    resultLine = $"Names and hierarchy written ({outcome.renamed} step(s)); scene/prefab files rebound: {outcome.rebound.Count}"
-                        + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                }
-                if (outcome?.Done == true || error != null) Context?.RefreshShown();
-                // With the FBX unchanged (cancelled, refused, failed before the write) the draft stays for another try:
-                // ReadDraft keeps it while the model reads as it did, and builds it anew if the model changed meanwhile.
-                if (outcome?.Done == true || FbxNodeRename.WrittenBefore(error)) draft = null;
-                stale = true;
-                Repaint();
-                SceneView.RepaintAll();
-            }));
+            Run(job.Then((_, error) => TookHierarchy(outcome, error, dropUses, stepsKey)));
 #endif
         }
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // The hierarchy write's end: its result in words, and an offer where the refusal is one the tab can get past.
+        void TookHierarchy(FbxNodeRename.Outcome outcome, Exception error, bool dropUses, string stepsKey)
+        {
+            if (error is OperationCanceledException || (error == null && outcome == null))
+            {
+                resultState = UiState.NotRun;
+                resultLine = "Cancelled before the hierarchy write";
+            }
+            else if (error != null)
+            {
+                resultState = UiState.Error;
+                resultLine = FbxNodeRename.WrittenBefore(error)
+                    ? $"FBX written, but its import or rebind failed: {error.Message}; check the import status"
+                    : $"Hierarchy save failed: {error.Message}; the FBX is unchanged";
+                UvtLog.Error("[reStruct] " + error);
+            }
+            else if (!outcome.Done) RefusedHierarchy(outcome, dropUses, stepsKey);
+            else
+            {
+                resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
+                resultLine = $"Names and hierarchy written ({outcome.renamed} step(s)); scene/prefab files rebound: {outcome.rebound.Count}"
+                    + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
+            }
+            bool written = outcome?.Done == true;
+            if (written || error != null) Context?.RefreshShown();
+            // With the FBX unchanged (cancelled, refused, failed before the write) the draft stays for another try:
+            // ReadDraft keeps it while the model reads as it did, and builds it anew if the model changed meanwhile.
+            if (written || FbxNodeRename.WrittenBefore(error)) draft = null;
+            stale = true;
+            Repaint();
+            SceneView.RepaintAll();
+        }
+
+        void RefusedHierarchy(FbxNodeRename.Outcome outcome, bool dropUses, string stepsKey)
+        {
+            resultState = UiState.Error;
+            resultLine = "Nothing written: " + outcome.refusal;
+            UvtLog.Warn("[reStruct] " + resultLine);
+            offerSteps = stepsKey;
+            if (outcome.unsavedScenes.Count > 0)
+            {
+                saveOffer = outcome.unsavedScenes.ToList();
+                saveOfferDrops = dropUses;
+                resultLine += ". Save Scene & Apply does both";
+            }
+            else if (outcome.droppable.Count > 0 && !dropUses)
+            {
+                dropOffer = outcome.droppable.ToList();
+                resultLine += ". Or Apply, Dropping Their Uses: what they set on the removed nodes leaves them";
+            }
+        }
+#endif
 
         void DrawPivot()
         {
