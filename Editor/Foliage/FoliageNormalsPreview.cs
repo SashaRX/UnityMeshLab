@@ -214,10 +214,12 @@ namespace SashaRX.UnityMeshLab
 
         void ClearMeshes()
         {
+            // A few a tick: thousands of copies held the tab's leaving 570 ms.
             foreach (var mesh in owned)
             {
+                if (!mesh) continue;
                 VertexChannels.RaiseChanged(mesh);
-                FoliageTargetSnapshot.Destroy(mesh);
+                UiDestroyLater.Destroy(mesh);
             }
             owned.Clear(); sources.Clear(); Levels = Array.Empty<int>();
         }
