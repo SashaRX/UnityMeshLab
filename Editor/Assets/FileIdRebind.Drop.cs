@@ -131,8 +131,11 @@ namespace SashaRX.UnityMeshLab
             {
                 if (cut[i]) continue;
                 string line = lines[i].TrimEnd('\r');
+                // Only the hierarchy's own lists lose the entry; any other list keeps its slot, naming nothing, so the
+                // indices that other data pairs with it (a renderer's bones and bind poses) still hold.
                 var item = LocalItem.Match(line);
-                if (item.Success && long.TryParse(item.Groups[1].Value, out long itemId) && gone.Contains(itemId))
+                if (item.Success && long.TryParse(item.Groups[1].Value, out long itemId) && gone.Contains(itemId)
+                    && StructuralLists.Contains(ListKey(lines, cut, i) ?? ""))
                 {
                     CutItem(lines, cut, emptied, i, lines.Count);
                     count.cleared++;
@@ -170,6 +173,26 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < lines.Count; i++)
                 if (!cut[i]) kept.Add(lines[i]);
             return string.Join("\n", kept);
+        }
+
+        // The lists whose entries are the hierarchy itself: a GameObject's components, a Transform's children, a scene's roots.
+        static readonly HashSet<string> StructuralLists = new HashSet<string>(StringComparer.Ordinal) { "m_Component", "m_Children", "m_Roots" };
+
+        // The key of the list whose entry starts at line i: the nearest line above at the entry's indent that is no entry.
+        static string ListKey(List<string> lines, bool[] cut, int i)
+        {
+            int indent = Indent(lines[i]);
+            for (int k = i - 1; k >= 0; k--)
+            {
+                if (cut[k]) continue;
+                string line = lines[k].TrimEnd('\r');
+                int at = Indent(line);
+                if (at < indent) return null;
+                if (at > indent || line.Substring(at).StartsWith("- ", StringComparison.Ordinal)) continue;
+                var m = KeyOnly.Match(line);
+                return m.Success ? m.Groups[2].Value : null;
+            }
+            return null;
         }
 
         static string Cleared(ref int cleared)

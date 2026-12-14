@@ -103,6 +103,12 @@ Transform:
   m_GameObject: {{fileID: 610}}
   m_Children: []
   m_Father: {{fileID: 700}}
+--- !u!137 &960
+SkinnedMeshRenderer:
+  m_GameObject: {{fileID: {Inner(KeptGo)}}}
+  m_Bones:
+  - {{fileID: 710}}
+  - {{fileID: 1, guid: {Other}, type: 3}}
 --- !u!205 &950
 LODGroup:
   m_GameObject: {{fileID: {Inner(KeptGo)}}}
@@ -135,6 +141,8 @@ LODGroup:
             StringAssert.Contains("&900", text, "a component added to a kept node stays");
             StringAssert.Contains("addedObject: {fileID: 900}", text);
             StringAssert.Contains("- renderer: {fileID: 0}", text, "a LOD slot of a removed renderer names nothing");
+            StringAssert.Contains($"m_Bones:\n  - {{fileID: 0}}\n  - {{fileID: 1, guid: {Other}, type: 3}}", text,
+                "a bone of a deleted object keeps its slot, naming nothing, so the bind poses still pair up");
             StringAssert.Contains($"m_Other: {{fileID: 1, guid: {Other}, type: 2}}", text);
             Assert.AreEqual(2, count.overrides, "the removed node's override and its removed component's entry");
             Assert.AreEqual(2, count.added);
