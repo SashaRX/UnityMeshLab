@@ -51,6 +51,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void GroupsReadInStepsAreDescribedOnAWorkerByWhatWasRead()
+        {
+            var lobby = Group("Probes_Lobby_StepsTest", Vector3.zero, new[] { new Vector3(0f, 1f, 0f), new Vector3(1f, 1f, 0f) });
+            var old = Group("Probes_Old_StepsTest", Vector3.zero, new[] { new Vector3(0.05f, 1f, 0f) });
+            List<ProbeGroupInfo> read = null;
+            ProbeSceneStructureReader.RunToEnd(ProbeGroupsOverview.GroupsSteps(scene, groups => read = groups));
+            Assert.AreEqual(2, read.Count);
+            var rooms = new List<(string room, Bounds box)> { ("Area_Lobby", new Bounds(new Vector3(0f, 1f, 0f), Vector3.one)) };
+
+            Dictionary<ProbeGroupInfo, List<int>> copies = null;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                ProbeGroupsOverview.Describe(read, rooms);
+                copies = ProbeGroupsOverview.Duplicates(read);
+            }).Wait();
+
+            var lobbyInfo = read.Single(info => info.group == lobby);
+            CollectionAssert.AreEqual(new[] { ("Area_Lobby", 1) }, lobbyInfo.rooms);
+            CollectionAssert.AreEqual(new[] { "Probes_Old_StepsTest" }, lobbyInfo.overlapsWith);
+            CollectionAssert.AreEqual(new[] { 0 }, copies[read.Single(info => info.group == old)]);
+        }
+
+        [Test]
         public void AGroupWithItsComponentOffCanBeEnabledOnAnActiveObject()
         {
             var group = Group("Probes_ComponentOff_GroupsTest", Vector3.zero, new[] { Vector3.zero });

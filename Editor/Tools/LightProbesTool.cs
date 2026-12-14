@@ -271,6 +271,9 @@ namespace SashaRX.UnityMeshLab
         protected override void OnDeactivating()
         {
             DropDeferredStarts();
+            DropGroupsRead();
+            // A read the user cancelled is asked for again on the return to the tab.
+            groupsDeclined = false;
             CancelAreaScopeRefresh();
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
@@ -288,6 +291,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnClosing()
         {
             DropDeferredStarts();
+            DropGroupsRead();
             CancelAreaScopeRefresh();
             if (run != null)
             {
@@ -312,6 +316,7 @@ namespace SashaRX.UnityMeshLab
         {
             // A read in flight was asked for under what is forgotten now: the next frame asks for one again.
             CancelAreaScopeRefresh();
+            DropGroupsRead();
             declinedVersion = -2;
             zoneRead = null;
             areaScope = null;

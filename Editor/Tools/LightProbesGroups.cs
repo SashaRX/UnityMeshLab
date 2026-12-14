@@ -38,8 +38,12 @@ namespace SashaRX.UnityMeshLab
         internal const float GroupWideWidth = GroupMarkColumn + UiTheme.FieldMaxWidth + UiTheme.FieldWidth + GroupCountColumn + GroupStateColumn
             + GroupActionsColumn + UiTheme.SettingsChrome;
         // Read again like the room list: after hierarchy changes or a new Undo step, at most once per ZonesRereadSeconds while the
-        // step is drawn.
-        internal List<ProbeGroupInfo> Groups(double now)
+        // step is drawn. A frame asks for the read and draws the list it has meanwhile: the read is the tab's job, started after the
+        // GUI event (ReadGroupsInSteps).
+        internal List<ProbeGroupInfo> Groups(double now) => ReadGroups(now, Event.current != null);
+
+        // inGui: a frame asks, the job reads; else read in one call (tests, a caller outside a GUI event).
+        internal List<ProbeGroupInfo> ReadGroups(double now, bool inGui)
         {
             var scene = SceneManager.GetActiveScene();
             bool cached = groupInfos != null && groupsScene == scene;
@@ -48,6 +52,10 @@ namespace SashaRX.UnityMeshLab
             // Read when the tab is laid out: a frame is drawn against one list.
             if (cached && Event.current != null && Event.current.type != EventType.Layout)
                 return groupInfos;
+            // A read in flight brings the list: none is asked for beside it. A read the user cancelled is not asked for again by
+            // the next frame: Refresh, a return to the tab or another scene asks for one.
+            if (GroupsReading || inGui && groupsDeclined && groupsScene == scene)
+                return cached ? groupInfos : new List<ProbeGroupInfo>();
             if (!ZonesNeedReading(cached, stale, now, groupsReadAt))
                 return groupInfos;
             // The rooms the groups are filed under are read as they are now, not as the room list last saw them.
@@ -59,12 +67,122 @@ namespace SashaRX.UnityMeshLab
             groupsStale = false;
             groupsReadAt = now;
             groupsVersion = Undo.GetCurrentGroup();
-            groupsScene = scene;
             var rooms = roomBoxes.Select(pair => (pair.Key, pair.Value)).ToList();
-            groupInfos = ProbeGroupsOverview.Read(scene, rooms);
-            groupCopies = ProbeGroupsOverview.Duplicates(groupInfos);
-            SceneView.RepaintAll();
+            if (inGui)
+            {
+                groupsQueued = rooms;
+                EditorApplication.delayCall -= ReadGroupsAfterGui;
+                EditorApplication.delayCall += ReadGroupsAfterGui;
+                return cached ? groupInfos : new List<ProbeGroupInfo>();
+            }
+            var read = ProbeGroupsOverview.Read(scene, rooms);
+            TakeGroups(scene, read, ProbeGroupsOverview.Duplicates(read));
             return groupInfos;
+        }
+
+        // The rooms a frame asked the groups' read for, until the read starts; the job reading them; one whose answer is not taken
+        // (the tab left, the rooms forgotten) until it is over; the user cancelled the last read.
+        List<(string, Bounds)> groupsQueued;
+        UiJob groupsJob, groupsDropped;
+        bool groupsDeclined;
+
+        bool GroupsReading => groupsQueued != null || groupsJob != null && groupsJob.IsRunning;
+
+        void TakeGroups(Scene scene, List<ProbeGroupInfo> read, Dictionary<ProbeGroupInfo, List<int>> copies)
+        {
+            groupsScene = scene;
+            groupInfos = read;
+            groupCopies = copies;
+            SceneView.RepaintAll();
+            RequestRepaint?.Invoke();
+        }
+
+        // The read a frame asked for, after its GUI event. With the strip held by another job, the next tick asks again.
+        void ReadGroupsAfterGui()
+        {
+            EditorApplication.delayCall -= ReadGroupsAfterGui;
+            var rooms = groupsQueued;
+            if (rooms == null)
+                return;
+            if (!IsActive)
+            {
+                DropGroupsRead();
+                return;
+            }
+            if (!ReadGroupsInSteps(rooms))
+                EditorApplication.delayCall += ReadGroupsAfterGui;
+        }
+
+        // The groups read as the tab's job: their components and probes a few a step on the main thread, the rooms they stand in
+        // and the probes they share on a worker. What it read is taken only in the scene it read and while no read in one call
+        // or leaving the tab dropped it. False when another job holds the strip.
+        bool ReadGroupsInSteps(List<(string, Bounds)> rooms)
+        {
+            var scene = SceneManager.GetActiveScene();
+            List<ProbeGroupInfo> read = null;
+            Dictionary<ProbeGroupInfo, List<int>> copies = null;
+            var job = new UiJob(ToolName)
+                .InSlices("Reading the probe groups", () => ProbeGroupsOverview.GroupsSteps(scene, groups => read = groups))
+                .OnWorker("Comparing the probe groups", worker =>
+                {
+                    ProbeGroupsOverview.Describe(read, rooms);
+                    worker.ThrowIfCancelled();
+                    copies = ProbeGroupsOverview.Duplicates(read);
+                });
+            job.Then((outcome, error) =>
+            {
+                if (ReferenceEquals(groupsJob, job))
+                    groupsJob = null;
+                if (ReferenceEquals(groupsDropped, job))
+                {
+                    groupsDropped = null;
+                    return;
+                }
+                if (outcome == UiJobOutcome.Done && read != null && copies != null && scene == SceneManager.GetActiveScene())
+                    TakeGroups(scene, read, copies);
+                else if (outcome == UiJobOutcome.Cancelled)
+                {
+                    groupsDeclined = true;
+                    groupsScene = scene;
+                }
+                else if (outcome == UiJobOutcome.Failed)
+                    SetStatus("Reading the probe groups: " + error?.Message, true);
+                RequestRepaint?.Invoke();
+            });
+            groupsJob = job;
+            groupsQueued = null;
+            if (Run(job))
+                return true;
+            groupsJob = null;
+            groupsQueued = rooms;
+            return false;
+        }
+
+        // Refresh: the groups read again, a cancelled read too.
+        void RefreshGroups()
+        {
+            groupsDeclined = false;
+            groupsStale = true;
+            groupsReadAt = double.NegativeInfinity;
+        }
+
+        // Leaving the tab, the rooms forgotten: the read asked for or in flight is not the tab's any more.
+        void DropGroupsRead()
+        {
+            EditorApplication.delayCall -= ReadGroupsAfterGui;
+            // What was asked for is read again by the next frame that shows the step.
+            if (groupsQueued != null || groupsJob != null && groupsJob.IsRunning)
+            {
+                groupsStale = true;
+                groupsReadAt = double.NegativeInfinity;
+            }
+            groupsQueued = null;
+            var job = groupsJob;
+            if (job == null || !job.IsRunning)
+                return;
+            // Kept as the read in flight until it is over: a start waits for its end (AfterAreaRead).
+            groupsDropped = job;
+            job.Cancel();
         }
 
         void DrawGroupsPane(bool running, float width)
@@ -80,8 +198,19 @@ namespace SashaRX.UnityMeshLab
                     UiStatus.Note("Reading the scene's areas and rooms.");
                     return;
                 }
+                if (GroupsReading || groupInfos == null && !groupsDeclined)
+                {
+                    UiStatus.Note("Reading the scene's probe groups.");
+                    return;
+                }
+                if (groupsDeclined && groupInfos == null)
+                {
+                    if (UiEmptyState.Draw("The probe groups were not read", "Reading them was cancelled.", "Read", "Read the scene's probe groups"))
+                        RefreshGroups();
+                    return;
+                }
                 if (UiEmptyState.Draw("No LightProbeGroup in the scene", "The Draft step's Write creates one.", "Refresh", "Read the groups again"))
-                    groupInfos = null;
+                    RefreshGroups();
                 return;
             }
             UiStatus.Note(GroupsSummary(groups));
@@ -91,7 +220,7 @@ namespace SashaRX.UnityMeshLab
                 groupFilter = UiFields.Search(groupFilter);
                 if (UiActions.Row("Refresh", "Read the groups again", UiTheme.RowWideButtonWidth))
                 {
-                    groupInfos = null;
+                    RefreshGroups();
                     SceneView.RepaintAll();
                 }
                 GUILayout.FlexibleSpace();
