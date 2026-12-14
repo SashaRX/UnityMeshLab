@@ -115,7 +115,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (rooms.Count > listed)
                 UiStatus.Note($"and {rooms.Count - listed} more, largest first.");
-            FoundRoomListKeys(listed);
+            FoundRoomListKeys(rooms.Count);
         }
 
         // A room picked (or none): the Scene view draws it over the others; frame: and shows it.
@@ -134,7 +134,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Up / Down pick the room above or below, F frames the picked one.
-        void FoundRoomListKeys(int listed)
+        // count: every room, the rows past the listed ones shown as the pick reaches them.
+        void FoundRoomListKeys(int count)
         {
             var key = UiKeys.Read(FoundRoomKeys);
             if (key == UiKey.Frame && foundRoomPicked >= 0)
@@ -146,7 +147,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UiKeys.Use(FoundRoomKeys);
                 int next = foundRoomPicked < 0 ? 0 : foundRoomPicked + (key == UiKey.Up ? -1 : 1);
-                PickFoundRoom(Mathf.Clamp(next, 0, Mathf.Max(0, listed - 1)), false);
+                PickFoundRoom(Mathf.Clamp(next, 0, Mathf.Max(0, count - 1)), false);
             }
         }
 

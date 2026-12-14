@@ -315,8 +315,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A room's places as few boxes: runs of columns along x, a run joined with the runs of the same span in the rows after
-        // it; then the small pieces that leaves along a ragged edge (a column or two beside a larger box) joined into a
-        // neighbour (JoinSmallPieces). Each box from the lowest floor to the highest ceiling of its own places.
+        // it; then joined into few large boxes, the whole room one box where it fills it well (JoinPieces). Each box from the lowest floor to the highest ceiling of its own places.
         // foreign: a column another room's places stand in, which no box of this room takes (null: none).
         static List<Bounds> ShapeOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings,
             Func<int, int, bool> foreign = null)
@@ -363,7 +362,7 @@ namespace SashaRX.UnityMeshLab
 
                 bool Free(int x, int z) => columns.ContainsKey((x, z)) && !used.Contains((x, z));
             }
-            JoinSmallPieces(pieces, columns, columnSize, settings, foreign);
+            JoinPieces(pieces, columns, columnSize, foreign);
             return pieces.Select(piece => BoxOf(piece.members, cells, columnSize, origin, settings)).ToList();
         }
 
@@ -375,48 +374,98 @@ namespace SashaRX.UnityMeshLab
             public int Columns => (x1 - x0 + 1) * (z1 - z0 + 1);
         }
 
-        // A piece no larger than SmallPiece square metres (the steps of a wall at a slant, a column left beside a T's bar) is
-        // joined, smallest first, to the neighbour it shares the longest side with when the box round both takes no column of
-        // another room and stands over few columns of none (EmptyShare of it; a wall's thickness at a ragged edge): one box
-        // where there were a box and its slivers, and never over a neighbour or out over the street.
+        // A room's shape as few large boxes, never a pile of small ones in one place. First each piece no larger than
+        // SmallPiece square metres (the steps of a wall at a slant, a column left beside a T's bar), smallest first, joins the
+        // neighbour it shares the longest side with; then any two neighbours, the longest shared side first; at last the whole
+        // room is one box when that box stands over no more than WholeEmptyShare of columns of none. Every join only where
+        // the box round it takes no column of another room (on any floor) and stands over no more than EmptyShare of columns
+        // of none (a wall's thickness at a ragged edge): never over a neighbour or out over the street.
         const float SmallPiece = 4f;
         const float EmptyShare = .15f;
+        const float WholeEmptyShare = .25f;
 
-        static void JoinSmallPieces(List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns, float columnSize,
-            ProbeRoomFinderSettings settings, Func<int, int, bool> foreign)
+        static void JoinPieces(List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns, float columnSize,
+            Func<int, int, bool> foreign)
         {
             float cellArea = columnSize * columnSize;
+            // The small pieces, smallest first.
             bool joined = true;
             while (joined && pieces.Count > 1)
             {
                 joined = false;
                 foreach (var small in pieces.Where(piece => piece.Columns * cellArea <= SmallPiece).OrderBy(piece => piece.Columns).ToList())
                 {
-                    ProbeShapePiece best = null;
-                    int bestSide = 0;
-                    foreach (var other in pieces)
-                    {
-                        if (other == small)
-                            continue;
-                        int side = SharedSide(small, other);
-                        if (side <= bestSide || !MayJoin(small, other, columns, foreign))
-                            continue;
-                        best = other;
-                        bestSide = side;
-                    }
+                    var best = BestNeighbour(small, pieces, columns, foreign);
                     if (best == null)
                         continue;
-                    best.x0 = Math.Min(best.x0, small.x0);
-                    best.z0 = Math.Min(best.z0, small.z0);
-                    best.x1 = Math.Max(best.x1, small.x1);
-                    best.z1 = Math.Max(best.z1, small.z1);
-                    best.members.AddRange(small.members);
-                    pieces.Remove(small);
+                    Join(best, small, pieces);
                     joined = true;
                     break;
                 }
             }
+            // Any two neighbours, the longest shared side first.
+            while (pieces.Count > 1)
+            {
+                ProbeShapePiece first = null, second = null;
+                int longest = 0;
+                for (int i = 0; i < pieces.Count; i++)
+                    for (int j = i + 1; j < pieces.Count; j++)
+                    {
+                        int side = SharedSide(pieces[i], pieces[j]);
+                        if (side <= longest || !MayCover(Around(pieces[i], pieces[j]), columns, foreign, EmptyShare))
+                            continue;
+                        (first, second, longest) = (pieces[i], pieces[j], side);
+                    }
+                if (first == null)
+                    break;
+                Join(first, second, pieces);
+            }
+            // The whole room in one box.
+            if (pieces.Count > 1)
+            {
+                var whole = pieces.Aggregate(Around);
+                if (MayCover(whole, columns, foreign, WholeEmptyShare))
+                {
+                    var one = pieces[0];
+                    foreach (var other in pieces.Skip(1).ToList())
+                        Join(one, other, pieces);
+                }
+            }
         }
+
+        static ProbeShapePiece BestNeighbour(ProbeShapePiece piece, List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns,
+            Func<int, int, bool> foreign)
+        {
+            ProbeShapePiece best = null;
+            int bestSide = 0;
+            foreach (var other in pieces)
+            {
+                if (other == piece)
+                    continue;
+                int side = SharedSide(piece, other);
+                if (side <= bestSide || !MayCover(Around(piece, other), columns, foreign, EmptyShare))
+                    continue;
+                best = other;
+                bestSide = side;
+            }
+            return best;
+        }
+
+        static void Join(ProbeShapePiece into, ProbeShapePiece piece, List<ProbeShapePiece> pieces)
+        {
+            into.x0 = Math.Min(into.x0, piece.x0);
+            into.z0 = Math.Min(into.z0, piece.z0);
+            into.x1 = Math.Max(into.x1, piece.x1);
+            into.z1 = Math.Max(into.z1, piece.z1);
+            into.members.AddRange(piece.members);
+            pieces.Remove(piece);
+        }
+
+        // The rectangle of columns round two pieces (its members none: only its extent is asked).
+        static ProbeShapePiece Around(ProbeShapePiece a, ProbeShapePiece b) => new ProbeShapePiece
+        {
+            x0 = Math.Min(a.x0, b.x0), z0 = Math.Min(a.z0, b.z0), x1 = Math.Max(a.x1, b.x1), z1 = Math.Max(a.z1, b.z1),
+        };
 
         // The columns two pieces touch along (0: they do not touch side to side).
         static int SharedSide(ProbeShapePiece a, ProbeShapePiece b)
@@ -428,18 +477,19 @@ namespace SashaRX.UnityMeshLab
             return 0;
         }
 
-        // Whether the rectangle round both pieces takes no other room's column and few of no room's.
-        static bool MayJoin(ProbeShapePiece a, ProbeShapePiece b, Dictionary<(int x, int z), List<int>> columns, Func<int, int, bool> foreign)
+        // Whether a rectangle of columns takes no other room's column (also one this room shares with a room over or under
+        // it, on any floor) and no more than `share` of its columns are of none.
+        static bool MayCover(ProbeShapePiece rect, Dictionary<(int x, int z), List<int>> columns, Func<int, int, bool> foreign, float share)
         {
-            int x0 = Math.Min(a.x0, b.x0), z0 = Math.Min(a.z0, b.z0), x1 = Math.Max(a.x1, b.x1), z1 = Math.Max(a.z1, b.z1);
-            int area = (x1 - x0 + 1) * (z1 - z0 + 1), empty = 0, allowed = Mathf.FloorToInt(area * EmptyShare);
-            for (int z = z0; z <= z1; z++)
-                for (int x = x0; x <= x1; x++)
+            int allowed = Mathf.FloorToInt(rect.Columns * share), empty = 0;
+            for (int z = rect.z0; z <= rect.z1; z++)
+                for (int x = rect.x0; x <= rect.x1; x++)
                 {
-                    if (columns.ContainsKey((x, z)))
-                        continue;
+                    // Another room's places over or under this room's own (a room upstairs): the joined box would reach them.
                     if (foreign != null && foreign(x, z))
                         return false;
+                    if (columns.ContainsKey((x, z)))
+                        continue;
                     if (++empty > allowed)
                         return false;
                 }

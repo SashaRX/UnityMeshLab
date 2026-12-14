@@ -338,6 +338,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARoomALittleOffTheGridIsOneBox()
+        {
+            // A 12 × 8 m room turned 10°: 13 runs of columns along its slanted walls, which fill one box round it well.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(10f * Mathf.Deg2Rad), sin = Mathf.Sin(10f * Mathf.Deg2Rad);
+            for (int x = -30; x <= 30; x++)
+                for (int z = -30; z <= 30; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    if (Mathf.Abs(wx * cos + wz * sin) <= 6f && Mathf.Abs(-wx * sin + wz * cos) <= 4f)
+                        cells.Add(new ProbeRoomCell(x, z, 0f, 3f));
+                }
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(1, rooms[0].Boxes.Count, "No pile of boxes where one box fits.");
+            AssertHoldsItsPlaces(rooms[0], cells);
+        }
+
+        [Test]
         public void ARoomTurnedOffTheGridKeepsToItsShape()
         {
             // An 8 × 5 m room turned 30°: the columns whose middle is in it.
@@ -355,8 +374,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, rooms.Count);
             var room = rooms[0];
             AssertHoldsItsPlaces(room, cells);
-            // The steps of its slanted walls are joined into the boxes beside them: 17 runs of columns, 13 boxes.
-            Assert.LessOrEqual(room.Boxes.Count, 13, "The small pieces along a ragged edge join a neighbour.");
+            // The steps of its slanted walls are joined into the boxes beside them: 17 runs of columns, 11 boxes.
+            Assert.LessOrEqual(room.Boxes.Count, 11, "The small pieces along a ragged edge join a neighbour.");
             // The corners of the box around it are outside the room.
             var box = room.Box;
             Assert.IsFalse(room.Contains(new Vector3(box.min.x + .5f, 1.5f, box.max.z - .5f)));
