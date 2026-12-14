@@ -226,11 +226,22 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < count; i++)
                 (found[label[i]] ??= new ProbeFoundRoom()).Cells.Add(i);
             float cellArea = columnSize * columnSize;
-            foreach (var room in found)
+            // Which room's places stand in each column, any floor (-2: more than one room's): a room's box never takes a
+            // column another room stands in, above or below.
+            var owner = new Dictionary<(int x, int z), int>();
+            for (int i = 0; i < count; i++)
             {
+                var key = (cells[i].x, cells[i].z);
+                owner[key] = owner.TryGetValue(key, out int was) && was != label[i] ? -2 : label[i];
+            }
+            for (int r = 0; r < found.Length; r++)
+            {
+                var room = found[r];
                 room.Area = room.Cells.Count * cellArea;
                 if (room.Area < settings.MinArea) continue;
-                room.Boxes = ShapeOf(room.Cells, cells, columnSize, origin, settings);
+                int self = r;
+                room.Boxes = ShapeOf(room.Cells, cells, columnSize, origin, settings,
+                    (x, z) => owner.TryGetValue((x, z), out int who) && who != self);
                 room.Outline = OutlineOf(room.Cells, cells, columnSize, origin, settings);
                 room.Box = room.Boxes[0];
                 foreach (var box in room.Boxes)
@@ -304,8 +315,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A room's places as few boxes: runs of columns along x, a run joined with the runs of the same span in the rows after
-        // it. Each box from the lowest floor to the highest ceiling of its own places.
-        static List<Bounds> ShapeOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings)
+        // it; then the small pieces that leaves along a ragged edge (a column or two beside a larger box) joined into a
+        // neighbour (JoinSmallPieces). Each box from the lowest floor to the highest ceiling of its own places.
+        // foreign: a column another room's places stand in, which no box of this room takes (null: none).
+        static List<Bounds> ShapeOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings,
+            Func<int, int, bool> foreign = null)
         {
             // Two places of a room over one column (one over the other) stand in the same box.
             var columns = new Dictionary<(int x, int z), List<int>>();
@@ -317,8 +331,7 @@ namespace SashaRX.UnityMeshLab
                 stack.Add(i);
             }
             var used = new HashSet<(int x, int z)>();
-            var boxes = new List<Bounds>();
-            var piece = new List<int>();
+            var pieces = new List<ProbeShapePiece>();
             foreach (var start in columns.Keys.OrderBy(key => key.z).ThenBy(key => key.x))
             {
                 if (used.Contains(start))
@@ -329,14 +342,14 @@ namespace SashaRX.UnityMeshLab
                 int z1 = start.z;
                 while (RowFree(z1 + 1))
                     z1++;
-                piece.Clear();
+                var piece = new ProbeShapePiece { x0 = start.x, z0 = start.z, x1 = x1, z1 = z1 };
                 for (int z = start.z; z <= z1; z++)
                     for (int x = start.x; x <= x1; x++)
                     {
                         used.Add((x, z));
-                        piece.AddRange(columns[(x, z)]);
+                        piece.members.AddRange(columns[(x, z)]);
                     }
-                boxes.Add(BoxOf(piece, cells, columnSize, origin, settings));
+                pieces.Add(piece);
 
                 // The next row joins only with the same run: free over the span, and ending where it ends (a T's bar,
                 // wider than its stem, is a box of its own, not the stem's box and two pieces beside it).
@@ -350,8 +363,89 @@ namespace SashaRX.UnityMeshLab
 
                 bool Free(int x, int z) => columns.ContainsKey((x, z)) && !used.Contains((x, z));
             }
-            return boxes;
+            JoinSmallPieces(pieces, columns, columnSize, settings, foreign);
+            return pieces.Select(piece => BoxOf(piece.members, cells, columnSize, origin, settings)).ToList();
         }
+
+        // A piece of a room's shape: a rectangle of columns and the places in it.
+        sealed class ProbeShapePiece
+        {
+            public int x0, z0, x1, z1;
+            public readonly List<int> members = new List<int>();
+            public int Columns => (x1 - x0 + 1) * (z1 - z0 + 1);
+        }
+
+        // A piece no larger than SmallPiece square metres (the steps of a wall at a slant, a column left beside a T's bar) is
+        // joined, smallest first, to the neighbour it shares the longest side with when the box round both takes no column of
+        // another room and stands over few columns of none (EmptyShare of it; a wall's thickness at a ragged edge): one box
+        // where there were a box and its slivers, and never over a neighbour or out over the street.
+        const float SmallPiece = 4f;
+        const float EmptyShare = .15f;
+
+        static void JoinSmallPieces(List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns, float columnSize,
+            ProbeRoomFinderSettings settings, Func<int, int, bool> foreign)
+        {
+            float cellArea = columnSize * columnSize;
+            bool joined = true;
+            while (joined && pieces.Count > 1)
+            {
+                joined = false;
+                foreach (var small in pieces.Where(piece => piece.Columns * cellArea <= SmallPiece).OrderBy(piece => piece.Columns).ToList())
+                {
+                    ProbeShapePiece best = null;
+                    int bestSide = 0;
+                    foreach (var other in pieces)
+                    {
+                        if (other == small)
+                            continue;
+                        int side = SharedSide(small, other);
+                        if (side <= bestSide || !MayJoin(small, other, columns, foreign))
+                            continue;
+                        best = other;
+                        bestSide = side;
+                    }
+                    if (best == null)
+                        continue;
+                    best.x0 = Math.Min(best.x0, small.x0);
+                    best.z0 = Math.Min(best.z0, small.z0);
+                    best.x1 = Math.Max(best.x1, small.x1);
+                    best.z1 = Math.Max(best.z1, small.z1);
+                    best.members.AddRange(small.members);
+                    pieces.Remove(small);
+                    joined = true;
+                    break;
+                }
+            }
+        }
+
+        // The columns two pieces touch along (0: they do not touch side to side).
+        static int SharedSide(ProbeShapePiece a, ProbeShapePiece b)
+        {
+            if (a.x1 + 1 == b.x0 || b.x1 + 1 == a.x0)
+                return Math.Max(0, Math.Min(a.z1, b.z1) - Math.Max(a.z0, b.z0) + 1);
+            if (a.z1 + 1 == b.z0 || b.z1 + 1 == a.z0)
+                return Math.Max(0, Math.Min(a.x1, b.x1) - Math.Max(a.x0, b.x0) + 1);
+            return 0;
+        }
+
+        // Whether the rectangle round both pieces takes no other room's column and few of no room's.
+        static bool MayJoin(ProbeShapePiece a, ProbeShapePiece b, Dictionary<(int x, int z), List<int>> columns, Func<int, int, bool> foreign)
+        {
+            int x0 = Math.Min(a.x0, b.x0), z0 = Math.Min(a.z0, b.z0), x1 = Math.Max(a.x1, b.x1), z1 = Math.Max(a.z1, b.z1);
+            int area = (x1 - x0 + 1) * (z1 - z0 + 1), empty = 0, allowed = Mathf.FloorToInt(area * EmptyShare);
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    if (columns.ContainsKey((x, z)))
+                        continue;
+                    if (foreign != null && foreign(x, z))
+                        return false;
+                    if (++empty > allowed)
+                        return false;
+                }
+            return true;
+        }
+
 
         // Which of the scene's own rooms (its zones, by key, with their boxes) each found room lies in: for each of the room's
         // places, at a body's height over its floor, the smallest zone box around it; the room's zone is the one holding most of

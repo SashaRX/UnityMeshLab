@@ -478,11 +478,13 @@ namespace SashaRX.UnityMeshLab
             StartCalculationWith(UnnamedFoundRooms());
         }
 
-        // The found rooms no zone of the calculation holds, each by the boxes of its shape under its found name: in the
-        // calculation's volume, out of the excluded boxes and out of every zone's box (ProbeRoomFinder.Unnamed). A zone that
+        // The found rooms no zone of the scene holds, each by the boxes of its shape under its found name: out of the excluded
+        // boxes and out of every zone's box (ProbeRoomFinder.Unnamed), and with inVolume in the calculation's volume. A zone that
         // MatchZones takes as a group (its box holds other zones) still owns the geometry in its box: the scene's rules file
-        // it under that zone, so a room found there has none of its own and is the zone's to calculate. None: an empty list.
-        List<(string room, Bounds box)> UnnamedFoundRooms()
+        // it under that zone, so a room found there has none of its own and is the zone's to calculate. A piece of a room taken
+        // that stands in a zone's box is left to the zone: a found room never doubles a room the scene has. Calculate, Calculate
+        // These Rooms and Save as Rooms Area take the same. None: an empty list.
+        List<(string room, Bounds box)> UnnamedFoundRooms(bool inVolume = true)
         {
             var rooms = FoundRooms;
             var shapes = new List<(string room, Bounds box)>();
@@ -498,10 +500,10 @@ namespace SashaRX.UnityMeshLab
                 return shapes;
             }
             var outOf = scope.ExcludedBoxes.Concat(zoneOwners).ToList();
-            foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, outOf, scope.InVolume))
+            foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, outOf, inVolume ? scope.InVolume : null))
             {
                 string name = FoundRoomName(i, sceneRooms.Keys);
-                shapes.AddRange(rooms[i].Boxes.Select(box => (name, box)));
+                shapes.AddRange(rooms[i].Boxes.Where(box => !zoneOwners.Any(zone => zone.Contains(box.center))).Select(box => (name, box)));
             }
             return shapes;
         }

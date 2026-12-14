@@ -355,6 +355,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, rooms.Count);
             var room = rooms[0];
             AssertHoldsItsPlaces(room, cells);
+            // The steps of its slanted walls are joined into the boxes beside them: 17 runs of columns, 13 boxes.
+            Assert.LessOrEqual(room.Boxes.Count, 13, "The small pieces along a ragged edge join a neighbour.");
             // The corners of the box around it are outside the room.
             var box = room.Box;
             Assert.IsFalse(room.Contains(new Vector3(box.min.x + .5f, 1.5f, box.max.z - .5f)));
