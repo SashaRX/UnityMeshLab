@@ -270,6 +270,7 @@ namespace SashaRX.UnityMeshLab
         // what showing the tab needs: the room list's watch over the hierarchy, the draft's editing, the debug view.
         protected override void OnDeactivating()
         {
+            DropDeferredStarts();
             CancelAreaScopeRefresh();
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
@@ -286,6 +287,7 @@ namespace SashaRX.UnityMeshLab
         // The window closes: the run and a check of the baked probes stop with it, and nothing is watched any more.
         protected override void OnClosing()
         {
+            DropDeferredStarts();
             CancelAreaScopeRefresh();
             if (run != null)
             {
@@ -308,6 +310,10 @@ namespace SashaRX.UnityMeshLab
 
         void ForgetZones()
         {
+            // A read in flight was asked for under what is forgotten now: the next frame asks for one again.
+            CancelAreaScopeRefresh();
+            declinedVersion = -2;
+            zoneRead = null;
             areaScope = null;
             areaScopeVersion = -1;
             areaScopeStale = false;
@@ -324,6 +330,7 @@ namespace SashaRX.UnityMeshLab
         // once per ZonesRereadSeconds while the tab is drawn.
         internal void OnHierarchyChanged()
         {
+            hierarchyChanges++;
             zonesStale = true;
             areaScopeStale = true;
             groupsStale = true;
@@ -335,11 +342,22 @@ namespace SashaRX.UnityMeshLab
         double zonesReadAt, areaScopeReadAt;
 
         // A calculation is read from the scene as it is when it starts: whatever changed since the last read, throttled or not.
-        internal void RefreshBeforeRun()
+        // The areas are read as the tab's job (short steps, the structure's analysis on a worker); start runs once they are, on
+        // the main thread, and more adds stages to the read (a street's own scope). With the strip held by another job, the
+        // status says so and nothing starts.
+        internal void RefreshBeforeRun(Action start, Func<UiJob, UiJob> more = null) => AfterAreaRead(() => ReadBeforeRun(start, more));
+
+        void ReadBeforeRun(Action start, Func<UiJob, UiJob> more)
         {
             if (zonesStale || areaScopeStale)
                 ForgetZones();
-            RefreshAreaScope();
+            CancelAreaScopeRefresh();
+            // Nothing is drawn from a half-read scope meanwhile, and no view read is asked for beside this one.
+            areaScopeQueued = true;
+            if (ReadAreaScopeInSteps(start, more))
+                return;
+            areaScopeQueued = false;
+            SetStatus(JobBlockedBy ?? "The areas could not be read now.", true);
         }
 
         internal static bool ZonesNeedReading(bool cached, bool stale, double now, double readAt) =>
@@ -395,7 +413,27 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            RefreshBeforeRun(StartCalculationNow);
+        }
+
+        // A start left waiting for the areas' read starts only if nothing came in its way meanwhile: another run, a bake or
+        // Play Mode (ProbeRun.Blocked), the tab left.
+        bool MayStartNow()
+        {
+            if (!IsActive || run != null)
+                return false;
+            string blocked = ProbeRun.Blocked();
+            if (blocked == null)
+                return true;
+            SetStatus(blocked, true);
+            return false;
+        }
+
+        // With the areas read: the run itself.
+        void StartCalculationNow()
+        {
+            if (!MayStartNow())
+                return;
             var scene = SceneManager.GetActiveScene();
             var boxes = Zones();
             var names = state.zones.Where(boxes.ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
@@ -444,7 +482,13 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            RefreshBeforeRun(() => StartRunNow(asked));
+        }
+
+        void StartRunNow(IEnumerable<string> asked)
+        {
+            if (!MayStartNow())
+                return;
             var scene = SceneManager.GetActiveScene();
             var names = asked.Where(Zones().ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
             if (names.Count == 0)
@@ -475,7 +519,13 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            RefreshBeforeRun(() => StartBoxRoomsRunNow(boxes, rules));
+        }
+
+        void StartBoxRoomsRunNow(List<(string room, Bounds box)> boxes, ProbeSceneRules rules)
+        {
+            if (!MayStartNow())
+                return;
             var scene = SceneManager.GetActiveScene();
             var scope = AreaScope();
             if (scope.HasVolume)
@@ -523,8 +573,45 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            var areasNow = Areas().areas;
+            if (street < 0 || street >= areasNow.Count)
+                return;
+            // The street as the row named it: the list may change while the job waits for a read in flight.
+            var chosen = areasNow[street];
+            // The street's own scope (the other streets left out) is read in the same job, after the areas.
+            // Read when its stage starts (the job itself may wait for a read in flight): the areas and the scene as they are then.
+            ProbeAreaScope streetScope = null;
+            var streetScene = default(Scene);
+            bool streetGone = false;
+            RefreshBeforeRun(() => StartOutdoorRunNow(chosen, streetGone, streetScope, streetScene),
+                job => job.InSlices("Reading the street", () =>
+                {
+                    streetScene = SceneManager.GetActiveScene();
+                    streetGone = !Areas().areas.Any(area => ReferenceEquals(area, chosen) && area.enabled);
+                    return streetGone ? Enumerable.Empty<float>().GetEnumerator()
+                        : StreetSet(chosen).Resolving(streetScene, true, true, read => streetScope = read);
+                }));
+        }
+
+        void StartOutdoorRunNow(ProbeArea street, bool streetGone, ProbeAreaScope streetScope, Scene streetScene)
+        {
+            if (!MayStartNow())
+                return;
+            // Removed or switched off while the start waited for the areas' read.
+            if (streetGone)
+            {
+                SetStatus($"The street area \"{street.name}\" was removed or switched off before it could start: nothing was started.", false);
+                return;
+            }
+            if (streetScope == null)
+                return;
             var scene = SceneManager.GetActiveScene();
+            // The street was read from another scene than the one now active: not this scene's areas.
+            if (streetScene != scene)
+            {
+                SetStatus("The scene changed while the street was read: nothing was started. Start it again.", false);
+                return;
+            }
             SetResult(null);
             SetStatus("", false);
             runScene = scene;
@@ -533,10 +620,9 @@ namespace SashaRX.UnityMeshLab
             runSettings = null;
             var outdoor = state.OutdoorSettings();
             runRoomBoxes = null;
-            var streetScope = AreaScopeFor(street);
             if (!streetScope.HasStreets)
             {
-                SetStatus($"The street area \"{Areas().areas[street].name}\" picks no object and has no box: nothing to calculate.", true);
+                SetStatus($"The street area \"{street.name}\" picks no object and has no box: nothing to calculate.", true);
                 return;
             }
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
@@ -558,7 +644,13 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun();
+            RefreshBeforeRun(StartClassifyRunNow);
+        }
+
+        void StartClassifyRunNow()
+        {
+            if (!MayStartNow())
+                return;
             var scene = SceneManager.GetActiveScene();
             SetResult(null);
             SetStatus("", false);
@@ -689,6 +781,10 @@ namespace SashaRX.UnityMeshLab
                 return cached ? zones : new Dictionary<string, Bounds>();
             // RefreshAreaScope may have cleared the previous room list.
             cached = zones != null && zonesScene == scene;
+            // The user cancelled the read of a scope out of date: the list on screen stays as it is, not read again in this
+            // event from the old scope, until the areas change or the tab is opened again.
+            if (inGui && areaScopeStale && AreaScopeDeclined(Areas()))
+                return cached ? zones : new Dictionary<string, Bounds>();
             if (!ZonesNeedReading(cached, zonesStale, now, zonesReadAt))
                 return zones;
             var rules = ProjectRules.WithAreas(scope);
@@ -696,9 +792,12 @@ namespace SashaRX.UnityMeshLab
             zonesReadAt = now;
             // Another scene's list is not kept when this one's cannot be read.
             zones = null;
-            var boxes = ProbeSceneCapture.ZoneBoxes(scene, rules);
+            // Read with the scope by its job when they are this scope's: no walk over the scene in a frame.
+            var taken = zoneRead != null && ReferenceEquals(zoneRead.scope, scope) && zoneRead.scene == scene ? zoneRead : null;
+            zoneRead = null;
+            var boxes = taken?.boxes ?? ProbeSceneCapture.ZoneBoxes(scene, rules);
             // Each room by its key: two buildings may each hold a room of one name.
-            var keyed = rules.ForScene(scene);
+            var keyed = taken?.keyed ?? rules.ForScene(scene);
             var keys = boxes.Select(box => keyed.KeyOf(box.zone)).ToList();
             var found = new Dictionary<string, Bounds>();
             for (int i = 0; i < boxes.Count; i++)

@@ -90,7 +90,9 @@ namespace SashaRX.UnityMeshLab
                 || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt);
             if (needsRead && !inGui)
                 RefreshAreaScope();
-            else if (needsRead && !areaScopeQueued && IsActive)
+            // A read the user cancelled is not started again by the next frame, forced or not (the room list forces one when the
+            // hierarchy left it out of date): an edit of the areas or a return to the tab is. A run reads the areas itself.
+            else if (needsRead && !areaScopeQueued && IsActive && !AreaScopeDeclined(set))
             {
                 areaScopeQueued = true;
                 SubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
@@ -102,15 +104,71 @@ namespace SashaRX.UnityMeshLab
         bool AreaScopeReady => areaScope != null && areaScopeVersion >= 0 && areas != null && areaScopeVersion == areas.version
             && areasScene == SceneManager.GetActiveScene() && !areaScopeQueued;
 
-        // Resolve outside the GUI event; the next frame uses the newly read snapshot.
+        // The read in flight (a job of the tab) until it is over; one of them whose answer is not taken (dropped for another
+        // read, the tab left, the areas forgotten); the areas a read the user cancelled was of.
+        UiJob areaScopeJob, areaScopeDropped;
+        int declinedVersion = -2;
+        Scene declinedScene;
+        // Hierarchy changes counted: one during a read leaves what it read out of date.
+        int hierarchyChanges;
+
+        bool AreaScopeDeclined(ProbeAreaSet set) => declinedVersion == set.version && declinedScene == SceneManager.GetActiveScene();
+
+        // In one call, outside a GUI event: a caller that needs the scope now (tests, a synchronous reader). The tab's own reads
+        // are a job of short steps (ReadAreaScopeInSteps).
         void RefreshAreaScope()
         {
             CancelAreaScopeRefresh();
             var set = Areas();
-            areaScope = set.Resolve(SceneManager.GetActiveScene());
-            areaScopeVersion = set.version;
-            areaScopeStale = false;
+            TakeAreaScope(set.Resolve(SceneManager.GetActiveScene()), set.version, false, null);
+        }
+
+        // The rooms the job that read a scope read with it (ProbeSceneCapture.ZoneBoxes and the rooms' keys, a walk over the scene
+        // each): the room list's next reading of that scope takes them instead of walking the scene in a frame.
+        sealed class ZoneRead
+        {
+            public ProbeAreaScope scope;
+            public Scene scene;
+            public List<(Transform zone, Bounds bounds)> boxes;
+            public ProbeSceneRules keyed;
+        }
+
+        ZoneRead zoneRead;
+
+        // The rooms of a scope just read, in the short steps of the same job.
+        IEnumerator<float> ZoneSteps(Scene scene, ProbeAreaScope scope, Action<ZoneRead> take)
+        {
+            var rules = ProjectRules.WithAreas(scope);
+            List<(Transform zone, Bounds bounds)> boxes = null;
+            List<Transform> objects = null;
+            using (var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => boxes = read))
+            {
+                while (steps.MoveNext())
+                    yield return .5f * steps.Current;
+            }
+            using (var steps = ProbeZoneKeys.ZoneObjectsSteps(scene, rules, read => objects = read))
+            {
+                while (steps.MoveNext())
+                    yield return .5f + .5f * steps.Current;
+            }
+            // An object destroyed during the walk's later steps is no room, nor one the second walk no longer read as a room
+            // (renamed meanwhile): the boxes and the keys are of the same rooms.
+            objects.RemoveAll(zone => zone == null);
+            var rooms = new HashSet<Transform>(objects);
+            boxes.RemoveAll(box => box.zone == null || !rooms.Contains(box.zone));
+            take(new ZoneRead { scope = scope, scene = scene, boxes = boxes, keyed = rules.WithZoneKeys(ProbeZoneKeys.Of(objects)) });
+        }
+
+        // A scope read for the areas at version, its room list read again from it at the next draw (from rooms, when the same
+        // job read them).
+        void TakeAreaScope(ProbeAreaScope scope, int version, bool staleSince, ZoneRead rooms)
+        {
+            zoneRead = rooms;
+            areaScope = scope;
+            areaScopeVersion = version;
+            areaScopeStale = staleSince;
             areaScopeReadAt = EditorApplication.timeSinceStartup;
+            declinedVersion = -2;
             zones = null;
             zoneReference = null;
             zoneTree = null;
@@ -118,41 +176,163 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
-        // A synchronous read or leaving the tab supersedes the queued view refresh: do not read the scene twice.
+        // The areas read as the tab's job: an object or a few hundred a step on the main thread, the structure's analysis on a
+        // worker (ProbeAreaSet.Resolving), so the editor is never held for the scene's whole reading. Then, with the scope
+        // taken, then runs (a calculation's start), and more adds stages after the read (a street's own scope). False when the
+        // job cannot start now: another job holds the strip.
+        bool ReadAreaScopeInSteps(Action then = null, Func<UiJob, UiJob> more = null)
+        {
+            var set = Areas();
+            var scene = SceneManager.GetActiveScene();
+            int version = set.version, changes = hierarchyChanges;
+            ProbeAreaScope read = null;
+            ZoneRead rooms = null;
+            var job = new UiJob(ToolName)
+                .InSlices("Reading the areas", () => set.Resolving(scene, true, true, scope => read = scope))
+                .InSlices("Reading the rooms", () => ZoneSteps(scene, read, zoned => rooms = zoned));
+            if (more != null)
+                job = more(job);
+            job.Then((outcome, error) =>
+            {
+                if (ReferenceEquals(areaScopeJob, job))
+                    areaScopeJob = null;
+                // Dropped meanwhile (the tab left, a read in one call): what it read is not the tab's.
+                if (ReferenceEquals(areaScopeDropped, job))
+                {
+                    areaScopeDropped = null;
+                    NotStarted(then);
+                    return;
+                }
+                areaScopeQueued = false;
+                SayReadEnd(outcome, error, set, scene);
+                // Another scene, or the areas edited while they were read: the next frame asks for a read of them as they are.
+                if (outcome != UiJobOutcome.Done || read == null || !ReferenceEquals(set, areas) || set.version != version
+                    || scene != SceneManager.GetActiveScene())
+                {
+                    if (outcome == UiJobOutcome.Done)
+                        NotStarted(then);
+                    RequestRepaint?.Invoke();
+                    return;
+                }
+                // A calculation's own read is the scene as the calculation starts: a change during it does not mark it out of date.
+                // Its rooms are another matter: moved or renamed meanwhile, they are read again as the calculation starts, so
+                // the boxes it keeps for the draft are of the rooms it calculates.
+                bool changed = changes != hierarchyChanges;
+                TakeAreaScope(read, version, then == null && changed, then != null && changed ? null : rooms);
+                then?.Invoke();
+            });
+            var previous = areaScopeJob;
+            areaScopeJob = job;
+            if (Run(job))
+                return true;
+            areaScopeJob = previous;
+            return false;
+        }
+
+        // A read of the areas cancelled (declined until the areas or the scene change) or failed, said in the status.
+        void SayReadEnd(UiJobOutcome outcome, Exception error, ProbeAreaSet set, Scene scene)
+        {
+            if (outcome == UiJobOutcome.Cancelled)
+            {
+                declinedVersion = set.version;
+                declinedScene = scene;
+                SetStatus("Reading the areas was cancelled: the rooms are listed once the areas change or the tab is opened again.", false);
+            }
+            else if (outcome == UiJobOutcome.Failed)
+                SetStatus("Reading the areas: " + error?.Message, true);
+        }
+
+        // A calculation whose read was dropped (the areas forgotten, edited or another scene meanwhile) does not start: the
+        // status says so, not a button that did nothing.
+        void NotStarted(Action then)
+        {
+            if (then != null && IsActive)
+                SetStatus("The areas or the scene changed while they were read: nothing was started. Start it again.", false);
+        }
+
+        // Another of the tab's jobs starts now, or once the view's read of the areas in flight is over (it is short): the strip
+        // holds one job at a time, and a read cancelled for it would leave the job waiting for its end anyway.
+        // A start left waiting is dropped when the tab is left or the window closes meanwhile (DropDeferredStarts): leaving
+        // cancels the read, and its end must not start work behind a tab the user left or a window that is gone; and when
+        // another scene is active by then.
+        internal void AfterAreaRead(Action start)
+        {
+            var reading = areaScopeJob;
+            if (reading == null || !reading.IsRunning)
+            {
+                start();
+                return;
+            }
+            int asked = deferredStarts;
+            var scene = SceneManager.GetActiveScene();
+            reading.Then((outcome, error) =>
+            {
+                if (asked != deferredStarts || !IsActive)
+                    return;
+                // Asked in another scene than the one now active: what it would start is not the scene the user asked about.
+                if (scene == SceneManager.GetActiveScene())
+                    start();
+                else
+                    SetStatus("Another scene was opened before it could start: nothing was started. Start it again.", false);
+            });
+        }
+
+        // Counts the times the tab was left: a start waiting for a read from before is out of date.
+        int deferredStarts;
+
+        void DropDeferredStarts() => deferredStarts++;
+
+        // The view's read, asked for by a frame: started after the GUI event, as a job. With the strip held by another job it
+        // waits for the next editor tick, and so on until that job is over.
         internal void RefreshAreaScopeAfterGui()
         {
             // Removing a delayCall cannot remove a delegate from an invocation list the editor already captured.
             if (!areaScopeQueued)
                 return;
-            CancelAreaScopeRefresh();
-            if (IsActive)
-                using (UiHoldMeter.Measure(ToolName + ": area scope"))
-                    RefreshAreaScope();
+            UnsubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
+            // One is reading for the tab already; a dropped one still ending holds the strip a tick more (below).
+            if (areaScopeJob != null && !ReferenceEquals(areaScopeJob, areaScopeDropped))
+                return;
+            if (!IsActive)
+            {
+                areaScopeQueued = false;
+                return;
+            }
+            if (!ReadAreaScopeInSteps())
+                SubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
         }
 
         // EditorApplication owns the shared callback list; each tool owns only its own subscription.
         static void SubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall += callback;
         static void UnsubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall -= callback;
 
+        // A read in one call, a calculation's own read or leaving the tab supersedes the view's read, queued or in flight: the
+        // scene is not read twice.
         void CancelAreaScopeRefresh()
         {
             UnsubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
             areaScopeQueued = false;
+            var job = areaScopeJob;
+            if (job == null || !job.IsRunning)
+                return;
+            // Kept as the read in flight until it is over: another of the tab's jobs waits for its end (AfterAreaRead).
+            areaScopeDropped = job;
+            job.Cancel();
         }
 
-        // The areas with only one street among them: the other streets are left for their own run.
-        ProbeAreaScope AreaScopeFor(int street)
+        // The areas with only one street among them: the other streets are left for their own run. Read by the run's job.
+        ProbeAreaSet StreetSet(ProbeArea street)
         {
             var set = Areas();
-            var only = new ProbeAreaSet { scenePath = set.scenePath, areas = set.areas.Where((area, i) => area.kind != ProbeAreaKind.Street || i == street).ToList() };
-            return only.Resolve(SceneManager.GetActiveScene());
+            return new ProbeAreaSet { scenePath = set.scenePath, areas = set.areas.Where(area => area.kind != ProbeAreaKind.Street || ReferenceEquals(area, street)).ToList() };
         }
 
         // The areas for the open space of everything outside the rooms: the streets keep their zones open ground but do not make the
         // region.
         ProbeAreaScope AreaScopeOutsideRooms()
         {
-            var scope = Areas().Resolve(SceneManager.GetActiveScene());
+            // The same areas as the scope just read: a copy with the flag, not a second reading of the scene.
+            var scope = AreaScope().Copy();
             scope.StreetsMakeRegion = false;
             return scope;
         }

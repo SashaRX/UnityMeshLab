@@ -43,7 +43,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button(report == null ? "Analyse Structure" : "Analyse Again", StructureHelp, UiRole.Check, null, GUILayout.ExpandWidth(false)))
-                    Later(AnalyseStructure);
+                    Later(() => AfterAreaRead(AnalyseStructure));
                 if (CanTakeStructureRooms(report, taken)
                     && UiActions.Button("Take These Rooms", TakeStructureHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))
                     Later(TakeStructureRooms);
@@ -129,32 +129,127 @@ namespace SashaRX.UnityMeshLab
         // The report the section shows: the active scene's, null before its first analysis (another scene's report is not it).
         internal ProbeStructureReport StructureReport => structureOf == SceneManager.GetActiveScene() ? structure : null;
 
+        // The analysis as the tab's job: the areas and the hierarchy read on the main thread an object a step, the analysis on a
+        // worker, the player's space read through the physics a box a step between its passes (ProbeSceneStructureReader
+        // .AnalyseSteps). The report replaces the one on screen when it is over, in the scene it was read in.
         internal void AnalyseStructure()
         {
             var scene = SceneManager.GetActiveScene();
+            var set = Areas();
+            int version = set.version;
+            ProbeAreaScope listed = null;
+            ProbeSceneStructureReading reading = null;
+            ProbeStructureSettings settings = null;
+            System.Func<Bounds, float> player = null;
+            ProbeStructureReport report = null;
             // The rules with the areas as listed, less the rooms an area reads from the structure: the reading shows them as its
             // own, taken or not.
-            var rules = ProjectRules.WithAreas(Areas().Resolve(scene, structure: false));
-            structureRead = ProbeSceneStructureReader.Read(scene, rules);
-            structureSettings = ProbeSceneStructureReader.SettingsFor(rules);
-            structurePlayer = ProbeSceneStructureReader.PlayerSpace(scene, rules, structureSettings);
-            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, structureSettings, structurePlayer);
-            if (StructureRoomsTaken(Areas()))
-                AnalyseStructureAsTaken();
-            structureOf = scene;
-            int warnings = structure.Problems.Count(problem => problem.severity == ProbeStructureSeverity.Warning);
-            SetStatus($"The scene's structure: {RoomCount(structure.Rooms.Count)}, "
-                + $"{MeshValidation.Plural(warnings, "problem", "problems")} to look at.", false);
-            RequestRepaint?.Invoke();
+            var job = new UiJob(ToolName)
+                .InSlices("Reading the areas", () => set.Resolving(scene, false, true, scope => listed = scope))
+                .InSlices("Reading the hierarchy", () =>
+                {
+                    reading = new ProbeSceneStructureReading(scene, ProjectRules.WithAreas(listed));
+                    return reading.Steps();
+                })
+                .InSlices("Analysing the structure", () => Analysis());
+            job.Then((outcome, error) =>
+            {
+                if (outcome == UiJobOutcome.Failed)
+                    SetStatus("The scene's structure: " + error?.Message, true);
+                // Another scene opened meanwhile: the report is not of the scene on screen.
+                if (outcome != UiJobOutcome.Done || report == null || scene != SceneManager.GetActiveScene())
+                    return;
+                // The areas edited meanwhile: the report is of the areas as they were.
+                if (!ReferenceEquals(set, areas) || set.version != version)
+                {
+                    SetStatus("The areas changed during the analysis: analyse the structure again.", false);
+                    return;
+                }
+                // An object read was deleted, moved or renamed meanwhile: the report would be of the hierarchy as it was.
+                if (!reading.Result.StillAsRead())
+                {
+                    SetStatus("The hierarchy changed during the analysis: analyse the structure again.", false);
+                    return;
+                }
+                structureRead = reading.Result;
+                structureSettings = settings;
+                structurePlayer = player;
+                structure = report;
+                structureOf = scene;
+                int warnings = structure.Problems.Count(problem => problem.severity == ProbeStructureSeverity.Warning);
+                SetStatus($"The scene's structure: {RoomCount(structure.Rooms.Count)}, "
+                    + $"{MeshValidation.Plural(warnings, "problem", "problems")} to look at.", false);
+                RequestRepaint?.Invoke();
+            });
+            if (!Run(job))
+                SetStatus(JobBlockedBy ?? "The structure could not be analysed now.", true);
+
+            IEnumerator<float> Analysis()
+            {
+                var rules = ProjectRules.WithAreas(listed);
+                settings = ProbeSceneStructureReader.SettingsFor(rules);
+                player = ProbeSceneStructureReader.PlayerSpace(scene, rules, settings);
+                yield return 0f;
+                // Each disposed with this iterator (a job's Cancel), so the analysis's worker wait is cancelled and left behind.
+                using (var steps = ProbeSceneStructureReader.AnalyseSteps(reading.Result.Nodes, settings, player, true, analysed => report = analysed))
+                {
+                    while (steps.MoveNext())
+                        yield return .5f * steps.Current;
+                }
+                if (!StructureRoomsTaken(Areas()))
+                    yield break;
+                using (var taken = AsTakenSteps(reading.Result, report, settings, player, analysed => report = analysed))
+                {
+                    while (taken.MoveNext())
+                        yield return .5f + .5f * taken.Current;
+                }
+            }
         }
 
         // With the rooms taken by structure, what holds their walls and floors is read as the shell: not a problem any more.
-        // The nodes are the ones already read: nothing in the scene is read again.
-        void AnalyseStructureAsTaken()
+        // The nodes are the ones already read: nothing in the scene is read again, the analysis runs on a worker.
+        static IEnumerator<float> AsTakenSteps(ProbeSceneStructureRead read, ProbeStructureReport report, ProbeStructureSettings settings,
+            System.Func<Bounds, float> player, System.Action<ProbeStructureReport> take)
         {
-            foreach (int node in structure.ShellNodes)
-                structureRead.Nodes[node].shellContainer = true;
-            structure = ProbeSceneStructure.Analyse(structureRead.Nodes, structureSettings, structurePlayer);
+            foreach (int node in report.ShellNodes)
+                read.Nodes[node].shellContainer = true;
+            return ProbeSceneStructureReader.AnalyseSteps(read.Nodes, settings, player, true, take);
+        }
+
+        // The report on screen analysed again as taken, as the tab's job; then gets whether it was.
+        void AnalyseStructureAsTaken(System.Action<bool> then)
+        {
+            var read = structureRead;
+            var shown = structure;
+            // The areas and the scene as the analysis starts: the report follows them only while they stand.
+            var set = Areas();
+            int version = set.version;
+            var scene = SceneManager.GetActiveScene();
+            ProbeStructureReport report = null;
+            var job = new UiJob(ToolName).InSlices("Analysing the structure",
+                () => AsTakenSteps(read, shown, structureSettings, structurePlayer, analysed => report = analysed));
+            job.Then((outcome, error) =>
+            {
+                // Analysed again or dropped meanwhile: this one is not on screen any more.
+                bool done = outcome == UiJobOutcome.Done && report != null && ReferenceEquals(structure, shown)
+                    && ReferenceEquals(set, areas) && set.version == version && scene == SceneManager.GetActiveScene()
+                    && read.StillAsRead();
+                if (done)
+                    structure = report;
+                then(done);
+                // The rooms stay taken either way; the status says the report did not follow.
+                if (outcome == UiJobOutcome.Failed)
+                    SetStatus("The rooms read from the structure are taken; analysing them again failed: " + error?.Message, true);
+                else if (!done)
+                    SetStatus("The rooms read from the structure are taken; the report is out of date: analyse the structure again.", false);
+                RequestRepaint?.Invoke();
+            });
+            if (Run(job))
+                return;
+            // Not analysed as taken: the report on screen would show the walls' container as a problem it no longer is.
+            structure = null;
+            then(false);
+            SetStatus("The rooms read from the structure are taken; " + (JobBlockedBy ?? "the report could not be analysed again now."), false);
         }
 
         internal static bool StructureRoomsTaken(ProbeAreaSet set) =>
@@ -176,10 +271,30 @@ namespace SashaRX.UnityMeshLab
                 set.areas[existing].enabled = true;
             ChooseArea(existing);
             AreasChanged();
+            int taken = set.version;
             // The report on screen was read before the rooms were taken: it goes on as the next analysis would give it. The
             // count is read after that: with the walls' container read as the shell, taking can find rooms the report had not.
             if (structure != null && structureRead != null && structureSettings != null && structureOf == SceneManager.GetActiveScene())
-                AnalyseStructureAsTaken();
+                AfterAreaRead(() =>
+                {
+                    // The areas edited again while the start waited (the structure area switched off, say): taken no longer.
+                    if (!ReferenceEquals(set, areas) || set.version != taken || !StructureRoomsTaken(set))
+                    {
+                        SetStatus("The areas changed before the report could follow: analyse the structure again.", false);
+                        return;
+                    }
+                    AnalyseStructureAsTaken(done =>
+                    {
+                        if (done)
+                            SayTaken();
+                    });
+                });
+            else
+                SayTaken();
+        }
+
+        void SayTaken()
+        {
             int found = StructureReport?.Found ?? 0;
             SetStatus($"The rooms read from the structure are taken: {RoomCount(found)} more in the Calculate step's room list.", false);
         }

@@ -819,6 +819,97 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(-1, read.Objects.IndexOf(excluded.transform), "Descendants stay folded into their model");
         }
 
+        // An object moved during a stepped read from a folder already read into one not read yet is read once.
+        [Test]
+        public void AnObjectMovedDuringTheReadIsReadOnce()
+        {
+            var level = Track(new GameObject("Level_MovedTest"));
+            var first = new GameObject("First_MovedTest");
+            first.transform.SetParent(level.transform, false);
+            var second = new GameObject("Second_MovedTest");
+            second.transform.SetParent(level.transform, false);
+            var moved = new GameObject("Moved_MovedTest");
+            moved.transform.SetParent(first.transform, false);
+
+            var reading = new ProbeSceneStructureReading(level.scene, new ProbeSceneRules());
+            using (var steps = reading.Steps())
+            {
+                bool shifted = false;
+                while (steps.MoveNext())
+                {
+                    if (shifted || !reading.Result.Objects.Contains(moved.transform))
+                        continue;
+                    Assert.AreEqual(-1, reading.Result.Objects.IndexOf(second.transform), "Read in the order of the hierarchy");
+                    moved.transform.SetParent(second.transform, false);
+                    shifted = true;
+                }
+                Assert.IsTrue(shifted);
+            }
+
+            Assert.AreEqual(1, reading.Result.Objects.Count(read => read == moved.transform));
+            Assert.GreaterOrEqual(reading.Result.Objects.IndexOf(second.transform), 0);
+        }
+
+        // A read is still as it was until an object read is renamed, moved under another parent or deleted, or an object is
+        // added to the scene's roots or under an object whose children were read.
+        [Test]
+        public void AReadSaysWhenItsObjectsChanged()
+        {
+            var level = Track(new GameObject("Level_StillTest"));
+            var first = new GameObject("First_StillTest");
+            first.transform.SetParent(level.transform, false);
+            var second = new GameObject("Second_StillTest");
+            second.transform.SetParent(level.transform, false);
+
+            var kid = new GameObject("Kid_StillTest");
+            kid.transform.SetParent(first.transform, false);
+
+            var read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+            Assert.IsTrue(read.StillAsRead());
+            Object.DestroyImmediate(kid);
+            var replacement = new GameObject("Kid_StillTest");
+            replacement.transform.SetParent(first.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "A child replaced by another, the count and name the same");
+            Object.DestroyImmediate(replacement);
+            Assert.IsFalse(read.StillAsRead(), "A child taken away");
+            read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+            Assert.IsTrue(read.StillAsRead());
+            first.name = "Renamed_StillTest";
+            Assert.IsFalse(read.StillAsRead(), "Renamed");
+            first.name = "First_StillTest";
+            Assert.IsTrue(read.StillAsRead());
+            first.transform.SetParent(second.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "Moved");
+            first.transform.SetParent(level.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "Back under its parent, but after its sibling: the children's order changed");
+            first.transform.SetSiblingIndex(0);
+            Assert.IsTrue(read.StillAsRead());
+            first.transform.position += Vector3.right;
+            Assert.IsFalse(read.StillAsRead(), "Moved in place");
+            first.transform.position -= Vector3.right;
+            Assert.IsTrue(read.StillAsRead());
+            var added = new GameObject("Added_StillTest");
+            added.transform.SetParent(first.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "Added under an object whose children were read");
+            Object.DestroyImmediate(added);
+            Assert.IsTrue(read.StillAsRead());
+            var root = new GameObject("Root_StillTest");
+            Assert.IsFalse(read.StillAsRead(), "A root added");
+            Object.DestroyImmediate(root);
+            Assert.IsTrue(read.StillAsRead());
+            first.SetActive(false);
+            Assert.IsFalse(read.StillAsRead(), "Switched off");
+            first.SetActive(true);
+            Assert.IsTrue(read.StillAsRead());
+            var other = new GameObject("Other_StillTest");
+            other.transform.SetParent(second.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "Under the second folder, read with no child");
+            Object.DestroyImmediate(other);
+            Assert.IsTrue(read.StillAsRead());
+            Object.DestroyImmediate(second);
+            Assert.IsFalse(read.StillAsRead(), "Deleted");
+        }
+
         // A mesh switched off on a folder (a placeholder left on a room's root) does not make the folder a model: what lies under
         // it is read, and the room is found by what it holds.
         [Test]
@@ -914,6 +1005,38 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Hall (3%)", closed.text);
             CollectionAssert.AreEquivalent(new[] { kitchen, hall, store, named, truck, shed }, ProbeSceneStructure.Analyse(nodes, Settings()).Rooms.Select(room => room.node),
                 "Not read: every room stays");
+        }
+
+        // The analysis in steps (the tab's job: a pass on a worker, the player's space read between passes on the main thread)
+        // gives the report Analyse gives with the share asked directly, asking each box once.
+        [Test]
+        public void TheAnalysisInStepsAsksEachBoxOnceAndGivesTheSameReport()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int kitchen = Room(nodes, "Kitchen", level, new Vector3(0f, 0f, 0f));
+            int hall = Room(nodes, "Hall", level, new Vector3(10f, 0f, 0f));
+            Room(nodes, "Area_Office", level, new Vector3(30f, 0f, 0f), named: true);
+            var shares = new Dictionary<float, float> { [0f] = .5f, [10f] = .03f, [30f] = 0f };
+            var asked = new List<float>();
+            float Share(Bounds box)
+            {
+                float x = Mathf.Round(box.center.x / 10f) * 10f;
+                asked.Add(x);
+                return shares[x];
+            }
+
+            var direct = ProbeSceneStructure.Analyse(nodes, Settings(), Share);
+            asked.Clear();
+            ProbeStructureReport stepped = null;
+            var steps = ProbeSceneStructureReader.AnalyseSteps(nodes, Settings(), Share, false, report => stepped = report);
+            while (steps.MoveNext()) { }
+
+            Assert.IsNotNull(stepped);
+            CollectionAssert.AreEqual(direct.Rooms.Select(room => room.node), stepped.Rooms.Select(room => room.node));
+            CollectionAssert.AreEquivalent(new[] { kitchen }, stepped.Rooms.Where(room => room.reason != ProbeStructureReason.Named).Select(room => room.node));
+            CollectionAssert.AreEqual(new[] { hall }, stepped.Problems.Single(problem => problem.kind == ProbeStructureProblemKind.NotRoom).nodes);
+            CollectionAssert.AreEquivalent(new[] { 0f, 10f }, asked, "Each found room's box once; a named room's never");
         }
 
         // Real objects through the physics: a room with a ceiling has a player standing in it; a box filled by its collider (a
