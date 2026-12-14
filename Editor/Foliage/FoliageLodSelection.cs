@@ -48,7 +48,8 @@ namespace SashaRX.UnityMeshLab
             foreach (var seed in seeds)
             {
                 token.ThrowIfCancellationRequested();
-                if (visited.Contains(seed)) continue;
+                // A renderer deleted while the plan was read in steps is left out, as the reading loop leaves it out.
+                if (!seed || visited.Contains(seed)) continue;
                 var family = Family(seed, meshFor, siblings);
                 if (family.Any(visited.Contains))
                     throw new InvalidOperationException($"Overlapping foliage LOD families for {seed.name}. Use distinct mesh family names.");

@@ -2638,17 +2638,17 @@ namespace SashaRX.UnityMeshLab
                     if (entry != null) meshes.Add(entry.fbxMesh ?? entry.originalMesh);
             meshes.RemoveAll(mesh => mesh == null);
             var selected = Selection.activeGameObject;
-            IEnumerable<Mesh> source = meshes.Count > 0 || selected == null ? meshes : SelectedMeshes(selected);
-            sidecarRead = SidecarStore.FindFirstSteps(source, true, (fbx, sidecar) =>
+            sidecarRead = SidecarStore.FindFirstSteps(meshes, true, (fbx, sidecar) =>
             {
                 selectedFbxPath = fbx; selectedSidecarPath = sidecar;
                 selectedResetLabel = System.IO.Path.GetFileNameWithoutExtension(fbx);
-            }).GetEnumerator();
+            }, selected != null ? SelectedMeshes(selected) : null).GetEnumerator();
             HookSidecarRead(ReadSidecar, true);
         }
 
         static IEnumerable<Mesh> SelectedMeshes(GameObject root)
         {
+            if (!root) yield break;   // deleted before the look came to it
             foreach (var filter in root.GetComponentsInChildren<MeshFilter>())
                 if (filter) yield return filter.sharedMesh;
         }
