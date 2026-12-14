@@ -37,15 +37,23 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCaseSource(nameof(Worlds))]
         public void PortalGetsPairsOnBothSides(Matrix4x4 world)
         {
-            var (_, candidates) = Generate(world);
-            var portal = candidates.Where(candidate => candidate.portal >= 0).ToList();
-            Assert.AreEqual(8, portal.Count, "Two jambs × low/high × two sides");
-            foreach (var candidate in portal)
+            // The 0.9 m door: one line in its middle (PortalOneLine), low and high on each side; a wide opening gets both jambs.
+            foreach (var (oneLine, expected) in new[] { (new ProbeCandidateSettings().PortalOneLine, 4), (.5f, 8) })
             {
-                Assert.AreEqual(ProbeCandidateStatus.Accepted, candidate.status, candidate.check);
-                var partner = candidates[candidate.pair];
-                Assert.AreEqual(candidate.purpose, partner.purpose);
-                Assert.AreNotEqual(candidate.zone, partner.zone);
+                var scene = ProbeTestGeometry.Rooms(world);
+                var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources,
+                    new ProbeCandidateSettings { PortalOneLine = oneLine }, CancellationToken.None);
+                var portal = candidates.Where(candidate => candidate.portal >= 0).ToList();
+                Assert.AreEqual(expected, portal.Count, expected == 4 ? "One line × low/high × two sides" : "Two jambs × low/high × two sides");
+                foreach (var candidate in portal)
+                {
+                    Assert.AreEqual(ProbeCandidateStatus.Accepted, candidate.status, candidate.check);
+                    var partner = candidates[candidate.pair];
+                    Assert.AreEqual(candidate.purpose, partner.purpose);
+                    Assert.AreNotEqual(candidate.zone, partner.zone);
+                    if (expected == 4)
+                        StringAssert.Contains(": middle,", candidate.reason);
+                }
             }
         }
 
