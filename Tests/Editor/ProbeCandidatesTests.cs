@@ -110,6 +110,35 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Room B is not reachable when only A is selected");
         }
 
+        // The real scene's ProtrusionHigh inside a door leaf's BoxCollider: a room's probes were held to the seen geometry
+        // alone. A collider the model does not show (an invisible block in a corner, a collider wider than its model) holds
+        // no probe of the room, whichever stage put it there; without it the corner has its probes.
+        [TestCaseSource(nameof(Worlds))]
+        public void NoProbeOfARoomStandsInACollider(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var colliders = ProbeTestGeometry.Rooms(world);
+            var min = new Vector3(0f, 0f, 0f);
+            var max = new Vector3(.6f, 2.7f, .6f);
+            colliders.Box(min, max, colliders.Source("Area_A", false, "InvisibleBlock", .6f, .6f));
+            bool InBlock(ProbeCandidate candidate)
+            {
+                var local = world.inverse.MultiplyPoint3x4(candidate.position);
+                return local.x > min.x - .05f && local.x < max.x + .05f && local.y > min.y - .05f && local.y < max.y + .05f
+                    && local.z > min.z - .05f && local.z < max.z + .05f;
+            }
+
+            var open = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            Assert.IsTrue(open.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && InBlock(candidate)), "the corner without the block has probes");
+
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, colliders.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var blocked = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            var inside = blocked.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && InBlock(candidate)).ToList();
+            Assert.IsEmpty(inside, string.Join("\n", inside.Select(candidate => $"{candidate.purpose} {candidate.position:F2} {candidate.reason}")));
+            Assert.IsTrue(blocked.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == "Area_A"), "the room keeps its probes");
+        }
+
         // A thing not baked into the lighting (a door that opens, a prop that moves) shapes no baked light: no probes of its own.
         [TestCaseSource(nameof(Worlds))]
         public void WardrobeThatMovesGetsNoProbesOfItsOwn(Matrix4x4 world)

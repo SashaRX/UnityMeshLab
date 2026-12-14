@@ -1231,8 +1231,16 @@ namespace SashaRX.UnityMeshLab
                 candidate.position += Jitter(space.Grid, candidate.position);
                 if (!settings.InVolume(candidate.position))
                     Reject(candidate, "Outside the calculation's volume");
+                else if (InCollider(space, candidate.position))
+                    Reject(candidate, "In a collider the player collides with (a door leaf, a collider wider than its model)");
             }
         }
+
+        // Where a probe may not stand, as the open space's ProbeRun.ColliderTest has it: touching a collider. Here by the cells
+        // the colliders the player collides with touch (ProbeSpaceAnalysis.Collision, a cell ~ the test's 5 cm), so a room's
+        // probes are held to it on the worker, every stage's alike (Check is the one way a room's probe is accepted).
+        internal static bool InCollider(ProbeSpaceAnalysis space, Vector3 point) =>
+            space.Grid.TryCell(point, out int cell) && space.Collision[cell] != 0;
 
         // The probes of a rectangular room lie on one sphere (its corners), where the Delaunay tetrahedralization is not unique and
         // Unity picks a split that depends on the orientation in the world. A smooth shift under a millimetre in the grid's axes
