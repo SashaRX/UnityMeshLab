@@ -38,6 +38,24 @@ namespace SashaRX.UnityMeshLab
         FaceAreaAndCornerAngle,
     }
 
+    /// <summary>Which library cuts the result into UV islands and packs them.</summary>
+    public enum RemeshUnwrapper {
+        /// <summary>xatlas with the island and packing options (the default).</summary>
+        Xatlas,
+        /// <summary>foil: its own seams and packing; only the atlas size and padding apply.</summary>
+        Foil,
+    }
+
+    /// <summary>With foil: who places the islands once foil has cut and packed them.</summary>
+    public enum RemeshFoilPacking {
+        /// <summary>foil's own placement, packed again by xatlas only where two islands stand closer than Atlas padding.</summary>
+        Auto,
+        /// <summary>foil's own placement always, gaps as foil left them.</summary>
+        Foil,
+        /// <summary>foil's islands always placed again by xatlas, with the packing options.</summary>
+        Xatlas,
+    }
+
     /// <summary>What the bake writes into the maps.</summary>
     public enum RemeshBakeMode
     {
@@ -143,6 +161,15 @@ namespace SashaRX.UnityMeshLab
         // hard only along island borders, and the normal map carries the detail.
         // Final shading settings run after unwrap. Intermediate geometry and
         // the xatlas input use averaged normals, independent of these modes.
+        // xatlas (default) or foil. foil takes only textureResolution and padding;
+        // the chart and pack options below, and the fragmentation search, are xatlas's.
+        // Chart repair, optional chart merging and final normals run after either.
+        public RemeshUnwrapper unwrapper = RemeshUnwrapper.Xatlas;
+        // foil only: how much stretch an island may hold before foil cuts it again (its symmetric
+        // Dirichlet limit; lower = less stretch, more islands). 4.2 is foil's own default.
+        public float foilStretchLimit = FoilUnwrap.DefaultStretchLimit;
+        // foil only: who places foil's islands in the atlas at the end of the Unwrap stage.
+        public RemeshFoilPacking foilPacking = RemeshFoilPacking.Auto;
         public RemeshHardEdges hardEdges = RemeshHardEdges.UvIslands;
         public float normalCrease = 60;
         public float normalSmoothing = 1;
@@ -268,7 +295,7 @@ namespace SashaRX.UnityMeshLab
                 !NonNegative(chartRoundness) || !NonNegative(chartStraightness) || !NonNegative(chartNormalSeam) ||
                 chartIterations < 1 || chartIterations > 16 || !NonNegative(maxChartArea) || !NonNegative(maxChartBoundary) ||
                 textureResolution < 64 || textureResolution > 8192 || (textureResolution & (textureResolution - 1)) != 0 ||
-                padding < 1 || padding > 32 || !Finite(projectionDistance) || projectionDistance <= 0 || projectionDistance > 1 ||
+                padding < 1 || padding > 32 || !Finite(foilStretchLimit) || foilStretchLimit < 2.5f || foilStretchLimit > 20f || !Finite(projectionDistance) || projectionDistance <= 0 || projectionDistance > 1 ||
                 dilationRadius < 0 || dilationRadius > MaxDilationRadius ||
                 !Finite(cageSmoothing) || cageSmoothing < 0 || cageSmoothing > 10 ||
                 !Finite(proxyDepth) || proxyDepth < 0.005f || proxyDepth > 1 ||
