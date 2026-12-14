@@ -1,9 +1,14 @@
+using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -15,6 +20,36 @@ namespace SashaRX.UnityMeshLab.Tests
         const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
         static void Set(object target, string name, object value) => target.GetType().GetField(name, Fields).SetValue(target, value);
         static T Get<T>(object target, string name) => (T)target.GetType().GetField(name, Fields).GetValue(target);
+        static void Call(object target, string name, params object[] arguments) => target.GetType().GetMethod(name, Fields).Invoke(target, arguments);
+
+        sealed class FailedRead : IEnumerator<bool>
+        {
+            internal bool disposed;
+            public bool Current => true;
+            object IEnumerator.Current => Current;
+            public bool MoveNext() => throw new InvalidOperationException("Injected Baking read failure");
+            public void Reset() => throw new NotSupportedException();
+            public void Dispose() { disposed = true; }
+        }
+
+        static UiPreviewScheduler.Work ScheduledCallback(VertexColorBakingTool tool, UiPreviewScheduler.Pump pump, string callback, string field)
+        {
+            var advance = (Func<long, UiPreviewScheduler.Result>)Delegate.CreateDelegate(typeof(Func<long, UiPreviewScheduler.Result>),
+                tool, tool.GetType().GetMethod(callback, Fields));
+            // The pump's test clock counts turns; the client still uses the real Stopwatch for its own loop.
+            var work = new UiPreviewScheduler.Work(pump, until => advance(long.MaxValue));
+            Set(tool, field, work);
+            return work;
+        }
+
+        static IEnumerator<bool> CompletedRead(Action completed)
+        {
+            yield return true;
+            completed();
+        }
+
+        static void ExpectReadFailure()
+            => LogAssert.Expect(LogType.Error, "[MeshLab][General] Preview: Injected Baking read failure");
 
         readonly List<Object> owned = new List<Object>();
 
@@ -169,6 +204,102 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNull(Get<VertexPaintModel>(tool, "layerModel"));
             }
             finally { tool.GetType().GetMethod("ForgetLayers", Fields).Invoke(tool, null); }
+        }
+
+        [Test]
+        public void FailedHierarchyReadIsDisposedAndTheNextSourceCanBeScheduled()
+        {
+            var root = Part("Recovered root", null, false);
+            Part("A", root.transform); Part("B", root.transform);
+            var tool = new VertexColorBakingTool();
+            Set(tool, "shown", true); Set(tool, "hierarchyMode", true);
+            long clock = 0;
+            var pump = new UiPreviewScheduler.Pump(() => clock++, 1000);
+            var work = ScheduledCallback(tool, pump, "AdvanceHierarchyRead", "hierarchyReadWork");
+            var failed = new FailedRead();
+            var level = UvtLog.Current; var categories = UvtLog.EnabledCategories;
+            try
+            {
+                UvtLog.Current = UvtLog.Level.Error; UvtLog.EnabledCategories |= UvtLog.Category.General;
+                Call(tool, "StartHierarchyRead", root); Set(tool, "hierarchyRead", failed);
+                ExpectReadFailure(); pump.Tick();
+                Assert.IsTrue(failed.disposed); Assert.IsNull(Get<IEnumerator<bool>>(tool, "hierarchyRead"));
+                Assert.IsFalse(work.IsScheduled); Assert.IsFalse(Get<bool>(tool, "hierarchyEntriesBuilt"));
+                Call(tool, "StartHierarchyRead", root);
+                Assert.IsTrue(work.IsScheduled, "A failed callback must not leave a separate hooked flag blocking replacement work.");
+                pump.Tick();
+                Assert.IsFalse(work.IsScheduled); Assert.AreEqual(0, pump.Pending);
+                Assert.AreEqual(2, Get<List<MeshEntry>>(tool, "hierarchyEntries").Count);
+                Assert.AreSame(root, Get<GameObject>(tool, "hierarchyRoot"));
+            }
+            finally
+            {
+                Call(tool, "StopHierarchyRead"); pump.Tick();
+                UvtLog.Current = level; UvtLog.EnabledCategories = categories;
+            }
+        }
+
+        [Test]
+        public void FailedLayerReadIsDisposedAndAnEditCanScheduleAReplacement()
+        {
+            var tool = new VertexColorBakingTool();
+            Set(tool, "shown", true); Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.Layers);
+            long clock = 0;
+            var pump = new UiPreviewScheduler.Pump(() => clock++, 1000);
+            var work = ScheduledCallback(tool, pump, "LayerUpdate", "layerUpdateWork");
+            var failed = new FailedRead(); bool completed = false;
+            var level = UvtLog.Current; var categories = UvtLog.EnabledCategories;
+            try
+            {
+                UvtLog.Current = UvtLog.Level.Error; UvtLog.EnabledCategories |= UvtLog.Category.General;
+                Call(tool, "RequestLayers"); Set(tool, "layerRead", failed);
+                ExpectReadFailure(); pump.Tick();
+                Assert.IsTrue(failed.disposed); Assert.IsNull(Get<IEnumerator<bool>>(tool, "layerRead"));
+                Assert.IsFalse(work.IsScheduled); Assert.IsTrue(Get<bool>(tool, "layerFailed"));
+                Call(tool, "RequestLayers"); Set(tool, "layerRead", CompletedRead(() => completed = true));
+                Assert.IsTrue(work.IsScheduled);
+                for (int i = 0; i < 4 && work.IsScheduled; i++) pump.Tick();
+                Assert.IsTrue(completed); Assert.IsFalse(work.IsScheduled);
+                Assert.IsNull(Get<IEnumerator<bool>>(tool, "layerRead")); Assert.AreEqual(0, pump.Pending);
+            }
+            finally
+            {
+                Call(tool, "ForgetLayers"); pump.Tick();
+                UvtLog.Current = level; UvtLog.EnabledCategories = categories;
+            }
+        }
+
+        [Test]
+        public void FailedLayerReadRetiresAnAlreadyRunningWorkerWithoutPublishingItsColors()
+        {
+            var tool = new VertexColorBakingTool();
+            Set(tool, "shown", true); Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.Layers);
+            long clock = 0;
+            var pump = new UiPreviewScheduler.Pump(() => clock++, 1000);
+            var work = ScheduledCallback(tool, pump, "LayerUpdate", "layerUpdateWork");
+            var completion = new TaskCompletionSource<Color[][]>();
+            using var cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            Set(tool, "layerTask", completion.Task); Set(tool, "layerCancel", cancellation);
+            Set(tool, "layerTaskTargets", Get<List<MeshEntry>>(tool, "layerTargets"));
+            Set(tool, "layerRead", new FailedRead());
+            var level = UvtLog.Current; var categories = UvtLog.EnabledCategories;
+            try
+            {
+                UvtLog.Current = UvtLog.Level.Error; UvtLog.EnabledCategories |= UvtLog.Category.General;
+                Call(tool, "HookLayerUpdate"); ExpectReadFailure(); pump.Tick();
+                Assert.IsTrue(token.IsCancellationRequested); Assert.IsTrue(work.IsScheduled);
+                completion.SetResult(Array.Empty<Color[]>()); // a worker can complete just before observing cancellation
+                pump.Tick();
+                Assert.IsFalse(work.IsScheduled); Assert.IsNull(Get<Task<Color[][]>>(tool, "layerTask"));
+                Assert.IsNull(Get<Color[][]>(tool, "layerColors")); Assert.AreEqual(0, pump.Pending);
+                Assert.Throws<ObjectDisposedException>(() => cancellation.Cancel());
+            }
+            finally
+            {
+                Call(tool, "ForgetLayers"); pump.Tick();
+                UvtLog.Current = level; UvtLog.EnabledCategories = categories;
+            }
         }
     }
 }

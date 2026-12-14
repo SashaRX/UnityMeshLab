@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -23,21 +22,58 @@ namespace SashaRX.UnityMeshLab
             internal int lod;
             internal Vector3[] normalLines = Array.Empty<Vector3>();
         }
-        sealed class Input
+        // Repeated prefab instances read the same geometry. Keep one immutable source copy and snapshot
+        // per mesh for this build; renderer placement and face selection remain independent.
+        sealed class Geometry
         {
+            internal Mesh mesh;
             internal Vector3[] positions;
             internal Vector3[] normals;
-            internal Matrix4x4 matrix;
             internal int[][] indices;
             internal MeshTopology[] topology;
+        }
+        sealed class Input
+        {
+            internal Geometry geometry;
+            internal Matrix4x4 matrix;
             internal bool[] selected;
             internal bool proxySource;
         }
-        sealed class Paint
+        sealed class MaskData
         {
             internal Vector3[] positions;
             internal Color32[] colors;
+            internal int[] normalVertices;
+            internal Mesh mesh; // assigned only on the main thread when this mask is uploaded
+        }
+        sealed class Paint
+        {
+            internal MaskData mask;
             internal Vector3[] normalLines;
+        }
+        readonly struct MaskKey : IEquatable<MaskKey>
+        {
+            readonly Geometry geometry;
+            readonly bool[] selected;
+            readonly bool proxySource;
+            internal MaskKey(Input input) { geometry = input.geometry; selected = input.selected; proxySource = input.proxySource; }
+            public bool Equals(MaskKey other)
+            {
+                if (!ReferenceEquals(geometry, other.geometry) || proxySource != other.proxySource) return false;
+                if (ReferenceEquals(selected, other.selected)) return true;
+                if (selected == null || other.selected == null || selected.Length != other.selected.Length) return false;
+                for (int i = 0; i < selected.Length; i++) if (selected[i] != other.selected[i]) return false;
+                return true;
+            }
+            public override bool Equals(object obj) => obj is MaskKey other && Equals(other);
+            public override int GetHashCode()
+            {
+                unchecked {
+                    int hash = geometry.GetHashCode() * 397 ^ (proxySource ? 1 : 0);
+                    if (selected != null) foreach (bool value in selected) hash = hash * 31 + (value ? 1 : 0);
+                    return hash;
+                }
+            }
         }
         readonly List<Source> sources = new List<Source>();
         readonly List<Mesh> owned = new List<Mesh>();
@@ -49,9 +85,6 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The preview's own copies are being announced as gone: none is a mesh the tab reads.</summary>
         internal bool Clearing { get; private set; }
 
-        /// <summary>The share of an editor tick the read of the renderers and the making of the masks take.</summary>
-        internal const double StepSeconds = 0.008;
-
         // A read in flight: the renderers' meshes copied a few ms an editor tick, the paint on the worker after it,
         // the masks made a few a tick; the sources are shown together once all is done, never a part of the model.
         // A level's thousands of renderers read in one tick held the editor for seconds.
@@ -60,6 +93,7 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<Source> sources = new List<Source>();
             internal readonly List<Input> inputs = new List<Input>();
             internal readonly List<Mesh> copies = new List<Mesh>();
+            internal readonly Dictionary<Mesh, Geometry> geometry = new Dictionary<Mesh, Geometry>();
             // The meshes read (never their copies): a change of one while the read goes on starts it again.
             internal readonly HashSet<Mesh> read = new HashSet<Mesh>();
             internal List<Paint> paints;
@@ -67,7 +101,7 @@ namespace SashaRX.UnityMeshLab
             internal IEnumerator<bool> steps;
         }
         Build building;
-        bool ticking;
+        UiPreviewScheduler.Work previewTicks;
 
         internal IEnumerable<Source> Sources(int lod)
         {
@@ -84,7 +118,8 @@ namespace SashaRX.UnityMeshLab
             var next = new Build();
             next.steps = Steps(next, root, options, pipeline);
             building = next;
-            Tick(true);
+            previewTicks ??= new UiPreviewScheduler.Work(Advance);
+            previewTicks.Schedule();
         }
 
         internal bool ContainsSource(Mesh mesh) => sources.Any(source =>
@@ -102,45 +137,33 @@ namespace SashaRX.UnityMeshLab
             if (building != null) meshes.UnionWith(building.read);
         }
 
-        void Tick(bool on)
-        {
-            if (on == ticking) return;
-            ticking = on;
-            Hook(Advance, on);
-        }
-
-        static void Hook(EditorApplication.CallbackFunction advance, bool on)
-        {
-            EditorApplication.update -= advance;
-            if (on) EditorApplication.update += advance;
-        }
-
-        void Advance()
+        UiPreviewScheduler.Result Advance(long until)
         {
             var build = building;
-            if (build == null) { Tick(false); return; }
-            var watch = System.Diagnostics.Stopwatch.StartNew();
+            if (build == null) return UiPreviewScheduler.Result.Done;
             bool more;
             try
             {
                 do more = build.steps.MoveNext();
-                while (more && build.steps.Current && building == build && watch.Elapsed.TotalSeconds < StepSeconds);
+                while (more && build.steps.Current && building == build && System.Diagnostics.Stopwatch.GetTimestamp() < until);
             }
             catch (Exception exception)
             {
-                if (building != build) return;
+                if (building != build) return UiPreviewScheduler.Result.Continue;
                 UvtLog.Error("[Foliage] Selection preview: " + exception.Message);
                 StopBuild();
                 Repaint?.Invoke();
-                return;
+                return UiPreviewScheduler.Result.Done;
             }
-            if (building != build || more) return;
+            if (building != build) return UiPreviewScheduler.Result.Continue;
+            if (more) return build.steps.Current ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Wait;
+            build.steps.Dispose();
             building = null;
-            Tick(false);
             owned.AddRange(build.copies);
             sources.AddRange(build.sources);
             Levels = sources.Select(s => s.lod).Where(lod => lod >= 0).Distinct().OrderBy(lod => lod).ToArray();
             Repaint?.Invoke();
+            return UiPreviewScheduler.Result.Done;
         }
 
         // A step returns true to go on in the same tick, false to wait for the next.
@@ -176,24 +199,35 @@ namespace SashaRX.UnityMeshLab
                 var mesh = MeshFor(renderer);
                 if (!mesh) continue;
                 build.read.Add(mesh);
-                var readable = MeshAccess.Readable(mesh, out bool copy, preserveVertexLayout: true);
-                if (!copy)
+                if (!build.geometry.TryGetValue(mesh, out var geometry))
                 {
-                    readable = UnityEngine.Object.Instantiate(readable);
-                    readable.hideFlags = HideFlags.HideAndDontSave;
+                    var readable = MeshAccess.Readable(mesh, out bool copy, preserveVertexLayout: true);
+                    if (!copy)
+                    {
+                        readable = UnityEngine.Object.Instantiate(readable);
+                        readable.hideFlags = HideFlags.HideAndDontSave;
+                    }
+                    readable.name = mesh.name;
+                    build.copies.Add(readable);
+                    geometry = Snapshot(readable);
+                    build.geometry.Add(mesh, geometry);
                 }
-                readable.name = mesh.name;
-                build.copies.Add(readable);
                 targets.TryGetValue(renderer, out var target);
                 var matrix = PreviewSpace.LocalToRelatedRoot(renderer.transform, root.transform);
-                build.sources.Add(new Source { renderer = renderer, mesh = readable, materials = renderer.sharedMaterials,
+                build.sources.Add(new Source { renderer = renderer, mesh = geometry.mesh, materials = renderer.sharedMaterials,
                     matrix = matrix,
                     lod = FoliageLodSelection.Level(renderer, mesh) });
-                build.inputs.Add(Snapshot(readable, target, matrix));
+                build.inputs.Add(new Input { geometry = geometry, matrix = matrix,
+                    selected = target?.submeshes, proxySource = target?.proxySource ?? false });
                 yield return true;
             }
-            var inputs = build.inputs;
-            work.Enqueue(() => token => inputs.Select(input => BuildPaint(input, token)).ToList(), paints =>
+            build.geometry.Clear();
+            work.Enqueue(() => {
+                // The worker owns this array. Cancellation can release the builder's list without racing it.
+                var inputs = build.inputs.ToArray();
+                build.inputs.Clear();
+                return token => BuildPaints(inputs, token);
+            }, paints =>
             {
                 build.paints = paints;
                 build.painted = true;
@@ -203,12 +237,18 @@ namespace SashaRX.UnityMeshLab
             var made = build.paints ?? new List<Paint>();
             for (int i = 0; i < made.Count && i < build.sources.Count; i++)
             {
-                var mask = Mask(made[i]);
-                build.copies.Add(mask);
-                build.sources[i].mask = mask;
+                var paint = made[i];
+                if (!paint.mask.mesh)
+                {
+                    paint.mask.mesh = Mask(paint.mask);
+                    build.copies.Add(paint.mask.mesh);
+                }
+                build.sources[i].mask = paint.mask.mesh;
                 build.sources[i].normalLines = made[i].normalLines;
+                made[i] = null;
                 yield return true;
             }
+            build.paints = null;
         }
 
         // A read given up: its copies were never shown.
@@ -216,17 +256,19 @@ namespace SashaRX.UnityMeshLab
         {
             var build = building;
             building = null;
-            Tick(false);
+            previewTicks?.Cancel();
+            work.Cancel();
             if (build == null) return;
+            build.steps.Dispose();
             foreach (var mesh in build.copies) UiDestroyLater.Destroy(mesh);
             build.copies.Clear();
+            build.inputs.Clear(); build.geometry.Clear(); build.paints = null;
         }
 
-        static Input Snapshot(Mesh mesh, FoliageLodSelection.Target target, Matrix4x4 matrix)
+        static Geometry Snapshot(Mesh mesh)
         {
-            var input = new Input { positions = mesh.vertices, indices = new int[mesh.subMeshCount][],
-                normals = mesh.normals, matrix = matrix,
-                topology = new MeshTopology[mesh.subMeshCount], selected = target?.submeshes, proxySource = target?.proxySource ?? false };
+            var input = new Geometry { mesh = mesh, positions = mesh.vertices, indices = new int[mesh.subMeshCount][],
+                normals = mesh.normals, topology = new MeshTopology[mesh.subMeshCount] };
             for (int sub = 0; sub < mesh.subMeshCount; sub++)
             {
                 input.indices[sub] = mesh.GetIndices(sub);
@@ -235,18 +277,37 @@ namespace SashaRX.UnityMeshLab
             return input;
         }
 
-        static Paint BuildPaint(Input input, CancellationToken token)
+        static List<Paint> BuildPaints(Input[] inputs, CancellationToken token)
+        {
+            var masks = new Dictionary<MaskKey, MaskData>();
+            var paints = new List<Paint>(inputs.Length);
+            foreach (var input in inputs)
+            {
+                token.ThrowIfCancellationRequested();
+                var key = new MaskKey(input);
+                if (!masks.TryGetValue(key, out var mask))
+                {
+                    mask = BuildMask(input, token);
+                    masks.Add(key, mask);
+                }
+                paints.Add(new Paint { mask = mask, normalLines = SourceNormalLines(input, mask.normalVertices, token) });
+            }
+            return paints;
+        }
+
+        static MaskData BuildMask(Input input, CancellationToken token)
         {
             var positions = new List<Vector3>();
             var colors = new List<Color32>();
-            var selectedVertices = new bool[input.positions.Length];
-            for (int sub = 0; sub < input.indices.Length; sub++)
+            var selectedVertices = new bool[input.geometry.positions.Length];
+            for (int sub = 0; sub < input.geometry.indices.Length; sub++)
             {
                 token.ThrowIfCancellationRequested();
-                if (input.topology[sub] != MeshTopology.Triangles) continue;
+                if (input.geometry.topology[sub] != MeshTopology.Triangles) continue;
                 AppendFaceCorners(input, sub, positions, colors, selectedVertices, token);
             }
-            return new Paint { positions = positions.ToArray(), colors = colors.ToArray(), normalLines = SourceNormalLines(input, selectedVertices, token) };
+            return new MaskData { positions = positions.ToArray(), colors = colors.ToArray(),
+                normalVertices = SampleNormalVertices(selectedVertices, token) };
         }
 
         static void AppendFaceCorners(Input input, int sub, List<Vector3> positions, List<Color32> colors,
@@ -256,37 +317,51 @@ namespace SashaRX.UnityMeshLab
             var color = ExcludedColor;
             if (selected) color = input.proxySource ? ProxySourceColor : TransferOnlyColor;
             // Separate face corners keep shared selected/excluded vertices distinct.
-            foreach (int index in input.indices[sub])
+            foreach (int index in input.geometry.indices[sub])
             {
                 if ((positions.Count & 4095) == 0) token.ThrowIfCancellationRequested();
-                positions.Add(input.positions[index]);
+                positions.Add(input.geometry.positions[index]);
                 colors.Add(color);
                 if (selected) selectedVertices[index] = true;
             }
         }
 
-        static Vector3[] SourceNormalLines(Input input, bool[] selected, CancellationToken token)
+        static int[] SampleNormalVertices(bool[] selected, CancellationToken token)
         {
-            if (input.normals.Length != input.positions.Length) return Array.Empty<Vector3>();
-            var lines = new List<Vector3>();
-            var normalMatrix = input.matrix.inverse.transpose;
-            var vertices = new List<int>();
+            int count = 0;
             for (int i = 0; i < selected.Length; i++)
             {
                 if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-                if (selected[i]) vertices.Add(i);
+                if (selected[i]) ++count;
             }
-            int stride = Math.Max(1, (vertices.Count + 255) / 256);
-            for (int v = 0; v < vertices.Count; v += stride)
+            if (count == 0) return Array.Empty<int>();
+            int stride = Math.Max(1, (count + 255) / 256);
+            var vertices = new int[(count + stride - 1) / stride];
+            int ordinal = 0, next = 0;
+            for (int i = 0; i < selected.Length; i++)
+            {
+                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                if (selected[i] && ordinal++ % stride == 0) vertices[next++] = i;
+            }
+            return vertices;
+        }
+
+        static Vector3[] SourceNormalLines(Input input, int[] vertices, CancellationToken token)
+        {
+            if (input.geometry.normals.Length != input.geometry.positions.Length || vertices.Length == 0) return Array.Empty<Vector3>();
+            var lines = new Vector3[vertices.Length * 2];
+            var normalMatrix = input.matrix.inverse.transpose;
+            int count = 0;
+            foreach (int i in vertices)
             {
                 token.ThrowIfCancellationRequested();
-                int i = vertices[v];
-                var direction = MeshGeometry.UnitDirection(normalMatrix.MultiplyVector(input.normals[i]));
+                var direction = MeshGeometry.UnitDirection(normalMatrix.MultiplyVector(input.geometry.normals[i]));
                 if (!MeshGeometry.UsableNormal(direction)) continue;
-                var point = input.matrix.MultiplyPoint3x4(input.positions[i]);
-                lines.Add(point); lines.Add(point + direction);
+                var point = input.matrix.MultiplyPoint3x4(input.geometry.positions[i]);
+                lines[count++] = point; lines[count++] = point + direction;
             }
-            return lines.ToArray();
+            if (count != lines.Length) Array.Resize(ref lines, count);
+            return lines;
         }
 
         internal Bounds Bounds(int lod)
@@ -309,7 +384,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static Mesh Mask(Paint paint)
+        static Mesh Mask(MaskData paint)
         {
             var mesh = new Mesh { name = "Foliage selection mask", hideFlags = HideFlags.HideAndDontSave,
                 indexFormat = paint.positions.Length > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };

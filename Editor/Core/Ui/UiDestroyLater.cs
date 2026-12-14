@@ -7,16 +7,18 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using UnityEditor;
+using Unity.Profiling;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab
 {
     internal static class UiDestroyLater
     {
-        /// <summary>The share of an editor tick the destroying takes.</summary>
-        internal const double StepSeconds = 0.008;
-
-        static readonly List<Object> pending = new List<Object>();
+        // Kept for the existing incremental sidecar reader; destruction itself shares the scheduler.
+        internal const double StepSeconds = UiPreviewScheduler.StepSeconds;
+        static readonly Queue<Object> pending = new Queue<Object>();
+        static readonly UiPreviewScheduler.Work work = new UiPreviewScheduler.Work(Step);
+        static readonly ProfilerMarker marker = new ProfilerMarker("MeshLab.Preview.Destroy");
 
         // The scripts reload or the editor quits: windows let go of their objects after that (OnDisable), when no tick
         // would come for them any more, so they go at once.
@@ -37,37 +39,42 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Objects waiting to be destroyed.</summary>
         internal static int Pending => pending.Count;
+        internal static int HighWaterMark { get; private set; }
+        internal static long TotalQueued { get; private set; }
+        internal static long TotalDestroyed { get; private set; }
 
         /// <summary><paramref name="obj"/> is destroyed in the ticks after this one; nothing happens for null.</summary>
         internal static void Destroy(Object obj)
         {
             if (obj == null) return;
             if (unloading) { Object.DestroyImmediate(obj); return; }
-            if (pending.Count == 0) Hooks(true);
-            pending.Add(obj);
+            if (!work.IsScheduled) work.Schedule();
+            pending.Enqueue(obj);
+            ++TotalQueued;
+            if (pending.Count > HighWaterMark) HighWaterMark = pending.Count;
         }
 
         /// <summary>Everything waiting is destroyed now (before a reload, tests).</summary>
-        internal static void DestroyAll() => Step(long.MaxValue);
-
-        static void Tick() => Step(Stopwatch.GetTimestamp() + (long)(StepSeconds * Stopwatch.Frequency));
-
-        static void Step(long until)
+        internal static void DestroyAll()
         {
-            while (pending.Count > 0 && Stopwatch.GetTimestamp() < until)
-            {
-                int last = pending.Count - 1;
-                var obj = pending[last];
-                pending.RemoveAt(last);
-                if (obj != null) Object.DestroyImmediate(obj);
-            }
-            if (pending.Count == 0) Hooks(false);
+            Step(long.MaxValue);
+            work.Cancel();
         }
 
-        static void Hooks(bool on)
+        static UiPreviewScheduler.Result Step(long until)
         {
-            EditorApplication.update -= Tick;
-            if (on) EditorApplication.update += Tick;
+            using (marker.Auto())
+            {
+                while (pending.Count > 0 && Stopwatch.GetTimestamp() < until)
+                {
+                    // Old generations leave first, even while another build retires objects.
+                    var obj = pending.Dequeue();
+                    if (obj == null) continue;
+                    try { Object.DestroyImmediate(obj); ++TotalDestroyed; }
+                    catch (System.Exception exception) { UvtLog.Error("Preview cleanup: " + exception.Message); }
+                }
+            }
+            return pending.Count == 0 ? UiPreviewScheduler.Result.Done : UiPreviewScheduler.Result.Continue;
         }
     }
 }

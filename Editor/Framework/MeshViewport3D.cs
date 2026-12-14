@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEditor;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -72,6 +73,7 @@ namespace SashaRX.UnityMeshLab
         static readonly int UseVertexColorId = Shader.PropertyToID("_UseVertexColor");
         static readonly int VertexOffsetNearId = Shader.PropertyToID("_VPOOffsetNear");
         static readonly int VertexOffsetFarId = Shader.PropertyToID("_VPOOffsetFar");
+        static readonly ProfilerMarker encodingMarker = new ProfilerMarker("MeshLab.Preview.Encoding");
         const string MainTextureProperty = "_MainTex";
 
         // The orbit stores the drag: x turns around the vertical axis (yaw), y tilts (pitch).
@@ -109,6 +111,16 @@ namespace SashaRX.UnityMeshLab
         Rect currentRect;
         bool drawing;
         readonly Dictionary<long, Mesh> encodedCache = new Dictionary<long, Mesh>();
+        sealed class EncodingRequest
+        {
+            internal long key;
+            internal Mesh source;
+            internal Shading mode;
+        }
+        readonly Dictionary<long, EncodingRequest> pendingEncodings = new Dictionary<long, EncodingRequest>();
+        readonly Queue<EncodingRequest> encodingQueue = new Queue<EncodingRequest>();
+        readonly UiPreviewScheduler.Work encodingWork;
+        internal int PendingEncodings => pendingEncodings.Count;
         sealed class WirePreview
         {
             public Mesh mesh;
@@ -131,7 +143,12 @@ namespace SashaRX.UnityMeshLab
         (Vector3 size, float radius, Projection plane, bool perspective) gridKey;
         float axesRadius;
 
-        public MeshViewport3D() { VertexChannels.Changed += InvalidateMesh; VertexChannels.ManyChanged += InvalidateMeshes; }
+        public MeshViewport3D()
+        {
+            encodingWork = new UiPreviewScheduler.Work(AdvanceEncodings);
+            VertexChannels.Changed += InvalidateMesh;
+            VertexChannels.ManyChanged += InvalidateMeshes;
+        }
 
         public Rect LastRect => currentRect;
         public Camera Camera => utility?.camera;
@@ -182,8 +199,6 @@ namespace SashaRX.UnityMeshLab
 
             drawing = true;
             usedBlocks = 0;
-            encodeTicks = 0;
-            encodedThisFrame = 0;
             lineRibbons.Repaint = RequestRepaint;
             lineRibbons.Prune();
             pointSprites.Prune();
@@ -208,8 +223,6 @@ namespace SashaRX.UnityMeshLab
                         DrawItem(item);
                         if (!item.SuppressWire && (Wireframe || item.WireOnly)) DrawWire(item.mesh, item.matrix, item.WireOnly ? Color.cyan : WireColor);
                     }
-                // The encodings left for the frames after this one.
-                if (encodeDeferred) { encodeDeferred = false; RequestRepaint?.Invoke(); }
                 overlay?.Invoke(this);
                 if (any) {
                     if (ShowGrid) DrawGrid(bounds);
@@ -861,19 +874,9 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        /// <summary>The share of a frame spent making encodings: past it the rest show neutral grey and come in the
-        /// frames after (a level's 18,493 masks encoded in one frame held it 400–600 ms). Only the encoding is
-        /// counted, never the drawing of the meshes already encoded, and a frame always makes at least one, so
-        /// every mesh comes in however long the frame's drawing takes.</summary>
-        internal const double EncodeSeconds = 0.008;
-        long encodeTicks;
-        int encodedThisFrame;
-        bool encodeDeferred;
-
-        bool EncodeBudgetSpent =>
-            encodedThisFrame > 0 && encodeTicks > (long)(EncodeSeconds * System.Diagnostics.Stopwatch.Frequency);
-
         // A clone carrying the mode's data as vertex colours, cached per (mesh, mode).
+        // A repaint only requests missing encodings. Their copies use the same update budget as the other preview
+        // work and cleanup, so drawing the already-cached part of a large model cannot starve the remaining meshes.
         Mesh Encoded(Mesh mesh, Shading mode)
         {
             // A mesh with its own colours shows them as they are: no clone to copy them into.
@@ -883,24 +886,89 @@ namespace SashaRX.UnityMeshLab
                 // A mesh rebuilt under the same instance (a compaction, a re-import) changes
                 // its vertex count; the clone made from the old vertices is stale.
                 if (cached.vertexCount == mesh.vertexCount) return cached;
-                Object.DestroyImmediate(cached);
+                UiDestroyLater.Destroy(cached);
+                encodedCache.Remove(key);
             }
             else if (ReferenceEquals(cached, null) && encodedCache.ContainsKey(key)) return null;   // the mesh lacks the mode's data
-            if (drawing && EncodeBudgetSpent) { encodeDeferred = true; return null; }
-            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (drawing)
+            {
+                if (!pendingEncodings.ContainsKey(key))
+                {
+                    var request = new EncodingRequest { key = key, source = mesh, mode = mode };
+                    pendingEncodings.Add(key, request);
+                    encodingQueue.Enqueue(request);
+                    encodingWork.Schedule();
+                }
+                return null;
+            }
+            // Programmatic callers outside a draw retain their synchronous contract.
+            CancelEncoding(key);
+            var encoded = CreateEncoding(mesh, mode);
+            encodedCache[key] = encoded;
+            return encoded;
+        }
+
+        static Mesh CreateEncoding(Mesh mesh, Shading mode)
+        {
+            using var sample = encodingMarker.Auto();
+            var colors = EncodeColors(mesh, mode);
+            if (colors == null) return null;
+            var clone = Object.Instantiate(mesh);
             try {
-                var colors = EncodeColors(mesh, mode);
-                if (colors == null) { encodedCache[key] = null; return null; }
-                var clone = Object.Instantiate(mesh);
                 clone.name = mesh.name + "_" + mode; clone.hideFlags = HideFlags.HideAndDontSave;
                 clone.colors32 = colors;
-                encodedCache[key] = clone;
                 return clone;
             }
-            finally {
-                encodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
-                ++encodedThisFrame;
+            catch { UiDestroyLater.Destroy(clone); throw; }
+        }
+
+        UiPreviewScheduler.Result AdvanceEncodings(long until)
+        {
+            bool changed = false;
+            while (encodingQueue.Count > 0)
+            {
+                var request = encodingQueue.Dequeue();
+                if (IsCurrentEncoding(request))
+                {
+                    Mesh encoded = null;
+                    try
+                    {
+                        if (request.source) encoded = CreateEncoding(request.source, request.mode);
+                        if (request.source && IsCurrentEncoding(request))
+                        {
+                            encodedCache[request.key] = encoded;
+                            encoded = null; // ownership passed to the cache (null also records a missing channel)
+                            changed = true;
+                        }
+                    }
+                    catch (Exception exception) { UvtLog.Warn("[3D] Attribute preview: " + exception.Message); }
+                    finally
+                    {
+                        UiDestroyLater.Destroy(encoded);
+                        if (IsCurrentEncoding(request)) pendingEncodings.Remove(request.key);
+                        request.source = null;
+                    }
+                }
+                if (System.Diagnostics.Stopwatch.GetTimestamp() >= until) break;
             }
+            if (changed) RequestRepaint?.Invoke();
+            return encodingQueue.Count == 0 ? UiPreviewScheduler.Result.Done : UiPreviewScheduler.Result.Continue;
+        }
+
+        bool IsCurrentEncoding(EncodingRequest request) =>
+            pendingEncodings.TryGetValue(request.key, out var pending) && ReferenceEquals(request, pending);
+
+        void CancelEncoding(long key)
+        {
+            // A stale queue entry holds no source, and cannot consume a replacement request with the same key.
+            if (pendingEncodings.Remove(key, out var request)) request.source = null;
+        }
+
+        void CancelEncodings()
+        {
+            encodingWork.Cancel();
+            pendingEncodings.Clear();
+            encodingQueue.Clear();
         }
 
         /// <summary>The colour encoding of a shading mode (null when the mesh lacks the
@@ -1054,6 +1122,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Drops cached encodings and wires (call when source meshes change).</summary>
         public void InvalidateCaches()
         {
+            CancelEncodings();
             if (gridMesh) Object.DestroyImmediate(gridMesh);
             if (axesMesh) Object.DestroyImmediate(axesMesh);
             gridMesh = axesMesh = null;
@@ -1085,6 +1154,7 @@ namespace SashaRX.UnityMeshLab
             long id = (long)mesh.GetInstanceID() << 8;
             for (int mode = 0; mode < ShadingNames.Length; ++mode) {
                 long key = id | (byte)mode;
+                CancelEncoding(key);
                 if (!encodedCache.TryGetValue(key, out var clone)) continue;
                 if (clone) Object.DestroyImmediate(clone);
                 encodedCache.Remove(key);
@@ -1114,6 +1184,9 @@ namespace SashaRX.UnityMeshLab
                 UiDestroyLater.Destroy(encodedCache[key]);
                 encodedCache.Remove(key);
             }
+            encoded.Clear();
+            foreach (long key in pendingEncodings.Keys) if (gone.Contains((int)(key >> 8))) encoded.Add(key);
+            foreach (long key in encoded) CancelEncoding(key);
         }
 
         public void Dispose()
