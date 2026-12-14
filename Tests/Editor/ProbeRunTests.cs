@@ -857,6 +857,28 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.Contains(ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList(), "Skinned_UserTest");
         }
 
+        // A model's renderers are one object checked at its middle with its box (a car's body and windows), not each its own.
+        [Test]
+        public void AModelsRenderersLitByTheProbesAreOneObject()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var origin = World.MultiplyPoint3x4(Vector3.zero);
+            var car = Track(new GameObject("Car_UserTest"));
+            car.transform.position = origin + new Vector3(5f, 1f, 5f);
+            foreach (var x in new[] { -1f, 0f, 1f })
+            {
+                var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                part.name = "CarPart_UserTest";
+                part.transform.SetParent(car.transform, false);
+                part.transform.localPosition = new Vector3(x, 0f, 0f);
+            }
+            var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
+            var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
+            Assert.AreEqual(1, users.Count);
+            Assert.Less(Vector3.Distance(car.transform.position, users[0].point), 1e-4f);
+            Assert.Less(Vector3.Distance(new Vector3(3f, 1f, 1f), users[0].own.size), 1e-4f);
+        }
+
         [Test]
         public void OnlySpatialProbeUsersAreCollectedAboveCoverage()
         {
@@ -881,7 +903,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var proxy = RendererAt(LightProbeUsage.UseProxyVolume, 14);
             var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
             var rules = new ProbeSceneRules();
-            List<(Vector3 point, string what)> Points() => ProbeRun.ProbeUsers(scene, box, rules)
+            List<(Vector3 point, string what)> Points() => ProbeRun.ProbeUsers(scene, box, rules).Select(user => (user.point, user.what))
                 .Where(user => user.what.Contains("UsageTest_")).ToList();
 
             // A renderer without a proxy component falls back to its anchor or bounds.
