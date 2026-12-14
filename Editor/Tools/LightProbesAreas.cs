@@ -90,8 +90,9 @@ namespace SashaRX.UnityMeshLab
                 || ZonesNeedReading(true, areaScopeStale, now, areaScopeReadAt);
             if (needsRead && !inGui)
                 RefreshAreaScope();
-            // A read the user cancelled is not started again by the next frame: an edit of the areas or a return to the tab is.
-            else if (needsRead && !areaScopeQueued && IsActive && (force || !AreaScopeDeclined(set)))
+            // A read the user cancelled is not started again by the next frame, forced or not (the room list forces one when the
+            // hierarchy left it out of date): an edit of the areas or a return to the tab is. A run reads the areas itself.
+            else if (needsRead && !areaScopeQueued && IsActive && !AreaScopeDeclined(set))
             {
                 areaScopeQueued = true;
                 SubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
@@ -140,12 +141,16 @@ namespace SashaRX.UnityMeshLab
             var rules = ProjectRules.WithAreas(scope);
             List<(Transform zone, Bounds bounds)> boxes = null;
             List<Transform> objects = null;
-            var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => boxes = read);
-            while (steps.MoveNext())
-                yield return .5f * steps.Current;
-            steps = ProbeZoneKeys.ZoneObjectsSteps(scene, rules, read => objects = read);
-            while (steps.MoveNext())
-                yield return .5f + .5f * steps.Current;
+            using (var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => boxes = read))
+            {
+                while (steps.MoveNext())
+                    yield return .5f * steps.Current;
+            }
+            using (var steps = ProbeZoneKeys.ZoneObjectsSteps(scene, rules, read => objects = read))
+            {
+                while (steps.MoveNext())
+                    yield return .5f + .5f * steps.Current;
+            }
             // An object destroyed during the walk's later steps is no room.
             boxes.RemoveAll(box => box.zone == null);
             objects.RemoveAll(zone => zone == null);

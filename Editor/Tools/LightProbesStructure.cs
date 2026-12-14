@@ -177,14 +177,19 @@ namespace SashaRX.UnityMeshLab
                 settings = ProbeSceneStructureReader.SettingsFor(rules);
                 player = ProbeSceneStructureReader.PlayerSpace(scene, rules, settings);
                 yield return 0f;
-                var steps = ProbeSceneStructureReader.AnalyseSteps(reading.Result.Nodes, settings, player, true, analysed => report = analysed);
-                while (steps.MoveNext())
-                    yield return .5f * steps.Current;
+                // Each disposed with this iterator (a job's Cancel), so the analysis's worker wait is cancelled and left behind.
+                using (var steps = ProbeSceneStructureReader.AnalyseSteps(reading.Result.Nodes, settings, player, true, analysed => report = analysed))
+                {
+                    while (steps.MoveNext())
+                        yield return .5f * steps.Current;
+                }
                 if (!StructureRoomsTaken(Areas()))
                     yield break;
-                steps = AsTakenSteps(reading.Result, report, settings, player, analysed => report = analysed);
-                while (steps.MoveNext())
-                    yield return .5f + .5f * steps.Current;
+                using (var taken = AsTakenSteps(reading.Result, report, settings, player, analysed => report = analysed))
+                {
+                    while (taken.MoveNext())
+                        yield return .5f + .5f * taken.Current;
+                }
             }
         }
 

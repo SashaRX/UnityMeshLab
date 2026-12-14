@@ -290,17 +290,21 @@ namespace SashaRX.UnityMeshLab
             bool readsStructure = structure && enabled.Any(area => area.structure && area.kind == ProbeAreaKind.Rooms);
             float rulesShare = readsStructure ? .3f : 1f;
             var listed = enabled.Select(area => (area, objects: area.objects.ToList())).ToList();
-            var finding = FindAll(scene, listed.SelectMany(entry => entry.objects).ToList());
-            while (finding.MoveNext())
-                yield return 0f;
+            using (var finding = FindAll(scene, listed.SelectMany(entry => entry.objects).ToList()))
+            {
+                while (finding.MoveNext())
+                    yield return 0f;
+            }
             foreach (var (area, objects) in listed)
                 Pick(scene, area, objects, scope);
             var ruled = enabled.Where(area => area.HasRule).ToList();
             if (ruled.Count > 0)
             {
-                var walk = RuleSteps(scene, ruled, scope);
-                while (walk.MoveNext())
-                    yield return rulesShare * walk.Current;
+                using (var walk = RuleSteps(scene, ruled, scope))
+                {
+                    while (walk.MoveNext())
+                        yield return rulesShare * walk.Current;
+                }
             }
             // The volume's objects by the boxes around them.
             foreach (var picked in scope.Volumes.ToList())
@@ -312,9 +316,12 @@ namespace SashaRX.UnityMeshLab
             // The rooms the structure reads, over the rules with every area above: what a rule or a street already takes stays.
             if (readsStructure)
             {
-                var steps = StructureSteps(scene, scope, onWorker);
-                while (steps.MoveNext())
-                    yield return rulesShare + (1f - rulesShare) * steps.Current;
+                // Disposed with this iterator: a job's Cancel reaches the analysis's worker wait.
+                using (var steps = StructureSteps(scene, scope, onWorker))
+                {
+                    while (steps.MoveNext())
+                        yield return rulesShare + (1f - rulesShare) * steps.Current;
+                }
             }
             take(scope);
         }
@@ -379,16 +386,20 @@ namespace SashaRX.UnityMeshLab
         {
             var rules = ProbeSceneRules.Project.WithAreas(scope);
             var reading = new ProbeSceneStructureReading(scene, rules);
-            var read = reading.Steps();
-            while (read.MoveNext())
-                yield return .5f * read.Current;
+            using (var read = reading.Steps())
+            {
+                while (read.MoveNext())
+                    yield return .5f * read.Current;
+            }
             var settings = ProbeSceneStructureReader.SettingsFor(rules);
             var player = ProbeSceneStructureReader.PlayerSpace(scene, rules, settings);
             yield return .5f;
             ProbeStructureReport report = null;
-            var analyse = ProbeSceneStructureReader.AnalyseSteps(reading.Result.Nodes, settings, player, onWorker, analysed => report = analysed);
-            while (analyse.MoveNext())
-                yield return .5f + .5f * analyse.Current;
+            using (var analyse = ProbeSceneStructureReader.AnalyseSteps(reading.Result.Nodes, settings, player, onWorker, analysed => report = analysed))
+            {
+                while (analyse.MoveNext())
+                    yield return .5f + .5f * analyse.Current;
+            }
             var objects = reading.Result.Objects;
             foreach (var room in report.Rooms)
             {

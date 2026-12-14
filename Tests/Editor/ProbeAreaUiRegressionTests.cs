@@ -263,6 +263,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACancelledReadIsNotStartedAgainByAForcedRefresh()
+        {
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
+            DrawScope();
+            Assert.AreEqual(1, PendingReads);
+            tool.RefreshAreaScopeAfterGui();
+            var job = UiJob.Current;
+            Assert.IsNotNull(job, "A read was started");
+            job.Cancel();
+            CollisionGenerateJobTests.Pump(job);
+            Assert.IsNull(UiJob.Current);
+
+            // The room list's refresh after a hierarchy change forces a read: still none after the user's cancel.
+            DrawScope(force: true);
+            Assert.AreEqual(0, PendingReads, "A cancelled read stays stopped until the areas change or the tab is opened again.");
+
+            tool.Areas().version++;
+            DrawScope();
+            Assert.AreEqual(1, PendingReads, "An edit of the areas reads them again.");
+        }
+
+        [Test]
         public void TakingStructureRoomsReenablesTheExistingAreaWithoutLosingItsContents()
         {
             var room = Room("Unlisted room", Vector3.zero);

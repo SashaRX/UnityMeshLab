@@ -60,9 +60,11 @@ namespace SashaRX.UnityMeshLab
                 yield return done;
                 if (rootNode < 0 || Leaf(Result.Nodes[rootNode]))
                     continue;
-                var below = Below(root.transform, rootNode);
-                while (below.MoveNext())
-                    yield return done;
+                using (var below = Below(root.transform, rootNode))
+                {
+                    while (below.MoveNext())
+                        yield return done;
+                }
             }
         }
 
@@ -215,9 +217,12 @@ namespace SashaRX.UnityMeshLab
         // Steps run in this call, one after another: the synchronous form of a reading made for a job's sliced stage.
         internal static void RunToEnd(IEnumerator<float> steps)
         {
-            while (steps.MoveNext())
+            using (steps)
             {
-                // Each step does its own part; nothing waits between them.
+                while (steps.MoveNext())
+                {
+                    // Each step does its own part; nothing waits between them.
+                }
             }
         }
 
@@ -337,13 +342,16 @@ namespace SashaRX.UnityMeshLab
             for (int pass = 1; pass <= MaxAnalysePasses; pass++)
             {
                 List<Bounds> asked = null;
-                var analysis = AnalysisPass(nodes, settings, playerShare == null ? null : answered, onWorker, (analysed, missing) =>
+                // Disposed with this iterator (a job's Cancel): the pass's wait then cancels its worker and leaves it behind.
+                using (var analysis = AnalysisPass(nodes, settings, playerShare == null ? null : answered, onWorker, (analysed, missing) =>
                 {
                     report = analysed;
                     asked = missing;
-                });
-                while (analysis.MoveNext())
-                    yield return .5f * analysis.Current;
+                }))
+                {
+                    while (analysis.MoveNext())
+                        yield return .5f * analysis.Current;
+                }
                 if (asked.Count == 0)
                     break;
                 for (int i = 0; i < asked.Count; i++)
@@ -378,10 +386,12 @@ namespace SashaRX.UnityMeshLab
                 take(ProbeSceneStructure.Analyse(nodes, settings, share), asked);
                 yield break;
             }
-            var wait = UiJob.Wait("Analysing the structure", token => ProbeSceneStructure.Analyse(nodes, settings, share),
-                analysed => take(analysed, asked), .5f);
-            while (wait.MoveNext())
-                yield return wait.Current;
+            using (var wait = UiJob.Wait("Analysing the structure", token => ProbeSceneStructure.Analyse(nodes, settings, share),
+                analysed => take(analysed, asked), .5f))
+            {
+                while (wait.MoveNext())
+                    yield return wait.Current;
+            }
         }
 
         // A floor faces up at least this much (45°); a ray steps this far past what it met; the capsule's foot stands this far
