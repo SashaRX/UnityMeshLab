@@ -67,6 +67,41 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARoomDrawnInsideAnothersBoxTakesItsPartThoughItLiesDeeperInTheOuter()
+        {
+            // A closet drawn inside a hall's box: by depth alone the hall took the closet's floor by its walls.
+            var hall = ("Hall", Box(0f, 0f, 12f, 12f));
+            var closet = ("Closet", Box(9f, 9f, 11f, 11f));
+            var points = new[] { new Vector3(9.2f, 0f, 10f), new Vector3(10f, 0f, 10f), new Vector3(5f, 0f, 5f), new Vector3(11.5f, 0f, 10f) };
+            var snapshot = Pieces(points);
+            snapshot.AssignAreas(new List<(string room, Bounds box)> { hall, closet });
+            CollectionAssert.AreEqual(new[] { "Closet", "Closet", "Hall", "Hall" }, Areas(snapshot));
+
+            var reversed = Pieces(points);
+            reversed.AssignAreas(new List<(string room, Bounds box)> { closet, hall });
+            CollectionAssert.AreEqual(Areas(snapshot), Areas(reversed));
+        }
+
+        [Test]
+        public void BoxesThatOnlyOverlapStillGoByDepth()
+        {
+            var left = ("Left", Box(0f, 0f, 6f, 6f));
+            var right = ("Right", Box(5f, 0f, 11f, 6f));
+            Assert.IsFalse(ProbeGeometrySnapshot.HoldsInside(left.Item2, right.Item2));
+            var snapshot = Pieces(new[] { new Vector3(5.2f, 0f, 3f), new Vector3(5.8f, 0f, 3f) });
+            snapshot.AssignAreas(new List<(string room, Bounds box)> { left, right });
+            CollectionAssert.AreEqual(new[] { "Left", "Right" }, Areas(snapshot));
+        }
+
+        [Test]
+        public void EqualBoxesHoldNeitherInside()
+        {
+            var box = Box(0f, 0f, 6f, 6f);
+            Assert.IsFalse(ProbeGeometrySnapshot.HoldsInside(box, box));
+            Assert.IsTrue(ProbeGeometrySnapshot.HoldsInside(box, Box(1f, 1f, 3f, 3f)));
+        }
+
+        [Test]
         public void TheOrderOfTheRoomsChangesNothing()
         {
             var points = new List<Vector3>();

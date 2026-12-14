@@ -93,6 +93,8 @@ namespace SashaRX.UnityMeshLab
         private (string room, Bounds box)[] _areaBoxes;
         // Each box's room, as an index: a room of any shape is given by several boxes, and its copy of a source is one.
         private int[] _areaRooms;
+        // Per room box, the other rooms' boxes inside it (HoldsInside), found once in AssignAreas.
+        private int[][] _innerBoxes;
         private readonly Dictionary<(int source, int room), int> _areaSources = new Dictionary<(int source, int room), int>();
         // How far a triangle's middle may stand outside a room's box and still be the room's: a floor or a ceiling on its face.
         public const float AreaBoxMargin = .05f;
@@ -141,6 +143,7 @@ namespace SashaRX.UnityMeshLab
             _areaSources.Clear();
             _areaBoxes = null;
             _areaRooms = null;
+            _innerBoxes = null;
             if (rooms == null || rooms.Count == 0)
                 return;
             _areaBoxes = new (string room, Bounds box)[rooms.Count];
@@ -155,6 +158,10 @@ namespace SashaRX.UnityMeshLab
                     roomIndex.Add(rooms[i].room, room = roomIndex.Count);
                 _areaRooms[i] = room;
             }
+            _innerBoxes = new int[rooms.Count][];
+            for (int i = 0; i < rooms.Count; i++)
+                _innerBoxes[i] = Enumerable.Range(0, rooms.Count)
+                    .Where(other => _areaRooms[other] != _areaRooms[i] && HoldsInside(_areaBoxes[i].box, _areaBoxes[other].box)).ToArray();
             foreach (var instance in _instances)
             {
                 var mesh = _meshes[instance.Mesh];
@@ -322,7 +329,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The source a triangle under no room is filed under: the copy of the room whose box it is deepest in; at equal depth
-        // (a piece in the middle of a wall), the room whose name comes first, whatever order the rooms were given in.
+        // (a piece in the middle of a wall), the room whose name comes first, whatever order the rooms were given in. A box that
+        // holds the whole of another room's box holding the point too (a closet drawn inside a hall's box) gives way to it: the
+        // shared part is the inner room's, however much deeper the point stands in the outer box.
         private int AreaSource(int source, Vector3 middle, out int filedRoom)
         {
             filedRoom = -1;
@@ -334,7 +343,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var bounds = _areaBoxes[box].box;
                 int room = _areaRooms[box];
-                if (!bounds.Contains(middle) || !_areaSources.TryGetValue((source, room), out int copy))
+                if (!bounds.Contains(middle) || !_areaSources.TryGetValue((source, room), out int copy) || HoldsInner(box, source, middle))
                     continue;
                 float depth = Depth(bounds, middle);
                 if (depth > bestDepth + DepthTie
@@ -349,6 +358,31 @@ namespace SashaRX.UnityMeshLab
         }
 
         private const float DepthTie = 1e-4f;
+
+        // Whether another room's box holding the point lies inside this box.
+        private bool HoldsInner(int box, int source, Vector3 middle)
+        {
+            foreach (int other in _innerBoxes[box])
+            {
+                if (_areaBoxes[other].box.Contains(middle) && _areaSources.ContainsKey((source, _areaRooms[other])))
+                    return true;
+            }
+            return false;
+        }
+
+        // Whether `inner` lies inside `outer` and is the smaller of the two: equal boxes hold each other, and neither gives way.
+        internal static bool HoldsInside(Bounds outer, Bounds inner)
+        {
+            var min = inner.min - outer.min;
+            var max = outer.max - inner.max;
+            return Mathf.Min(Mathf.Min(min.x, min.y), min.z) >= -InsideTolerance && Mathf.Min(Mathf.Min(max.x, max.y), max.z) >= -InsideTolerance
+                && Volume(inner) < InsideVolume * Volume(outer);
+        }
+
+        // How far a box may stick out of another and still be inside it (an author's box drawn to the outer wall's face), and how
+        // much smaller it must be to be the inner one.
+        internal const float InsideTolerance = .05f;
+        internal const float InsideVolume = .9f;
 
         // A large piece (a floor slab, a ceiling) reaching from the room its middle is in into another room, past the walls
         // between (ShareInset in from that room's boxes): no room is filed the whole of it, or the box it would give the room
