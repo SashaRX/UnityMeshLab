@@ -862,7 +862,10 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 string cut = result.Interrupted ? (cancelled ? " Cancelled part-way." : " Stopped part-way.") : "";
-                string found = foundNow > 0 ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} no name holds calculated as rooms." : "";
+                // A run cut short may not have reached them: said as taken in, not as calculated.
+                string found = foundNow <= 0 ? ""
+                    : result.Interrupted ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} no name holds taken into the calculation as rooms."
+                    : $" {MeshValidation.Plural(foundNow, "room", "rooms")} no name holds calculated as rooms.";
                 SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
