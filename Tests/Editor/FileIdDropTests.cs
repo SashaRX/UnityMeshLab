@@ -39,6 +39,10 @@ PrefabInstance:
         wrapped'
       objectReference: {{fileID: 0}}
     - target: {{fileID: {KeptGo}, guid: {Model}, type: 3}}
+      propertyPath: m_TagString
+      value: 'm_SourcePrefab: {{fileID: 100100000, guid: {Other}, type: 3}}'
+      objectReference: {{fileID: 0}}
+    - target: {{fileID: {KeptGo}, guid: {Model}, type: 3}}
       propertyPath: m_StaticEditorFlags
       value: 4
       objectReference: {{fileID: {RemovedTransform}, guid: {Model}, type: 3}}
@@ -120,6 +124,7 @@ MonoBehaviour:
   - {{fileID: 710}}
   - {{fileID: 1, guid: {Other}, type: 3}}
   note: 'see {{fileID: 710}}'
+  <Target>k__BackingField: {{fileID: 710}}
   long: 'Example:
 
     {{fileID: 710}}'
@@ -167,6 +172,9 @@ LODGroup:
             StringAssert.Contains($"  m_Children:\n  - {{fileID: 0}}\n  - {{fileID: 1, guid: {Other}, type: 3}}", text,
                 "a script's list named as a Transform's children keeps its slots");
             StringAssert.Contains("note: 'see {fileID: 710}'", text, "text in a string is no reference");
+            StringAssert.Contains("  <Target>k__BackingField: {fileID: 0}", text, "an auto-property's reference names nothing either");
+            StringAssert.Contains($"value: 'm_SourcePrefab: {{fileID: 100100000, guid: {Other}, type: 3}}'", text,
+                "an override's text that reads like the instance's source is kept, and does not hide the real one");
             StringAssert.Contains("  long: 'Example:\n\n    {fileID: 710}'", text, "nor text in a string over several lines");
             StringAssert.Contains("    {fileID: 710}\"", text, "nor in a double-quoted one");
             Assert.AreEqual(2, count.overrides, "the removed node's override and its removed component's entry");

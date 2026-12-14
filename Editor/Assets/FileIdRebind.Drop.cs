@@ -47,11 +47,11 @@ namespace SashaRX.UnityMeshLab
         static readonly Regex KeyOnly = new Regex(@"^(\s*)([A-Za-z_][A-Za-z0-9_]*):\s*$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex LocalReference = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex SourceReference = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
-        // What stands before a reference that is a YAML value: an indent, a list's dash, a key. Text in a string has more.
-        static readonly Regex ValuePrefix = new Regex(@"^\s*(?:- )?(?:[A-Za-z_][A-Za-z0-9_]*: )?$", RegexOptions.Compiled, DropMatchTimeout);
+        // What stands before a reference that is a YAML value: an indent, a list's dash, a key (an auto-property's too). Text in a string has more.
+        static readonly Regex ValuePrefix = new Regex(@"^\s*(?:- )?(?:(?:<[A-Za-z_][A-Za-z0-9_]*>k__BackingField|[A-Za-z_][A-Za-z0-9_]*): )?$", RegexOptions.Compiled, DropMatchTimeout);
         // A scalar that opens with a quote: its quote, after the indent, a list's dash, a key.
-        static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:[A-Za-z_][A-Za-z0-9_]*: )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
-        static readonly Regex InstanceSource = new Regex(@"m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
+        static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:(?:<[A-Za-z_][A-Za-z0-9_]*>k__BackingField|[A-Za-z_][A-Za-z0-9_]*): )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
+        static readonly Regex InstanceSource = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
         const int GameObjectClass = 1, TransformClass = 4, RectTransformClass = 224, SceneRootsClass = 1660057539;
 
         // A document of a YAML asset: its lines [start, end), class and ID, and what it hangs on.
@@ -165,8 +165,10 @@ namespace SashaRX.UnityMeshLab
 
             bool InstanceOf(Doc doc)
             {
+                // The document's own field, at its indent, never text in an override's value.
                 for (int i = doc.start + 1; i < doc.end; i++)
                 {
+                    if (inString[i]) continue;
                     var m = InstanceSource.Match(lines[i]);
                     if (m.Success) return m.Groups[1].Value == source;
                 }
