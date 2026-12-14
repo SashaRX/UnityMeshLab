@@ -100,6 +100,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AReadTakenInAnotherSceneAfterACancelIsReadAgainOnItsOwn()
+        {
+            var other = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var tool = new LightProbesTool();
+                tool.GroupsReadNotTaken(UiJobOutcome.Cancelled, null, other);
+                Assert.IsTrue(tool.DeclinesGroupsOf(other), "A cancelled read is not asked for again by the next frame");
+
+                tool.TakeGroups(scene, new List<ProbeGroupInfo>(), new Dictionary<ProbeGroupInfo, List<int>>());
+                Assert.IsFalse(tool.DeclinesGroupsOf(scene), "The list taken in another scene follows its Undo steps again");
+                Assert.IsFalse(tool.DeclinesGroupsOf(other));
+            }
+            finally { EditorSceneManager.ClosePreviewScene(other); }
+        }
+
+        [Test]
         public void AGroupWithItsComponentOffCanBeEnabledOnAnActiveObject()
         {
             var group = Group("Probes_ComponentOff_GroupsTest", Vector3.zero, new[] { Vector3.zero });

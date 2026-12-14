@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
                 return groupInfos;
             // A read in flight brings the list: none is asked for beside it. A read the user cancelled is not asked for again by
             // the next frame: Refresh, a return to the tab or another scene asks for one.
-            if (GroupsReading || inGui && groupsDeclined && groupsScene == scene)
+            if (GroupsReading || inGui && DeclinesGroupsOf(scene))
                 return cached ? groupInfos : new List<ProbeGroupInfo>();
             if (!ZonesNeedReading(cached, stale, now, groupsReadAt))
                 return groupInfos;
@@ -89,8 +89,13 @@ namespace SashaRX.UnityMeshLab
 
         bool GroupsReading => groupsQueued != null || groupsJob != null && groupsJob.IsRunning;
 
-        void TakeGroups(Scene scene, List<ProbeGroupInfo> read, Dictionary<ProbeGroupInfo, List<int>> copies)
+        // A cancelled read is declined for its scene only, until a read of the groups is taken: a list taken (another scene's
+        // read, a Refresh) is read again on its own after Undo steps and hierarchy changes.
+        internal bool DeclinesGroupsOf(Scene scene) => groupsDeclined && groupsScene == scene;
+
+        internal void TakeGroups(Scene scene, List<ProbeGroupInfo> read, Dictionary<ProbeGroupInfo, List<int>> copies)
         {
+            groupsDeclined = false;
             groupsScene = scene;
             groupInfos = read;
             groupCopies = copies;
@@ -174,7 +179,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A read cancelled (declined until Refresh or a return to the tab), failed, or of a scene no longer active.
-        void GroupsReadNotTaken(UiJobOutcome outcome, Exception error, Scene scene)
+        internal void GroupsReadNotTaken(UiJobOutcome outcome, Exception error, Scene scene)
         {
             if (outcome == UiJobOutcome.Cancelled)
             {
