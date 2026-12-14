@@ -71,6 +71,7 @@ namespace SashaRX.UnityMeshLab
             if (inGui)
             {
                 groupsQueued = rooms;
+                groupsQueuedScene = scene;
                 AfterGui(ReadGroupsAfterGui, true);
                 return cached ? groupInfos : new List<ProbeGroupInfo>();
             }
@@ -82,6 +83,7 @@ namespace SashaRX.UnityMeshLab
         // The rooms a frame asked the groups' read for, until the read starts; the job reading them; one whose answer is not taken
         // (the tab left, the rooms forgotten) until it is over; the user cancelled the last read.
         List<(string, Bounds)> groupsQueued;
+        Scene groupsQueuedScene;
         UiJob groupsJob, groupsDropped;
         bool groupsDeclined;
 
@@ -111,7 +113,8 @@ namespace SashaRX.UnityMeshLab
             var rooms = groupsQueued;
             if (rooms == null)
                 return;
-            if (!IsActive)
+            // The tab left, or another scene opened since the frame asked: its rooms are not that scene's.
+            if (!IsActive || groupsQueuedScene != SceneManager.GetActiveScene())
             {
                 DropGroupsRead();
                 return;
@@ -125,7 +128,7 @@ namespace SashaRX.UnityMeshLab
         // or leaving the tab dropped it. False when another job holds the strip.
         bool ReadGroupsInSteps(List<(string, Bounds)> rooms)
         {
-            var scene = SceneManager.GetActiveScene();
+            var scene = groupsQueuedScene;
             List<ProbeGroupInfo> read = null;
             Dictionary<ProbeGroupInfo, List<int>> copies = null;
             var job = new UiJob(ToolName)
@@ -149,6 +152,9 @@ namespace SashaRX.UnityMeshLab
                     TakeGroups(scene, read, copies);
                 else if (outcome == UiJobOutcome.Cancelled)
                 {
+                    // Another scene's list is not shown as this one's.
+                    if (groupsScene != scene)
+                        groupInfos = null;
                     groupsDeclined = true;
                     groupsScene = scene;
                 }

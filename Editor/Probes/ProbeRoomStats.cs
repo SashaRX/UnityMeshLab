@@ -120,6 +120,7 @@ namespace SashaRX.UnityMeshLab
             private readonly Dictionary<string, List<ProbeRoomEntry>> byName = new Dictionary<string, List<ProbeRoomEntry>>();
             private readonly List<Func<string, Vector3, string>> resolvers;
             private readonly List<ProbeRoomEntry> asked = new List<ProbeRoomEntry>();
+            private readonly HashSet<ProbeRoomEntry> seen = new HashSet<ProbeRoomEntry>();
 
             public RoomHolders(List<ProbeRoomEntry> rooms)
             {
@@ -145,6 +146,7 @@ namespace SashaRX.UnityMeshLab
                 if (zone == null)
                     return;
                 asked.Clear();
+                seen.Clear();
                 Ask(byKey, zone);
                 Ask(byName, zone);
                 foreach (var resolver in resolvers)
@@ -166,7 +168,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 foreach (var room in rooms)
                 {
-                    if (!asked.Contains(room))
+                    if (seen.Add(room))
                         asked.Add(room);
                 }
             }
