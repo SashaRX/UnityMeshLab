@@ -106,6 +106,8 @@ namespace SashaRX.UnityMeshLab
         Volume,
         // Objects that read as rooms by a name or by their contents and are none: too small, or a part of a named room.
         NotRoom,
+        // A room's box lies inside another room's box: the shared part is the inner room's.
+        InsideBox,
     }
 
     internal enum ProbeStructureSeverity : byte { Note, Warning }
@@ -933,14 +935,30 @@ namespace SashaRX.UnityMeshLab
 
             var boxed = rooms.Where(room => totals[room.node].hasBounds).ToList();
             var overlaps = new List<(int a, int b, float share)>();
+            // A room whose box lies inside another's (a small room drawn in a large one's box): what stands in the inner box is the
+            // inner room's (ProbeGeometrySnapshot.AreaSource, BakedProbeCheck.RoomAt), so the pair is noted, not warned of.
+            var insideBoxes = new List<(int inner, int outer)>();
             for (int a = 0; a < boxed.Count && overlaps.Count < 200; a++)
             {
                 for (int b = a + 1; b < boxed.Count && overlaps.Count < 200; b++)
                 {
                     float share = Mathf.Max(ShareIn(boxed[a].bounds, boxed[b].bounds), ShareIn(boxed[b].bounds, boxed[a].bounds));
-                    if (share >= settings.OverlapProblem && !Under(boxed[b].node, boxed[a].node, nodes))
+                    if (share < settings.OverlapProblem || Under(boxed[b].node, boxed[a].node, nodes))
+                        continue;
+                    if (ProbeGeometrySnapshot.HoldsInside(boxed[a].bounds, boxed[b].bounds))
+                        insideBoxes.Add((boxed[b].node, boxed[a].node));
+                    else if (ProbeGeometrySnapshot.HoldsInside(boxed[b].bounds, boxed[a].bounds))
+                        insideBoxes.Add((boxed[a].node, boxed[b].node));
+                    else
                         overlaps.Add((boxed[a].node, boxed[b].node, share));
                 }
+            }
+            if (insideBoxes.Count > 0)
+            {
+                string pairs = string.Join(", ", insideBoxes.Take(settings.Listed).Select(pair => $"{nodes[pair.inner].name} in {nodes[pair.outer].name}"));
+                string more = insideBoxes.Count > settings.Listed ? $" and {insideBoxes.Count - settings.Listed} more" : "";
+                Report(ProbeStructureProblemKind.InsideBox, ProbeStructureSeverity.Note, insideBoxes.SelectMany(pair => new[] { pair.inner, pair.outer }).Distinct(),
+                    $"Rooms whose box lies inside another room's box: {pairs}{more}. What stands in the inner box is the inner room's.");
             }
             if (overlaps.Count > 0)
             {

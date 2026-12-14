@@ -659,6 +659,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARoomWhoseBoxLiesInAnothersIsNotedNotWarnedOf()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int hall = Room(nodes, "Area_4_3", level, new Vector3(0f, 0f, 0f), 8f, 8f, named: true);
+            int closet = Room(nodes, "Area_4_8", level, new Vector3(1f, 0f, 1f), 2f, 2f, named: true);
+
+            var problems = ProbeSceneStructure.Analyse(nodes, Settings()).Problems;
+
+            Assert.IsFalse(problems.Any(problem => problem.kind == ProbeStructureProblemKind.Overlap), "A room inside another's box overlaps nothing it should not");
+            var inside = problems.Single(problem => problem.kind == ProbeStructureProblemKind.InsideBox);
+            Assert.AreEqual(ProbeStructureSeverity.Note, inside.severity);
+            CollectionAssert.AreEquivalent(new[] { hall, closet }, inside.nodes);
+            StringAssert.Contains("Area_4_8 in Area_4_3", inside.text);
+            StringAssert.Contains("box lies inside another room's box", inside.text);
+        }
+
+        [Test]
         public void EmptyHugeAndStrayThingsAreNoted()
         {
             var nodes = new List<ProbeStructureNode>();
