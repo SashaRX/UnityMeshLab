@@ -834,11 +834,19 @@ namespace SashaRX.UnityMeshLab
                     now = new Outcome { refusal = ex.Message };
                 }
                 finally { planning = null; }
-                if (now != null && !now.Done) running.Refuse(now.refusal + "; the FBX is left as it was");
+                if (now != null && !now.Done)
+                {
+                    // What the caller can get past (scenes to save, uses to drop) goes with the late refusal too.
+                    running.outcome.unsavedScenes.AddRange(now.unsavedScenes);
+                    running.outcome.droppable.AddRange(now.droppable);
+                    running.Refuse(now.refusal + "; the FBX is left as it was");
+                }
                 // The same change planned on what is there now: the edit made on the worker is of an earlier plan (a holder's
                 // scale saved meanwhile, a node renamed): it is not written, the user runs it again.
                 else if (again.plan == null || again.plan.Signature() != running.signature)
                     running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
+                // What scenes and prefabs set on the removed nodes as they are now (one saved meanwhile): the rebind drops that.
+                else running.plan.dropped.UnionWith(again.plan.dropped);
                 running.Commit();
                 took(running.outcome);
             }
