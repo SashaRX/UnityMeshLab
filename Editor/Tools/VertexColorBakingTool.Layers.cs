@@ -899,6 +899,15 @@ namespace SashaRX.UnityMeshLab
                 Repaint();
                 return;
             }
+            // An object moved or a mesh edited since the last check (they run a second or more apart): the colours
+            // were worked out for the old model, so nothing is written and the stack is worked out again first.
+            if (LayerTargetsKey(layerTargets) != layerModelKey)
+            {
+                AskLayerCheck(true);
+                UvtLog.Warn("[Vertex Colors] The objects the stack paints changed since it was worked out: it is worked out again, then Apply.");
+                Repaint();
+                return;
+            }
             RestoreLayerPreview();
             appliedLayerMeshes.Clear();
             int painted = 0;
