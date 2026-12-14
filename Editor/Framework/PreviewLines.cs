@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
             internal Mesh source, ribbons;
             internal int vertices;
             internal readonly PreviewWork<Data> work = new PreviewWork<Data>("[3D] Line ribbons");
-            public void Dispose() { work.Dispose(); if (ribbons) Object.DestroyImmediate(ribbons); }
+            public void Dispose() { work.Dispose(); UiDestroyLater.Destroy(ribbons); }
         }
 
         readonly Dictionary<long, Entry> entries = new Dictionary<long, Entry>();

@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
             internal Mesh mesh;
             internal int vertices;
             internal readonly PreviewWork<Data> work = new PreviewWork<Data>("Point preview");
-            public void Dispose() { work.Dispose(); if (mesh) Object.DestroyImmediate(mesh); }
+            public void Dispose() { work.Dispose(); UiDestroyLater.Destroy(mesh); }
         }
         readonly Dictionary<Mesh, Entry> entries = new Dictionary<Mesh, Entry>();
         internal Action Ready;

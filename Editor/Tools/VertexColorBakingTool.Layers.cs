@@ -847,39 +847,11 @@ namespace SashaRX.UnityMeshLab
                    layerPreviewOwnMeshes.TryGetValue(filter, out var own) ? own : mesh;
         }
 
-        // Clones out of the filters, destroyed a few ms a tick; all at once before the scripts reload.
-        static readonly List<Mesh> clonesToDestroy = new List<Mesh>();
-
+        // A clone out of the filters: its caches are told now, the mesh destroyed a few a tick (UiDestroyLater).
         static void DestroyCloneLater(Mesh clone)
         {
-            if (clonesToDestroy.Count == 0)
-            {
-                EditorUpdates(DestroyClones, true);
-                AssemblyReloadEvents.beforeAssemblyReload -= DestroyAllClones;
-                AssemblyReloadEvents.beforeAssemblyReload += DestroyAllClones;
-            }
-            clonesToDestroy.Add(clone);
-        }
-
-        static void DestroyClones() => DestroyClones(LayerStepSeconds);
-
-        static void DestroyAllClones() => DestroyClones(double.PositiveInfinity);
-
-        static void DestroyClones(double seconds)
-        {
-            long until = double.IsPositiveInfinity(seconds) ? long.MaxValue : Stopwatch.GetTimestamp() + (long)(seconds * Stopwatch.Frequency);
-            while (clonesToDestroy.Count > 0 && Stopwatch.GetTimestamp() < until)
-            {
-                int last = clonesToDestroy.Count - 1;
-                var clone = clonesToDestroy[last];
-                clonesToDestroy.RemoveAt(last);
-                if (clone == null) continue;
-                VertexChannels.RaiseChanged(clone);
-                UnityEngine.Object.DestroyImmediate(clone);
-            }
-            if (clonesToDestroy.Count > 0) return;
-            EditorUpdates(DestroyClones, false);
-            AssemblyReloadEvents.beforeAssemblyReload -= DestroyAllClones;
+            VertexChannels.RaiseChanged(clone);
+            UiDestroyLater.Destroy(clone);
         }
 
         // While its clones stand in the MeshFilters the tab is listed in PreviewMeshSwaps: a scene or prefab save,

@@ -914,6 +914,9 @@ namespace SashaRX.UnityMeshLab
                 items.Add(new MeshViewport3D.Item(proxy, Matrix4x4.identity));
                 return true;
             }
+            // Worked out once for every source: the offset is the bounds of them all, and a level's root has thousands.
+            float offset = preview == Preview.BeforeAfter ? ComparisonOffset() : 0;
+            var targets = TargetsByRenderer();
             foreach (var source in sourcePreview.Sources(previewLod))
             {
                 if (preview == Preview.SelectionMask && source.mask)
@@ -921,8 +924,9 @@ namespace SashaRX.UnityMeshLab
                     items.Add(new MeshViewport3D.Item(source.mask, source.matrix) { ShadingOverride = MeshViewport3D.Shading.VertexColors });
                     continue;
                 }
-                var target = pipeline.Targets.FirstOrDefault(t => t.renderer == source.renderer);
-                AddTargetPreview(items, source, target);
+                FoliageTargetSnapshot target = null;
+                if (source.renderer != null) targets.TryGetValue(source.renderer, out target);
+                AddTargetPreview(items, source, target, offset);
             }
             if (CombinedPreview && proxy)
                 items.Add(new MeshViewport3D.Item(proxy, Matrix4x4.identity) { WireOnly = true, SuppressWire = UsesScatterPreview ? !showSphereEdges : !showProxyEdges });
@@ -945,11 +949,19 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        void AddTargetPreview(List<MeshViewport3D.Item> items, FoliageNormalsPreview.Source source, FoliageTargetSnapshot target)
+        // The pipeline's targets by renderer, the first for a renderer: a lookup instead of a search per source.
+        Dictionary<MeshRenderer, FoliageTargetSnapshot> TargetsByRenderer()
+        {
+            var byRenderer = new Dictionary<MeshRenderer, FoliageTargetSnapshot>();
+            foreach (var target in pipeline.Targets)
+                if (target?.renderer != null && !byRenderer.ContainsKey(target.renderer)) byRenderer.Add(target.renderer, target);
+            return byRenderer;
+        }
+
+        void AddTargetPreview(List<MeshViewport3D.Item> items, FoliageNormalsPreview.Source source, FoliageTargetSnapshot target, float offset)
         {
             var original = target?.original ? target.original : source.mesh;
             var result = target?.working ? target.working : original;
-            float offset = ComparisonOffset();
             if (preview == Preview.BeforeAfter)
             {
                 items.Add(new MeshViewport3D.Item(original, Matrix4x4.Translate(Vector3.left * offset) * source.matrix, source.materials));
@@ -1000,9 +1012,11 @@ namespace SashaRX.UnityMeshLab
         {
             float offset = preview == Preview.BeforeAfter ? ComparisonOffset() : 0;
             float length = (pipeline.Has(FoliageNormalsPipeline.Stage.Capture) ? pipeline.CaptureBounds : sourcePreview.Bounds(previewLod)).size.magnitude * normalLength;
+            var targets = TargetsByRenderer();
             foreach (var source in sourcePreview.Sources(previewLod))
             {
-                var t = pipeline.Targets.FirstOrDefault(target => target.renderer == source.renderer);
+                FoliageTargetSnapshot t = null;
+                if (source.renderer != null) targets.TryGetValue(source.renderer, out t);
                 if (t == null)
                 {
                     if (!pipeline.Has(FoliageNormalsPipeline.Stage.Capture))

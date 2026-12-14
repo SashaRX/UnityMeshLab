@@ -1441,13 +1441,16 @@ namespace SashaRX.UnityMeshLab
                 // A tool item showing the same mesh as one of the tool's UV entries gets
                 // that entry, so the UV layer (fill, island borders) and spot picking work
                 // on it in 3D exactly as on a context mesh; other items only get the wire.
-                for (int i = 0; i < viewportItems.Count; i++)
+                // The entries by the mesh they show, the first one for a mesh: thousands of items each asked of
+                // every entry took seconds a frame on a level's root.
+                var entryOfMesh = new Dictionary<Mesh, MeshEntry>();
+                foreach (var e in canvas.Entries(ctx))
                 {
-                    MeshEntry match = null;
-                    foreach (var e in canvas.Entries(ctx))
-                        if (viewportItems[i].mesh != null && ctx.DMesh(e) == viewportItems[i].mesh) { match = e; break; }
-                    viewportEntries.Add(match);
+                    var shown = ctx.DMesh(e);
+                    if (shown != null && !entryOfMesh.ContainsKey(shown)) entryOfMesh.Add(shown, e);
                 }
+                foreach (var item in viewportItems)
+                    viewportEntries.Add(item.mesh != null && entryOfMesh.TryGetValue(item.mesh, out var match) ? match : null);
                 PrepareInspectionEntries();
                 canvas.EntriesOverride = viewportEntries;
                 return viewportItems;
@@ -1694,6 +1697,11 @@ namespace SashaRX.UnityMeshLab
                     topologyPreview.Draw(view, items);
                 });
                 if (canvas.SpotMode) canvas.DrawShellInfoPanel(rect);
+                if (uvLayer.Skipped)
+                    GUI.Label(new Rect(rect.x + 6, rect.yMax - EditorGUIUtility.singleLineHeight - 4, rect.width - 12, EditorGUIUtility.singleLineHeight),
+                        new GUIContent($"UV layer and borders: not drawn past {UvLayer3D.MaxLayeredItems} meshes",
+                            "A texture and a mesh for each of thousands of meshes would hold the window for every frame. Select fewer meshes to see them."),
+                        EditorStyles.miniLabel);
             }
             DrawCanvasModeSwitch(rect);
             if (Event.current.type == EventType.Repaint) canvasArea = rect;

@@ -1032,10 +1032,12 @@ namespace SashaRX.UnityMeshLab
             gridMesh = axesMesh = null;
             lineRibbons.Dispose();
             pointSprites.Dispose();
-            foreach (var mesh in encodedCache.Values) if (mesh) Object.DestroyImmediate(mesh);
+            // A model of thousands of meshes caches thousands of clones: they go a few a tick (UiDestroyLater), the
+            // window's frame that dropped them is not held for it.
+            foreach (var mesh in encodedCache.Values) UiDestroyLater.Destroy(mesh);
             foreach (var preview in wireCache.Values) {
                 preview.work.Dispose();
-                if (preview.mesh) Object.DestroyImmediate(preview.mesh);
+                UiDestroyLater.Destroy(preview.mesh);
             }
             encodedCache.Clear(); wireCache.Clear();
         }

@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
             internal Mesh mesh;
             internal (PreviewShellData data, object colors, int channel, int selected, bool solid, object issues, int mask) key;
             internal readonly PreviewWork<FillData> work = new PreviewWork<FillData>("Shell fill");
-            public void Dispose() { work.Dispose(); if (mesh) Object.DestroyImmediate(mesh); }
+            public void Dispose() { work.Dispose(); UiDestroyLater.Destroy(mesh); }
         }
         internal sealed class FillData
         {
@@ -81,7 +81,7 @@ namespace SashaRX.UnityMeshLab
             internal PreviewShellData data;
             internal int shell;
             internal readonly PreviewWork<ShellData> work = new PreviewWork<ShellData>("Shell highlight");
-            public void Dispose() { work.Dispose(); if (mesh) Object.DestroyImmediate(mesh); }
+            public void Dispose() { work.Dispose(); UiDestroyLater.Destroy(mesh); }
         }
         internal sealed class ShellData
         {
@@ -124,10 +124,20 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Draws the UV viewer over every context item (an item without an entry is
         /// tool content and gets only the wire). Call from the viewport's overlay callback.</summary>
+        /// <summary>The most meshes the UV layer, the shell fill and the borders are drawn on.</summary>
+        internal const int MaxLayeredItems = 64;
+
+        /// <summary>The last frame had more meshes than <see cref="MaxLayeredItems"/>: no layer, fill or borders on them.</summary>
+        internal bool Skipped { get; private set; }
+
         public void Draw(MeshViewport3D view, UvCanvasView canvas, UvToolContext ctx,
             IReadOnlyList<MeshViewport3D.Item> items, IReadOnlyList<MeshEntry> entries)
         {
-            bool layerVisible = view.Mode == MeshViewport3D.Shading.Shaded && LayerVisible(canvas) && EnsureMaterial();
+            // Past MaxLayeredItems meshes (a level's root) the layer, the fill and the borders are left out: a texture and
+            // a mesh each, for thousands, took gigabytes and hundreds of ms a frame. Skipped says so under the view.
+            Skipped = items.Count > MaxLayeredItems && (LayerVisible(canvas) || canvas.ShowBorder);
+            bool layerVisible = !Skipped && view.Mode == MeshViewport3D.Shading.Shaded && LayerVisible(canvas) && EnsureMaterial();
+            bool borders = !Skipped && canvas.ShowBorder;
             // Many meshes share the window's memory budget: smaller layers past two dozen.
             int size = items.Count > 24 ? 512 : LayerSize;
             for (int i = 0; i < items.Count; i++)
@@ -155,7 +165,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     else DrawTextureLayer(view, canvas, ctx, item, entry, size);
                 }
-                if (canvas.ShowBorder) {
+                if (borders) {
                     long boundaryKey = ((long)item.mesh.GetInstanceID() << 8) ^ (uint)ctx.PreviewUvChannel;
                     if (!boundaryMeshes.TryGetValue(boundaryKey, out var boundary)) {
                         var pairs = canvas.GetPreviewBoundary(ctx, item.mesh, ctx.PreviewUvChannel);
@@ -387,11 +397,12 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var fill in fills.Values) fill.Dispose();
             fills.Clear();
-            foreach (var layer in layers.Values) if (layer.texture) { layer.texture.Release(); Object.DestroyImmediate(layer.texture); }
+            // Released now (GPU memory), destroyed a few a tick with the meshes: a model of thousands holds thousands.
+            foreach (var layer in layers.Values) if (layer.texture) { layer.texture.Release(); UiDestroyLater.Destroy(layer.texture); }
             layers.Clear();
             foreach (var mesh in shellMeshes.Values) mesh.Dispose();
             shellMeshes.Clear();
-            foreach (var mesh in boundaryMeshes.Values) if (mesh) Object.DestroyImmediate(mesh);
+            foreach (var mesh in boundaryMeshes.Values) UiDestroyLater.Destroy(mesh);
             boundaryMeshes.Clear();
         }
 
