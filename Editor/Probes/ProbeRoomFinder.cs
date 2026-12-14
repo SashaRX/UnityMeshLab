@@ -337,7 +337,7 @@ namespace SashaRX.UnityMeshLab
             if (straight.Count == 1)
                 return straight;
             float yaw = TurnOf(columns.Keys);
-            if (yaw == 0f)
+            if (Mathf.Abs(yaw) < ProbeTurnedBox.StraightYaw)
                 return straight;
             var turned = TurnedShape(columns, yaw, cells, columnSize, origin, settings, foreign);
             return turned.Count < straight.Count ? turned : straight;

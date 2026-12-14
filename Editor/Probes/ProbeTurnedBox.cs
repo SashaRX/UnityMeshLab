@@ -8,7 +8,7 @@ namespace SashaRX.UnityMeshLab
     // world's x (as Quaternion.Euler(0, yaw, 0) turns it). A box with no yaw is a Bounds, and a Bounds converts to one. Pure
     // data, safe on a worker.
     [Serializable]
-    internal struct ProbeTurnedBox : IEquatable<ProbeTurnedBox>
+    internal struct ProbeTurnedBox
     {
         public Vector3 center;
         public Vector3 size;
@@ -111,11 +111,6 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        public bool Equals(ProbeTurnedBox other) => center == other.center && size == other.size && yaw.Equals(other.yaw);
-        public override bool Equals(object obj) => obj is ProbeTurnedBox other && Equals(other);
-        public override int GetHashCode() => (center, size, yaw).GetHashCode();
-        public static bool operator ==(ProbeTurnedBox a, ProbeTurnedBox b) => a.Equals(b);
-        public static bool operator !=(ProbeTurnedBox a, ProbeTurnedBox b) => !a.Equals(b);
         public override string ToString() => Turned ? $"{center} {size} turned {yaw:0.#}°" : $"{center} {size}";
     }
 }
