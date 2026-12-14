@@ -462,6 +462,51 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TwoTurnedRoomsSideBySideAreOneTurnedBoxEach()
+        {
+            // Two 8 × 5 m rooms at 30° along one wall, the second a metre up (another room): the ragged row along the wall
+            // they share does not keep either from one box along its walls.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            for (int x = -40; x <= 40; x++)
+                for (int z = -40; z <= 40; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    float u = wx * cos + wz * sin, v = -wx * sin + wz * cos;
+                    if (Mathf.Abs(u) <= 4f && v >= -2.5f && v <= 2.5f)
+                        cells.Add(new ProbeRoomCell(x, z, 0f, 3f));
+                    else if (Mathf.Abs(u) <= 4f && v > 2.5f && v <= 7.5f)
+                        cells.Add(new ProbeRoomCell(x, z, 1f, 4f));
+                }
+            var rooms = Find(cells);
+            Assert.AreEqual(2, rooms.Count);
+            foreach (var room in rooms)
+            {
+                AssertHoldsItsPlaces(room, cells);
+                Assert.AreEqual(1, room.Boxes.Count, "One box along its walls.");
+                Assert.IsTrue(room.Boxes[0].Turned);
+            }
+        }
+
+        [Test]
+        public void ATurnedRoomWithAnotherRoomsColumnInsideKeepsStraightBoxes()
+        {
+            // The 8 × 5 m room at 30° with one column inside it another room's alone (a place upstairs over a hole below): the
+            // turned columns could hold that column in a box, so the room keeps its straight boxes, which never do.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            for (int x = -24; x <= 24; x++)
+                for (int z = -24; z <= 24; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    if (Mathf.Abs(wx * cos + wz * sin) <= 4f && Mathf.Abs(-wx * sin + wz * cos) <= 2.5f)
+                        cells.Add(x == 0 && z == 3 ? new ProbeRoomCell(x, z, 3.2f, 6.2f) : new ProbeRoomCell(x, z, 0f, 3f));
+                }
+            var down = Find(cells).Single(room => room.Cells.All(i => cells[i].floor < 1f));
+            Assert.IsTrue(down.Boxes.All(box => !box.Turned));
+        }
+
+        [Test]
         public void AStraightRoomTakesStraightBoxes()
         {
             var rooms = Find(Rect(0, 0, 24, 12).Concat(Rect(8, 12, 16, 20)));
