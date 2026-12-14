@@ -36,7 +36,11 @@ namespace SashaRX.UnityMeshLab
         // Zones whose box holds other zones (a whole level filed as one zone): not matched as rooms.
         List<string> zoneGroups;
 
-        List<ProbeFoundRoom> FoundRooms => foundRoomsOf == result ? foundRooms : null;
+        // The rooms of the shown result, or of the player space read for them (Find Rooms Automatically) while that scene is open.
+        List<ProbeFoundRoom> FoundRooms => foundRoomsOf != null && (foundRoomsOf == result || FoundInSpace) ? foundRooms : null;
+
+        // The rooms were found in the player space read for them, not in a calculation's result.
+        bool FoundInSpace => foundRoomsOf != null && foundRoomsOf == spaceRead && spaceReadScene == SceneManager.GetActiveScene();
 
         const string FindAutomaticallyHelp = "Read the whole scene's geometry as open space (where the player walks, what has a ceiling and walls) "
             + "and split its covered places into rooms at thin walls, doorways and storeys; then each room is named by the scene's own room "
@@ -45,9 +49,6 @@ namespace SashaRX.UnityMeshLab
         const string SaveFoundHelp = "Keep the found rooms as one Rooms area, a box per room: the open space puts no probe in them. Saved again, the "
             + "area of that name is replaced";
         const string FoundAreaName = "Found rooms";
-
-        // Open Space first when there is no result of it, the rooms found as soon as it ends (SetRunOutcome).
-        bool findRoomsWhenDone;
 
         string FindBlockedBy => run != null ? "A calculation is running: the rooms are found when it ends." : JobBlockedBy;
 
@@ -63,12 +64,12 @@ namespace SashaRX.UnityMeshLab
             {
                 if (automatic)
                 {
-                    if (UiActions.Button(rooms == null ? "Find Rooms Automatically" : "Find Again", FindAutomaticallyHelp, UiRole.Check, FindBlockedBy,
+                    if (UiActions.Button(rooms == null || !FoundInSpace ? "Find Rooms Automatically" : "Find Again", FindAutomaticallyHelp, UiRole.Check, FindBlockedBy,
                             GUILayout.ExpandWidth(false)))
                         Later(FindRoomsAutomatically);
                 }
                 else if (UiActions.Button(rooms == null ? "Find Rooms" : "Find Again", FoundRoomsHelp, UiRole.Check, JobBlockedBy, GUILayout.ExpandWidth(false)))
-                    Later(FindRooms);
+                    Later(() => FindRooms(result));
                 if (rooms != null && rooms.Count > 0
                     && UiActions.Button("Calculate These Rooms", CalculateFoundHelp, UiRole.Neutral, FindBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(StartFoundRoomsRun);
@@ -104,12 +105,19 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Note($"and {rooms.Count - FoundRoomsListed} more, largest first.");
         }
 
-        // A new result, or none: the rooms of the old one go, and with them the hold on its geometry.
+        // A new result, or none: the rooms of the old one go, and with them the hold on its geometry. Rooms found in the player
+        // space read stay: no calculation's result replaces the read they were found in.
         void ForgetFoundRooms()
+        {
+            if (foundRoomsOf != null && foundRoomsOf == spaceRead)
+                return;
+            ForgetFoundRoomsNow();
+        }
+
+        void ForgetFoundRoomsNow()
         {
             foundRooms = null;
             foundRoomsOf = null;
-            classifiedResult = null;
             namedRooms = null;
             foundRoomZones = null;
             zoneGroups = null;
@@ -157,38 +165,46 @@ namespace SashaRX.UnityMeshLab
         // The open ground a result read: an open space's, or the one calculated after the rooms.
         static ProbeOutdoorSurface SurfaceOf(ProbeRunResult of) => (of?.Outdoor ?? of?.OpenSpace?.Outdoor)?.Surface;
 
-        // The result whose open space was read with no rooms named: its found rooms are calculated by the same rules.
-        ProbeRunResult classifiedResult;
+        // The scene's player space read with no rooms named (ProbeRun.PlayerSpace): where the player can be and what kind of place each
+        // is. Kept apart from the result: it holds no probe, so it is never shown, taken or saved as a placement; only its rooms are.
+        ProbeRunResult spaceRead;
+        Scene spaceReadScene;
 
-        bool FoundRoomsClassified => result != null && classifiedResult == result;
-
-        // A run of its own over the whole scene with no rooms named, whatever areas, streets or scope the tab holds (an Open
-        // Space result of the tab's own scope leaves out the rooms it names); its rooms found as soon as it ends.
-        void FindRoomsAutomatically()
+        void ForgetSpaceRead()
         {
-            if (FoundRoomsClassified && SurfaceOf(result) != null)
-            {
-                FindRooms();
-                return;
-            }
-            findRoomsWhenDone = true;
-            StartClassifyRun();
-            if (run == null)
-                findRoomsWhenDone = false;
+            if (foundRoomsOf != null && foundRoomsOf == spaceRead)
+                ForgetFoundRoomsNow();
+            spaceRead = null;
         }
 
-        // An Open Space run started by Find Rooms Automatically has ended: the rooms are found in its result, and the tab stays on
-        // the Areas step.
-        void FoundRoomsAfterRun()
+        // A read of its own over the whole scene with no rooms named, whatever areas, streets or scope the tab holds (an Open
+        // Space result of the tab's own scope leaves out the rooms it names); its rooms found as soon as it ends. Read again
+        // each time: the scene may have changed since.
+        void FindRoomsAutomatically() => StartSpaceRun();
+
+        // The player space read by Find Rooms Automatically: the rooms are found in it, the result on screen is left as it was.
+        void SpaceOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
         {
-            if (!findRoomsWhenDone)
-                return;
-            findRoomsWhenDone = false;
-            if (SurfaceOf(result) == null)
-                return;
-            classifiedResult = result;
-            state.step = (int)Step.Areas;
-            Later(FindRooms);
+            if (error != null)
+                SetStatus("Rooms: " + error, true);
+            else if (spaceChangedInRead && value != null)
+            {
+                ForgetSpaceRead();
+                SetStatus("The scene changed while where the player can be was read: nothing is kept. Find the rooms again.", false);
+            }
+            else if (value == null || SurfaceOf(value) == null)
+                SetStatus(cancelled ? "Cancelled." : "The read of where the player can be gave nothing to look for rooms in.", false);
+            else
+            {
+                ForgetSpaceRead();
+                spaceRead = value;
+                spaceReadScene = scene;
+                SetStatus($"Where the player can be read in {seconds:0.0} s: the rooms are looked for in it. No probe was placed.", false);
+                state.step = (int)Step.Areas;
+                Later(() => FindRooms(spaceRead));
+            }
+            RequestRepaint?.Invoke();
+            SceneView.RepaintAll();
         }
 
         // The found rooms as one Rooms area, a room in as many boxes as its shape takes, replacing the area saved before under that name.
@@ -211,10 +227,9 @@ namespace SashaRX.UnityMeshLab
             SetStatus($"{MeshValidation.Plural(rooms.Count, "room", "rooms")} kept as the area \"{FoundAreaName}\".", false);
         }
 
-        // The finder over the result's places, on a worker, the places read out of the surface there too.
-        void FindRooms()
+        // The finder over the places of a result or of the player space read, on a worker, the places read out of the surface there too.
+        void FindRooms(ProbeRunResult of)
         {
-            var of = result;
             var surface = SurfaceOf(of);
             if (surface == null)
                 return;
@@ -238,8 +253,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (outcome == UiJobOutcome.Failed)
                         SetStatus("Rooms: " + error.Message, true);
-                    // A result replaced meanwhile: its rooms are not the shown result's.
-                    if (outcome != UiJobOutcome.Done || found == null || of != result)
+                    // A result or a player space read replaced meanwhile: its rooms are not the shown one's.
+                    if (outcome != UiJobOutcome.Done || found == null || (of != result && of != spaceRead))
                         return;
                     foundRooms = found;
                     foundRoomsOf = of;
@@ -265,7 +280,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < rooms.Count; i++)
                 boxes.AddRange(rooms[i].Boxes.Select(box => (FoundRoomName(i), box)));
             // Rooms found with no rooms named are calculated the same way: the scene's named rooms do not keep their geometry.
-            StartBoxRoomsRun(boxes, FoundRoomsClassified ? ProjectRules.WithoutRooms() : null);
+            StartBoxRoomsRun(boxes, FoundInSpace ? ProjectRules.WithoutRooms() : null);
         }
 
         static GUIStyle foundRoomLabel;
