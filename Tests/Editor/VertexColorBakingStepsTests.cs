@@ -76,6 +76,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void IncludeTicksChangedWhileTheRootIsReadAreKept()
+        {
+            var root = Part("Root", null, false);
+            for (int i = 0; i < 70; i++) Part("Many" + i, root.transform);
+            var tool = new VertexColorBakingTool();
+            Set(tool, "hierarchyMode", true);
+            RunToEnd(tool.ReadHierarchySteps(root));
+            var list = Get<List<MeshEntry>>(tool, "hierarchyEntries");
+            list[0].include = false;
+
+            var again = tool.ReadHierarchySteps(root);
+            Assert.IsTrue(again.MoveNext(), "The read takes more than one step");
+            list[0].include = true;
+            list[5].include = false;
+            RunToEnd(again);
+            var read = Get<List<MeshEntry>>(tool, "hierarchyEntries");
+            Assert.IsTrue(read[0].include, "A tick set back on during the read stays on");
+            Assert.IsFalse(read[5].include, "A tick cleared during the read stays cleared");
+            Assert.AreEqual(1, read.Count(e => !e.include));
+        }
+
+        [Test]
         public void TheCheckOfWhatTheLayersPaintKeepsTheModelUntilAMeshChanges()
         {
             var root = Part("Root", null, false);

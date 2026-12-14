@@ -438,13 +438,6 @@ namespace SashaRX.UnityMeshLab
         // writes only to the configured vertex channel — no other mesh data is touched.
         internal IEnumerator<bool> ReadHierarchySteps(GameObject root)
         {
-            // Snapshot user include toggles so selection changes don't reset
-            // checkboxes the user already configured in the mesh list.
-            var prevInclude = new Dictionary<int, bool>();
-            foreach (var e in hierarchyEntries)
-                if (e?.renderer != null)
-                    prevInclude[e.renderer.GetInstanceID()] = e.include;
-
             var entries = new List<MeshEntry>();
             var stack = new Stack<Transform>();
             if (root != null) stack.Push(root.transform);
@@ -455,11 +448,20 @@ namespace SashaRX.UnityMeshLab
                 // Deleted, or turned off since: an object off is off with everything under it.
                 if (t == null || !t.gameObject.activeInHierarchy) continue;
                 for (int c = t.childCount - 1; c >= 0; c--) stack.Push(t.GetChild(c));
-                var entry = HierarchyEntryOf(t, prevInclude);
+                var entry = HierarchyEntryOf(t);
                 if (entry != null) entries.Add(entry);
                 if ((++read & 31) == 0) yield return true;
             }
 
+            // The user's include ticks as they stand now, not as they stood when the read began: the list
+            // stays in use while it runs, and a selection change keeps the ticks already set.
+            var include = new Dictionary<int, bool>();
+            foreach (var e in hierarchyEntries)
+                if (e?.renderer != null)
+                    include[e.renderer.GetInstanceID()] = e.include;
+            foreach (var e in entries)
+                if (include.TryGetValue(e.renderer.GetInstanceID(), out var on))
+                    e.include = on;
             hierarchyEntries.Clear();
             hierarchyEntries.AddRange(entries);
             hierarchyRoot = root;
@@ -478,7 +480,7 @@ namespace SashaRX.UnityMeshLab
             // no separate sync here.
         }
 
-        MeshEntry HierarchyEntryOf(Transform t, Dictionary<int, bool> prevInclude)
+        MeshEntry HierarchyEntryOf(Transform t)
         {
             var r = t.GetComponent<MeshRenderer>();
             if (r == null || !r.enabled)
@@ -500,8 +502,6 @@ namespace SashaRX.UnityMeshLab
                 fbxMesh = mesh,
                 meshGroupKey = UvToolContext.ExtractGroupKey(r.name)
             };
-            if (prevInclude.TryGetValue(r.GetInstanceID(), out var prev))
-                entry.include = prev;
             return entry;
         }
 
