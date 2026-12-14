@@ -188,7 +188,10 @@ namespace SashaRX.UnityMeshLab
             if (error != null)
                 SetStatus("Rooms: " + error, true);
             else if (spaceChangedInRead && value != null)
+            {
+                ForgetSpaceRead();
                 SetStatus("The scene changed while where the player can be was read: nothing is kept. Find the rooms again.", false);
+            }
             else if (value == null || SurfaceOf(value) == null)
                 SetStatus(cancelled ? "Cancelled." : "The read of where the player can be gave nothing to look for rooms in.", false);
             else
