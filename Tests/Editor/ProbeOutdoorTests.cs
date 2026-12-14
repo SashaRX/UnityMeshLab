@@ -77,6 +77,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var tight = new ProbeGeometryIndex(Wall(1f, 0).Concat(Wall(1.0005f, 3)).ToArray(), CancellationToken.None);
             Assert.IsTrue(ProbeOutdoorOptimizer.RayPastOwn(tight, Vector3.zero, Vector3.right, 5f, barrier, own, out hit));
             Assert.AreEqual(3, hit.source);
+            Assert.IsTrue(ProbeQuality.Wall(tight, barrier, Vector3.zero, Vector3.right * 5f, own, out hit), "the quality's test alike");
+            Assert.AreEqual(3, hit.source);
         }
 
         [Test]

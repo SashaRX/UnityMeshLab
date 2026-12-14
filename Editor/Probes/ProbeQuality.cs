@@ -45,8 +45,6 @@ namespace SashaRX.UnityMeshLab
     {
         // An object's points closer than this are one (as ProbeRun.ProbeUsers): its renderers join the kept one's own.
         public const float ObjectMerge = .5f;
-        // Passes through an object's own surfaces on one line to a probe.
-        private const int MaxOwnSurfaces = 16;
 
         // The points the renderers lit by the probes take their light at, each with its renderer: enabled, reading the probes, not
         // baked, not ignored or excluded (as ProbeRun.ProbeUsers). A proxy volume's corners are its points. Read once a run.
@@ -217,18 +215,10 @@ namespace SashaRX.UnityMeshLab
         public static bool Wall(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, Vector3 from, Vector3 to, HashSet<int> own, out ProbeSurfaceHit hit)
         {
             hit = default;
-            var origin = from;
-            for (int pass = 0; pass <= MaxOwnSurfaces; pass++)
-            {
-                var direction = to - origin;
-                float distance = direction.magnitude;
-                if (distance < 1e-4f || !geometry.Ray(origin, direction / distance, distance, out hit, barrier))
-                    return false;
-                if (own == null || !own.Contains(hit.source))
-                    return true;
-                origin = hit.point + direction / distance * 1e-3f;
-            }
-            return true;
+            var direction = to - from;
+            float distance = direction.magnitude;
+            // Its own surfaces left out of the ray, not stepped past: a wall closer behind one than any step still stops it.
+            return distance >= 1e-4f && ProbeOutdoorOptimizer.RayPastOwn(geometry, from, direction / distance, distance, barrier, own, out hit);
         }
 
         // Pairs of probes closer than the distance, each pair once.
