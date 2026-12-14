@@ -13,7 +13,6 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    [NonParallelizable]
     public class PivotHierarchyOfferTests
     {
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;

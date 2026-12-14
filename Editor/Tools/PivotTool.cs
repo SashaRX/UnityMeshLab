@@ -1435,7 +1435,7 @@ namespace SashaRX.UnityMeshLab
             {
                 saveOffer = outcome.unsavedScenes.ToList();
                 saveOfferDrops = dropUses;
-                resultLine += ". Save Scene & Apply does both";
+                resultLine += saveOffer.Count == 1 ? ". Save Scene & Apply does both" : $". Save {saveOffer.Count} Scenes & Apply does both";
             }
             else if (outcome.droppable.Count > 0 && !dropUses)
             {
