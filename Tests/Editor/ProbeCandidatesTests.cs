@@ -286,13 +286,13 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(ProbeCandidateGenerator.ClosesOpening(new Bounds(Vector3.zero, new Vector3(.5f, 2f, .05f)), width, height), "half of a double door");
             Assert.IsFalse(ProbeCandidateGenerator.ClosesOpening(new Bounds(Vector3.zero, new Vector3(.9f, .8f, .9f)), width, height), "a sofa's end in front");
             Assert.IsFalse(ProbeCandidateGenerator.ClosesOpening(new Bounds(Vector3.zero, new Vector3(2f, .8f, .9f)), width, height), "a sofa across it");
-            // Beside a closed door, a leaf is a panel in the opening's plane and a wardrobe of a leaf's height is not.
-            Assert.IsTrue(ProbeCandidateGenerator.Thin(new Bounds(Vector3.zero, new Vector3(1f, 2.05f, .05f)), Vector3.forward), "a leaf");
-            Assert.IsFalse(ProbeCandidateGenerator.Thin(new Bounds(Vector3.zero, new Vector3(.6f, 1.8f, .6f)), Vector3.forward), "a wardrobe");
-            // A shallow cabinet in front of the doorway is thin, but the opening's plane does not cross it.
-            Assert.IsTrue(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.5f, 1f, .02f), new Vector3(1f, 2.05f, .05f)), Vector3.zero, Vector3.forward), "a leaf");
-            Assert.IsTrue(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.5f, 1f, .12f), new Vector3(1f, 2.05f, .05f)), Vector3.zero, Vector3.forward), "a leaf on a wall's face");
-            Assert.IsFalse(ProbeCandidateGenerator.InPlane(new Bounds(new Vector3(.3f, .9f, -.4f), new Vector3(.6f, 1.8f, .2f)), Vector3.zero, Vector3.forward), "a shallow cabinet");
+            // Beside a closed door (its plane at 0 along the normal), a leaf is a panel in the opening's plane; a wardrobe of a
+            // leaf's height is deeper, a shallow cabinet in front of the doorway is thin but off the plane.
+            Assert.IsTrue(ProbeCandidateGenerator.Thin(-.025f, .025f), "a leaf");
+            Assert.IsFalse(ProbeCandidateGenerator.Thin(-.3f, .3f), "a wardrobe");
+            Assert.IsTrue(ProbeCandidateGenerator.InPlane(-.005f, .045f, 0f), "a leaf");
+            Assert.IsTrue(ProbeCandidateGenerator.InPlane(.095f, .145f, 0f), "a leaf on a wall's face");
+            Assert.IsFalse(ProbeCandidateGenerator.InPlane(-.5f, -.3f, 0f), "a shallow cabinet");
         }
 
         // A door's model filed as architecture (Level_Plan's Door_09_Static is furniture in one room, architecture in another)
