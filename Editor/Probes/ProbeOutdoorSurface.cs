@@ -16,8 +16,9 @@ namespace SashaRX.UnityMeshLab
         public float StepHeight = .4f;
         // The player climbs onto a ledge up to this height over where it stands (a vault: a truck's bed, a container's floor, a
         // crate), when the top is level within ClimbSlope and the body passes over the edge; 0: no climbing, steps alone.
+        // The game's vault takes a level top only (no roof's pitch, no ramp).
         public float ClimbHeight = 2.1f;
-        public float ClimbSlope = 10f;
+        public float ClimbSlope = 1f;
         // How far ahead the top may be: the vault reaches past a lip no one stands on (a truck's bed that sticks out under a
         // container's door) to the floor beyond. Columns of ColumnSize up to this distance.
         public float ClimbReach = 1f;
