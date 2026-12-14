@@ -711,9 +711,23 @@ namespace SashaRX.UnityMeshLab
                 return;
             SetStatus("", false);
             spaceRunScene = SceneManager.GetActiveScene();
-            run = ProbeRun.PlayerSpace(spaceRunScene, ProjectRules.WithoutRooms(), state.OutdoorSettings());
+            // Read for Calculate, what the areas exclude stays out of it: an excluded object is not read by the calculation
+            // either, so a room of its geometry would have no architecture there.
+            var rules = ProjectRules.WithoutRooms();
+            if (calculateAfterSpace)
+                rules = rules.WithAreas(ExclusionsOnly(AreaScope()));
+            run = ProbeRun.PlayerSpace(spaceRunScene, rules, state.OutdoorSettings());
             runIsSpace = true;
             Updates(Tick, true);
+        }
+
+        // The areas' exclusions alone, objects and boxes: no street, room or volume.
+        static ProbeAreaScope ExclusionsOnly(ProbeAreaScope scope)
+        {
+            var only = new ProbeAreaScope();
+            only.Excluded.UnionWith(scope.Excluded);
+            only.ExcludedBoxes.AddRange(scope.ExcludedBoxes);
+            return only;
         }
 
         // The run in flight reads where the player can be (StartSpaceRun), of this scene: its end goes to SpaceOutcome.
