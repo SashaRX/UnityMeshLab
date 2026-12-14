@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-Compare PR #897 with an unpushed candidate in disposable Unity 6000.2.6f2 projects.
+Compare the fixed preview baseline with a candidate in disposable Unity 6000.2.6f2 projects.
 .DESCRIPTION
 No scene, existing checkout, existing branch or remote is changed. The fixed
 baseline is fetched into an isolated repository, or exported from -SourceRepo
@@ -9,8 +9,10 @@ when supplied. Supply either a patch against that SHA or a
 candidate checkout at that SHA with uncommitted changes. Both package snapshots
 are hashed. The same standalone graphical replay runs against both snapshots.
 
-The matrix is Foliage/Remesh x shared/unique readable meshes x 8000/12000/20000
-renderers. Each case covers build, refresh, cancel and close with ten seconds of
+The original matrix is Foliage/Remesh x shared/unique readable meshes x 8000/12000/20000
+renderers. IncludeUnreadable adds the same matrix with CPU data released. Explicit
+BigBuildingsAssets add four controlled imported-mesh cases, without opening game
+scenes. Each case covers build, refresh, cancel and close with at least ten seconds of
 post-operation frames. CSV files distinguish editor-update gaps, callback spans,
 GUI submission, GC, memory and queues. These are diagnostics, not FPS claims.
 
@@ -36,6 +38,9 @@ param(
     [string]$SourceRepo,
     [Parameter(Mandatory,ParameterSetName='Patch')][string]$CandidatePatch,
     [Parameter(Mandatory,ParameterSetName='Checkout')][string]$CandidateRoot,
+    [Parameter(ParameterSetName='Patch')][ValidatePattern('^[0-9a-f]{40}$')][string]$CandidateSha,
+    [Parameter(ParameterSetName='Patch')][string]$ExpectedCandidateManifest,
+    [Parameter(ParameterSetName='Patch')][string]$ExpectedCandidatePatchSha256,
     [Parameter(Mandatory)][string]$Output,
     [string]$UnityPath = 'C:/Program Files/Unity/Hub/Editor/6000.2.6f2/Editor/Unity.exe',
     [string]$ExpectedMachine = 'DESKTOP-SASHA',
@@ -47,6 +52,8 @@ param(
     [string]$WorkRoot = 'D:/Temp/UnityMeshLab-PreviewReplay',
     [switch]$RunEditModeTests,
     [string]$TemplateProject = 'D:/Temp/UnityMeshLab-CI/coverage-template',
+    [switch]$IncludeUnreadable,
+    [string[]]$BigBuildingsAssets = @(),
     [switch]$KeepProjects
 )
 $ErrorActionPreference = 'Stop'
@@ -56,6 +63,18 @@ if ($SourceRepo) { $SourceRepo = (Resolve-Path -LiteralPath $SourceRepo).Provide
 $UnityPath = (Resolve-Path -LiteralPath $UnityPath).ProviderPath
 if ($CandidatePatch) { $CandidatePatch = (Resolve-Path -LiteralPath $CandidatePatch).ProviderPath }
 if ($CandidateRoot) { $CandidateRoot = (Resolve-Path -LiteralPath $CandidateRoot).ProviderPath }
+if ($ExpectedCandidateManifest) { $ExpectedCandidateManifest = (Resolve-Path -LiteralPath $ExpectedCandidateManifest).ProviderPath }
+if ($ExpectedCandidateManifest -and !$CandidateSha) { throw 'ExpectedCandidateManifest requires CandidateSha.' }
+if ($ExpectedCandidatePatchSha256 -and (Get-FileHash -LiteralPath $CandidatePatch -Algorithm SHA256).Hash -ine $ExpectedCandidatePatchSha256) {
+    throw 'CandidatePatch SHA256 does not match the pinned benchmark manifest.'
+}
+$BigBuildingsAssets = @($BigBuildingsAssets | ForEach-Object { (Resolve-Path -LiteralPath $_).ProviderPath } | Sort-Object -Unique)
+foreach ($asset in $BigBuildingsAssets) {
+    if ([IO.Path]::GetExtension($asset).ToLowerInvariant() -notin @('.fbx','.obj') -or !(Test-Path -LiteralPath $asset -PathType Leaf)) {
+        throw "BigBuildingsAssets accepts explicit FBX/OBJ files only: $asset"
+    }
+    if (!(Test-Path -LiteralPath ($asset + '.meta') -PathType Leaf)) { throw "Missing source importer metadata: $asset.meta" }
+}
 if ($RunEditModeTests) { $TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).ProviderPath }
 $Output = [IO.Path]::GetFullPath($Output)
 $WorkRoot = [IO.Path]::GetFullPath($WorkRoot)
@@ -68,6 +87,7 @@ function Test-Overlap([string]$first,[string]$second) {
     return $a.StartsWith($b,[StringComparison]::OrdinalIgnoreCase) -or $b.StartsWith($a,[StringComparison]::OrdinalIgnoreCase)
 }
 $protected = @($SourceRepo,$CandidateRoot)
+$protected += @($BigBuildingsAssets | ForEach-Object { [IO.Path]::GetDirectoryName($_) })
 if ($RunEditModeTests) { $protected += $TemplateProject }
 foreach ($source in $protected | Where-Object { $_ }) {
     if ((Test-Overlap $source $Output) -or (Test-Overlap $source $WorkRoot)) {
@@ -123,9 +143,47 @@ function Get-PackageFingerprint([string]$path,[string]$manifestFile) {
     return $digest
 }
 
+function Confirm-CandidateSnapshot([string]$path) {
+    if (!$ExpectedCandidateManifest) { return $null }
+    $expected = Get-Content -LiteralPath $ExpectedCandidateManifest -Raw | ConvertFrom-Json
+    if ($expected.candidateSha -ne $CandidateSha -or $expected.baselineSha -ne $baselineSha) { throw 'Candidate manifest SHA mismatch.' }
+    $actual = @(Get-ChildItem -LiteralPath $path -Recurse -File -Force | Where-Object {
+        ![IO.Path]::GetRelativePath($path,$_.FullName).Replace('\','/').StartsWith('.git/',[StringComparison]::Ordinal)
+    })
+    if ($actual.Count -ne @($expected.files).Count) { throw 'Applied candidate file count differs from the exact head manifest.' }
+    foreach ($file in $expected.files) {
+        $full = [IO.Path]::GetFullPath((Join-Path $path $file.path))
+        if (!$full.StartsWith($path.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid candidate manifest path.' }
+        if (!(Test-Path -LiteralPath $full -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash -ine $file.sha256) {
+            throw "Applied candidate differs from pinned head: $($file.path)"
+        }
+    }
+    return $expected.candidateTree
+}
+
+function Confirm-FixtureSources {
+    foreach ($asset in $fixtureManifest) {
+        if ((Get-FileHash -LiteralPath $asset.source -Algorithm SHA256).Hash -ine $asset.sha256 -or
+            (Get-FileHash -LiteralPath ($asset.source + '.meta') -Algorithm SHA256).Hash -ine $asset.metaSha256) {
+            throw "BigBuildings source changed during the experiment: $($asset.source)"
+        }
+    }
+}
+
 function New-Consumer([string]$consumer,[string]$package) {
     New-Item -ItemType Directory -Force -Path (Join-Path $consumer 'Assets/Editor'),(Join-Path $consumer 'Packages'),(Join-Path $consumer 'ProjectSettings') | Out-Null
     Copy-Item -LiteralPath $replay -Destination (Join-Path $consumer 'Assets/Editor/PreviewMemoryReplay.cs')
+    foreach ($asset in $fixtureManifest) {
+        $destination = Join-Path $consumer $asset.assetPath
+        New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($destination)) | Out-Null
+        Copy-Item -LiteralPath $asset.source -Destination $destination
+        Copy-Item -LiteralPath ($asset.source + '.meta') -Destination ($destination + '.meta')
+        if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ine $asset.sha256 -or
+            (Get-FileHash -LiteralPath ($destination + '.meta') -Algorithm SHA256).Hash -ine $asset.metaSha256) {
+            throw 'BigBuildings copy did not match the frozen source inventory.'
+        }
+    }
     Set-Content -LiteralPath (Join-Path $consumer '.preview-replay-disposable') -Value $runId -Encoding utf8NoBOM
     Set-Content -LiteralPath (Join-Path $consumer 'ProjectSettings/ProjectVersion.txt') -Value 'm_EditorVersion: 6000.2.6f2' -Encoding utf8NoBOM
     # Only a package and standard Unity modules. No Assets, scenes, settings or
@@ -140,10 +198,12 @@ function New-Consumer([string]$consumer,[string]$package) {
 function Run-Variant([string]$variant,[int]$round,[string]$consumer,[string]$fingerprint) {
     $runOutput = Join-Path $Output ("round-{0}-{1}" -f $round,$variant)
     New-Item -ItemType Directory -Path $runOutput | Out-Null
+    $sourceSha = if ($variant -eq 'baseline') { $baselineSha } elseif ($CandidateSha) { $CandidateSha } else { 'uncommitted' }
     $configuration = [ordered]@{
-        output=$runOutput; variant=$variant; sourceSha=$baselineSha; sourceFingerprint=$fingerprint
+        output=$runOutput; variant=$variant; sourceSha=$sourceSha; sourceFingerprint=$fingerprint
         expectedMachine=$ExpectedMachine; rendererCounts=$counts; gridSide=$GridSide
         postSeconds=$PostSeconds; phaseTimeoutSeconds=$PhaseTimeoutSeconds
+        includeUnreadable=[bool]$IncludeUnreadable; bigBuildingsAssets=@($fixtureManifest | ForEach-Object { $_.assetPath })
     }
     $configurationFile = Join-Path $runOutput 'configuration.json'
     $configuration | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $configurationFile -Encoding utf8NoBOM
@@ -158,7 +218,7 @@ function Run-Variant([string]$variant,[int]$round,[string]$consumer,[string]$fin
     $before = @(Get-Process Unity -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
     $record = [ordered]@{
         variant=$variant; round=$round; output=$runOutput; status='starting'; exitCode=$null
-        sourceSha=$baselineSha; sourceFingerprint=$fingerprint; otherUnityProcessIds=$before
+        sourceSha=$sourceSha; sourceFingerprint=$fingerprint; otherUnityProcessIds=$before
         startedUtc=[DateTime]::UtcNow.ToString('o'); command=@($UnityPath)+$arguments
     }
     $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $runOutput 'launch.json') -Encoding utf8NoBOM
@@ -181,10 +241,12 @@ function Run-Variant([string]$variant,[int]$round,[string]$consumer,[string]$fin
         $summary = Get-Content -LiteralPath $summaryFile -Raw | ConvertFrom-Json
         if ($unity.ExitCode -ne 0 -or $summary.status -ne 'completed') { throw "Replay failed: exit $($unity.ExitCode), status '$($summary.status)', $($summary.error)" }
         if ($summary.unityVersion -ne '6000.2.6f2' -or $summary.machine -ine $ExpectedMachine) { throw 'Runtime identity mismatch.' }
-        if ($summary.configuration.sourceFingerprint -ne $fingerprint -or $summary.configuration.sourceSha -ne $baselineSha) { throw 'Result source fingerprint mismatch.' }
-        if (@($summary.cases).Count -ne 12) { throw 'The replay did not complete all twelve scenarios.' }
+        if ($summary.configuration.sourceFingerprint -ne $fingerprint -or $summary.configuration.sourceSha -ne $sourceSha) { throw 'Result source fingerprint mismatch.' }
+        $expectedCases = $counts.Count * 4 * $(if ($IncludeUnreadable) { 2 } else { 1 }) + $(if ($fixtureManifest.Count -gt 0) { 4 } else { 0 })
+        if (@($summary.cases).Count -ne $expectedCases) { throw "The replay did not complete all $expectedCases scenarios." }
         foreach ($case in $summary.cases) {
-            if (!$case.cancelWasPending -or !$case.closeWasPending -or !$case.queuesDrained -or !$case.sourceReferencesUnchanged) {
+            if (!$case.cancelWasPending -or !$case.closeWasPending -or !$case.queuesDrained -or !$case.sourceReferencesUnchanged -or
+                !$case.sourceReadabilityUnchanged -or !$case.resourceAuditPassed -or $case.remainingPreviewMeshes -ne 0) {
                 throw "Incomplete lifecycle/invariant evidence: $($case.id)"
             }
             if ($case.postBuildSeconds -lt $PostSeconds -or $case.postRebuildSeconds -lt $PostSeconds -or
@@ -222,9 +284,24 @@ $candidatePackage = Join-Path $owned 'candidate-package'
 $baselineConsumer = Join-Path $owned 'baseline-project'
 $candidateConsumer = Join-Path $owned 'candidate-project'
 $runs = [Collections.Generic.List[object]]::new()
+$fixtureManifest = [Collections.Generic.List[object]]::new()
+$fixtureGuids = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+for ($index = 0; $index -lt $BigBuildingsAssets.Count; $index++) {
+    $source = $BigBuildingsAssets[$index]
+    $metadata = Get-Content -LiteralPath ($source + '.meta') -Raw
+    $guid = [regex]::Match($metadata,'(?m)^guid:\s*([0-9a-fA-F]{32})\s*$').Groups[1].Value
+    if (!$guid -or !$fixtureGuids.Add($guid)) { throw "Missing or duplicate BigBuildings asset GUID: $source" }
+    $fixtureManifest.Add([ordered]@{
+        source=$source; guid=$guid
+        assetPath=('Assets/BigBuildingsFixture/{0:D4}/{1}' -f $index,[IO.Path]::GetFileName($source))
+        sha256=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+        metaSha256=(Get-FileHash -LiteralPath ($source + '.meta') -Algorithm SHA256).Hash.ToLowerInvariant()
+    })
+}
 New-Item -ItemType Directory -Force -Path $Output,$owned | Out-Null
 Set-Content -LiteralPath (Join-Path $owned '.preview-replay-owner') -Value $runId -Encoding utf8NoBOM
 try {
+    ConvertTo-Json -InputObject @($fixtureManifest.ToArray()) -Depth 8 | Set-Content -LiteralPath (Join-Path $Output 'bigbuildings-source-files.json') -Encoding utf8NoBOM
     $baselineObtainedBy = 'local_git_object'
     if (!$SourceRepo) {
         $SourceRepo = Join-Path $owned 'baseline-git'
@@ -243,8 +320,10 @@ try {
     if ($CandidatePatch) {
         Expand-Archive -LiteralPath $archive -DestinationPath $candidateSource
         [void](Invoke-Git $candidateSource @('init','--quiet'))
+        [void](Invoke-Git $candidateSource @('config','core.autocrlf','false'))
         [void](Invoke-Git $candidateSource @('apply','--check',$CandidatePatch))
         [void](Invoke-Git $candidateSource @('apply',$CandidatePatch))
+        $candidateTree = Confirm-CandidateSnapshot $candidateSource
         Copy-Package $candidateSource $candidatePackage
         $candidateTestRoot = $candidateSource
         Copy-Item -LiteralPath $CandidatePatch -Destination (Join-Path $Output 'candidate.patch')
@@ -254,13 +333,20 @@ try {
     if ($baselineFingerprint -eq $candidateFingerprint) { throw 'Baseline and candidate package snapshots are identical.' }
     Copy-Item -LiteralPath $replay -Destination $Output
     Copy-Item -LiteralPath $PSCommandPath -Destination $Output
+    if ($ExpectedCandidateManifest) { Copy-Item -LiteralPath $ExpectedCandidateManifest -Destination (Join-Path $Output 'expected-candidate-files.json') }
     [ordered]@{
         baselineSha=$baselineSha; baselineFingerprint=$baselineFingerprint; candidateFingerprint=$candidateFingerprint
+        candidateSha=$CandidateSha; candidateTree=$candidateTree
+        candidatePatchSha256=$(if ($CandidatePatch) { (Get-FileHash -LiteralPath $CandidatePatch -Algorithm SHA256).Hash.ToLowerInvariant() } else { $null })
+        candidateSnapshotVerified=[bool]$ExpectedCandidateManifest
         replaySha256=(Get-FileHash -LiteralPath $replay -Algorithm SHA256).Hash.ToLowerInvariant()
         machine=[Environment]::MachineName; unityPath=$UnityPath; rounds=$Rounds; counts=$counts
+        includeUnreadable=[bool]$IncludeUnreadable; bigBuildingsAssets=@($fixtureManifest | ForEach-Object { $_.assetPath })
+        postSeconds=$PostSeconds; gridSide=$GridSide; phaseTimeoutSeconds=$PhaseTimeoutSeconds
         workDirectory=$owned; keepProjects=[bool]$KeepProjects; sourceRepo=$SourceRepo; baselineObtainedBy=$baselineObtainedBy
         runCandidateEditModeTests=[bool]$RunEditModeTests; templateProject=$(if ($RunEditModeTests) { $TemplateProject } else { $null })
-        limitations=@('Synthetic readable static grids; no game scene or imported/skinned asset is opened.',
+        limitations=@('BigBuildings is a controlled static mesh-subasset stand from the explicit copied FBX/OBJ inventory, not a replay of the original game scene, transforms or scripts.',
+            'The candidate is the complete requested baseline-to-PR-head delta, including intervening main changes; this is not isolation of the three PR904 commits.',
             'Profiler fields are unavailable when the counter cannot report samples; blank is not zero.',
             'Update gaps include OS and engine waits; they do not establish isolated GPU performance.',
             'Resource snapshots scan Unity objects at explicit boundaries and can perturb following GC.')
@@ -273,6 +359,14 @@ try {
         & $testDriver -Root $candidateTestRoot -TemplateProject $TemplateProject -UnityPath $UnityPath `
             -Output (Join-Path $Output 'candidate-editmode') -TestFilter $filter `
             -WorkRoot (Join-Path $owned 'editmode-projects') -TimeoutSeconds $TimeoutSeconds
+        # A partially matching test filter must not quietly validate only one suite.
+        $xml = [xml](Get-Content -LiteralPath (Join-Path $Output 'candidate-editmode/tests.xml') -Raw)
+        $executed = @($xml.SelectNodes("//test-case[@result='Passed']") | ForEach-Object { $_.GetAttribute('fullname') })
+        foreach ($suite in $filter.Split(';')) {
+            if (@($executed | Where-Object { $_ -match ('(^|\.)' + [regex]::Escape($suite) + '\.') }).Count -eq 0) {
+                throw "Focused EditMode suite has no passing case: $suite"
+            }
+        }
     }
     New-Consumer $baselineConsumer $baselinePackage
     New-Consumer $candidateConsumer $candidatePackage
@@ -288,6 +382,11 @@ try {
     }
     if ((Get-PackageFingerprint $baselinePackage '') -ne $baselineFingerprint -or
         (Get-PackageFingerprint $candidatePackage '') -ne $candidateFingerprint) { throw 'Unity changed a package snapshot; comparison fingerprint no longer matches.' }
+    Confirm-FixtureSources
+    [ordered]@{ status='unchanged'; unchanged=$true; files=$fixtureManifest.Count
+        sourceManifestSha256=(Get-FileHash -LiteralPath (Join-Path $Output 'bigbuildings-source-files.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+        checkedUtc=[DateTime]::UtcNow.ToString('o') } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'bigbuildings-source-verification.json') -Encoding utf8NoBOM
     $failed = @($runs | Where-Object { $_.status -ne 'completed' })
     if ($failed.Count -gt 0) { throw "$($failed.Count) replay run(s) failed. All logs and partial results are preserved under $Output." }
     Write-Output "Completed $($runs.Count) replay runs. Inspect summary.json and per-frame CSVs; no performance improvement is inferred from completion alone."

@@ -1,6 +1,6 @@
 // Standalone diagnostic: copied by run-preview-memory-replay.ps1 into a disposable
 // project's Assets/Editor. It is deliberately outside the shipping package.
-// The same source runs against PR #897 and the unpushed candidate. No scene is saved.
+// The same source runs against the fixed PR #897 baseline and PR #904. No scene is saved.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -25,6 +25,8 @@ public sealed class PreviewMemoryReplay : EditorWindow
     {
         public string output, variant, sourceSha, sourceFingerprint, expectedMachine;
         public int[] rendererCounts;
+        public bool includeUnreadable = true;
+        public string[] bigBuildingsAssets;
         public int gridSide = 8;
         public double postSeconds = 10, phaseTimeoutSeconds = 300;
     }
@@ -32,26 +34,41 @@ public sealed class PreviewMemoryReplay : EditorWindow
     [Serializable] public sealed class Result
     {
         public string status, error, machine, unityVersion, graphicsDevice, graphicsApi, operatingSystem;
-        public string metricNotes = "Update gaps include editor, drawing, OS scheduling and engine waits; they are not GPU or presented-frame times. Update callback span is valid only when callbackOrderStable=1. GUI fields are main-thread elapsed submission times. ProfilerRecorder fields are the latest completed profiler frame, not necessarily one-to-one with editor updates; do not sum repeated observations. GC generations may alias on Mono; never add their counts. Memory totals and process private bytes overlap; their subtraction is not exact native memory. Resource scans and replay setup are labelled and excluded from timing summaries. No forced GC or UnloadUnusedAssets is used. Synthetic readable static grids are not a substitute for imported/skinned asset coverage.";
+        public string metricNotes = "Update gaps include editor, drawing, OS scheduling and engine waits; they are not GPU or presented-frame times. Update callback span is valid only when callbackOrderStable=1. GUI fields are main-thread elapsed submission times. ProfilerRecorder fields are the latest completed profiler frame, not necessarily one-to-one with editor updates; do not sum repeated observations. GC generations may alias on Mono; never add their counts. Memory totals and process private bytes overlap; their subtraction is not exact native memory. Resource scans and replay setup are labelled and excluded from timing summaries. No forced GC or UnloadUnusedAssets is used. Synthetic grids have readable and UploadMeshData(true) variants. BigBuildings uses one controlled static renderer per eligible imported LOD0/unmarked mesh subasset, preserving imported readability or using an owned unreadable copy. It does not replay a game scene, its placements, materials, skinning or scripts. BigBuildings cancellation and close act on genuinely queued work before the next scheduled update; the large synthetic cases act after two updates. Object totals include Unity caches; the ownership audit covers captured viewport resources and source-derived preview meshes. PreviewRenderUtility pooled targets and other engine-internal resources are observed through totals and memory counters, not the strict owned-object identity gate.";
         public Configuration configuration;
         public List<CaseResult> cases = new List<CaseResult>();
         public List<CounterInfo> counters = new List<CounterInfo>();
         public List<string> errors = new List<string>();
+        public List<SourceMeshInfo> bigBuildingsSources = new List<SourceMeshInfo>();
         public int configuredWorkerLimit = -1;
     }
 
     [Serializable] public sealed class CaseResult
     {
-        public string id, tool, geometry, csv;
+        public string id, tool, geometry, csv, dataset, readability, lifecycleTiming;
         public int renderers, sourceMeshes, verticesPerMesh, trianglesPerMesh, samples;
+        public int readableSourceMeshes, unreadableSourceMeshes;
+        public long totalSourceVertices, totalSourceTriangleIndices;
         public double requestMs, toolReadyMs, cachesReadyMs, refreshRequestMs, rebuildReadyMs;
+        public double startCancelRequestMs, startCloseRequestMs;
+        public double preCloseResourceAuditMs;
         public double cancelCallMs, cancelDrainMs, closeCallMs, closeDrainMs;
         public double postBuildSeconds, postRebuildSeconds, postCancelSeconds, postCloseSeconds;
         public double postBuildMaxGapMs, postBuildP95GapMs, postRebuildMaxGapMs;
-        public bool cancelWasPending, cancelPaintWorkerPending, closeWasPending, sourceReferencesUnchanged, queuesDrained;
+        public bool cancelWasPending, cancelPaintWorkerPending, closeWasPending, sourceReferencesUnchanged, sourceReadabilityUnchanged, queuesDrained, resourceAuditPassed;
         public int cancellationTasksObserved;
-        public int remainingPreviewMeshes;
+        public int remainingPreviewMeshes, remainingPreviewMaterials, remainingPreviewRenderTextures;
         public List<ResourceSnapshot> resources = new List<ResourceSnapshot>();
+    }
+
+    [Serializable] public sealed class SourceMeshInfo
+    {
+        public string assetPath, guid, name, exclusionReason;
+        public long localFileId;
+        public bool readable, positionAttribute, normalAttribute, included;
+        public int vertices, submeshes;
+        public long[] indexCounts;
+        public string[] topologies;
     }
 
     [Serializable] public sealed class ResourceSnapshot
@@ -59,6 +76,7 @@ public sealed class PreviewMemoryReplay : EditorWindow
         public string phase;
         public double elapsedSeconds, scanMs;
         public int allMeshCount, previewMeshCount, newOtherMeshCount, materialCount, renderTextureCount;
+        public int previewMaterialCount, previewRenderTextureCount;
         public bool nativeMemoryAvailable;
         public long allMeshRuntimeBytes, previewMeshRuntimeBytes, managedUsed, managedReserved, unityAllocated, unityReserved;
         public List<string> previewNames = new List<string>();
@@ -128,8 +146,17 @@ public sealed class PreviewMemoryReplay : EditorWindow
     GameObject root;
     Material material;
     readonly List<Mesh> inputs = new List<Mesh>();
+    readonly HashSet<Mesh> ownedInputs = new HashSet<Mesh>();
+    readonly List<Mesh> filterSources = new List<Mesh>();
+    readonly Dictionary<Mesh, bool> inputReadability = new Dictionary<Mesh, bool>();
+    readonly HashSet<string> inputMeshNames = new HashSet<string>(StringComparer.Ordinal);
+    readonly List<Mesh> bigBuildingsMeshes = new List<Mesh>();
+    readonly List<Mesh> importedMeshes = new List<Mesh>();
     readonly List<MeshFilter> filters = new List<MeshFilter>();
     readonly HashSet<int> initialMeshes = new HashSet<int>();
+    readonly HashSet<int> ownedPreviewMeshes = new HashSet<int>();
+    readonly HashSet<int> ownedPreviewMaterials = new HashSet<int>();
+    readonly HashSet<int> ownedPreviewTextures = new HashSet<int>();
     readonly List<MeshViewport3D.Item> items = new List<MeshViewport3D.Item>();
     readonly List<Counter> counters = new List<Counter>();
     readonly List<Task> cancelledTasks = new List<Task>();
@@ -147,10 +174,15 @@ public sealed class PreviewMemoryReplay : EditorWindow
     int previousGc0, previousGc1, previousGc2;
     long started, beforeUpdate, lastUpdate;
     double phaseStart, buildStarted, toolReady, actionStarted, layoutMs, repaintMs;
-    bool drawing, finishing, orderStable, instrumenting;
+    bool drawing, finishing, orderStable, instrumenting, closeAuditBoundary;
     EditorApplication.CallbackFunction installedOrder;
     string foliagePreferences, remeshPreferences;
+    float bigBuildingsSpacing = 1;
+    MethodInfo readableMeshMethod;
     const string FoliagePrefs = "MeshLab.FoliageNormals.Settings", RemeshPrefs = "MeshLab.RemeshBake.Settings";
+    int SyntheticCases => config.rendererCounts.Length * 4 * (config.includeUnreadable ? 2 : 1);
+    int CaseCount => SyntheticCases + (config.bigBuildingsAssets != null && config.bigBuildingsAssets.Length > 0 ? 4 : 0);
+    bool IsBigBuildings => current.dataset == "BigBuildings";
 
     public static void Run()
     {
@@ -236,8 +268,21 @@ public sealed class PreviewMemoryReplay : EditorWindow
 
     void BeforeUpdate()
     {
+        closeAuditBoundary = false;
         beforeUpdate = Stopwatch.GetTimestamp();
         orderStable = ReferenceEquals(installedOrder, EditorApplication.update);
+        // A native-count asset stand may finish in a single scheduler tick. Observe
+        // and cancel its actual queued work before the scheduler, without inflating
+        // the fixture or making a false claim that a worker had already started.
+        try
+        {
+            if (IsBigBuildings && adapter != null && adapter.IsPending)
+            {
+                if (phase == Phase.CancelBuild) CancelNow();
+                else if (phase == Phase.CloseBuild) CloseNow();
+            }
+        }
+        catch (Exception exception) { Fail(exception); }
     }
 
     void Tick()
@@ -278,23 +323,36 @@ public sealed class PreviewMemoryReplay : EditorWindow
         catch (Exception exception) { Fail(exception); }
         finally
         {
-            if (sampleCount > countBefore) samples[countBefore].replayMs = Milliseconds(Stopwatch.GetTimestamp() - entered);
+            if (sampleCount > countBefore)
+            {
+                samples[countBefore].replayMs = Milliseconds(Stopwatch.GetTimestamp() - entered);
+                if (closeAuditBoundary) samples[countBefore].boundary = 1;
+            }
             if (!finishing && !ReferenceEquals(installedOrder, EditorApplication.update)) InstallObservers();
         }
     }
 
     void BeginCase()
     {
-        int perCount = 4;
-        int size = config.rendererCounts[caseIndex / perCount];
-        bool foliage = caseIndex % perCount < 2, unique = caseIndex % 2 != 0;
-        current = new CaseResult { tool = foliage ? "Foliage" : "Remesh", geometry = unique ? "unique" : "shared",
-            renderers = size, verticesPerMesh = (config.gridSide + 1) * (config.gridSide + 1), trianglesPerMesh = config.gridSide * config.gridSide * 2 };
-        current.id = current.tool + "_" + current.geometry + "_" + size;
+        int originalCases = config.rendererCounts.Length * 4;
+        bool imported = caseIndex >= SyntheticCases;
+        if (imported && bigBuildingsMeshes.Count == 0) LoadBigBuildingsSources();
+        int local = imported ? caseIndex - SyntheticCases : caseIndex % originalCases;
+        int size = imported ? bigBuildingsMeshes.Count : config.rendererCounts[local / 4];
+        bool foliage = local % 4 < 2, unique = imported || local % 2 != 0;
+        bool unreadable = imported ? local % 2 != 0 : caseIndex >= originalCases;
+        current = new CaseResult { tool = foliage ? "Foliage" : "Remesh", geometry = imported ? "imported" : unique ? "unique" : "shared",
+            dataset = imported ? "BigBuildings" : "synthetic", readability = unreadable ? "unreadable" : imported ? "imported" : "readable",
+            lifecycleTiming = imported ? "queued_before_next_scheduled_update" : "after_two_editor_updates",
+            renderers = size, verticesPerMesh = imported ? -1 : (config.gridSide + 1) * (config.gridSide + 1),
+            trianglesPerMesh = imported ? -1 : config.gridSide * config.gridSide * 2 };
+        current.id = imported ? current.tool + "_BigBuildings_" + current.readability :
+            current.tool + "_" + current.geometry + (unreadable ? "_unreadable" : "") + "_" + size;
         current.csv = current.id + ".csv";
         result.cases.Add(current);
         sampleCount = created = 0;
-        inputs.Clear(); filters.Clear(); items.Clear(); initialMeshes.Clear();
+        inputs.Clear(); ownedInputs.Clear(); filters.Clear(); filterSources.Clear(); inputReadability.Clear(); inputMeshNames.Clear();
+        items.Clear(); initialMeshes.Clear(); ownedPreviewMeshes.Clear(); ownedPreviewMaterials.Clear(); ownedPreviewTextures.Clear();
         filters.Capacity = Math.Max(filters.Capacity, size); items.Capacity = Math.Max(items.Capacity, size);
         scene = EditorSceneManager.NewPreviewScene();
         root = new GameObject("Preview replay source") { hideFlags = HideFlags.HideAndDontSave };
@@ -302,8 +360,8 @@ public sealed class PreviewMemoryReplay : EditorWindow
         var shader = Shader.Find("Standard");
         if (!shader) throw new InvalidOperationException("Built-in Standard shader is unavailable.");
         material = new Material(shader) { name = "Preview replay source material", hideFlags = HideFlags.HideAndDontSave };
-        MakeGridArrays();
-        if (!unique) inputs.Add(MakeMesh(0));
+        if (!imported) MakeGridArrays();
+        if (!unique) AddInput(MakeMesh(0));
         drawing = false;
         Change(Phase.Setup);
     }
@@ -317,13 +375,29 @@ public sealed class PreviewMemoryReplay : EditorWindow
                 while (created < current.renderers && Stopwatch.GetTimestamp() < stop)
                 {
                     Mesh mesh;
-                    if (current.geometry == "unique") { mesh = MakeMesh(created); inputs.Add(mesh); }
+                    if (IsBigBuildings) { mesh = BigBuildingsInput(created); AddInput(mesh); }
+                    else if (current.geometry == "unique") { mesh = MakeMesh(created); AddInput(mesh); }
                     else mesh = inputs[0];
                     var child = new GameObject("Replay renderer " + created) { hideFlags = HideFlags.HideAndDontSave };
-                    child.transform.SetParent(root.transform, false);
-                    child.transform.localPosition = new Vector3(created % 160, created / 160, (created % 7) * .01f);
-                    var filter = child.AddComponent<MeshFilter>(); filter.sharedMesh = mesh; filters.Add(filter);
-                    child.AddComponent<MeshRenderer>().sharedMaterial = material;
+                    if (IsBigBuildings)
+                    {
+                        // Separate parents prevent equal LOD0 names in different FBX
+                        // files becoming an artificial ambiguous foliage LOD family.
+                        var placement = new GameObject("Replay source " + created) { hideFlags = HideFlags.HideAndDontSave };
+                        placement.transform.SetParent(root.transform, false);
+                        child.transform.SetParent(placement.transform, false);
+                        placement.transform.localPosition = BigBuildingsPosition(created);
+                        var slots = new Material[mesh.subMeshCount];
+                        for (int slot = 0; slot < slots.Length; slot++) slots[slot] = material;
+                        child.AddComponent<MeshRenderer>().sharedMaterials = slots;
+                    }
+                    else
+                    {
+                        child.transform.SetParent(root.transform, false);
+                        child.transform.localPosition = new Vector3(created % 160, created / 160, (created % 7) * .01f);
+                        child.AddComponent<MeshRenderer>().sharedMaterial = material;
+                    }
+                    var filter = child.AddComponent<MeshFilter>(); filter.sharedMesh = mesh; filters.Add(filter); filterSources.Add(mesh);
                     created++;
                 }
                 if (created == current.renderers) { current.sourceMeshes = inputs.Count; Change(Phase.Settle); }
@@ -364,20 +438,14 @@ public sealed class PreviewMemoryReplay : EditorWindow
             case Phase.SnapshotRebuilt:
                 Snapshot("after_rebuild_and_post_frames"); Change(Phase.StartCancel); break;
             case Phase.StartCancel:
-                viewport.InvalidateCaches(); adapter.Refresh(); Change(Phase.CancelBuild); break;
+                current.startCancelRequestMs = Timed(() => { viewport.InvalidateCaches(); adapter.Refresh(); });
+                Change(Phase.CancelBuild); break;
             case Phase.CancelBuild:
                 // A short worker may complete between editor updates. Record whether
                 // it was observed; never claim a worker cancellation if only the
                 // renderer reader was in flight at this point.
-                if (phaseUpdates < 2) break;
-                current.cancelWasPending = adapter.IsPending;
-                current.cancelPaintWorkerPending = adapter.PaintWorkerPending;
-                if (!current.cancelWasPending) throw new InvalidOperationException("Cancellation scenario missed the in-flight preview.");
-                CaptureTasks();
-                current.cancellationTasksObserved = cancelledTasks.Count;
-                drawing = false; items.Clear(); actionStarted = Now;
-                current.cancelCallMs = Timed(() => { adapter.CancelPreview(); viewport.InvalidateCaches(); });
-                Change(Phase.CancelDrain); break;
+                if (IsBigBuildings || phaseUpdates < 2) break;
+                CancelNow(); break;
             case Phase.CancelDrain:
                 if (!Quiet()) break;
                 current.cancelDrainMs = (Now - actionStarted) * 1000;
@@ -386,23 +454,10 @@ public sealed class PreviewMemoryReplay : EditorWindow
                 if (Now - phaseStart < config.postSeconds) break;
                 current.postCancelSeconds = Now - phaseStart; Change(Phase.StartClose); break;
             case Phase.StartClose:
-                drawing = true; adapter.Refresh(); Change(Phase.CloseBuild); break;
+                drawing = true; current.startCloseRequestMs = Timed(adapter.Refresh); Change(Phase.CloseBuild); break;
             case Phase.CloseBuild:
-                if (phaseUpdates < 2) break;
-                current.closeWasPending = adapter.IsPending;
-                if (!current.closeWasPending) throw new InvalidOperationException("Close scenario missed the in-flight preview.");
-                CaptureTasks();
-                drawing = false; items.Clear(); actionStarted = Now;
-                current.closeCallMs = Timed(() => {
-                    adapter.Close(); adapter = null;
-                    viewport.Dispose();
-                    if (pendingEncodings != null && pendingEncodings() > 0)
-                        throw new InvalidOperationException("Closing the viewport retained pending encodings.");
-                    // Diagnostic delegates must not keep a closed viewport/tool and
-                    // its large collection capacities alive during post-close GC.
-                    viewport = null; pendingEncodings = null;
-                });
-                Change(Phase.CloseDrain); break;
+                if (IsBigBuildings || phaseUpdates < 2) break;
+                CloseNow(); break;
             case Phase.CloseDrain:
                 if (!Quiet()) break;
                 current.closeDrainMs = (Now - actionStarted) * 1000;
@@ -413,11 +468,15 @@ public sealed class PreviewMemoryReplay : EditorWindow
             case Phase.SnapshotClosed:
                 var final = Snapshot("after_close_and_post_frames");
                 current.remainingPreviewMeshes = final.previewMeshCount;
+                current.remainingPreviewMaterials = final.previewMaterialCount;
+                current.remainingPreviewRenderTextures = final.previewRenderTextureCount;
                 current.queuesDrained = Quiet();
-                current.sourceReferencesUnchanged = true;
-                for (int i = 0; i < filters.Count; i++)
-                    if (!filters[i] || filters[i].sharedMesh != inputs[current.geometry == "unique" ? i : 0]) current.sourceReferencesUnchanged = false;
-                if (!current.sourceReferencesUnchanged) throw new InvalidOperationException("Preview changed a source MeshFilter.");
+                CheckSourceInvariants();
+                current.resourceAuditPassed = current.remainingPreviewMeshes == 0 && current.remainingPreviewMaterials == 0 &&
+                    current.remainingPreviewRenderTextures == 0;
+                if (!current.sourceReferencesUnchanged || !current.sourceReadabilityUnchanged)
+                    throw new InvalidOperationException("Preview changed a source reference, metadata or readability.");
+                if (!current.resourceAuditPassed) throw new InvalidOperationException("Closing retained owned preview resources.");
                 adapter = null; Change(Phase.Teardown); break;
             case Phase.Teardown:
                 int remaining = 64;
@@ -432,7 +491,7 @@ public sealed class PreviewMemoryReplay : EditorWindow
                 while (inputs.Count > 0 && remaining-- > 0)
                 {
                     int last = inputs.Count - 1;
-                    if (inputs[last]) Object.DestroyImmediate(inputs[last]);
+                    if (ownedInputs.Remove(inputs[last]) && inputs[last]) Object.DestroyImmediate(inputs[last]);
                     inputs.RemoveAt(last);
                 }
                 if (inputs.Count > 0) break;
@@ -441,7 +500,7 @@ public sealed class PreviewMemoryReplay : EditorWindow
                 Change(Phase.FinishCase); break;
             case Phase.FinishCase:
                 SaveCase();
-                if (++caseIndex == config.rendererCounts.Length * 4) Finish();
+                if (++caseIndex == CaseCount) Finish();
                 else BeginCase();
                 break;
         }
@@ -467,6 +526,41 @@ public sealed class PreviewMemoryReplay : EditorWindow
         return cancelledTasks.Count == 0 && pending() == 0 && destroying() == 0 && activeWorkers() <= 0 && clients() <= 0 &&
             (pendingEncodings == null || pendingEncodings() <= 0) &&
             (adapter == null || !adapter.IsPending);
+    }
+
+    void CancelNow()
+    {
+        current.cancelWasPending = adapter.IsPending;
+        current.cancelPaintWorkerPending = adapter.PaintWorkerPending;
+        if (!current.cancelWasPending) throw new InvalidOperationException("Cancellation scenario missed the in-flight preview.");
+        CaptureTasks();
+        current.cancellationTasksObserved = cancelledTasks.Count;
+        drawing = false; items.Clear(); actionStarted = Now;
+        current.cancelCallMs = Timed(() => { adapter.CancelPreview(); viewport.InvalidateCaches(); });
+        Change(Phase.CancelDrain);
+    }
+
+    void CloseNow()
+    {
+        current.closeWasPending = adapter.IsPending;
+        if (!current.closeWasPending) throw new InvalidOperationException("Close scenario missed the in-flight preview.");
+        // Refresh can create new layer materials after the last full snapshot.
+        // Capture these few lifetime objects before disposal, outside the timed
+        // action. Skip all large mesh/work dictionaries and label the boundary.
+        closeAuditBoundary = true; boundaryFrames = Math.Max(boundaryFrames, 2);
+        current.preCloseResourceAuditMs = Timed(() => CaptureViewportResourceIds(false));
+        CaptureTasks();
+        drawing = false; items.Clear(); actionStarted = Now;
+        current.closeCallMs = Timed(() => {
+            adapter.Close(); adapter = null;
+            viewport.Dispose();
+            if (pendingEncodings != null && pendingEncodings() > 0)
+                throw new InvalidOperationException("Closing the viewport retained pending encodings.");
+            // Keep only IDs for the resource audit, never references which would
+            // keep a closed viewport/tool and its collection capacities alive.
+            viewport = null; pendingEncodings = null;
+        });
+        Change(Phase.CloseDrain);
     }
 
     void CaptureTasks()
@@ -538,8 +632,134 @@ public sealed class PreviewMemoryReplay : EditorWindow
         // array per input. Unity copies the data into each genuinely distinct mesh.
         float stretch = 1 + identity * .000001f;
         for (int i = 0; i < gridVertices.Length; i++) gridVertices[i] = new Vector3(gridUv[i].x * .8f * stretch, gridUv[i].y * .8f, 0);
-        return new Mesh { name = "Replay input " + identity, hideFlags = HideFlags.HideAndDontSave,
+        var mesh = new Mesh { name = "Replay input " + identity, hideFlags = HideFlags.HideAndDontSave,
             vertices = gridVertices, normals = gridNormals, uv = gridUv, triangles = gridTriangles };
+        ownedInputs.Add(mesh);
+        if (current.readability == "unreadable")
+        {
+            mesh.UploadMeshData(true);
+            if (mesh.isReadable) throw new InvalidOperationException("Unreadable fixture retained readable CPU mesh data.");
+        }
+        return mesh;
+    }
+
+    void AddInput(Mesh mesh)
+    {
+        inputs.Add(mesh); inputReadability.Add(mesh, mesh.isReadable); inputMeshNames.Add(mesh.name);
+        if (mesh.isReadable) current.readableSourceMeshes++; else current.unreadableSourceMeshes++;
+        current.totalSourceVertices += mesh.vertexCount;
+        for (int sub = 0; sub < mesh.subMeshCount; sub++)
+            if (mesh.GetTopology(sub) == MeshTopology.Triangles) current.totalSourceTriangleIndices += mesh.GetIndexCount(sub);
+    }
+
+    void LoadBigBuildingsSources()
+    {
+        if (config.bigBuildingsAssets == null || config.bigBuildingsAssets.Length == 0) return;
+        var naming = Find("MeshNaming") ?? throw new MissingMemberException("MeshNaming");
+        var isCollision = (Func<string, bool>)Delegate.CreateDelegate(typeof(Func<string, bool>), naming.GetMethod("IsCollision", Static));
+        var lodIndex = (Func<string, int>)Delegate.CreateDelegate(typeof(Func<string, int>), naming.GetMethod("LodIndex", Static));
+        readableMeshMethod = Find("MeshAccess")?.GetMethod("Readable", Static, null,
+            new[] { typeof(Mesh), typeof(bool).MakeByRefType(), typeof(bool) }, null)
+            ?? throw new MissingMemberException("MeshAccess.Readable");
+        string project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+        string fixture = Path.GetFullPath(Path.Combine(Application.dataPath, "BigBuildingsFixture")) + Path.DirectorySeparatorChar;
+        var paths = (string[])config.bigBuildingsAssets.Clone();
+        Array.Sort(paths, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in paths)
+        {
+            if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/BigBuildingsFixture/", StringComparison.Ordinal) ||
+                !Path.GetFullPath(Path.Combine(project, path)).StartsWith(fixture, StringComparison.OrdinalIgnoreCase) ||
+                !(path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".obj", StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("BigBuildings input must be a copied FBX/OBJ under Assets/BigBuildingsFixture: " + path);
+            if (!seen.Add(path)) throw new ArgumentException("Duplicate BigBuildings asset path: " + path);
+            var records = new List<KeyValuePair<Mesh, SourceMeshInfo>>();
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+            {
+                if (!(asset is Mesh mesh)) continue;
+                if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long fileId))
+                    throw new InvalidOperationException("Imported mesh has no GUID/FileID: " + path + " / " + mesh.name);
+                var info = new SourceMeshInfo { assetPath = path, guid = guid, localFileId = fileId, name = mesh.name,
+                    readable = mesh.isReadable, vertices = mesh.vertexCount, submeshes = mesh.subMeshCount,
+                    positionAttribute = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Position),
+                    normalAttribute = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Normal),
+                    indexCounts = new long[mesh.subMeshCount], topologies = new string[mesh.subMeshCount] };
+                bool triangles = false, otherTopology = false;
+                for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                {
+                    var topology = mesh.GetTopology(sub);
+                    info.indexCounts[sub] = mesh.GetIndexCount(sub); info.topologies[sub] = topology.ToString();
+                    if (info.indexCounts[sub] == 0) continue;
+                    if (topology == MeshTopology.Triangles) triangles = true; else otherTopology = true;
+                }
+                if (mesh.vertexCount == 0 || !info.positionAttribute) info.exclusionReason = "empty_or_missing_position";
+                else if (isCollision(mesh.name)) info.exclusionReason = "collision_mesh";
+                else if (lodIndex(mesh.name) > 0) info.exclusionReason = "higher_lod";
+                else if (!triangles || otherTopology) info.exclusionReason = "no_triangles_or_mixed_topology";
+                else info.included = true;
+                records.Add(new KeyValuePair<Mesh, SourceMeshInfo>(mesh, info));
+            }
+            records.Sort((a, b) => {
+                int order = a.Value.localFileId.CompareTo(b.Value.localFileId);
+                return order != 0 ? order : StringComparer.Ordinal.Compare(a.Value.name, b.Value.name);
+            });
+            if (records.Count == 0) throw new InvalidOperationException("No mesh subassets were imported from " + path);
+            foreach (var pair in records)
+            {
+                importedMeshes.Add(pair.Key); result.bigBuildingsSources.Add(pair.Value);
+                if (!pair.Value.included) continue;
+                bigBuildingsMeshes.Add(pair.Key);
+                var size = pair.Key.bounds.size;
+                bigBuildingsSpacing = Mathf.Max(bigBuildingsSpacing, Mathf.Max(size.x, Mathf.Max(size.y, size.z)) * 1.2f);
+            }
+        }
+        if (bigBuildingsMeshes.Count == 0) throw new InvalidOperationException("BigBuildings has no eligible LOD0/unmarked triangle meshes; see source inventory.");
+    }
+
+    Mesh BigBuildingsInput(int index)
+    {
+        var original = bigBuildingsMeshes[index];
+        if (current.readability == "imported") return original;
+        // Use the same MeshAccess implementation present in both revisions for
+        // setup, outside measured phases, without changing a ModelImporter.
+        var arguments = new object[] { original, false, true };
+        var readable = (Mesh)readableMeshMethod.Invoke(null, arguments);
+        var copy = (bool)arguments[1] ? readable : Object.Instantiate(readable);
+        ownedInputs.Add(copy);
+        copy.name = original.name; copy.hideFlags = HideFlags.HideAndDontSave;
+        copy.UploadMeshData(true);
+        if (copy.isReadable) throw new InvalidOperationException("BigBuildings unreadable copy is still readable: " + original.name);
+        return copy;
+    }
+
+    Vector3 BigBuildingsPosition(int index)
+    {
+        int columns = Mathf.CeilToInt(Mathf.Sqrt(bigBuildingsMeshes.Count));
+        return new Vector3(index % columns, index / columns, 0) * bigBuildingsSpacing;
+    }
+
+    void CheckSourceInvariants()
+    {
+        current.sourceReferencesUnchanged = filters.Count == filterSources.Count;
+        for (int i = 0; i < filters.Count; i++)
+            if (!filters[i] || i >= filterSources.Count || filters[i].sharedMesh != filterSources[i]) current.sourceReferencesUnchanged = false;
+        current.sourceReadabilityUnchanged = true;
+        foreach (var pair in inputReadability)
+            if (!pair.Key || pair.Key.isReadable != pair.Value) current.sourceReadabilityUnchanged = false;
+        for (int i = 0; i < importedMeshes.Count; i++)
+        {
+            var mesh = importedMeshes[i]; var info = result.bigBuildingsSources[i];
+            if (!mesh) { current.sourceReferencesUnchanged = current.sourceReadabilityUnchanged = false; continue; }
+            if (mesh.isReadable != info.readable) current.sourceReadabilityUnchanged = false;
+            if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long fileId) ||
+                guid != info.guid || fileId != info.localFileId || AssetDatabase.GetAssetPath(mesh) != info.assetPath ||
+                mesh.name != info.name || mesh.vertexCount != info.vertices || mesh.subMeshCount != info.submeshes)
+                current.sourceReferencesUnchanged = false;
+            else
+                for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                    if (mesh.GetIndexCount(sub) != info.indexCounts[sub] || mesh.GetTopology(sub).ToString() != info.topologies[sub])
+                        current.sourceReferencesUnchanged = false;
+        }
     }
 
     ResourceSnapshot Snapshot(string label)
@@ -551,21 +771,33 @@ public sealed class PreviewMemoryReplay : EditorWindow
             unityAllocated = Profiler.GetTotalAllocatedMemoryLong(), unityReserved = Profiler.GetTotalReservedMemoryLong() };
         try
         {
+            CaptureViewportResourceIds();
             var names = new Dictionary<string, int>();
             foreach (var mesh in Resources.FindObjectsOfTypeAll<Mesh>())
             {
                 snapshot.allMeshCount++;
                 long bytes = Profiler.GetRuntimeMemorySizeLong(mesh); snapshot.allMeshRuntimeBytes += bytes;
                 if (initialMeshes.Contains(mesh.GetInstanceID())) continue;
-                bool previewName = mesh.name.StartsWith("Replay input ", StringComparison.Ordinal) ||
+                bool previewName = ownedPreviewMeshes.Contains(mesh.GetInstanceID()) || IsInputDerivedName(mesh.name) ||
                     mesh.name.StartsWith("Foliage selection mask", StringComparison.Ordinal) ||
-                    mesh.name == "Preview line ribbons" || mesh.name == "MeshLab point sprites";
+                    mesh.name == "Preview line ribbons" || mesh.name == "MeshLab point sprites" ||
+                    mesh.name == "Viewport geometry boundaries" || mesh.name == "Viewport vertices" ||
+                    mesh.name == "Viewport polygon highlight";
                 if (!previewName) { snapshot.newOtherMeshCount++; continue; }
+                ownedPreviewMeshes.Add(mesh.GetInstanceID());
                 snapshot.previewMeshCount++; snapshot.previewMeshRuntimeBytes += bytes;
                 names.TryGetValue(mesh.name, out int count); names[mesh.name] = count + 1;
             }
-            snapshot.materialCount = Resources.FindObjectsOfTypeAll<Material>().Length;
-            snapshot.renderTextureCount = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            foreach (var value in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                snapshot.materialCount++;
+                if (ownedPreviewMaterials.Contains(value.GetInstanceID())) snapshot.previewMaterialCount++;
+            }
+            foreach (var value in Resources.FindObjectsOfTypeAll<RenderTexture>())
+            {
+                snapshot.renderTextureCount++;
+                if (ownedPreviewTextures.Contains(value.GetInstanceID()) || value.name == "MeshViewport3D frame") snapshot.previewRenderTextureCount++;
+            }
             foreach (var pair in names)
             {
                 if (snapshot.previewNames.Count == 32) { snapshot.previewNames.Add("Additional names omitted; total counts remain complete."); break; }
@@ -579,6 +811,45 @@ public sealed class PreviewMemoryReplay : EditorWindow
             return snapshot;
         }
         finally { snapshot.scanMs = Milliseconds(Stopwatch.GetTimestamp() - begin); instrumenting = false; }
+    }
+
+    bool IsInputDerivedName(string name)
+    {
+        if (inputMeshNames.Contains(name) || name.StartsWith("Replay input ", StringComparison.Ordinal)) return true;
+        int suffix = name.LastIndexOf('_');
+        return suffix > 0 && inputMeshNames.Contains(name.Substring(0, suffix));
+    }
+
+    void CaptureViewportResourceIds(bool includeMeshCaches = true)
+    {
+        if (viewport == null) return;
+        // IDs preserve the ownership evidence without retaining closed objects.
+        // Reflection runs only at explicitly labelled snapshot boundaries.
+        foreach (var field in typeof(MeshViewport3D).GetFields(Instance))
+        {
+            if (!includeMeshCaches && field.FieldType != typeof(Material) && field.FieldType != typeof(RenderTexture) &&
+                field.Name != "materialLayerMaterials") continue;
+            var value = field.GetValue(viewport);
+            CaptureOwnedObject(value);
+            if (value is IDictionary dictionary)
+                foreach (DictionaryEntry entry in dictionary)
+                {
+                    CaptureOwnedObject(entry.Value);
+                    if (entry.Value == null || entry.Value is Object) continue;
+                    // A WirePreview wraps its owned Mesh; do not recurse into
+                    // worker state or into source assets and arbitrary tools.
+                    var meshField = entry.Value.GetType().GetField("mesh", Instance);
+                    if (meshField != null && meshField.FieldType == typeof(Mesh)) CaptureOwnedObject(meshField.GetValue(entry.Value));
+                }
+        }
+    }
+
+    void CaptureOwnedObject(object value)
+    {
+        if (!(value is Object asset) || !asset || AssetDatabase.Contains(asset)) return;
+        if (asset is Mesh mesh && !initialMeshes.Contains(mesh.GetInstanceID())) ownedPreviewMeshes.Add(mesh.GetInstanceID());
+        else if (asset is Material) ownedPreviewMaterials.Add(asset.GetInstanceID());
+        else if (asset is RenderTexture) ownedPreviewTextures.Add(asset.GetInstanceID());
     }
 
     void SaveCase()
@@ -658,7 +929,8 @@ public sealed class PreviewMemoryReplay : EditorWindow
         adapter = null; viewport?.Dispose(); viewport = null; pendingEncodings = null;
         foreach (var counter in counters) counter.Dispose(); counters.Clear();
         if (root) Object.DestroyImmediate(root); root = null;
-        foreach (var mesh in inputs) if (mesh) Object.DestroyImmediate(mesh); inputs.Clear();
+        foreach (var mesh in ownedInputs) if (mesh) Object.DestroyImmediate(mesh);
+        ownedInputs.Clear(); inputs.Clear(); filterSources.Clear(); inputReadability.Clear();
         if (material) Object.DestroyImmediate(material); material = null;
         if (scene.IsValid()) EditorSceneManager.ClosePreviewScene(scene); scene = default;
         RestorePreference(FoliagePrefs, foliagePreferences); RestorePreference(RemeshPrefs, remeshPreferences);
