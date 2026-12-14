@@ -109,8 +109,8 @@ namespace SashaRX.UnityMeshLab
                 if (!Within(point))
                     continue;
                 byRenderer.TryGetValue(renderer, out var parts);
-                string group = parts != null && parts.Count > 0 ? sources[parts[0]].group : null;
-                string key = !string.IsNullOrEmpty(group) ? "g:" + group : "n:" + name;
+                string group = parts != null && parts.Count > 0 ? GroupKey(sources[parts[0]]) : null;
+                string key = group != null ? "g:" + group : "n:" + name;
                 if (!kept.TryGetValue(key, out var objectPoints))
                     kept[key] = objectPoints = (new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), ObjectMerge), new List<ProbeReceiver>());
                 ProbeReceiver receiver;
@@ -130,26 +130,33 @@ namespace SashaRX.UnityMeshLab
             return receivers;
         }
 
+        // One object of the geometry: its group's name and where its box stands (centimetres), so two windows of one name far
+        // apart are two objects, each its own geometry and no other's (null: in no group).
+        private static string GroupKey(ProbeGeometrySource source) =>
+            string.IsNullOrEmpty(source.group) ? null
+                : $"{source.group}@{Mathf.RoundToInt(source.groupBounds.center.x * 100f)},{Mathf.RoundToInt(source.groupBounds.center.y * 100f)},{Mathf.RoundToInt(source.groupBounds.center.z * 100f)}";
+
         // The rest of each receiver's object: its other parts in the same group of the geometry (a door's glass, a window's
         // frame, a car's other windows), a group no larger than an object and with no architecture in it.
         private static void AddOwnGroups(List<ProbeReceiver> receivers, IReadOnlyList<ProbeGeometrySource> sources)
         {
-            var byGroup = new Dictionary<string, List<int>>();
-            var notObject = new HashSet<string>();
+            var byGroup = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            var notObject = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < sources.Count; i++)
             {
                 var source = sources[i];
-                if (string.IsNullOrEmpty(source.group))
+                string key = GroupKey(source);
+                if (key == null)
                     continue;
                 if (source.architecture || source.groupSize > OwnGroupSize)
-                    notObject.Add(source.group);
-                if (!byGroup.TryGetValue(source.group, out var list))
-                    byGroup[source.group] = list = new List<int>();
+                    notObject.Add(key);
+                if (!byGroup.TryGetValue(key, out var list))
+                    byGroup[key] = list = new List<int>();
                 list.Add(i);
             }
             foreach (var receiver in receivers)
             {
-                var groups = receiver.own.Select(index => sources[index].group).Where(group => !string.IsNullOrEmpty(group) && !notObject.Contains(group)).Distinct().ToList();
+                var groups = receiver.own.Select(index => GroupKey(sources[index])).Where(group => group != null && !notObject.Contains(group)).Distinct().ToList();
                 foreach (string group in groups)
                     receiver.own.UnionWith(byGroup[group]);
             }
