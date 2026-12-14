@@ -68,6 +68,19 @@ namespace SashaRX.UnityMeshLab
         PivotTarget target;
         string noTarget;
         bool stale = true;
+        // An editor event (selection, hierarchy, a hub refresh) that may or may not touch the target: the tab looks
+        // whether what the read depends on changed (ReadSignature, a few microseconds a node) before it reads again.
+        bool maybeStale;
+        long readFor;
+        // A change seen and not yet read: its signature, and until when the read waits for more changes (a drag in the
+        // Scene view) to stop. Only a new change (another signature) moves the wait on; a repaint does not.
+        bool pending;
+        long pendingFor;
+        double settleUntil;
+        const double SettleSeconds = 0.3;
+        // Each mesh's points as last read, kept while the model's file, its import settings and the mesh stand as they were.
+        readonly Dictionary<Mesh, (Vector3[] points, int triangles, int stamp)> meshReads = new Dictionary<Mesh, (Vector3[], int, int)>();
+        (GameObject model, long file) meshReadsFor;
         Vector3[] boundsPoints = Array.Empty<Vector3>();
         readonly List<Vector3> boundsEdges = new List<Vector3>();
         // The picked node's box of least volume (Find Least Box), in its space; while set, the box points and edges are its.
@@ -132,6 +145,7 @@ namespace SashaRX.UnityMeshLab
         {
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
+            UpdateHook(Settled, false);
             SceneVisibilityManager.visibilityChanged -= Repaint;
             ShowUnityTools();
             SaveWindowPreferences();
@@ -140,11 +154,19 @@ namespace SashaRX.UnityMeshLab
 
         protected override void OnClosing()
         {
+            UpdateHook(Settled, false);
             DropElements();
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
             SceneVisibilityManager.visibilityChanged -= Repaint;
             ShowUnityTools();
+        }
+
+        // EditorApplication.update is a static delegate field: set from a static method, as the selection's is.
+        static void UpdateHook(EditorApplication.CallbackFunction handler, bool on)
+        {
+            EditorApplication.update -= handler;
+            if (on) EditorApplication.update += handler;
         }
 
         // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
@@ -154,13 +176,147 @@ namespace SashaRX.UnityMeshLab
             if (on) Selection.selectionChanged += handler;
         }
 
-        public override void OnRefresh() => MarkStale();
-
-        void MarkStale()
+        // The hub's refresh (the model changed, an undo or redo): read anew, whatever the signature says.
+        public override void OnRefresh()
         {
+            // The model changed through Mesh Lab (a mesh swapped or edited, a write, an undo): its points are read again, not
+            // taken from the cache, whose stamp cannot see an edit that keeps a mesh's vertex count and bounds.
+            meshReads.Clear();
             stale = true;
             Repaint();
             SceneView.RepaintAll();
+        }
+
+        void MarkStale()
+        {
+            maybeStale = true;
+            Repaint();
+            SceneView.RepaintAll();
+        }
+
+        // After an editor event: read again only what changed. The same instance with every node, mesh and placement
+        // as read keeps its read (another object moved, the instance itself moved: its read is in its own space);
+        // one that changes again and again (dragged) is read once the changes stop, never in every frame of a drag.
+        void Recheck()
+        {
+            maybeStale = false;
+            var selected = SelectedObject();
+            var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
+            // Another instance or model, or the model's file moved (its object kept): read anew.
+            if (instance == null || target == null || target.instance != instance || target.model != model
+                || !string.Equals(target.fbxPath, fbxPath, StringComparison.Ordinal))
+            {
+                ReadTarget(selected, instance, model, fbxPath, why);
+                return;
+            }
+            long signature = ReadSignature(instance, model, fbxPath);
+            if (signature == readFor)
+            {
+                // As read (or changed and back again, an undone drag): nothing to read.
+                pending = false;
+                UpdateHook(Settled, false);
+                PickSelected(selected, target.nodes[edited].path);
+                return;
+            }
+            // Changed: read once no change came for SettleSeconds, the old read shown meanwhile.
+            if (pending && signature == pendingFor) return;
+            pending = true;
+            pendingFor = signature;
+            settleUntil = EditorApplication.timeSinceStartup + SettleSeconds;
+            WaitToSettle();
+        }
+
+        // Rechecks once no change came for SettleSeconds (EditorApplication.update only while waiting).
+        void WaitToSettle()
+        {
+            UpdateHook(Settled, true);
+        }
+
+        void Settled()
+        {
+            if (EditorApplication.timeSinceStartup < settleUntil) return;
+            UpdateHook(Settled, false);
+            if (!pending) return;
+            var selected = SelectedObject();
+            var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
+            ReadTarget(selected, instance, model, fbxPath, why);
+            Repaint();
+            SceneView.RepaintAll();
+        }
+
+        // What a read of the instance depends on, as one number: the model and its file, the sidecar, Prefab Mode,
+        // and every node of the instance (its parent, name and placement in the instance's space, its mesh, whether
+        // the mesh holds unsaved changes, its materials). Nothing of it is read from a mesh's data.
+        internal static long ReadSignature(Transform instance, GameObject model, string fbxPath)
+        {
+            var h = new SignatureHash();
+            h.Add(instance.GetInstanceID());
+            h.Add(model.GetInstanceID());
+            h.Add(StringComparer.Ordinal.GetHashCode(fbxPath ?? ""));
+            h.Add(FileTicks(fbxPath));
+            // The import settings live in the .meta: a new scale factor or compression reimports other points.
+            h.Add(FileTicks(fbxPath + ".meta"));
+            h.Add(FileTicks(SidecarStore.PathFor(fbxPath)));
+            h.Add(PivotMove.StageBlock() != null ? 1 : 0);
+            foreach (var t in instance.GetComponentsInChildren<Transform>(true))
+                h.AddNode(t, t != instance);
+            return h.Value;
+        }
+
+        // The signature's arithmetic: each value folded in turn into one number.
+        struct SignatureHash
+        {
+            long value;
+            bool started;
+
+            public long Value => value;
+
+            public void Add(long next)
+            {
+                if (!started) { value = 17; started = true; }
+                value = unchecked(value * 1000003 + next);
+            }
+
+            // A node: its identity, parent and name, its own local placement exactly as stored (the chain of them is
+            // its placement in the instance's space, with no world-space round trip to round them; the instance root's
+            // own left out), each component on its own (a float's hash is its bits: a vector's own hash folds signs
+            // away), its mesh and the mesh's revision, its materials.
+            public void AddNode(Transform t, bool placement)
+            {
+                Add(t.GetInstanceID());
+                Add(t.parent != null ? t.parent.GetInstanceID() : 0);
+                Add(StringComparer.Ordinal.GetHashCode(t.name));
+                if (placement)
+                {
+                    var p = t.localPosition; var r = t.localRotation; var sc = t.localScale;
+                    Add(p.x.GetHashCode()); Add(p.y.GetHashCode()); Add(p.z.GetHashCode());
+                    Add(r.x.GetHashCode()); Add(r.y.GetHashCode()); Add(r.z.GetHashCode()); Add(r.w.GetHashCode());
+                    Add(sc.x.GetHashCode()); Add(sc.y.GetHashCode()); Add(sc.z.GetHashCode());
+                }
+                AddMesh(t.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null);
+                AddMesh(t.TryGetComponent<SkinnedMeshRenderer>(out var skinned) ? skinned.sharedMesh : null);
+                if (!t.TryGetComponent<Renderer>(out var renderer)) return;
+                foreach (var material in renderer.sharedMaterials) Add(material != null ? material.GetInstanceID() : 0);
+            }
+
+            // A mesh and its revision (dirty count, vertex count, bounds: all cheap to read), so a second edit of a dirty mesh or one
+            // the Mesh API made without marking it counts too.
+            void AddMesh(Mesh mesh)
+            {
+                Add(mesh != null ? mesh.GetInstanceID() : 0);
+                Add(mesh != null ? PivotMove.Stamp(mesh) : 0);
+            }
+        }
+
+        static long FileTicks(string path)
+            => !string.IsNullOrEmpty(path) && System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path).Ticks : 0;
+
+        GameObject SelectedObject()
+        {
+            var selected = Selection.activeGameObject;
+            if (selected == null && Context != null)
+                selected = Context.LodGroup != null ? Context.LodGroup.gameObject : Context.StandaloneRoot;
+            return selected;
         }
 
         // ── Preferences ──
@@ -190,13 +346,18 @@ namespace SashaRX.UnityMeshLab
 
         void ReadTarget()
         {
-            stale = false;
+            var selected = SelectedObject();
+            var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
+            ReadTarget(selected, instance, model, fbxPath, why);
+        }
+
+        void ReadTarget(GameObject selected, Transform instance, GameObject model, string fbxPath, string why)
+        {
+            stale = maybeStale = pending = false;
+            UpdateHook(Settled, false);
+            noTarget = why;
             hoverVertex = hoverBounds = previewHover = previewNode = -1;
             previewDragging = false;
-            var selected = Selection.activeGameObject;
-            if (selected == null && Context != null)
-                selected = Context.LodGroup != null ? Context.LodGroup.gameObject : Context.StandaloneRoot;
-            var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out noTarget);
             if (instance == null)
             {
                 target = null;
@@ -208,14 +369,35 @@ namespace SashaRX.UnityMeshLab
             // The same model again (after a write, a refresh) keeps the node and the point being placed; another starts at its root's pivot.
             bool same = target != null && target.instance == instance && target.model == model;
             string editedPath = same && edited < target.nodes.Count ? target.nodes[edited].path : "";
-            target = PivotMove.Read(instance, model, fbxPath);
+            long file = FileTicks(fbxPath) * 31 + FileTicks(fbxPath + ".meta");
+            if (meshReadsFor.model != model || meshReadsFor.file != file)
+            {
+                meshReads.Clear();
+                meshReadsFor = (model, file);
+            }
+            target = PivotMove.Read(instance, model, fbxPath, meshReads);
+            readFor = ReadSignature(instance, model, fbxPath);
             ReadHierarchy();
             if (!same) resultLine = null;
             ReadDraft();
-            // An object of the instance selected in the Hierarchy picks its node; otherwise the node stays.
-            int picked = selected != null ? target.nodes.FindIndex(n => n.shownAt == selected.transform) : -1;
-            if (picked < 0) picked = Math.Max(0, target.nodes.FindIndex(n => n.path == editedPath));
+            int picked = Picked(selected, editedPath);
             if (!same || picked != edited) pivot = Vector3.zero;
+            Edit(picked);
+        }
+
+        // An object of the instance selected in the Hierarchy picks its node; otherwise the node stays.
+        int Picked(GameObject selected, string editedPath)
+        {
+            int picked = selected != null ? target.nodes.FindIndex(n => n.shownAt == selected.transform) : -1;
+            return picked >= 0 ? picked : Math.Max(0, target.nodes.FindIndex(n => n.path == editedPath));
+        }
+
+        // The read stands: only the picked node may follow the selection.
+        void PickSelected(GameObject selected, string editedPath)
+        {
+            int picked = Picked(selected, editedPath);
+            if (picked == edited) return;
+            pivot = Vector3.zero;
             Edit(picked);
         }
 
@@ -330,6 +512,7 @@ namespace SashaRX.UnityMeshLab
         {
             RestorePreferences();
             if (stale) ReadTarget();
+            else if (maybeStale) Recheck();
             if (target == null || target.instance == null)
             {
                 UiEmptyState.Draw("No model selected",
@@ -815,6 +998,7 @@ namespace SashaRX.UnityMeshLab
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
@@ -883,6 +1067,7 @@ namespace SashaRX.UnityMeshLab
             if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
@@ -950,6 +1135,7 @@ namespace SashaRX.UnityMeshLab
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
@@ -1015,6 +1201,7 @@ namespace SashaRX.UnityMeshLab
             if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
@@ -1026,7 +1213,7 @@ namespace SashaRX.UnityMeshLab
         void StartMerge(int kept, List<int> others)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (target == null || draft == null || kept <= 0 || kept >= target.nodes.Count || others.Any(o => o <= 0 || o >= target.nodes.Count)) return;
+            if (target == null || draft == null || ReadingBlockedBy != null || JobBlockedBy != null || kept <= 0 || kept >= target.nodes.Count || others.Any(o => o <= 0 || o >= target.nodes.Count)) return;
             var root = target.nodes[0].model;
             string modelPath = target.fbxPath, name = target.nodes[kept].name;
             string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
@@ -1067,12 +1254,16 @@ namespace SashaRX.UnityMeshLab
             "all edits succeed; preserving a renamed mesh's ID may need one additional final import. A step refused before writing leaves the whole " +
             "FBX unchanged; an error after the write (in the import or the rebind) is reported as such, the FBX already changed. The file cannot be undone.";
 
+        // A change not read yet: every write takes the model's space of the last read, so each waits for the next read.
+        string ReadingBlockedBy => stale || maybeStale || pending ? "The model changed: reading it again" : null;
+
         string HierarchyBlockedBy()
         {
             if (!draft.Changed) return "Edit the hierarchy first: drag a node, rename one or add an empty node";
             if (renaming >= 0) return "Finish the name being typed";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             draft.Steps(out string refusal);
@@ -1235,6 +1426,7 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
+            if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
             if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
             if (PivotMove.IsNoMove(pivot, Bounds)) return "Pick the new pivot first: click a point in the 3D view or the Scene view";
@@ -1304,7 +1496,10 @@ namespace SashaRX.UnityMeshLab
 
         // ── Mesh Lab's 3D view: the model as the instance shows it, in the instance root's space ──
 
-        bool Ready => target != null && target.instance != null && !stale;
+        bool Ready => Shown && !maybeStale && !pending;
+        // The last read stays drawn in the 3D view while a change settles: dropping it would show the context's meshes
+        // for a moment on every drag. Only taking input waits for the read to catch up (Ready).
+        bool Shown => target != null && target.instance != null && !stale;
 
         // The instance's object of each model node, for the meshes the 3D view shows: a node hidden by its eye is left out there too.
         readonly Dictionary<Transform, GameObject> shownObjects = new Dictionary<Transform, GameObject>();
@@ -1312,7 +1507,7 @@ namespace SashaRX.UnityMeshLab
 
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
-            if (!Ready) return false;
+            if (!Shown) return false;
             if (shownObjectsFor != target)
             {
                 shownObjectsFor = target;
@@ -1336,7 +1531,7 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDraw3D(MeshViewport3D view)
         {
-            if (!Ready) return;
+            if (!Shown) return;
             DrawElementsIn3D(view);
             var identity = Matrix4x4.identity;
             var frame = Frame;
