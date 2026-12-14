@@ -124,7 +124,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The rooms the job that read a scope read with it (ProbeSceneCapture.ZoneBoxes and the rooms' keys, a walk over the scene
-        // each): the room list's next reading of that scope takes them instead of walking the scene in a frame.
+        // each): the room list's next reading of that scope takes them instead of walking the scene in a frame. The boxes are of
+        // every room, the calculation's volume or not: the list keeps those in it, the found rooms are kept out of all (zoneOwners).
         sealed class ZoneRead
         {
             public ProbeAreaScope scope;
@@ -141,7 +142,7 @@ namespace SashaRX.UnityMeshLab
             var rules = ProjectRules.WithAreas(scope);
             List<(Transform zone, Bounds bounds)> boxes = null;
             List<Transform> objects = null;
-            using (var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => boxes = read))
+            using (var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => boxes = read, withinVolume: false))
             {
                 while (steps.MoveNext())
                     yield return .5f * steps.Current;

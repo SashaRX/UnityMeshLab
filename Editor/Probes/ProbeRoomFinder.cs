@@ -388,6 +388,44 @@ namespace SashaRX.UnityMeshLab
             return matches;
         }
 
+        // The rooms found that no room of the scene holds (MatchZones gave them no zone), in the calculation's volume (inVolume of
+        // the box's middle; null: everywhere) and out of every box given (excluded boxes, and the zones' own: a group zone's
+        // geometry is filed under it, so a room in its box has no architecture of its own): rooms the geometry has and no name gives, which a
+        // calculation takes as rooms all the same, each by the boxes of its shape. Their indices, in the rooms' order. Pure data.
+        public static List<int> Unnamed(IReadOnlyList<ProbeFoundRoom> rooms, IReadOnlyList<ProbeRoomZoneMatch> matches,
+            IEnumerable<Bounds> excluded = null, Func<Vector3, bool> inVolume = null)
+        {
+            var left = excluded != null ? excluded.ToList() : new List<Bounds>();
+            var unnamed = new List<int>();
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (i < matches.Count && matches[i].zone != null)
+                    continue;
+                // By the boxes of its shape, not the middle of its bounds (an L or U shaped room may have that in a neighbour's
+                // box, a room across a box's edge only a part in it): taken while most of its volume stands in the volume and
+                // out of every given box.
+                var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<Bounds>)rooms[i].Boxes : new[] { rooms[i].Box };
+                if (MostlyWhere(shape, middle => (inVolume == null || inVolume(middle)) && !left.Any(box => box.Contains(middle))))
+                    unnamed.Add(i);
+            }
+            return unnamed;
+        }
+
+        // Whether most of a shape's volume, box by box at each box's middle, is where `takes` says: the one test of a found
+        // room against a volume or boxes (Unnamed, and ProbeRun registering the rooms given by boxes), never its bounds' middle.
+        public static bool MostlyWhere(IEnumerable<Bounds> shape, Func<Vector3, bool> takes)
+        {
+            float whole = 0f, taken = 0f;
+            foreach (var part in shape)
+            {
+                float volume = part.size.x * part.size.y * part.size.z;
+                whole += volume;
+                if (takes(part.center))
+                    taken += volume;
+            }
+            return taken > whole * .5f;
+        }
+
         // The smallest zone box around a point, or null.
         static string SmallestZoneAt(List<KeyValuePair<string, Bounds>> boxes, Vector3 point)
         {
