@@ -466,7 +466,8 @@ namespace SashaRX.UnityMeshLab
                 layerPreviewOn = on;
                 if (on) ShowLayerPreview(); else RestoreLayerPreview();
             }
-            string blocked = layerColors == null || layerTask != null || layerDirty || layerRead != null ? "Wait for the stack to be worked out." : UiJob.BusyReason;
+            string blocked = layerColors == null || layerTask != null || layerDirty || layerRead != null || layerCheckDue
+                ? "Wait for the stack to be worked out." : UiJob.BusyReason;
             if (UiActions.Button("Apply to Mesh", "Write the stack into the meshes' vertex colours, with Undo. Overwrite FBX saves it.", UiRole.Apply, blocked))
                 ApplyLayers();
         }

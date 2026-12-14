@@ -650,9 +650,13 @@ namespace SashaRX.UnityMeshLab
 
             if (hierarchyMode)
             {
-                if (hierarchyRoot == null || hierarchyEntries.Count == 0)
+                // Another root is being read: the list shown is the old root's, and no command takes its meshes.
+                bool readingAnother = hierarchyRead != null && hierarchyReadRoot != hierarchyRoot;
+                if (hierarchyRoot == null || hierarchyEntries.Count == 0 || readingAnother)
                 {
-                    if (hierarchyRead != null) UiStatus.Line(UiState.Running, "Reading the root's meshes…");
+                    if (hierarchyRead != null)
+                        UiStatus.Line(UiState.Running, hierarchyReadRoot != null
+                            ? $"Reading the meshes under '{hierarchyReadRoot.name}'…" : "Reading the root's meshes…");
                     else UiEmptyState.Draw("No root selected", "Select a GameObject that has active MeshRenderers under it.");
                     return false;
                 }
