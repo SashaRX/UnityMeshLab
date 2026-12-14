@@ -183,7 +183,7 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="ids"/> (objects of the asset <paramref name="guid"/>) on an instance of it,
         /// directly or through a prefab built on such an instance.
         /// </summary>
-        internal static List<string> PlacementOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, PlacementOverrideIds);
+        internal static List<string> PlacementOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Placement);
 
         /// <summary>The IDs of <paramref name="guid"/>'s objects that <paramref name="text"/> names: an override's target, a reference, an object added to one.</summary>
         internal static IEnumerable<long> ReferencedIds(string text, string guid)
@@ -215,7 +215,7 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="guid"/>): override it, refer to it or add to it, directly or through a prefab
         /// built on an instance of it.
         /// </summary>
-        internal static List<string> References(string guid, IEnumerable<long> ids) => Using(guid, ids, ReferencedIds);
+        internal static List<string> References(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Reference);
 
         static readonly Regex ScaleOverride = new Regex(
             @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\b",
@@ -232,7 +232,7 @@ namespace SashaRX.UnityMeshLab
         /// The text assets under Assets/ that override the local scale of one of <paramref name="ids"/> (objects
         /// of the asset <paramref name="guid"/>) on an instance of it, directly or through a prefab built on one.
         /// </summary>
-        internal static List<string> ScaleOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, ScaleOverrideIds);
+        internal static List<string> ScaleOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Scale);
 
         static readonly Regex ScaleValue = new Regex(
             @"(target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\.[xyz]\s*\r?\n\s*value: )([^\r\n]*)",
@@ -341,7 +341,7 @@ namespace SashaRX.UnityMeshLab
         /// The text assets under Assets/ that add to one of <paramref name="ids"/> (objects of the asset
         /// <paramref name="guid"/>) on an instance of it, directly or through a prefab built on one.
         /// </summary>
-        internal static List<string> AddedTo(string guid, IEnumerable<long> ids) => Using(guid, ids, AddedToIds);
+        internal static List<string> AddedTo(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Added);
 
         /// <summary>The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/> themselves, not through another asset.</summary>
         internal static List<string> DirectUsers(string path) => DirectUsers(path, AssetDatabase.AssetPathToGUID(path));
@@ -363,7 +363,58 @@ namespace SashaRX.UnityMeshLab
                 .ToList();
         }
 
-        static List<string> Using(string guid, IEnumerable<long> ids, Func<string, string, IEnumerable<long>> idsIn)
+        /// <summary>How a file names an asset's objects, as <see cref="Using"/> looks for them.</summary>
+        internal enum Naming { Reference, Placement, Scale, Added }
+
+        internal static IEnumerable<long> IdsIn(Naming naming, string text, string guid)
+        {
+            switch (naming)
+            {
+                case Naming.Placement: return PlacementOverrideIds(text, guid);
+                case Naming.Scale: return ScaleOverrideIds(text, guid);
+                case Naming.Added: return AddedToIds(text, guid);
+                default: return ReferencedIds(text, guid);
+            }
+        }
+
+        /// <summary>The IDs every asset's objects are named by in <paramref name="text"/>, by the asset's GUID, in one pass
+        /// over it: what <see cref="IdsIn"/> answers for each GUID alone.</summary>
+        internal static Dictionary<string, long[]> AllIdsIn(Naming naming, string text)
+        {
+            var all = new Dictionary<string, List<long>>(StringComparer.Ordinal);
+            void Add(string guid, long id)
+            {
+                if (!all.TryGetValue(guid, out var ids)) all.Add(guid, ids = new List<long>());
+                ids.Add(id);
+            }
+            if (naming == Naming.Reference)
+            {
+                const string prefix = "fileID: ", needle = ", guid: ";
+                int at = 0;
+                while ((at = text.IndexOf(needle, at, StringComparison.Ordinal)) >= 0)
+                {
+                    int end = at, start = at, after = at + needle.Length;
+                    at = after;
+                    if (after + 32 > text.Length || !IsGuid(text, after)) continue;
+                    while (start > 0 && text[start - 1] >= '0' && text[start - 1] <= '9') start--;
+                    if (start >= end) continue;
+                    if (start > 0 && text[start - 1] == '-') start--;
+                    int before = start - prefix.Length;
+                    if (before >= 0 && string.CompareOrdinal(text, before, prefix, 0, prefix.Length) == 0
+                        && long.TryParse(text.Substring(start, end - start), out long id))
+                        Add(text.Substring(after, 32), id);
+                }
+            }
+            else
+            {
+                var regex = naming == Naming.Placement ? PlacementOverride : naming == Naming.Scale ? ScaleOverride : Added;
+                foreach (Match m in regex.Matches(text))
+                    if (long.TryParse(m.Groups[1].Value, out long id)) Add(m.Groups[2].Value, id);
+            }
+            return all.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal);
+        }
+
+        static List<string> Using(string guid, IEnumerable<long> ids, Naming naming)
         {
             var found = new SortedSet<string>(StringComparer.Ordinal);
             var read = For(guid);
@@ -383,8 +434,20 @@ namespace SashaRX.UnityMeshLab
                 foreach (string file in files)
                 {
                     string text = read != null ? read.Text(file) : File.ReadAllText(file);
-                    if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
-                    if (idsIn(text, source).Any(watched.Contains)) found.Add(file);
+                    IEnumerable<long> named;
+                    if (read != null)
+                    {
+                        // What the file names, worked out once per text (on the worker that read the project, ahead of
+                        // the plan): a level's scene searched again by each check held a main-thread step 60 ms.
+                        if (!read.Names(file, source)) continue;
+                        named = read.IdsIn(naming, file, source);
+                    }
+                    else
+                    {
+                        if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
+                        named = IdsIn(naming, text, source);
+                    }
+                    if (named.Any(watched.Contains)) found.Add(file);
                     if (!file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
                     var inner = InstanceIds(text, source, watched.ToDictionary(id => id, id => id));
                     // A file read through the project read has its GUID from there (no Unity call: a worker may ask).

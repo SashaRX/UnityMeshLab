@@ -734,7 +734,10 @@ namespace SashaRX.UnityMeshLab
 
             internal void Scan(CancellationToken token)
             {
-                if (ahead == null || project.files == null) return;
+                if (project.files == null) return;
+                // What the project's files name, worked out here rather than by the plan's checks on the main thread.
+                project.files.WorkOutNames(token);
+                if (ahead == null) return;
                 using (FileIdRebind.Use(project.files)) ahead.Scan(project.files, token);
             }
 
