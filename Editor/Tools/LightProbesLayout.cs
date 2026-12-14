@@ -306,6 +306,10 @@ namespace SashaRX.UnityMeshLab
             state.glassIsolates = UiFields.Check("Glass blocks light",
                 "On: glass is a wall for light (tinted, frosted glass); a glazed window gets no probes on its outer face. Off: clear glass, the light on "
                 + "both sides is one (a reception window, a glazed partition).", state.glassIsolates);
+            state.roomsFromGeometry = UiFields.Check("Rooms from the geometry",
+                "On: Calculate first reads where the player can be over the whole scene and calculates every room found there that no zone or "
+                + "room area names as a room too (a garage, a stall, a container); the names only label rooms. Off: only the ticked rooms.",
+                state.roomsFromGeometry);
         }
 
         // Both engines' detail settings under one fold: the rooms' sections, then the open ground's.
