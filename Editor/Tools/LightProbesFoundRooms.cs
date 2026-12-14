@@ -322,13 +322,20 @@ namespace SashaRX.UnityMeshLab
                 return;
             // Only the rooms the scene's zones do not hold already: a zone's room kept again would be calculated twice.
             var fresh = UnnamedFoundRooms(false);
+            var set = Areas();
+            // The area kept before goes in either case: rooms the zones have taken since must not stay in it.
+            int removed = set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
             if (fresh.Count == 0)
             {
-                SetStatus("Every room found is in a zone of the scene already: no area kept.", false);
+                if (removed > 0)
+                {
+                    ChooseArea(-1);
+                    AreasChanged();
+                }
+                SetStatus("Every room found is in a zone of the scene already: no area kept"
+                    + (removed > 0 ? $", the area \"{FoundAreaName}\" kept before removed." : "."), false);
                 return;
             }
-            var set = Areas();
-            set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
             set.areas.Add(new ProbeArea
             {
                 kind = ProbeAreaKind.Rooms,
