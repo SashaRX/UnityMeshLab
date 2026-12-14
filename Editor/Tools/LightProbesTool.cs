@@ -498,7 +498,7 @@ namespace SashaRX.UnityMeshLab
                 areas.RoomBoxes.AddRange(found.Select(shape => shape.box));
                 openSpaceRules = openSpaceRules.WithAreas(areas);
             }
-            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, resolveRoom)
+            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes))
                 : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
                     new Dictionary<string, List<Vector3>>());
             SetResult(null);
@@ -715,18 +715,21 @@ namespace SashaRX.UnityMeshLab
             // either, so a room of its geometry would have no architecture there.
             var rules = ProjectRules.WithoutRooms();
             if (calculateAfterSpace)
-                rules = rules.WithAreas(ExclusionsOnly(AreaScope()));
+                rules = rules.WithAreas(ExclusionsAndVolume(AreaScope()));
             run = ProbeRun.PlayerSpace(spaceRunScene, rules, state.OutdoorSettings());
             runIsSpace = true;
             Updates(Tick, true);
         }
 
-        // The areas' exclusions alone, objects and boxes: no street, room or volume.
-        static ProbeAreaScope ExclusionsOnly(ProbeAreaScope scope)
+        // The areas' exclusions and the calculation's volume alone, objects and boxes: no street or room. The volume keeps the
+        // read to the region calculated (a whole level may be over the open space's column limit).
+        static ProbeAreaScope ExclusionsAndVolume(ProbeAreaScope scope)
         {
-            var only = new ProbeAreaScope();
+            var only = new ProbeAreaScope { VolumeEnabled = scope.VolumeEnabled };
             only.Excluded.UnionWith(scope.Excluded);
             only.ExcludedBoxes.AddRange(scope.ExcludedBoxes);
+            only.Volumes.UnionWith(scope.Volumes);
+            only.VolumeBoxes.AddRange(scope.VolumeBoxes);
             return only;
         }
 
@@ -1477,10 +1480,14 @@ namespace SashaRX.UnityMeshLab
 
         // The draft's room resolver with a result's rooms given by a box (the found rooms): the scene's keys do not know them, so
         // their names stand for themselves, and a recalculation replaces their probes like a scene room's.
-        Func<string, Vector3, string> ResolveWithBoxRooms(ProbeRunResult calculated)
+        Func<string, Vector3, string> ResolveWithBoxRooms(ProbeRunResult calculated) => ResolveWithBoxRooms(calculated.RoomBoxes);
+
+        // The same for the rooms a calculation is about to take (StartCalculationWith): the draft is split by the resolver
+        // Take Result will use.
+        Func<string, Vector3, string> ResolveWithBoxRooms(IEnumerable<(string room, Bounds box)> rooms)
         {
             var known = zones;
-            var boxRooms = calculated.RoomBoxes?.Select(room => room.room).Where(name => known == null || !known.ContainsKey(name)).ToHashSet();
+            var boxRooms = rooms?.Select(room => room.room).Where(name => known == null || !known.ContainsKey(name)).ToHashSet();
             if (boxRooms == null || boxRooms.Count == 0 || resolveRoom == null)
                 return resolveRoom;
             var scene = resolveRoom;
