@@ -134,7 +134,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AnUnwalkableFloorWithinAStepIsLeftOut()
         {
-            // Ground the author fenced off, a kerb high over the street: no climb, so it stays out.
+            // Ground the author fenced off, 0.3 m over the street (under UnwalkableClimb): no climb, so it stays out.
             var yard = Quad(10.6f, 4, 14, 8, .3f);
             var unwalkable = new List<ProbeTriangle>(Quad(10.6f, 4, 14, 8, .3f));
             Assert.IsEmpty(VisibilityScene.Climbed(Built(yard), Street(), Reach(), null, unwalkable));
