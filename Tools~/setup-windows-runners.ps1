@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Install, update or shrink a pool of native Windows self-hosted runners for the
 Unity Tests workflow on this machine. Safe to run again at any time.
@@ -196,17 +196,19 @@ for ($n = 1; $n -le $Count; $n++) {
         Write-Step "$name is registered"
     }
 
-    # Job environment: this host's paths, read by test.yml before the repository variables.
-    @(
+    # Job environment, loaded by the runner at start: this host's paths, read by test.yml
+    # before the repository variables, and a PATH with Git Bash (shell: bash) and PowerShell 7 first.
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $envText = @(
         "MESHLAB_UNITY_PATH=$UnityPath"
         "MESHLAB_TEMPLATE_PROJECT=$template"
         "MESHLAB_POWERSHELL=$pwsh"
-    ) | Set-Content -LiteralPath (Join-Path $dir '.env') -Encoding ASCII
-    # PATH for jobs: Git Bash ahead of anything else named bash (shell: bash), then PowerShell 7.
-    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    (@($gitBin, (Split-Path -Parent $pwsh), $machinePath, $userPath) -join ';') |
-        Set-Content -LiteralPath (Join-Path $dir '.path') -Encoding ASCII -NoNewline
+        ('PATH=' + (@($gitBin, (Split-Path -Parent $pwsh), $machinePath, $userPath) -join ';'))
+    ) -join "`r`n"
+    $envFile = Join-Path $dir '.env'
+    $envChanged = !(Test-Path -LiteralPath $envFile) -or ((Get-Content -LiteralPath $envFile -Raw).TrimEnd() -ne $envText)
+    if ($envChanged) { Set-Content -LiteralPath $envFile -Value $envText -Encoding ASCII }
 
     # Start at logon, hidden, restarted if it exits; one instance at a time.
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" `
@@ -218,9 +220,17 @@ for ($n = 1; $n -le $Count; $n++) {
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskPath $taskFolder -TaskName $name -Action $action -Trigger $trigger `
         -Settings $settings -Principal $principal -Description "GitHub Actions runner $name for $Repo" -Force | Out-Null
-    if (!$NoStart -and (Get-ScheduledTask -TaskPath $taskFolder -TaskName $name).State -ne 'Running') {
-        Start-ScheduledTask -TaskPath $taskFolder -TaskName $name
+    $running = (Get-ScheduledTask -TaskPath $taskFolder -TaskName $name).State -eq 'Running'
+    if ($running -and $envChanged) {
+        # The runner reads .env only at start. Restarting cancels a job it is running: run this when idle.
+        Write-Step "${name}: environment changed, restarting it"
+        Stop-ScheduledTask -TaskPath $taskFolder -TaskName $name
+        Get-CimInstance Win32_Process -Filter "Name='Runner.Listener.exe' OR Name='Runner.Worker.exe'" |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase) } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        $running = $false
     }
+    if (!$NoStart -and !$running) { Start-ScheduledTask -TaskPath $taskFolder -TaskName $name }
 }
 
 Start-Sleep -Seconds 10
