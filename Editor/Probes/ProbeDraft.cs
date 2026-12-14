@@ -524,20 +524,17 @@ namespace SashaRX.UnityMeshLab
             var draft = Create(scenePath);
             if (string.IsNullOrEmpty(scenePath))
                 return draft;
-            var read = ProbeJsonFile.Read(PathFor(folder, scenePath), json =>
+            string path = PathFor(folder, scenePath);
+            // Read and parsed on a worker ahead of the tab (~8,000 probes held the frame that opened it 35–56 ms).
+            var ahead = TakeReadAhead(path);
+            ProbeJsonRead read;
+            if (ahead != null)
             {
-                ProbeJsonFile.RequireArray(json, "probes");
-                ProbeJsonFile.RequireArray(json, "deleted");
-                var saved = JsonUtility.FromJson<SavedDraft>(json);
-                if (saved == null || saved.probes == null || saved.deleted == null || saved.probes.Contains(null))
-                    throw new InvalidDataException("Invalid draft probes.");
-                RestoreLegacyOpeningOwners(saved.probes);
-                draft.probes = saved.probes;
-                draft.deleted = saved.deleted;
-                draft.takenResultId = string.IsNullOrEmpty(saved.takenResultId) ? null : saved.takenResultId;
-                // Older files tracked only the import source, which can differ from the chosen write target.
-                draft.writeTarget = SavedTarget(scenePath, saved.writeTargetId, saved.writeTargetPath);
-            });
+                draft.TakeSaved(scenePath, ahead);
+                read = ProbeJsonRead.Read;
+            }
+            else
+                read = ProbeJsonFile.Read(path, json => draft.TakeSaved(scenePath, ParseSaved(json)));
             draft._keepOldFile = read == ProbeJsonRead.Unreadable;
             if (read != ProbeJsonRead.Read)
             {
@@ -547,8 +544,130 @@ namespace SashaRX.UnityMeshLab
             }
             draft.scenePath = scenePath;
             if (read == ProbeJsonRead.Read)
-                draft.MarkSaved(PathFor(folder, scenePath));
+                draft.MarkSaved(path);
             return draft;
+        }
+
+        // A file's draft as data, checked: pure, safe on a worker.
+        private static SavedDraft ParseSaved(string json)
+        {
+            ProbeJsonFile.RequireArray(json, "probes");
+            ProbeJsonFile.RequireArray(json, "deleted");
+            var saved = JsonUtility.FromJson<SavedDraft>(json);
+            if (saved == null || saved.probes == null || saved.deleted == null || saved.probes.Contains(null))
+                throw new InvalidDataException("Invalid draft probes.");
+            RestoreLegacyOpeningOwners(saved.probes);
+            return saved;
+        }
+
+        private void TakeSaved(string forScene, SavedDraft saved)
+        {
+            probes = saved.probes;
+            deleted = saved.deleted;
+            takenResultId = string.IsNullOrEmpty(saved.takenResultId) ? null : saved.takenResultId;
+            // Older files tracked only the import source, which can differ from the chosen write target.
+            writeTarget = SavedTarget(forScene, saved.writeTargetId, saved.writeTargetPath);
+        }
+
+        // ── A scene's draft file read on a worker before the tab asks for it: on opening a scene, at the editor's start and
+        // after the tab let its draft go. Taken once (the entries are the draft's own after that), and only while the file
+        // stands as it was read: any write since, by this editor or another program, and Load reads the file itself. ──
+
+        private sealed class ReadAhead
+        {
+            public string path;
+            public DateTime written;
+            public long length;
+            public SavedDraft saved;
+        }
+
+        private static readonly object ReadAheadLock = new object();
+        private static ReadAhead readAhead;
+        private static string readingAhead;
+
+        internal static void ReadAheadOf(string scenePath) => ReadAheadOf(Folder, scenePath);
+
+        [InitializeOnLoadMethod]
+        private static void ReadAheadOnOpen()
+        {
+            EditorSceneManager.sceneOpened += (scene, mode) => ReadAheadOfActive();
+            EditorApplication.delayCall += ReadAheadOfActive;
+        }
+
+        private static void ReadAheadOfActive()
+        {
+            if (!Application.isBatchMode)
+                ReadAheadOf(SceneManager.GetActiveScene().path);
+        }
+
+        internal static void ReadAheadOf(string folder, string scenePath)
+        {
+            if (string.IsNullOrEmpty(scenePath))
+                return;
+            string path = PathFor(folder, scenePath);
+            lock (ReadAheadLock)
+            {
+                if (readingAhead == path || readAhead != null && readAhead.path == path && Stands(readAhead))
+                    return;
+                readingAhead = path;
+            }
+            System.Threading.Tasks.Task.Run(() => ReadAheadNow(path));
+        }
+
+        private static void ReadAheadNow(string path)
+        {
+            ReadAhead done = null;
+            try
+            {
+                var info = new FileInfo(path);
+                if (info.Exists)
+                {
+                    var ahead = new ReadAhead { path = path, written = info.LastWriteTimeUtc, length = info.Length };
+                    ahead.saved = ParseSaved(File.ReadAllText(path));
+                    if (Stands(ahead))
+                        done = ahead;
+                }
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentException
+                || error is InvalidDataException || error is FormatException)
+            {
+                // Load reads the file itself and says what is wrong with it.
+                done = null;
+            }
+            lock (ReadAheadLock)
+            {
+                if (readingAhead == path)
+                    readingAhead = null;
+                if (done != null)
+                    readAhead = done;
+            }
+        }
+
+        // Whether the file is still the one read: its time and length as they were.
+        private static bool Stands(ReadAhead ahead)
+        {
+            var info = new FileInfo(ahead.path);
+            return info.Exists && info.LastWriteTimeUtc == ahead.written && info.Length == ahead.length;
+        }
+
+        private static SavedDraft TakeReadAhead(string path)
+        {
+            ReadAhead held;
+            lock (ReadAheadLock)
+            {
+                held = readAhead;
+                if (held == null || held.path != path)
+                    return null;
+                readAhead = null;
+            }
+            return Stands(held) ? held.saved : null;
+        }
+
+        // For tests: whether a read ahead of this file is still under way.
+        internal static bool ReadingAhead(string folder, string scenePath)
+        {
+            lock (ReadAheadLock)
+                return readingAhead == PathFor(folder, scenePath);
         }
 
         // The write target a file names: the group at its path when that group has its id (reading an object's id is quick),
