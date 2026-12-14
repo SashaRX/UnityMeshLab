@@ -182,6 +182,8 @@ namespace SashaRX.UnityMeshLab
 
             drawing = true;
             usedBlocks = 0;
+            encodeUntil = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(EncodeSeconds * System.Diagnostics.Stopwatch.Frequency);
+            encodeDeferred = false;
             lineRibbons.Repaint = RequestRepaint;
             lineRibbons.Prune();
             pointSprites.Prune();
@@ -206,6 +208,8 @@ namespace SashaRX.UnityMeshLab
                         DrawItem(item);
                         if (!item.SuppressWire && (Wireframe || item.WireOnly)) DrawWire(item.mesh, item.matrix, item.WireOnly ? Color.cyan : WireColor);
                     }
+                // The encodings left for the frames after this one.
+                if (encodeDeferred) RequestRepaint?.Invoke();
                 overlay?.Invoke(this);
                 if (any) {
                     if (ShowGrid) DrawGrid(bounds);
@@ -857,9 +861,17 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        /// <summary>The share of a frame spent making encodings: past it the rest show neutral grey and come in the
+        /// frames after (a level's 18,493 masks encoded in one frame held it 400–600 ms).</summary>
+        internal const double EncodeSeconds = 0.008;
+        long encodeUntil;
+        bool encodeDeferred;
+
         // A clone carrying the mode's data as vertex colours, cached per (mesh, mode).
         Mesh Encoded(Mesh mesh, Shading mode)
         {
+            // A mesh with its own colours shows them as they are: no clone to copy them into.
+            if (mode == Shading.VertexColors && mesh.HasVertexAttribute(VertexAttribute.Color)) return mesh;
             long key = ((long)mesh.GetInstanceID() << 8) | (byte)mode;
             if (encodedCache.TryGetValue(key, out var cached) && cached) {
                 // A mesh rebuilt under the same instance (a compaction, a re-import) changes
@@ -867,6 +879,8 @@ namespace SashaRX.UnityMeshLab
                 if (cached.vertexCount == mesh.vertexCount) return cached;
                 Object.DestroyImmediate(cached);
             }
+            else if (ReferenceEquals(cached, null) && encodedCache.ContainsKey(key)) return null;   // the mesh lacks the mode's data
+            if (drawing && System.Diagnostics.Stopwatch.GetTimestamp() > encodeUntil) { encodeDeferred = true; return null; }
             var colors = EncodeColors(mesh, mode);
             if (colors == null) { encodedCache[key] = null; return null; }
             var clone = Object.Instantiate(mesh);

@@ -46,6 +46,8 @@ namespace SashaRX.UnityMeshLab
         internal string Error { get; private set; }
         internal bool IsPending => building != null || work.IsPending;
         internal Action Repaint;
+        /// <summary>The preview's own copies are being announced as gone: none is a mesh the tab reads.</summary>
+        internal bool Clearing { get; private set; }
 
         /// <summary>The share of an editor tick the read of the renderers and the making of the masks take.</summary>
         internal const double StepSeconds = 0.008;
@@ -326,7 +328,9 @@ namespace SashaRX.UnityMeshLab
         {
             // Announced together, destroyed a few a tick: a level's 31,824 copies announced one by one held a
             // selection change for minutes, destroyed at once the tab's leaving 570 ms.
-            VertexChannels.RaiseChanged(owned);
+            Clearing = true;
+            try { VertexChannels.RaiseChanged(owned); }
+            finally { Clearing = false; }
             foreach (var mesh in owned) if (mesh) UiDestroyLater.Destroy(mesh);
             owned.Clear(); sources.Clear(); Levels = Array.Empty<int>();
         }

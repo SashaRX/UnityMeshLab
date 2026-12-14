@@ -285,6 +285,7 @@ namespace SashaRX.UnityMeshLab
         // for again per mesh (31,824 copies of a level took 401 s that way).
         void SourcesChannelsChanged(IReadOnlyCollection<Mesh> meshes)
         {
+            if (sourcePreview.Clearing) return;
             var watched = new HashSet<Mesh>();
             foreach (var target in pipeline.Targets)
             {

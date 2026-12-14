@@ -262,6 +262,7 @@ namespace SashaRX.UnityMeshLab
             inspectionEntries.Clear();
             VertexChannels.Changed -= meshInvalidated; meshInvalidated = null;
             VertexChannels.ManyChanged -= meshesInvalidated; meshesInvalidated = null;
+            sidecarRead = null; HookSidecarRead(ReadSidecar, false);
 
             // An operation still in flight is asked to stop, and what it hands to the entries
             // after this point is released when it ends: no window is left to do it later.
@@ -2578,16 +2579,61 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
+        // The selection's UV2 sidecar is looked for a few ms an editor tick; Reset UV2 shows once it is found.
+        IEnumerator<bool> sidecarRead;
+
         void UpdateSelectedSidecar()
         {
             selectedSidecarPath = selectedFbxPath = selectedResetLabel = null;
             // The loaded entries' FBX files, else those under the selected object.
-            var fbxPaths = SidecarStore.FbxPaths(ctx?.MeshEntries);
-            if (fbxPaths.Count == 0)
-                fbxPaths = SidecarStore.FbxPaths(Selection.activeGameObject);
-            if (!SidecarStore.TryFindFirst(fbxPaths, out selectedFbxPath, out selectedSidecarPath, withUv2: true))
-                return;
-            selectedResetLabel = System.IO.Path.GetFileNameWithoutExtension(selectedFbxPath);
+            var meshes = new List<Mesh>();
+            if (ctx?.MeshEntries != null)
+                foreach (var entry in ctx.MeshEntries)
+                    if (entry != null) meshes.Add(entry.fbxMesh ?? entry.originalMesh);
+            meshes.RemoveAll(mesh => mesh == null);
+            var selected = Selection.activeGameObject;
+            IEnumerable<Mesh> source = meshes.Count > 0 || selected == null ? meshes : SelectedMeshes(selected);
+            sidecarRead = SidecarStore.FindFirstSteps(source, true, (fbx, sidecar) =>
+            {
+                selectedFbxPath = fbx; selectedSidecarPath = sidecar;
+                selectedResetLabel = System.IO.Path.GetFileNameWithoutExtension(fbx);
+            }).GetEnumerator();
+            HookSidecarRead(ReadSidecar, true);
+        }
+
+        static IEnumerable<Mesh> SelectedMeshes(GameObject root)
+        {
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>())
+                if (filter) yield return filter.sharedMesh;
+        }
+
+        static void HookSidecarRead(EditorApplication.CallbackFunction read, bool on)
+        {
+            EditorApplication.update -= read;
+            if (on) EditorApplication.update += read;
+        }
+
+        void ReadSidecar()
+        {
+            var read = sidecarRead;
+            if (read == null) { HookSidecarRead(ReadSidecar, false); return; }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            bool more;
+            try
+            {
+                do more = read.MoveNext();
+                while (more && sidecarRead == read && watch.Elapsed.TotalSeconds < UiDestroyLater.StepSeconds);
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Warn("[Reset] The selection's UV2 sidecar could not be looked for: " + ex.Message);
+                more = false;
+            }
+            if (sidecarRead != read || more) return;
+            sidecarRead = null;
+            read.Dispose();
+            HookSidecarRead(ReadSidecar, false);
+            if (selectedSidecarPath != null) Repaint();
         }
 
         void ResetSelectedUv2()

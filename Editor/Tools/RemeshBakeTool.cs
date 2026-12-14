@@ -263,8 +263,8 @@ namespace SashaRX.UnityMeshLab
             ClearSourceMeshes();
             previewSourceRoot = root; previewLod0Only = settings.lod0Only; sourcePreviewDirty = false;
             if (!root) yield break;
-            var renderers = RemeshSource.CollectRenderers(root, settings.lod0Only);
-            yield return true;
+            var renderers = new List<Renderer>();
+            foreach (bool step in RemeshSource.CollectRendererSteps(root, settings.lod0Only, renderers)) yield return step;
             var entries = new List<MeshEntry>();
             var read = new List<Renderer>();
             int vertices = 0, triangles = 0;

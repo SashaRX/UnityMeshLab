@@ -102,8 +102,9 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var entry in Entries(ctx))
             {
+                // The stream's presence, never its data: reading every mesh's UVs of a level root held a frame 124 ms.
                 var mesh = DisplayMesh(ctx, entry);
-                if (mesh != null && RdUvCached(mesh, channel) != null) return true;
+                if (mesh != null && mesh.vertexCount > 0 && UvTopology.HasUv(mesh, channel)) return true;
             }
             return false;
         }
