@@ -162,16 +162,56 @@ namespace SashaRX.UnityMeshLab
                 CopyForRooms(source, bounds, false);
         }
 
+        // A room's shell, wherever the scene files it. The rules name a room's walls by their container (Scene Rules' shell
+        // containers); a level that files its walls and floors with the props (Level_Plan's Univer and SovietBuilding rooms
+        // under StaticProps) has rooms with no architecture, and the calculation of such a room has nothing to stand on. A room
+        // found in the geometry is found by its walls, and a named room is given its shell the same way, by what the pieces are:
+        // first its own large static pieces (OwnShells), then, for a room still bare, the large static pieces under no room
+        // that make its box (BareRooms). On the main thread, after the geometry is added, before AssignAreas.
+
+        // A static opaque piece at least this long on some side is a wall or a slab, not furniture (as ShellMinSize for a room
+        // given by a box). The rooms of `rooms` with no architecture of their own get theirs: every such piece filed under the
+        // room is taken as its shell. Answers the rooms given a shell so.
+        public List<string> OwnShells(IEnumerable<string> rooms)
+        {
+            var shelled = Shelled();
+            var wanted = new HashSet<string>(rooms.Where(room => room != null && !shelled.Contains(room)));
+            var given = new HashSet<string>();
+            if (wanted.Count == 0)
+                return new List<string>();
+            foreach (var instance in _instances)
+            {
+                var mesh = _meshes[instance.Mesh];
+                var bounds = WorldBounds(mesh.Vertices, instance.Matrix);
+                if (Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z)) < ShellMinSize)
+                    continue;
+                for (int submesh = 0; submesh < mesh.Submeshes.Length; submesh++)
+                {
+                    int index = instance.FirstSource + submesh;
+                    var source = _sources[index];
+                    if (source.area == null || !wanted.Contains(source.area))
+                        continue;
+                    var shell = source.WithArea(source.area, true);
+                    if (shell.kind != ProbeGeometryClass.Architecture)
+                        continue;
+                    _sources[index] = shell;
+                    given.Add(source.area);
+                }
+            }
+            return given.OrderBy(room => room, StringComparer.Ordinal).ToList();
+        }
+
         // A room the rules name whose shell is filed beside it, not under it (Level_Plan's Area_Service: the garage's props under
-        // the room, its walls one model next to it under the same parent): the room has no architecture of its own, and a large
-        // static piece under no room stands round it, its box holding at least HandOverShare of the room's box and at most
-        // HandOverTimes its volume (no mountain, no road). Each such room with its box grown round those pieces, for AssignAreas
-        // to file them under it as its shell. On the main thread, after the geometry is added.
+        // the room, its walls one model next to it under the same parent; a roof whose slab is the building's): the room has no
+        // architecture of its own, and large static pieces under no room make its box. A piece is the room's when its box holds
+        // at least HandOverShare of the room's box and is at most HandOverTimes its volume (one model round the room: no
+        // mountain, no road), or when at least half of it stands in the room's box grown by HandOverReach (a wall or a slab of
+        // the room, the building's shell cut into pieces); the room takes them when together they span at least HandOverShare
+        // of its box. Each such room with its box grown round those pieces, for AssignAreas to file them under it as its shell.
         public List<(string room, Bounds box)> BareRooms(IEnumerable<(string room, Bounds box)> rooms)
         {
             var bare = new List<(string room, Bounds box)>();
-            var shelled = new HashSet<string>(_sources.Where(source => source.kind == ProbeGeometryClass.Architecture && source.area != null)
-                .Select(source => source.area));
+            var shelled = Shelled();
             var wanted = rooms.Where(room => !shelled.Contains(room.room) && Volume(room.box) > 0f).ToList();
             if (wanted.Count == 0)
                 return bare;
@@ -193,20 +233,39 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var (room, box) in wanted)
             {
-                var grown = box;
-                bool found = false;
+                var reach = box;
+                reach.Expand(HandOverReach * 2f);
+                var taken = new List<Bounds>();
                 foreach (var piece in pieces)
                 {
-                    if (Volume(piece) > HandOverTimes * Volume(box) || Overlap(box, piece) < HandOverShare * Volume(box))
-                        continue;
-                    grown.Encapsulate(piece);
-                    found = true;
+                    float volume = Volume(piece);
+                    bool round = volume <= HandOverTimes * Volume(box) && Overlap(box, piece) >= HandOverShare * Volume(box);
+                    // A flat piece (a wall, a slab) has no volume: by its box grown by the reach, so a wall on the box's face counts.
+                    var solid = piece;
+                    solid.Expand(HandOverReach);
+                    bool part = Overlap(reach, solid) >= .5f * Volume(solid);
+                    if (round || part)
+                        taken.Add(piece);
                 }
-                if (found)
-                    bare.Add((room, grown));
+                if (taken.Count == 0)
+                    continue;
+                var span = taken[0];
+                foreach (var piece in taken)
+                    span.Encapsulate(piece);
+                if (Overlap(box, span) < HandOverShare * Volume(box))
+                    continue;
+                var grown = box;
+                grown.Encapsulate(span);
+                bare.Add((room, grown));
             }
             return bare;
         }
+
+        private HashSet<string> Shelled() => new HashSet<string>(_sources
+            .Where(source => source.kind == ProbeGeometryClass.Architecture && source.area != null).Select(source => source.area));
+
+        // How far past a bare room's box a piece of its shell may stand: a wall's thickness and a facade's reveal.
+        public const float HandOverReach = .5f;
 
         // A piece's box holds at least this share of the room's box and is at most this many times its volume.
         public const float HandOverShare = .8f, HandOverTimes = 8f;

@@ -168,7 +168,10 @@ namespace SashaRX.UnityMeshLab
             var zones = zoneNames.Select(name => new ProbeSpaceZone { name = name, selected = selectedZones.Contains(name) }).ToList();
             var missing = selectedZones.Where(name => !zoneNames.Contains(name)).ToList();
             if (missing.Count > 0)
-                throw new InvalidOperationException("No architecture found for selected zones: " + string.Join(", ", missing));
+                throw new InvalidOperationException("No architecture found for selected zones: " + string.Join(", ", missing)
+                    + ". No piece under the room is in a shell container of the Scene Rules or at least "
+                    + ProbeGeometrySnapshot.ShellMinSize.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+                    + " m long and static, and the pieces round it do not make its box: give the room its walls in the Scene Rules or an area.");
 
             var zoneIndex = zoneNames.Select((name, i) => (name, i)).ToDictionary(pair => pair.name, pair => (short)pair.i);
             var sourceZones = sources.Select(source => source.area != null && zoneIndex.TryGetValue(source.area, out short zone) ? zone : ProbeVoxelGrid.NoArea).ToList();
