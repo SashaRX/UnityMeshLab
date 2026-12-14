@@ -86,6 +86,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("right", report.Problems.Single(problem => problem.inside).receiver.zone);
         }
 
+        // A room's repairs grow with it: the budget of a small room for each PointsPerBudget use points begun.
+        [Test]
+        public void TheRepairBudgetGrowsWithTheRoom()
+        {
+            var settings = new ProbeLayoutSettings { MaxAdded = 40, FixesPerIteration = 8, PointsPerBudget = 500 };
+            Assert.AreEqual((40, 8), ProbeLayout.Budget(0, settings));
+            Assert.AreEqual((40, 8), ProbeLayout.Budget(500, settings));
+            Assert.AreEqual((80, 16), ProbeLayout.Budget(501, settings));
+            Assert.AreEqual((400, 80), ProbeLayout.Budget(4712, settings), "the Univer's hall on Level_Plan");
+            Assert.AreEqual(0, ProbeLayout.Budget(4712, new ProbeLayoutSettings { MaxAdded = 0 }).maxAdded, "no repairs stay none");
+        }
+
         [Test]
         public void ClosePairsAreCountedOnce()
         {

@@ -26,6 +26,9 @@ namespace SashaRX.UnityMeshLab
         // Isolation columns along a wall stand in slots of this step (§10), half of it where a slot is already taken.
         public float WallPairStep = 1.5f;
         public int MaxAdded = 40;
+        // MaxAdded and FixesPerIteration are a room's of up to this many use points; a larger room (a market hall, a university's
+        // floors) gets them as many times over as it has such shares of points: its leaks are as many times more.
+        public int PointsPerBudget = 500;
         // An isolation fix stays only if it lowered its point's behind-the-wall weight by at least this share (or below the
         // threshold); otherwise it is taken back and the point is reported, not walled in by more columns.
         public float MinFixGain = .25f;
@@ -306,6 +309,7 @@ namespace SashaRX.UnityMeshLab
             // Points outside the hull no probe could be placed for (an object's point by the ceiling, in a corner of furniture):
             // left to the report, so they do not take the round's fixes from the points a probe can help.
             var noPlace = new HashSet<ProbeUsePoint>();
+            var (maxAdded, fixesPerRound) = Budget(report.Points.Count, settings);
             for (report.Iterations = 1; report.Iterations <= settings.Iterations; report.Iterations++)
             {
                 var problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
@@ -315,7 +319,7 @@ namespace SashaRX.UnityMeshLab
                 problems = problems.Where(problem => !noPlace.Contains(problem.point)
                     && givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
                 yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}";
-                if (problems.Count == 0 || added >= settings.MaxAdded)
+                if (problems.Count == 0 || added >= maxAdded)
                     break;
                 int fixedNow = 0, fixes = 0, tries = 0, noPlaceBefore = noPlace.Count;
                 string lastRefusal = null;
@@ -324,7 +328,7 @@ namespace SashaRX.UnityMeshLab
                 var fixedAt = new List<Vector3>();
                 foreach (var (point, isolation) in Worst(problems))
                 {
-                    if (added >= settings.MaxAdded || fixes >= settings.FixesPerIteration || tries >= settings.FixesPerIteration * TriesPerFix)
+                    if (added >= maxAdded || fixes >= fixesPerRound || tries >= fixesPerRound * TriesPerFix)
                         break;
                     if (fixedAt.Any(at => (at - point.position).magnitude < settings.FixSeparation))
                         continue;
@@ -389,8 +393,8 @@ namespace SashaRX.UnityMeshLab
             }
             if (givenUp.Count > 0)
                 report.Notes.Add($"Isolation is not fixed by probes at {givenUp.Count} points: the added probes hardly lowered the weight from behind the wall and were removed (the points are in the list of problems).");
-            if (added >= settings.MaxAdded)
-                report.Notes.Add($"The limit of added probes is reached ({settings.MaxAdded}); the problems left are reported, not met with new probes.");
+            if (added >= maxAdded)
+                report.Notes.Add($"The limit of added probes is reached ({maxAdded} for {report.Points.Count} use points); the problems left are reported, not met with new probes.");
 
             foreach (string step in Thin(space, geometry, barrier, candidates, report, settings, tetrahedralize))
                 yield return step;
@@ -1020,6 +1024,14 @@ namespace SashaRX.UnityMeshLab
             }
             pending.Clear();
             return any;
+        }
+
+        // The probes the repairs may add to a room and the fixes a round of them makes: MaxAdded and FixesPerIteration for each
+        // PointsPerBudget use points begun.
+        internal static (int maxAdded, int fixesPerRound) Budget(int points, ProbeLayoutSettings settings)
+        {
+            int share = Mathf.Max(1, Mathf.CeilToInt(points / (float)Mathf.Max(1, settings.PointsPerBudget)));
+            return (settings.MaxAdded * share, settings.FixesPerIteration * share);
         }
 
         // Points outside the hull first, then by their weight from behind a wall.
