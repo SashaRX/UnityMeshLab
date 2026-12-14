@@ -48,12 +48,19 @@ namespace SashaRX.UnityMeshLab
         // How high over the higher floor the way from one floor to the other is tested for a wall, metres.
         const float ParkourClearance = .5f;
 
+        // How much higher than the floor the player leaves a floor of the level's unwalkable part must lie to be climbed onto,
+        // metres: a step, as the probes' open ground takes it (ProbeOutdoorSettings.StepHeight). A bot's graph does not vault,
+        // so it marks a raised floor unwalkable (a container's floor on a truck's bed) that a player climbs onto all the same;
+        // one at the floor's own height, or under it, is the author's "no one goes here" and stays out.
+        internal const float UnwalkableClimb = .4f;
+
         // The places a NavMesh built from the colliders walks (built) that parkour gets the player to from the walking (level):
         // a piece of built (its triangles joined at corners) is reached when a point of it lies within reach of a point of the
         // level or of a piece reached before (Parkour: up to climb above it, down to drop below, across up to gap apart) with no
         // wall between (blocked, from the floor the player leaves to the one reached; null: none). A piece the level's walking
         // already stands on (a point of it by the level's floor) is the level's own: Joined adds it, or Walk into rooms is off and it stays out. The level's unwalkable
-        // part (an A* graph's nodes that are not Walkable) is never climbed onto: a built triangle near it is dropped first.
+        // part (an A* graph's nodes that are not Walkable) is never walked, jumped or dropped onto: a built triangle near it is a
+        // piece of its own, reached only by a climb more than UnwalkableClimb up (a container's floor), and walked over from there.
         internal static List<ProbeTriangle> Climbed(List<ProbeTriangle> built, List<ProbeTriangle> level, Parkour reach,
             Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default,
             int workers = 1, VisibilityCellHashes wallCells = null)
@@ -62,15 +69,34 @@ namespace SashaRX.UnityMeshLab
             if (built == null || level == null || built.Count == 0 || level.Count == 0 || reach.climb <= 0f && reach.gap <= 0f && reach.drop <= 0f
                 || reach.gap <= 0f && reach.step <= 0f)
                 return result;
+            // The triangles by the unwalkable part come after the others and make pieces of their own (lifted from `open` on):
+            // a raised floor's piece never joins the floor round it, so walking onto that floor never walks onto it.
+            int open = built.Count;
+            int[] labels;
+            int count;
             if (unwalkable != null && unwalkable.Count > 0)
-                built = OffUnwalkable(built, unwalkable, cancel);
+            {
+                built = OffUnwalkable(built, unwalkable, out var lifted, cancel);
+                open = built.Count;
+                labels = Pieces(built).Labels(out int openCount);
+                var liftedLabels = Pieces(lifted).Labels(out int liftedCount);
+                built.AddRange(lifted);
+                Array.Resize(ref labels, built.Count);
+                for (int i = 0; i < liftedLabels.Length; i++)
+                    labels[open + i] = openCount + liftedLabels[i];
+                count = openCount + liftedCount;
+            }
+            else
+                labels = Pieces(built).Labels(out count);
             if (built.Count == 0) return result;
 
-            var pieces = Pieces(built);
-            var labels = pieces.Labels(out int count);
             var members = new List<int>[count];
+            var raised = new bool[count];
             for (int i = 0; i < built.Count; i++)
+            {
                 (members[labels[i]] ?? (members[labels[i]] = new List<int>())).Add(i);
+                if (i >= open) raised[labels[i]] = true;
+            }
 
             // A piece on the level's own floor (a point of it on or by the level's walking) is the level's, never climbed onto.
             var reached = new bool[count];
@@ -87,11 +113,12 @@ namespace SashaRX.UnityMeshLab
             float across = Mathf.Max(reach.gap, reach.step);
             float far = Mathf.Sqrt(across * across + Mathf.Max(reach.climb, reach.drop) * Mathf.Max(reach.climb, reach.drop));
             far = Mathf.Max(far, .01f);
-            // Whether the move from a point of one floor to a point of another is within reach, walls aside.
-            bool Fits(Vector3 to, Vector3 from)
+            // Whether the move from a point of one floor to a point of another is within reach, walls aside; onto the unwalkable
+            // part (climbOnly) a climb more than a step up alone.
+            bool Fits(Vector3 to, Vector3 from, bool climbOnly)
             {
                 float rise = to.y - from.y;
-                if (rise > reach.climb || -rise > reach.drop) return false;
+                if (rise > reach.climb || -rise > reach.drop || climbOnly && rise <= UnwalkableClimb) return false;
                 float dx = to.x - from.x, dz = to.z - from.z;
                 if (dx * dx + dz * dz > across * across) return false;
                 // With no jump, a move between floors of one height is none: only a climb or a drop takes the player over.
@@ -100,9 +127,9 @@ namespace SashaRX.UnityMeshLab
             bool Open(Vector3 from, Vector3 to) => blocked == null || !blocked(from, to);
             // Whether the player gets to p from the triangle: from its point nearest p, else, when that way is out of reach or
             // walled, from other points of it around p (a jump round the end of a low wall), a few of them tested for walls.
-            bool Departs(Vector3 p, ProbeTriangle t, Vector3 nearest)
+            bool Departs(Vector3 p, ProbeTriangle t, Vector3 nearest, bool climbOnly)
             {
-                if (Fits(p, nearest) && Open(nearest, p)) return true;
+                if (Fits(p, nearest, climbOnly) && Open(nearest, p)) return true;
                 int tested = 0;
                 for (float r = ParkourStep; r <= across + 1e-3f; r += ParkourStep)
                     for (int k = 0; k < DepartureDirections; k++)
@@ -110,7 +137,7 @@ namespace SashaRX.UnityMeshLab
                         float angle = k * (2f * Mathf.PI / DepartureDirections);
                         var around = p + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * r;
                         var q = TriangleBvh.ClosestPointOnTriangle(around, t.a, t.b, t.c, out _);
-                        if ((q - nearest).sqrMagnitude < 1e-4f || !Fits(p, q)) continue;
+                        if ((q - nearest).sqrMagnitude < 1e-4f || !Fits(p, q, climbOnly)) continue;
                         if (Open(q, p)) return true;
                         if (++tested >= MaxDepartures) return false;
                     }
@@ -136,7 +163,7 @@ namespace SashaRX.UnityMeshLab
                         if (any) pieceBoxes[piece].Add(t.Bounds);
                         else { pieceBoxes[piece] = t.Bounds; any = true; }
                     }
-                    pieceHashes[piece] = setting ^ VisibilityCellHashes.Mix(hash);
+                    pieceHashes[piece] = setting ^ VisibilityCellHashes.Mix(hash ^ (raised[piece] ? 0x524149534544ul : 0ul));
                 }
             // A point a move is tested from or to stands at most this far from the piece, across the ground.
             float around = Mathf.Max(far, across) + .05f;
@@ -174,7 +201,8 @@ namespace SashaRX.UnityMeshLab
                             }
                         }
                     }
-                    now[piece] = Reached(members[piece], built, cells, Departs);
+                    bool climbOnly = raised[piece];
+                    now[piece] = Reached(members[piece], built, cells, (p, t, q) => Departs(p, t, q, climbOnly));
                     if (keyed) VisibilityWalkingMemo.Put(key, (byte)(now[piece] ? 1 : 0));
                 });
                 for (int piece = 0; piece < count; piece++)
