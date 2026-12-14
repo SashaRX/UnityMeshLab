@@ -126,6 +126,16 @@ namespace SashaRX.UnityMeshLab
         // The name a room is calculated and kept under.
         static string FoundRoomName(int index) => $"Found room {index + 1}";
 
+        // A found room's name in a calculation beside the scene's rooms: never one of their names (taken), which would hand the
+        // run the scene room's box and geometry in place of the found room's shape.
+        internal static string FoundRoomName(int index, ICollection<string> taken)
+        {
+            string name = FoundRoomName(index);
+            for (int again = 2; taken != null && taken.Contains(name); again++)
+                name = $"{FoundRoomName(index)} ({again})";
+            return name;
+        }
+
         // The name it is shown under: the scene's room it lies in (and how many more it reaches into), or New room.
         string FoundRoomTitle(int index)
         {
@@ -191,6 +201,11 @@ namespace SashaRX.UnityMeshLab
             calculateAfterSpace = false;
             if (error != null)
                 SetStatus("Rooms: " + error, true);
+            else if (spaceChangedInRead && value != null)
+            {
+                ForgetSpaceRead();
+                SetStatus("The scene changed while where the player can be was read: nothing is kept. " + (calculate ? "Calculate again." : "Find the rooms again."), false);
+            }
             else if (value == null || SurfaceOf(value) == null)
                 SetStatus(cancelled ? "Cancelled." : "The read of where the player can be gave nothing to look for rooms in.", false);
             else
@@ -289,8 +304,12 @@ namespace SashaRX.UnityMeshLab
             if (rooms == null || rooms.Count == 0)
                 return;
             var boxes = new List<(string room, Bounds box)>();
+            var taken = FoundInSpace ? null : Zones().Keys;
             for (int i = 0; i < rooms.Count; i++)
-                boxes.AddRange(rooms[i].Boxes.Select(box => (FoundRoomName(i), box)));
+            {
+                string name = FoundRoomName(i, taken);
+                boxes.AddRange(rooms[i].Boxes.Select(box => (name, box)));
+            }
             // Rooms found with no rooms named are calculated the same way: the scene's named rooms do not keep their geometry.
             StartBoxRoomsRun(boxes, FoundInSpace ? ProjectRules.WithoutRooms() : null);
         }

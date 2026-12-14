@@ -65,6 +65,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AFoundRoomIsNeverCalculatedUnderASceneRoomsName()
+        {
+            // A scene room named as a found room would be: the run would take its box and geometry for the found room's shape.
+            Assert.AreEqual("Found room 3", LightProbesTool.FoundRoomName(2, new HashSet<string> { "Kitchen" }));
+            Assert.AreEqual("Found room 3 (2)", LightProbesTool.FoundRoomName(2, new HashSet<string> { "Found room 3" }));
+            Assert.AreEqual("Found room 3 (3)", LightProbesTool.FoundRoomName(2, new HashSet<string> { "Found room 3", "Found room 3 (2)" }));
+            Assert.AreEqual("Found room 1", LightProbesTool.FoundRoomName(0, null));
+        }
+
+        [Test]
         public void ARoomNoNameHoldsIsCalculatedUnlessExcludedOrOutsideTheVolume()
         {
             ProbeFoundRoom At(float x) => new ProbeFoundRoom { Box = new Bounds(new Vector3(x, 1.5f, 0f), new Vector3(4f, 3f, 4f)) };

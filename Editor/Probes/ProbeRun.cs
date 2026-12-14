@@ -693,6 +693,9 @@ namespace SashaRX.UnityMeshLab
 
         // What the moving objects' probes are: at the centres of their renderers that are not baked, or at the sides of their
         // leaves that take part in the bake.
+        private static string SkippedCollidersNote(int skipped)
+            => $"Colliders of a kind that is not read (terrain, wheel): {skipped}. Ground made of them is missing here.";
+
         private static string MovingNote(List<ProbeMovingCentre> centres, string kept)
         {
             int sides = centres.Count(centre => centre.side);
@@ -789,6 +792,8 @@ namespace SashaRX.UnityMeshLab
                 var read = new ProbeLayoutReport();
                 read.Notes.Add($"Player space: the open space of the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m, read for its rooms. No probe placed.");
                 read.Notes.AddRange(found.surface.Notes);
+                if (colliders.Skipped > 0)
+                    read.Notes.Add(SkippedCollidersNote(colliders.Skipped));
                 Result = new ProbeRunResult
                 {
                     // Only the places are kept: the geometry and the colliders, the scene's whole, are not held with the rooms.
@@ -827,7 +832,7 @@ namespace SashaRX.UnityMeshLab
             layout.MaxLeak = measured.MaxLeak;
             layout.MeanLeak = measured.MeanLeak;
             if (colliders.Skipped > 0)
-                layout.Notes.Add($"Colliders of a kind that is not read (terrain, wheel): {colliders.Skipped}. Ground made of them is missing here.");
+                layout.Notes.Add(SkippedCollidersNote(colliders.Skipped));
             var accepted = found.candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToArray();
             if (accepted.Length == 0)
                 layout.Notes.Add(found.surface.Spans.Length == 0 ? "No ground with room to stand was found under the region."
