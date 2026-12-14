@@ -413,10 +413,23 @@ namespace SashaRX.UnityMeshLab
             RefreshBeforeRun(StartCalculationNow);
         }
 
+        // A start left waiting for the areas' read starts only if nothing came in its way meanwhile: another run, a bake or
+        // Play Mode (ProbeRun.Blocked), the tab left.
+        bool MayStartNow()
+        {
+            if (!IsActive || run != null)
+                return false;
+            string blocked = ProbeRun.Blocked();
+            if (blocked == null)
+                return true;
+            SetStatus(blocked, true);
+            return false;
+        }
+
         // With the areas read: the run itself.
         void StartCalculationNow()
         {
-            if (!IsActive || run != null)
+            if (!MayStartNow())
                 return;
             var scene = SceneManager.GetActiveScene();
             var boxes = Zones();
@@ -471,7 +484,7 @@ namespace SashaRX.UnityMeshLab
 
         void StartRunNow(IEnumerable<string> asked)
         {
-            if (!IsActive || run != null)
+            if (!MayStartNow())
                 return;
             var scene = SceneManager.GetActiveScene();
             var names = asked.Where(Zones().ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
@@ -508,7 +521,7 @@ namespace SashaRX.UnityMeshLab
 
         void StartBoxRoomsRunNow(List<(string room, Bounds box)> boxes, ProbeSceneRules rules)
         {
-            if (!IsActive || run != null)
+            if (!MayStartNow())
                 return;
             var scene = SceneManager.GetActiveScene();
             var scope = AreaScope();
@@ -579,7 +592,7 @@ namespace SashaRX.UnityMeshLab
 
         void StartOutdoorRunNow(ProbeArea street, bool streetGone, ProbeAreaScope streetScope, Scene streetScene)
         {
-            if (!IsActive || run != null)
+            if (!MayStartNow())
                 return;
             // Removed or switched off while the start waited for the areas' read.
             if (streetGone)
@@ -633,7 +646,7 @@ namespace SashaRX.UnityMeshLab
 
         void StartClassifyRunNow()
         {
-            if (!IsActive || run != null)
+            if (!MayStartNow())
                 return;
             var scene = SceneManager.GetActiveScene();
             SetResult(null);

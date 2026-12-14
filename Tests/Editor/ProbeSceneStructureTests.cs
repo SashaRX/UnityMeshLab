@@ -871,6 +871,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(read.StillAsRead(), "Moved");
             first.transform.SetParent(level.transform, false);
             Assert.IsTrue(read.StillAsRead());
+            first.transform.position += Vector3.right;
+            Assert.IsFalse(read.StillAsRead(), "Moved in place");
+            first.transform.position -= Vector3.right;
+            Assert.IsTrue(read.StillAsRead());
             var added = new GameObject("Added_StillTest");
             added.transform.SetParent(first.transform, false);
             Assert.IsFalse(read.StillAsRead(), "Added under an object whose children were read");

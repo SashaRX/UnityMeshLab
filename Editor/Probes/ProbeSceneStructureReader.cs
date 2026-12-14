@@ -19,13 +19,15 @@ namespace SashaRX.UnityMeshLab
         public List<Transform> Objects = new List<Transform>();
         // How many children each node's object had when they were read; -1 where they were not (a model, open ground).
         public List<int> ChildCounts = new List<int>();
+        // Where each node's object stood when it was read, as its local-to-world matrix.
+        public List<Matrix4x4> Placements = new List<Matrix4x4>();
         // The scene read and how many roots it had then; -1 before a read.
         public Scene Scene;
         public int RootCount = -1;
 
-        // Whether the objects read still stand as they were read: none deleted, moved under another parent or renamed, and none
-        // added to the scene's roots or to an object whose children were read (a stepped read lets the user edit the scene
-        // between two steps). On the main thread.
+        // Whether the objects read still stand as they were read: none deleted, moved (in place or under another parent) or
+        // renamed, and none added to the scene's roots or to an object whose children were read (a stepped read lets the user
+        // edit the scene between two steps). On the main thread.
         public bool StillAsRead()
         {
             if (RootCount >= 0 && (!Scene.IsValid() || !Scene.isLoaded || Scene.rootCount != RootCount))
@@ -35,7 +37,7 @@ namespace SashaRX.UnityMeshLab
                 var transform = Objects[i];
                 int parent = Nodes[i].parent;
                 if (transform == null || transform.parent != (parent < 0 ? null : Objects[parent]) || transform.name != Nodes[i].name
-                    || (ChildCounts[i] >= 0 && transform.childCount != ChildCounts[i]))
+                    || (ChildCounts[i] >= 0 && transform.childCount != ChildCounts[i]) || transform.localToWorldMatrix != Placements[i])
                     return false;
             }
             return true;
@@ -153,6 +155,7 @@ namespace SashaRX.UnityMeshLab
             Result.Nodes.Add(node);
             Result.Objects.Add(transform);
             Result.ChildCounts.Add(-1);
+            Result.Placements.Add(transform.localToWorldMatrix);
             return Result.Nodes.Count - 1;
         }
 
