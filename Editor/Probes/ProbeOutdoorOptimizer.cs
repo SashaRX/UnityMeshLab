@@ -441,29 +441,16 @@ namespace SashaRX.UnityMeshLab
             return own.Count > 0 ? own : null;
         }
 
-        // A line through the barrier that goes on through the object's own geometry (own): only another wall stops it. The
-        // barrier stays one filter for the pass; a hit of the object's own is stepped past.
+        // A line through the barrier that goes on through the object's own geometry (own): only another wall stops it, however
+        // close to the object's own surface. With no geometry of its own the pass's one filter; with some, the barrier less the
+        // object's sources as a one-off managed filter (a few lines per object a measure).
         internal static bool RayPastOwn(ProbeGeometryIndex geometry, Vector3 from, Vector3 direction, float distance, ProbeSourceFilter barrier,
             HashSet<int> own, out ProbeSurfaceHit hit)
         {
-            const float Step = 1e-3f;
-            const int MaxOwnHits = 64;
-            float gone = 0f;
-            for (int i = 0; i <= MaxOwnHits; i++)
-            {
-                if (!geometry.Ray(from + direction * gone, direction, distance - gone, out hit, barrier))
-                    return false;
-                if (own == null || !own.Contains(hit.source))
-                {
-                    hit.distance += gone;
-                    return true;
-                }
-                gone += hit.distance + Step;
-                if (gone >= distance)
-                    return false;
-            }
-            hit = default;
-            return false;
+            if (own == null || own.Count == 0)
+                return geometry.Ray(from, direction, distance, out hit, barrier);
+            Func<int, bool> others = barrier == null ? source => !own.Contains(source) : source => !own.Contains(source) && barrier.Accepts(source);
+            return geometry.Ray(from, direction, distance, out hit, others);
         }
 
         private void MeasurePlace(Place place, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup)

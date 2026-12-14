@@ -73,6 +73,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(ProbeOutdoorOptimizer.RayPastOwn(geometry, Vector3.zero, Vector3.right, 2.5f, barrier, own, out _), "only its own before the probe");
             Assert.IsTrue(ProbeOutdoorOptimizer.RayPastOwn(geometry, Vector3.zero, Vector3.right, 5f, barrier, null, out hit));
             Assert.AreEqual(0, hit.source, "no geometry of its own: its glass stops the line");
+            // A wall right behind its own surface, closer than any step past it, still stops the line.
+            var tight = new ProbeGeometryIndex(Wall(1f, 0).Concat(Wall(1.0005f, 3)).ToArray(), CancellationToken.None);
+            Assert.IsTrue(ProbeOutdoorOptimizer.RayPastOwn(tight, Vector3.zero, Vector3.right, 5f, barrier, own, out hit));
+            Assert.AreEqual(3, hit.source);
         }
 
         [Test]
