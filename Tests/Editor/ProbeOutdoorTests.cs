@@ -207,6 +207,23 @@ namespace SashaRX.UnityMeshLab.Tests
             walled.Box(new Vector3(19.6f, 0f, -1.2f), new Vector3(30.4f, 4f, -1f), ground);
             walled.Box(new Vector3(19.6f, 0f, 5f), new Vector3(30.4f, 4f, 5.2f), ground);
             Assert.IsFalse(Reachable(Build(walled, NavMesh(10f)), new Vector3(25f, 1.6f, 2f)), "walled round");
+
+            // The bed sticks out under the container's door by a lip no one stands on (a plate over it faces down, as
+            // Level_Plan's trailer's does): the vault reaches past it to the floor, a column on, within ClimbReach.
+            var lipped = Ground(out ground);
+            // The container is as wide as the bed and walled along its sides: its open end is the only way in.
+            lipped.Box(new Vector3(19.8f, 0f, .2f), new Vector3(30f, 1.6f, 3.8f), ground);
+            lipped.Quad(new Vector3(19.8f, 1.7f, .2f), new Vector3(20.3f, 1.7f, .2f), new Vector3(20.3f, 1.7f, 3.8f), new Vector3(19.8f, 1.7f, 3.8f), ground);
+            lipped.Box(new Vector3(20.3f, 1.6f, .2f), new Vector3(30f, 1.8f, 3.8f), ground);
+            lipped.Box(new Vector3(20.3f, 4.2f, .2f), new Vector3(30f, 4.4f, 3.8f), ground);
+            lipped.Box(new Vector3(20.3f, 1.8f, .2f), new Vector3(30f, 4.2f, .3f), ground);
+            lipped.Box(new Vector3(20.3f, 1.8f, 3.7f), new Vector3(30f, 4.2f, 3.8f), ground);
+            lipped.Box(new Vector3(29.9f, 1.8f, .2f), new Vector3(30f, 4.2f, 3.8f), ground);
+            var past = Build(lipped, NavMesh(10f));
+            Assert.Less(past.SpanAt(new Vector3(20f, 1.6f, 2f), .1f), 0, "no floor on the lip");
+            Assert.IsTrue(Reachable(past, new Vector3(25f, 1.8f, 2f)), "the container's floor past the lip");
+            Assert.IsFalse(Reachable(Build(lipped, NavMesh(10f), settings: new ProbeOutdoorSettings { ClimbReach = .5f }), new Vector3(25f, 1.8f, 2f)),
+                "the next column only");
         }
 
         [Test]

@@ -18,6 +18,9 @@ namespace SashaRX.UnityMeshLab
         // crate), when the top is level within ClimbSlope and the body passes over the edge; 0: no climbing, steps alone.
         public float ClimbHeight = 2.1f;
         public float ClimbSlope = 10f;
+        // How far ahead the top may be: the vault reaches past a lip no one stands on (a truck's bed that sticks out under a
+        // container's door) to the floor beyond. Columns of ColumnSize up to this distance.
+        public float ClimbReach = 1f;
         // Steepest ground the player stands on, degrees from the horizontal.
         public float MaxSlope = 45f;
         // A NavMesh triangle marks the floor of its column within this height of it.
@@ -1055,6 +1058,14 @@ namespace SashaRX.UnityMeshLab
                 if (x < SizeX - 1) Spread(colliders, span, column, column + 1, settings, queue);
                 if (z > 0) Spread(colliders, span, column, column - SizeX, settings, queue);
                 if (z < SizeZ - 1) Spread(colliders, span, column, column + SizeX, settings, queue);
+                if (settings.ClimbHeight > 0f)
+                    for (int ahead = 2; ahead * ColumnSize <= settings.ClimbReach + 1e-4f; ahead++)
+                    {
+                        if (x >= ahead) Spread(colliders, span, column, column - ahead, settings, queue, climbOnly: true);
+                        if (x < SizeX - ahead) Spread(colliders, span, column, column + ahead, settings, queue, climbOnly: true);
+                        if (z >= ahead) Spread(colliders, span, column, column - ahead * SizeX, settings, queue, climbOnly: true);
+                        if (z < SizeZ - ahead) Spread(colliders, span, column, column + ahead * SizeX, settings, queue, climbOnly: true);
+                    }
             }
             return count;
         }
@@ -1208,7 +1219,9 @@ namespace SashaRX.UnityMeshLab
         // A step from one floor to the next column's: the height may differ from where the slope of either floor leads by the
         // step height, and nothing may stand in the way. Each floor has room to stand by itself; what hangs between the two
         // is found by the upper ray of Walled, which follows the slope.
-        private void Spread(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings, Queue<int> queue)
+        // climbOnly: a column further than the next, reached by a climb alone (ClimbReach).
+        private void Spread(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings, Queue<int> queue,
+            bool climbOnly = false)
         {
             var a = Spans[from];
             Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
@@ -1218,7 +1231,7 @@ namespace SashaRX.UnityMeshLab
                 var b = Spans[i];
                 if (b.reachable || _blocked[i])
                     continue;
-                bool step = IsStep(a, b, dx, dz, settings);
+                bool step = !climbOnly && IsStep(a, b, dx, dz, settings);
                 if (!step && !IsClimb(a, b, settings))
                     continue;
                 // A climb: the body goes over the edge at the top's height, so the way is looked at from there.
