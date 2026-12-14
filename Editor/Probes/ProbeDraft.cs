@@ -596,19 +596,6 @@ namespace SashaRX.UnityMeshLab
 
         internal static void ReadAheadOf(string scenePath) => ReadAheadOf(Folder, scenePath);
 
-        [InitializeOnLoadMethod]
-        private static void ReadAheadOnOpen()
-        {
-            EditorSceneManager.sceneOpened += (scene, mode) => ReadAheadOfActive();
-            EditorApplication.delayCall += ReadAheadOfActive;
-        }
-
-        private static void ReadAheadOfActive()
-        {
-            if (!Application.isBatchMode)
-                ReadAheadOf(SceneManager.GetActiveScene().path);
-        }
-
         internal static void ReadAheadOf(string folder, string scenePath)
         {
             if (string.IsNullOrEmpty(scenePath))
@@ -621,6 +608,19 @@ namespace SashaRX.UnityMeshLab
                 readingAhead = path;
             }
             System.Threading.Tasks.Task.Run(() => ReadAheadNow(path));
+        }
+
+        [InitializeOnLoadMethod]
+        private static void ReadAheadOnOpen()
+        {
+            EditorSceneManager.sceneOpened += (scene, mode) => ReadAheadOfActive();
+            EditorApplication.delayCall += ReadAheadOfActive;
+        }
+
+        private static void ReadAheadOfActive()
+        {
+            if (!Application.isBatchMode)
+                ReadAheadOf(SceneManager.GetActiveScene().path);
         }
 
         private static void ReadAheadNow(string path)
