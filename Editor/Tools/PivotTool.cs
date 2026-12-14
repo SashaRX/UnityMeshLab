@@ -1306,10 +1306,10 @@ namespace SashaRX.UnityMeshLab
             => "Saves the open scenes that hold the model and have unsaved changes, then applies the hierarchy: the rebind rewrites " +
                "their files, so what is open must be what is saved. " + (saveOffer == null ? "" : $"The scenes: {string.Join(", ", saveOffer)}.");
 
-        // The scenes named, if still open with unsaved changes, saved as Ctrl+S saves them; then the same write again.
+        // The scenes named, if still open with unsaved changes, saved as Ctrl+S saves them; then the same write again. A scene
+        // that could not be saved keeps the offer, so the button is there to try again.
         void SaveScenesAndWrite(List<string> paths, bool dropUses)
         {
-            saveOffer = null;
             foreach (string path in paths)
             {
                 var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
@@ -1322,6 +1322,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
             }
+            saveOffer = null;
             StartHierarchyWrite(dropUses);
         }
 

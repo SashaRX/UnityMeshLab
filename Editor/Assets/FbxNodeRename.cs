@@ -1516,7 +1516,6 @@ namespace SashaRX.UnityMeshLab
                 if (unsaved == null) return refusal;
                 unsaved.Add(scene.path);
             }
-            if (refusal != null && unsaved == null) return refusal;
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             // Through the project's files a staged change read (no dependency walk of the asset); else its dependencies.
             string prefab = stage != null && Uses(stage.assetPath, modelPath, new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase))
