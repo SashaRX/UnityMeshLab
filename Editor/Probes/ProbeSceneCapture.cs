@@ -231,6 +231,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 yield return (index + 1f) / roots.Length;
             }
+            // A room destroyed after the step that boxed it is no room.
+            zones.RemoveAll(zone => zone.zone == null);
             take(zones);
         }
 
