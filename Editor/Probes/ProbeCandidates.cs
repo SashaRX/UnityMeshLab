@@ -115,6 +115,9 @@ namespace SashaRX.UnityMeshLab
         public bool GlassIsolates = true;
         // Compatible candidates (same zone, seeing each other) closer than this are redundant (spec §10, local radius).
         public float MinSpacing = .35f;
+        // Corner probes of one room and one end this close in plan and in height are one corner (JoinCorners).
+        public float CornerJoin = .6f;
+        public float CornerJoinHeight = .5f;
         // Stage 4. Furniture smaller than this gets no probes of its own (it is still an obstacle); long top edges get a middle probe.
         public float FurnitureMinSize = .4f;
         public float FurnitureMinThickness = .05f;
@@ -220,7 +223,11 @@ namespace SashaRX.UnityMeshLab
                 Check(space, geometry, candidate, settings);
             }
             MarkDuplicates(candidates, settings);
-            ApplySpacing(geometry, candidates, settings);
+            // Seen through the shell and large furniture only: a door frame's post, a rail or a trim between two probes of a
+            // corner does not make them two places (Level_Plan's Lobby: a 6 cm post kept two ceiling corners 0.27 m apart).
+            var spacingWalls = ShellWallFilter(sources, settings);
+            JoinCorners(geometry, candidates, settings, spacingWalls);
+            ApplySpacing(geometry, candidates, settings, spacingWalls);
             // Last: the fill is what the probes found so far leave empty.
             AddFill(space, geometry, distance, settings, candidates, cancel);
             return candidates;
@@ -1431,8 +1438,9 @@ namespace SashaRX.UnityMeshLab
         // probes along one axis, e.g. a corner and a jamb probe on the same wall line. Earlier candidates win, so portal pairs
         // outrank corners; a pair is removed only together with its partner. A pair of lamps uses the larger of the two thresholds.
         // Both limits are applied while the accepted set is built, so a rejected lamp can never suppress a later candidate.
-        internal static void ApplySpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
+        internal static void ApplySpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings, ProbeSourceFilter walls = null)
         {
+            bool Visible(Vector3 a, Vector3 b) => walls == null ? geometry.Visible(a, b) : !geometry.Ray(a, (b - a).normalized, (b - a).magnitude - .002f, out _, walls);
             for (int j = 0; j < candidates.Count; j++)
             {
                 if (candidates[j].status != ProbeCandidateStatus.Accepted)
@@ -1445,7 +1453,7 @@ namespace SashaRX.UnityMeshLab
                     bool lamps = kept.purpose == ProbeCandidatePurpose.Lamp && candidates[j].purpose == ProbeCandidatePurpose.Lamp;
                     float spacing = lamps ? Mathf.Max(settings.MinSpacing, settings.LampSpacing) : settings.MinSpacing;
                     float squared = (kept.position - candidates[j].position).sqrMagnitude;
-                    if (squared >= spacing * spacing || !geometry.Visible(kept.position, candidates[j].position))
+                    if (squared >= spacing * spacing || !Visible(kept.position, candidates[j].position))
                         continue;
                     string why = lamps && settings.LampSpacing >= settings.MinSpacing
                         ? $"The same pool of light as #{i} ({Mathf.Sqrt(squared):0.00} m away, closer than {spacing:0.00} m)"
@@ -1456,6 +1464,46 @@ namespace SashaRX.UnityMeshLab
                         Reject(candidates[partner], $"Its pair #{j} was removed by the minimum distance");
                     break;
                 }
+            }
+        }
+
+        // One corner of a room is one vertical of probes, low and high. The voxels find a physical corner as several clusters
+        // where trims, a threshold, a post or a skirting step it, and OtherEnd adds the far end of a corner whose end the voxels
+        // found too: on the real scene 50 pairs of one room's corner probes stood 0.37-0.6 m apart, past the minimum spacing.
+        // Corner probes of one room and one end (low or high) closer than CornerJoin in plan and CornerJoinHeight in height, in
+        // sight of each other through the shell and large furniture, are one corner: the one found first stays (the voxels'
+        // corners come before the other ends), the one with more cells first among those. A jamb's probe of the room counts
+        // as the corner where they meet: the opening's pair is placed for it.
+        internal static void JoinCorners(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings, ProbeSourceFilter walls)
+        {
+            bool Low(ProbeCandidate candidate) => candidate.purpose == ProbeCandidatePurpose.CornerLow || candidate.purpose == ProbeCandidatePurpose.PortalLow;
+            bool Corner(ProbeCandidate candidate) => candidate.purpose == ProbeCandidatePurpose.CornerLow || candidate.purpose == ProbeCandidatePurpose.CornerHigh;
+            bool Jamb(ProbeCandidate candidate) => candidate.purpose == ProbeCandidatePurpose.PortalLow || candidate.purpose == ProbeCandidatePurpose.PortalHigh;
+            var kept = new List<int>();
+            for (int j = 0; j < candidates.Count; j++)
+            {
+                var candidate = candidates[j];
+                if (candidate.status != ProbeCandidateStatus.Accepted || !Corner(candidate) && !Jamb(candidate))
+                    continue;
+                if (Corner(candidate))
+                {
+                    foreach (int i in kept)
+                    {
+                        var other = candidates[i];
+                        if (other.status != ProbeCandidateStatus.Accepted || other.zone != candidate.zone || Low(other) != Low(candidate))
+                            continue;
+                        var offset = candidate.position - other.position;
+                        if (new Vector2(offset.x, offset.z).magnitude >= settings.CornerJoin || Mathf.Abs(offset.y) >= settings.CornerJoinHeight
+                            || geometry.Ray(other.position, offset.normalized, offset.magnitude - .002f, out _, walls))
+                            continue;
+                        Reject(candidate, Jamb(other)
+                            ? $"The corner of the opening by #{i}: its jamb's probe stands for it ({offset.magnitude:0.00} m)"
+                            : $"The same corner as #{i} ({offset.magnitude:0.00} m): one corner, one vertical of probes");
+                        break;
+                    }
+                }
+                if (candidate.status == ProbeCandidateStatus.Accepted)
+                    kept.Add(j);
             }
         }
 

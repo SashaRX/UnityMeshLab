@@ -723,6 +723,10 @@ namespace SashaRX.UnityMeshLab
                 .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.ContainsXZ(centre.position)
                     && centre.position.y >= box.min.y && centre.position.y <= box.max.y)).ToList();
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
+            // The boxes of the rooms calculated before the open space in this run: what their calculation left is the open space's.
+            var sceneZones = _zones != null && _zones.Length > 0 ? SceneZones() : null;
+            var calculated = sceneZones == null ? new List<Bounds>() : _zones.Where(sceneZones.ContainsKey).Select(name => sceneZones[name]).ToList();
+            var roomProbes = _roomProbes;
             var token = _cancel.Token;
             var work = Task.Run(() =>
             {
@@ -733,6 +737,7 @@ namespace SashaRX.UnityMeshLab
                 _stage = "the ground the player can stand on";
                 var stops = new ProbeGeometryIndex(colliders.Triangles, token);
                 var surface = ProbeOutdoorSurface.Build(stops, region, navMesh, scope.Interiors, settings, token, scope.Excluded, scope.Volume);
+                surface.OpenWithoutRoomProbes(roomProbes, calculated, token);
                 _stage = "what is overhead";
                 surface.MarkCover(geometry, settings, token);
                 _stage = "the sun's shadow";

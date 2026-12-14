@@ -494,6 +494,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Places in rooms' boxes with nothing over them")));
         }
 
+        // Level_Plan's arch through Building_D_Ruins: a found room's box over a covered passage its calculation never reached,
+        // and the open space left it too, being the room's. A place in a calculated room's box with no room probe near is the
+        // open space's; a hall whose calculation put probes stays a room.
+        [Test]
+        public void APlaceInARoomsBoxThatNoRoomProbeServesIsOpenSpace()
+        {
+            var settings = new ProbeOutdoorSettings { GroundShare = 0f };
+            var scene = Ground(out int ground);
+            // Two covered places in rooms' boxes: a passage under a vault over x, z 10..20 and a hall over x, z 25..35.
+            scene.Box(new Vector3(10f, 4f, 10f), new Vector3(20f, 4.2f, 20f), ground);
+            scene.Box(new Vector3(25f, 3f, 25f), new Vector3(35f, 3.2f, 35f), ground);
+            var passage = new ProbeBox(new Vector3(10f, -.5f, 10f), new Vector3(20f, 4.5f, 20f));
+            var hall = new ProbeBox(new Vector3(25f, -.5f, 25f), new Vector3(35f, 3.5f, 35f));
+            var surface = Build(scene, interiors: new[] { passage, hall }, settings: settings);
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(15f, 0f, 15f), .2f)].interior, "in the passage's box");
+            var hallProbes = new List<Vector3>();
+            for (float x = 26f; x < 35f; x += 3f)
+                for (float z = 26f; z < 35f; z += 3f)
+                    hallProbes.Add(new Vector3(x, .5f, z));
+
+            var calculated = new[] { new Bounds(new Vector3(15f, 2f, 15f), new Vector3(10f, 5f, 10f)), new Bounds(new Vector3(30f, 1.5f, 30f), new Vector3(10f, 4f, 10f)) };
+            Assert.Zero(surface.OpenWithoutRoomProbes(hallProbes, new Bounds[0], CancellationToken.None), "rooms not calculated now keep their boxes");
+            Assert.Greater(surface.OpenWithoutRoomProbes(hallProbes, calculated, CancellationToken.None), 0);
+
+            Assert.IsFalse(surface.Spans[surface.SpanAt(new Vector3(15f, 0f, 15f), .2f)].interior, "the passage no room serves is the open space's");
+            Assert.IsTrue(surface.Spans[surface.SpanAt(new Vector3(30f, 0f, 30f), .2f)].interior, "the hall its room's probes serve stays a room");
+            Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Places in rooms' boxes with no room probe")));
+        }
+
         // A tower's shadow on open ground, the sun 45° up in the east: the choice by the error adds probes where the blend misses
         // the shadow, ends inside its target or its gain, leaves no place outside, and takes duplicates out.
         [Test]
