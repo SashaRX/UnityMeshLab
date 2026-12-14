@@ -176,9 +176,10 @@ namespace SashaRX.UnityMeshLab
                 byPath[i] = string.IsNullOrEmpty(wanted[i].path) ? null : FindByPath(scene, wanted[i].path);
                 yield return 0f;
             }
+            yield return .5f;
+            // From the paths' check to the cache, one step: nothing moves between them.
             DropMoved(wanted, byPath);
             var verified = Verified(wanted, byPath);
-            yield return .5f;
             var byId = ById(wanted, verified);
             for (int i = 0; i < wanted.Count; i++)
             {
