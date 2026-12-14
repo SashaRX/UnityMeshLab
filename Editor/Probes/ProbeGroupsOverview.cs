@@ -39,7 +39,7 @@ namespace SashaRX.UnityMeshLab
 
         // Every LightProbeGroup of the scene, inactive ones too, in Hierarchy order, with its probes in world space. In one call:
         // GroupsSteps run to their end, then Describe.
-        public static List<ProbeGroupInfo> Read(Scene scene, IReadOnlyList<(string room, Bounds box)> rooms)
+        public static List<ProbeGroupInfo> Read(Scene scene, IReadOnlyList<(string room, ProbeTurnedBox box)> rooms)
         {
             List<ProbeGroupInfo> groups = null;
             ProbeSceneStructureReader.RunToEnd(GroupsSteps(scene, read => groups = read));
@@ -101,7 +101,7 @@ namespace SashaRX.UnityMeshLab
 
         // The rooms each group's probes stand in, and the probes active groups share: only they are baked. Pure data: safe on a
         // worker.
-        public static void Describe(IReadOnlyList<ProbeGroupInfo> groups, IReadOnlyList<(string room, Bounds box)> rooms)
+        public static void Describe(IReadOnlyList<ProbeGroupInfo> groups, IReadOnlyList<(string room, ProbeTurnedBox box)> rooms)
         {
             foreach (var info in groups)
                 CountRooms(info, rooms);
@@ -113,7 +113,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        private static void CountRooms(ProbeGroupInfo info, IReadOnlyList<(string room, Bounds box)> rooms)
+        private static void CountRooms(ProbeGroupInfo info, IReadOnlyList<(string room, ProbeTurnedBox box)> rooms)
         {
             var counts = new Dictionary<string, int>();
             int outside = 0;

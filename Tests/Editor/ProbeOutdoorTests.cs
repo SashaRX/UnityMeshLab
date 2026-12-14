@@ -29,7 +29,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         private static ProbeOutdoorSurface Build(ProbeTestGeometry scene, List<ProbeTriangle> navMesh = null, ProbeBox[] interiors = null, ProbeOutdoorSettings settings = null) =>
-            ProbeOutdoorSurface.Build(scene.Build(), Region, navMesh, interiors, settings ?? new ProbeOutdoorSettings(), CancellationToken.None);
+            ProbeOutdoorSurface.Build(scene.Build(), Region, navMesh, interiors?.Select(box => (ProbeTurnedBox)box).ToList(), settings ?? new ProbeOutdoorSettings(), CancellationToken.None);
 
         private static bool Reachable(ProbeOutdoorSurface surface, Vector3 point)
         {
@@ -645,8 +645,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 for (float z = 26f; z < 35f; z += 3f)
                     hallProbes.Add(new Vector3(x, .5f, z));
 
-            var calculated = new[] { new Bounds(new Vector3(15f, 2f, 15f), new Vector3(10f, 5f, 10f)), new Bounds(new Vector3(30f, 1.5f, 30f), new Vector3(10f, 4f, 10f)) };
-            Assert.Zero(surface.OpenWithoutRoomProbes(hallProbes, new Bounds[0], CancellationToken.None), "rooms not calculated now keep their boxes");
+            var calculated = new ProbeTurnedBox[] { new Bounds(new Vector3(15f, 2f, 15f), new Vector3(10f, 5f, 10f)), new Bounds(new Vector3(30f, 1.5f, 30f), new Vector3(10f, 4f, 10f)) };
+            Assert.Zero(surface.OpenWithoutRoomProbes(hallProbes, new ProbeTurnedBox[0], CancellationToken.None), "rooms not calculated now keep their boxes");
             Assert.Greater(surface.OpenWithoutRoomProbes(hallProbes, calculated, CancellationToken.None), 0);
 
             Assert.IsFalse(surface.Spans[surface.SpanAt(new Vector3(15f, 0f, 15f), .2f)].interior, "the passage no room serves is the open space's");
@@ -874,7 +874,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var volume = new ProbeBox(Region.min, new Vector3(40f, 3f, 40f));
             var volumeBounds = new Bounds((volume.min + volume.max) * .5f, volume.max - volume.min);
             var surface = ProbeOutdoorSurface.Build(geometry, volume, null, null, settings, CancellationToken.None,
-                volume: new[] { volume });
+                volume: new ProbeTurnedBox[] { volume });
             surface.MarkCover(geometry, settings, CancellationToken.None);
             var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
@@ -894,7 +894,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var volume = new ProbeBox(Region.min, new Vector3(40f, 1.5f, 40f));
             var volumeBounds = new Bounds((volume.min + volume.max) * .5f, volume.max - volume.min);
             var surface = ProbeOutdoorSurface.Build(Ground(out _).Build(), volume, null, null, settings, CancellationToken.None,
-                volume: new[] { volume });
+                volume: new ProbeTurnedBox[] { volume });
             surface.MarkCover(null, settings, CancellationToken.None);
 
             var candidates = ProbeOutdoorPlacement.Place(surface, null, settings, CancellationToken.None, out _);
@@ -910,7 +910,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var settings = new ProbeOutdoorSettings();
             var geometry = Ground(out _).Build();
             var volume = new ProbeBox(Region.min, new Vector3(40f, 3f, 40f));
-            var bounded = ProbeOutdoorSurface.Build(geometry, volume, null, null, settings, CancellationToken.None, volume: new[] { volume });
+            var bounded = ProbeOutdoorSurface.Build(geometry, volume, null, null, settings, CancellationToken.None, volume: new ProbeTurnedBox[] { volume });
             var unrestricted = ProbeOutdoorSurface.Build(geometry, volume, null, null, settings, CancellationToken.None);
             foreach (var surface in new[] { unrestricted, bounded })
             {
@@ -1008,7 +1008,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var settings = new ProbeOutdoorSettings();
             var volume = new[] { new ProbeBox(new Vector3(0f, -1f, 0f), new Vector3(10f, 3f, 10f)),
                 new ProbeBox(new Vector3(20f, -1f, 0f), new Vector3(30f, 3f, 10f)) };
-            var surface = ProbeOutdoorSurface.Build(scene.Build(), Region, null, null, settings, CancellationToken.None, volume: volume);
+            var surface = ProbeOutdoorSurface.Build(scene.Build(), Region, null, null, settings, CancellationToken.None, volume: volume.Select(box => (ProbeTurnedBox)box).ToList());
             var optimizer = new ProbeOutdoorOptimizer(surface, null, scene.Sources, settings, null, null, CancellationToken.None);
             var inside = new Vector3(5f, 2f, 5f);
             var otherBox = new Vector3(25f, 2f, 5f);

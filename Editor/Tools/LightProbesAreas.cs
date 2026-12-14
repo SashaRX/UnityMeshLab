@@ -692,7 +692,7 @@ namespace SashaRX.UnityMeshLab
                     else
                         EditBox(-1, -1);
                 }
-                GUILayout.Label($"{box.center:F1}, size {box.size:F1}");
+                GUILayout.Label(box.Box.Turned ? $"{box.center:F1}, size {box.size:F1}, turned {box.yaw:0.#}°" : $"{box.center:F1}, size {box.size:F1}");
             }
             return false;
         }
@@ -731,18 +731,21 @@ namespace SashaRX.UnityMeshLab
                     var box = area.boxes[b];
                     if (a == editArea && b == editBox)
                     {
-                        boxHandle.center = box.center;
+                        // In the box's own frame: a found room's box turned along its walls is sized along them.
+                        var frame = box.Box.Matrix;
+                        boxHandle.center = Vector3.zero;
                         boxHandle.size = box.size;
                         boxHandle.handleColor = color;
                         boxHandle.wireframeColor = color;
                         // The handles use the mouse up, so its type is read before them.
                         var eventType = Event.current.type;
                         EditorGUI.BeginChangeCheck();
-                        boxHandle.DrawHandle();
-                        var moved = Handles.PositionHandle(boxHandle.center, Quaternion.identity);
+                        using (new Handles.DrawingScope(frame))
+                            boxHandle.DrawHandle();
+                        var moved = Handles.PositionHandle(box.center, box.Box.Rotation);
                         if (EditorGUI.EndChangeCheck())
                         {
-                            box.center = moved != box.center ? moved : boxHandle.center;
+                            box.center = moved != box.center ? moved : frame.MultiplyPoint3x4(boxHandle.center);
                             box.size = boxHandle.size;
                             boxDragged = true;
                             RequestRepaint?.Invoke();
@@ -757,8 +760,8 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (Event.current.type != EventType.Repaint)
                         continue;
-                    Handles.color = area.enabled ? color : ProbePalette.Dimmed(color);
-                    Handles.DrawWireCube(box.center, box.size);
+                    using (new Handles.DrawingScope(area.enabled ? color : ProbePalette.Dimmed(color), box.Box.Matrix))
+                        Handles.DrawWireCube(Vector3.zero, box.size);
                     Handles.Label(box.center + Vector3.up * box.size.y * .5f, area.name, EditorStyles.miniLabel);
                 }
             }

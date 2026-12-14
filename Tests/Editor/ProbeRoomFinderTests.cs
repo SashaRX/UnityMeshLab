@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AFoundRoomsProbeGoesWithTheRoomItStandsIn()
         {
-            var rooms = new List<(string room, Bounds box)>
+            var rooms = new List<(string room, ProbeTurnedBox box)>
             {
                 ("Found room 1", new Bounds(new Vector3(10f, 1.5f, 0f), new Vector3(6f, 3f, 6f))),
                 ("Found room 2", new Bounds(Vector3.up * 1.5f, new Vector3(4f, 3f, 4f))),
@@ -115,8 +115,8 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 Boxes = { new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(10f, 3f, 4f)), new Bounds(new Vector3(4f, 1.5f, 6f), new Vector3(2f, 3f, 8f)) },
             };
-            ell.Box = ell.Boxes[0];
-            ell.Box.Encapsulate(ell.Boxes[1]);
+            ell.Box = ell.Boxes[0].Bounds;
+            ell.Box.Encapsulate(ell.Boxes[1].Bounds);
             var corner = new[] { new Bounds(new Vector3(0f, 1.5f, 5f), new Vector3(12f, 6f, 4f)) };
             Assert.IsTrue(corner[0].Contains(ell.Box.center));
             CollectionAssert.AreEqual(new[] { 0 }, ProbeRoomFinder.Unnamed(new List<ProbeFoundRoom> { ell }, new ProbeRoomZoneMatch[1], corner),
@@ -374,8 +374,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, rooms.Count);
             var room = rooms[0];
             AssertHoldsItsPlaces(room, cells);
-            // The steps of its slanted walls are joined into the boxes beside them: 17 runs of columns, 11 boxes.
-            Assert.LessOrEqual(room.Boxes.Count, 11, "The small pieces along a ragged edge join a neighbour.");
+            // One box turned along its walls, not a staircase of boxes along the world's axes.
+            Assert.AreEqual(1, room.Boxes.Count, "One box along its walls.");
+            Assert.AreEqual(30f, Mathf.Abs(room.Boxes[0].yaw), 1.5f, "Turned as its walls are.");
+            Assert.AreEqual(8f + 2f * (Column * .5f + new ProbeRoomFinderSettings().WallMargin), room.Boxes[0].size.x, Column, "As long as the room.");
             // The corners of the box around it are outside the room.
             var box = room.Box;
             Assert.IsFalse(room.Contains(new Vector3(box.min.x + .5f, 1.5f, box.max.z - .5f)));
@@ -388,6 +390,144 @@ namespace SashaRX.UnityMeshLab.Tests
                     if (room.Contains(new Vector3(x, 1.5f, z))) inShape++;
                 }
             Assert.Less(inShape, inBox * .8f, "Its shape is well inside the box around it.");
+        }
+
+        [Test]
+        public void AnLShapedRoomTurnedOffTheGridIsTwoTurnedBoxes()
+        {
+            // An L turned 30°: 10 × 4 m along its own x, and 4 × 10 m up its own z.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            for (int x = -40; x <= 40; x++)
+                for (int z = -40; z <= 40; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    float u = wx * cos + wz * sin, v = -wx * sin + wz * cos;
+                    if (u >= 0f && u <= 10f && v >= 0f && v <= 4f || u >= 0f && u <= 4f && v >= 0f && v <= 10f)
+                        cells.Add(new ProbeRoomCell(x, z, 0f, 3f));
+                }
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            AssertHoldsItsPlaces(rooms[0], cells);
+            Assert.AreEqual(2, rooms[0].Boxes.Count, "Its two arms, each one box.");
+            Assert.IsTrue(rooms[0].Boxes.All(box => box.Turned));
+            // The corner its arms leave is not the room's.
+            Assert.IsFalse(rooms[0].Contains(new Vector3(8f * cos - 8f * sin, 1.5f, 8f * sin + 8f * cos)));
+        }
+
+        [Test]
+        public void ATurnedRoomsBoxesReachEveryCeiling()
+        {
+            // The 8 × 5 m room at 30°, one column of it 6 m high: whichever turned column it falls under, a box reaches it.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            for (int x = -24; x <= 24; x++)
+                for (int z = -24; z <= 24; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    if (Mathf.Abs(wx * cos + wz * sin) <= 4f && Mathf.Abs(-wx * sin + wz * cos) <= 2.5f)
+                        cells.Add(new ProbeRoomCell(x, z, 0f, x == 0 && z == 3 ? 6f : 3f));
+                }
+            var room = Find(cells).Single();
+            Assert.Greater(room.Boxes.Max(box => box.center.y + box.size.y * .5f), 6f, "The tall column's ceiling is in a box.");
+        }
+
+        [Test]
+        public void ATurnedRoomsBoxesNeverReachTheRoomUpstairs()
+        {
+            // The 8 × 5 m room at 30°, one edge column of it 6 m high, a room upstairs (floor 3.2 m) over the rest: no box of the
+            // room downstairs reaches up into it over the whole footprint.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            var inside = new List<(int x, int z)>();
+            for (int x = -24; x <= 24; x++)
+                for (int z = -24; z <= 24; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    if (Mathf.Abs(wx * cos + wz * sin) <= 4f && Mathf.Abs(-wx * sin + wz * cos) <= 2.5f)
+                        inside.Add((x, z));
+                }
+            var tall = inside.OrderByDescending(c => c.x * cos + c.z * sin).First();
+            foreach (var (x, z) in inside)
+            {
+                bool high = (x, z) == tall;
+                cells.Add(new ProbeRoomCell(x, z, 0f, high ? 6f : 3f));
+                if (!high)
+                    cells.Add(new ProbeRoomCell(x, z, 3.2f, 6.2f));
+            }
+            var rooms = Find(cells);
+            var down = rooms.Single(room => room.Cells.All(i => cells[i].floor < 1f));
+            var middle = new Vector3(0f, 4.5f, 0f);
+            Assert.IsFalse(down.Contains(middle), "The room upstairs is not the downstairs room's.");
+        }
+
+        [Test]
+        public void TwoTurnedRoomsSideBySideAreOneTurnedBoxEach()
+        {
+            // Two 8 × 5 m rooms at 30° along one wall, the second a metre up (another room): the ragged row along the wall
+            // they share does not keep either from one box along its walls.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            for (int x = -40; x <= 40; x++)
+                for (int z = -40; z <= 40; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    float u = wx * cos + wz * sin, v = -wx * sin + wz * cos;
+                    if (Mathf.Abs(u) <= 4f && v >= -2.5f && v <= 2.5f)
+                        cells.Add(new ProbeRoomCell(x, z, 0f, 3f));
+                    else if (Mathf.Abs(u) <= 4f && v > 2.5f && v <= 7.5f)
+                        cells.Add(new ProbeRoomCell(x, z, 1f, 4f));
+                }
+            var rooms = Find(cells);
+            Assert.AreEqual(2, rooms.Count);
+            foreach (var room in rooms)
+            {
+                AssertHoldsItsPlaces(room, cells);
+                Assert.AreEqual(1, room.Boxes.Count, "One box along its walls.");
+                Assert.IsTrue(room.Boxes[0].Turned);
+            }
+        }
+
+        [Test]
+        public void ATurnedRoomWithAnotherRoomsColumnInsideKeepsStraightBoxes()
+        {
+            // The 8 × 5 m room at 30° with one column inside it another room's alone (a place upstairs over a hole below): the
+            // turned columns could hold that column in a box, so the room keeps its straight boxes, which never do.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            for (int x = -24; x <= 24; x++)
+                for (int z = -24; z <= 24; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    if (Mathf.Abs(wx * cos + wz * sin) <= 4f && Mathf.Abs(-wx * sin + wz * cos) <= 2.5f)
+                        cells.Add(x == 0 && z == 3 ? new ProbeRoomCell(x, z, 3.2f, 6.2f) : new ProbeRoomCell(x, z, 0f, 3f));
+                }
+            var down = Find(cells).Single(room => room.Cells.All(i => cells[i].floor < 1f));
+            Assert.IsTrue(down.Boxes.All(box => !box.Turned));
+        }
+
+        [Test]
+        public void AStraightRoomTakesStraightBoxes()
+        {
+            var rooms = Find(Rect(0, 0, 24, 12).Concat(Rect(8, 12, 16, 20)));
+            Assert.AreEqual(1, rooms.Count);
+            Assert.IsTrue(rooms[0].Boxes.All(box => !box.Turned), "Walls along the world's axes: no turn.");
+        }
+
+        [Test]
+        public void ATurnedBoxIsOwnedByWhatCoversItNotByItsWorldBoxsCorners()
+        {
+            // A 40 × 4 m room at 45°: two 12 × 12 m zones in the empty corners of its world box touch none of it.
+            var room = new ProbeTurnedBox(new Vector3(0f, 1.5f, 0f), new Vector3(40f, 3f, 4f), 45f);
+            var corners = new List<Bounds>
+            {
+                new Bounds(new Vector3(-9.5f, 1.5f, -9.5f), new Vector3(12f, 3f, 12f)),
+                new Bounds(new Vector3(9.5f, 1.5f, 9.5f), new Vector3(12f, 3f, 12f)),
+            };
+            Assert.IsTrue(corners.All(zone => !room.Contains(zone.center)));
+            Assert.IsFalse(ProbeRoomFinder.Owned(room, corners, .3f));
+            var along = new List<Bounds> { new Bounds(Vector3.up * 1.5f, new Vector3(12f, 3f, 12f)) };
+            Assert.IsTrue(ProbeRoomFinder.Owned(room, along, .3f), "A zone round its middle holds it.");
         }
 
         [Test]
