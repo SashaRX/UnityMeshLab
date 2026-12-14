@@ -881,6 +881,8 @@ namespace SashaRX.UnityMeshLab.Tests
             first.transform.SetParent(second.transform, false);
             Assert.IsFalse(read.StillAsRead(), "Moved");
             first.transform.SetParent(level.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "Back under its parent, but after its sibling: the children's order changed");
+            first.transform.SetSiblingIndex(0);
             Assert.IsTrue(read.StillAsRead());
             first.transform.position += Vector3.right;
             Assert.IsFalse(read.StillAsRead(), "Moved in place");
