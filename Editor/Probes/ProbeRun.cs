@@ -951,9 +951,10 @@ namespace SashaRX.UnityMeshLab
         // The objects of a scene lit by spatial probes inside a box: on and not baked into the lightmaps
         // (no Contribute GI, or Receive GI from the probes). An object is the renderers of one model: those under one root of the
         // scene within ProbeMovingCentres.PartGap of each other and together no more than MaxSize across (a car's body, wheels and
-        // windows are one object, ProbeMovingCentres.Objects), checked at the middle of their box; its renderers (`own`, by
-        // instance id) are no wall between it and the probes around it, whatever else stands in its box. Each car window checked on its own stood in the cabin, its
-        // light "from behind a wall" through the car's own glass and doors. A renderer with a probe anchor is checked at the
+        // windows are one object, ProbeMovingCentres.Objects). Each renderer is checked at the middle of its own bounds, where
+        // Unity samples its light, and its object's renderers (`own`, by instance id) are no wall between that point and the
+        // probes around it: a car window's middle stands in the cabin, and its light came "from behind a wall" through the
+        // car's own glass and doors. A renderer with a probe anchor is checked at the
         // anchor, with no box; an object lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the
         // box's footprint at any height (a sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the
         // hand-placed probes' root, an Exclude area's objects and points in its boxes.
@@ -998,9 +999,18 @@ namespace SashaRX.UnityMeshLab
                 parts.Add((transform.root, renderer.bounds, renderer.name, none));
                 ids.Add(renderer.GetInstanceID());
             }
-            foreach (var (name, rest, members) in ProbeMovingCentres.ObjectParts(parts))
-                if (Within(rest.center))
-                    users.Add((rest.center, name, members.Select(member => ids[member]).ToArray()));
+            // Unity lights each renderer from the probes around its own bounds' middle: each is checked there, with its whole
+            // object's renderers as its own geometry.
+            foreach (var (_, _, members) in ProbeMovingCentres.ObjectParts(parts))
+            {
+                var own = members.Select(member => ids[member]).ToArray();
+                foreach (int member in members)
+                {
+                    var middle = parts[member].rest.center;
+                    if (Within(middle))
+                        users.Add((middle, parts[member].name, own));
+                }
+            }
             // Objects of one place are one point; none in an Exclude area's box.
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
             return users.Where(user =>

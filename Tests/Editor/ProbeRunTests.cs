@@ -859,7 +859,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // A model's renderers are one object checked at its middle with its box (a car's body and windows), not each its own.
         [Test]
-        public void AModelsRenderersLitByTheProbesAreOneObject()
+        public void AModelsRenderersLitByTheProbesShareTheirOwnGeometry()
         {
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
             var origin = World.MultiplyPoint3x4(Vector3.zero);
@@ -874,9 +874,11 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
             var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
-            Assert.AreEqual(1, users.Count);
-            Assert.Less(Vector3.Distance(car.transform.position, users[0].point), 1e-4f);
-            Assert.AreEqual(3, users[0].own.Length, "its three renderers are its own geometry");
+            // Each renderer where Unity samples its light, the middle of its own bounds; the whole model its own geometry.
+            Assert.AreEqual(3, users.Count);
+            foreach (float x in new[] { -1f, 0f, 1f })
+                Assert.IsTrue(users.Any(user => Vector3.Distance(car.transform.position + new Vector3(x, 0f, 0f), user.point) < 1e-4f));
+            Assert.IsTrue(users.All(user => user.own.Length == 3), "its three renderers are each one's own geometry");
         }
 
         [Test]
