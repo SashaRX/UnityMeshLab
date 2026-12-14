@@ -1003,13 +1003,20 @@ namespace SashaRX.UnityMeshLab
                         if (Within(point))
                             users.Add((point, what, own));
             }
-            // Objects of one place are one point; none in an Exclude area's box.
-            var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
+            // Points of one object at one place are one point (one own set per object: the same array); objects apart keep their
+            // own points there, since each sees through other geometry. None in an Exclude area's box.
+            var kept = new Dictionary<object, ProbeOutdoorOptimizer.SpatialSet>();
+            var noOwn = new object();
             return users.Where(user =>
             {
-                if (areas != null && areas.InExcludedBox(user.Item1) || kept.Near(user.Item1))
+                if (areas != null && areas.InExcludedBox(user.Item1))
                     return false;
-                kept.Add(user.Item1);
+                object key = (object)user.Item3 ?? noOwn;
+                if (!kept.TryGetValue(key, out var near))
+                    kept[key] = near = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
+                if (near.Near(user.Item1))
+                    return false;
+                near.Add(user.Item1);
                 return true;
             }).ToList();
         }
