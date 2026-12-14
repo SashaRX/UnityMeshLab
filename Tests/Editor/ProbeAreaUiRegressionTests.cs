@@ -256,7 +256,7 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.OnDeactivate();
             Assert.AreEqual(0, PendingReads);
             tool.RefreshAreaScopeAfterGui();
-            Pump();
+            Assert.IsNull(UiJob.Current, "A callback already handed to the editor starts no read after deactivation.");
             Assert.IsNull(item.found, "A callback already handed to the editor must also respect deactivation.");
             tool.OnWindowClosing();
             Assert.AreEqual(0, PendingReads);
