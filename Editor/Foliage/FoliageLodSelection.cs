@@ -44,11 +44,12 @@ namespace SashaRX.UnityMeshLab
             }
             var seeds = levels.OrderBy(seed => seed.level).Select(seed => seed.renderer).ToArray();
             var visited = new HashSet<MeshRenderer>();
+            var siblings = new Dictionary<(Transform, bool), Dictionary<string, List<MeshRenderer>>>();
             foreach (var seed in seeds)
             {
                 token.ThrowIfCancellationRequested();
                 if (visited.Contains(seed)) continue;
-                var family = Family(seed, meshFor);
+                var family = Family(seed, meshFor, siblings);
                 if (family.Any(visited.Contains))
                     throw new InvalidOperationException($"Overlapping foliage LOD families for {seed.name}. Use distinct mesh family names.");
                 visited.UnionWith(family);
@@ -125,36 +126,51 @@ namespace SashaRX.UnityMeshLab
         static LODGroup Group(MeshRenderer renderer) => renderer.GetComponentsInParent<LODGroup>(true)
             .FirstOrDefault(g => g.GetLODs().Any(lod => Array.IndexOf(lod.renderers, renderer) >= 0));
 
-        static List<MeshRenderer> Family(MeshRenderer anchor, Func<MeshRenderer, Mesh> meshFor)
+        static List<MeshRenderer> Family(MeshRenderer anchor, Func<MeshRenderer, Mesh> meshFor,
+            Dictionary<(Transform, bool), Dictionary<string, List<MeshRenderer>>> siblings)
         {
             var group = Group(anchor);
             if (group) return GroupFamily(anchor, group.GetLODs(), meshFor);
             var mesh = meshFor(anchor);
             var parent = anchor.transform.parent;
             if (!parent || NamedLevel(anchor, mesh) < 0) return new List<MeshRenderer> { anchor };
-            return NamedFamily(anchor, parent, meshFor);
+            return NamedFamily(anchor, parent, meshFor, siblings);
         }
 
         static string FamilyKey(MeshRenderer renderer, Mesh mesh, bool namedRenderer) =>
             UvToolContext.ExtractGroupKey(namedRenderer ? renderer.name : mesh?.name);
 
-        static List<MeshRenderer> NamedFamily(MeshRenderer anchor, Transform parent, Func<MeshRenderer, Mesh> meshFor)
+        // The key of a renderer without a name to key by: never one of a named family.
+        const string NoKey = "\0";
+
+        static List<MeshRenderer> NamedFamily(MeshRenderer anchor, Transform parent, Func<MeshRenderer, Mesh> meshFor,
+            Dictionary<(Transform, bool), Dictionary<string, List<MeshRenderer>>> siblings)
         {
             bool namedRenderer = MeshNaming.LodIndex(anchor.name) >= 0;
-            string key = FamilyKey(anchor, meshFor(anchor), namedRenderer);
-            var family = new List<MeshRenderer>();
+            string key = FamilyKey(anchor, meshFor(anchor), namedRenderer) ?? NoKey;
+            // A parent's LOD-named children are grouped by key once, never walked again for each family under it.
+            if (!siblings.TryGetValue((parent, namedRenderer), out var byKey))
+                siblings.Add((parent, namedRenderer), byKey = NamedSiblings(parent, namedRenderer, meshFor));
+            var family = byKey.TryGetValue(key, out var members) ? new List<MeshRenderer>(members) : new List<MeshRenderer>();
+            if (family.GroupBy(r => NamedLevel(r, meshFor(r))).Any(level => level.Count() > 1))
+                throw new InvalidOperationException($"Ambiguous foliage LOD siblings for {anchor.name}. Use distinct mesh family names.");
+            return family.OrderBy(r => NamedLevel(r, meshFor(r))).ToList();
+        }
+
+        static Dictionary<string, List<MeshRenderer>> NamedSiblings(Transform parent, bool namedRenderer, Func<MeshRenderer, Mesh> meshFor)
+        {
+            var byKey = new Dictionary<string, List<MeshRenderer>>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < parent.childCount; i++)
             {
                 var candidate = parent.GetChild(i).GetComponent<MeshRenderer>();
                 if (!candidate || Group(candidate)) continue;
                 var candidateMesh = meshFor(candidate);
                 if (!Eligible(candidate, candidateMesh) || NamedLevel(candidate, candidateMesh) < 0) continue;
-                string candidateKey = FamilyKey(candidate, candidateMesh, namedRenderer);
-                if (string.Equals(key, candidateKey, StringComparison.OrdinalIgnoreCase)) family.Add(candidate);
+                string candidateKey = FamilyKey(candidate, candidateMesh, namedRenderer) ?? NoKey;
+                if (!byKey.TryGetValue(candidateKey, out var members)) byKey.Add(candidateKey, members = new List<MeshRenderer>());
+                members.Add(candidate);
             }
-            if (family.GroupBy(r => NamedLevel(r, meshFor(r))).Any(level => level.Count() > 1))
-                throw new InvalidOperationException($"Ambiguous foliage LOD siblings for {anchor.name}. Use distinct mesh family names.");
-            return family.OrderBy(r => NamedLevel(r, meshFor(r))).ToList();
+            return byKey;
         }
 
         static List<MeshRenderer> GroupFamily(MeshRenderer anchor, LOD[] lods, Func<MeshRenderer, Mesh> meshFor)
