@@ -152,7 +152,9 @@ namespace SashaRX.UnityMeshLab
         // that take light through a wall or a slab from a probe on its far side get a support on their own side, one for each
         // probe that lights them so, while the budget lasts and no place that passed fails for it (ProbeOutdoorOptimizer.Compose).
         public bool Compose = true;
-        public int ComposeRounds = 8;
+        // The rounds end when no probe behind a wall is left to try (ProbeSupportQueue); this only guards against a loop
+        // that would not end. On Level_Plan they end after 22.
+        public int ComposeRounds = 64;
         // Objects lit by the probes more than UsersBelow under the lowest place of the ground or UsersAbove over the highest
         // are not the player's (a model parked out of sight): left out.
         public float UsersBelow = 10f;
