@@ -155,10 +155,17 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheUnwalkableFloorNextToAWalkedOneStaysOut()
         {
-            // Unwalkable ground beside the street at its own height never joins the street's piece.
-            var beside = Quad(10, 0, 14, 10);
-            var unwalkable = new List<ProbeTriangle>(Quad(10.5f, 0, 14, 10));
-            Assert.IsEmpty(VisibilityScene.Climbed(Built(beside), Street(), Reach(), null, unwalkable));
+            // Ground at the street's own height 0.35 m past a kerb the walk does not cross: a jump reaches it while a bot's
+            // graph walks it, and nothing does once the graph marks it unwalkable (the author's "no one goes here").
+            var beside = Quad(10.35f, 0, 20, 10, .05f);
+            Assert.IsNotEmpty(VisibilityScene.Climbed(Built(beside), Street(), Reach()),
+                "Walkable for bots, the ground past the kerb is jumped to.");
+            var unwalkable = new List<ProbeTriangle>(Quad(10.35f, 0, 20, 10, .05f));
+            Assert.IsEmpty(VisibilityScene.Climbed(Built(beside), Street(), Reach(), null, unwalkable),
+                "Unwalkable, the same ground is not jumped to.");
+            var partly = new List<ProbeTriangle>(Quad(15, 0, 20, 10, .05f));
+            Assert.IsFalse(VisibilityScene.Climbed(Built(Quad(10.35f, 0, 14, 10, .05f), Quad(15, 0, 20, 10, .05f)), Street(), Reach(),
+                null, partly).Exists(t => t.Center.x > 15f), "Nor is an unwalkable strip walked onto from ground the jump reached.");
         }
 
         [Test]
