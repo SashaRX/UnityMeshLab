@@ -1099,7 +1099,9 @@ namespace SashaRX.UnityMeshLab
                             && !closing.Any(other => other.group == leaf.group && other.groupCenter == leaf.groupCenter))
                             closing.Add(leaf);
                     }
-                    if (!closing.Contains(framed))
+                    // The framed object itself loses its furniture probes only as a panel: a cabinet standing in the doorway
+                    // closes it to the player but keeps its own probes.
+                    if (!closing.Contains(framed) && Thin(framed.groupBounds, normal))
                         closing.Add(framed);
                     return framed;
                 }
