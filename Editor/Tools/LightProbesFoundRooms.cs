@@ -131,8 +131,14 @@ namespace SashaRX.UnityMeshLab
         internal static string FoundRoomName(int index, ICollection<string> taken)
         {
             string name = FoundRoomName(index);
-            for (int again = 2; taken != null && taken.Contains(name); again++)
+            if (taken == null)
+                return name;
+            int again = 2;
+            while (taken.Contains(name))
+            {
                 name = $"{FoundRoomName(index)} ({again})";
+                again++;
+            }
             return name;
         }
 
