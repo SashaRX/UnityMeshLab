@@ -570,6 +570,14 @@ namespace SashaRX.UnityMeshLab
             return taken > whole * .5f;
         }
 
+        // Where a zone is asked whether it holds a box of a found room's shape: a metre over its floor, as MatchZones asks of each
+        // column, never the box's middle (a tall room's middle may stand over a zone that holds its whole floor).
+        public static Vector3 OwnerPoint(Bounds box, float wallMargin)
+        {
+            float floor = box.min.y + wallMargin;
+            return new Vector3(box.center.x, Mathf.Min(floor + 1f, Mathf.Max(floor, box.max.y - wallMargin)), box.center.z);
+        }
+
         // The smallest zone box around a point, or null.
         static string SmallestZoneAt(List<KeyValuePair<string, Bounds>> boxes, Vector3 point)
         {
