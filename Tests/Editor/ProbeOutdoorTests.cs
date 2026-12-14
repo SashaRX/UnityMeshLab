@@ -816,7 +816,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
             var sign = new Vector3(20f, 9f, 20f);
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (sign, "Sign_Test") });
+                new[] { new ProbeReceiver { position = sign, name = "Sign_Test" } });
             foreach (string _ in optimizer.Run(candidates)) { }
             Assert.AreEqual(1, optimizer.Users);
             Assert.AreEqual(1, optimizer.UsersOutsideFirst, "9 m up, over the probes");
@@ -830,13 +830,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var withShell = settings.Copy();
             withShell.Envelope = true;
             var high = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, withShell, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (new Vector3(20f, 40f, 20f), "Mast_Test") });
+                new[] { new ProbeReceiver { position = new Vector3(20f, 40f, 20f), name = "Mast_Test" } });
             foreach (string _ in high.Run(shelled)) { }
             Assert.IsTrue(shelled.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)).All(candidate => candidate.position.y < 10f));
 
             // A model parked far under the level is not the player's: left out, no probe goes down to it.
             var parked = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (new Vector3(20f, -150f, 20f), "Parked_Test") });
+                new[] { new ProbeReceiver { position = new Vector3(20f, -150f, 20f), name = "Parked_Test" } });
             parked.ReadPlaces();
             Assert.AreEqual(0, parked.Users);
             Assert.AreEqual(1, parked.UsersLeftOut.Count);

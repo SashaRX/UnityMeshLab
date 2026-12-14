@@ -896,7 +896,7 @@ namespace SashaRX.UnityMeshLab
             ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes)
         {
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
-                geometry != null && settings.CheckProbeUsers ? ProbeUsers(_scene, surface.Region, _rules) : null, _openingProbes)
+                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(_scene, surface.Region, _rules, sources) : null, _openingProbes)
             {
                 Solid = ColliderTest(_scene),
             };

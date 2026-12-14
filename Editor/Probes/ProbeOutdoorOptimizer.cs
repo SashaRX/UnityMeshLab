@@ -46,6 +46,8 @@ namespace SashaRX.UnityMeshLab
             // The sun over the body's width: the mean, the least and the most of its points; the sky.
             public float sun, sunLow, sunHigh, sky;
             public string user;
+            // An object's own geometry sources (ProbeReceiver.own): its surfaces are not a wall between its point and the probes.
+            public HashSet<int> own;
             // Of the last measure; corners: the probes of the place's tetrahedron.
             public bool inside;
             public float sunError, skyError, leak, score;
@@ -109,15 +111,15 @@ namespace SashaRX.UnityMeshLab
         // sources: as the geometry's triangles name them (null: every triangle casts shadows and is a wall).
         public ProbeOutdoorSurface Surface => _surface;
 
-        private readonly (Vector3 point, string what)[] _users;
+        private readonly ProbeReceiver[] _users;
 
         // users: the objects lit by the probes, anywhere in the level's volume, on or off the NavMesh: each must be inside
         // the probes (its anchor or its bounds' middle, a proxy volume's corners).
         public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
-            IEnumerable<(Vector3 point, string what)> users = null, IEnumerable<Vector3> openings = null)
+            IEnumerable<ProbeReceiver> users = null, IEnumerable<Vector3> openings = null)
         {
-            _users = (users ?? Enumerable.Empty<(Vector3, string)>()).ToArray();
+            _users = (users ?? Enumerable.Empty<ProbeReceiver>()).ToArray();
             _openings = (openings ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
             _surface = surface;
             _geometry = geometry;
@@ -186,14 +188,15 @@ namespace SashaRX.UnityMeshLab
             }
             UsersLeftOut.Clear();
             bool ground = Places.Count > 0;
-            foreach (var (point, what) in _users)
+            foreach (var receiver in _users)
             {
+                var point = receiver.position;
                 if (ground && (point.y < lowest - _settings.UsersBelow || point.y > highest + _settings.UsersAbove))
                 {
-                    UsersLeftOut.Add($"{what} at Y {point.y:0.#}");
+                    UsersLeftOut.Add($"{receiver.name} at Y {point.y:0.#}");
                     continue;
                 }
-                Places.Add(new Place { position = point, span = -1, user = what, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
+                Places.Add(new Place { position = point, span = -1, user = receiver.name, own = receiver.own, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
             }
             RoomChecks = ReadRoomChecks();
         }
@@ -437,8 +440,7 @@ namespace SashaRX.UnityMeshLab
                     sun += weights[k] * light.sun;
                     sky += weights[k] * light.sky;
                     var direction = corners[k] - place.position;
-                    if (direction.sqrMagnitude <= 1e-6f || _geometry == null
-                        || !_geometry.Ray(place.position, direction.normalized, direction.magnitude, out var hit, _barrier))
+                    if (direction.sqrMagnitude <= 1e-6f || _geometry == null || !Wall(place, corners[k], out var hit))
                         continue;
                     leak += weights[k];
                     if (weights[k] <= heaviest)
@@ -465,6 +467,28 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
         }
+
+        // The first separating surface between a place and a probe. An object's own surfaces are passed through: its point is
+        // inside it, and every line to a probe leaves through them (a car's glass, a crate's lid, a pane's own faces).
+        private bool Wall(Place place, Vector3 probe, out ProbeSurfaceHit hit)
+        {
+            hit = default;
+            var origin = place.position;
+            for (int pass = 0; pass <= OwnSurfaces; pass++)
+            {
+                var direction = probe - origin;
+                float distance = direction.magnitude;
+                if (distance < 1e-4f || !_geometry.Ray(origin, direction / distance, distance, out hit, _barrier))
+                    return false;
+                if (place.own == null || !place.own.Contains(hit.source))
+                    return true;
+                origin = hit.point + direction / distance * 1e-3f;
+            }
+            return true;
+        }
+
+        // An object's own surfaces one line to a probe may pass through (ProbeQuality the same).
+        private const int OwnSurfaces = 16;
 
         // The whole choice: rounds of pairs added at the worst places, then the probes no place needs taken out, then the
         // duplicates. candidates: the start (accepted ones are probes), probes added and removed in it. Steps named for progress.
