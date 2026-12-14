@@ -522,6 +522,9 @@ namespace SashaRX.UnityMeshLab
         // The shared 3D canvas shows the selected pipeline stage (in capture space) with
         // the right sidebar's surface and overlay toggles. Source shows the original
         // hierarchy with all UV channels, also before any stage runs.
+        // The placements of the source's transforms during one Get3DContent, each read once.
+        readonly Dictionary<Transform, Matrix4x4?> sourcePlacements = new Dictionary<Transform, Matrix4x4?>();
+
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
             SyncPreviewData();
@@ -530,11 +533,14 @@ namespace SashaRX.UnityMeshLab
                     EnsureHighlight();
                     if (highlight.FillPreview(items)) return true;
                 }
+                var previewRoot = previewSourceRoot ? previewSourceRoot.transform : null;
+                sourcePlacements.Clear();
                 for (int i = 0; i < sourceEntries.Count; ++i) {
                     var renderer = sourceRenderers[i];
                     if (renderer) items.Add(new MeshViewport3D.Item(sourceEntries[i].originalMesh,
-                        PreviewSpace.LocalToRoot(renderer.transform, previewSourceRoot ? previewSourceRoot.transform : null), renderer.sharedMaterials));
+                        PreviewSpace.LocalToRoot(renderer.transform, previewRoot, sourcePlacements), renderer.sharedMaterials));
                 }
+                sourcePlacements.Clear();
                 return true;
             }
             return previews.Fill3D(previewData, items);

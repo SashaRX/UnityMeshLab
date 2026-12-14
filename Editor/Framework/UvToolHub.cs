@@ -1230,15 +1230,24 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (key == lodTrianglesKey) return lodTriangles;
+            // A mesh's count is kept while the context's version stands, so a new selection counts only its new meshes.
+            if (meshTrianglesVersion != ctx.PreviewCacheVersion) { meshTriangles.Clear(); meshTrianglesVersion = ctx.PreviewCacheVersion; }
             long triangles = 0;
             foreach (var e in entries)
             {
                 Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
-                if (m != null) triangles += MeshInspection.TriangleCount(m);
+                if (m == null) continue;
+                int id = m.GetInstanceID();
+                if (!meshTriangles.TryGetValue(id, out long count)) meshTriangles[id] = count = MeshInspection.TriangleCount(m);
+                triangles += count;
             }
+            if (meshTriangles.Count > 4 * entries.Count + 1024) meshTriangles.Clear();
             lodTrianglesKey = key; lodTriangles = triangles;
             return triangles;
         }
+
+        readonly Dictionary<int, long> meshTriangles = new Dictionary<int, long>();
+        int meshTrianglesVersion = int.MinValue;
 
         void DrawUvChannelToggle()
         {
@@ -1463,6 +1472,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Content for the 3D canvas: the active tool's, or the context's preview
         /// LOD meshes with their scene materials (the same meshes the UV canvas shows).</summary>
+        // The placements of a collection's transforms, each read once (cleared at the start of every collection).
+        readonly Dictionary<Transform, Matrix4x4?> placements = new Dictionary<Transform, Matrix4x4?>();
+
         List<MeshViewport3D.Item> CollectViewportItems()
         {
             // Recollect from canonical entries, never from the output list that this
@@ -1493,6 +1505,8 @@ namespace SashaRX.UnityMeshLab
             }
             viewportItems.Clear();
             List<string> groupKeys = canvas.EntriesOverride == null && ctx.IsolatedMeshGroup >= 0 ? ctx.BuildGroupKeys(ctx.PreviewLod) : null;
+            var previewRoot = ctx.PreviewRoot;
+            placements.Clear();
             foreach (var e in canvas.Entries(ctx))
             {
                 if (groupKeys != null && ctx.IsolatedMeshGroup < groupKeys.Count)
@@ -1502,7 +1516,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 Mesh mesh = ctx.DMesh(e);
                 if (mesh == null) continue;
-                var matrix = ctx.PreviewMatrix(e.renderer ? e.renderer.transform : null);
+                var matrix = ctx.PreviewMatrix(e.renderer ? e.renderer.transform : null, previewRoot, placements);
                 // Surface retains the active Checker/Lightmap scene preview; channel
                 // inspection samples the authored material beneath it. Avoid resolving
                 // authored materials only to discard them for ordinary Surface draws:
@@ -1514,6 +1528,7 @@ namespace SashaRX.UnityMeshLab
 
                 viewportEntries.Add(e);
             }
+            placements.Clear();
             PrepareInspectionEntries();
             canvas.EntriesOverride = viewportEntries;
             return viewportItems;

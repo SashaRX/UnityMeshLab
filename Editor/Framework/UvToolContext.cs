@@ -57,8 +57,13 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Renderer placement in the isolated model, without the scene root's TRS.</summary>
         // A model without a LODGroup shows its meshes in its root's frame, placed as in the scene.
-        internal Matrix4x4 PreviewMatrix(Transform source) => PreviewSpace.LocalToRoot(source,
-            LodGroup ? LodGroup.transform : StandaloneRoot ? StandaloneRoot.transform : null);
+        internal Matrix4x4 PreviewMatrix(Transform source) => PreviewSpace.LocalToRoot(source, PreviewRoot);
+
+        /// <summary><see cref="PreviewMatrix(Transform)"/> for many renderers in one pass, sharing their parents'.</summary>
+        internal Matrix4x4 PreviewMatrix(Transform source, Transform root, Dictionary<Transform, Matrix4x4?> known) =>
+            PreviewSpace.LocalToRoot(source, root, known);
+
+        internal Transform PreviewRoot => LodGroup ? LodGroup.transform : StandaloneRoot ? StandaloneRoot.transform : null;
 
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
         public UvTransferPipeline.PipelineSettings PipeSettings;
