@@ -445,12 +445,13 @@ namespace SashaRX.UnityMeshLab
             while (stack.Count > 0)
             {
                 var t = stack.Pop();
+                // An object skipped counts as read too: a root of many objects off still gives way every few.
+                if ((++read & 31) == 0) yield return true;
                 // Deleted, or turned off since: an object off is off with everything under it.
                 if (t == null || !t.gameObject.activeInHierarchy) continue;
                 for (int c = t.childCount - 1; c >= 0; c--) stack.Push(t.GetChild(c));
                 var entry = HierarchyEntryOf(t);
                 if (entry != null) entries.Add(entry);
-                if ((++read & 31) == 0) yield return true;
             }
 
             // The user's include ticks as they stand now, not as they stood when the read began: the list

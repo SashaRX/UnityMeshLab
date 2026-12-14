@@ -11,43 +11,48 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class EditTargetOverrideCount
     {
-        static EditTargetLink counting;
-        static IEnumerator<int> parts;
-        static int sum;
-        static Action counted;
+        sealed class Count
+        {
+            internal EditTargetLink link;
+            internal IEnumerator<int> parts;
+            internal int sum;
+            internal Action done;
+        }
+
+        // One count per link asked for, the first advanced: a second window's instance waits its turn, never drops it.
+        static readonly List<Count> queue = new List<Count>();
 
         /// <summary>The link whose overrides are being counted now; null when none.</summary>
-        internal static EditTargetLink Counting => counting;
+        internal static EditTargetLink Counting => queue.Count > 0 ? queue[0].link : null;
+
+        /// <summary>Whether <paramref name="link"/>'s overrides are counted now or wait their turn.</summary>
+        internal static bool Holds(EditTargetLink link) => link != null && queue.Exists(count => count.link == link);
 
         /// <summary>
         /// Counts <paramref name="link"/>'s overrides in the ticks after this one, then sets them on it and calls
-        /// <paramref name="done"/>. A count already running is dropped: one link is counted at a time.
+        /// <paramref name="done"/>. Links are counted one after another, in the order they were asked for.
         /// </summary>
         internal static void Start(EditTargetLink link, Action done)
         {
-            Stop();
-            if (link == null || link.Overrides != EditTargetLink.NotCounted || link.Root == null) return;
-            counting = link;
-            parts = EditTargetChain.OverrideCounts(link.Root).GetEnumerator();
-            sum = 0;
-            counted = done;
+            if (link == null || link.Overrides != EditTargetLink.NotCounted || link.Root == null || Holds(link)) return;
+            queue.Add(new Count { link = link, parts = EditTargetChain.OverrideCounts(link.Root).GetEnumerator(), done = done });
             Ticks(true);
         }
 
-        /// <summary>The count in flight is dropped: its chain was forgotten.</summary>
-        internal static void Stop()
+        /// <summary><paramref name="link"/>'s count is dropped: its chain was forgotten.</summary>
+        internal static void Stop(EditTargetLink link)
         {
-            Ticks(false);
-            parts?.Dispose();
-            parts = null;
-            counting = null;
-            counted = null;
+            int at = queue.FindIndex(count => count.link == link);
+            if (at < 0) return;
+            queue[at].parts?.Dispose();
+            queue.RemoveAt(at);
+            if (queue.Count == 0) Ticks(false);
         }
 
         /// <summary>Tests: every part counted now, as the ticks would.</summary>
         internal static void RunToEnd()
         {
-            while (counting != null) Step();
+            while (queue.Count > 0) Step();
         }
 
         static void Ticks(bool on)
@@ -58,21 +63,22 @@ namespace SashaRX.UnityMeshLab
 
         static void Step()
         {
-            var link = counting;
-            if (link == null || link.Root == null) { Stop(); return; }
+            if (queue.Count == 0) { Ticks(false); return; }
+            var count = queue[0];
+            var link = count.link;
+            if (link.Root == null) { Stop(link); return; }
             bool more;
-            try { more = parts.MoveNext(); }
+            try { more = count.parts.MoveNext(); }
             catch (Exception ex)
             {
                 UvtLog.Warn("[Mesh Lab] The overrides of '" + link.Name + "' could not be counted: " + ex.Message);
-                Stop();
+                Stop(link);
                 return;
             }
-            if (more) { sum += parts.Current; return; }
-            link.Overrides = sum;
-            var done = counted;
-            Stop();
-            done?.Invoke();
+            if (more) { count.sum += count.parts.Current; return; }
+            link.Overrides = count.sum;
+            Stop(link);
+            count.done?.Invoke();
         }
     }
 }

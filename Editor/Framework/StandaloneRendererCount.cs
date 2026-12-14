@@ -109,11 +109,12 @@ namespace SashaRX.UnityMeshLab
             while (stack.Count > 0)
             {
                 var t = stack.Pop();
+                // An object skipped counts as read too: a root of many objects off still gives way every few.
+                if ((++read & 31) == 0) yield return true;
                 if (t == null || !t.gameObject.activeInHierarchy) continue;
                 for (int c = t.childCount - 1; c >= 0; c--) stack.Push(t.GetChild(c));
                 var renderer = t.GetComponent<MeshRenderer>();
                 if (renderer != null && UvToolContext.TakesNewUv2(renderer, root.transform)) count++;
-                if ((++read & 31) == 0) yield return true;
             }
         }
 

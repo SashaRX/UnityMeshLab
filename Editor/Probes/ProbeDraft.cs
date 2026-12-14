@@ -473,7 +473,7 @@ namespace SashaRX.UnityMeshLab
             _keepOldFile = false; // Any unreadable file belonged to the previous path.
             bool written = ProbeJsonFile.Write(FilePath, ToFileJson(), overwrite: false);
             if (written)
-                MarkSaved(FilePath);
+                Written(FilePath);
             return written;
         }
 
@@ -505,6 +505,13 @@ namespace SashaRX.UnityMeshLab
                 _keepOldFile = false;
             }
             ProbeJsonFile.Write(path, ToFileJson());
+            Written(path);
+        }
+
+        // This draft was written to path: a read of the file before the write is not taken, whatever its time and length.
+        private void Written(string path)
+        {
+            ForgetReadAhead(path);
             MarkSaved(path);
         }
 
@@ -584,6 +591,8 @@ namespace SashaRX.UnityMeshLab
         private static readonly object ReadAheadLock = new object();
         private static ReadAhead readAhead;
         private static string readingAhead;
+        // A read under way when this editor wrote the same file: dropped when it ends.
+        private static string staleReadAhead;
 
         internal static void ReadAheadOf(string scenePath) => ReadAheadOf(Folder, scenePath);
 
@@ -638,6 +647,11 @@ namespace SashaRX.UnityMeshLab
             {
                 if (readingAhead == path)
                     readingAhead = null;
+                if (staleReadAhead == path)
+                {
+                    staleReadAhead = null;
+                    done = null;
+                }
                 if (done != null)
                     readAhead = done;
             }
@@ -661,6 +675,18 @@ namespace SashaRX.UnityMeshLab
                 readAhead = null;
             }
             return Stands(held) ? held.saved : null;
+        }
+
+        private static void ForgetReadAhead(string path)
+        {
+            lock (ReadAheadLock)
+            {
+                if (readAhead != null && readAhead.path == path)
+                    readAhead = null;
+                // One in flight may have read the old file: it is not kept either.
+                if (readingAhead == path)
+                    staleReadAhead = path;
+            }
         }
 
         // For tests: whether a read ahead of this file is still under way.

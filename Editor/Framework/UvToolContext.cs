@@ -294,9 +294,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The levels of the shown model (its scene object, prefab variants, base prefab, model file):
         /// read once, again after <see cref="ForgetEditTarget"/>; empty while nothing is shown.
-        /// </summary>
         /// The instance's overrides are counted after the frame that asked, an editor tick a kind
         /// (<see cref="EditTargetOverrideCount"/>); <see cref="OnEditTargetCounted"/> then tells the window.
+        /// </summary>
         internal EditTargetChain EditTarget
         {
             get
@@ -314,7 +314,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The chain is read again when next asked: the selection, its overrides or its prefabs changed.</summary>
         internal void ForgetEditTarget()
         {
-            if (editTarget != null && EditTargetOverrideCount.Counting == editTarget.Instance) EditTargetOverrideCount.Stop();
+            if (editTarget != null) EditTargetOverrideCount.Stop(editTarget.Instance);
             editTarget = null;
         }
 

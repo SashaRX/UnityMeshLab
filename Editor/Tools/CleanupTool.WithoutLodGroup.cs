@@ -77,6 +77,8 @@ namespace SashaRX.UnityMeshLab
             if (selected == null) return;
             if (ctx.ShowsStandalone(selected)) DrawAddLodGroup(selected);
             var (meshes, parentMeshes) = StandaloneSelection(selected);
+            // Still counted: which of the two the button would take is not known yet.
+            if (meshes < 0) return;
             var whole = meshes > 1 ? selected : selected.transform.parent != null ? selected.transform.parent.gameObject : null;
             int wholeMeshes = whole == selected ? meshes : parentMeshes;
             if (whole != null && wholeMeshes > 1

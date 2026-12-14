@@ -233,8 +233,20 @@ namespace SashaRX.UnityMeshLab
             var build = sourcePreviewBuild;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             bool more;
-            do more = build.MoveNext();
-            while (more && sourcePreviewBuild == build && watch.Elapsed.TotalMilliseconds < SourcePreviewStepMs);
+            try {
+                do more = build.MoveNext();
+                while (more && sourcePreviewBuild == build && watch.Elapsed.TotalMilliseconds < SourcePreviewStepMs);
+            }
+            catch (Exception ex) {
+                // Said in the tab and in the log, never an empty preview without a word, nor a retry every tick.
+                UvtLog.Error("[Remesh] Source preview: " + ex.Message);
+                var root = previewSourceRoot;
+                ClearSourcePreview();
+                previewSourceRoot = root; previewLod0Only = settings.lod0Only; sourcePreviewDirty = false;
+                sourcePreviewError = ex.Message;
+                Repaint();
+                return;
+            }
             if (sourcePreviewBuild != build) return;
             if (!more) {
                 sourcePreviewBuild = null;

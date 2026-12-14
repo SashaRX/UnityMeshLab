@@ -122,20 +122,22 @@ namespace SashaRX.UnityMeshLab
             (!canvas.FillHidden && canvas.FillModes.Count > 0) || canvas.CheckerEnabled ||
             canvas.CurrentPreviewMode != UvCanvasView.PreviewMode.Off;
 
-        /// <summary>Draws the UV viewer over every context item (an item without an entry is
-        /// tool content and gets only the wire). Call from the viewport's overlay callback.</summary>
         /// <summary>The most meshes the UV layer, the shell fill and the borders are drawn on.</summary>
         internal const int MaxLayeredItems = 64;
 
         /// <summary>The last frame had more meshes than <see cref="MaxLayeredItems"/>: no layer, fill or borders on them.</summary>
         internal bool Skipped { get; private set; }
 
+        /// <summary>Draws the UV viewer over every context item (an item without an entry is
+        /// tool content and gets only the wire). Call from the viewport's overlay callback.</summary>
         public void Draw(MeshViewport3D view, UvCanvasView canvas, UvToolContext ctx,
             IReadOnlyList<MeshViewport3D.Item> items, IReadOnlyList<MeshEntry> entries)
         {
             // Past MaxLayeredItems meshes (a level's root) the layer, the fill and the borders are left out: a texture and
             // a mesh each, for thousands, took gigabytes and hundreds of ms a frame. Skipped says so under the view.
             Skipped = items.Count > MaxLayeredItems && (LayerVisible(canvas) || canvas.ShowBorder);
+            // What was made for fewer meshes is not kept while none is drawn (GPU memory).
+            if (Skipped && (layers.Count > 0 || fills.Count > 0 || shellMeshes.Count > 0 || boundaryMeshes.Count > 0)) Invalidate();
             bool layerVisible = !Skipped && view.Mode == MeshViewport3D.Shading.Shaded && LayerVisible(canvas) && EnsureMaterial();
             bool borders = !Skipped && canvas.ShowBorder;
             // Many meshes share the window's memory budget: smaller layers past two dozen.

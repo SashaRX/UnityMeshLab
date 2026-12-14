@@ -435,6 +435,15 @@ namespace SashaRX.UnityMeshLab.Tests
             draft.Save(_folder);
             Assert.AreEqual(3, Track(ProbeDraft.Load(_folder, draft.scenePath)).probes.Count, "The file written since the read ahead is read");
 
+            string path = ProbeDraft.PathFor(_folder, draft.scenePath);
+            var stamp = File.GetLastWriteTimeUtc(path);
+            ReadAheadAndWait(draft.scenePath);
+            draft.takenResultId = "aheaD";
+            draft.Save(_folder);
+            File.SetLastWriteTimeUtc(path, stamp);
+            Assert.AreEqual("aheaD", Track(ProbeDraft.Load(_folder, draft.scenePath)).takenResultId,
+                "A write of this editor drops the read ahead even with the same time and length");
+
             File.WriteAllText(ProbeDraft.PathFor(_folder, "Assets/Scenes/Damaged.unity"), "{");
             ReadAheadAndWait("Assets/Scenes/Damaged.unity");
             Assert.AreEqual(0, Track(ProbeDraft.Load(_folder, "Assets/Scenes/Damaged.unity")).probes.Count);
