@@ -81,6 +81,12 @@ namespace SashaRX.UnityMeshLab
             return found;
         }
 
+        // The largest group of the geometry taken as one object's own (as ProbeMovingCentres.MaxSize).
+        public const float OwnGroupSize = ProbeMovingCentres.MaxSize;
+
+        public static List<ProbeReceiver> ObjectReceivers(Scene scene, ProbeBox box, ProbeSceneRules rules, IReadOnlyList<ProbeGeometrySource> sources) =>
+            ObjectReceivers(ObjectPoints(scene, rules), box, sources);
+
         // The receivers of the points within the box (in plan, 2 m round it), the points closer than ObjectMerge one, each with
         // the geometry sources of its renderers (indices into `sources`, the list the geometry checked against is built of).
         public static List<ProbeReceiver> ObjectReceivers(IEnumerable<(Vector3 point, int renderer, string name)> points, ProbeBox box,
@@ -112,8 +118,14 @@ namespace SashaRX.UnityMeshLab
                 if (byRenderer.TryGetValue(renderer, out var own))
                     receiver.own.UnionWith(own);
             }
-            // The rest of the object: its other parts in the same group of the geometry (a door's glass, a window's frame, a car's
-            // other windows), a group no larger than an object and with no architecture in it.
+            AddOwnGroups(receivers, sources);
+            return receivers;
+        }
+
+        // The rest of each receiver's object: its other parts in the same group of the geometry (a door's glass, a window's
+        // frame, a car's other windows), a group no larger than an object and with no architecture in it.
+        private static void AddOwnGroups(List<ProbeReceiver> receivers, IReadOnlyList<ProbeGeometrySource> sources)
+        {
             var byGroup = new Dictionary<string, List<int>>();
             var notObject = new HashSet<string>();
             for (int i = 0; i < sources.Count; i++)
@@ -133,14 +145,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (string group in groups)
                     receiver.own.UnionWith(byGroup[group]);
             }
-            return receivers;
         }
-
-        // The largest group of the geometry taken as one object's own (as ProbeMovingCentres.MaxSize).
-        public const float OwnGroupSize = ProbeMovingCentres.MaxSize;
-
-        public static List<ProbeReceiver> ObjectReceivers(Scene scene, ProbeBox box, ProbeSceneRules rules, IReadOnlyList<ProbeGeometrySource> sources) =>
-            ObjectReceivers(ObjectPoints(scene, rules), box, sources);
 
         // The receivers against a probe set as Unity tetrahedralizes it. barrier: what separates light (ProbeLayout.Separates
         // and the closed leaves); ownPassThrough off measures as the layouts have (an object's own surface is a wall).
