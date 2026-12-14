@@ -259,6 +259,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == "Area_B"));
         }
 
+        // A static post in the middle of a doorway crosses its middle line, not its width: the passages on either side of it
+        // stay one open doorway with its pairs.
+        [TestCaseSource(nameof(Worlds))]
+        public void APostInTheMiddleOfADoorwayDoesNotCloseIt(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            int post = scene.Source("Area_A", false, "DoorPost", 2.1f, .06f);
+            scene.Box(new Vector3(1.92f, 0f, 3.02f), new Vector3(1.98f, 2.1f, 3.18f), post);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            Assert.IsFalse(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")),
+                string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason}")));
+            Assert.IsTrue(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted));
+        }
+
         // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.
         [TestCaseSource(nameof(Worlds))]
         public void DoorIntoAPartWithoutRoomsGetsTheRoomSideAndIsReported(Matrix4x4 world)

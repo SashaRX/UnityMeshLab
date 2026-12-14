@@ -1001,7 +1001,7 @@ namespace SashaRX.UnityMeshLab
                 float wMin = points.Min(point => Vector3.Dot(point - center, width));
                 float wMax = points.Max(point => Vector3.Dot(point - center, width));
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
-                if (Leaf(center, normal, yMin, yMax, wMax - wMin + grid.CellSize, closed) is string leaf)
+                if (Leaf(center, normal, width, wMin, wMax, yMin, yMax, closed) is string leaf)
                 {
                     candidates.Add(new ProbeCandidate
                     {
@@ -1050,25 +1050,35 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // A door in the opening: furniture that never opens across the opening at two of three heights. In an opening closed
-            // to the player also an object whose box takes in the opening's middle (the frame and leaf of a static door, as in
-            // the layout's barrier): something there stops the player. A walkable opening is open by the player's own test, so
+            // A door in the opening: furniture that never opens across the whole opening, hit at two of three heights on each of
+            // three lines across its width (a post in the middle of a wide opening crosses one line, not the width). In an opening
+            // closed to the player also an object whose box takes in the opening's middle (the frame and leaf of a static door, as
+            // in the layout's barrier): something there stops the player. A walkable opening is open by the player's own test, so
             // there only a leaf across it closes it, never a box alone: an empty frame round a doorway holds its middle too.
-            string Leaf(Vector3 center, Vector3 normal, float bottom, float top, float wide, bool closedToPlayer)
+            string Leaf(Vector3 center, Vector3 normal, Vector3 across, float wMin, float wMax, float bottom, float top, bool closedToPlayer)
             {
                 var middle = new Vector3(center.x, (bottom + top) * .5f, center.z);
                 var framed = closedToPlayer ? sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.opens && source.groupBounds.Contains(middle)
-                    && LeafFits(source.groupBounds, wide, top - bottom)) : null;
+                    && LeafFits(source.groupBounds, wMax - wMin + grid.CellSize, top - bottom)) : null;
                 if (framed != null)
                     return framed.group;
-                var leaves = new List<string>();
-                foreach (float t in new[] { .25f, .5f, .75f })
+                string found = null;
+                foreach (float u in new[] { .2f, .5f, .8f })
                 {
-                    var from = new Vector3(center.x, Mathf.Lerp(bottom, top, t), center.z) - normal * settings.PortalSearch * .5f;
-                    if (geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens))
-                        leaves.Add(sources[hit.source].group);
+                    int hits = 0;
+                    foreach (float t in new[] { .25f, .5f, .75f })
+                    {
+                        var from = center + across * Mathf.Lerp(wMin, wMax, u) - normal * settings.PortalSearch * .5f;
+                        from.y = Mathf.Lerp(bottom, top, t);
+                        if (!geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens))
+                            continue;
+                        hits++;
+                        found ??= sources[hit.source].group;
+                    }
+                    if (hits < 2)
+                        return null;
                 }
-                return leaves.Count >= 2 ? leaves[0] : null;
+                return found;
             }
         }
 
