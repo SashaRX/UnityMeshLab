@@ -433,6 +433,35 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ATurnedRoomsBoxesNeverReachTheRoomUpstairs()
+        {
+            // The 8 × 5 m room at 30°, one edge column of it 6 m high, a room upstairs (floor 3.2 m) over the rest: no box of the
+            // room downstairs reaches up into it over the whole footprint.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            var inside = new List<(int x, int z)>();
+            for (int x = -24; x <= 24; x++)
+                for (int z = -24; z <= 24; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    if (Mathf.Abs(wx * cos + wz * sin) <= 4f && Mathf.Abs(-wx * sin + wz * cos) <= 2.5f)
+                        inside.Add((x, z));
+                }
+            var tall = inside.OrderByDescending(c => c.x * cos + c.z * sin).First();
+            foreach (var (x, z) in inside)
+            {
+                bool high = (x, z) == tall;
+                cells.Add(new ProbeRoomCell(x, z, 0f, high ? 6f : 3f));
+                if (!high)
+                    cells.Add(new ProbeRoomCell(x, z, 3.2f, 6.2f));
+            }
+            var rooms = Find(cells);
+            var down = rooms.Single(room => room.Cells.All(i => cells[i].floor < 1f));
+            var middle = new Vector3(0f, 4.5f, 0f);
+            Assert.IsFalse(down.Contains(middle), "The room upstairs is not the downstairs room's.");
+        }
+
+        [Test]
         public void AStraightRoomTakesStraightBoxes()
         {
             var rooms = Find(Rect(0, 0, 24, 12).Concat(Rect(8, 12, 16, 20)));

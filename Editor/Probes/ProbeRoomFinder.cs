@@ -367,7 +367,8 @@ namespace SashaRX.UnityMeshLab
                     var column = (Mathf.RoundToInt(world.x), Mathf.RoundToInt(world.y));
                     if (columns.TryGetValue(column, out var stack))
                         turned.Add((i, k), new List<int>(stack));
-                    else if (foreign != null && foreign(column.Item1, column.Item2))
+                    // Another room's, also over or under this room's own (a room upstairs): no join reaches over it.
+                    if (foreign != null && foreign(column.Item1, column.Item2))
                         turnedForeign.Add((i, k));
                 }
             // Every column of the room in the turned column its middle falls in: a column no turned middle stands in (the
@@ -376,11 +377,10 @@ namespace SashaRX.UnityMeshLab
             {
                 var local = Turn(pair.Key.x, pair.Key.z, -yaw);
                 var cell = (Mathf.RoundToInt(local.x), Mathf.RoundToInt(local.y));
+                if (foreign != null && foreign(pair.Key.x, pair.Key.z))
+                    turnedForeign.Add(cell);
                 if (!turned.TryGetValue(cell, out var stack))
-                {
                     turned.Add(cell, new List<int>(pair.Value));
-                    turnedForeign.Remove(cell);
-                }
                 else
                     foreach (int place in pair.Value)
                         if (!stack.Contains(place))
