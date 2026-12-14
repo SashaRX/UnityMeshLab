@@ -193,5 +193,171 @@ LODGroup:
             Assert.IsFalse(count.Any);
             Assert.IsEmpty(gone);
         }
+
+        // Small independent fixtures with literal local IDs: object 8 of instance 1024 is 1032. The expected
+        // documents are written out instead of going through the same hierarchy/list discovery as Drop.
+        static string OneInstance(string guid)
+            => $"%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1001 &1024\nPrefabInstance:\n"
+                + "  m_Modification:\n    m_TransformParent: {fileID: 0}\n    m_Modifications: []\n"
+                + $"  m_SourcePrefab: {{fileID: 100100000, guid: {guid}, type: 3}}\n";
+
+        [TestCase(1, "GameObject", "m_Component", "component: ", true)]
+        [TestCase(4, "Transform", "m_Children", "", true)]
+        [TestCase(224, "RectTransform", "m_Children", "", true)]
+        [TestCase(1660057539, "SceneRoots", "m_Roots", "", true)]
+        [TestCase(114, "MonoBehaviour", "m_Component", "", false)]
+        [TestCase(114, "MonoBehaviour", "m_Children", "", false)]
+        [TestCase(114, "MonoBehaviour", "m_Roots", "", false)]
+        public void OnlyTheActualHierarchyListsRemoveSlots(int type, string document, string field, string itemKey, bool structural)
+        {
+            string before = OneInstance(Model) + $"--- !u!{type} &2000\n{document}:\n"
+                + $"  {field}:\n  - {itemKey}{{fileID: 1032}}\n  - {itemKey}{{fileID: 3000}}\n"
+                + $"  untouched: {{fileID: 8, guid: {Other}, type: 3}}\n";
+            string expected = before.Replace($"  - {itemKey}{{fileID: 1032}}\n",
+                structural ? "" : $"  - {itemKey}{{fileID: 0}}\n");
+            var count = new FileIdRebind.Dropped();
+
+            Assert.AreEqual(expected, FileIdRebind.Drop(before, Model, new[] { 8L }, count, out var gone));
+            Assert.AreEqual(1, count.cleared);
+            CollectionAssert.AreEquivalent(new[] { 1032L }, gone);
+            var repeated = new FileIdRebind.Dropped();
+            Assert.AreEqual(expected, FileIdRebind.Drop(expected, Model, new[] { 8L }, repeated, out _));
+            Assert.IsFalse(repeated.Any, "repeating the cleanup must not remove the next slot");
+        }
+
+        [TestCase(1, "GameObject", "m_Component", "component: ")]
+        [TestCase(4, "Transform", "m_Children", "")]
+        [TestCase(224, "RectTransform", "m_Children", "")]
+        [TestCase(1660057539, "SceneRoots", "m_Roots", "")]
+        public void AHierarchyFieldNameInANestedMappingKeepsItsSlots(int type, string document, string field, string itemKey)
+        {
+            string before = OneInstance(Model) + $"--- !u!{type} &2000\n{document}:\n"
+                + $"  data:\n    {field}:\n    - {itemKey}{{fileID: 1032}}\n    - {itemKey}{{fileID: 3000}}\n";
+            string expected = before.Replace($"    - {itemKey}{{fileID: 1032}}", $"    - {itemKey}{{fileID: 0}}");
+
+            Assert.AreEqual(expected, FileIdRebind.Drop(before, Model, new[] { 8L }, new FileIdRebind.Dropped(), out _));
+        }
+
+        [TestCase("\n")]
+        [TestCase("\r\n")]
+        public void ScalarTextStaysByteForByteWhileRealReferencesAreCleared(string newline)
+        {
+            string textFields = "  quotedLocal: 'Example: {fileID: 1032}'\n"
+                + $"  quotedSource: \"Example: {{fileID: 8, guid: {Model}, type: 3}}\"\n"
+                + "  escaped: 'It''s text:\n    {fileID: 1032}'\n"
+                + "  literal: |-\n    {fileID: 1032}\n"
+                + $"    {{fileID: 8, guid: {Model}, type: 3}}\n\n"
+                + "  folded: >-\n    {fileID: 1032}\n"
+                + $"    {{fileID: 8, guid: {Model}, type: 3}}\n";
+            string prefix = OneInstance(Model) + "--- !u!114 &2000\nMonoBehaviour:\n" + textFields;
+            string untouched = $"  other: {{fileID: 8, guid: {Other}, type: 3}}\n"
+                + "  kept: {fileID: 3000}\n  flag: 17\n";
+            string before = prefix + "  local: {fileID: 1032}\n"
+                + $"  external: {{fileID: 8, guid: {Model}, type: 3}}\n" + untouched;
+            string expected = prefix + "  local: {fileID: 0}\n  external: {fileID: 0}\n" + untouched;
+            var count = new FileIdRebind.Dropped();
+
+            Assert.AreEqual(expected.Replace("\n", newline), FileIdRebind.Drop(before.Replace("\n", newline), Model,
+                new[] { 8L }, count, out var gone));
+            Assert.AreEqual(2, count.cleared, "only the two actual reference mappings");
+            CollectionAssert.AreEquivalent(new[] { 1032L }, gone);
+        }
+
+        [TestCase("<Target>k__BackingField")]
+        [TestCase("цель")]
+        public void SerializedFieldNamesWithCompilerCharactersOrUnicodeStillDistinguishTextFromReferences(string field)
+        {
+            string textFields = $"  single:\n    {field}: 'Example: {{fileID: 1032}}'\n"
+                + $"  wrapped:\n    {field}: 'example\n      {{fileID: 8, guid: {Model}, type: 3}}\n      end'\n"
+                + $"  block:\n    {field}: |\n      {{fileID: 1032}}\n";
+            string prefix = OneInstance(Model) + "--- !u!114 &2000\nMonoBehaviour:\n" + textFields;
+            string before = prefix + $"  {field}: {{fileID: 1032}}\n"
+                + $"  data:\n    {field}: {{fileID: 8, guid: {Model}, type: 3}}\n";
+            string expected = prefix + $"  {field}: {{fileID: 0}}\n  data:\n    {field}: {{fileID: 0}}\n";
+            var count = new FileIdRebind.Dropped();
+
+            Assert.AreEqual(expected, FileIdRebind.Drop(before, Model, new[] { 8L }, count, out _));
+            Assert.AreEqual(2, count.cleared);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ASourcePrefabMentionedInAnOverrideDoesNotOwnTheInstance(bool multiline)
+        {
+            string text = multiline
+                ? $"'example\n        m_SourcePrefab: {{fileID: 100100000, guid: {Model}, type: 3}}\n        end'"
+                : $"'m_SourcePrefab: {{fileID: 100100000, guid: {Model}, type: 3}}'";
+            string before = OneInstance(Other).Replace("    m_Modifications: []\n",
+                $"    m_Modifications:\n    - target: {{fileID: 9, guid: {Other}, type: 3}}\n"
+                + $"      propertyPath: m_Name\n      value: {text}\n      objectReference: {{fileID: 0}}\n")
+                + "--- !u!4 &1032 stripped\nTransform:\n"
+                + $"  m_CorrespondingSourceObject: {{fileID: 8, guid: {Other}, type: 3}}\n"
+                + "  m_PrefabInstance: {fileID: 1024}\n";
+            var count = new FileIdRebind.Dropped();
+
+            Assert.AreEqual(before, FileIdRebind.Drop(before, Model, new[] { 8L }, count, out var gone),
+                "the foreign instance, its file IDs and its text override are all unrelated to the removed model");
+            Assert.IsEmpty(gone);
+            Assert.IsFalse(count.Any);
+        }
+
+        [Test]
+        public void AScriptsFatherReferenceIsClearedWithoutDeletingTheComponentOrItsObject()
+        {
+            string before = OneInstance(Model) + "--- !u!1 &2000\nGameObject:\n"
+                + "  m_Component:\n  - component: {fileID: 2001}\n  m_Name: Kept\n"
+                + "--- !u!114 &2001\nMonoBehaviour:\n  m_GameObject: {fileID: 2000}\n"
+                + "  m_Father: {fileID: 1032}\n  data:\n    m_GameObject: {fileID: 1032}\n  flag: 17\n";
+            string expected = before.Replace("  m_Father: {fileID: 1032}", "  m_Father: {fileID: 0}")
+                .Replace("    m_GameObject: {fileID: 1032}", "    m_GameObject: {fileID: 0}");
+
+            Assert.AreEqual(expected, FileIdRebind.Drop(before, Model, new[] { 8L }, new FileIdRebind.Dropped(), out var gone));
+            CollectionAssert.AreEquivalent(new[] { 1032L }, gone);
+        }
+
+        [TestCase(4, "Transform")]
+        [TestCase(224, "RectTransform")]
+        public void ARealChildTakesItsObjectAndComponentsWithIt(int type, string document)
+        {
+            string prefix = OneInstance(Model);
+            const string kept = "--- !u!21 &3000\nMaterial:\n  m_Name: Kept\n";
+            string before = prefix + "--- !u!1 &2000\nGameObject:\n  m_Name: Child\n"
+                + $"--- !u!{type} &2001\n{document}:\n  m_GameObject: {{fileID: 2000}}\n  m_Father: {{fileID: 1032}}\n"
+                + "--- !u!65 &2002\nBoxCollider:\n  m_GameObject: {fileID: 2000}\n" + kept;
+
+            Assert.AreEqual(prefix + kept, FileIdRebind.Drop(before, Model, new[] { 8L }, new FileIdRebind.Dropped(), out var gone));
+            CollectionAssert.AreEquivalent(new[] { 1032L, 2000L, 2001L, 2002L }, gone);
+        }
+
+        [Test]
+        public void AParentFieldInAQuotedOverrideDoesNotDeleteANestedInstance()
+        {
+            // Field order in a YAML mapping does not change the ownership: the real parent is in m_Modification;
+            // the earlier same-name line is only the content of a string override.
+            string before = OneInstance(Model) + "--- !u!1001 &2048\nPrefabInstance:\n  m_Modification:\n"
+                + $"    m_Modifications:\n    - target: {{fileID: 9, guid: {Other}, type: 3}}\n"
+                + "      propertyPath: m_Name\n      value: 'example\n        m_TransformParent: {fileID: 1032}\n        end'\n"
+                + "      objectReference: {fileID: 0}\n    m_TransformParent: {fileID: 0}\n"
+                + $"  m_SourcePrefab: {{fileID: 100100000, guid: {Other}, type: 3}}\n"
+                + "--- !u!4 &2057 stripped\nTransform:\n  m_PrefabInstance: {fileID: 2048}\n";
+
+            Assert.AreEqual(before, FileIdRebind.Drop(before, Model, new[] { 8L }, new FileIdRebind.Dropped(), out var gone));
+            CollectionAssert.AreEquivalent(new[] { 1032L }, gone);
+        }
+
+        [Test]
+        public void ANestedInstanceUnderTheRemovedTransformTakesItsObjectsWithIt()
+        {
+            string prefix = OneInstance(Model);
+            const string kept = "--- !u!21 &3000\nMaterial:\n  m_Name: Kept\n";
+            string before = prefix + "--- !u!1001 &2048\nPrefabInstance:\n  m_Modification:\n"
+                + "    m_TransformParent: {fileID: 1032}\n    m_Modifications: []\n"
+                + $"  m_SourcePrefab: {{fileID: 100100000, guid: {Other}, type: 3}}\n"
+                + "--- !u!4 &2057 stripped\nTransform:\n  m_PrefabInstance: {fileID: 2048}\n"
+                + "--- !u!1 &2058 stripped\nGameObject:\n  m_PrefabInstance: {fileID: 2048}\n" + kept;
+
+            Assert.AreEqual(prefix + kept, FileIdRebind.Drop(before, Model, new[] { 8L }, new FileIdRebind.Dropped(), out var gone));
+            CollectionAssert.AreEquivalent(new[] { 1032L, 2048L, 2057L, 2058L }, gone);
+        }
     }
 }

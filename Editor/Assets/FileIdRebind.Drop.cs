@@ -47,10 +47,13 @@ namespace SashaRX.UnityMeshLab
         static readonly Regex KeyOnly = new Regex(@"^(\s*)([A-Za-z_][A-Za-z0-9_]*):\s*$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex LocalReference = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex SourceReference = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
-        // What stands before a reference that is a YAML value: an indent, a list's dash, a key (an auto-property's too). Text in a string has more.
-        static readonly Regex ValuePrefix = new Regex(@"^\s*(?:- )?(?:(?:<[A-Za-z_][A-Za-z0-9_]*>k__BackingField|[A-Za-z_][A-Za-z0-9_]*): )?$", RegexOptions.Compiled, DropMatchTimeout);
+        // Serialized field names can include Unicode and compiler-generated <Property>k__BackingField names.
+        const string ScalarKey = @"[^\s:'""{}\[\],#]+";
+        // What stands before a reference that is a YAML value: an indent, a list's dash, a key. Text in a string has more.
+        static readonly Regex ValuePrefix = new Regex(@"^\s*(?:- )?(?:" + ScalarKey + @": )?$", RegexOptions.Compiled, DropMatchTimeout);
         // A scalar that opens with a quote: its quote, after the indent, a list's dash, a key.
-        static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:(?:<[A-Za-z_][A-Za-z0-9_]*>k__BackingField|[A-Za-z_][A-Za-z0-9_]*): )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
+        static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:" + ScalarKey + @": )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
+        static readonly Regex BlockScalarStart = new Regex(@"^(\s*)(- )?(" + ScalarKey + @": )?[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex InstanceSource = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
         const int GameObjectClass = 1, TransformClass = 4, RectTransformClass = 224, SceneRootsClass = 1660057539;
 
@@ -106,7 +109,7 @@ namespace SashaRX.UnityMeshLab
             readonly List<Doc> docs;
             // The document each line is of (null before the first header).
             readonly Doc[] docOf;
-            // The lines that go on a quoted string from a line above: text, never a reference.
+            // Lines that continue a quoted or block scalar from above: text, never a reference or ownership field.
             readonly bool[] inString;
             readonly string source;
             readonly ICollection<long> removed;
@@ -117,11 +120,11 @@ namespace SashaRX.UnityMeshLab
             {
                 lines = new List<string>(text.Split('\n'));
                 cut = new bool[lines.Count];
-                docs = ReadDocs(lines);
+                inString = StringLines(lines);
+                docs = ReadDocs(lines, inString);
                 docOf = new Doc[lines.Count];
                 foreach (var doc in docs)
                     for (int i = doc.start; i < doc.end; i++) docOf[i] = doc;
-                inString = StringLines(lines);
                 this.source = source;
                 this.removed = removed;
                 this.count = count;
@@ -314,15 +317,30 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The lines that carry on a quoted scalar opened on a line above (Unity writes a long string over several lines).
+        // Lines that carry on a scalar opened above. A quoted string ends at its closing quote; a literal/folded block
+        // ends at the next nonempty line outside its indentation. Neither contains YAML references or owner fields.
         static bool[] StringLines(List<string> lines)
         {
             var inString = new bool[lines.Count];
             char open = '\0';
+            int blockIndent = -1;
             for (int i = 0; i < lines.Count; i++)
             {
+                string line = lines[i].TrimEnd('\r');
+                if (blockIndent >= 0 && (string.IsNullOrWhiteSpace(line) || Indent(line) > blockIndent))
+                {
+                    inString[i] = true;
+                    continue;
+                }
+                blockIndent = -1;
                 inString[i] = open != '\0';
-                open = OpenAfter(lines[i].TrimEnd('\r'), open);
+                open = OpenAfter(line, open);
+                if (!inString[i] && open == '\0')
+                {
+                    var block = BlockScalarStart.Match(line);
+                    if (block.Success)
+                        blockIndent = block.Groups[1].Value.Length + (block.Groups[2].Success && block.Groups[3].Success ? 2 : 0);
+                }
             }
             return inString;
         }
@@ -377,16 +395,24 @@ namespace SashaRX.UnityMeshLab
         static bool Names(Match match, string source, ICollection<long> removed)
             => match.Groups[2].Value == source && long.TryParse(match.Groups[1].Value, out long id) && removed.Contains(id);
 
-        static List<Doc> ReadDocs(List<string> lines)
+        static List<Doc> ReadDocs(List<string> lines, bool[] inString)
         {
             var docs = new List<Doc>();
             Doc doc = null;
+            string ownerGroup = null;
             for (int i = 0; i < lines.Count; i++)
             {
+                if (inString[i]) continue;
                 var header = LineHeader.Match(lines[i]);
                 if (!header.Success)
                 {
-                    if (doc != null) ReadOwner(doc, lines[i]);
+                    int indent = Indent(lines[i]);
+                    if (indent <= 2 && !string.IsNullOrWhiteSpace(lines[i]))
+                    {
+                        var key = KeyOnly.Match(lines[i]);
+                        ownerGroup = indent == 2 && key.Success ? key.Groups[2].Value : null;
+                    }
+                    if (doc != null) ReadOwner(doc, lines[i], ownerGroup);
                     continue;
                 }
                 if (doc != null) doc.end = i;
@@ -394,20 +420,22 @@ namespace SashaRX.UnityMeshLab
                 int.TryParse(header.Groups[1].Value, out doc.type);
                 long.TryParse(header.Groups[2].Value, out doc.id);
                 docs.Add(doc);
+                ownerGroup = null;
             }
             return docs;
         }
 
         // What a document hangs on, from one of its lines: only its own fields (two spaces in), not a nested mapping's of
         // the same name; an instance's parent is in its m_Modification.
-        static void ReadOwner(Doc doc, string line)
+        static void ReadOwner(Doc doc, string line, string ownerGroup)
         {
             var owner = Owner.Match(line);
             if (!owner.Success || !long.TryParse(owner.Groups[2].Value, out long id)) return;
             string field = owner.Groups[1].Value;
             if (field == "m_TransformParent")
             {
-                if (doc.type == PrefabInstanceClass && doc.read.Add(field)) doc.transformParent = id;
+                if (doc.type == PrefabInstanceClass && Indent(line) == 4 && ownerGroup == "m_Modification"
+                    && doc.read.Add(field)) doc.transformParent = id;
                 return;
             }
             // The object's own field: two spaces in, the first of its name (a script's field of that name comes later).

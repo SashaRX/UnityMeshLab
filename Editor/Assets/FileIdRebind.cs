@@ -25,7 +25,7 @@ namespace SashaRX.UnityMeshLab
         static readonly Regex Referenced = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, Timeout);
         static readonly Regex Local = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, Timeout);
         static readonly Regex Header = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled | RegexOptions.Multiline, Timeout);
-        static readonly Regex SourcePrefab = new Regex(@"m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, Timeout);
+        static readonly Regex SourcePrefab = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}\r?$", RegexOptions.Compiled, Timeout);
 
         static readonly string[] TextExtensions = { ".prefab", ".unity", ".asset", ".mat", ".controller", ".overrideController", ".playable", ".anim" };
 
@@ -67,9 +67,7 @@ namespace SashaRX.UnityMeshLab
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var lost = dropping ? DropAll(guid, dropped, files, texts, changed, read) : null;
             if (moving) RebindAll(guid, moved, files, texts, changed, read);
-            var written = WriteChanged(changed, texts, failed);
-            if (lost != null && droppedWords != null) DropWords(lost, written, droppedWords);
-            return written;
+            return WriteChanged(changed, texts, failed, lost, droppedWords);
         }
 
         // What each file lost, said only of the files written; one left as it was still refers to the removed objects.
@@ -79,7 +77,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var pair in lost.Where(p => p.Value.Any).OrderBy(p => p.Key, StringComparer.Ordinal))
                 words.Add(done.Contains(pair.Key)
                     ? $"'{pair.Key}' lost what it set on the removed nodes: {pair.Value.Words()}"
-                    : $"'{pair.Key}' was not written: it still sets {pair.Value.Words()} on the removed nodes, which Unity shows as unused");
+                    : $"'{pair.Key}' was not written: cleanup was not applied; references and overrides of the removed objects remain");
         }
 
         static void RebindAll(string guid, IReadOnlyDictionary<long, long> moved, List<string> files, Dictionary<string, string> texts,
@@ -96,7 +94,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static List<string> WriteChanged(HashSet<string> changed, Dictionary<string, string> texts, List<string> failed)
+        // Keep the write and its report together: planned losses are not evidence that a file was changed.
+        internal static List<string> WriteChanged(HashSet<string> changed, Dictionary<string, string> texts, List<string> failed,
+            Dictionary<string, Dropped> lost, List<string> droppedWords)
         {
             var written = new List<string>();
             foreach (string file in changed.OrderBy(f => f, StringComparer.Ordinal))
@@ -105,9 +105,10 @@ namespace SashaRX.UnityMeshLab
                 try { WholeFile.WriteAllText(file, texts[file]); written.Add(file); }
                 catch (Exception ex) when (failed != null && (ex is IOException || ex is UnauthorizedAccessException))
                 {
-                    failed.Add($"'{file}' could not be rebound ({ex.Message}); its uses of the renamed objects are lost until it is");
+                    failed.Add($"'{file}' could not be written ({ex.Message}); its reference changes were not applied");
                 }
             }
+            if (lost != null && droppedWords != null) DropWords(lost, written, droppedWords);
             return written;
         }
 
@@ -206,33 +207,57 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static string Rewrite(string text, string source, IReadOnlyDictionary<long, long> moved, out Dictionary<long, long> inner)
         {
-            text = Referenced.Replace(text, m =>
-                m.Groups[2].Value == source && long.TryParse(m.Groups[1].Value, out long id) && moved.TryGetValue(id, out long now)
-                    ? $"{{fileID: {now}, guid: {source}, type: {m.Groups[3].Value}}}"
-                    : m.Value);
-            inner = InstanceIds(text, source, moved);
-            if (inner.Count == 0) return text;
+            var lines = new List<string>(text.Split('\n'));
+            var inString = StringLines(lines);
+            inner = InstanceIds(lines, inString, source, moved);
             var local = inner;
-            text = Header.Replace(text, m =>
-                long.TryParse(m.Groups[2].Value, out long id) && local.TryGetValue(id, out long now) ? $"--- !u!{m.Groups[1].Value} &{now}" : m.Value);
-            return Local.Replace(text, m =>
-                long.TryParse(m.Groups[1].Value, out long id) && local.TryGetValue(id, out long now) ? $"{{fileID: {now}}}" : m.Value);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                // The drop and the subsequent rebind must agree about strings: a kept override's text is never an ID.
+                if (inString[i]) continue;
+                string line = Referenced.Replace(lines[i], m =>
+                    IsValue(m) && m.Groups[2].Value == source && long.TryParse(m.Groups[1].Value, out long id) && moved.TryGetValue(id, out long now)
+                        ? $"{{fileID: {now}, guid: {source}, type: {m.Groups[3].Value}}}" : m.Value);
+                if (local.Count > 0)
+                {
+                    line = Header.Replace(line, m =>
+                        long.TryParse(m.Groups[2].Value, out long id) && local.TryGetValue(id, out long now) ? $"--- !u!{m.Groups[1].Value} &{now}" : m.Value);
+                    line = Local.Replace(line, m =>
+                        IsValue(m) && long.TryParse(m.Groups[1].Value, out long id) && local.TryGetValue(id, out long now) ? $"{{fileID: {now}}}" : m.Value);
+                }
+                lines[i] = line;
+            }
+            return string.Join("\n", lines);
         }
 
         // The IDs this file gives the moved objects of each instance of source it holds, old to new.
         static Dictionary<long, long> InstanceIds(string text, string source, IReadOnlyDictionary<long, long> moved)
         {
+            var lines = new List<string>(text.Split('\n'));
+            return InstanceIds(lines, StringLines(lines), source, moved);
+        }
+
+        static Dictionary<long, long> InstanceIds(List<string> lines, bool[] inString, string source, IReadOnlyDictionary<long, long> moved)
+        {
             var inner = new Dictionary<long, long>();
-            var headers = Header.Matches(text);
-            for (int i = 0; i < headers.Count; i++)
+            long instance = 0;
+            bool prefab = false;
+            for (int i = 0; i < lines.Count; i++)
             {
-                if (!int.TryParse(headers[i].Groups[1].Value, out int type) || type != PrefabInstanceClass) continue;
-                if (!long.TryParse(headers[i].Groups[2].Value, out long instance)) continue;
-                int end = i + 1 < headers.Count ? headers[i + 1].Index : text.Length;
-                var prefab = SourcePrefab.Match(text, headers[i].Index, end - headers[i].Index);
-                if (!prefab.Success || prefab.Groups[1].Value != source) continue;
+                if (inString[i]) continue;
+                var header = Header.Match(lines[i]);
+                if (header.Success)
+                {
+                    prefab = int.TryParse(header.Groups[1].Value, out int type) && type == PrefabInstanceClass
+                        && long.TryParse(header.Groups[2].Value, out instance);
+                    continue;
+                }
+                if (!prefab) continue;
+                var asset = SourcePrefab.Match(lines[i]);
+                if (!asset.Success || asset.Groups[1].Value != source) continue;
                 foreach (var pair in moved)
                     inner[(instance ^ pair.Key) & InstanceMask] = (instance ^ pair.Value) & InstanceMask;
+                prefab = false;
             }
             return inner;
         }
