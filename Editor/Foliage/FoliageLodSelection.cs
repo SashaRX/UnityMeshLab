@@ -149,8 +149,10 @@ namespace SashaRX.UnityMeshLab
             bool namedRenderer = MeshNaming.LodIndex(anchor.name) >= 0;
             string key = FamilyKey(anchor, meshFor(anchor), namedRenderer) ?? NoKey;
             // A parent's LOD-named children are grouped by key once, never walked again for each family under it.
-            if (!siblings.TryGetValue((parent, namedRenderer), out var byKey))
-                siblings.Add((parent, namedRenderer), byKey = NamedSiblings(parent, namedRenderer, meshFor));
+            if (!siblings.TryGetValue((parent, namedRenderer), out var byKey)) {
+                byKey = NamedSiblings(parent, namedRenderer, meshFor);
+                siblings.Add((parent, namedRenderer), byKey);
+            }
             var family = byKey.TryGetValue(key, out var members) ? new List<MeshRenderer>(members) : new List<MeshRenderer>();
             if (family.GroupBy(r => NamedLevel(r, meshFor(r))).Any(level => level.Count() > 1))
                 throw new InvalidOperationException($"Ambiguous foliage LOD siblings for {anchor.name}. Use distinct mesh family names.");
@@ -167,7 +169,10 @@ namespace SashaRX.UnityMeshLab
                 var candidateMesh = meshFor(candidate);
                 if (!Eligible(candidate, candidateMesh) || NamedLevel(candidate, candidateMesh) < 0) continue;
                 string candidateKey = FamilyKey(candidate, candidateMesh, namedRenderer) ?? NoKey;
-                if (!byKey.TryGetValue(candidateKey, out var members)) byKey.Add(candidateKey, members = new List<MeshRenderer>());
+                if (!byKey.TryGetValue(candidateKey, out var members)) {
+                    members = new List<MeshRenderer>();
+                    byKey.Add(candidateKey, members);
+                }
                 members.Add(candidate);
             }
             return byKey;

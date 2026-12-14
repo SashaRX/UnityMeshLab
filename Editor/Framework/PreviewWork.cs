@@ -32,8 +32,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         bool PreviewWorkTicks.ITick.Wanted => subscribed;
-        bool listed;
-        bool PreviewWorkTicks.ITick.Listed { get => listed; set => listed = value; }
+        /// <summary>Whether the shared hook's list holds this work (set by <see cref="PreviewWorkTicks"/> alone).</summary>
+        public bool Listed { get; set; }
         void PreviewWorkTicks.ITick.Tick() => Tick();
 
         void Subscribe() => PreviewWorkTicks.Add(this);

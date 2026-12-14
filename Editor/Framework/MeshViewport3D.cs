@@ -184,7 +184,6 @@ namespace SashaRX.UnityMeshLab
             usedBlocks = 0;
             encodeTicks = 0;
             encodedThisFrame = 0;
-            encodeDeferred = false;
             lineRibbons.Repaint = RequestRepaint;
             lineRibbons.Prune();
             pointSprites.Prune();
@@ -210,7 +209,7 @@ namespace SashaRX.UnityMeshLab
                         if (!item.SuppressWire && (Wireframe || item.WireOnly)) DrawWire(item.mesh, item.matrix, item.WireOnly ? Color.cyan : WireColor);
                     }
                 // The encodings left for the frames after this one.
-                if (encodeDeferred) RequestRepaint?.Invoke();
+                if (encodeDeferred) { encodeDeferred = false; RequestRepaint?.Invoke(); }
                 overlay?.Invoke(this);
                 if (any) {
                     if (ShowGrid) DrawGrid(bounds);
