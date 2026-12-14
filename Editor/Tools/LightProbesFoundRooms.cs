@@ -202,8 +202,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     SetStatus($"Where the player can be read in {seconds:0.0} s: the rooms no name holds are looked for, then calculated with the rest.", false);
                     // The calculation's zones, the room areas' objects among them: a room one of them holds is calculated as it.
-                    var zones = new Dictionary<string, Bounds>(Zones());
-                    Later(() => FindRooms(spaceRead, zones, CalculateWithFoundRooms));
+                    var calculated = new Dictionary<string, Bounds>(Zones());
+                    Later(() => FindRooms(spaceRead, calculated, CalculateWithFoundRooms));
                 }
                 else
                 {
@@ -237,8 +237,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The finder over the places of a result or of the player space read, on a worker, the places read out of the surface there too.
-        // zones: the rooms they are matched with (null: the scene's zones by its names alone); then: called once they are found.
-        void FindRooms(ProbeRunResult of, Dictionary<string, Bounds> zones = null, System.Action then = null)
+        // matchWith: the rooms they are matched with (null: the scene's zones by its names alone); then: called once they are found.
+        void FindRooms(ProbeRunResult of, Dictionary<string, Bounds> matchWith = null, System.Action then = null)
         {
             var surface = SurfaceOf(of);
             if (surface == null)
@@ -246,7 +246,7 @@ namespace SashaRX.UnityMeshLab
             float column = surface.ColumnSize;
             List<ProbeFoundRoom> found = null;
             // The scene's zones are read here, on the main thread (scene objects): one walk over its transforms.
-            var named = zones ?? ProbeSceneCapture.Zones(SceneManager.GetActiveScene(), ProjectRules);
+            var named = matchWith ?? ProbeSceneCapture.Zones(SceneManager.GetActiveScene(), ProjectRules);
             ProbeRoomZoneMatch[] matches = null;
             var groups = new List<string>();
             var job = new UiJob(ToolName)

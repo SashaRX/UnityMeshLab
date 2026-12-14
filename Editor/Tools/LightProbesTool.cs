@@ -494,9 +494,9 @@ namespace SashaRX.UnityMeshLab
                 names.AddRange(foundNames);
                 roomBoxes.AddRange(found);
                 // The open space keeps out of them as out of a room area's box: their places are the rooms'.
-                var areas = openSpaceRules.Areas?.Copy() ?? new ProbeAreaScope();
-                areas.RoomBoxes.AddRange(found.Select(shape => shape.box));
-                openSpaceRules = openSpaceRules.WithAreas(areas);
+                var outside = openSpaceRules.Areas?.Copy() ?? new ProbeAreaScope();
+                outside.RoomBoxes.AddRange(found.Select(shape => shape.box));
+                openSpaceRules = openSpaceRules.WithAreas(outside);
             }
             var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes))
                 : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
