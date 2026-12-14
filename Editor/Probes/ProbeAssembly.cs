@@ -49,7 +49,8 @@ namespace SashaRX.UnityMeshLab
         // candidates its own run saw) as context. Own-zone probes another run placed outside this room's reachable volume go first
         // (counted in report.Foreign). `assembled` is updated in place: the room's probes are replaced by the refined ones.
         public static IEnumerable<string> RefineRoom(string room, ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
-            List<ProbeCandidate> assembled, ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, ProbeLayoutReport report)
+            List<ProbeCandidate> assembled, ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, ProbeLayoutReport report,
+            IReadOnlyList<ProbeReceiver> objects = null)
         {
             var set = assembled.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => new ProbeCandidate
             {
@@ -67,7 +68,7 @@ namespace SashaRX.UnityMeshLab
                 report.Foreign++;
             }
             int originalCount = set.Count;
-            foreach (string step in ProbeLayout.Steps(space, geometry, sources, set, candidateSettings, settings, tetrahedralize, report))
+            foreach (string step in ProbeLayout.Steps(space, geometry, sources, set, candidateSettings, settings, tetrahedralize, report, objects))
                 yield return step;
             // Repairs serve this room's use points even when their reachable cell is assigned to a neighbour.
             foreach (var probe in set.Skip(originalCount))

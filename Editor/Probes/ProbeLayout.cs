@@ -26,6 +26,9 @@ namespace SashaRX.UnityMeshLab
         // Isolation columns along a wall stand in slots of this step (§10), half of it where a slot is already taken.
         public float WallPairStep = 1.5f;
         public int MaxAdded = 40;
+        // MaxAdded and FixesPerIteration are a room's of up to this many use points; a larger room (a market hall, a university's
+        // floors) gets them as many times over as it has such shares of points: its leaks are as many times more.
+        public int PointsPerBudget = 500;
         // An isolation fix stays only if it lowered its point's behind-the-wall weight by at least this share (or below the
         // threshold); otherwise it is taken back and the point is reported, not walled in by more columns.
         public float MinFixGain = .25f;
@@ -57,6 +60,12 @@ namespace SashaRX.UnityMeshLab
     {
         public Vector3 position;
         public string zone;
+        // An object lit by the probes (its point is where its renderers read them; null: the player's capsule) and the geometry
+        // sources of its own renderers, passed through by the check of light from behind a wall (ProbeQuality.Wall).
+        public string name;
+        public HashSet<int> own;
+        // The renderers of those sources (ProbeGeometrySource.rendererId): `own` again in another snapshot of the scene (MeasureAt).
+        public HashSet<int> ownRenderers;
         public bool inside;
         public float leak;
         public int worst = -1;
@@ -223,7 +232,7 @@ namespace SashaRX.UnityMeshLab
         {
             var report = new ProbeLayoutReport
             {
-                Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
+                Points = ForMeasure(points, sources),
                 DoorLeaves = doorLeaves.ToList(),
             };
             // A leaf that opens stays out, as in the layout's own barrier: only the fixed part of a door group stands.
@@ -240,7 +249,7 @@ namespace SashaRX.UnityMeshLab
         {
             var report = new ProbeLayoutReport
             {
-                Points = points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToList(),
+                Points = ForMeasure(points, sources),
                 DoorLeaves = doorLeaves.ToList(),
             };
             var barrier = new ProbeSourceFilter(source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture
@@ -249,6 +258,37 @@ namespace SashaRX.UnityMeshLab
                 Evaluate(geometry, barrier, set.Probes, set.Lookup, report, settings, out _);
             Diagnose(geometry, barrier, set.UniqueEdges, set.Stretched, report);
             return report;
+        }
+
+        // The use points afresh for a check on another snapshot of the scene: an object's own geometry found again in its sources
+        // by its renderers (indices differ from one snapshot to the next), so its own walls are passed through as in the layout.
+        internal static List<ProbeUsePoint> ForMeasure(IEnumerable<ProbeUsePoint> points, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            Dictionary<int, List<int>> byRenderer = null;
+            var result = new List<ProbeUsePoint>();
+            foreach (var point in points)
+            {
+                var copy = new ProbeUsePoint { position = point.position, zone = point.zone, name = point.name, ownRenderers = point.ownRenderers };
+                if (point.ownRenderers != null && point.ownRenderers.Count > 0)
+                {
+                    if (byRenderer == null)
+                    {
+                        byRenderer = new Dictionary<int, List<int>>();
+                        for (int i = 0; i < sources.Count; i++)
+                        {
+                            if (!byRenderer.TryGetValue(sources[i].rendererId, out var list))
+                                byRenderer[sources[i].rendererId] = list = new List<int>();
+                            list.Add(i);
+                        }
+                    }
+                    copy.own = new HashSet<int>();
+                    foreach (int renderer in point.ownRenderers)
+                        if (byRenderer.TryGetValue(renderer, out var parts))
+                            copy.own.UnionWith(parts);
+                }
+                result.Add(copy);
+            }
+            return result;
         }
 
         // §9.1: the shell and glass, and whatever fills an opening closed for the player (a door leaf that is furniture is
@@ -280,7 +320,8 @@ namespace SashaRX.UnityMeshLab
         // The window yields to the editor between them, so the editor stays responsive and the run can be cancelled; the
         // number of steps is bounded (iterations, added probes, removable candidates).
         public static IEnumerable<string> Steps(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> candidates,
-            ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, ProbeLayoutReport report)
+            ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, ProbeLayoutReport report,
+            IReadOnlyList<ProbeReceiver> objects = null)
         {
             var barrier = Barrier(space, sources, report, settings);
             var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
@@ -294,31 +335,44 @@ namespace SashaRX.UnityMeshLab
             }
             report.Merged = Merge(geometry, candidates, settings);
             report.Points = UsePoints(space, geometry, settings).Where(point => candidateSettings.InVolume(point.position)).ToList();
+            report.Points.AddRange(ObjectPoints(space, objects).Where(point => candidateSettings.InVolume(point.position)));
             yield return "Use points";
 
             int added = 0;
             var pending = new List<(ProbeUsePoint point, float before, List<ProbeCandidate> probes)>();
             var givenUp = new List<ProbeUsePoint>();
+            // Points outside the hull no probe could be placed for (an object's point by the ceiling, in a corner of furniture):
+            // left to the report, so they do not take the round's fixes from the points a probe can help.
+            var noPlace = new HashSet<ProbeUsePoint>();
+            var (maxAdded, fixesPerRound) = Budget(report.Points.Count, settings);
             for (report.Iterations = 1; report.Iterations <= settings.Iterations; report.Iterations++)
             {
                 var problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 if (TakeBackUseless(pending, givenUp, report, settings))
                     problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 // Next to a point given up the cause is the same wall: no new columns there either.
-                problems = problems.Where(problem => givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
+                problems = problems.Where(problem => !noPlace.Contains(problem.point)
+                    && givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
                 yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}";
-                if (problems.Count == 0 || added >= settings.MaxAdded)
+                if (problems.Count == 0 || added >= maxAdded)
                     break;
-                int fixedNow = 0;
+                int fixedNow = 0, fixes = 0, tries = 0, noPlaceBefore = noPlace.Count;
                 string lastRefusal = null;
-                foreach (var (point, isolation) in Spread(problems, settings))
+                // Worst first, at most FixesPerIteration fixes a round and none close to another made in it: one probe usually
+                // fixes a neighbourhood. A point no probe can be placed for takes no fix (at most TriesPerFix tries a fix).
+                var fixedAt = new List<Vector3>();
+                foreach (var (point, isolation) in Worst(problems))
                 {
-                    if (added >= settings.MaxAdded)
+                    if (added >= maxAdded || fixes >= fixesPerRound || tries >= fixesPerRound * TriesPerFix)
                         break;
+                    if (fixedAt.Any(at => (at - point.position).magnitude < settings.FixSeparation))
+                        continue;
+                    tries++;
                     var groups = isolation
                         ? IsolationProbes(space, geometry, barrier, candidates, point, candidateSettings, settings)
-                        : new[] { new[] { new ProbeCandidate { position = point.position, found = point.position, purpose = ProbeCandidatePurpose.Coverage, reason = "Coverage: a use point outside the hull of the probes" } } };
+                        : CoverageProbes(point);
                     // The first group that places anything wins: a wall column (low and high), else a single fallback probe.
+                    bool any = false;
                     foreach (var group in groups)
                     {
                         int placed = 0;
@@ -347,10 +401,21 @@ namespace SashaRX.UnityMeshLab
                         if (isolation && placed > 0)
                             pending.Add((point, point.leak, kept));
                         if (placed > 0)
+                        {
+                            any = true;
                             break;
+                        }
                     }
+                    if (any)
+                    {
+                        fixes++;
+                        fixedAt.Add(point.position);
+                    }
+                    else if (!isolation)
+                        noPlace.Add(point);
                 }
-                if (fixedNow == 0)
+                // A round that only found points with no place for a probe goes on with the others.
+                if (fixedNow == 0 && noPlace.Count == noPlaceBefore)
                 {
                     report.Notes.Add("Problems are left that adding a probe cannot fix (no valid place nearby)" + (lastRefusal != null ? $"; the last refusal: {lastRefusal}." : "."));
                     break;
@@ -363,8 +428,8 @@ namespace SashaRX.UnityMeshLab
             }
             if (givenUp.Count > 0)
                 report.Notes.Add($"Isolation is not fixed by probes at {givenUp.Count} points: the added probes hardly lowered the weight from behind the wall and were removed (the points are in the list of problems).");
-            if (added >= settings.MaxAdded)
-                report.Notes.Add($"The limit of added probes is reached ({settings.MaxAdded}); the problems left are reported, not met with new probes.");
+            if (added >= maxAdded)
+                report.Notes.Add($"The limit of added probes is reached ({maxAdded} for {report.Points.Count} use points); the problems left are reported, not met with new probes.");
 
             foreach (string step in Thin(space, geometry, barrier, candidates, report, settings, tetrahedralize))
                 yield return step;
@@ -404,6 +469,40 @@ namespace SashaRX.UnityMeshLab
             }
             return merged;
         }
+
+        // The objects lit by the probes whose point is in a selected zone's box, as use points of that zone: the layout serves
+        // them as it serves the player (their probes are no longer forced into them; docs: the probes' rethink).
+        private static IEnumerable<ProbeUsePoint> ObjectPoints(ProbeSpaceAnalysis space, IReadOnlyList<ProbeReceiver> objects)
+        {
+            if (objects == null)
+                yield break;
+            var selected = space.Zones.Where(zone => zone.selected).ToList();
+            foreach (var receiver in objects)
+            {
+                var zone = selected.FirstOrDefault(candidate => candidate.bounds.Contains(receiver.position));
+                if (zone != null)
+                    yield return new ProbeUsePoint { position = receiver.position, zone = zone.name, name = receiver.name, own = receiver.own, ownRenderers = receiver.ownRenderers };
+            }
+        }
+
+        // Probes for a use point outside the hull, each group alone: at the player's point itself; an object's point is inside it,
+        // so a probe a little off it on each side and above (the first the checks accept stands).
+        private static IEnumerable<ProbeCandidate[]> CoverageProbes(ProbeUsePoint point)
+        {
+            ProbeCandidate Make(Vector3 position, string reason) =>
+                new ProbeCandidate { position = position, found = position, purpose = ProbeCandidatePurpose.Coverage, reason = reason };
+            if (point.name == null)
+            {
+                yield return new[] { Make(point.position, "Coverage: a use point outside the hull of the probes") };
+                yield break;
+            }
+            foreach (float distance in ObjectCoverageReach)
+                foreach (var direction in ObjectCoverageDirections)
+                    yield return new[] { Make(point.position + direction * distance, $"Coverage: {point.name} was outside the hull of the probes") };
+        }
+
+        private static readonly float[] ObjectCoverageReach = { .5f, 1f };
+        private static readonly Vector3[] ObjectCoverageDirections = { Vector3.up, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
 
         // Centres of the player capsule over reachable standing cells of the selected zones, on a coarse plan grid, at a few heights.
         // Only where a capsule centre can be: at least the pose radius from any visible surface (a standing cell without a collider
@@ -513,8 +612,7 @@ namespace SashaRX.UnityMeshLab
                 for (int k = 0; k < 4; k++)
                 {
                     var probe = hull.Vertices[found][k];
-                    var direction = probe.position - point.position;
-                    if (direction.sqrMagnitude < 1e-8f || !geometry.Ray(point.position, direction.normalized, direction.magnitude, out _, barrier))
+                    if (!ProbeQuality.Wall(geometry, barrier, point.position, probe.position, point.own, out _))
                         continue;
                     point.leak += weights[k];
                     if (weights[k] > worstWeight)
@@ -963,20 +1061,20 @@ namespace SashaRX.UnityMeshLab
             return any;
         }
 
-        // Worst problems first, at most a few per round and not two close together: one probe usually fixes a neighbourhood.
-        private static IEnumerable<(ProbeUsePoint point, bool isolation)> Spread(List<(ProbeUsePoint point, bool isolation)> problems, ProbeLayoutSettings settings)
+        // The probes the repairs may add to a room and the fixes a round of them makes: MaxAdded and FixesPerIteration for each
+        // PointsPerBudget use points begun.
+        internal static (int maxAdded, int fixesPerRound) Budget(int points, ProbeLayoutSettings settings)
         {
-            var chosen = new List<(ProbeUsePoint point, bool isolation)>();
-            foreach (var problem in problems.OrderBy(problem => problem.isolation ? 1 : 0).ThenByDescending(problem => problem.point.leak))
-            {
-                if (chosen.Count >= settings.FixesPerIteration)
-                    break;
-                if (chosen.Any(other => (other.point.position - problem.point.position).magnitude < settings.FixSeparation))
-                    continue;
-                chosen.Add(problem);
-            }
-            return chosen;
+            int share = Mathf.Max(1, Mathf.CeilToInt(points / (float)Mathf.Max(1, settings.PointsPerBudget)));
+            return (settings.MaxAdded * share, settings.FixesPerIteration * share);
         }
+
+        // Points outside the hull first, then by their weight from behind a wall.
+        private static IEnumerable<(ProbeUsePoint point, bool isolation)> Worst(List<(ProbeUsePoint point, bool isolation)> problems) =>
+            problems.OrderBy(problem => problem.isolation ? 1 : 0).ThenByDescending(problem => problem.point.leak);
+
+        // Problem points tried in a round for each fix it may make.
+        private const int TriesPerFix = 4;
 
         // On the use point's side of the wall that separates it from the probe with the largest behind-the-wall weight, narrowing
         // the mixing layer where it matters (§9.1). First the pair of that probe (§6.1: mirrored through the wall, same height
@@ -990,7 +1088,7 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             var target = candidates[point.worst].position;
             var direction = (target - point.position).normalized;
-            if (!geometry.Ray(point.position, direction, (target - point.position).magnitude, out var hit, barrier))
+            if (!ProbeQuality.Wall(geometry, barrier, point.position, target, point.own, out var hit))
                 yield break;
             var normal = Vector3.Dot(hit.normal, direction) > 0f ? -hit.normal : hit.normal;
             var reason = $"Isolation: at {point.position:F2} the weight of probes from behind the wall is {point.leak:0.00} (most of it from #{point.worst})";
