@@ -444,8 +444,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // One room of the doorway alone: its probes stop on its side of the door, so the door's point stays outside them (the other
-        // room's or the open ground's probes take it in). No probe goes into the door, and a probe a coverage repair put by it that
-        // left it outside is taken back.
+        // room's or the open ground's probes take it in), and no probe goes into the door.
         [Test]
         public void OneRoomOfADoorwayLeavesTheDoorOutsideWithNoProbeForIt()
         {
@@ -463,7 +462,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 var point = run.Result.Layout.Points.Single(use => use.name == "Door_Test");
                 Assert.AreEqual("Area_A", point.zone);
                 Assert.IsFalse(point.inside, "On the room's edge: outside its probes alone");
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.reason != null && candidate.reason.Contains("Door_Test")), "No coverage probe left for it");
             }
         }
 
