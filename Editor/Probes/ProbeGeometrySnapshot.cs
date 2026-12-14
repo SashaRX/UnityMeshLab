@@ -40,6 +40,11 @@ namespace SashaRX.UnityMeshLab
         // Not baked into the lighting (no Contribute GI static flag): it moves in play, a door that opens. A leaf that moves
         // leaves its opening open for the light; a static one is a wall.
         public bool moves;
+        // Part of an object that moves in play by the project's rules (ProbeSceneRules.centreComponents: a network door): a
+        // leaf of it opens, and its opening is open. A leaf that is no such object never opens, baked or not: for the light
+        // and the probes its opening is a wall (the user's decision, 2026-12-14: "not every door opens"). With no such
+        // components named in the rules, a leaf not baked into the lighting is taken to open, as before.
+        public bool opens;
         // Its renderer casts shadows (Cast Shadows not Off). With `moves`, whether it is in a baked sun's shadow.
         public bool castsShadows = true;
         // The material the submesh renders with; null for a submesh past the renderer's materials.

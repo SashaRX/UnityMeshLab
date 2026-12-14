@@ -108,6 +108,8 @@ namespace SashaRX.UnityMeshLab
         // Where the side wall runs on past the opening (two corridor modules joined, a door frame's trim) the jamb line is against
         // it: the probe moves into the opening by up to this, never past its middle.
         public float PortalInset = .4f;
+        // An opening at most this wide gets its probes on one line in its middle, not on both jambs.
+        public float PortalOneLine = 1.5f;
         // As ProbeLayoutSettings.GlassIsolates: a glazed window's outer face gets probes only when the glass lets the light
         // through; behind an isolating pane they would be light from behind a wall.
         public bool GlassIsolates = true;
@@ -964,9 +966,10 @@ namespace SashaRX.UnityMeshLab
         {
             var grid = space.Grid;
             // Walkable portals, then openings in the walls closed for the player by a collider only (spec §6.1): seen open, light
-            // goes through. One filled by a leaf (a static door, which never opens; furniture in its bounds, as in the layout's
-            // barrier) is a wall for the light and gets no pairs (the user's decision); a leaf that moves (not baked: a door
-            // that opens in play) leaves the opening open.
+            // goes through. Any of them filled by a leaf that never opens (a door that is no moving object of the rules, baked
+            // or not, with a collider or not: Level_Plan's Door_08_Static leaves have none, so their doorways were walkable and
+            // got 8 probes each) is a wall for the light and gets no pairs (the user's decisions, the last 2026-12-14); a leaf
+            // that opens in play (ProbeGeometrySource.opens) leaves the opening open.
             // Last, the exits into floor of no zone: the room's side only, nothing behind them is calculated.
             var openings = space.Portals.Select(portal => (portal, closed: false))
                 .Concat(space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
@@ -991,7 +994,7 @@ namespace SashaRX.UnityMeshLab
                 float wMin = points.Min(point => Vector3.Dot(point - center, width));
                 float wMax = points.Max(point => Vector3.Dot(point - center, width));
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
-                if (closed && Leaf(center, normal, yMin, yMax) is string leaf)
+                if (Leaf(center, normal, yMin, yMax, wMax - wMin + grid.CellSize) is string leaf)
                 {
                     candidates.Add(new ProbeCandidate
                     {
@@ -1006,8 +1009,12 @@ namespace SashaRX.UnityMeshLab
 
                 // On the jamb lines themselves: the probe stands in the room in front of the wall, at the offset from the wall face,
                 // where the opening edge is (not inside the reveal).
+                // A narrow opening (a door) gets one line, in its middle: two jamb lines a door's width apart were 8 probes in
+                // every doorway, and the layout adds what a place behind a jamb still needs. A wide one gets both jambs.
                 float half = grid.CellSize * .5f;
-                var jambs = new[] { (wMin - half, width), (wMax + half, -width) };
+                var jambs = wMax - wMin + grid.CellSize <= settings.PortalOneLine
+                    ? new[] { ((wMin + wMax) * .5f, Vector3.zero) }
+                    : new[] { (wMin - half, width), (wMax + half, -width) };
                 var heights = new[] { (ProbeCandidatePurpose.PortalLow, yMin + settings.Offset), (ProbeCandidatePurpose.PortalHigh, yMax - settings.Offset) };
                 float inset = Mathf.Min(settings.PortalInset, (wMax - wMin) * .5f);
                 foreach (var (jamb, inward) in jambs)
@@ -1021,7 +1028,7 @@ namespace SashaRX.UnityMeshLab
                         foreach (var candidate in new[] { sideA, sideB }.Where(candidate => candidate != null))
                         {
                             candidate.portal = portalIndex;
-                            candidate.reason = $"Opening {names}{(exit ? " (into a part of the scene filed under no room: give it a zone to calculate it)" : closed ? " (closed to the player: a leaf or a collider)" : "")}: jamb, {(purpose == ProbeCandidatePurpose.PortalLow ? "bottom" : "top")}" +
+                            candidate.reason = $"Opening {names}{(exit ? " (into a part of the scene filed under no room: give it a zone to calculate it)" : closed ? " (closed to the player: a leaf or a collider)" : "")}: {(jambs.Length == 1 ? "middle" : "jamb")}, {(purpose == ProbeCandidatePurpose.PortalLow ? "bottom" : "top")}" +
                                 (candidate.status == ProbeCandidateStatus.Rejected ? "" : $", the side of {candidate.zone}");
                         }
                         if (sideB != null)
@@ -1038,17 +1045,18 @@ namespace SashaRX.UnityMeshLab
 
             // A door in the closed opening: an object whose box takes in the opening's middle (the frame and leaf of a static door,
             // as in the layout's barrier), or furniture across the opening at two of three heights (a leaf without a frame).
-            string Leaf(Vector3 center, Vector3 normal, float bottom, float top)
+            string Leaf(Vector3 center, Vector3 normal, float bottom, float top, float wide)
             {
                 var middle = new Vector3(center.x, (bottom + top) * .5f, center.z);
-                var framed = sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupBounds.Contains(middle));
+                var framed = sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.opens && source.groupBounds.Contains(middle)
+                    && LeafFits(source.groupBounds, wide, top - bottom));
                 if (framed != null)
                     return framed.group;
                 var leaves = new List<string>();
                 foreach (float t in new[] { .25f, .5f, .75f })
                 {
                     var from = new Vector3(center.x, Mathf.Lerp(bottom, top, t), center.z) - normal * settings.PortalSearch * .5f;
-                    if (geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves))
+                    if (geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens))
                         leaves.Add(sources[hit.source].group);
                 }
                 return leaves.Count >= 2 ? leaves[0] : null;
@@ -1235,6 +1243,14 @@ namespace SashaRX.UnityMeshLab
                     Reject(candidate, "In a collider the player collides with (a door leaf, a collider wider than its model)");
             }
         }
+
+        // A door's object (its leaf and frame) is about as large as its opening: an object whose box holds an opening's middle
+        // and is no more than this much wider or higher than it. A holder of a whole floor's props holds every doorway's
+        // middle and is no door.
+        internal const float LeafMargin = 1f;
+
+        internal static bool LeafFits(Bounds group, float width, float height) =>
+            Mathf.Max(group.size.x, group.size.z) <= width + LeafMargin && group.size.y <= height + LeafMargin;
 
         // Where a probe may not stand, as the open space's ProbeRun.ColliderTest has it: touching a collider. Here by the cells
         // the colliders the player collides with touch (ProbeSpaceAnalysis.Collision, a cell ~ the test's 5 cm), so a room's

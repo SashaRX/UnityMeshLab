@@ -195,12 +195,14 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        // A leaf that is not baked into the lighting moves in play (a door that opens): the opening stays an opening for the light.
+        // A leaf of a door that opens in play (a network door, ProbeGeometrySource.opens): the opening stays an opening for the light.
         [TestCaseSource(nameof(Worlds))]
         public void MovingDoorLeafLeavesPairsOnBothSides(Matrix4x4 world)
         {
             var scene = ProbeTestGeometry.Rooms(world, closedDoor: true);
-            scene.Sources.First(source => source.group == "DoorLeaf").moves = true;
+            var leaf = scene.Sources.First(source => source.group == "DoorLeaf");
+            leaf.moves = true;
+            leaf.opens = true;
             var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
                 ProbeSpaceSettings.Prone(), CancellationToken.None);
             var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
@@ -209,6 +211,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(accepted.Any(candidate => candidate.zone == "Area_A") && accepted.Any(candidate => candidate.zone == "Area_B"),
                 string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason} | {candidate.check}")));
             Assert.IsFalse(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")));
+        }
+
+        // The user (2026-12-14): "not every door opens, no probes there". A leaf not baked into the lighting that is no moving
+        // object of the rules never opens: its doorway is a wall for the probes, as a static door's.
+        [TestCaseSource(nameof(Worlds))]
+        public void ADoorThatNeverOpensGetsNoPairsBakedOrNot(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world, closedDoor: true);
+            var leaf = scene.Sources.First(source => source.group == "DoorLeaf");
+            leaf.moves = true;
+            leaf.opens = false;
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var portal = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None)
+                .Where(candidate => candidate.portal >= 0).ToList();
+            Assert.IsTrue(portal.Any(candidate => candidate.reason.Contains("closed by the leaf")));
+            Assert.IsFalse(portal.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted),
+                string.Join("\n", portal.Select(candidate => $"{candidate.zone} {candidate.purpose} {candidate.status} {candidate.reason}")));
         }
 
         // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.
