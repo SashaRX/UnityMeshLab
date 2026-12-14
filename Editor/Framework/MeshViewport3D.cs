@@ -131,7 +131,7 @@ namespace SashaRX.UnityMeshLab
         (Vector3 size, float radius, Projection plane, bool perspective) gridKey;
         float axesRadius;
 
-        public MeshViewport3D() { VertexChannels.Changed += InvalidateMesh; }
+        public MeshViewport3D() { VertexChannels.Changed += InvalidateMesh; VertexChannels.ManyChanged += InvalidateMeshes; }
 
         public Rect LastRect => currentRect;
         public Camera Camera => utility?.camera;
@@ -182,6 +182,8 @@ namespace SashaRX.UnityMeshLab
 
             drawing = true;
             usedBlocks = 0;
+            encodeTicks = 0;
+            encodedThisFrame = 0;
             lineRibbons.Repaint = RequestRepaint;
             lineRibbons.Prune();
             pointSprites.Prune();
@@ -206,6 +208,8 @@ namespace SashaRX.UnityMeshLab
                         DrawItem(item);
                         if (!item.SuppressWire && (Wireframe || item.WireOnly)) DrawWire(item.mesh, item.matrix, item.WireOnly ? Color.cyan : WireColor);
                     }
+                // The encodings left for the frames after this one.
+                if (encodeDeferred) { encodeDeferred = false; RequestRepaint?.Invoke(); }
                 overlay?.Invoke(this);
                 if (any) {
                     if (ShowGrid) DrawGrid(bounds);
@@ -857,9 +861,23 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        /// <summary>The share of a frame spent making encodings: past it the rest show neutral grey and come in the
+        /// frames after (a level's 18,493 masks encoded in one frame held it 400–600 ms). Only the encoding is
+        /// counted, never the drawing of the meshes already encoded, and a frame always makes at least one, so
+        /// every mesh comes in however long the frame's drawing takes.</summary>
+        internal const double EncodeSeconds = 0.008;
+        long encodeTicks;
+        int encodedThisFrame;
+        bool encodeDeferred;
+
+        bool EncodeBudgetSpent =>
+            encodedThisFrame > 0 && encodeTicks > (long)(EncodeSeconds * System.Diagnostics.Stopwatch.Frequency);
+
         // A clone carrying the mode's data as vertex colours, cached per (mesh, mode).
         Mesh Encoded(Mesh mesh, Shading mode)
         {
+            // A mesh with its own colours shows them as they are: no clone to copy them into.
+            if (mode == Shading.VertexColors && mesh.HasVertexAttribute(VertexAttribute.Color)) return mesh;
             long key = ((long)mesh.GetInstanceID() << 8) | (byte)mode;
             if (encodedCache.TryGetValue(key, out var cached) && cached) {
                 // A mesh rebuilt under the same instance (a compaction, a re-import) changes
@@ -867,13 +885,22 @@ namespace SashaRX.UnityMeshLab
                 if (cached.vertexCount == mesh.vertexCount) return cached;
                 Object.DestroyImmediate(cached);
             }
-            var colors = EncodeColors(mesh, mode);
-            if (colors == null) { encodedCache[key] = null; return null; }
-            var clone = Object.Instantiate(mesh);
-            clone.name = mesh.name + "_" + mode; clone.hideFlags = HideFlags.HideAndDontSave;
-            clone.colors32 = colors;
-            encodedCache[key] = clone;
-            return clone;
+            else if (ReferenceEquals(cached, null) && encodedCache.ContainsKey(key)) return null;   // the mesh lacks the mode's data
+            if (drawing && EncodeBudgetSpent) { encodeDeferred = true; return null; }
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            try {
+                var colors = EncodeColors(mesh, mode);
+                if (colors == null) { encodedCache[key] = null; return null; }
+                var clone = Object.Instantiate(mesh);
+                clone.name = mesh.name + "_" + mode; clone.hideFlags = HideFlags.HideAndDontSave;
+                clone.colors32 = colors;
+                encodedCache[key] = clone;
+                return clone;
+            }
+            finally {
+                encodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                ++encodedThisFrame;
+            }
         }
 
         /// <summary>The colour encoding of a shading mode (null when the mesh lacks the
@@ -1032,10 +1059,12 @@ namespace SashaRX.UnityMeshLab
             gridMesh = axesMesh = null;
             lineRibbons.Dispose();
             pointSprites.Dispose();
-            foreach (var mesh in encodedCache.Values) if (mesh) Object.DestroyImmediate(mesh);
+            // A model of thousands of meshes caches thousands of clones: they go a few a tick (UiDestroyLater), the
+            // window's frame that dropped them is not held for it.
+            foreach (var mesh in encodedCache.Values) UiDestroyLater.Destroy(mesh);
             foreach (var preview in wireCache.Values) {
                 preview.work.Dispose();
-                if (preview.mesh) Object.DestroyImmediate(preview.mesh);
+                UiDestroyLater.Destroy(preview.mesh);
             }
             encodedCache.Clear(); wireCache.Clear();
         }
@@ -1062,9 +1091,35 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>Drops what is cached of any of <paramref name="meshes"/> in one pass over the caches (a preview's
+        /// thousands of copies going at once); the clones go a few a tick.</summary>
+        void InvalidateMeshes(IReadOnlyCollection<Mesh> meshes)
+        {
+            var gone = new HashSet<int>();
+            foreach (var mesh in meshes) if (!ReferenceEquals(mesh, null)) gone.Add(mesh.GetInstanceID());
+            lineRibbons.Remove(gone);
+            pointSprites.Remove(gone);
+            var dropped = new List<int>();
+            foreach (var item in wireCache) if (gone.Contains(item.Key)) dropped.Add(item.Key);
+            foreach (int key in dropped) {
+                var preview = wireCache[key];
+                preview.work.Dispose();
+                lineRibbons.Remove(preview.mesh);
+                UiDestroyLater.Destroy(preview.mesh);
+                wireCache.Remove(key);
+            }
+            var encoded = new List<long>();
+            foreach (var item in encodedCache) if (gone.Contains((int)(item.Key >> 8))) encoded.Add(item.Key);
+            foreach (long key in encoded) {
+                UiDestroyLater.Destroy(encodedCache[key]);
+                encodedCache.Remove(key);
+            }
+        }
+
         public void Dispose()
         {
             VertexChannels.Changed -= InvalidateMesh;
+            VertexChannels.ManyChanged -= InvalidateMeshes;
             InvalidateCaches();
             ReleaseLines();
             utility?.Cleanup(); utility = null;

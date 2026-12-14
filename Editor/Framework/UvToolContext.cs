@@ -57,8 +57,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Renderer placement in the isolated model, without the scene root's TRS.</summary>
         // A model without a LODGroup shows its meshes in its root's frame, placed as in the scene.
-        internal Matrix4x4 PreviewMatrix(Transform source) => PreviewSpace.LocalToRoot(source,
-            LodGroup ? LodGroup.transform : StandaloneRoot ? StandaloneRoot.transform : null);
+        internal Matrix4x4 PreviewMatrix(Transform source) => PreviewSpace.LocalToRoot(source, PreviewRoot);
+
+        internal Transform PreviewRoot => LodGroup ? LodGroup.transform : StandaloneRoot ? StandaloneRoot.transform : null;
 
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
         public UvTransferPipeline.PipelineSettings PipeSettings;
@@ -294,11 +295,29 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The levels of the shown model (its scene object, prefab variants, base prefab, model file):
         /// read once, again after <see cref="ForgetEditTarget"/>; empty while nothing is shown.
+        /// The instance's overrides are counted after the frame that asked, an editor tick a kind
+        /// (<see cref="EditTargetOverrideCount"/>); <see cref="OnEditTargetCounted"/> then tells the window.
         /// </summary>
-        internal EditTargetChain EditTarget => editTarget ?? (editTarget = EditTargetChain.Resolve(ShownRoot));
+        internal EditTargetChain EditTarget
+        {
+            get
+            {
+                if (editTarget != null) return editTarget;
+                editTarget = EditTargetChain.Resolve(ShownRoot, false);
+                EditTargetOverrideCount.Start(editTarget.Instance, () => OnEditTargetCounted?.Invoke());
+                return editTarget;
+            }
+        }
+
+        /// <summary>The shown instance's overrides were counted: the Target fold has their number now.</summary>
+        internal event Action OnEditTargetCounted;
 
         /// <summary>The chain is read again when next asked: the selection, its overrides or its prefabs changed.</summary>
-        internal void ForgetEditTarget() => editTarget = null;
+        internal void ForgetEditTarget()
+        {
+            if (editTarget != null) EditTargetOverrideCount.Stop(editTarget.Instance);
+            editTarget = null;
+        }
 
         /// <summary>The object the context shows: the LODGroup's, the standalone root, or the one standalone renderer's.</summary>
         internal GameObject ShownRoot
@@ -341,7 +360,7 @@ namespace SashaRX.UnityMeshLab
 
         public void Refresh(LODGroup lodGroup)
         {
-            editTarget = null;
+            ForgetEditTarget();
             BeforeRefresh?.Invoke();
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
@@ -522,7 +541,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A renderer a model without a LODGroup takes; root bounds the collision nodes looked for above it.
-        static bool TakesNewUv2(MeshRenderer r, Transform root)
+        internal static bool TakesNewUv2(MeshRenderer r, Transform root)
         {
             if (!r || !r.enabled || !r.gameObject.activeInHierarchy || UnderCollisionNode(r.transform, root)) return false;
             if (r.GetComponentInParent<LODGroup>() != null) return false;
@@ -543,7 +562,7 @@ namespace SashaRX.UnityMeshLab
 
         void RefreshStandalone(GameObject root, IReadOnlyList<MeshRenderer> renderers)
         {
-            editTarget = null;
+            ForgetEditTarget();
             BeforeRefresh?.Invoke();
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();

@@ -59,6 +59,63 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Whether <paramref name="assetGuid"/> is the model or one of its users: every file naming it is among <see cref="Users"/>.</summary>
             internal bool Covers(string assetGuid) => assetGuid == guid || userGuids.Contains(assetGuid);
 
+            // What each user's text names, by the text it was worked out of (a text read again is worked out again).
+            readonly System.Collections.Concurrent.ConcurrentDictionary<string, Named> named =
+                new System.Collections.Concurrent.ConcurrentDictionary<string, Named>(StringComparer.Ordinal);
+
+            sealed class Named
+            {
+                internal string text;
+                internal bool yaml;
+                internal HashSet<string> guids;
+                internal readonly Dictionary<string, long[]>[] ids = new Dictionary<string, long[]>[4];
+            }
+
+            Named NamedIn(string file)
+            {
+                string text = Text(file);
+                if (named.TryGetValue(file, out var had) && ReferenceEquals(had.text, text)) return had;
+                var fresh = new Named { text = text, yaml = IsText(text), guids = new HashSet<string>(NamedGuids(text), StringComparer.Ordinal) };
+                named[file] = fresh;
+                return fresh;
+            }
+
+            /// <summary>Whether <paramref name="file"/> (one of <see cref="Users"/>) is a text asset that names <paramref name="assetGuid"/>.</summary>
+            internal bool Names(string file, string assetGuid)
+            {
+                var n = NamedIn(file);
+                return n.yaml && n.guids.Contains(assetGuid);
+            }
+
+            /// <summary>The IDs of <paramref name="assetGuid"/>'s objects <paramref name="file"/> names as <paramref name="naming"/> says.</summary>
+            internal IEnumerable<long> NamedIds(Naming naming, string file, string assetGuid)
+            {
+                var n = NamedIn(file);
+                var all = n.ids[(int)naming];
+                if (all == null)
+                {
+                    all = AllIdsIn(naming, n.text);
+                    n.ids[(int)naming] = all;
+                }
+                return all.TryGetValue(assetGuid, out var ids) ? ids : Array.Empty<long>();
+            }
+
+            /// <summary>Works out what every user's text names, each way a check asks: on a worker, ahead of the checks
+            /// that would otherwise search the texts on the main thread. Touches no Unity object.</summary>
+            internal void WorkOutNames(CancellationToken token)
+            {
+                foreach (string file in texts.Keys.ToList())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!NamedIn(file).yaml) continue;
+                    foreach (Naming naming in new[] { Naming.Reference, Naming.Placement, Naming.Scale, Naming.Added })
+                    {
+                        token.ThrowIfCancellationRequested();
+                        NamedIds(naming, file, guid);
+                    }
+                }
+            }
+
             /// <summary>The GUID of one of <see cref="Users"/>, as its .meta file has it; null when it has none.</summary>
             internal string GuidOf(string file) => guidOf.TryGetValue(file, out string g) ? g : null;
 
