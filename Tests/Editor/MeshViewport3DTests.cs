@@ -2,6 +2,7 @@ using NUnit.Framework;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using UnityEditor;
 using UnityEngine;
@@ -29,6 +30,38 @@ namespace SashaRX.UnityMeshLab.Tests
             if (windowWidth >= 800) {
                 Assert.GreaterOrEqual(widths.x, 220); Assert.GreaterOrEqual(widths.y, 120);
                 if (hasRight) Assert.GreaterOrEqual(widths.z, 220);
+            }
+        }
+
+        [Test]
+        public void ManyMeshesGoneDropOnlyTheirCachedEncodingsInOnePass()
+        {
+            var gone = new List<Mesh>();
+            for (int i = 0; i <= VertexChannels.FewMeshes; i++) gone.Add(new Mesh());
+            var kept = new Mesh();
+            var viewport = new MeshViewport3D();
+            var clones = new List<Mesh>();
+            try
+            {
+                var cache = (Dictionary<long, Mesh>)typeof(MeshViewport3D)
+                    .GetField("encodedCache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(viewport);
+                foreach (var mesh in gone.Append(kept))
+                {
+                    var clone = new Mesh(); clones.Add(clone);
+                    cache[((long)mesh.GetInstanceID() << 8) | 1] = clone;
+                }
+                VertexChannels.RaiseChanged(gone);
+                UiDestroyLater.DestroyAll();
+                Assert.AreEqual(1, cache.Count, "Only the encoding of the mesh that stays is kept.");
+                Assert.IsTrue(cache.ContainsKey(((long)kept.GetInstanceID() << 8) | 1));
+                Assert.IsTrue(clones[clones.Count - 1]);
+                Assert.IsTrue(clones.Take(gone.Count).All(clone => !clone), "The dropped encodings are destroyed.");
+            }
+            finally
+            {
+                viewport.Dispose();
+                UiDestroyLater.DestroyAll();
+                foreach (var mesh in gone.Append(kept).Concat(clones)) if (mesh) Object.DestroyImmediate(mesh);
             }
         }
 

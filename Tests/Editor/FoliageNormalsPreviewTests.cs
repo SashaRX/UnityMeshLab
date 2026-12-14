@@ -307,6 +307,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator ARefreshReadsInTheTicksAfterItAndShowsTheSourcesWithTheirMasksTogether()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var preview = new FoliageNormalsPreview(); using var pipeline = new FoliageNormalsPipeline();
+            preview.Refresh(leaf.root, new FoliageNormalsSettings(), pipeline);
+            Assert.IsTrue(preview.IsPending);
+            Assert.IsEmpty(preview.Sources(0), "Nothing is read in the call that asks for the preview.");
+            double end = EditorApplication.timeSinceStartup + 15;
+            while (preview.IsPending && EditorApplication.timeSinceStartup < end)
+            {
+                Assert.IsTrue(!preview.Sources(0).Any() || preview.Sources(0).All(source => source.mask),
+                    "The sources are shown with their masks, never before them.");
+                yield return null;
+            }
+            Assert.IsFalse(preview.IsPending);
+            Assert.IsTrue(preview.Sources(0).Single().mask);
+            var shown = preview.Sources(0).Single();
+            preview.Refresh(leaf.root, new FoliageNormalsSettings(), pipeline);
+            preview.Dispose(); UiDestroyLater.DestroyAll();
+            Assert.IsFalse(shown.mask); Assert.IsFalse(shown.mesh);
+            Assert.IsFalse(preview.IsPending); Assert.IsEmpty(preview.Sources(0));
+        }
+
+        [UnityTest]
         public IEnumerator PreCaptureNormalArrowsSampleSelectedVerticesBeforeApplyingTheLimit()
         {
             var positions = Enumerable.Range(0, 512).Select(i => new Vector3(i % 32, i / 32, 0)).ToArray();

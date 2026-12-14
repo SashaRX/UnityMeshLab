@@ -565,6 +565,14 @@ namespace SashaRX.UnityMeshLab
                 Object.DestroyImmediate(mesh);
             }
         }
+        /// <summary><see cref="Destroy(Mesh)"/> for many meshes: announced together, never one call per mesh.</summary>
+        internal static void Destroy(IEnumerable<Mesh> meshes)
+        {
+            var live = meshes.Where(mesh => mesh).Distinct().ToList();
+            VertexChannels.RaiseChanged(live);
+            foreach (var mesh in live) Object.DestroyImmediate(mesh);
+        }
+
         public void Dispose()
         {
             Destroy(working);

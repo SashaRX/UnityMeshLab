@@ -235,6 +235,7 @@ namespace SashaRX.UnityMeshLab
             shellColors.Ready = () => { ++PreviewRevision; PreviewReady?.Invoke(); RequestRepaint?.Invoke(); };
             SetPreviewUpdates(PollPreviewJobs, true);
             VertexChannels.Changed += InvalidateInspection;
+            VertexChannels.ManyChanged += InvalidateInspections;
             var sh = Shader.Find("Hidden/Internal-Colored");
             if (sh == null) return;
             GlMat = new Material(Shader.Find("Hidden/MeshLab/UvPreviewFill") ?? sh) { hideFlags = HideFlags.HideAndDontSave };
@@ -268,6 +269,7 @@ namespace SashaRX.UnityMeshLab
             ClearFrameCaches();
             ForgetUvSpotPointer(); PreviewReady = null; shellColors.Ready = null; shellColors.Dispose(); previewContexts.Clear();
             VertexChannels.Changed -= InvalidateInspection;
+            VertexChannels.ManyChanged -= InvalidateInspections;
             inspectionColors.Clear();
             DisplayMeshes.Clear();
             DisplayMaterials.Clear();
@@ -943,6 +945,17 @@ namespace SashaRX.UnityMeshLab
                         ctx.PreviewShellDataCache.Remove(key); ctx.UvBoundaryEdgeCache.Remove(key); ctx.OccupiedTilesPerMesh.Remove(key);
                     }
                 }
+            }
+            ClearInspectionCache(); ClearFrameCaches(); shellColors.Dispose();
+        }
+        // Many meshes at once: the per-mesh caches of the previewed contexts are dropped whole, once.
+        void InvalidateInspections(IReadOnlyCollection<Mesh> meshes)
+        {
+            if (meshes.Count == 0) return;
+            foreach (var ctx in previewContexts) {
+                ++ctx.PreviewCacheVersion;
+                ctx.PreviewBvhCache.Clear(); ctx.Uv0ShellMapCache.Clear(); ctx.UvPreviewShellCache.Clear();
+                ctx.PreviewShellDataCache.Clear(); ctx.UvBoundaryEdgeCache.Clear(); ctx.OccupiedTilesPerMesh.Clear();
             }
             ClearInspectionCache(); ClearFrameCaches(); shellColors.Dispose();
         }

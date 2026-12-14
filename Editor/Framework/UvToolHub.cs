@@ -49,6 +49,7 @@ namespace SashaRX.UnityMeshLab
         MeshInspection inspection;
         MeshTopologyPreview topologyPreview;
         Action<Mesh> meshInvalidated;
+        Action<IReadOnlyCollection<Mesh>> meshesInvalidated;
         bool inspectMesh;
         int inspectedItem, planarProjection;
         Vector2 inspectionScroll;
@@ -152,6 +153,11 @@ namespace SashaRX.UnityMeshLab
                 DiagnosticWorkflow?.InvalidateTransferSource(mesh);
             };
             VertexChannels.Changed += meshInvalidated;
+            meshesInvalidated = meshes => {
+                ctx.ClearAllCaches();
+                DiagnosticWorkflow?.InvalidateTransferSources(meshes);
+            };
+            VertexChannels.ManyChanged += meshesInvalidated;
             canvas3D = EditorPrefs.GetBool(Canvas3DPref, false);
 
             ctx.Assets.BeforeWrite = BeforeAssetWrite;
@@ -255,6 +261,7 @@ namespace SashaRX.UnityMeshLab
             topologyPreview?.Dispose(); topologyPreview = null;
             inspectionEntries.Clear();
             VertexChannels.Changed -= meshInvalidated; meshInvalidated = null;
+            VertexChannels.ManyChanged -= meshesInvalidated; meshesInvalidated = null;
 
             // An operation still in flight is asked to stop, and what it hands to the entries
             // after this point is released when it ends: no window is left to do it later.

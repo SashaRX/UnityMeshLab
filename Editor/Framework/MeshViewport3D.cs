@@ -131,7 +131,7 @@ namespace SashaRX.UnityMeshLab
         (Vector3 size, float radius, Projection plane, bool perspective) gridKey;
         float axesRadius;
 
-        public MeshViewport3D() { VertexChannels.Changed += InvalidateMesh; }
+        public MeshViewport3D() { VertexChannels.Changed += InvalidateMesh; VertexChannels.ManyChanged += InvalidateMeshes; }
 
         public Rect LastRect => currentRect;
         public Camera Camera => utility?.camera;
@@ -1064,9 +1064,35 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>Drops what is cached of any of <paramref name="meshes"/> in one pass over the caches (a preview's
+        /// thousands of copies going at once); the clones go a few a tick.</summary>
+        void InvalidateMeshes(IReadOnlyCollection<Mesh> meshes)
+        {
+            var gone = new HashSet<int>();
+            foreach (var mesh in meshes) if (!ReferenceEquals(mesh, null)) gone.Add(mesh.GetInstanceID());
+            lineRibbons.Remove(gone);
+            pointSprites.Remove(gone);
+            var dropped = new List<int>();
+            foreach (var item in wireCache) if (gone.Contains(item.Key)) dropped.Add(item.Key);
+            foreach (int key in dropped) {
+                var preview = wireCache[key];
+                preview.work.Dispose();
+                lineRibbons.Remove(preview.mesh);
+                UiDestroyLater.Destroy(preview.mesh);
+                wireCache.Remove(key);
+            }
+            var encoded = new List<long>();
+            foreach (var item in encodedCache) if (gone.Contains((int)(item.Key >> 8))) encoded.Add(item.Key);
+            foreach (long key in encoded) {
+                UiDestroyLater.Destroy(encodedCache[key]);
+                encodedCache.Remove(key);
+            }
+        }
+
         public void Dispose()
         {
             VertexChannels.Changed -= InvalidateMesh;
+            VertexChannels.ManyChanged -= InvalidateMeshes;
             InvalidateCaches();
             ReleaseLines();
             utility?.Cleanup(); utility = null;

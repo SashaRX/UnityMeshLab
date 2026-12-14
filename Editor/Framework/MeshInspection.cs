@@ -24,7 +24,12 @@ namespace SashaRX.UnityMeshLab
         readonly List<int> pickTriangles = new List<int>();
         readonly List<int> pickSubmeshTriangles = new List<int>();
 
-        public MeshInspection() { VertexChannels.Changed += Invalidate; }
+        readonly Action<IReadOnlyCollection<Mesh>> invalidateMany;
+        public MeshInspection()
+        {
+            invalidateMany = _ => Clear();
+            VertexChannels.Changed += Invalidate; VertexChannels.ManyChanged += invalidateMany;
+        }
 
         public Mesh Readable(Mesh mesh)
         {
@@ -253,6 +258,6 @@ namespace SashaRX.UnityMeshLab
             foreach (var mesh in copies.Values) if (mesh) Object.DestroyImmediate(mesh);
             copies.Clear(); InvalidateData();
         }
-        public void Dispose() { VertexChannels.Changed -= Invalidate; Clear(); }
+        public void Dispose() { VertexChannels.Changed -= Invalidate; VertexChannels.ManyChanged -= invalidateMany; Clear(); }
     }
 }

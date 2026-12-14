@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged += HierarchyChanged;
             EditorApplication.projectChanged += OnRefresh;
             SubscribeUndo(OnRefresh);
-            SubscribeSourceChanges(SourceChannelsChanged);
+            SubscribeSourceChanges(SourceChannelsChanged, SourcesChannelsChanged);
             SubscribeTick(Tick);
         }
 
@@ -164,7 +164,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged -= HierarchyChanged;
             EditorApplication.projectChanged -= OnRefresh;
             UnsubscribeUndo(OnRefresh);
-            UnsubscribeSourceChanges(SourceChannelsChanged);
+            UnsubscribeSourceChanges(SourceChannelsChanged, SourcesChannelsChanged);
             UnsubscribeTick(Tick);
             // A selection made while away is followed on return.
             lastSelection = null;
@@ -203,13 +203,15 @@ namespace SashaRX.UnityMeshLab
         {
             EditorApplication.update -= tick;
         }
-        static void SubscribeSourceChanges(Action<Mesh> changed)
+        static void SubscribeSourceChanges(Action<Mesh> changed, Action<IReadOnlyCollection<Mesh>> many)
         {
             VertexChannels.Changed += changed;
+            VertexChannels.ManyChanged += many;
         }
-        static void UnsubscribeSourceChanges(Action<Mesh> changed)
+        static void UnsubscribeSourceChanges(Action<Mesh> changed, Action<IReadOnlyCollection<Mesh>> many)
         {
             VertexChannels.Changed -= changed;
+            VertexChannels.ManyChanged -= many;
         }
         static void SubscribeUndo(Undo.UndoRedoCallback refresh)
         {
@@ -279,6 +281,25 @@ namespace SashaRX.UnityMeshLab
                 sourcePreview.ContainsSource(mesh)) OnRefresh();
         }
 
+        // Many meshes at once (a preview's copies going): the meshes this tab reads are gathered once, never looked
+        // for again per mesh (31,824 copies of a level took 401 s that way).
+        void SourcesChannelsChanged(IReadOnlyCollection<Mesh> meshes)
+        {
+            var watched = new HashSet<Mesh>();
+            foreach (var target in pipeline.Targets)
+            {
+                if (target.source) watched.Add(target.source);
+                if (target.applied) watched.Add(target.applied);
+            }
+            foreach (var renderer in availableRenderers)
+            {
+                var mesh = renderer ? FoliageLodSelection.SharedMesh(renderer) : null;
+                if (mesh) watched.Add(mesh);
+            }
+            sourcePreview.AddSources(watched);
+            if (meshes.Any(mesh => mesh && watched.Contains(mesh))) OnRefresh();
+        }
+
         static void FollowSelectionChanges(Action handler, bool follow)
         {
             Selection.selectionChanged -= handler;
@@ -333,12 +354,13 @@ namespace SashaRX.UnityMeshLab
         {
             availableRenderers = root ? root.GetComponentsInChildren<MeshRenderer>() : Array.Empty<MeshRenderer>();
             var materials = new List<Material>();
+            var listed = new HashSet<Material>();
             submeshCount = 0;
             foreach (var r in availableRenderers)
             {
-                foreach (var m in r.sharedMaterials.Where(m => m && !materials.Contains(m)))
+                foreach (var m in r.sharedMaterials)
                 {
-                    materials.Add(m);
+                    if (m && listed.Add(m)) materials.Add(m);
                 }
 
                 var f = r.GetComponent<MeshFilter>();

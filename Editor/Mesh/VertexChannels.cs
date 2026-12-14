@@ -23,6 +23,23 @@ namespace SashaRX.UnityMeshLab
         /// mesh; cached views drop their copies before the mesh becomes inaccessible.</summary>
         internal static void RaiseChanged(Mesh mesh) => Changed?.Invoke(mesh);
 
+        /// <summary>Raised once for many transient meshes about to be destroyed together (a preview's copies of a
+        /// model, thousands for a level): a view drops what it holds of any of them in one pass. Every view that
+        /// listens to <see cref="Changed"/> listens to this too: one call per mesh held a selection change for
+        /// minutes (31,824 of them).</summary>
+        internal static event Action<IReadOnlyCollection<Mesh>> ManyChanged;
+
+        /// <summary>Announces the impending destruction of <paramref name="meshes"/>: a few one by one, more at once.</summary>
+        internal static void RaiseChanged(IReadOnlyCollection<Mesh> meshes)
+        {
+            if (meshes == null || meshes.Count == 0) return;
+            if (meshes.Count > FewMeshes) { ManyChanged?.Invoke(meshes); return; }
+            foreach (var mesh in meshes) if (mesh) RaiseChanged(mesh);
+        }
+
+        /// <summary>Up to this many meshes are announced one by one.</summary>
+        internal const int FewMeshes = 8;
+
         // ── channels written into an imported mesh ──
 
         // The channels this class writes into a mesh asset (a model's imported mesh) in memory, by mesh, each with the

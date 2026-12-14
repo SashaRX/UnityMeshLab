@@ -104,7 +104,12 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<long, Mesh> boundaryMeshes = new Dictionary<long, Mesh>();
         Material overlay;
 
-        public UvLayer3D() { VertexChannels.Changed += InvalidateMesh; }
+        readonly Action<IReadOnlyCollection<Mesh>> invalidateMeshes;
+        public UvLayer3D()
+        {
+            invalidateMeshes = _ => Invalidate();
+            VertexChannels.Changed += InvalidateMesh; VertexChannels.ManyChanged += invalidateMeshes;
+        }
         void InvalidateMesh(Mesh mesh) => Invalidate();
 
         bool EnsureMaterial()
@@ -411,6 +416,7 @@ namespace SashaRX.UnityMeshLab
         public void Dispose()
         {
             VertexChannels.Changed -= InvalidateMesh;
+            VertexChannels.ManyChanged -= invalidateMeshes;
             Invalidate();
             if (overlay) Object.DestroyImmediate(overlay);
             overlay = null;

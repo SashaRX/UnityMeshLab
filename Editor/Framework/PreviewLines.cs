@@ -93,6 +93,14 @@ namespace SashaRX.UnityMeshLab
                 if (entries.Remove(key + color, out var entry)) entry.Dispose();
         }
 
+        /// <summary>Drops the ribbons of every source whose instance ID is in <paramref name="sources"/>.</summary>
+        internal void Remove(HashSet<int> sources)
+        {
+            stale.Clear();
+            foreach (var item in entries) if (sources.Contains((int)(item.Key >> 1))) stale.Add(item.Key);
+            foreach (long key in stale) { entries[key].Dispose(); entries.Remove(key); }
+        }
+
         internal void Prune()
         {
             stale.Clear();

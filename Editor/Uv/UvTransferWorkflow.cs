@@ -394,6 +394,16 @@ namespace SashaRX.UnityMeshLab
             foreach (var key in keys) crossLodHints.Remove(key);
         }
 
+        /// <summary><see cref="InvalidateTransferSource"/> for many meshes in one pass.</summary>
+        internal void InvalidateTransferSources(IReadOnlyCollection<Mesh> meshes)
+        {
+            if (meshes.Count == 0) return;
+            if(ctx?.MeshEntries!=null) foreach(var entry in ctx.MeshEntries) entry.forwardUvReference=null;
+            var gone = new HashSet<Mesh>(meshes);
+            var keys = crossLodHints.Where(kv => !ReferenceEquals(kv.Value.sourceMesh, null) && gone.Contains(kv.Value.sourceMesh)).Select(kv => kv.Key).ToArray();
+            foreach (var key in keys) crossLodHints.Remove(key);
+        }
+
         public void OnRefresh()
         {
             // Every caller hands over another model (or the same one reloaded): no stage result is held for it.

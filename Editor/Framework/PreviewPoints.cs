@@ -58,6 +58,12 @@ namespace SashaRX.UnityMeshLab
             return data;
         }
         internal void Remove(Mesh source) { if (source && entries.Remove(source, out var entry)) entry.Dispose(); }
+        /// <summary>Drops the sprites of every source whose instance ID is in <paramref name="sources"/>.</summary>
+        internal void Remove(HashSet<int> sources)
+        {
+            var stale = entries.Keys.Where(key => !ReferenceEquals(key, null) && sources.Contains(key.GetInstanceID())).ToArray();
+            foreach (var key in stale) { entries[key].Dispose(); entries.Remove(key); }
+        }
         internal void Prune()
         {
             var stale = entries.Keys.Where(key => !key).ToArray();
