@@ -412,6 +412,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(ProbeRoomFinder.Owned(box, zones, .3f));
             var corner = new List<Bounds> { new Bounds(new Vector3(.5f, 1.5f, 2f), new Vector3(1f, 3f, 4f)) };
             Assert.IsFalse(ProbeRoomFinder.Owned(box, corner, .3f), "A zone over a tenth of it leaves it unnamed.");
+            var stacked = new List<Bounds> { corner[0], corner[0], corner[0] };
+            Assert.IsFalse(ProbeRoomFinder.Owned(box, stacked, .3f), "Zones over one another count that tenth once.");
         }
     }
 }

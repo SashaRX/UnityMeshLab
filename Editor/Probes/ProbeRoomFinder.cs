@@ -586,18 +586,11 @@ namespace SashaRX.UnityMeshLab
         public static bool Owned(Bounds box, IReadOnlyList<Bounds> owners, float wallMargin)
         {
             var at = OwnerPoint(box, wallMargin);
-            float volume = box.size.x * box.size.y * box.size.z, inside = 0f;
             foreach (var owner in owners)
-            {
                 if (owner.Contains(at))
                     return true;
-                if (!owner.Intersects(box))
-                    continue;
-                var min = Vector3.Max(owner.min, box.min);
-                var max = Vector3.Min(owner.max, box.max);
-                inside += Mathf.Max(0f, max.x - min.x) * Mathf.Max(0f, max.y - min.y) * Mathf.Max(0f, max.z - min.z);
-            }
-            return volume > 0f && inside >= volume * OwnedShare;
+            // Zones over one another (nested, overlapping) count each place once.
+            return ProbeSceneStructure.ShareInAny(box, owners) >= OwnedShare;
         }
 
         // The smallest zone box around a point, or null.
