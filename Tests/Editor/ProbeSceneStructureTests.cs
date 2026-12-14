@@ -819,6 +819,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(-1, read.Objects.IndexOf(excluded.transform), "Descendants stay folded into their model");
         }
 
+        // An object moved during a stepped read from a folder already read into one not read yet is read once.
+        [Test]
+        public void AnObjectMovedDuringTheReadIsReadOnce()
+        {
+            var level = Track(new GameObject("Level_MovedTest"));
+            var first = new GameObject("First_MovedTest");
+            first.transform.SetParent(level.transform, false);
+            var second = new GameObject("Second_MovedTest");
+            second.transform.SetParent(level.transform, false);
+            var moved = new GameObject("Moved_MovedTest");
+            moved.transform.SetParent(first.transform, false);
+
+            var reading = new ProbeSceneStructureReading(level.scene, new ProbeSceneRules());
+            using (var steps = reading.Steps())
+            {
+                bool shifted = false;
+                while (steps.MoveNext())
+                {
+                    if (shifted || !reading.Result.Objects.Contains(moved.transform))
+                        continue;
+                    Assert.AreEqual(-1, reading.Result.Objects.IndexOf(second.transform), "Read in the order of the hierarchy");
+                    moved.transform.SetParent(second.transform, false);
+                    shifted = true;
+                }
+                Assert.IsTrue(shifted);
+            }
+
+            Assert.AreEqual(1, reading.Result.Objects.Count(read => read == moved.transform));
+            Assert.GreaterOrEqual(reading.Result.Objects.IndexOf(second.transform), 0);
+        }
+
         // A mesh switched off on a folder (a placeholder left on a room's root) does not make the folder a model: what lies under
         // it is read, and the room is found by what it holds.
         [Test]

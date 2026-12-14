@@ -165,6 +165,12 @@ namespace SashaRX.UnityMeshLab
                     SetStatus("The areas changed during the analysis: analyse the structure again.", false);
                     return;
                 }
+                // An object read was deleted meanwhile: the report would hold it.
+                if (reading.Result.Objects.Any(read => read == null))
+                {
+                    SetStatus("Objects were deleted during the analysis: analyse the structure again.", false);
+                    return;
+                }
                 structureRead = reading.Result;
                 structureSettings = settings;
                 structurePlayer = player;

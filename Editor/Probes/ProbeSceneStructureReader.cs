@@ -32,6 +32,8 @@ namespace SashaRX.UnityMeshLab
         // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
         readonly Dictionary<Transform, bool> within = new Dictionary<Transform, bool>();
         readonly List<Transform> path = new List<Transform>();
+        // Every object read: one moved under a part not read yet while the read went on is read once.
+        readonly HashSet<Transform> read = new HashSet<Transform>();
         Transform reference;
 
         public ProbeSceneStructureRead Result { get; } = new ProbeSceneStructureRead();
@@ -108,7 +110,7 @@ namespace SashaRX.UnityMeshLab
         // The object's node; -1 for one that is not read, with what lies under it.
         int Add(Transform transform, int parent)
         {
-            if (Ignored(transform))
+            if (!read.Add(transform) || Ignored(transform))
                 return -1;
             var node = new ProbeStructureNode { name = transform.name, parent = parent };
             node.room = rules.IsZone(transform);
