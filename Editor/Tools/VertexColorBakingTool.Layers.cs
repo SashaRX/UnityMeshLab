@@ -1,11 +1,14 @@
 // VertexColorBakingTool.Layers.cs — the Baking tab's Vertices ▸ Colours: a stack of vertex colour layers
 // (Editor/VertexPaint) edited in the sidebar, shown live on the model, applied to the meshes with Undo and
 // saved to the FBX. A solid colour is the stack of one solid layer, the stack it starts with; a variant is a
-// stack of its own, and a colour variant one of a single solid layer, its colour edited in the list. The meshes are read on the main thread when the selection
-// changes; the stack is worked out on a worker after each edit, an older run cancelled between two layers.
+// stack of its own, and a colour variant one of a single solid layer, its colour edited in the list. What the stack
+// paints is checked, the meshes read and the colours put on the model in the editor ticks after a change, a few ms a
+// tick (a level's root holds thousands of meshes), never in a frame of the window; the stack is worked out on a
+// worker after each edit, an older run cancelled between two layers.
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,19 +27,33 @@ namespace SashaRX.UnityMeshLab
         // ── The model read for the stack, and its colours ──
         List<MeshEntry> layerTargets = new List<MeshEntry>();
         VertexPaintModel layerModel;
-        string layerModelKey;
+        long? layerModelKey;
         Color[][] layerColors;
         // The stack's colours are worked out for the stack as last edited.
         Task<Color[][]> layerTask;
         CancellationTokenSource layerCancel;
         List<MeshEntry> layerTaskTargets;
         bool layerDirty, layerUpdateHooked, layerFailed;
+        // The check of what the stack paints or the read of its meshes in flight, a step at a time; a check asked for
+        // (a change told, or the last one old enough); when the next check without a change is due.
+        IEnumerator<bool> layerRead;
+        bool layerCheckDue;
+        double layerCheckAfter;
+        // The next target the preview puts its colours on; -1 while none is being put.
+        int layerPreviewNext = -1;
+
+        // The share of an editor tick the layers' work takes, and how often what the stack paints is checked while
+        // nothing tells of a change: at least four times the last check's length apart.
+        const double LayerStepSeconds = 0.008;
+        const double LayerRecheckSeconds = 1.0;
 
         // ── On the model ──
         bool layerPreviewOn = true;
-        readonly List<(MeshFilter filter, Mesh mesh, Material[] materials)> layerPreviewBackups =
-            new List<(MeshFilter, Mesh, Material[])>();
+        readonly List<(MeshFilter filter, MeshRenderer renderer, Mesh mesh, Material[] materials)> layerPreviewBackups =
+            new List<(MeshFilter, MeshRenderer, Mesh, Material[])>();
         readonly Dictionary<MeshFilter, Mesh> layerPreviewClones = new Dictionary<MeshFilter, Mesh>();
+        // The model's own mesh of each filter the preview holds: what a read of the hierarchy takes for it.
+        readonly Dictionary<MeshFilter, Mesh> layerPreviewOwnMeshes = new Dictionary<MeshFilter, Mesh>();
         // Meshes Apply wrote the stack into, at their revision then: what Overwrite FBX saves.
         readonly Dictionary<Mesh, int> appliedLayerMeshes = new Dictionary<Mesh, int>();
 
@@ -52,7 +69,8 @@ namespace SashaRX.UnityMeshLab
 
         void DrawLayers()
         {
-            SyncLayerTargets();
+            // What the stack paints is checked in the ticks after the frame, never in it.
+            if (Event.current.type == EventType.Layout) AskLayerCheck(false);
             UiSection.Draw("Stack", DrawStackSection);
             UiSection.Gap();
             var layer = SelectedLayer;
@@ -437,7 +455,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Warning, "No mesh to paint: include a mesh that is not collision.");
             else if (layerFailed)
                 UiStatus.Line(UiState.Error, "The stack could not be worked out: the Console says why.");
-            else if (layerTask != null || layerDirty)
+            else if (layerTask != null || layerDirty || layerRead != null)
                 UiStatus.Line(UiState.Running, $"Working out {layerTargets.Count} mesh(es), {vertices:N0} vertices…");
             else if (layerColors != null)
                 UiStatus.Line(UiState.Ok, $"{layerTargets.Count} mesh(es), {vertices:N0} vertices.");
@@ -448,7 +466,7 @@ namespace SashaRX.UnityMeshLab
                 layerPreviewOn = on;
                 if (on) ShowLayerPreview(); else RestoreLayerPreview();
             }
-            string blocked = layerColors == null || layerTask != null || layerDirty ? "Wait for the stack to be worked out." : UiJob.BusyReason;
+            string blocked = layerColors == null || layerTask != null || layerDirty || layerRead != null ? "Wait for the stack to be worked out." : UiJob.BusyReason;
             if (UiActions.Button("Apply to Mesh", "Write the stack into the meshes' vertex colours, with Undo. Overwrite FBX saves it.", UiRole.Apply, blocked))
                 ApplyLayers();
         }
@@ -456,36 +474,80 @@ namespace SashaRX.UnityMeshLab
         // ── The model and the work ──
 
         // The meshes the stack paints: the included, non-collision meshes with a filter.
-        List<MeshEntry> CollectLayerTargets() => ActiveEntries()
-            .Where(e => e != null && e.include && e.renderer != null && e.meshFilter != null && LayerSourceMesh(e) != null &&
-                        !MeshNaming.IsCollision(e.renderer.name))
-            .ToList();
+        bool IsLayerTarget(MeshEntry e) => e != null && e.include && e.renderer != null && e.meshFilter != null && LayerSourceMesh(e) != null &&
+                                           !MeshNaming.IsCollision(e.renderer.name);
 
         Mesh LayerSourceMesh(MeshEntry e) => ctx?.Assets?.GetResultMesh(e) ?? e.originalMesh ?? e.fbxMesh;
 
         // A mesh, its revision, its renderer and where it stands in the model: a move, turn or scale within
-        // the model changes the positions the fields read, so the model is read again.
-        string LayerTargetsKey(List<MeshEntry> targets)
+        // the model changes the positions the fields read, so the model is read again. A hash of them all.
+        struct LayerKey
         {
-            var root = LayerModelRoot(targets);
-            var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
-            return (root != null ? root.GetInstanceID() : 0) + "|" + string.Join(";", targets.Select(e =>
+            long hash;
+            readonly Matrix4x4 worldToModel;
+
+            internal LayerKey(Transform root)
             {
-                var mesh = LayerSourceMesh(e);
-                return mesh.GetInstanceID() + ":" + EditorUtility.GetDirtyCount(mesh) + ":" + e.renderer.GetInstanceID() + ":" +
-                       (worldToModel * e.renderer.transform.localToWorldMatrix).GetHashCode();
-            }));
+                hash = unchecked((long)14695981039346656037UL);
+                worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
+                Mix(root != null ? root.GetInstanceID() : 0);
+            }
+
+            internal void Add(Mesh mesh, Renderer renderer)
+            {
+                // A mesh or an object deleted since it was listed counts as a change.
+                if (mesh == null || renderer == null) { Mix(0); Mix(0); Mix(0); Mix(0); return; }
+                Mix(mesh.GetInstanceID());
+                Mix(EditorUtility.GetDirtyCount(mesh));
+                Mix(renderer.GetInstanceID());
+                Mix((worldToModel * renderer.transform.localToWorldMatrix).GetHashCode());
+            }
+
+            void Mix(long value) { unchecked { hash = (hash ^ value) * 1099511628211L; } }
+
+            internal long Value => hash;
         }
 
-        // The selection or a mesh changed: the model is read again and the stack worked out for it.
-        void SyncLayerTargets()
+        long LayerTargetsKey(List<MeshEntry> targets)
         {
-            var targets = CollectLayerTargets();
-            string key = LayerTargetsKey(targets);
-            if (key == layerModelKey) return;
+            var key = new LayerKey(LayerModelRoot(targets));
+            foreach (var e in targets) key.Add(e.renderer != null ? LayerSourceMesh(e) : null, e.renderer);
+            return key.Value;
+        }
+
+        // A check of what the stack paints: at once (a change was told) or once the last one is old enough.
+        void AskLayerCheck(bool now)
+        {
+            if (!now && (layerCheckDue || layerRead != null || EditorApplication.timeSinceStartup < layerCheckAfter)) return;
+            layerCheckDue = true;
+            HookLayerUpdate();
+        }
+
+        // The targets and their key, a few entries a step; then, when the selection or a mesh changed, the model is
+        // read again and the stack worked out for it.
+        IEnumerator<bool> LayerCheckSteps()
+        {
+            double started = EditorApplication.timeSinceStartup;
+            var entries = ActiveEntries().ToList();
+            var targets = new List<MeshEntry>();
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (IsLayerTarget(entries[i])) targets.Add(entries[i]);
+                if ((i & 63) == 63) yield return true;
+            }
+            var key = new LayerKey(LayerModelRoot(targets));
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var e = targets[i];
+                key.Add(e.renderer != null ? LayerSourceMesh(e) : null, e.renderer);
+                if ((i & 63) == 63) yield return true;
+            }
+            double now = EditorApplication.timeSinceStartup;
+            layerCheckAfter = now + Math.Max(LayerRecheckSeconds, 4 * (now - started));
+            if (key.Value == layerModelKey) yield break;
             RestoreLayerPreview();
             layerTargets = targets;
-            layerModelKey = key;
+            layerModelKey = key.Value;
             layerModel = null;
             layerColors = null;
             RequestLayers();
@@ -501,24 +563,56 @@ namespace SashaRX.UnityMeshLab
             return first != null ? first.transform.root : null;
         }
 
-        VertexPaintModel ReadLayerModel()
+        // The meshes of the targets in the model's frame, one a step; then the stack is worked out on a worker.
+        IEnumerator<bool> LayerRunSteps()
         {
-            var root = LayerModelRoot();
-            var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
-            var meshes = new List<VertexPaintMesh>();
-            for (int i = 0; i < layerTargets.Count; i++)
+            layerDirty = false;
+            layerFailed = false;
+            var targets = layerTargets;
+            if (targets.Count == 0) { layerColors = null; yield break; }
+            if (layerModel == null)
             {
-                var e = layerTargets[i];
-                meshes.Add(VertexPaintMesh.Read(LayerSourceMesh(e), worldToModel * e.renderer.transform.localToWorldMatrix,
-                    hierarchyMode ? 0 : e.lodIndex, i));
+                var root = LayerModelRoot(targets);
+                var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
+                var meshes = new List<VertexPaintMesh>(targets.Count);
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    // A check took other targets meanwhile: their own run follows.
+                    if (targets != layerTargets) yield break;
+                    var e = targets[i];
+                    var source = e.renderer != null ? LayerSourceMesh(e) : null;
+                    if (source == null)
+                    {
+                        // Deleted since it was listed: what the stack paints is checked again, and its run follows.
+                        layerDirty = true;
+                        AskLayerCheck(true);
+                        yield break;
+                    }
+                    VertexPaintMesh mesh;
+                    try { mesh = ReadLayerMesh(e, source, worldToModel, i); }
+                    catch (Exception ex)
+                    {
+                        layerFailed = true;
+                        UvtLog.Error("[Vertex Colors] Could not read the meshes for the layers: " + ex.Message);
+                        yield break;
+                    }
+                    meshes.Add(mesh);
+                    yield return true;
+                }
+                layerModel = new VertexPaintModel(meshes);
             }
-            return new VertexPaintModel(meshes);
+            StartLayerTask();
         }
 
         void RequestLayers()
         {
             layerDirty = true;
             layerCancel?.Cancel();
+            HookLayerUpdate();
+        }
+
+        void HookLayerUpdate()
+        {
             if (layerUpdateHooked) return;
             EditorUpdates(LayerUpdate, true);
             layerUpdateHooked = true;
@@ -537,16 +631,40 @@ namespace SashaRX.UnityMeshLab
             if (on) EditorApplication.update += handler;
         }
 
-        // From the editor update: takes a finished run's colours, starts the next run for the stack as edited.
+        // From the editor update, a few ms a tick: takes a finished run's colours, checks what the stack paints when
+        // asked, reads the meshes and starts the next run for the stack as edited, puts the colours on the model.
         void LayerUpdate()
         {
-            if (layerTask != null)
+            long until = Stopwatch.GetTimestamp() + (long)(LayerStepSeconds * Stopwatch.Frequency);
+            bool busy = layerRead != null || layerPreviewNext >= 0 || layerTask != null;
+            using (UiHoldMeter.Measure(ToolName + ": the colour layers"))
             {
-                if (!layerTask.IsCompleted) return;
-                TakeLayerResult();
+                if (layerTask != null && layerTask.IsCompleted) TakeLayerResult();
+                if (shown && bakeKind == BakeKind.Layers)
+                {
+                    if (layerRead == null && layerCheckDue)
+                    {
+                        layerCheckDue = false;
+                        layerRead = LayerCheckSteps();
+                    }
+                    if (layerRead == null && layerDirty && layerTask == null) layerRead = LayerRunSteps();
+                    while (layerRead != null && Stopwatch.GetTimestamp() < until)
+                        if (!layerRead.MoveNext()) layerRead = null;
+                    while (layerRead == null && layerPreviewNext >= 0 && Stopwatch.GetTimestamp() < until)
+                        StepLayerPreview();
+                }
+                else
+                {
+                    layerRead = null;
+                    layerCheckDue = false;
+                    layerPreviewNext = -1;
+                }
             }
-            if (layerDirty && bakeKind == BakeKind.Layers && shown) StartLayerRun();
-            if (layerTask == null) UnhookLayerUpdate();
+            bool more = layerTask != null || layerRead != null || layerCheckDue || layerPreviewNext >= 0 ||
+                        layerDirty && shown && bakeKind == BakeKind.Layers;
+            if (!more) UnhookLayerUpdate();
+            // The sidebar's line changes when a read, a run or the preview ends.
+            if (busy != (layerRead != null || layerPreviewNext >= 0 || layerTask != null)) Repaint();
         }
 
         void TakeLayerResult()
@@ -571,21 +689,28 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        void StartLayerRun()
+        VertexPaintMesh ReadLayerMesh(MeshEntry e, Mesh source, Matrix4x4 worldToModel, int index)
+            => VertexPaintMesh.Read(source, worldToModel * e.renderer.transform.localToWorldMatrix, hierarchyMode ? 0 : e.lodIndex, index);
+
+        /// <summary>Tests: the check of what the stack paints, as the ticks run it, at once.</summary>
+        internal void CheckLayerTargetsNow()
+        {
+            var check = LayerCheckSteps();
+            while (check.MoveNext()) { }
+        }
+
+        /// <summary>Tests: the targets' meshes read at once, as the ticks read them.</summary>
+        internal VertexPaintModel ReadLayerModel()
+        {
+            var root = LayerModelRoot();
+            var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
+            return new VertexPaintModel(layerTargets.Select((e, i) => ReadLayerMesh(e, LayerSourceMesh(e), worldToModel, i)).ToList());
+        }
+
+        // The stack as edited now, worked out on a worker over the model read.
+        void StartLayerTask()
         {
             layerDirty = false;
-            layerFailed = false;
-            if (layerTargets.Count == 0) { layerColors = null; return; }
-            if (layerModel == null)
-            {
-                try { layerModel = ReadLayerModel(); }
-                catch (Exception ex)
-                {
-                    layerFailed = true;
-                    UvtLog.Error("[Vertex Colors] Could not read the meshes for the layers: " + ex.Message);
-                    return;
-                }
-            }
             var stack = layerStack.Clone();
             if (stack.NeedsLighting && layerModel.lighting == null) CaptureLayerLighting();
             var model = layerModel;
@@ -622,6 +747,9 @@ namespace SashaRX.UnityMeshLab
             UnhookLayerUpdate();
             layerTask = null;
             layerCancel = null;
+            layerRead = null;
+            layerCheckDue = false;
+            layerCheckAfter = 0;
             RestoreLayerPreview();
             layerModel = null;
             layerModelKey = null;
@@ -633,58 +761,115 @@ namespace SashaRX.UnityMeshLab
 
         // ── On the model ──
 
+        bool CanShowLayerPreview => shown && layerPreviewOn && bakeKind == BakeKind.Layers && layerColors != null &&
+                                    layerColors.Length == layerTargets.Count;
+
+        // The colours go on the model in the ticks after this one, a few meshes a tick (LayerUpdate).
         void ShowLayerPreview()
         {
-            if (!shown || !layerPreviewOn || bakeKind != BakeKind.Layers || layerColors == null || layerColors.Length != layerTargets.Count) return;
-            var material = PreviewMaterial();
-            for (int i = 0; i < layerTargets.Count; i++)
-            {
-                var e = layerTargets[i];
-                var filter = e.meshFilter;
-                var renderer = e.renderer as MeshRenderer;
-                var colors = layerColors[i];
-                if (filter == null || renderer == null || colors == null) continue;
-                if (!layerPreviewClones.TryGetValue(filter, out var clone) || clone == null)
-                {
-                    var source = LayerSourceMesh(e);
-                    var readable = MeshAccess.Readable(source, out bool isCopy);
-                    clone = isCopy ? readable : UnityEngine.Object.Instantiate(source);
-                    clone.hideFlags = HideFlags.HideAndDontSave;
-                    layerPreviewClones[filter] = clone;
-                    layerPreviewBackups.Add((filter, filter.sharedMesh, renderer.sharedMaterials));
-                    filter.sharedMesh = clone;
-                    LayerPreviewOwner(this, true);
-                    renderer.sharedMaterials = Enumerable.Repeat(material, renderer.sharedMaterials.Length).ToArray();
-                }
-                if (clone.vertexCount == colors.Length) clone.colors = colors;
-            }
-            SceneView.RepaintAll();
+            if (!CanShowLayerPreview) return;
+            layerPreviewNext = 0;
+            HookLayerUpdate();
         }
 
+        // One target's colours on the model: its clone made the first time, in place of its mesh, under the preview material.
+        void StepLayerPreview()
+        {
+            if (!CanShowLayerPreview || layerPreviewNext >= layerTargets.Count)
+            {
+                layerPreviewNext = -1;
+                SceneView.RepaintAll();
+                return;
+            }
+            int i = layerPreviewNext++;
+            var e = layerTargets[i];
+            var filter = e.meshFilter;
+            var renderer = e.renderer as MeshRenderer;
+            var colors = layerColors[i];
+            if (filter == null || renderer == null || colors == null) return;
+            if (!layerPreviewClones.TryGetValue(filter, out var clone) || clone == null)
+            {
+                var source = LayerSourceMesh(e);
+                if (source == null) return;
+                var readable = MeshAccess.Readable(source, out bool isCopy);
+                clone = isCopy ? readable : UnityEngine.Object.Instantiate(source);
+                clone.hideFlags = HideFlags.HideAndDontSave;
+                layerPreviewClones[filter] = clone;
+                layerPreviewBackups.Add((filter, renderer, filter.sharedMesh, renderer.sharedMaterials));
+                layerPreviewOwnMeshes[filter] = filter.sharedMesh;
+                filter.sharedMesh = clone;
+                LayerPreviewOwner(this, true);
+                renderer.sharedMaterials = Enumerable.Repeat(PreviewMaterial(), renderer.sharedMaterials.Length).ToArray();
+            }
+            if (clone.vertexCount == colors.Length) clone.colors = colors;
+        }
+
+        // The model's own meshes go back at once (a save or another preview needs them now); the clones are destroyed
+        // in the ticks after, a few a tick: a level's thousands took 100–200 ms in one call.
         void RestoreLayerPreview()
         {
+            layerPreviewNext = -1;
             if (layerPreviewBackups.Count == 0 && layerPreviewClones.Count == 0) return;
             // Only what is still the preview's goes back: a mesh or a material slot the user assigned
             // meanwhile stays.
-            foreach (var (filter, mesh, materials) in layerPreviewBackups)
+            foreach (var (filter, renderer, mesh, materials) in layerPreviewBackups)
             {
                 if (filter == null) continue;
                 if (layerPreviewClones.TryGetValue(filter, out var clone) && filter.sharedMesh == clone)
                     filter.sharedMesh = mesh;
-                var renderer = filter.GetComponent<MeshRenderer>();
                 if (renderer != null)
                     renderer.sharedMaterials = PreviewSafetyGuard.MaterialsForWrite(renderer, materials, previewMaterial);
             }
             layerPreviewBackups.Clear();
+            layerPreviewOwnMeshes.Clear();
             foreach (var clone in layerPreviewClones.Values)
-                if (clone != null)
-                {
-                    VertexChannels.RaiseChanged(clone);
-                    UnityEngine.Object.DestroyImmediate(clone);
-                }
+                if (clone != null) DestroyCloneLater(clone);
             layerPreviewClones.Clear();
             LayerPreviewOwner(this, false);
             SceneView.RepaintAll();
+        }
+
+        // The filter's mesh, or the model's own under the preview's clone: what the hierarchy's list reads.
+        Mesh ModelMeshOf(MeshFilter filter)
+        {
+            var mesh = filter.sharedMesh;
+            return mesh != null && layerPreviewClones.TryGetValue(filter, out var clone) && clone == mesh &&
+                   layerPreviewOwnMeshes.TryGetValue(filter, out var own) ? own : mesh;
+        }
+
+        // Clones out of the filters, destroyed a few ms a tick; all at once before the scripts reload.
+        static readonly List<Mesh> clonesToDestroy = new List<Mesh>();
+
+        static void DestroyCloneLater(Mesh clone)
+        {
+            if (clonesToDestroy.Count == 0)
+            {
+                EditorUpdates(DestroyClones, true);
+                AssemblyReloadEvents.beforeAssemblyReload -= DestroyAllClones;
+                AssemblyReloadEvents.beforeAssemblyReload += DestroyAllClones;
+            }
+            clonesToDestroy.Add(clone);
+        }
+
+        static void DestroyClones() => DestroyClones(LayerStepSeconds);
+
+        static void DestroyAllClones() => DestroyClones(double.PositiveInfinity);
+
+        static void DestroyClones(double seconds)
+        {
+            long until = double.IsPositiveInfinity(seconds) ? long.MaxValue : Stopwatch.GetTimestamp() + (long)(seconds * Stopwatch.Frequency);
+            while (clonesToDestroy.Count > 0 && Stopwatch.GetTimestamp() < until)
+            {
+                int last = clonesToDestroy.Count - 1;
+                var clone = clonesToDestroy[last];
+                clonesToDestroy.RemoveAt(last);
+                if (clone == null) continue;
+                VertexChannels.RaiseChanged(clone);
+                UnityEngine.Object.DestroyImmediate(clone);
+            }
+            if (clonesToDestroy.Count > 0) return;
+            EditorUpdates(DestroyClones, false);
+            AssemblyReloadEvents.beforeAssemblyReload -= DestroyAllClones;
         }
 
         // While its clones stand in the MeshFilters the tab is listed in PreviewMeshSwaps: a scene or prefab save,
@@ -700,8 +885,8 @@ namespace SashaRX.UnityMeshLab
         // The authored slots under the preview material, so a material inspection reads them, not the preview.
         void CollectLayerMaterialLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
         {
-            foreach (var (filter, _, materials) in layerPreviewBackups)
-                if (filter != null && filter.GetComponent<Renderer>() == renderer)
+            foreach (var (filter, own, _, materials) in layerPreviewBackups)
+                if (filter != null && own == renderer)
                     layers.Add(new PreviewSafetyGuard.MaterialLayer(previewMaterial, materials));
         }
 
@@ -789,22 +974,6 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < a.Length; i++)
                 if (a[i] != b[i]) return false;
             return true;
-        }
-
-        // The hierarchy list is about to be read from the MeshFilters: they get the model's own meshes back
-        // from the preview first, and the preview comes back over the list as rebuilt.
-        bool HideLayerPreviewForRefresh()
-        {
-            bool was = layerPreviewClones.Count > 0;
-            RestoreLayerPreview();
-            return was;
-        }
-
-        void ShowLayerPreviewAfterRefresh(bool was)
-        {
-            if (!was) return;
-            SyncLayerTargets();
-            if (layerPreviewOn) ShowLayerPreview();
         }
 
         bool IsLayerSaveEntry(MeshEntry entry)

@@ -136,6 +136,7 @@ namespace SashaRX.UnityMeshLab
             ctx = new UvToolContext();
             ctx.BeforeRefresh += PrepareModelSelection;
             ctx.OnMeshEntriesChanged += OnContextEntriesChanged;
+            ctx.OnEditTargetCounted += Repaint;
             canvas = new UvCanvasView();
             canvas.Init();
             canvas.RequestRepaint = Repaint;
@@ -227,6 +228,8 @@ namespace SashaRX.UnityMeshLab
             if (ctx != null) {
                 ctx.BeforeRefresh -= PrepareModelSelection;
                 ctx.OnMeshEntriesChanged -= OnContextEntriesChanged;
+                ctx.OnEditTargetCounted -= Repaint;
+                ctx.ForgetEditTarget();
                 ctx.Assets.BeforeWrite = null; ctx.Assets.AfterWrite = null; ctx.Assets.WriteFinished = null;
             }
 

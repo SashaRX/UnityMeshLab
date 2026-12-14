@@ -295,10 +295,28 @@ namespace SashaRX.UnityMeshLab
         /// The levels of the shown model (its scene object, prefab variants, base prefab, model file):
         /// read once, again after <see cref="ForgetEditTarget"/>; empty while nothing is shown.
         /// </summary>
-        internal EditTargetChain EditTarget => editTarget ?? (editTarget = EditTargetChain.Resolve(ShownRoot));
+        /// The instance's overrides are counted after the frame that asked, an editor tick a kind
+        /// (<see cref="EditTargetOverrideCount"/>); <see cref="OnEditTargetCounted"/> then tells the window.
+        internal EditTargetChain EditTarget
+        {
+            get
+            {
+                if (editTarget != null) return editTarget;
+                editTarget = EditTargetChain.Resolve(ShownRoot, false);
+                EditTargetOverrideCount.Start(editTarget.Instance, () => OnEditTargetCounted?.Invoke());
+                return editTarget;
+            }
+        }
+
+        /// <summary>The shown instance's overrides were counted: the Target fold has their number now.</summary>
+        internal event Action OnEditTargetCounted;
 
         /// <summary>The chain is read again when next asked: the selection, its overrides or its prefabs changed.</summary>
-        internal void ForgetEditTarget() => editTarget = null;
+        internal void ForgetEditTarget()
+        {
+            if (editTarget != null && EditTargetOverrideCount.Counting == editTarget.Instance) EditTargetOverrideCount.Stop();
+            editTarget = null;
+        }
 
         /// <summary>The object the context shows: the LODGroup's, the standalone root, or the one standalone renderer's.</summary>
         internal GameObject ShownRoot
@@ -341,7 +359,7 @@ namespace SashaRX.UnityMeshLab
 
         public void Refresh(LODGroup lodGroup)
         {
-            editTarget = null;
+            ForgetEditTarget();
             BeforeRefresh?.Invoke();
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
@@ -543,7 +561,7 @@ namespace SashaRX.UnityMeshLab
 
         void RefreshStandalone(GameObject root, IReadOnlyList<MeshRenderer> renderers)
         {
-            editTarget = null;
+            ForgetEditTarget();
             BeforeRefresh?.Invoke();
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
