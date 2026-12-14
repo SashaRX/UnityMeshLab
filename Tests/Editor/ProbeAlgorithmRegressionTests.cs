@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var (model, space, _) = TwoOpenings();
             var probes = new List<ProbeCandidate>();
             Call(typeof(ProbeCandidateGenerator), "AddPortalPairs", space, model.Build(), model.Sources, new ProbeCandidateSettings(), probes,
-                new HashSet<(string group, Vector3 center)>(), CancellationToken.None);
+                new HashSet<(string group, Vector3 center)>(), new ProbeGroupSpans(model.Triangles, model.Sources), CancellationToken.None);
             Assert.That(probes.Any(p => p.status == ProbeCandidateStatus.Rejected && p.reason.Contains("ClosedLeaf")), Is.True);
             Assert.That(probes.Any(p => p.status == ProbeCandidateStatus.Accepted && p.position.z > 3.5f), Is.False, "Closed leaf gets no pairs.");
             Assert.That(probes.Any(p => p.status == ProbeCandidateStatus.Accepted && p.position.z < 2.5f), Is.True, "Open door keeps its pairs.");
