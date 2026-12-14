@@ -183,8 +183,12 @@ namespace SashaRX.UnityMeshLab
         void FindRoomsAutomatically() => StartSpaceRun();
 
         // The player space read by Find Rooms Automatically: the rooms are found in it, the result on screen is left as it was.
+        // Read as Calculate's first part, the rooms found are matched with the calculation's own zones and the calculation
+        // starts with those no name holds (CalculateWithFoundRooms); a read that fails or is cancelled starts nothing.
         void SpaceOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
         {
+            bool calculate = calculateAfterSpace;
+            calculateAfterSpace = false;
             if (error != null)
                 SetStatus("Rooms: " + error, true);
             else if (value == null || SurfaceOf(value) == null)
@@ -194,9 +198,19 @@ namespace SashaRX.UnityMeshLab
                 ForgetSpaceRead();
                 spaceRead = value;
                 spaceReadScene = scene;
-                SetStatus($"Where the player can be read in {seconds:0.0} s: the rooms are looked for in it. No probe was placed.", false);
-                state.step = (int)Step.Areas;
-                Later(() => FindRooms(spaceRead));
+                if (calculate)
+                {
+                    SetStatus($"Where the player can be read in {seconds:0.0} s: the rooms no name holds are looked for, then calculated with the rest.", false);
+                    // The calculation's zones, the room areas' objects among them: a room one of them holds is calculated as it.
+                    var zones = new Dictionary<string, Bounds>(Zones());
+                    Later(() => FindRooms(spaceRead, zones, CalculateWithFoundRooms));
+                }
+                else
+                {
+                    SetStatus($"Where the player can be read in {seconds:0.0} s: the rooms are looked for in it. No probe was placed.", false);
+                    state.step = (int)Step.Areas;
+                    Later(() => FindRooms(spaceRead));
+                }
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
@@ -223,7 +237,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The finder over the places of a result or of the player space read, on a worker, the places read out of the surface there too.
-        void FindRooms(ProbeRunResult of)
+        // zones: the rooms they are matched with (null: the scene's zones by its names alone); then: called once they are found.
+        void FindRooms(ProbeRunResult of, Dictionary<string, Bounds> zones = null, System.Action then = null)
         {
             var surface = SurfaceOf(of);
             if (surface == null)
@@ -231,7 +246,7 @@ namespace SashaRX.UnityMeshLab
             float column = surface.ColumnSize;
             List<ProbeFoundRoom> found = null;
             // The scene's zones are read here, on the main thread (scene objects): one walk over its transforms.
-            var named = ProbeSceneCapture.Zones(SceneManager.GetActiveScene(), ProjectRules);
+            var named = zones ?? ProbeSceneCapture.Zones(SceneManager.GetActiveScene(), ProjectRules);
             ProbeRoomZoneMatch[] matches = null;
             var groups = new List<string>();
             var job = new UiJob(ToolName)
@@ -259,6 +274,8 @@ namespace SashaRX.UnityMeshLab
                     showFoundRooms = true;
                     SceneView.RepaintAll();
                     Repaint();
+                    if (then != null)
+                        Later(() => then());
                 });
             if (!Run(job))
                 SetStatus(JobBlockedBy ?? "The rooms could not be looked for now.", true);

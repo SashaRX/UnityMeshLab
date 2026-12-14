@@ -65,6 +65,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARoomNoNameHoldsIsCalculatedUnlessExcludedOrOutsideTheVolume()
+        {
+            ProbeFoundRoom At(float x) => new ProbeFoundRoom { Box = new Bounds(new Vector3(x, 1.5f, 0f), new Vector3(4f, 3f, 4f)) };
+            var rooms = new List<ProbeFoundRoom> { At(0f), At(10f), At(20f), At(30f) };
+            var matches = new[]
+            {
+                new ProbeRoomZoneMatch { zone = "Area_Hall", share = 1f, zones = 1, keys = new[] { "Area_Hall" } },
+                default, default, default,
+            };
+            var excluded = new[] { new Bounds(new Vector3(20f, 1.5f, 0f), new Vector3(6f, 6f, 6f)) };
+
+            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, ProbeRoomFinder.Unnamed(rooms, matches),
+                "Every room in no zone is calculated: the names only label what the geometry holds.");
+            CollectionAssert.AreEqual(new[] { 1 }, ProbeRoomFinder.Unnamed(rooms, matches, excluded, point => point.x < 25f),
+                "A room in an excluded box or past the calculation's volume is left out.");
+        }
+
+        [Test]
         public void ARoomOverTwoZonesKeepsBothZonesKeys()
         {
             var cells = Rect(0, 0, 12, 12).ToList();   // one room 6 × 6 m, half in each zone

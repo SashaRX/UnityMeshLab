@@ -388,6 +388,28 @@ namespace SashaRX.UnityMeshLab
             return matches;
         }
 
+        // The rooms found that no room of the scene holds (MatchZones gave them no zone), in the calculation's volume (inVolume of
+        // the box's middle; null: everywhere) and out of every excluded box: rooms the geometry has and no name gives, which a
+        // calculation takes as rooms all the same, each by the boxes of its shape. Their indices, in the rooms' order. Pure data.
+        public static List<int> Unnamed(IReadOnlyList<ProbeFoundRoom> rooms, IReadOnlyList<ProbeRoomZoneMatch> matches,
+            IEnumerable<Bounds> excluded = null, Func<Vector3, bool> inVolume = null)
+        {
+            var left = excluded != null ? excluded.ToList() : new List<Bounds>();
+            var unnamed = new List<int>();
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (i < matches.Count && matches[i].zone != null)
+                    continue;
+                var middle = rooms[i].Box.center;
+                if (inVolume != null && !inVolume(middle))
+                    continue;
+                if (left.Any(box => box.Contains(middle)))
+                    continue;
+                unnamed.Add(i);
+            }
+            return unnamed;
+        }
+
         // The smallest zone box around a point, or null.
         static string SmallestZoneAt(List<KeyValuePair<string, Bounds>> boxes, Vector3 point)
         {

@@ -60,6 +60,9 @@ namespace SashaRX.UnityMeshLab
             public float minSpacing = new ProbeCandidateSettings().MinSpacing;
             public float redundancyError = new ProbeLayoutSettings().RedundancyError;
             public bool glassIsolates = new ProbeLayoutSettings().GlassIsolates;
+            // Calculate reads where the player can be first and calculates every room found in it that no name holds as a
+            // room too (ProbeRoomFinder.Unnamed): the names label rooms, the geometry decides where rooms are.
+            public bool roomsFromGeometry = true;
             // The open middle of large rooms and the baked lamps' pools of light (ProbeRunSettings).
             public float fillSpacing = new ProbeRunSettings().FillSpacing;
             public bool lightSources = new ProbeRunSettings().LightSources;
@@ -119,7 +122,7 @@ namespace SashaRX.UnityMeshLab
                     && Mathf.Approximately(outdoorTarget, fresh.outdoorTarget) && outdoorBudget == fresh.outdoorBudget
                     && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates
                     && Mathf.Approximately(fillSpacing, fresh.fillSpacing) && lightSources == fresh.lightSources
-                    && bakeryLights == fresh.bakeryLights && OutdoorIsDefault();
+                    && bakeryLights == fresh.bakeryLights && roomsFromGeometry == fresh.roomsFromGeometry && OutdoorIsDefault();
             }
 
             public bool OutdoorIsDefault()
@@ -198,6 +201,7 @@ namespace SashaRX.UnityMeshLab
                 fillSpacing = fresh.fillSpacing;
                 lightSources = fresh.lightSources;
                 bakeryLights = fresh.bakeryLights;
+                roomsFromGeometry = fresh.roomsFromGeometry;
                 outdoorSpacing = fresh.outdoorSpacing;
                 outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
@@ -429,11 +433,47 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // With the areas read: the run itself.
+        // With the areas read: the run itself, or first the read of where the player can be when the rooms it holds are
+        // calculated too (State.roomsFromGeometry): its rooms are found, then the run starts with them (CalculateWithFoundRooms).
         void StartCalculationNow()
         {
             if (!MayStartNow())
                 return;
+            if (state.roomsFromGeometry)
+            {
+                calculateAfterSpace = true;
+                StartSpaceRunNow();
+                return;
+            }
+            StartCalculationWith(null);
+        }
+
+        // The rooms of the player space read that no name holds, found: the calculation starts with them as rooms.
+        void CalculateWithFoundRooms()
+        {
+            if (!MayStartNow())
+                return;
+            StartCalculationWith(UnnamedFoundRooms());
+        }
+
+        // The found rooms no zone of the calculation holds, each by the boxes of its shape under its found name: in the
+        // calculation's volume and out of the excluded boxes (ProbeRoomFinder.Unnamed). None: an empty list.
+        List<(string room, Bounds box)> UnnamedFoundRooms()
+        {
+            var rooms = FoundRooms;
+            var shapes = new List<(string room, Bounds box)>();
+            if (rooms == null || foundRoomZones == null)
+                return shapes;
+            var scope = AreaScope();
+            foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, scope.ExcludedBoxes, scope.InVolume))
+                shapes.AddRange(rooms[i].Boxes.Select(box => (FoundRoomName(i), box)));
+            return shapes;
+        }
+
+        // The ticked rooms and the rooms found that no name holds (found: by the boxes of their shapes; null or none: the ticked
+        // alone), then the open space outside them all.
+        void StartCalculationWith(List<(string room, Bounds box)> found)
+        {
             var scene = SceneManager.GetActiveScene();
             var boxes = Zones();
             var names = state.zones.Where(boxes.ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
@@ -441,6 +481,20 @@ namespace SashaRX.UnityMeshLab
             // The open space is checked with the room probes the draft will hold after Take Result: those of the rooms not
             // calculated now, the user's edits in those calculated, and the new ones the draft will take.
             var roomBoxes = names.Select(name => (name, boxes[name])).ToList();
+            List<(string room, Bounds box)> boxRooms = null;
+            foundCalculated = 0;
+            if (found != null && found.Count > 0)
+            {
+                boxRooms = found;
+                var foundNames = found.Select(shape => shape.room).Distinct().ToList();
+                foundCalculated = foundNames.Count;
+                names.AddRange(foundNames);
+                roomBoxes.AddRange(found);
+                // The open space keeps out of them as out of a room area's box: their places are the rooms'.
+                var areas = openSpaceRules.Areas?.Copy() ?? new ProbeAreaScope();
+                areas.RoomBoxes.AddRange(found.Select(shape => shape.box));
+                openSpaceRules = openSpaceRules.WithAreas(areas);
+            }
             var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, resolveRoom)
                 : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
                     new Dictionary<string, List<Vector3>>());
@@ -453,7 +507,7 @@ namespace SashaRX.UnityMeshLab
             runRoomBoxes = names.Count > 0 ? roomBoxes : null;
             run = ProbeRun.Calculation(scene, Rules, state.RunSettings(), names, openSpaceRules, state.OutdoorSettings(), within, Lightmapping.Tetrahedralize,
                 kept.Select(probe => probe.position), kept.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position),
-                refused: refused, keptIfFailed: replaced, neighbours: neighbours);
+                boxRooms: boxRooms, refused: refused, keptIfFailed: replaced, neighbours: neighbours);
             Updates(Tick, true);
         }
 
@@ -661,6 +715,10 @@ namespace SashaRX.UnityMeshLab
 
         // The run in flight reads where the player can be (StartSpaceRun), of this scene: its end goes to SpaceOutcome.
         bool runIsSpace;
+        // The read in flight is Calculate's first part: the rooms found in it are calculated after it (CalculateWithFoundRooms).
+        bool calculateAfterSpace;
+        // How many rooms no name holds the run in flight or the last one calculated (StartCalculationWith).
+        int foundCalculated;
         Scene spaceRunScene;
 
         // One step of the run per editor update; the window is repainted a few times a second for the stage and the clock.
@@ -739,7 +797,8 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 string cut = result.Interrupted ? (cancelled ? " Cancelled part-way." : " Stopped part-way.") : "";
-                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{cut}", false);
+                string found = foundCalculated > 0 ? $" {MeshValidation.Plural(foundCalculated, "room", "rooms")} no name holds calculated as rooms." : "";
+                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
