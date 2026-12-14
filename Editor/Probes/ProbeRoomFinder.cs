@@ -405,19 +405,25 @@ namespace SashaRX.UnityMeshLab
                 // box, a room across a box's edge only a part in it): taken while most of its volume stands in the volume and
                 // out of every given box.
                 var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<Bounds>)rooms[i].Boxes : new[] { rooms[i].Box };
-                float whole = 0f, taken = 0f;
-                foreach (var part in shape)
-                {
-                    float volume = part.size.x * part.size.y * part.size.z;
-                    whole += volume;
-                    var middle = part.center;
-                    if ((inVolume == null || inVolume(middle)) && !left.Any(box => box.Contains(middle)))
-                        taken += volume;
-                }
-                if (taken > whole * .5f)
+                if (MostlyWhere(shape, middle => (inVolume == null || inVolume(middle)) && !left.Any(box => box.Contains(middle))))
                     unnamed.Add(i);
             }
             return unnamed;
+        }
+
+        // Whether most of a shape's volume, box by box at each box's middle, is where `takes` says: the one test of a found
+        // room against a volume or boxes (Unnamed, and ProbeRun registering the rooms given by boxes), never its bounds' middle.
+        public static bool MostlyWhere(IEnumerable<Bounds> shape, Func<Vector3, bool> takes)
+        {
+            float whole = 0f, taken = 0f;
+            foreach (var part in shape)
+            {
+                float volume = part.size.x * part.size.y * part.size.z;
+                whole += volume;
+                if (takes(part.center))
+                    taken += volume;
+            }
+            return taken > whole * .5f;
         }
 
         // The smallest zone box around a point, or null.

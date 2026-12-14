@@ -266,6 +266,7 @@ namespace SashaRX.UnityMeshLab
             if (_boxRooms != null)
             {
                 var around = new Dictionary<string, Bounds>();
+                var shapes = new Dictionary<string, List<Bounds>>();
                 foreach (var (room, box) in _boxRooms)
                 {
                     if (around.TryGetValue(room, out var bounds))
@@ -273,9 +274,14 @@ namespace SashaRX.UnityMeshLab
                     else
                         bounds = box;
                     around[room] = bounds;
+                    if (!shapes.TryGetValue(room, out var shape))
+                        shapes[room] = shape = new List<Bounds>();
+                    shape.Add(box);
                 }
+                // In the volume by the boxes of its shape, as the tab chose it (ProbeRoomFinder.Unnamed): an L-shaped room's
+                // bounds may have their middle past an L-shaped volume.
                 foreach (var pair in around)
-                    if (!zones.ContainsKey(pair.Key) && (_rules.Areas == null || _rules.Areas.InVolume(pair.Value.center)))
+                    if (!zones.ContainsKey(pair.Key) && (_rules.Areas == null || ProbeRoomFinder.MostlyWhere(shapes[pair.Key], _rules.Areas.InVolume)))
                         zones.Add(pair.Key, pair.Value);
             }
             return zones;
