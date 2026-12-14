@@ -11,7 +11,7 @@ autofix with its logged-in CLIs).
 
 What the script makes sure of, every run:
 - PowerShell 7 (the EditMode runner script needs it): a portable copy in
-  %LOCALAPPDATA%\Programs when none is on PATH, checked against the release digest.
+  <Root>\tools when none is on PATH, checked against the release digest.
 - A consumer template project for run-editmode-tests.ps1 at <Root>\template.
 - The actions/runner zip (latest release, digest checked).
 - -Count registered runner instances named <COMPUTERNAME>-meshlab-<n>; extra ones
@@ -80,7 +80,8 @@ New-Item -ItemType Directory -Force -Path $Root, (Join-Path $Root 'runners'), (J
 # ---- PowerShell 7 ----
 $pwsh = (Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source
 if (!$pwsh) {
-    $pwshDir = Join-Path $env:LOCALAPPDATA "Programs\pwsh-$PowerShellVersion"
+    # Under Root, not %LOCALAPPDATA%: a packaged app (such as an agent running this script) may see a private copy of AppData.
+    $pwshDir = Join-Path $Root "tools\pwsh-$PowerShellVersion"
     $pwsh = Join-Path $pwshDir 'pwsh.exe'
     if (!(Test-Path -LiteralPath $pwsh)) {
         Write-Step "Installing portable PowerShell $PowerShellVersion to $pwshDir"

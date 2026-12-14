@@ -44,7 +44,6 @@ jobs:
         run: |
           set -euo pipefail
           winpath() { if command -v wslpath >/dev/null 2>&1; then wslpath -w "$1"; else cygpath -w "$1"; fi; }
-          printf 'PowerShell: %q\n' "${MESHLAB_POWERSHELL:-$POWERSHELL}"; ls -la "${MESHLAB_POWERSHELL:-$POWERSHELL}" || true; id; echo "HOME=$HOME"
           "${MESHLAB_POWERSHELL:-$POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.test.ps1")"
 
       - name: Run all EditMode tests
