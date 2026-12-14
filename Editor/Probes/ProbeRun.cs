@@ -789,8 +789,8 @@ namespace SashaRX.UnityMeshLab
                 read.Notes.AddRange(found.surface.Notes);
                 Result = new ProbeRunResult
                 {
-                    ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
-                    Layout = read, SpaceOnly = true,
+                    // Only the places are kept: the geometry and the colliders, the scene's whole, are not held with the rooms.
+                    ScenePath = _scene.path, Zones = _zones, Layout = read, SpaceOnly = true,
                     Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built },
                 };
                 yield break;

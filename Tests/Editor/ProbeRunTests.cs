@@ -389,6 +389,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotNull(result.Outdoor?.Surface);
                 Assert.IsNotEmpty(result.Outdoor.Surface.Spans);
                 Assert.IsEmpty(result.Candidates);
+                Assert.IsEmpty(result.Accepted);
+                Assert.IsNull(result.Analysis);
+                Assert.IsNull(result.Rooms);
+                Assert.IsNull(result.Geometry, "the scene's geometry is not held with the rooms");
                 Assert.IsEmpty(result.Edges);
                 Assert.IsEmpty(result.Layout.Points);
             }

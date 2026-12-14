@@ -1238,6 +1238,9 @@ namespace SashaRX.UnityMeshLab
                 SetResult(null);
                 SetStatus("The scene changed: the result was dropped.", false);
             }
+            // The rooms read for another scene go with the read.
+            if (spaceRead != null && spaceReadScene != scene)
+                ForgetSpaceRead();
             OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
             if (draft != null && draftScene == scene && draft.scenePath == scene.path)
                 return draft;

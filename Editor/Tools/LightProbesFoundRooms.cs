@@ -170,6 +170,13 @@ namespace SashaRX.UnityMeshLab
         ProbeRunResult spaceRead;
         Scene spaceReadScene;
 
+        void ForgetSpaceRead()
+        {
+            if (foundRoomsOf != null && foundRoomsOf == spaceRead)
+                ForgetFoundRoomsNow();
+            spaceRead = null;
+        }
+
         // A read of its own over the whole scene with no rooms named, whatever areas, streets or scope the tab holds (an Open
         // Space result of the tab's own scope leaves out the rooms it names); its rooms found as soon as it ends. Read again
         // each time: the scene may have changed since.
@@ -184,8 +191,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(cancelled ? "Cancelled." : "The read of where the player can be gave nothing to look for rooms in.", false);
             else
             {
-                if (foundRoomsOf == spaceRead)
-                    ForgetFoundRoomsNow();
+                ForgetSpaceRead();
                 spaceRead = value;
                 spaceReadScene = scene;
                 SetStatus($"Where the player can be read in {seconds:0.0} s: the rooms are looked for in it. No probe was placed.", false);
