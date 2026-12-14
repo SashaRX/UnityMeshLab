@@ -577,6 +577,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheChosenGroupIsFoundByItsPathAndByItsIdWhenMoved()
+        {
+            var draft = Select(b);
+            var other = Group("Write here", Vector3.left);
+            var choice = Group("Write here", Vector3.right);
+            draft.Import(other);
+            draft.writeTarget = choice;
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            draft.Save();
+            StringAssert.Contains("\"writeTargetPath\": \"Write here\"", File.ReadAllText(JsonB));
+
+            // Two groups at one path: the one with the stored id is taken, not the first at the path.
+            var loaded = ProbeDraft.Load(PathB);
+            try { Assert.AreSame(choice, loaded.writeTarget); }
+            finally { Object.DestroyImmediate(loaded); }
+
+            choice.name = "Renamed";
+            loaded = ProbeDraft.Load(PathB);
+            try { Assert.AreSame(choice, loaded.writeTarget, "Not at its path any more: found by its id"); }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        [Test]
         public void ALegacyDraftWithAnImportSourceRequiresChoosingWhereToWrite()
         {
             var source = Group("Old source", Vector3.left);

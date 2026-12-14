@@ -23,6 +23,9 @@ namespace SashaRX.UnityMeshLab
 
         public bool MayBe(string stored) => stored != null && (stored == Key || stored == Name);
 
+        // How a stored key is told apart where several rooms share a name (the room list's own resolver), or none.
+        internal Func<string, Vector3, string> Resolver => resolveZone;
+
         // Whether the key alone says which room: a key that is the room's path, or a name no other room has.
         public bool Exact => Unique || Key != Name;
 
@@ -83,19 +86,92 @@ namespace SashaRX.UnityMeshLab
         {
             var taken = new HashSet<string>(calculated ?? Enumerable.Empty<string>());
             var places = (problems ?? Enumerable.Empty<ProbeRoomProblems>()).Where(room => !string.IsNullOrEmpty(room.Room)).ToList();
-            var stats = new Dictionary<string, ProbeRoomStat>();
-            foreach (var room in rooms)
+            var list = rooms.ToList();
+            var stats = new Dictionary<ProbeRoomEntry, ProbeRoomStat>();
+            foreach (var room in list)
             {
-                stats[room.Path] = new ProbeRoomStat
+                stats[room] = new ProbeRoomStat
                 {
-                    Probes = probes.Count(probe => room.Holds(probe.zone, probe.position)),
-                    Problems = places.Sum(problem => problem.Places.Count(place => room.Holds(problem.Room, place))),
                     Calculated = calculatedBoxes != null
                         ? calculatedBoxes.Any(box => box.room == room.Key && room.Exact || room.MayBe(box.room) && box.box.Contains(room.Box.center))
                         : taken.Any(room.MayBe),
                 };
             }
-            return stats;
+            // Each probe and place asked only of the rooms that can hold it, not of every room (rooms × probes in a level).
+            var holders = new RoomHolders(list);
+            foreach (var (zone, position) in probes)
+                holders.Each(zone, position, room => stats[room].Probes++);
+            foreach (var problem in places)
+            {
+                foreach (var place in problem.Places)
+                    holders.Each(problem.Room, place, room => stats[room].Problems++);
+            }
+            var byPath = new Dictionary<string, ProbeRoomStat>();
+            foreach (var room in list)
+                byPath[room.Path] = stats[room];
+            return byPath;
+        }
+
+        // The rooms that can hold a stored key at a place: those keyed by it or named it, and those its resolver files it under.
+        // ProbeRoomEntry.Holds decides among them, so a room counts exactly where Holds says it does.
+        private sealed class RoomHolders
+        {
+            private readonly Dictionary<string, List<ProbeRoomEntry>> byKey = new Dictionary<string, List<ProbeRoomEntry>>();
+            private readonly Dictionary<string, List<ProbeRoomEntry>> byName = new Dictionary<string, List<ProbeRoomEntry>>();
+            private readonly List<Func<string, Vector3, string>> resolvers;
+            private readonly List<ProbeRoomEntry> asked = new List<ProbeRoomEntry>();
+            private readonly HashSet<ProbeRoomEntry> seen = new HashSet<ProbeRoomEntry>();
+
+            public RoomHolders(List<ProbeRoomEntry> rooms)
+            {
+                foreach (var room in rooms)
+                {
+                    Add(byKey, room.Key, room);
+                    Add(byName, room.Name, room);
+                }
+                resolvers = rooms.Select(room => room.Resolver).Where(resolver => resolver != null).Distinct().ToList();
+            }
+
+            static void Add(Dictionary<string, List<ProbeRoomEntry>> map, string key, ProbeRoomEntry room)
+            {
+                if (key == null)
+                    return;
+                if (!map.TryGetValue(key, out var list))
+                    map[key] = list = new List<ProbeRoomEntry>();
+                list.Add(room);
+            }
+
+            public void Each(string zone, Vector3 position, Action<ProbeRoomEntry> holds)
+            {
+                if (zone == null)
+                    return;
+                asked.Clear();
+                seen.Clear();
+                Ask(byKey, zone);
+                Ask(byName, zone);
+                foreach (var resolver in resolvers)
+                {
+                    string resolved = resolver(zone, position);
+                    if (resolved != null)
+                        Ask(byKey, resolved);
+                }
+                foreach (var room in asked)
+                {
+                    if (room.Holds(zone, position))
+                        holds(room);
+                }
+            }
+
+            void Ask(Dictionary<string, List<ProbeRoomEntry>> map, string key)
+            {
+                if (!map.TryGetValue(key, out var rooms))
+                    return;
+                foreach (var room in rooms)
+                {
+                    if (seen.Add(room))
+                        asked.Add(room);
+                }
+            }
         }
 
         // A room the calculation did not take and that holds no probe is not calculated; taken but without probes is empty.
