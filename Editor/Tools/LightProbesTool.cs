@@ -236,6 +236,8 @@ namespace SashaRX.UnityMeshLab
         readonly State state = MeshLabWindowPreferences.Load<State>(Section);
         readonly Dictionary<string, int> cursor = new Dictionary<string, int>(StringComparer.Ordinal);
         Dictionary<string, Bounds> zones;
+        // The boxes of every room of the scene zones was read from, those outside the calculation's volume too.
+        List<Bounds> zoneOwners;
         Dictionary<string, int> zoneReference;
         List<ProbeZoneNode> zoneTree;
         Scene zonesScene;
@@ -484,7 +486,9 @@ namespace SashaRX.UnityMeshLab
                 return shapes;
             var scope = AreaScope();
             var sceneRooms = Zones();
-            var outOf = scope.ExcludedBoxes.Concat(sceneRooms.Values).ToList();
+            // A room's geometry is filed under it wherever its box's middle stands: a room outside the volume holds its own too.
+            var owners = zoneOwners != null && zonesScene == SceneManager.GetActiveScene() ? zoneOwners : sceneRooms.Values.ToList();
+            var outOf = scope.ExcludedBoxes.Concat(owners).ToList();
             foreach (int i in ProbeRoomFinder.Unnamed(rooms, foundRoomZones, outOf, scope.InVolume))
             {
                 string name = FoundRoomName(i, sceneRooms.Keys);
@@ -914,7 +918,11 @@ namespace SashaRX.UnityMeshLab
             // Read with the scope by its job when they are this scope's: no walk over the scene in a frame.
             var taken = zoneRead != null && ReferenceEquals(zoneRead.scope, scope) && zoneRead.scene == scene ? zoneRead : null;
             zoneRead = null;
-            var boxes = taken?.boxes ?? ProbeSceneCapture.ZoneBoxes(scene, rules);
+            var every = taken?.boxes ?? ProbeSceneCapture.ZoneBoxes(scene, rules, withinVolume: false);
+            // The list: the rooms whose box has its middle in the calculation's volume. Every room still owns the geometry the
+            // scene's rules file under it, in the volume or not: a found room inside one is that room's (UnnamedFoundRooms).
+            var boxes = every.Where(box => rules.Areas == null || rules.Areas.InVolume(box.bounds.center)).ToList();
+            zoneOwners = every.Select(box => box.bounds).ToList();
             // Each room by its key: two buildings may each hold a room of one name.
             var keyed = taken?.keyed ?? rules.ForScene(scene);
             var keys = boxes.Select(box => keyed.KeyOf(box.zone)).ToList();
