@@ -879,6 +879,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(-1, without.RoomPointsBadFirst);
         }
 
+        // A long room whose probes all stand at one end: by its far wall the street's probes stand outside, metres from any of
+        // the room's probes. The points the last step measures are found there too, round the street's probes behind the wall
+        // (Level_Plan: an attic under a roof's edge, lit through its wall from the roof).
+        [Test]
+        public void TheLastStepMeasuresARoomByTheStreetsProbesFarFromItsOwn()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int ground = scene.Source("", true, "Ground", 48f, .1f);
+            scene.Quad(new Vector3(-4f, 0f, -4f), new Vector3(-4f, 0f, 44f), new Vector3(44f, 0f, 44f), new Vector3(44f, 0f, -4f), ground);
+            int walls = scene.Source("Area_Test", true, "Walls", 10f, 3.3f);
+            scene.Box(new Vector3(24f, 0f, 24f), new Vector3(24.3f, 3f, 30f), walls);
+            scene.Box(new Vector3(39.7f, 0f, 24f), new Vector3(40f, 3f, 30f), walls);
+            scene.Box(new Vector3(24.3f, 0f, 24f), new Vector3(39.7f, 3f, 24.3f), walls);
+            scene.Box(new Vector3(24.3f, 0f, 29.7f), new Vector3(39.7f, 3f, 30f), walls);
+            scene.Box(new Vector3(24f, 3f, 24f), new Vector3(40f, 3.3f, 30f), walls);
+            var room = new ProbeBox(new Vector3(24f, 0f, 24f), new Vector3(40f, 3.3f, 30f));
+            var rooms = new List<Vector3>();
+            foreach (float z in new[] { 25.5f, 28.5f })
+                foreach (float y in new[] { .8f, 2.4f })
+                    rooms.Add(new Vector3(26f, y, z));
+
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
+            Probes(scene, settings, out var optimizer, out _, rooms: rooms, interiors: new[] { room });
+            var far = optimizer.RoomPoints.Where(point => rooms.All(probe => (point.position - probe).magnitude > 3f)).ToList();
+            Assert.Greater(far.Count, 0, "points in the room by the street's probes, far from the room's own");
+            Assert.IsTrue(far.All(point => point.position.x > 24.3f && point.position.x < 39.7f && point.position.z > 24.3f && point.position.z < 29.7f && point.position.y < 3f),
+                "in the room: " + string.Join(", ", far.Select(point => point.position)));
+        }
+
         // The settings with the corners, at most as many probes as the street gets without them.
         private static ProbeOutdoorSettings AtTheBudgetWithoutCorners(ProbeTestGeometry scene, out int budget)
         {
