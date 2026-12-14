@@ -1060,7 +1060,7 @@ namespace SashaRX.UnityMeshLab
                 if (x < SizeX - 1) Spread(colliders, span, column, column + 1, settings, queue);
                 if (z > 0) Spread(colliders, span, column, column - SizeX, settings, queue);
                 if (z < SizeZ - 1) Spread(colliders, span, column, column + SizeX, settings, queue);
-                if (settings.ClimbHeight > 0f)
+                if (settings.ClimbHeight > 0f && !_walkOnly)
                     for (int ahead = 2; ahead * ColumnSize <= settings.ClimbReach + 1e-4f; ahead++)
                     {
                         if (x >= ahead) Spread(colliders, span, column, column - ahead, settings, queue, climbOnly: true);
@@ -1072,8 +1072,12 @@ namespace SashaRX.UnityMeshLab
             return count;
         }
 
+        // While set, Flood and Spread take steps alone: the pieces of ReachByWalking are what a walk joins, a climb being one way.
+        private bool _walkOnly;
+
         // No NavMesh: the floors joined by steps are pieces, and the ground is the largest of them with every piece of at least
-        // GroundShare of it. What is left out is a roof, the top of a thing, a ledge: floors no walk leads to.
+        // GroundShare of it. What is left out is a roof, the top of a thing, a ledge: floors no walk leads to, but those climbed
+        // onto from the ground (a climb goes up only, so the pieces are found by walking and the climbs made from the ground after).
         private void ReachByWalking(ProbeGeometryIndex colliders, int[] columnOf, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             if (settings.GroundShare <= 0f)
@@ -1092,13 +1096,21 @@ namespace SashaRX.UnityMeshLab
             var piece = new int[Spans.Length];
             var sizes = new List<int>();
             var queue = new Queue<int>();
-            for (int first = 0; first < Spans.Length; first++)
+            _walkOnly = true;
+            try
             {
-                if (Spans[first].reachable || _blocked[first])
-                    continue;
-                Spans[first].reachable = true;
-                queue.Enqueue(first);
-                sizes.Add(Flood(colliders, columnOf, queue, piece, sizes.Count, settings, cancel));
+                for (int first = 0; first < Spans.Length; first++)
+                {
+                    if (Spans[first].reachable || _blocked[first])
+                        continue;
+                    Spans[first].reachable = true;
+                    queue.Enqueue(first);
+                    sizes.Add(Flood(colliders, columnOf, queue, piece, sizes.Count, settings, cancel));
+                }
+            }
+            finally
+            {
+                _walkOnly = false;
             }
             if (sizes.Count == 0)
                 return;
@@ -1114,9 +1126,16 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < Spans.Length; i++)
             {
                 Spans[i].reachable = !_blocked[i] && sizes[piece[i]] >= least;
-                if (Spans[i].reachable) ReachableCount++;
-                else leftPlaces++;
+                if (!Spans[i].reachable) continue;
+                ReachableCount++;
+                queue.Enqueue(i);
             }
+            // The ledges climbed onto from the ground, and what is walked to from them.
+            if (settings.ClimbHeight > 0f)
+                Flood(colliders, columnOf, queue, null, 0, settings, cancel);
+            queue.Clear();
+            for (int i = 0; i < Spans.Length; i++)
+                if (!_blocked[i] && !Spans[i].reachable) leftPlaces++;
             Notes.Add("No NavMesh in the region: the ground is what a player walks over without a break, the largest such piece and every piece of at least "
                 + $"{settings.GroundShare:P0} of it. Left out as roofs, tops of things and ledges: {leftPieces} pieces, {leftPlaces} places.");
         }
@@ -1234,7 +1253,7 @@ namespace SashaRX.UnityMeshLab
                 if (b.reachable)
                     continue;
                 bool step = !climbOnly && IsStep(a, b, dx, dz, settings);
-                if (!step && !IsClimb(a, b, settings))
+                if (!step && (_walkOnly || !IsClimb(a, b, settings)))
                     continue;
                 // The NavMesh's unwalkable part is no walk's. A floor in it higher than a step over where the climb began is still
                 // climbed onto, and walked over from there: a bot's graph does not vault (a container's floor on a truck's bed).

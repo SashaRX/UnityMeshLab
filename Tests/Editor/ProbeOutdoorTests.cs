@@ -218,6 +218,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(Reachable(ramped, new Vector3(35f, 1.5f, 5f)), "on the block, up the ramp");
         }
 
+        // Without a NavMesh a ledge visited before the ground round it is still climbed onto from that ground: the pieces are
+        // found by walking, the climbs made from the ground after, whatever order the columns are gone through in.
+        [Test]
+        public void WithoutANavMeshALedgeFirstInTheGridIsClimbedOntoFromTheGround()
+        {
+            var scene = Ground(out int ground);
+            // A crate 1.5 m high in the region's first columns, a block 3 m high further on.
+            scene.Box(new Vector3(0f, 0f, 0f), new Vector3(2f, 1.5f, 2f), ground);
+            scene.Box(new Vector3(20f, 0f, 20f), new Vector3(24f, 3f, 24f), ground);
+            var surface = Build(scene);
+            Assert.IsTrue(Reachable(surface, new Vector3(20f, 0f, 10f)), "the ground");
+            Assert.IsTrue(Reachable(surface, new Vector3(1f, 1.5f, 1f)), "the crate's top, climbed onto");
+            Assert.IsFalse(Reachable(surface, new Vector3(22f, 3f, 22f)), "the block higher than a climb");
+            Assert.IsFalse(Reachable(Build(scene, settings: new ProbeOutdoorSettings { ClimbHeight = 0f }), new Vector3(1f, 1.5f, 1f)),
+                "steps alone leave the crate a piece of its own");
+        }
+
         // The player climbs onto a ledge up to ClimbHeight (a truck's bed, and the floor of a container standing on it, open
         // at its end), not onto one higher, nor under a slab that leaves no room to rise, nor where a wall at the top's height
         // stands at the edge.
