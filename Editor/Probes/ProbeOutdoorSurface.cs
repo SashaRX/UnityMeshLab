@@ -988,12 +988,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A jump onto a floor columns away: up to ClimbHeight (or a step) higher or DropHeight lower, with room over both
-        // floors for the body at the higher one's height.
+        // floors for the body at the higher one's height. A landing more than a step up is a mantle and takes a level top
+        // (ClimbSlope), as a climb does; one lower lands on any floor the player stands on (MaxSlope, as Cast read it).
         private static bool IsJump(ProbeOutdoorSpan a, ProbeOutdoorSpan b, ProbeOutdoorSettings settings)
         {
             float rise = b.floor - a.floor, top = Mathf.Max(a.floor, b.floor);
             return rise <= Mathf.Max(settings.StepHeight, settings.ClimbHeight) && -rise <= settings.DropHeight
-                && b.normal.y >= Mathf.Cos(settings.ClimbSlope * Mathf.Deg2Rad)
+                && (rise <= settings.StepHeight || b.normal.y >= Mathf.Cos(settings.ClimbSlope * Mathf.Deg2Rad))
                 && a.ceiling - top >= settings.PoseHeight && b.ceiling - top >= settings.PoseHeight;
         }
 
