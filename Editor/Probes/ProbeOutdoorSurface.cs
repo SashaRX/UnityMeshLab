@@ -944,7 +944,8 @@ namespace SashaRX.UnityMeshLab
         private static bool Climbs(ProbeGeometryIndex colliders, ProbeOutdoorSpan a, ProbeOutdoorSpan b, Vector3 start, Vector3 end, ProbeOutdoorSettings settings)
         {
             float rise = b.floor - a.floor;
-            if (!(settings.ClimbHeight > settings.StepHeight) || Mathf.Abs(rise) > settings.ClimbHeight)
+            // A rise no higher than a step is the step test's alone: two slopes meeting at a crease it refused stay apart.
+            if (!(settings.ClimbHeight > settings.StepHeight) || Mathf.Abs(rise) <= settings.StepHeight || Mathf.Abs(rise) > settings.ClimbHeight)
                 return false;
             var (low, high) = rise > 0f ? (a, b) : (b, a);
             if (low.ceiling < high.floor + settings.PoseHeight * .5f || high.ceiling - high.floor < settings.PoseHeight)

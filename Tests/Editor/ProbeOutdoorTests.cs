@@ -217,6 +217,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(Reachable(ramped, new Vector3(35f, 1.5f, 5f)), "on the block, up the ramp");
         }
 
+        // A rise no higher than a step is never a climb: two slopes the step test keeps apart at a crease stay apart,
+        // whatever the climb height. Asked before any collider is looked at.
+        [Test]
+        public void ARiseNoHigherThanAStepIsNoClimb()
+        {
+            var climbs = typeof(ProbeOutdoorSurface).GetMethod("Climbs", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.IsNotNull(climbs);
+            var settings = new ProbeOutdoorSettings();
+            var low = new ProbeOutdoorSpan { floor = 0f, ceiling = float.PositiveInfinity, normal = Vector3.up };
+            var high = new ProbeOutdoorSpan { floor = settings.StepHeight * .75f, ceiling = float.PositiveInfinity, normal = Vector3.up };
+            Assert.IsFalse((bool)climbs.Invoke(null, new object[] { null, low, high, Vector3.zero, Vector3.right, settings }));
+            Assert.IsFalse((bool)climbs.Invoke(null, new object[] { null, high, low, Vector3.zero, Vector3.right, settings }));
+        }
+
         // An open container on a trailer (Level_Plan's Cargo_Open_Through_Green_01): its floor 1.85 m up, its doors open at
         // one end. The player climbs in through the doors; not through its walls, and not onto a ledge higher than the climb.
         [Test]
