@@ -142,7 +142,16 @@ namespace SashaRX.UnityMeshLab
             else if (placed.Count > 0) SaveAssets();
             // A removed node's own placement is no move: it leaves, with what was set on it.
             placed.ExceptWith(removed);
-            if (refusal != null || placed.Count == 0) return refusal;
+            if ((refusal != null && !forUses) || placed.Count == 0) return refusal;
+            string moves = PlacementRefusal(plan, placed);
+            if (moves == null) return refusal;
+            // Dropping the uses would not be enough while the moves are refused too: no offer, both said.
+            forUses = false;
+            return refusal == null ? moves : refusal + "; and " + moves;
+        }
+
+        static string PlacementRefusal(Plan plan, HashSet<Transform> placed)
+        {
             var ids = new List<long>();
             foreach (var transform in placed)
                 if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(transform, out _, out long id)) ids.Add(id);

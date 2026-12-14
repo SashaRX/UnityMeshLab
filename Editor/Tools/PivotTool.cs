@@ -132,7 +132,8 @@ namespace SashaRX.UnityMeshLab
         // and whether that write was already dropping the uses.
         List<string> dropOffer, saveOffer;
         bool saveOfferDrops;
-        string offerSteps;
+        // The model and the steps the offer was made for: another model, or other steps, drop it.
+        string offerSteps, offerModel;
 
         // ── Lifecycle ──
 
@@ -1295,7 +1296,8 @@ namespace SashaRX.UnityMeshLab
         bool OfferStands()
         {
             if ((dropOffer == null && saveOffer == null) || draft == null) return false;
-            if (StepsKey(draft.Steps(out _)) == offerSteps) return true;
+            if (target != null && string.Equals(target.fbxPath, offerModel, StringComparison.Ordinal)
+                && StepsKey(draft.Steps(out _)) == offerSteps) return true;
             dropOffer = saveOffer = null;
             return false;
         }
@@ -1353,13 +1355,13 @@ namespace SashaRX.UnityMeshLab
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
                 $"Applying {steps.Count} hierarchy step(s) in {file}",
                 () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses), took => outcome = took);
-            Run(job.Then((_, error) => TookHierarchy(outcome, error, dropUses, stepsKey)));
+            Run(job.Then((_, error) => TookHierarchy(outcome, error, dropUses, stepsKey, modelPath)));
 #endif
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         // The hierarchy write's end: its result in words, and an offer where the refusal is one the tab can get past.
-        void TookHierarchy(FbxNodeRename.Outcome outcome, Exception error, bool dropUses, string stepsKey)
+        void TookHierarchy(FbxNodeRename.Outcome outcome, Exception error, bool dropUses, string stepsKey, string modelPath)
         {
             if (error is OperationCanceledException || (error == null && outcome == null))
             {
@@ -1374,7 +1376,7 @@ namespace SashaRX.UnityMeshLab
                     : $"Hierarchy save failed: {error.Message}; the FBX is unchanged";
                 UvtLog.Error("[reStruct] " + error);
             }
-            else if (!outcome.Done) RefusedHierarchy(outcome, dropUses, stepsKey);
+            else if (!outcome.Done) RefusedHierarchy(outcome, dropUses, stepsKey, modelPath);
             else
             {
                 resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
@@ -1391,12 +1393,13 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        void RefusedHierarchy(FbxNodeRename.Outcome outcome, bool dropUses, string stepsKey)
+        void RefusedHierarchy(FbxNodeRename.Outcome outcome, bool dropUses, string stepsKey, string modelPath)
         {
             resultState = UiState.Error;
             resultLine = "Nothing written: " + outcome.refusal;
             UvtLog.Warn("[reStruct] " + resultLine);
             offerSteps = stepsKey;
+            offerModel = modelPath;
             if (outcome.unsavedScenes.Count > 0)
             {
                 saveOffer = outcome.unsavedScenes.ToList();

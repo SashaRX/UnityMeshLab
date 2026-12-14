@@ -65,9 +65,21 @@ namespace SashaRX.UnityMeshLab
             if (read != null)
                 foreach (string file in files) texts[file] = read.Text(file);
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (dropping) DropAll(guid, dropped, files, texts, changed, read, droppedWords);
+            var lost = dropping ? DropAll(guid, dropped, files, texts, changed, read) : null;
             if (moving) RebindAll(guid, moved, files, texts, changed, read);
-            return WriteChanged(changed, texts, failed);
+            var written = WriteChanged(changed, texts, failed);
+            if (lost != null && droppedWords != null) DropWords(lost, written, droppedWords);
+            return written;
+        }
+
+        // What each file lost, said only of the files written; one left as it was still refers to the removed objects.
+        static void DropWords(Dictionary<string, Dropped> lost, List<string> written, List<string> words)
+        {
+            var done = new HashSet<string>(written, StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in lost.Where(p => p.Value.Any).OrderBy(p => p.Key, StringComparer.Ordinal))
+                words.Add(done.Contains(pair.Key)
+                    ? $"'{pair.Key}' lost what it set on the removed nodes: {pair.Value.Words()}"
+                    : $"'{pair.Key}' was not written: it still sets {pair.Value.Words()} on the removed nodes, which Unity shows as unused");
         }
 
         static void RebindAll(string guid, IReadOnlyDictionary<long, long> moved, List<string> files, Dictionary<string, string> texts,
@@ -100,8 +112,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Drop through every file, then through the files built on a prefab that lost objects, one nesting level a step.
-        static void DropAll(string guid, ICollection<long> dropped, List<string> files, Dictionary<string, string> texts,
-            HashSet<string> changed, ProjectFiles read, List<string> words)
+        static Dictionary<string, Dropped> DropAll(string guid, ICollection<long> dropped, List<string> files, Dictionary<string, string> texts,
+            HashSet<string> changed, ProjectFiles read)
         {
             var lost = new Dictionary<string, Dropped>(StringComparer.OrdinalIgnoreCase);
             var pending = new Queue<(string guid, HashSet<long> ids)>();
@@ -117,9 +129,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (string file in files)
                     DropFile(file, source, ids, texts, changed, lost, pending, read);
             }
-            if (words == null) return;
-            foreach (var pair in lost.Where(p => p.Value.Any).OrderBy(p => p.Key, StringComparer.Ordinal))
-                words.Add($"'{pair.Key}' lost what it set on the removed nodes: {pair.Value.Words()}");
+            return lost;
         }
 
         static void DropFile(string file, string source, HashSet<long> ids, Dictionary<string, string> texts, HashSet<string> changed,

@@ -1508,12 +1508,20 @@ namespace SashaRX.UnityMeshLab
                 if (unsaved == null) return refusal;
                 unsaved.Add(scene.path);
             }
-            if (refusal != null) return refusal;
+            if (refusal != null && unsaved == null) return refusal;
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             // Through the project's files a staged change read (no dependency walk of the asset); else its dependencies.
-            if (stage != null && Uses(stage.assetPath, modelPath, new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)))
-                return $"the prefab '{System.IO.Path.GetFileNameWithoutExtension(stage.assetPath)}' that uses the model is open; close it first";
-            return null;
+            string prefab = stage != null && Uses(stage.assetPath, modelPath, new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase))
+                ? $"the prefab '{System.IO.Path.GetFileNameWithoutExtension(stage.assetPath)}' that uses the model is open; close it first"
+                : null;
+            if (refusal == null) return prefab;
+            // Saving the scenes would not be enough while the prefab stays open: no offer to save them, both said.
+            if (prefab != null)
+            {
+                unsaved.Clear();
+                refusal += "; and " + prefab;
+            }
+            return refusal;
         }
 
         // Whether the scene uses the model. A staged change walked its scenes ahead, a few ms a step: their answers hold

@@ -109,6 +109,15 @@ SkinnedMeshRenderer:
   m_Bones:
   - {{fileID: 710}}
   - {{fileID: 1, guid: {Other}, type: 3}}
+--- !u!114 &970
+MonoBehaviour:
+  m_GameObject: {{fileID: {Inner(KeptGo)}}}
+  m_Enabled: 1
+  m_Father: {{fileID: 700}}
+  m_Children:
+  - {{fileID: 710}}
+  - {{fileID: 1, guid: {Other}, type: 3}}
+  note: 'see {{fileID: 710}}'
 --- !u!205 &950
 LODGroup:
   m_GameObject: {{fileID: {Inner(KeptGo)}}}
@@ -144,6 +153,11 @@ LODGroup:
             StringAssert.Contains($"m_Bones:\n  - {{fileID: 0}}\n  - {{fileID: 1, guid: {Other}, type: 3}}", text,
                 "a bone of a deleted object keeps its slot, naming nothing, so the bind poses still pair up");
             StringAssert.Contains($"m_Other: {{fileID: 1, guid: {Other}, type: 2}}", text);
+            StringAssert.Contains("&970", text, "a script whose field is named as a Transform's parent is no child: it stays");
+            StringAssert.Contains("  m_Father: {fileID: 0}\n", text, "its reference names nothing");
+            StringAssert.Contains($"  m_Children:\n  - {{fileID: 0}}\n  - {{fileID: 1, guid: {Other}, type: 3}}", text,
+                "a script's list named as a Transform's children keeps its slots");
+            StringAssert.Contains("note: 'see {fileID: 710}'", text, "text in a string is no reference");
             Assert.AreEqual(2, count.overrides, "the removed node's override and its removed component's entry");
             Assert.AreEqual(2, count.added);
             CollectionAssert.IsSubsetOf(new long[] { Inner(RemovedGo), Inner(RemovedTransform), 600, 700, 701, 610, 710, 800 }, gone);

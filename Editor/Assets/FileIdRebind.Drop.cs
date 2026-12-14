@@ -47,9 +47,10 @@ namespace SashaRX.UnityMeshLab
         static readonly Regex KeyOnly = new Regex(@"^(\s*)([A-Za-z_][A-Za-z0-9_]*):\s*$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex LocalReference = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex SourceReference = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
+        // What stands before a reference that is a YAML value: an indent, a list's dash, a key. Text in a string has more.
+        static readonly Regex ValuePrefix = new Regex(@"^\s*(?:- )?(?:[A-Za-z_][A-Za-z0-9_]*: )?$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex InstanceSource = new Regex(@"m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
-        // The lists whose entries are the hierarchy itself: a GameObject's components, a Transform's children, a scene's roots.
-        static readonly HashSet<string> StructuralLists = new HashSet<string>(StringComparer.Ordinal) { "m_Component", "m_Children", "m_Roots" };
+        const int GameObjectClass = 1, TransformClass = 4, RectTransformClass = 224, SceneRootsClass = 1660057539;
 
         // A document of a YAML asset: its lines [start, end), class and ID, and what it hangs on.
         sealed class Doc
@@ -60,7 +61,9 @@ namespace SashaRX.UnityMeshLab
             internal bool deleted;
 
             // A Transform (or RectTransform) takes its GameObject with it.
-            internal bool IsTransform => type == 4 || type == 224;
+            internal bool IsTransform => type == TransformClass || type == RectTransformClass;
+            // The fields of what it hangs on read so far: Unity writes its own before a script's, which may share a name.
+            internal readonly HashSet<string> read = new HashSet<string>(StringComparer.Ordinal);
 
             internal bool HangsOn(HashSet<long> gone)
                 => gone.Contains(id) || gone.Contains(gameObject) || gone.Contains(father)
@@ -99,6 +102,8 @@ namespace SashaRX.UnityMeshLab
             readonly bool[] cut;
             readonly HashSet<int> emptied = new HashSet<int>();
             readonly List<Doc> docs;
+            // The document each line is of (null before the first header).
+            readonly Doc[] docOf;
             readonly string source;
             readonly ICollection<long> removed;
             readonly Dropped count;
@@ -109,6 +114,9 @@ namespace SashaRX.UnityMeshLab
                 lines = new List<string>(text.Split('\n'));
                 cut = new bool[lines.Count];
                 docs = ReadDocs(lines);
+                docOf = new Doc[lines.Count];
+                foreach (var doc in docs)
+                    for (int i = doc.start; i < doc.end; i++) docOf[i] = doc;
                 this.source = source;
                 this.removed = removed;
                 this.count = count;
@@ -190,7 +198,7 @@ namespace SashaRX.UnityMeshLab
                     if (cut[i]) continue;
                     var item = LocalItem.Match(lines[i].TrimEnd('\r'));
                     if (item.Success && long.TryParse(item.Groups[1].Value, out long itemId) && gone.Contains(itemId)
-                        && StructuralLists.Contains(ListKey(i) ?? ""))
+                        && Structural(i))
                     {
                         CutItem(i, lines.Count);
                         count.cleared++;
@@ -200,13 +208,26 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            // Whether the entry at line i is of a list that is the hierarchy itself: a GameObject's components, a Transform's
+            // children, a scene's roots, as the object's own field (a script's list of the same name keeps its slots).
+            bool Structural(int i)
+            {
+                var doc = docOf[i];
+                string key = ListKey(i, out int keyIndent);
+                if (doc == null || key == null || keyIndent != 2) return false;
+                return (key == "m_Component" && doc.type == GameObjectClass)
+                    || (key == "m_Children" && doc.IsTransform)
+                    || (key == "m_Roots" && doc.type == SceneRootsClass);
+            }
+
             void ClearLine(int i)
             {
                 int cleared = 0;
                 string after = LocalReference.Replace(lines[i], m =>
-                    long.TryParse(m.Groups[1].Value, out long id) && id != 0 && gone.Contains(id) ? Cleared(ref cleared) : m.Value);
+                    IsValue(m) && long.TryParse(m.Groups[1].Value, out long id) && id != 0 && gone.Contains(id) ? Cleared(ref cleared) : m.Value);
                 after = SourceReference.Replace(after, m =>
-                    m.Groups[2].Value == source && long.TryParse(m.Groups[1].Value, out long id) && removed.Contains(id) ? Cleared(ref cleared) : m.Value);
+                    IsValue(m) && m.Groups[2].Value == source && long.TryParse(m.Groups[1].Value, out long id) && removed.Contains(id)
+                        ? Cleared(ref cleared) : m.Value);
                 if (cleared == 0) return;
                 lines[i] = after;
                 count.cleared += cleared;
@@ -243,9 +264,9 @@ namespace SashaRX.UnityMeshLab
             }
 
             // The key of the list whose entry starts at line i: the nearest line above at the entry's indent that is no entry.
-            string ListKey(int i)
+            string ListKey(int i, out int indent)
             {
-                int indent = Indent(lines[i]);
+                indent = Indent(lines[i]);
                 for (int k = i - 1; k >= 0; k--)
                 {
                     if (cut[k]) continue;
@@ -284,6 +305,16 @@ namespace SashaRX.UnityMeshLab
                 }
                 return -1;
             }
+        }
+
+        // Whether a matched reference is a YAML value (a key's, a list entry's), not text inside a string value.
+        static bool IsValue(Match m) => ValuePrefix.IsMatch(LineBefore(m));
+
+        static string LineBefore(Match m)
+        {
+            string text = m.Result("$`");
+            int start = text.LastIndexOf('\n') + 1;
+            return text.Substring(start);
         }
 
         static bool EndsEntry(string line, int indent) => line.Length > 0 && Indent(line) <= indent;
@@ -329,13 +360,14 @@ namespace SashaRX.UnityMeshLab
             string field = owner.Groups[1].Value;
             if (field == "m_TransformParent")
             {
-                if (doc.type == PrefabInstanceClass) doc.transformParent = id;
+                if (doc.type == PrefabInstanceClass && doc.read.Add(field)) doc.transformParent = id;
                 return;
             }
-            if (Indent(line) != 2) return;
-            if (field == "m_GameObject") doc.gameObject = id;
-            else if (field == "m_Father") doc.father = id;
-            else doc.prefabInstance = id;
+            // The object's own field: two spaces in, the first of its name (a script's field of that name comes later).
+            if (Indent(line) != 2 || !doc.read.Add(field)) return;
+            if (field == "m_GameObject" && doc.type != GameObjectClass) doc.gameObject = id;
+            else if (field == "m_Father" && doc.IsTransform) doc.father = id;
+            else if (field == "m_PrefabInstance") doc.prefabInstance = id;
         }
 
         static int Indent(string line)
