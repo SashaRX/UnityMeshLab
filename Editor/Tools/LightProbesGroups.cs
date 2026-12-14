@@ -149,17 +149,9 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 if (outcome == UiJobOutcome.Done && read != null && copies != null && scene == SceneManager.GetActiveScene())
-                    TakeGroups(scene, read, copies);
-                else if (outcome == UiJobOutcome.Cancelled)
-                {
-                    // Another scene's list is not shown as this one's.
-                    if (groupsScene != scene)
-                        groupInfos = null;
-                    groupsDeclined = true;
-                    groupsScene = scene;
-                }
-                else if (outcome == UiJobOutcome.Failed)
-                    SetStatus("Reading the probe groups: " + error?.Message, true);
+                    TakeGroupsRead(scene, read, copies);
+                else
+                    GroupsReadNotTaken(outcome, error, scene);
                 RequestRepaint?.Invoke();
             });
             groupsJob = job;
@@ -169,6 +161,31 @@ namespace SashaRX.UnityMeshLab
             groupsJob = null;
             groupsQueued = rooms;
             return false;
+        }
+
+        // A read that ended in its scene, still the active one. A group moved to another scene while it was compared was
+        // counted by the comparison: the list is read again.
+        void TakeGroupsRead(Scene scene, List<ProbeGroupInfo> read, Dictionary<ProbeGroupInfo, List<int>> copies)
+        {
+            if (ProbeGroupsOverview.StillIn(scene, read))
+                TakeGroups(scene, read, copies);
+            else
+                RefreshGroups();
+        }
+
+        // A read cancelled (declined until Refresh or a return to the tab), failed, or of a scene no longer active.
+        void GroupsReadNotTaken(UiJobOutcome outcome, Exception error, Scene scene)
+        {
+            if (outcome == UiJobOutcome.Cancelled)
+            {
+                // Another scene's list is not shown as this one's.
+                if (groupsScene != scene)
+                    groupInfos = null;
+                groupsDeclined = true;
+                groupsScene = scene;
+            }
+            else if (outcome == UiJobOutcome.Failed)
+                SetStatus("Reading the probe groups: " + error?.Message, true);
         }
 
         // Refresh: the groups read again, a cancelled read too.

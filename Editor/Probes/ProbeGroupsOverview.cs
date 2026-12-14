@@ -58,23 +58,30 @@ namespace SashaRX.UnityMeshLab
                 take(groups);
                 yield break;
             }
+            // Each group once, in the order first found: one moved under a root read later is not listed twice.
             var found = new List<LightProbeGroup>();
+            var seen = new HashSet<LightProbeGroup>();
             var roots = scene.GetRootGameObjects();
             for (int index = 0; index < roots.Length; index++)
             {
                 if (roots[index] != null)
-                    found.AddRange(roots[index].GetComponentsInChildren<LightProbeGroup>(true));
+                    found.AddRange(roots[index].GetComponentsInChildren<LightProbeGroup>(true).Where(seen.Add));
                 yield return .5f * (index + 1f) / roots.Length;
             }
             for (int i = 0; i < found.Count; i++)
             {
                 var group = found[i];
-                if (group != null)
+                // Destroyed, or moved to another scene between two steps: not this scene's.
+                if (group != null && group.gameObject.scene == scene)
                     groups.Add(InfoOf(group));
                 yield return .5f + .5f * (i + 1f) / found.Count;
             }
             take(groups);
         }
+
+        // Whether every group read is still in the scene it was read from: one moved to another scene since is not that scene's.
+        public static bool StillIn(Scene scene, IReadOnlyList<ProbeGroupInfo> groups) =>
+            groups.All(info => info.group == null || info.group.gameObject.scene == scene);
 
         // A group as the list keeps it: everything a worker reads of it, read here on the main thread.
         private static ProbeGroupInfo InfoOf(LightProbeGroup group)
