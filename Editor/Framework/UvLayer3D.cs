@@ -141,8 +141,9 @@ namespace SashaRX.UnityMeshLab
             // Past MaxLayeredItems meshes (a level's root) the layer, the fill and the borders are left out: a texture and
             // a mesh each, for thousands, took gigabytes and hundreds of ms a frame. Skipped says so under the view.
             Skipped = items.Count > MaxLayeredItems && (LayerVisible(canvas) || canvas.ShowBorder);
-            // What was made for fewer meshes is not kept while none is drawn (GPU memory).
-            if (Skipped && (layers.Count > 0 || fills.Count > 0 || shellMeshes.Count > 0 || boundaryMeshes.Count > 0)) Invalidate();
+            // What was made for fewer meshes is not kept while none is drawn (GPU memory). The spot's shell highlight is
+            // still drawn past the limit, so it stays (ShellMesh checks it against its data).
+            if (Skipped && (layers.Count > 0 || fills.Count > 0 || boundaryMeshes.Count > 0)) ReleaseLayers();
             bool layerVisible = !Skipped && view.Mode == MeshViewport3D.Shading.Shaded && LayerVisible(canvas) && EnsureMaterial();
             bool borders = !Skipped && canvas.ShowBorder;
             // Many meshes share the window's memory budget: smaller layers past two dozen.
@@ -402,13 +403,19 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Drops everything derived from the meshes (call when the mesh entries change).</summary>
         public void Invalidate()
         {
+            ReleaseLayers();
+            foreach (var mesh in shellMeshes.Values) mesh.Dispose();
+            shellMeshes.Clear();
+        }
+
+        // The layers, the fills and the borders.
+        void ReleaseLayers()
+        {
             foreach (var fill in fills.Values) fill.Dispose();
             fills.Clear();
             // Released now (GPU memory), destroyed a few a tick with the meshes: a model of thousands holds thousands.
             foreach (var layer in layers.Values) if (layer.texture) { layer.texture.Release(); UiDestroyLater.Destroy(layer.texture); }
             layers.Clear();
-            foreach (var mesh in shellMeshes.Values) mesh.Dispose();
-            shellMeshes.Clear();
             foreach (var mesh in boundaryMeshes.Values) UiDestroyLater.Destroy(mesh);
             boundaryMeshes.Clear();
         }

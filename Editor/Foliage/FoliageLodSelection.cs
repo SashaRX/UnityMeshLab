@@ -21,12 +21,28 @@ namespace SashaRX.UnityMeshLab
         internal static List<Target> Resolve(GameObject root, FoliageNormalsSettings settings, CancellationToken token,
             Func<MeshRenderer, Mesh> meshFor = null)
         {
-            meshFor ??= SharedMesh;
-            var seeds = root.GetComponentsInChildren<MeshRenderer>()
-                .Where(r => Eligible(r, meshFor(r)) && (!(settings.filterRenderers || settings.renderers.Length > 0) ||
-                    Array.IndexOf(settings.renderers, r) >= 0))
-                .OrderBy(r => Level(r, meshFor(r))).ToArray();
             var result = new List<Target>();
+            using (var steps = ResolveSteps(root, settings, token, meshFor, result).GetEnumerator())
+                while (steps.MoveNext()) { /* every step at once */ }
+            return result;
+        }
+
+        /// <summary><see cref="Resolve"/> a renderer or a family a step, the targets added to <paramref name="result"/>:
+        /// a level's thousands of renderers resolved in one call held the editor.</summary>
+        internal static IEnumerable<bool> ResolveSteps(GameObject root, FoliageNormalsSettings settings, CancellationToken token,
+            Func<MeshRenderer, Mesh> meshFor, List<Target> result)
+        {
+            meshFor ??= SharedMesh;
+            bool filtered = settings.filterRenderers || settings.renderers.Length > 0;
+            var levels = new List<(MeshRenderer renderer, int level)>();
+            foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
+            {
+                var mesh = meshFor(renderer);
+                if (Eligible(renderer, mesh) && (!filtered || Array.IndexOf(settings.renderers, renderer) >= 0))
+                    levels.Add((renderer, Level(renderer, mesh)));
+                yield return true;
+            }
+            var seeds = levels.OrderBy(seed => seed.level).Select(seed => seed.renderer).ToArray();
             var visited = new HashSet<MeshRenderer>();
             foreach (var seed in seeds)
             {
@@ -37,8 +53,8 @@ namespace SashaRX.UnityMeshLab
                     throw new InvalidOperationException($"Overlapping foliage LOD families for {seed.name}. Use distinct mesh family names.");
                 visited.UnionWith(family);
                 result.AddRange(ResolveFamily(seed, family, settings, meshFor, token));
+                yield return true;
             }
-            return result;
         }
 
         static List<Target> ResolveFamily(MeshRenderer seed, List<MeshRenderer> family, FoliageNormalsSettings settings,

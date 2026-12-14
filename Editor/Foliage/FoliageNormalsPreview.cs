@@ -58,6 +58,8 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<Source> sources = new List<Source>();
             internal readonly List<Input> inputs = new List<Input>();
             internal readonly List<Mesh> copies = new List<Mesh>();
+            // The meshes read (never their copies): a change of one while the read goes on starts it again.
+            internal readonly HashSet<Mesh> read = new HashSet<Mesh>();
             internal List<Paint> paints;
             internal bool painted;
             internal IEnumerator<bool> steps;
@@ -84,7 +86,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal bool ContainsSource(Mesh mesh) => sources.Any(source =>
-            source.renderer && FoliageLodSelection.SharedMesh(source.renderer) == mesh);
+            source.renderer && FoliageLodSelection.SharedMesh(source.renderer) == mesh) ||
+            building != null && !ReferenceEquals(mesh, null) && building.read.Contains(mesh);
 
         /// <summary>Adds the meshes the shown sources are read from to <paramref name="meshes"/>.</summary>
         internal void AddSources(HashSet<Mesh> meshes)
@@ -94,6 +97,7 @@ namespace SashaRX.UnityMeshLab
                 var mesh = source.renderer ? FoliageLodSelection.SharedMesh(source.renderer) : null;
                 if (mesh) meshes.Add(mesh);
             }
+            if (building != null) meshes.UnionWith(building.read);
         }
 
         void Tick(bool on)
@@ -147,10 +151,18 @@ namespace SashaRX.UnityMeshLab
                 if (target.renderer && !originals.ContainsKey(target.renderer)) originals.Add(target.renderer, target.original);
             Mesh MeshFor(MeshRenderer renderer) => (originals.TryGetValue(renderer, out var original) ? original : null)
                 ?? FoliageLodSelection.SharedMesh(renderer);
-            List<FoliageLodSelection.Target> plan;
-            try { plan = FoliageLodSelection.Resolve(root, options, CancellationToken.None, MeshFor); }
-            catch (InvalidOperationException e) { Error = e.Message; plan = new List<FoliageLodSelection.Target>(); }
-            yield return true;
+            var plan = new List<FoliageLodSelection.Target>();
+            using (var resolving = FoliageLodSelection.ResolveSteps(root, options, CancellationToken.None, MeshFor, plan).GetEnumerator())
+            {
+                while (true)
+                {
+                    bool more;
+                    try { more = resolving.MoveNext(); }
+                    catch (InvalidOperationException e) { Error = e.Message; plan.Clear(); more = false; }
+                    if (!more) break;
+                    yield return true;
+                }
+            }
             var targets = new Dictionary<MeshRenderer, FoliageLodSelection.Target>();
             foreach (var target in plan)
                 if (target.renderer && !targets.ContainsKey(target.renderer)) targets.Add(target.renderer, target);
@@ -161,6 +173,7 @@ namespace SashaRX.UnityMeshLab
                 if (!renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
                 var mesh = MeshFor(renderer);
                 if (!mesh) continue;
+                build.read.Add(mesh);
                 var readable = MeshAccess.Readable(mesh, out bool copy, preserveVertexLayout: true);
                 if (!copy)
                 {

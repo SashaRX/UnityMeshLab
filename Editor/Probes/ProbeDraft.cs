@@ -591,8 +591,9 @@ namespace SashaRX.UnityMeshLab
         private static readonly object ReadAheadLock = new object();
         private static ReadAhead readAhead;
         private static string readingAhead;
-        // A read under way when this editor wrote the same file: dropped when it ends.
-        private static string staleReadAhead;
+        // The writes of each file by this editor: a read that began before the last write of its file is dropped when it
+        // ends, whatever other files were read meanwhile.
+        private static readonly Dictionary<string, int> writesOf = new Dictionary<string, int>();
 
         internal static void ReadAheadOf(string scenePath) => ReadAheadOf(Folder, scenePath);
 
@@ -601,13 +602,15 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(scenePath))
                 return;
             string path = PathFor(folder, scenePath);
+            int writes;
             lock (ReadAheadLock)
             {
                 if (readingAhead == path || readAhead != null && readAhead.path == path && Stands(readAhead))
                     return;
                 readingAhead = path;
+                writesOf.TryGetValue(path, out writes);
             }
-            System.Threading.Tasks.Task.Run(() => ReadAheadNow(path));
+            System.Threading.Tasks.Task.Run(() => ReadAheadNow(path, writes));
         }
 
         [InitializeOnLoadMethod]
@@ -623,7 +626,7 @@ namespace SashaRX.UnityMeshLab
                 ReadAheadOf(SceneManager.GetActiveScene().path);
         }
 
-        private static void ReadAheadNow(string path)
+        private static void ReadAheadNow(string path, int writes)
         {
             ReadAhead done = null;
             try
@@ -647,11 +650,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (readingAhead == path)
                     readingAhead = null;
-                if (staleReadAhead == path)
-                {
-                    staleReadAhead = null;
+                if (writesOf.TryGetValue(path, out int now) && now != writes)
                     done = null;
-                }
                 if (done != null)
                     readAhead = done;
             }
@@ -684,8 +684,8 @@ namespace SashaRX.UnityMeshLab
                 if (readAhead != null && readAhead.path == path)
                     readAhead = null;
                 // One in flight may have read the old file: it is not kept either.
-                if (readingAhead == path)
-                    staleReadAhead = path;
+                writesOf.TryGetValue(path, out int writes);
+                writesOf[path] = writes + 1;
             }
         }
 
