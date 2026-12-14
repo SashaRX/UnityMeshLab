@@ -417,6 +417,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ADraftUnchangedSinceItsLastSaveIsNotWrittenAgain()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Unchanged.unity"));
+            draft.TakeResult(new[] { At(1f) });
+            draft.Save(_folder);
+            string path = ProbeDraft.PathFor(_folder, draft.scenePath);
+            File.WriteAllText(path, "marker");
+
+            draft.Save(_folder);
+            Assert.AreEqual("marker", File.ReadAllText(path), "Nothing changed: the file is not written again");
+            draft.takenResultId = "another";
+            draft.Save(_folder);
+            Assert.AreNotEqual("marker", File.ReadAllText(path), "A field set without a version bump still counts");
+
+            File.WriteAllText(path, "marker");
+            draft.Add(Vector3.up, "Area_A");
+            draft.Save(_folder);
+            Assert.AreEqual(2, Track(ProbeDraft.Load(_folder, draft.scenePath)).probes.Count);
+
+            var loaded = Track(ProbeDraft.Load(_folder, draft.scenePath));
+            File.Delete(path);
+            loaded.Save(_folder);
+            Assert.IsTrue(File.Exists(path), "A file gone since the load is written again");
+            var copy = Track(Object.Instantiate(loaded));
+            File.WriteAllText(path, "marker");
+            copy.Save(_folder);
+            Assert.AreNotEqual("marker", File.ReadAllText(path), "A copy has no file of its own yet");
+        }
+
+        [Test]
         public void TheDraftSurvivesASaveAndALoad()
         {
             var draft = Track(ProbeDraft.Create("Assets/Scenes/Level: one.unity"));

@@ -62,6 +62,12 @@ namespace SashaRX.UnityMeshLab
         [NonSerialized] public int version;
         // The scene's file was there and could not be read (held by another program): the first save keeps it aside.
         [NonSerialized] private bool _keepOldFile;
+        // What the file at savedFile holds: this draft at savedVersion, its write target and taken result then. A copy made by
+        // Instantiate has no file of its own yet (savedFile null).
+        [NonSerialized] private string savedFile;
+        [NonSerialized] private int savedVersion;
+        [NonSerialized] private LightProbeGroup savedTarget;
+        [NonSerialized] private string savedResultId;
 
         public static ProbeDraft Create(string scenePath)
         {
@@ -431,14 +437,19 @@ namespace SashaRX.UnityMeshLab
             public List<Vector3> deleted;
             public string takenResultId;
             public string writeTargetId;
+            // Where the write target stood in the Hierarchy: looked up by it first (an id's reverse lookup searches the whole
+            // scene, ~200 ms in a level), kept when the object there has the id.
+            public string writeTargetPath;
         }
 
         string ToFileJson() => JsonUtility.ToJson(new SavedDraft
         {
             scenePath = scenePath, probes = probes, deleted = deleted, takenResultId = takenResultId,
-            writeTargetId = writeTarget != null && writeTarget.gameObject.scene.path == scenePath
-                ? GlobalObjectId.GetGlobalObjectIdSlow(writeTarget).ToString() : "",
+            writeTargetId = SavesTarget ? GlobalObjectId.GetGlobalObjectIdSlow(writeTarget).ToString() : "",
+            writeTargetPath = SavesTarget ? ProbeSceneCapture.PathOf(writeTarget.transform) : "",
         }, true);
+
+        bool SavesTarget => writeTarget != null && writeTarget.gameObject.scene.path == scenePath;
 
         public void Save() => Save(Folder);
 
@@ -460,7 +471,10 @@ namespace SashaRX.UnityMeshLab
         internal bool TrySaveNew()
         {
             _keepOldFile = false; // Any unreadable file belonged to the previous path.
-            return ProbeJsonFile.Write(FilePath, ToFileJson(), overwrite: false);
+            bool written = ProbeJsonFile.Write(FilePath, ToFileJson(), overwrite: false);
+            if (written)
+                MarkSaved(FilePath);
+            return written;
         }
 
         internal void SaveIncoming()
@@ -480,12 +494,27 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(scenePath))
                 return;
             string path = PathFor(folder, scenePath);
+            // Nothing changed since this draft wrote or read its file: the file holds it already (leaving the tab saved
+            // ~8,000 probes again, ~85 ms).
+            if (!_keepOldFile && savedFile == path && savedVersion == version && savedTarget == writeTarget
+                && savedResultId == takenResultId && File.Exists(path))
+                return;
             if (_keepOldFile)
             {
                 ProbeJsonFile.KeepAside(path);
                 _keepOldFile = false;
             }
             ProbeJsonFile.Write(path, ToFileJson());
+            MarkSaved(path);
+        }
+
+        // The file at path holds this draft as it is now.
+        private void MarkSaved(string path)
+        {
+            savedFile = path;
+            savedVersion = version;
+            savedTarget = writeTarget;
+            savedResultId = takenResultId;
         }
 
         // The scene's saved draft, or an empty one when there is none, the file is damaged (it is set aside, not deleted) or
@@ -507,12 +536,7 @@ namespace SashaRX.UnityMeshLab
                 draft.deleted = saved.deleted;
                 draft.takenResultId = string.IsNullOrEmpty(saved.takenResultId) ? null : saved.takenResultId;
                 // Older files tracked only the import source, which can differ from the chosen write target.
-                if (!string.IsNullOrEmpty(saved.writeTargetId) && GlobalObjectId.TryParse(saved.writeTargetId, out var id))
-                {
-                    var group = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as LightProbeGroup;
-                    if (group != null && group.gameObject.scene.path == scenePath)
-                        draft.writeTarget = group;
-                }
+                draft.writeTarget = SavedTarget(scenePath, saved.writeTargetId, saved.writeTargetPath);
             });
             draft._keepOldFile = read == ProbeJsonRead.Unreadable;
             if (read != ProbeJsonRead.Read)
@@ -522,7 +546,27 @@ namespace SashaRX.UnityMeshLab
                 draft.deleted = new List<Vector3>();
             }
             draft.scenePath = scenePath;
+            if (read == ProbeJsonRead.Read)
+                draft.MarkSaved(PathFor(folder, scenePath));
             return draft;
+        }
+
+        // The write target a file names: the group at its path when that group has its id (reading an object's id is quick),
+        // else the one its id finds, in the draft's scene.
+        private static LightProbeGroup SavedTarget(string scenePath, string id, string path)
+        {
+            if (string.IsNullOrEmpty(id) || !GlobalObjectId.TryParse(id, out var parsed))
+                return null;
+            var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(scenePath);
+            if (scene.IsValid() && scene.isLoaded && !string.IsNullOrEmpty(path))
+            {
+                var atPath = ProbeAreaSet.FindByPath(scene, path);
+                var group = atPath != null ? atPath.GetComponent<LightProbeGroup>() : null;
+                if (group != null && GlobalObjectId.GetGlobalObjectIdSlow(group).ToString() == id)
+                    return group;
+            }
+            var found = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(parsed) as LightProbeGroup;
+            return found != null && found.gameObject.scene.path == scenePath ? found : null;
         }
 
         private static readonly System.Text.RegularExpressions.Regex LegacyOuterFace = new System.Text.RegularExpressions.Regex(
