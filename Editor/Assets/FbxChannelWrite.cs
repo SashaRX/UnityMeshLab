@@ -1802,11 +1802,13 @@ namespace SashaRX.UnityMeshLab
                 try
                 {
                     using (var write = UiJob.Wait("Tagging the corners of " + Path.GetFileName(sourceFbxPath),
-                        _ => WriteTagCopy(fullSource, swapUv, staged), c => copy = c, 0.4f,
+                        _ => WriteTagCopy(fullSource, swapUv, staged, onWorker: true), c => copy = c, 0.4f,
                         abandon: _ => DeleteStaged(staged)))
                         while (write.MoveNext()) yield return write.Current;
                     // A Unity import: one step that cannot be split, its own.
                     yield return 0.42f;
+                    // The maps the copy references are imported here, on the main thread, before the copy is.
+                    FbxExternalMedia.ImportMedia(copy.media);
                     if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
                     File.Move(staged, fullTemp);
                 }
@@ -1867,8 +1869,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // What the corner tags of a copy are: made with the copy, read back after its import.
-        sealed class TagCopy
+        internal sealed class TagCopy
         {
+            // The media files the copy references, to import on the main thread before the copy (a copy written on a worker).
+            public readonly List<string> media = new List<string>();
             public readonly Dictionary<int, int> tagChannels = new Dictionary<int, int>();
             public readonly Dictionary<int, int> cornerCounts = new Dictionary<int, int>();
             // A mesh with all eight UV sets gives its last one to the tag; that set's values come
@@ -1877,7 +1881,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The FBX SDK alone: safe on a worker.
-        static TagCopy WriteTagCopy(string fullSource, bool swapUv, string fullTarget)
+        // onWorker: written on a worker thread, so nothing of Unity is called here: the copy's media are handed back in
+        // TagCopy.media for the main thread to import (FbxExternalMedia.ImportMedia) before the copy's own import.
+        internal static TagCopy WriteTagCopy(string fullSource, bool swapUv, string fullTarget, bool onWorker = false)
         {
             var copy = new TagCopy();
             Directory.CreateDirectory(Path.GetDirectoryName(fullTarget));
@@ -1886,7 +1892,7 @@ namespace SashaRX.UnityMeshLab
                 using (var tagDocument = FbxSourceDocument.Load(fullSource))
                 {
                     AddCornerTags(tagDocument, swapUv, copy.tagChannels, copy.takenSets, copy.cornerCounts);
-                    tagDocument.SaveForImport(fullTarget);
+                    tagDocument.SaveForImport(fullTarget, onWorker ? files => copy.media.AddRange(files) : null);
                 }
             }
             catch
