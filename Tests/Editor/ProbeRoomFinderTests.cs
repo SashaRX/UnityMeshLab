@@ -416,6 +416,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ATurnedRoomsBoxesReachEveryCeiling()
+        {
+            // The 8 × 5 m room at 30°, one column of it 6 m high: whichever turned column it falls under, a box reaches it.
+            var cells = new List<ProbeRoomCell>();
+            float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
+            for (int x = -24; x <= 24; x++)
+                for (int z = -24; z <= 24; z++)
+                {
+                    float wx = x * Column, wz = z * Column;
+                    if (Mathf.Abs(wx * cos + wz * sin) <= 4f && Mathf.Abs(-wx * sin + wz * cos) <= 2.5f)
+                        cells.Add(new ProbeRoomCell(x, z, 0f, x == 0 && z == 3 ? 6f : 3f));
+                }
+            var room = Find(cells).Single();
+            Assert.Greater(room.Boxes.Max(box => box.center.y + box.size.y * .5f), 6f, "The tall column's ceiling is in a box.");
+        }
+
+        [Test]
         public void AStraightRoomTakesStraightBoxes()
         {
             var rooms = Find(Rect(0, 0, 24, 12).Concat(Rect(8, 12, 16, 20)));

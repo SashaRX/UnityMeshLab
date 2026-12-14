@@ -366,10 +366,26 @@ namespace SashaRX.UnityMeshLab
                     var world = Turn(i, k, yaw);
                     var column = (Mathf.RoundToInt(world.x), Mathf.RoundToInt(world.y));
                     if (columns.TryGetValue(column, out var stack))
-                        turned.Add((i, k), stack);
+                        turned.Add((i, k), new List<int>(stack));
                     else if (foreign != null && foreign(column.Item1, column.Item2))
                         turnedForeign.Add((i, k));
                 }
+            // Every column of the room in the turned column its middle falls in: a column no turned middle stands in (the
+            // turned columns are as many, not the same) still gives its places, their floors and ceilings, to a box.
+            foreach (var pair in columns)
+            {
+                var local = Turn(pair.Key.x, pair.Key.z, -yaw);
+                var cell = (Mathf.RoundToInt(local.x), Mathf.RoundToInt(local.y));
+                if (!turned.TryGetValue(cell, out var stack))
+                {
+                    turned.Add(cell, new List<int>(pair.Value));
+                    turnedForeign.Remove(cell);
+                }
+                else
+                    foreach (int place in pair.Value)
+                        if (!stack.Contains(place))
+                            stack.Add(place);
+            }
             return Pieces(turned, columnSize, (i, k) => turnedForeign.Contains((i, k)))
                 .Select(piece => BoxOf(piece, yaw, cells, columnSize, origin, settings)).ToList();
         }
