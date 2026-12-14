@@ -1516,7 +1516,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 Mesh mesh = ctx.DMesh(e);
                 if (mesh == null) continue;
-                var matrix = ctx.PreviewMatrix(e.renderer ? e.renderer.transform : null, previewRoot, placements);
+                var matrix = PreviewSpace.LocalToRoot(e.renderer ? e.renderer.transform : null, previewRoot, placements);
                 // Surface retains the active Checker/Lightmap scene preview; channel
                 // inspection samples the authored material beneath it. Avoid resolving
                 // authored materials only to discard them for ordinary Surface draws:
