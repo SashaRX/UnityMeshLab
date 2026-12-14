@@ -271,14 +271,24 @@ namespace SashaRX.UnityMeshLab
                 set.areas[existing].enabled = true;
             ChooseArea(existing);
             AreasChanged();
+            int taken = set.version;
             // The report on screen was read before the rooms were taken: it goes on as the next analysis would give it. The
             // count is read after that: with the walls' container read as the shell, taking can find rooms the report had not.
             if (structure != null && structureRead != null && structureSettings != null && structureOf == SceneManager.GetActiveScene())
-                AfterAreaRead(() => AnalyseStructureAsTaken(done =>
+                AfterAreaRead(() =>
                 {
-                    if (done)
-                        SayTaken();
-                }));
+                    // The areas edited again while the start waited (the structure area switched off, say): taken no longer.
+                    if (!ReferenceEquals(set, areas) || set.version != taken || !StructureRoomsTaken(set))
+                    {
+                        SetStatus("The areas changed before the report could follow: analyse the structure again.", false);
+                        return;
+                    }
+                    AnalyseStructureAsTaken(done =>
+                    {
+                        if (done)
+                            SayTaken();
+                    });
+                });
             else
                 SayTaken();
         }

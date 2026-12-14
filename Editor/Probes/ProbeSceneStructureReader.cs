@@ -17,30 +17,52 @@ namespace SashaRX.UnityMeshLab
         public List<ProbeStructureNode> Nodes = new List<ProbeStructureNode>();
         // The object of each node, by the node's index.
         public List<Transform> Objects = new List<Transform>();
-        // How many children each node's object had when they were read; -1 where they were not (a model, open ground).
-        public List<int> ChildCounts = new List<int>();
+        // Which children each node's object had when they were read, as a key of their instance IDs in order; 0 where they
+        // were not read (a model, open ground).
+        public List<int> ChildKeys = new List<int>();
         // Where each node's object stood when it was read, as its local-to-world matrix.
         public List<Matrix4x4> Placements = new List<Matrix4x4>();
         // The scene read and how many roots it had then; -1 before a read.
         public Scene Scene;
         public int RootCount = -1;
 
-        // Whether the objects read still stand as they were read: none deleted, moved (in place or under another parent) or
-        // renamed, and none added to the scene's roots or to an object whose children were read (a stepped read lets the user
-        // edit the scene between two steps). On the main thread.
+        // Whether the objects read still stand as they were read: none deleted, switched off, moved (in place or under another
+        // parent) or renamed, and none added to the scene's roots or to an object whose children were read, nor taken from it
+        // (a stepped read lets the user edit the scene between two steps). On the main thread.
         public bool StillAsRead()
         {
             if (RootCount >= 0 && (!Scene.IsValid() || !Scene.isLoaded || Scene.rootCount != RootCount))
                 return false;
             for (int i = 0; i < Objects.Count; i++)
             {
-                var transform = Objects[i];
-                int parent = Nodes[i].parent;
-                if (transform == null || transform.parent != (parent < 0 ? null : Objects[parent]) || transform.name != Nodes[i].name
-                    || (ChildCounts[i] >= 0 && transform.childCount != ChildCounts[i]) || transform.localToWorldMatrix != Placements[i])
+                if (!StandsAsRead(i))
                     return false;
             }
             return true;
+        }
+
+        // A node's object as it was read: there, switched on, under the same parent, named, placed, with the same children.
+        bool StandsAsRead(int i)
+        {
+            var transform = Objects[i];
+            if (transform == null || !transform.gameObject.activeSelf || transform.name != Nodes[i].name)
+                return false;
+            int parent = Nodes[i].parent;
+            if (transform.parent != (parent < 0 ? null : Objects[parent]) || transform.localToWorldMatrix != Placements[i])
+                return false;
+            return ChildKeys[i] == 0 || ChildKey(transform) == ChildKeys[i];
+        }
+
+        // An object's children by their instance IDs in order (never 0 for one that was read: 0 marks a node not read).
+        internal static int ChildKey(Transform parent)
+        {
+            unchecked
+            {
+                int key = 17 + parent.childCount;
+                for (int i = 0; i < parent.childCount; i++)
+                    key = key * 31 + parent.GetChild(i).GetInstanceID();
+                return key == 0 ? 1 : key;
+            }
         }
     }
 
@@ -127,7 +149,7 @@ namespace SashaRX.UnityMeshLab
         Transform[] Children(int node, Transform parent)
         {
             var children = new Transform[parent.childCount];
-            Result.ChildCounts[node] = children.Length;
+            Result.ChildKeys[node] = ProbeSceneStructureRead.ChildKey(parent);
             for (int i = 0; i < children.Length; i++)
                 children[i] = parent.GetChild(i);
             return children;
@@ -154,7 +176,7 @@ namespace SashaRX.UnityMeshLab
                 AddRenderers(node, transform);
             Result.Nodes.Add(node);
             Result.Objects.Add(transform);
-            Result.ChildCounts.Add(-1);
+            Result.ChildKeys.Add(0);
             Result.Placements.Add(transform.localToWorldMatrix);
             return Result.Nodes.Count - 1;
         }

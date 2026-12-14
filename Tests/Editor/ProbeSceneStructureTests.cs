@@ -861,7 +861,18 @@ namespace SashaRX.UnityMeshLab.Tests
             var second = new GameObject("Second_StillTest");
             second.transform.SetParent(level.transform, false);
 
+            var kid = new GameObject("Kid_StillTest");
+            kid.transform.SetParent(first.transform, false);
+
             var read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+            Assert.IsTrue(read.StillAsRead());
+            Object.DestroyImmediate(kid);
+            var replacement = new GameObject("Kid_StillTest");
+            replacement.transform.SetParent(first.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "A child replaced by another, the count and name the same");
+            Object.DestroyImmediate(replacement);
+            Assert.IsFalse(read.StillAsRead(), "A child taken away");
+            read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
             Assert.IsTrue(read.StillAsRead());
             first.name = "Renamed_StillTest";
             Assert.IsFalse(read.StillAsRead(), "Renamed");
@@ -883,6 +894,15 @@ namespace SashaRX.UnityMeshLab.Tests
             var root = new GameObject("Root_StillTest");
             Assert.IsFalse(read.StillAsRead(), "A root added");
             Object.DestroyImmediate(root);
+            Assert.IsTrue(read.StillAsRead());
+            first.SetActive(false);
+            Assert.IsFalse(read.StillAsRead(), "Switched off");
+            first.SetActive(true);
+            Assert.IsTrue(read.StillAsRead());
+            var other = new GameObject("Other_StillTest");
+            other.transform.SetParent(second.transform, false);
+            Assert.IsFalse(read.StillAsRead(), "Under the second folder, read with no child");
+            Object.DestroyImmediate(other);
             Assert.IsTrue(read.StillAsRead());
             Object.DestroyImmediate(second);
             Assert.IsFalse(read.StillAsRead(), "Deleted");
