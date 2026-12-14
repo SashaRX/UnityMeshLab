@@ -552,10 +552,11 @@ namespace SashaRX.UnityMeshLab
             new ProbeSourceFilter(source => sources[source].kind != ProbeGeometryClass.Furniture || IsLarge(sources[source], settings));
 
         // The walls that make two probes two places: the shell and large furniture, but not glass (light goes through it) and
-        // not what opens or moves (it is not baked).
+        // not what opens or moves (it is not baked). The shell never moves, baked or not: its unbaked pieces stay walls, as
+        // for ProbeLayout.Separates.
         internal static ProbeSourceFilter SpacingWallFilter(IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings) =>
             new ProbeSourceFilter(source => (sources[source].kind == ProbeGeometryClass.Architecture || sources[source].kind == ProbeGeometryClass.Furniture && IsLarge(sources[source], settings))
-                && !sources[source].opens && !sources[source].moves);
+                && !sources[source].opens && (!sources[source].moves || sources[source].architecture));
 
         // The furniture group right above a floor point, within `UnderFurnitureCover`; null when nothing covers it.
         private static string UnderFurniture(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Vector3 point, ProbeCandidateSettings settings) =>

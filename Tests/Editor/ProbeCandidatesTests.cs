@@ -311,9 +311,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 new ProbeGeometrySource { group = "Reception", kind = ProbeGeometryClass.Glass },
                 new ProbeGeometrySource { group = "Door", kind = ProbeGeometryClass.Architecture, opens = true },
                 new ProbeGeometrySource { group = "Shutter", kind = ProbeGeometryClass.Architecture, moves = true },
+                // The shell not baked into the lightmaps never moves: a wall all the same.
+                new ProbeGeometrySource { group = "Partition", kind = ProbeGeometryClass.Architecture, architecture = true, moves = true },
             };
             var walls = ProbeCandidateGenerator.SpacingWallFilter(sources, new ProbeCandidateSettings());
-            CollectionAssert.AreEqual(new[] { true, false, false, false }, Enumerable.Range(0, sources.Count).Select(walls.Accepts).ToArray());
+            CollectionAssert.AreEqual(new[] { true, false, false, false, true }, Enumerable.Range(0, sources.Count).Select(walls.Accepts).ToArray());
         }
 
         // A doorway into covered floor filed under no room (a wing without zones): probes on the room's side, and the exit is reported.
