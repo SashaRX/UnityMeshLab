@@ -108,11 +108,16 @@ namespace SashaRX.UnityMeshLab
         // Where the side wall runs on past the opening (two corridor modules joined, a door frame's trim) the jamb line is against
         // it: the probe moves into the opening by up to this, never past its middle.
         public float PortalInset = .4f;
+        // An opening at most this wide gets its probes on one line in its middle, not on both jambs.
+        public float PortalOneLine = 1.5f;
         // As ProbeLayoutSettings.GlassIsolates: a glazed window's outer face gets probes only when the glass lets the light
         // through; behind an isolating pane they would be light from behind a wall.
         public bool GlassIsolates = true;
         // Compatible candidates (same zone, seeing each other) closer than this are redundant (spec §10, local radius).
         public float MinSpacing = .35f;
+        // Corner probes of one room and one end this close in plan and in height are one corner (JoinCorners).
+        public float CornerJoin = .6f;
+        public float CornerJoinHeight = .5f;
         // Stage 4. Furniture smaller than this gets no probes of its own (it is still an obstacle); long top edges get a middle probe.
         public float FurnitureMinSize = .4f;
         public float FurnitureMinThickness = .05f;
@@ -218,7 +223,11 @@ namespace SashaRX.UnityMeshLab
                 Check(space, geometry, candidate, settings);
             }
             MarkDuplicates(candidates, settings);
-            ApplySpacing(geometry, candidates, settings);
+            // Seen through the shell and large furniture only: a door frame's post, a rail or a trim between two probes of a
+            // corner does not make them two places (Level_Plan's Lobby: a 6 cm post kept two ceiling corners 0.27 m apart).
+            var spacingWalls = ShellWallFilter(sources, settings);
+            JoinCorners(geometry, candidates, settings, spacingWalls);
+            ApplySpacing(geometry, candidates, settings, spacingWalls);
             // Last: the fill is what the probes found so far leave empty.
             AddFill(space, geometry, distance, settings, candidates, cancel);
             return candidates;
@@ -964,9 +973,10 @@ namespace SashaRX.UnityMeshLab
         {
             var grid = space.Grid;
             // Walkable portals, then openings in the walls closed for the player by a collider only (spec §6.1): seen open, light
-            // goes through. One filled by a leaf (a static door, which never opens; furniture in its bounds, as in the layout's
-            // barrier) is a wall for the light and gets no pairs (the user's decision); a leaf that moves (not baked: a door
-            // that opens in play) leaves the opening open.
+            // goes through. Any of them filled by a leaf that never opens (a door that is no moving object of the rules, baked
+            // or not, with a collider or not: Level_Plan's Door_08_Static leaves have none, so their doorways were walkable and
+            // got 8 probes each) is a wall for the light and gets no pairs (the user's decisions, the last 2026-12-14); a leaf
+            // that opens in play (ProbeGeometrySource.opens) leaves the opening open.
             // Last, the exits into floor of no zone: the room's side only, nothing behind them is calculated.
             var openings = space.Portals.Select(portal => (portal, closed: false))
                 .Concat(space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
@@ -991,7 +1001,7 @@ namespace SashaRX.UnityMeshLab
                 float wMin = points.Min(point => Vector3.Dot(point - center, width));
                 float wMax = points.Max(point => Vector3.Dot(point - center, width));
                 float yMin = points.Min(point => point.y), yMax = points.Max(point => point.y);
-                if (closed && Leaf(center, normal, yMin, yMax) is string leaf)
+                if (Leaf(center, normal, width, wMin, wMax, yMin, yMax, closed) is string leaf)
                 {
                     candidates.Add(new ProbeCandidate
                     {
@@ -1006,8 +1016,12 @@ namespace SashaRX.UnityMeshLab
 
                 // On the jamb lines themselves: the probe stands in the room in front of the wall, at the offset from the wall face,
                 // where the opening edge is (not inside the reveal).
+                // A narrow opening (a door) gets one line, in its middle: two jamb lines a door's width apart were 8 probes in
+                // every doorway, and the layout adds what a place behind a jamb still needs. A wide one gets both jambs.
                 float half = grid.CellSize * .5f;
-                var jambs = new[] { (wMin - half, width), (wMax + half, -width) };
+                var jambs = wMax - wMin + grid.CellSize <= settings.PortalOneLine
+                    ? new[] { ((wMin + wMax) * .5f, Vector3.zero) }
+                    : new[] { (wMin - half, width), (wMax + half, -width) };
                 var heights = new[] { (ProbeCandidatePurpose.PortalLow, yMin + settings.Offset), (ProbeCandidatePurpose.PortalHigh, yMax - settings.Offset) };
                 float inset = Mathf.Min(settings.PortalInset, (wMax - wMin) * .5f);
                 foreach (var (jamb, inward) in jambs)
@@ -1021,7 +1035,7 @@ namespace SashaRX.UnityMeshLab
                         foreach (var candidate in new[] { sideA, sideB }.Where(candidate => candidate != null))
                         {
                             candidate.portal = portalIndex;
-                            candidate.reason = $"Opening {names}{(exit ? " (into a part of the scene filed under no room: give it a zone to calculate it)" : closed ? " (closed to the player: a leaf or a collider)" : "")}: jamb, {(purpose == ProbeCandidatePurpose.PortalLow ? "bottom" : "top")}" +
+                            candidate.reason = $"Opening {names}{(exit ? " (into a part of the scene filed under no room: give it a zone to calculate it)" : closed ? " (closed to the player: a leaf or a collider)" : "")}: {(jambs.Length == 1 ? "middle" : "jamb")}, {(purpose == ProbeCandidatePurpose.PortalLow ? "bottom" : "top")}" +
                                 (candidate.status == ProbeCandidateStatus.Rejected ? "" : $", the side of {candidate.zone}");
                         }
                         if (sideB != null)
@@ -1036,22 +1050,35 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // A door in the closed opening: an object whose box takes in the opening's middle (the frame and leaf of a static door,
-            // as in the layout's barrier), or furniture across the opening at two of three heights (a leaf without a frame).
-            string Leaf(Vector3 center, Vector3 normal, float bottom, float top)
+            // A door in the opening: furniture that never opens across the whole opening, hit at two of three heights on each of
+            // three lines across its width (a post in the middle of a wide opening crosses one line, not the width). In an opening
+            // closed to the player also an object whose box takes in the opening's middle (the frame and leaf of a static door, as
+            // in the layout's barrier): something there stops the player. A walkable opening is open by the player's own test, so
+            // there only a leaf across it closes it, never a box alone: an empty frame round a doorway holds its middle too.
+            string Leaf(Vector3 center, Vector3 normal, Vector3 across, float wMin, float wMax, float bottom, float top, bool closedToPlayer)
             {
                 var middle = new Vector3(center.x, (bottom + top) * .5f, center.z);
-                var framed = sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && source.groupBounds.Contains(middle));
+                var framed = closedToPlayer ? sources.FirstOrDefault(source => source.kind == ProbeGeometryClass.Furniture && !source.opens && source.groupBounds.Contains(middle)
+                    && LeafFits(source.groupBounds, wMax - wMin + grid.CellSize, top - bottom)) : null;
                 if (framed != null)
                     return framed.group;
-                var leaves = new List<string>();
-                foreach (float t in new[] { .25f, .5f, .75f })
+                string found = null;
+                foreach (float u in new[] { .2f, .5f, .8f })
                 {
-                    var from = new Vector3(center.x, Mathf.Lerp(bottom, top, t), center.z) - normal * settings.PortalSearch * .5f;
-                    if (geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].moves))
-                        leaves.Add(sources[hit.source].group);
+                    int hits = 0;
+                    foreach (float t in new[] { .25f, .5f, .75f })
+                    {
+                        var from = center + across * Mathf.Lerp(wMin, wMax, u) - normal * settings.PortalSearch * .5f;
+                        from.y = Mathf.Lerp(bottom, top, t);
+                        if (!geometry.Ray(from, normal, settings.PortalSearch, out var hit, source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens))
+                            continue;
+                        hits++;
+                        found ??= sources[hit.source].group;
+                    }
+                    if (hits < 2)
+                        return null;
                 }
-                return leaves.Count >= 2 ? leaves[0] : null;
+                return found;
             }
         }
 
@@ -1231,8 +1258,24 @@ namespace SashaRX.UnityMeshLab
                 candidate.position += Jitter(space.Grid, candidate.position);
                 if (!settings.InVolume(candidate.position))
                     Reject(candidate, "Outside the calculation's volume");
+                else if (InCollider(space, candidate.position))
+                    Reject(candidate, "In a collider the player collides with (a door leaf, a collider wider than its model)");
             }
         }
+
+        // A door's object (its leaf and frame) is about as large as its opening: an object whose box holds an opening's middle
+        // and is no more than this much wider or higher than it. A holder of a whole floor's props holds every doorway's
+        // middle and is no door.
+        internal const float LeafMargin = 1f;
+
+        internal static bool LeafFits(Bounds group, float width, float height) =>
+            Mathf.Max(group.size.x, group.size.z) <= width + LeafMargin && group.size.y <= height + LeafMargin;
+
+        // Where a probe may not stand, as the open space's ProbeRun.ColliderTest has it: touching a collider. Here by the cells
+        // the colliders the player collides with touch (ProbeSpaceAnalysis.Collision, a cell ~ the test's 5 cm), so a room's
+        // probes are held to it on the worker, every stage's alike (Check is the one way a room's probe is accepted).
+        internal static bool InCollider(ProbeSpaceAnalysis space, Vector3 point) =>
+            space.Grid.TryCell(point, out int cell) && space.Collision[cell] != 0;
 
         // The probes of a rectangular room lie on one sphere (its corners), where the Delaunay tetrahedralization is not unique and
         // Unity picks a split that depends on the orientation in the world. A smooth shift under a millimetre in the grid's axes
@@ -1407,8 +1450,9 @@ namespace SashaRX.UnityMeshLab
         // probes along one axis, e.g. a corner and a jamb probe on the same wall line. Earlier candidates win, so portal pairs
         // outrank corners; a pair is removed only together with its partner. A pair of lamps uses the larger of the two thresholds.
         // Both limits are applied while the accepted set is built, so a rejected lamp can never suppress a later candidate.
-        internal static void ApplySpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings)
+        internal static void ApplySpacing(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings, ProbeSourceFilter walls = null)
         {
+            bool Visible(Vector3 a, Vector3 b) => walls == null ? geometry.Visible(a, b) : !geometry.Ray(a, (b - a).normalized, (b - a).magnitude - .002f, out _, walls);
             for (int j = 0; j < candidates.Count; j++)
             {
                 if (candidates[j].status != ProbeCandidateStatus.Accepted)
@@ -1421,7 +1465,7 @@ namespace SashaRX.UnityMeshLab
                     bool lamps = kept.purpose == ProbeCandidatePurpose.Lamp && candidates[j].purpose == ProbeCandidatePurpose.Lamp;
                     float spacing = lamps ? Mathf.Max(settings.MinSpacing, settings.LampSpacing) : settings.MinSpacing;
                     float squared = (kept.position - candidates[j].position).sqrMagnitude;
-                    if (squared >= spacing * spacing || !geometry.Visible(kept.position, candidates[j].position))
+                    if (squared >= spacing * spacing || !Visible(kept.position, candidates[j].position))
                         continue;
                     string why = lamps && settings.LampSpacing >= settings.MinSpacing
                         ? $"The same pool of light as #{i} ({Mathf.Sqrt(squared):0.00} m away, closer than {spacing:0.00} m)"
@@ -1432,6 +1476,46 @@ namespace SashaRX.UnityMeshLab
                         Reject(candidates[partner], $"Its pair #{j} was removed by the minimum distance");
                     break;
                 }
+            }
+        }
+
+        // One corner of a room is one vertical of probes, low and high. The voxels find a physical corner as several clusters
+        // where trims, a threshold, a post or a skirting step it, and OtherEnd adds the far end of a corner whose end the voxels
+        // found too: on the real scene 50 pairs of one room's corner probes stood 0.37-0.6 m apart, past the minimum spacing.
+        // Corner probes of one room and one end (low or high) closer than CornerJoin in plan and CornerJoinHeight in height, in
+        // sight of each other through the shell and large furniture, are one corner: the one found first stays (the voxels'
+        // corners come before the other ends), the one with more cells first among those. A jamb's probe of the room counts
+        // as the corner where they meet: the opening's pair is placed for it.
+        internal static void JoinCorners(ProbeGeometryIndex geometry, List<ProbeCandidate> candidates, ProbeCandidateSettings settings, ProbeSourceFilter walls)
+        {
+            bool Low(ProbeCandidate candidate) => candidate.purpose == ProbeCandidatePurpose.CornerLow || candidate.purpose == ProbeCandidatePurpose.PortalLow;
+            bool Corner(ProbeCandidate candidate) => candidate.purpose == ProbeCandidatePurpose.CornerLow || candidate.purpose == ProbeCandidatePurpose.CornerHigh;
+            bool Jamb(ProbeCandidate candidate) => candidate.purpose == ProbeCandidatePurpose.PortalLow || candidate.purpose == ProbeCandidatePurpose.PortalHigh;
+            var kept = new List<int>();
+            for (int j = 0; j < candidates.Count; j++)
+            {
+                var candidate = candidates[j];
+                if (candidate.status != ProbeCandidateStatus.Accepted || !Corner(candidate) && !Jamb(candidate))
+                    continue;
+                if (Corner(candidate))
+                {
+                    foreach (int i in kept)
+                    {
+                        var other = candidates[i];
+                        if (other.status != ProbeCandidateStatus.Accepted || other.zone != candidate.zone || Low(other) != Low(candidate))
+                            continue;
+                        var offset = candidate.position - other.position;
+                        if (new Vector2(offset.x, offset.z).magnitude >= settings.CornerJoin || Mathf.Abs(offset.y) >= settings.CornerJoinHeight
+                            || geometry.Ray(other.position, offset.normalized, offset.magnitude - .002f, out _, walls))
+                            continue;
+                        Reject(candidate, Jamb(other)
+                            ? $"The corner of the opening by #{i}: its jamb's probe stands for it ({offset.magnitude:0.00} m)"
+                            : $"The same corner as #{i} ({offset.magnitude:0.00} m): one corner, one vertical of probes");
+                        break;
+                    }
+                }
+                if (candidate.status == ProbeCandidateStatus.Accepted)
+                    kept.Add(j);
             }
         }
 

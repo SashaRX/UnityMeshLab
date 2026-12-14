@@ -202,7 +202,8 @@ namespace SashaRX.UnityMeshLab
                 case Stage.Simplify: return $"fit{RemeshSurfaceRefine.Revision}|{s.simplify}|{s.targetTriangles}|{s.maximumError}|{s.regularize}|{s.preserveFolds}|{s.pruneSmallParts}";
                 case Stage.Unwrap: return $"merge{UvChartMerge.Revision}|{s.hardEdges}|{s.normalCrease}|{s.normalSmoothing}|{s.normalWeighting}|{s.textureResolution}|{s.padding}|{s.chartMaxCost}|" +
                     $"{s.chartNormalDeviation}|{s.chartNormalSeam}|{s.chartStraightness}|{s.chartRoundness}|{s.chartIterations}|" +
-                    $"{s.maxChartArea}|{s.maxChartBoundary}|{s.packRotate}|{s.packBlockAlign}|{s.packBruteForce}|{s.reduceUvFragmentation}|{s.mergeCharts}";
+                    $"{s.maxChartArea}|{s.maxChartBoundary}|{s.packRotate}|{s.packBlockAlign}|{s.packBruteForce}|{s.reduceUvFragmentation}|{s.mergeCharts}|{s.unwrapper}" +
+                    (s.unwrapper == RemeshUnwrapper.Foil ? $"|foil{FoilUnwrap.Revision}|{s.foilStretchLimit:R}|{s.foilPacking}" : "");
                 default: return $"{s.bakeMode}|{s.bakeFilteredParts}|{s.projectionDistance}|{s.cageSmoothing:F3}|{s.cageFit}|{s.bakeSamples}|{s.transferVertexColor}|{s.transferVertexAlpha}|{s.vertexColorTint}|{s.proxyDepth:F4}|{s.sourceBackfaces}|{s.bakeSourceAO}|{s.multiplySourceAO}|{s.sourceAO?.Key}|{s.dilationRadius}";
             }
         }
@@ -302,6 +303,7 @@ namespace SashaRX.UnityMeshLab
             try {
                 live.Validate();
                 if (to >= Stage.Remesh) RemeshNative.CheckAvailable();
+                if (to >= Stage.Unwrap && live.unwrapper == RemeshUnwrapper.Foil) FoilNative.CheckAvailable();
                 var options = JsonUtility.FromJson<RemeshSettings>(JsonUtility.ToJson(live));
                 if (from == Stage.Remesh && (!Has(Stage.Prepare) || IsStale(Stage.Prepare, options, source))) from = Stage.Prepare;
                 ClearFrom(from);
@@ -826,7 +828,14 @@ namespace SashaRX.UnityMeshLab
                 token.ThrowIfCancellationRequested();
                 Report(hierarchy ? $"Generating normals and unwrapping UVs on {node.name} ({i + 1}/{nodes.Count})…" : "Generating normals and unwrapping UVs…");
                 var input = node.simplified;
-                node.geometry = await Task.Run(() => RemeshNative.Unwrap(input, options, token), token);
+                var work = Task.Run(() => RemeshNative.Unwrap(input, options, token), token);
+                // foil has no cancel of its own: past UiJob.CancelSeconds after Cancel the run stops waiting for it.
+                if (options.unwrapper == RemeshUnwrapper.Foil) {
+                    string phase = hierarchy ? "Unwrap (foil) on " + node.name : "Unwrap (foil)";
+                    node.geometry = await UntilCancelled(work, token, phase);
+                } else {
+                    node.geometry = await work;
+                }
                 if (node.mesh) Object.DestroyImmediate(node.mesh);
                 node.mesh = BuildResultMesh(node.name + "_LOD0", node.geometry, out node.tangents);
                 charts += node.geometry.chartCount; vertices += node.geometry.positions.Length;
@@ -838,6 +847,25 @@ namespace SashaRX.UnityMeshLab
                 (charts < originalCharts ? $"{originalCharts:N0} → {charts:N0} islands" : $"{charts:N0} islands") +
                 (smallCharts < originalSmallCharts ? $", small (≤8 tris): {originalSmallCharts:N0} → {smallCharts:N0}" : $", {smallCharts:N0} small (≤8 tris)") +
                 $", {vertices:N0} vertices.";
+        }
+
+        // The worker's result, or, once Cancel was pressed, OperationCanceledException: a worker that has not
+        // ended within UiJob.CancelSeconds is left behind (it ends on its own, nothing of it is used, and scripts
+        // reload once it has), and one that ends within them is not used either. Main thread (LeaveBehind is).
+        static async Task<T> UntilCancelled<T>(Task<T> work, CancellationToken token, string phase)
+        {
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (token.Register(() => cancelled.TrySetResult(true))) {
+                // A result that ends just as Cancel is pressed, before the callback above has run, is not used either.
+                if (await Task.WhenAny(work, cancelled.Task) == work && !token.IsCancellationRequested) return await work;
+            }
+            if (await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(UiJob.CancelSeconds), CancellationToken.None)) != work) {
+                UiJob.LeaveBehind("Remesh & Bake", phase, work, new CancellationTokenSource());
+                throw new OperationCanceledException(token);
+            }
+            // Ended within the grace period, but after Cancel: its result is not used either (its fault observed).
+            if (work.IsFaulted) _ = work.Exception;
+            throw new OperationCanceledException(token);
         }
 
         async Task RunBake(GameObject root, RemeshSettings options, CancellationToken token)

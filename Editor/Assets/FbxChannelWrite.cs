@@ -272,7 +272,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static IEnumerator<float> WriteSteps(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent,
             string outputFbxPath, LODGroup sceneRoot, FbxStructurePlan structure, FbxExport.ShadingSelection shadingSelection, bool validationOnly,
-            WeldWriteReport weld, WriteRun run, bool sliced)
+            WeldWriteReport weld, WriteRun run, bool sliced, ModelImportBatch batch = null)
         {
             using var tempFolderHold = HoldTempFolder();
             string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;
@@ -563,6 +563,10 @@ namespace SashaRX.UnityMeshLab
             // A variant written over one already imported has an importer to set up before the
             // file's one import; a new file has one only once imported, and is imported again.
             bool variantImporter = isVariant && inProject && AssetImporter.GetAtPath(targetFbxPath) is ModelImporter;
+            // A source overwritten in a batch (ModelImportBatch) is imported with the batch's other files, after all of
+            // them are written; it is kept first, so a stop before that import puts it back. A variant, a file outside
+            // the project or a foliage export imports on its own.
+            var kept = batch != null && !batch.Imported && !isVariant && inProject && shadingSelection == null ? batch.Keep(targetFbxPath) : null;
             if (uv1Changed) Uv2AssetPostprocessor.fbxOverwritePaths.Add(targetFbxPath);
 
             // A write that did not happen takes its marker back; a written file whose steps after the
@@ -576,7 +580,8 @@ namespace SashaRX.UnityMeshLab
             FbxSavePhases.Written();
             // The file is written: what follows (its import, the scene relinked to it) is no longer stopped by a Cancel,
             // which waits for the file's last step. Each is a step of its own, so the editor draws between them.
-            using var pastCancel = sliced ? UiJob.HoldCancel() : null;
+            // In a batch the file can still be put back until the batch's import: Cancel is held from there (by the batch's owner).
+            using var pastCancel = sliced && kept == null ? UiJob.HoldCancel() : null;
             string format = $"FBX {document.Major}.{document.Minor}, {FbxWriteSettings.FromProject().FormatName}";
             if (meshesWritten > 0)
                 UvtLog.Info($"[FBX Export] {meshesWritten} mesh(es), {cornersWritten} corner value(s) of {string.Join(", ", channelsWritten.OrderBy(c => c))} -> {targetFbxPath} " +
@@ -589,7 +594,9 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': {splitPolygons} polygon(s) (quads or n-gons) were split into triangles " +
                     "where a new UV seam runs through them; the file's other polygons are as they were.");
             foreach (string warning in options.warnings) UvtLog.Warn($"[FBX Export] {warning} -> {targetFbxPath}");
-            if (sliced) yield return 0.85f;
+            // A file of a batch goes on to its wait in the same step: no stop falls between its write and the wait that
+            // puts it back when stopped.
+            if (sliced && kept == null) yield return 0.85f;
 
             // A save-as outside the project is a plain file; nothing to import.
             if (!inProject)
@@ -621,43 +628,76 @@ namespace SashaRX.UnityMeshLab
                     AssetDatabase.WriteImportSettingsIfDirty(targetFbxPath);
                 }
             }
-            try
+            void SetSourceImportSettings() => configured = SetImportSettings(targetFbxPath, () =>
             {
-                try
-                {
-                    if (!isVariant)
-                        configured = SetImportSettings(targetFbxPath, () =>
-                        {
-                            if (uv1Written) KeepWrittenUv1(sourceFbxPath);
-                            MapMaterials(sourceFbxPath, options.materialRemaps);
-                        });
-                    else if (variantImporter)
-                        configured = SetImportSettings(targetFbxPath, ConfigureVariant);
-                    if (!isVariant && weld != null)
-                        weld.importAsset(targetFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                    else ImportWrittenAsset(targetFbxPath, shadingSelection);
-                }
-                finally { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); FbxSavePhases.Mark("import"); }
-                if (isVariant && !variantImporter)
-                {
-                    // A new file has an importer only once imported: its settings follow the first import.
-                    try
-                    {
-                        configured = SetImportSettings(targetFbxPath, ConfigureVariant);
-                        if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
-                    }
-                    finally { FbxSavePhases.Mark("import"); }
-                }
-            }
-            catch (Exception ex)
+                if (uv1Written) KeepWrittenUv1(sourceFbxPath);
+                MapMaterials(sourceFbxPath, options.materialRemaps);
+            });
+            void ImportFailed(Exception ex)
             {
-                if (shadingSelection != null) throw;
                 if (weld != null && !isVariant) weld.retryImport = configured;
                 // The file still needs an import: the caller hears it as written without its import set up.
                 configured = false;
                 importFailed = true;
                 UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written, but setting up or running its import failed: {ex.Message}. Reimport it once the cause is fixed.");
                 UvtLog.Verbose(ex.ToString());
+            }
+            if (kept != null)
+            {
+                // The settings now, the import with the batch's other files: these steps wait for it, and a stop meanwhile
+                // (Cancel before the batch's import, an error in another file) puts the file and its .meta back.
+                SetSourceImportSettings();
+                var ticket = batch.Wait(targetFbxPath, kept, weld?.importAsset);
+                var parked = FbxSavePhases.Park();
+                try
+                {
+                    while (!ticket.Over && !ticket.RolledBack) yield return 0.85f;
+                }
+                finally
+                {
+                    ModelImportBatch.RollBack(ticket);
+                    FbxSavePhases.Unpark(parked, "import (with the other files)");
+                }
+                if (ticket.RolledBack)
+                {
+                    // Put back by the batch's end with no import: as a save stopped before its write.
+                    run.written = false;
+                    run.outcome = FbxWriteOutcome.NotWritten;
+                    run.over = true;
+                    yield break;
+                }
+                if (ticket.Error != null) ImportFailed(ticket.Error);
+            }
+            else
+            {
+                try
+                {
+                    try
+                    {
+                        if (!isVariant) SetSourceImportSettings();
+                        else if (variantImporter)
+                            configured = SetImportSettings(targetFbxPath, ConfigureVariant);
+                        if (!isVariant && weld != null)
+                            weld.importAsset(targetFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                        else ImportWrittenAsset(targetFbxPath, shadingSelection);
+                    }
+                    finally { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); FbxSavePhases.Mark("import"); }
+                    if (isVariant && !variantImporter)
+                    {
+                        // A new file has an importer only once imported: its settings follow the first import.
+                        try
+                        {
+                            configured = SetImportSettings(targetFbxPath, ConfigureVariant);
+                            if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
+                        }
+                        finally { FbxSavePhases.Mark("import"); }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (shadingSelection != null) throw;
+                    ImportFailed(ex);
+                }
             }
             // The scene takes the imported meshes in a step of its own, after the import's.
             if (!importFailed && !isVariant && sceneRoot != null)

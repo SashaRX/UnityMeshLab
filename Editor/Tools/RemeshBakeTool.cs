@@ -766,18 +766,43 @@ namespace SashaRX.UnityMeshLab
             settings.normalSmoothing = UiFields.Slider("Normal smoothing",
                 "Applied after UV generation, so it works with every hard-edge mode: smoothing flows along the surface " +
                 "and stops at crease edges and island borders alike.", settings.normalSmoothing, 0, 10);
+            settings.unwrapper = UiFields.Choice("Unwrapper",
+                "Which library cuts the islands. Xatlas (the default) cuts and packs them with the island and packing options below. " +
+                "Foil cuts and packs them itself: a denser atlas and a faster unwrap on the meshes compared so far, with more stretch; " +
+                "Final packing below says who places its islands at the end. Foil cannot be interrupted: after Cancel the run waits " +
+                "a few seconds for it, then ends and leaves it to finish unused.", settings.unwrapper);
+            bool foil = settings.unwrapper == RemeshUnwrapper.Foil;
             int size = Math.Max(0, Array.IndexOf(TextureSizeValues, settings.textureResolution));
             settings.textureResolution = TextureSizeValues[UiFields.Popup("Texture size", "The atlas's side in pixels.", size, TextureSizes)];
             settings.padding = UiFields.IntSlider("Atlas padding", "Pixels between islands.", settings.padding, 1, 32);
-            settings.reduceUvFragmentation = UiFields.Check("Reduce fragmentation",
-                "Compare the current chart settings with two alternatives; keep fewer islands and small fragments only within bounded UV stretch. " +
-                "Crease edges, island size limits and packing stay as configured. Adds up to two unwrap passes on the worker.", settings.reduceUvFragmentation);
+            if (foil) {
+                settings.foilPacking = UiFields.Choice("Final packing",
+                    "Who places foil's islands in the atlas, as the last step of the Unwrap stage; the islands themselves stay as foil cut them. " +
+                    "Auto: foil's own placement, checked after the unwrap: where two islands stand closer than Atlas padding " +
+                    "(or the padding is more than foil can leave), xatlas packs the islands again. " +
+                    "Foil: foil's placement always, gaps as foil left them. " +
+                    "Xatlas: xatlas always packs foil's islands again, with the packing options of Islands & packing.", settings.foilPacking);
+                UiStatus.Note(FoilPackingWords(settings));
+                settings.foilStretchLimit = UiFields.Slider("Foil stretch limit",
+                    "How much stretch an island may hold before foil cuts it again (its symmetric Dirichlet limit: 2 would be an island with no stretch at all, which only a flat piece reaches, so the limit starts at 2.5). " +
+                    "Lower gives less stretch and more islands. 4.2 is foil's own default.", settings.foilStretchLimit, 2.5f, 20f);
+            }
+            using (new EditorGUI.DisabledScope(foil)) {
+                settings.reduceUvFragmentation = UiFields.Check("Reduce fragmentation",
+                    foil ? "Xatlas only: foil chooses its own islands." :
+                    "Compare the current chart settings with two alternatives; keep fewer islands and small fragments only within bounded UV stretch. " +
+                    "Crease edges, island size limits and packing stay as configured. Adds up to two unwrap passes on the worker.", settings.reduceUvFragmentation);
+            }
             settings.mergeCharts = UiFields.Check("Merge charts",
                 "Deterministically merges adjacent island pairs whose seam UVs align within bounded stretch and texel density, " +
                 "respecting max island area/border. Relaxes the resulting UV islands to reduce distortion before packing. Adds one xatlas pack pass on the worker.",
                 settings.mergeCharts);
             if (UiSection.Fold(Fold + "Islands", "Islands & packing", false))
             {
+                if (foil)
+                    UiStatus.Note("Foil cuts its own islands: the cutting options here do not apply. Max island area and border still limit Merge charts, " +
+                        "and the packing options apply only when xatlas packs: after Merge charts, under Final packing Xatlas, " +
+                        "and under Auto when xatlas packs again (a gap under Atlas padding, or more padding than foil can leave).");
                 if (UiActions.Button("Recommended xatlas settings", "Apply tested island-growth and packing defaults."))
                 {
                     settings.ApplyDefaultXatlasSettings();
@@ -946,6 +971,23 @@ namespace SashaRX.UnityMeshLab
             });
             if (!Run(save)) saveStatus = UiJob.BusyReason ?? "Another operation is running.";
             Repaint();
+        }
+
+        // One line under Final packing: what the Unwrap stage will do with these settings.
+        static string FoilPackingWords(RemeshSettings settings)
+        {
+            switch (settings.foilPacking)
+            {
+                case RemeshFoilPacking.Foil:
+                    return "Foil places the islands; gaps may be under Atlas padding.";
+                case RemeshFoilPacking.Xatlas:
+                    return "Foil cuts the islands, xatlas places them.";
+                default:
+                    int limit = FoilUnwrap.MaxPadding(settings.textureResolution);
+                    return settings.padding > limit
+                        ? $"Foil leaves at most {limit} px at this size: xatlas will place the islands."
+                        : "Foil places the islands; xatlas places them again only if a gap is under Atlas padding.";
+            }
         }
     }
 }
