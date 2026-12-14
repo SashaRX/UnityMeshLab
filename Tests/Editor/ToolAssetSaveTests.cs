@@ -131,6 +131,110 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(SidecarStore.Load(source.path).toolSettings);
         }
 
+        // With Parallel Import on, Unity imports models in import workers, whose domains never saw the editor's
+        // static sets: the one-shot UV2 replay handed over for an import must reach the import wherever it runs.
+        // Workers run only in an editor with a window that started with Parallel Import on: in batch mode (CI) this
+        // checks the batch in the editor's own import. Run in a window with the setting on (Unity 6000.2.6f2), every
+        // import of the test went to a worker; with the old static sets it failed there, with the marks it passes.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TransientReplayReachesTheImportsOfABatch(bool parallel)
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var mode = EditorSettings.refreshImportMode;
+            var sources = new[] { Source("BatchA"), Source("BatchB"), Source("BatchC") };
+            var expected = new Dictionary<string, Vector2[]>();
+            try
+            {
+                EditorSettings.refreshImportMode = parallel ? AssetDatabase.RefreshImportMode.OutOfProcessPerQueue : AssetDatabase.RefreshImportMode.InProcess;
+                foreach (var source in sources)
+                {
+                    var mesh = source.entry.fbxMesh;
+                    var working = Object.Instantiate(mesh); owned.Add(working);
+                    working.name = mesh.name;
+                    working.uv2 = mesh.uv.Select(uv => uv * .5f + new Vector2(.25f, .4f)).ToArray();
+                    Assert.IsTrue(SidecarStore.TryBuildEntry(source.entry, working, false, SidecarStore.AoUvTarget.None, out var saved));
+                    SidecarStore.ArmTransientReplay(source.path, new List<MeshUv2Entry> { saved });
+                    expected[source.path] = working.uv2;
+                }
+                AssetDatabase.StartAssetEditing();
+                try { foreach (var source in sources) AssetDatabase.ImportAsset(source.path, ImportAssetOptions.ForceUpdate); }
+                finally { AssetDatabase.StopAssetEditing(); }
+                foreach (var source in sources)
+                {
+                    var imported = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single();
+                    var uv2 = imported.uv2;
+                    Assert.AreEqual(expected[source.path].Length, uv2.Length, source.path);
+                    for (int i = 0; i < uv2.Length; i++)
+                        Assert.Less(Vector2.Distance(expected[source.path][i], uv2[i]), 1e-4f, $"{source.path}: UV2 {i} replayed");
+                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayPaths.Contains(source.path), "The import took its one-shot mark.");
+                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayEntries.ContainsKey(source.path), "The import took the UV2 handed over.");
+                }
+            }
+            finally
+            {
+                EditorSettings.refreshImportMode = mode;
+                foreach (var source in sources)
+                {
+                    Uv2AssetPostprocessor.managedImportPaths.Remove(source.path);
+                    Uv2AssetPostprocessor.transientReplayPaths.Remove(source.path);
+                    Uv2AssetPostprocessor.transientReplayEntries.Remove(source.path);
+                }
+            }
+        }
+
+        // A model of several files: SaveModelSteps writes every file first, imports them together, then relinks.
+        // Stopped before that import (Cancel), every file written so far is put back, bytes and .meta alike.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SaveOfSeveralFilesImportsThemTogetherAndAStopBeforeTheImportPutsThemBack(bool stop)
+        {
+            var sources = new[] { Source("TogetherA"), Source("TogetherB") };
+            var context = new UvToolContext();
+            var before = new Dictionary<string, (byte[] file, byte[] meta)>();
+            foreach (var source in sources)
+            {
+                var working = Object.Instantiate(source.entry.fbxMesh); owned.Add(working);
+                working.name = source.entry.fbxMesh.name;
+                working.colors32 = Enumerable.Repeat(new Color32(200, 10, 30, 255), working.vertexCount).ToArray();
+                source.entry.originalMesh = working;
+                source.entry.meshFilter.sharedMesh = working;
+                context.MeshEntries.Add(source.entry);
+                before[source.path] = (File.ReadAllBytes(source.path), File.ReadAllBytes(source.path + ".meta"));
+            }
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path;
+            IReadOnlyList<string> written = null;
+            bool Changed(string path) => !File.ReadAllBytes(path).SequenceEqual(before[path].file);
+            using (var save = context.Assets.SaveModelSteps(true, files => written = files))
+            {
+                while (save.MoveNext())
+                {
+                    if (!stop || !sources.All(s => Changed(s.path))) continue;
+                    // Both files are on disk and wait for their import: the second file's steps have just parked.
+                    foreach (var source in sources)
+                        Assert.AreEqual(new Color32(20, 40, 60, 255), AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single().colors32[0],
+                            "Not imported yet: the files are imported together after the last write.");
+                    break;
+                }
+            }
+            foreach (var source in sources)
+            {
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single();
+                if (stop)
+                {
+                    CollectionAssert.AreEqual(before[source.path].file, File.ReadAllBytes(source.path), "Put back as it was.");
+                    CollectionAssert.AreEqual(before[source.path].meta, File.ReadAllBytes(source.path + ".meta"), "Its .meta too.");
+                    Assert.AreEqual(new Color32(20, 40, 60, 255), imported.colors32[0]);
+                }
+                else
+                {
+                    Assert.AreEqual(new Color32(200, 10, 30, 255), imported.colors32[0], $"{source.path}: written and imported");
+                }
+            }
+            if (stop) Assert.IsNull(written, "A save stopped before its end reports nothing.");
+            else CollectionAssert.AreEquivalent(sources.Select(s => s.path), written);
+        }
+
         [TestCase(false, false)] [TestCase(true, false)]
         [TestCase(false, true)] [TestCase(true, true)]
         public void ContextRefreshRestoresOnlyMatchingReverseProvenance(bool lod, bool staleUv)

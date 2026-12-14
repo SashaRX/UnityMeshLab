@@ -37,7 +37,7 @@ namespace SashaRX.UnityMeshLab
         /// path here and reimports. Both OnPreprocessModel and OnPostprocessModel
         /// skip processing for bypassed paths, yielding the untouched FBX mesh.
         /// </summary>
-        internal static readonly HashSet<string> bypassPaths = new HashSet<string>();
+        internal static readonly ImportMarks bypassPaths = new ImportMarks("bypass");
 
         /// <summary>
         /// Paths where the FBX was overwritten with processed meshes (UV2 already baked in).
@@ -45,7 +45,7 @@ namespace SashaRX.UnityMeshLab
         /// but OnPostprocessModel skips sidecar application to avoid corrupting the mesh
         /// with stale remap data from the old topology.
         /// </summary>
-        internal static readonly HashSet<string> fbxOverwritePaths = new HashSet<string>();
+        internal static readonly ImportMarks fbxOverwritePaths = new ImportMarks("fbx-overwrite");
 
         /// <summary>
         /// Paths where OnPreprocessModel is allowed to modify import settings.
@@ -53,29 +53,22 @@ namespace SashaRX.UnityMeshLab
         /// This prevents the package from silently changing import settings on
         /// FBX files that happen to have a sidecar nearby.
         /// </summary>
-        internal static readonly HashSet<string> managedImportPaths = new HashSet<string>();
+        internal static readonly ImportMarks managedImportPaths = new ImportMarks("managed");
 
         /// <summary>
         /// Paths that should replay sidecar UV data only for the current import.
         /// After OnPostprocessModel runs, UV entries are cleaned up again if
         /// persistent sidecar mode is disabled.
         /// </summary>
-        internal static readonly HashSet<string> transientReplayPaths = new HashSet<string>();
-        internal static readonly Dictionary<string, List<MeshUv2Entry>> transientReplayEntries =
-            new Dictionary<string, List<MeshUv2Entry>>();
+        internal static readonly ImportMarks transientReplayPaths = new ImportMarks("transient-replay");
+        internal static readonly ImportMarks.Entries transientReplayEntries = new ImportMarks.Entries("transient-entries");
 
         internal static void SetTransientReplayEntries(string assetPath, List<MeshUv2Entry> entries)
         {
             if (string.IsNullOrEmpty(assetPath))
                 return;
 
-            if (entries == null || entries.Count == 0)
-            {
-                transientReplayEntries.Remove(assetPath);
-                return;
-            }
-
-            transientReplayEntries[assetPath] = new List<MeshUv2Entry>(entries);
+            transientReplayEntries.Set(assetPath, entries);
         }
 
         struct ApplyStats

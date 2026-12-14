@@ -129,7 +129,10 @@ namespace SashaRX.UnityMeshLab
         /// Reads the model behind <paramref name="instance"/>: its meshes in the root's space, the
         /// points to snap to, and what stands in the way of a write. Main thread; once per event.
         /// </summary>
-        internal static PivotTarget Read(Transform instance, GameObject model, string fbxPath)
+        /// <param name="known">Each mesh's points and triangle count as read before (taken where the mesh holds no unsaved
+        /// change, and filled with what this read reads): the caller drops it when the model's file changes.</param>
+        internal static PivotTarget Read(Transform instance, GameObject model, string fbxPath,
+            IDictionary<Mesh, (Vector3[] points, int triangles, int stamp)> known = null)
         {
             var target = new PivotTarget { instance = instance, model = model, fbxPath = fbxPath };
             var root = model.transform;
@@ -162,13 +165,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!vertices.TryGetValue(mesh, out var points))
                 {
-                    var readable = MeshAccess.Readable(mesh, out bool copy);
-                    try
-                    {
-                        points = readable.vertices;
-                        target.triangles += TriangleCount(readable);
-                    }
-                    finally { if (copy) Object.DestroyImmediate(readable); }
+                    int triangles;
+                    (points, triangles) = PointsOf(mesh, known);
+                    target.triangles += triangles;
                     vertices.Add(mesh, points);
                 }
                 foreach (var v in points)
@@ -184,6 +183,37 @@ namespace SashaRX.UnityMeshLab
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
             target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
             return target;
+        }
+
+        // A mesh's points and triangle count: as read before while the mesh holds no unsaved change and still stands as it
+        // was then (its dirty count, vertex count and bounds), else read now and kept for the next read.
+        static (Vector3[] points, int triangles) PointsOf(Mesh mesh, IDictionary<Mesh, (Vector3[] points, int triangles, int stamp)> known)
+        {
+            if (known != null && EditorUtility.IsDirty(mesh)) known.Remove(mesh);
+            bool keep = known != null && !EditorUtility.IsDirty(mesh);
+            int stamp = keep ? Stamp(mesh) : 0;
+            if (keep && known.TryGetValue(mesh, out var kept) && kept.stamp == stamp) return (kept.points, kept.triangles);
+            var readable = MeshAccess.Readable(mesh, out bool copy);
+            try
+            {
+                var read = (readable.vertices, TriangleCount(readable));
+                if (keep) known[mesh] = (read.Item1, read.Item2, stamp);
+                return read;
+            }
+            finally { if (copy) Object.DestroyImmediate(readable); }
+        }
+
+        // What a mesh edit that is not marked dirty still changes: the vertex count and the bounds the Mesh API recalculates.
+        internal static int Stamp(Mesh mesh)
+        {
+            unchecked
+            {
+                int hash = EditorUtility.GetDirtyCount(mesh) * 31 + mesh.vertexCount;
+                var bounds = mesh.bounds;
+                for (int k = 0; k < 3; k++)
+                    hash = (hash * 31 + bounds.center[k].GetHashCode()) * 31 + bounds.extents[k].GetHashCode();
+                return hash;
+            }
         }
 
         // The model's meshes as the instance places them, and how its root's space relates to the

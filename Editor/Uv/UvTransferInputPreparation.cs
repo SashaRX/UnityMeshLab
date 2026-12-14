@@ -37,8 +37,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// A reimport of <paramref name="paths"/> in the steps of a job (<see cref="ModelReimport"/>): made with the
-        /// entries bound and the sidecar replay off, <see cref="PrepareImporter"/> in each model's own step before its
-        /// import, <see cref="Finish"/> once every model is imported; dispose it whatever the end.
+        /// entries bound and the sidecar replay off, <see cref="PrepareImporter"/> for each model in the step of the
+        /// models' import, <see cref="Finish"/> once every model is imported; dispose it whatever the end.
         /// </summary>
         internal sealed class Batch : IDisposable
         {
