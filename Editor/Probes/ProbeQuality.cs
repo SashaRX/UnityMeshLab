@@ -101,22 +101,30 @@ namespace SashaRX.UnityMeshLab
             }
             bool Within(Vector3 point) => point.x >= box.min.x - 2f && point.x <= box.max.x + 2f && point.z >= box.min.z - 2f && point.z <= box.max.z + 2f;
             var receivers = new List<ProbeReceiver>();
-            var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), ObjectMerge);
+            // Points are merged only within one object (its group of the geometry, else its name): two objects on the two
+            // sides of a thin wall stay two receivers, each seeing the probes from its own side with its own geometry.
+            var kept = new Dictionary<string, (ProbeOutdoorOptimizer.SpatialSet near, List<ProbeReceiver> mine)>(StringComparer.Ordinal);
             foreach (var (point, renderer, name) in points)
             {
                 if (!Within(point))
                     continue;
+                byRenderer.TryGetValue(renderer, out var parts);
+                string group = parts != null && parts.Count > 0 ? sources[parts[0]].group : null;
+                string key = !string.IsNullOrEmpty(group) ? "g:" + group : "n:" + name;
+                if (!kept.TryGetValue(key, out var objectPoints))
+                    kept[key] = objectPoints = (new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), ObjectMerge), new List<ProbeReceiver>());
                 ProbeReceiver receiver;
-                if (kept.Near(point))
-                    receiver = receivers.OrderBy(other => (other.position - point).sqrMagnitude).First();
+                if (objectPoints.near.Near(point))
+                    receiver = objectPoints.mine.OrderBy(other => (other.position - point).sqrMagnitude).First();
                 else
                 {
-                    kept.Add(point);
+                    objectPoints.near.Add(point);
                     receiver = new ProbeReceiver { position = point, name = name, own = new HashSet<int>() };
                     receivers.Add(receiver);
+                    objectPoints.mine.Add(receiver);
                 }
-                if (byRenderer.TryGetValue(renderer, out var own))
-                    receiver.own.UnionWith(own);
+                if (parts != null)
+                    receiver.own.UnionWith(parts);
             }
             AddOwnGroups(receivers, sources);
             return receivers;

@@ -33,6 +33,8 @@ namespace SashaRX.UnityMeshLab
             public int RoomPoints, RoomPointsBad;
             // Points of the objects lit by the probes outside them (not among Places, Outside or Bad).
             public int UsersOutside;
+            // Of them, those inside the probes that take light from behind a wall (over LeakTolerance).
+            public int UsersLeaking;
             public float SunMean, SkyMean;
 
             public float BadShare => Places > 0 ? Bad / (float)Places : 0f;
@@ -376,7 +378,7 @@ namespace SashaRX.UnityMeshLab
                     if (point.Fails) quality.RoomPointsBad++;
                 }
             UsersOutside = quality.UsersOutside = usersOutside;
-            UsersLeaking = usersLeaking;
+            UsersLeaking = quality.UsersLeaking = usersLeaking;
             if (UsersOutsideFirst < 0)
                 UsersOutsideFirst = usersOutside;
             quality.Places = Places.Count - Users;
@@ -1319,7 +1321,7 @@ namespace SashaRX.UnityMeshLab
             var now = Curve[Curve.Count - 1];
             // A place outside the probes takes whatever the hull's face gives it: none is left while a round can add.
             // A point walked round a corner that fails is held as one outside: rounds go on for it while the budget lasts.
-            if ((now.Bad == 0 || now.BadShare <= Target) && now.Outside == 0 && UsersOutside == 0 && now.CornerBad == 0)
+            if ((now.Bad == 0 || now.BadShare <= Target) && now.Outside == 0 && UsersOutside == 0 && UsersLeaking == 0 && now.CornerBad == 0)
                 return false;
             if (Cap > 0 && now.Probes >= Cap)
                 return false;
@@ -1328,7 +1330,7 @@ namespace SashaRX.UnityMeshLab
             var before = Curve[Curve.Count - 2];
             int added = now.Probes - before.Probes;
             // With a budget a round goes on while it gains at all: what the budget allows is spent.
-            int gain = before.Bad + before.UsersOutside - now.Bad - now.UsersOutside;
+            int gain = before.Bad + before.UsersOutside + before.UsersLeaking - now.Bad - now.UsersOutside - now.UsersLeaking;
             return added > 0 && (_settings.MaxProbes > 0 ? gain > 0 : gain >= _settings.MinGainPerProbe * added);
         }
 
@@ -1524,7 +1526,8 @@ namespace SashaRX.UnityMeshLab
         private int AddNearUsers(List<ProbeCandidate> candidates, int budget)
         {
             var outside = Places.Where(place => place.user != null && !place.inside).ToList();
-            if (outside.Count == 0)
+            // An object inside the probes but lit through a wall is repaired below as well, with none outside.
+            if (outside.Count == 0 && !Places.Any(place => place.user != null && place.inside && place.leak > _settings.LeakTolerance))
                 return 0;
             var existing = new SpatialSet(Positions(candidates).Concat(_rooms), _settings.DuplicateDistance);
             // The middle of the probes: a probe a little past the object, away from it, puts the object inside the hull.
