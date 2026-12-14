@@ -1084,14 +1084,15 @@ namespace SashaRX.UnityMeshLab
                     && LeafFits(source.groupBounds, wMax - wMin + grid.CellSize, top - bottom)) : null;
                 if (framed != null)
                 {
-                    // Every leaf across the opening closes it, a double door's two wings alike, not the first one listed.
+                    // Every leaf across the opening closes it, a double door's two wings alike, not the first one listed: a panel in
+                    // the opening's plane, never a wardrobe beside it whose box only reaches into it.
                     var opening = new Bounds(new Vector3(center.x, middle.y, center.z), Vector3.zero);
                     opening.Encapsulate(center + across * wMin + Vector3.up * (bottom - center.y) - normal * grid.CellSize);
                     opening.Encapsulate(center + across * wMax + Vector3.up * (top - center.y) + normal * grid.CellSize);
                     foreach (var leaf in sources)
                     {
                         if (leaf.kind == ProbeGeometryClass.Furniture && !leaf.opens && leaf.groupBounds.Intersects(opening)
-                            && ClosesOpening(leaf.groupBounds, wMax - wMin + grid.CellSize, top - bottom)
+                            && ClosesOpening(leaf.groupBounds, wMax - wMin + grid.CellSize, top - bottom) && Thin(leaf.groupBounds, normal)
                             && !closing.Any(other => other.group == leaf.group && other.groupCenter == leaf.groupCenter))
                             closing.Add(leaf);
                     }
@@ -1313,6 +1314,13 @@ namespace SashaRX.UnityMeshLab
 
         internal static bool LeafFits(Bounds group, float width, float height) =>
             Mathf.Max(group.size.x, group.size.z) <= width + LeafMargin && group.size.y <= height + LeafMargin;
+
+        // How deep a door leaf is at most across its opening (a leaf with its frame and handles): a cabinet is deeper.
+        internal const float LeafDepth = .3f;
+
+        // A panel across an opening of this normal: no deeper than a leaf along it.
+        internal static bool Thin(Bounds group, Vector3 normal) =>
+            Mathf.Abs(group.size.x * normal.x) + Mathf.Abs(group.size.y * normal.y) + Mathf.Abs(group.size.z * normal.z) <= LeafDepth;
 
         // A leaf of a door across an opening width × height: it fits the opening and stands over half its height.
         internal static bool ClosesOpening(Bounds group, float width, float height) =>
