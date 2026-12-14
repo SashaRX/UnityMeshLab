@@ -1121,7 +1121,7 @@ namespace SashaRX.UnityMeshLab
 
         private (int x, int z)[] JumpOffsets(ProbeOutdoorSettings settings)
         {
-            if (_jumpOffsets != null && _jumpOffsetsGap == settings.JumpGap)
+            if (_jumpOffsets != null && Mathf.Abs(_jumpOffsetsGap - settings.JumpGap) < 1e-6f)
                 return _jumpOffsets;
             float reach = settings.JumpGap + ColumnSize + 1e-4f;
             int most = Mathf.FloorToInt(reach / ColumnSize);
