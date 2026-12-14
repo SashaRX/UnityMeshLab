@@ -191,7 +191,7 @@ public sealed class PreviewMemoryReplay : EditorWindow
         remeshPreferences = EditorPrefs.HasKey(RemeshPrefs) ? EditorPrefs.GetString(RemeshPrefs) : null;
         pending = IntGetter("PreviewWorkTicks", "Count");
         destroying = IntGetter("UiDestroyLater", "Pending");
-        clients = IntGetter("UiPreviewScheduler", "Pending");
+        clients = IntGetter("UiPreviewScheduler", "Clients");
         activeWorkers = IntGetter("PreviewWorkTicks", "ActiveWorkers");
         var workerLimit = Find("PreviewWorkTicks")?.GetField("MaxWorkers", Static);
         if (workerLimit != null) result.configuredWorkerLimit = (int)workerLimit.GetValue(null);

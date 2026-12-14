@@ -18,11 +18,11 @@ namespace SashaRX.UnityMeshLab
         static readonly ProfilerMarker marker = new ProfilerMarker("MeshLab.Preview.Update");
         static readonly Pump shared = new Pump(Stopwatch.GetTimestamp, Stopwatch.Frequency, Hook);
 
-        internal static int Pending => shared.Pending;
+        internal static int Clients => shared.Pending;
         internal static long LastTickId => shared.TickId;
         internal static double LastTickMilliseconds => shared.LastMilliseconds;
         internal static double LastOvershootMilliseconds => shared.LastOvershoot;
-        internal static int LastSteps => shared.LastSteps;
+        internal static int LastTickSteps => shared.LastSteps;
 
         static void Hook(bool on)
         {

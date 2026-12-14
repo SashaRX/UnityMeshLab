@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
         // Kept for the existing incremental sidecar reader; destruction itself shares the scheduler.
         internal const double StepSeconds = UiPreviewScheduler.StepSeconds;
         static readonly Queue<Object> pending = new Queue<Object>();
-        static readonly UiPreviewScheduler.Work work = new UiPreviewScheduler.Work(Step);
+        static readonly UiPreviewScheduler.Work work = new UiPreviewScheduler.Work(until => Step(until) ? UiPreviewScheduler.Result.Done : UiPreviewScheduler.Result.Continue);
         static readonly ProfilerMarker marker = new ProfilerMarker("MeshLab.Preview.Destroy");
 
         // The scripts reload or the editor quits: windows let go of their objects after that (OnDisable), when no tick
@@ -61,7 +61,8 @@ namespace SashaRX.UnityMeshLab
             work.Cancel();
         }
 
-        static UiPreviewScheduler.Result Step(long until)
+        // Whether nothing is left to destroy.
+        static bool Step(long until)
         {
             using (marker.Auto())
             {
@@ -74,7 +75,7 @@ namespace SashaRX.UnityMeshLab
                     catch (System.Exception exception) { UvtLog.Error("Preview cleanup: " + exception.Message); }
                 }
             }
-            return pending.Count == 0 ? UiPreviewScheduler.Result.Done : UiPreviewScheduler.Result.Continue;
+            return pending.Count == 0;
         }
     }
 }
