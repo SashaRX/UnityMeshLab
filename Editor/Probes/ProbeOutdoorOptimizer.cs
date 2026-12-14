@@ -46,9 +46,8 @@ namespace SashaRX.UnityMeshLab
             // The sun over the body's width: the mean, the least and the most of its points; the sky.
             public float sun, sunLow, sunHigh, sky;
             public string user;
-            // An object's own box (ProbeRun.ProbeUsers; none: size zero): its own body is no wall for its light, so a line to a
-            // probe is looked along only past where it leaves the box.
-            public Bounds own;
+            // An object's own geometry, its sources (ProbeRun.ProbeUsers; null: none): no wall for its own light.
+            public HashSet<int> own;
             // Of the last measure; corners: the probes of the place's tetrahedron.
             public bool inside;
             public float sunError, skyError, leak, score;
@@ -112,15 +111,27 @@ namespace SashaRX.UnityMeshLab
         // sources: as the geometry's triangles name them (null: every triangle casts shadows and is a wall).
         public ProbeOutdoorSurface Surface => _surface;
 
-        private readonly (Vector3 point, string what, Bounds own)[] _users;
+        private readonly (Vector3 point, string what, int[] own)[] _users;
+        // The sources of each renderer by its instance id, for the objects' own geometry.
+        private readonly Dictionary<int, List<int>> _sourcesOfRenderer = new Dictionary<int, List<int>>();
 
         // users: the objects lit by the probes, anywhere in the level's volume, on or off the NavMesh: each must be inside
         // the probes (its anchor or its bounds' middle, a proxy volume's corners).
         public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
-            IEnumerable<(Vector3 point, string what, Bounds own)> users = null, IEnumerable<Vector3> openings = null)
+            IEnumerable<(Vector3 point, string what, int[] own)> users = null, IEnumerable<Vector3> openings = null)
         {
-            _users = (users ?? Enumerable.Empty<(Vector3, string, Bounds)>()).ToArray();
+            _users = (users ?? Enumerable.Empty<(Vector3, string, int[])>()).ToArray();
+            if (sources != null && _users.Length > 0)
+                for (int source = 0; source < sources.Count; source++)
+                {
+                    int id = sources[source].rendererId;
+                    if (id == 0)
+                        continue;
+                    if (!_sourcesOfRenderer.TryGetValue(id, out var list))
+                        _sourcesOfRenderer[id] = list = new List<int>();
+                    list.Add(source);
+                }
             _openings = (openings ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
             _surface = surface;
             _geometry = geometry;
@@ -196,7 +207,7 @@ namespace SashaRX.UnityMeshLab
                     UsersLeftOut.Add($"{what} at Y {point.y:0.#}");
                     continue;
                 }
-                Places.Add(new Place { position = point, span = -1, user = what, own = own, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
+                Places.Add(new Place { position = point, span = -1, user = what, own = OwnSources(own), sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
             }
             RoomChecks = ReadRoomChecks();
         }
@@ -419,22 +430,40 @@ namespace SashaRX.UnityMeshLab
             return lookup;
         }
 
-        // How far along a line from a point inside an object's own box the line leaves it: 0 with no box (size zero) or a point
-        // outside it.
-        internal static float OwnExit(Bounds own, Vector3 from, Vector3 line)
+        private HashSet<int> OwnSources(int[] renderers)
         {
-            if (own.size == Vector3.zero || !own.Contains(from) || line.sqrMagnitude <= 1e-12f)
-                return 0f;
-            var direction = line.normalized;
-            float exit = float.PositiveInfinity;
-            for (int axis = 0; axis < 3; axis++)
+            if (renderers == null || renderers.Length == 0)
+                return null;
+            var own = new HashSet<int>();
+            foreach (int id in renderers)
+                if (_sourcesOfRenderer.TryGetValue(id, out var list))
+                    own.UnionWith(list);
+            return own.Count > 0 ? own : null;
+        }
+
+        // A line through the barrier that goes on through the object's own geometry (own): only another wall stops it. The
+        // barrier stays one filter for the pass; a hit of the object's own is stepped past.
+        internal static bool RayPastOwn(ProbeGeometryIndex geometry, Vector3 from, Vector3 direction, float distance, ProbeSourceFilter barrier,
+            HashSet<int> own, out ProbeSurfaceHit hit)
+        {
+            const float Step = 1e-3f;
+            const int MaxOwnHits = 64;
+            float gone = 0f;
+            for (int i = 0; i <= MaxOwnHits; i++)
             {
-                if (Mathf.Abs(direction[axis]) <= 1e-6f)
-                    continue;
-                float face = direction[axis] > 0f ? own.max[axis] : own.min[axis];
-                exit = Mathf.Min(exit, (face - from[axis]) / direction[axis]);
+                if (!geometry.Ray(from + direction * gone, direction, distance - gone, out hit, barrier))
+                    return false;
+                if (own == null || !own.Contains(hit.source))
+                {
+                    hit.distance += gone;
+                    return true;
+                }
+                gone += hit.distance + Step;
+                if (gone >= distance)
+                    return false;
             }
-            return float.IsInfinity(exit) ? 0f : Mathf.Max(0f, exit);
+            hit = default;
+            return false;
         }
 
         private void MeasurePlace(Place place, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup)
@@ -458,9 +487,8 @@ namespace SashaRX.UnityMeshLab
                     sun += weights[k] * light.sun;
                     sky += weights[k] * light.sky;
                     var direction = corners[k] - place.position;
-                    float skip = OwnExit(place.own, place.position, direction);
-                    if (direction.sqrMagnitude <= 1e-6f || _geometry == null || skip >= direction.magnitude
-                        || !_geometry.Ray(place.position + direction.normalized * skip, direction.normalized, direction.magnitude - skip, out var hit, _barrier))
+                    if (direction.sqrMagnitude <= 1e-6f || _geometry == null
+                        || !RayPastOwn(_geometry, place.position, direction.normalized, direction.magnitude, _barrier, place.own, out var hit))
                         continue;
                     leak += weights[k];
                     if (weights[k] <= heaviest)

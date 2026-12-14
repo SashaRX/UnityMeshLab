@@ -951,15 +951,16 @@ namespace SashaRX.UnityMeshLab
         // The objects of a scene lit by spatial probes inside a box: on and not baked into the lightmaps
         // (no Contribute GI, or Receive GI from the probes). An object is the renderers of one model: those under one root of the
         // scene within ProbeMovingCentres.PartGap of each other and together no more than MaxSize across (a car's body, wheels and
-        // windows are one object, ProbeMovingCentres.Objects), checked at the middle of their box, the box its own (`own`): its
-        // own body is no wall between it and the probes around it. Each car window checked on its own stood in the cabin, its
+        // windows are one object, ProbeMovingCentres.Objects), checked at the middle of their box; its renderers (`own`, by
+        // instance id) are no wall between it and the probes around it, whatever else stands in its box. Each car window checked on its own stood in the cabin, its
         // light "from behind a wall" through the car's own glass and doors. A renderer with a probe anchor is checked at the
         // anchor, with no box; an object lit through a Light Probe Proxy Volume by the volume's corners and middle. Over the
         // box's footprint at any height (a sign high on a pole). Left out as the scene's capture leaves them: probe tooling, the
         // hand-placed probes' root, an Exclude area's objects and points in its boxes.
-        internal static List<(Vector3 point, string what, Bounds own)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
+        internal static List<(Vector3 point, string what, int[] own)> ProbeUsers(Scene scene, ProbeBox box, ProbeSceneRules rules)
         {
-            var users = new List<(Vector3, string, Bounds)>();
+            var users = new List<(Vector3, string, int[])>();
+            var ids = new List<int>();
             var parts = new List<(Transform root, Bounds rest, string name, List<ProbeMovingCentres.Leaf> leaves)>();
             var none = new List<ProbeMovingCentres.Leaf>();
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
@@ -984,26 +985,22 @@ namespace SashaRX.UnityMeshLab
                     {
                         foreach (var corner in ProxyCorners(volume, renderer))
                             if (Within(corner))
-                                users.Add((corner, $"the proxy volume of {renderer.name}", default(Bounds)));
+                                users.Add((corner, $"the proxy volume of {renderer.name}", null));
                         continue;
                     }
                 }
                 if (renderer.probeAnchor != null)
                 {
                     if (Within(renderer.probeAnchor.position))
-                        users.Add((renderer.probeAnchor.position, renderer.name, default(Bounds)));
+                        users.Add((renderer.probeAnchor.position, renderer.name, new[] { renderer.GetInstanceID() }));
                     continue;
                 }
                 parts.Add((transform.root, renderer.bounds, renderer.name, none));
+                ids.Add(renderer.GetInstanceID());
             }
-            foreach (var (name, rest, _) in ProbeMovingCentres.Objects(parts))
-            {
-                if (!Within(rest.center))
-                    continue;
-                // One part wider than an object (a long fence, a whole level in one mesh): its middle with no box of its own.
-                bool one = Mathf.Max(rest.size.x, rest.size.y, rest.size.z) <= ProbeMovingCentres.MaxSize;
-                users.Add((rest.center, name, one ? rest : default(Bounds)));
-            }
+            foreach (var (name, rest, members) in ProbeMovingCentres.ObjectParts(parts))
+                if (Within(rest.center))
+                    users.Add((rest.center, name, members.Select(member => ids[member]).ToArray()));
             // Objects of one place are one point; none in an Exclude area's box.
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), .5f);
             return users.Where(user =>

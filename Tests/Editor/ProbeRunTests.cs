@@ -876,7 +876,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
             Assert.AreEqual(1, users.Count);
             Assert.Less(Vector3.Distance(car.transform.position, users[0].point), 1e-4f);
-            Assert.Less(Vector3.Distance(new Vector3(3f, 1f, 1f), users[0].own.size), 1e-4f);
+            Assert.AreEqual(3, users[0].own.Length, "its three renderers are its own geometry");
         }
 
         [Test]

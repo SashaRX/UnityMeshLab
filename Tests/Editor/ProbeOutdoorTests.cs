@@ -49,15 +49,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(ProbeLayout.Separates(new ProbeGeometrySource { kind = ProbeGeometryClass.Furniture }, layout));
         }
 
-        // An object's own body is no wall for its light: a line from its middle is looked along only past its own box.
+        // An object's own geometry is no wall for its light, any other wall is, also one inside the object's box.
         [Test]
-        public void AnObjectsLineToAProbeStartsWhereItLeavesItsOwnBox()
+        public void AnObjectsLineToAProbeGoesThroughItsOwnGeometryOnly()
         {
-            var car = new Bounds(new Vector3(0f, 1f, 0f), new Vector3(4f, 1.5f, 2f));
-            Assert.AreEqual(2f, ProbeOutdoorOptimizer.OwnExit(car, car.center, new Vector3(10f, 0f, 0f)), 1e-5f);
-            Assert.AreEqual(1f, ProbeOutdoorOptimizer.OwnExit(car, car.center, new Vector3(0f, 0f, -5f)), 1e-5f);
-            Assert.AreEqual(0f, ProbeOutdoorOptimizer.OwnExit(default, car.center, Vector3.right), "no box of its own");
-            Assert.AreEqual(0f, ProbeOutdoorOptimizer.OwnExit(car, new Vector3(5f, 1f, 0f), Vector3.right), "outside its box");
+            System.Collections.Generic.IEnumerable<ProbeTriangle> Wall(float x, int source)
+            {
+                var a = new Vector3(x, -5f, -5f);
+                var b = new Vector3(x, 5f, -5f);
+                var c = new Vector3(x, 5f, 5f);
+                var d = new Vector3(x, -5f, 5f);
+                yield return new ProbeTriangle(a, b, c, Vector3.right, source, true);
+                yield return new ProbeTriangle(a, c, d, Vector3.right, source, true);
+            }
+            // Its own glass at x 1 and its body at x 2, a room's wall at x 3.
+            var triangles = Wall(1f, 0).Concat(Wall(2f, 1)).Concat(Wall(3f, 2)).ToArray();
+            var geometry = new ProbeGeometryIndex(triangles, CancellationToken.None);
+            var barrier = new ProbeSourceFilter(source => true);
+            var own = new HashSet<int> { 0, 1 };
+            Assert.IsTrue(ProbeOutdoorOptimizer.RayPastOwn(geometry, Vector3.zero, Vector3.right, 5f, barrier, own, out var hit));
+            Assert.AreEqual(2, hit.source);
+            Assert.AreEqual(3f, hit.distance, 1e-3f);
+            Assert.IsFalse(ProbeOutdoorOptimizer.RayPastOwn(geometry, Vector3.zero, Vector3.right, 2.5f, barrier, own, out _), "only its own before the probe");
+            Assert.IsTrue(ProbeOutdoorOptimizer.RayPastOwn(geometry, Vector3.zero, Vector3.right, 5f, barrier, null, out hit));
+            Assert.AreEqual(0, hit.source, "no geometry of its own: its glass stops the line");
         }
 
         [Test]
@@ -839,7 +854,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var candidates = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
             var sign = new Vector3(20f, 9f, 20f);
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (sign, "Sign_Test", default(Bounds)) });
+                new[] { (sign, "Sign_Test", (int[])null) });
             foreach (string _ in optimizer.Run(candidates)) { }
             Assert.AreEqual(1, optimizer.Users);
             Assert.AreEqual(1, optimizer.UsersOutsideFirst, "9 m up, over the probes");
@@ -853,13 +868,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var withShell = settings.Copy();
             withShell.Envelope = true;
             var high = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, withShell, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (new Vector3(20f, 40f, 20f), "Mast_Test", default(Bounds)) });
+                new[] { (new Vector3(20f, 40f, 20f), "Mast_Test", (int[])null) });
             foreach (string _ in high.Run(shelled)) { }
             Assert.IsTrue(shelled.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.EnvelopeReason)).All(candidate => candidate.position.y < 10f));
 
             // A model parked far under the level is not the player's: left out, no probe goes down to it.
             var parked = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None,
-                new[] { (new Vector3(20f, -150f, 20f), "Parked_Test", default(Bounds)) });
+                new[] { (new Vector3(20f, -150f, 20f), "Parked_Test", (int[])null) });
             parked.ReadPlaces();
             Assert.AreEqual(0, parked.Users);
             Assert.AreEqual(1, parked.UsersLeftOut.Count);
