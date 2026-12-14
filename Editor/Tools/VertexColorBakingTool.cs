@@ -336,19 +336,15 @@ namespace SashaRX.UnityMeshLab
         void RefreshHierarchyEntriesIfNeeded()
         {
             var sel = Selection.activeGameObject;
-            if (hierarchyEntriesBuilt &&
-                hierarchyMode == lastHierarchyMode &&
-                sel == lastHierarchySelection)
-                return;
-
+            bool listed = hierarchyEntriesBuilt && hierarchyMode == lastHierarchyMode;
             // Row-click sets Selection to a descendant so the canvas shows
             // that mesh's UV — keep the original root and mesh list intact.
-            if (hierarchyEntriesBuilt &&
-                hierarchyMode == lastHierarchyMode &&
-                hierarchyRoot != null &&
-                sel != null &&
-                (sel == hierarchyRoot || sel.transform.IsChildOf(hierarchyRoot.transform)))
+            bool underRoot = listed && hierarchyRoot != null && sel != null &&
+                             (sel == hierarchyRoot || sel.transform.IsChildOf(hierarchyRoot.transform));
+            if ((listed && sel == lastHierarchySelection) || underRoot)
             {
+                // Back on the listed root while another was being read: that read would list a root no longer selected.
+                if (hierarchyRead != null && sel != hierarchyReadRoot) StopHierarchyRead();
                 lastHierarchySelection = sel;
                 return;
             }

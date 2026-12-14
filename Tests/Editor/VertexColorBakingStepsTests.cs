@@ -98,6 +98,43 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ReturningToTheListedRootDropsTheReadOfAnother()
+        {
+            var a = Part("A", null, false);
+            Part("A0", a.transform);
+            var b = Part("B", null, false);
+            for (int i = 0; i < 70; i++) Part("B" + i, b.transform);
+            var tool = new VertexColorBakingTool();
+            Set(tool, "hierarchyMode", true);
+            void Call(string method) => tool.GetType().GetMethod(method, Fields).Invoke(tool, null);
+            try
+            {
+                Selection.activeGameObject = a;
+                Call("RefreshHierarchyEntriesIfNeeded");
+                RunToEnd(Get<IEnumerator<bool>>(tool, "hierarchyRead"));
+                Call("StopHierarchyRead");
+                Assert.AreSame(a, Get<GameObject>(tool, "hierarchyRoot"));
+
+                Selection.activeGameObject = b;
+                Call("RefreshHierarchyEntriesIfNeeded");
+                var read = Get<IEnumerator<bool>>(tool, "hierarchyRead");
+                Assert.IsNotNull(read);
+                Assert.IsTrue(read.MoveNext(), "B takes more than one step");
+
+                Selection.activeGameObject = a;
+                Call("RefreshHierarchyEntriesIfNeeded");
+                Assert.IsNull(Get<IEnumerator<bool>>(tool, "hierarchyRead"), "B's read is dropped");
+                Assert.AreSame(a, Get<GameObject>(tool, "hierarchyRoot"));
+                Assert.AreEqual(1, Get<List<MeshEntry>>(tool, "hierarchyEntries").Count);
+            }
+            finally
+            {
+                Call("StopHierarchyRead");
+                Selection.activeGameObject = null;
+            }
+        }
+
+        [Test]
         public void TheCheckOfWhatTheLayersPaintKeepsTheModelUntilAMeshChanges()
         {
             var root = Part("Root", null, false);
