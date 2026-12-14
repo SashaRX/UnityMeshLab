@@ -632,9 +632,10 @@ namespace SashaRX.UnityMeshLab
             Updates(Tick, true);
         }
 
-        // The whole scene's open space read with no rooms named (ProbeSceneRules.WithoutRooms): no zone prefix, area, street or
-        // selection limits it, so the rooms found in it are every room the geometry holds.
-        void StartClassifyRun()
+        // Where the player can be in the whole scene, read with no rooms named (ProbeSceneRules.WithoutRooms): no zone prefix, area, street or
+        // selection limits it, so the rooms found in it are every room the geometry holds. No probe is placed: the result on
+        // screen stays as it is (SpaceOutcome).
+        void StartSpaceRun()
         {
             if (!IsActive || run != null)
                 return;
@@ -644,23 +645,23 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun(StartClassifyRunNow);
+            RefreshBeforeRun(StartSpaceRunNow);
         }
 
-        void StartClassifyRunNow()
+        void StartSpaceRunNow()
         {
             if (!MayStartNow())
                 return;
-            var scene = SceneManager.GetActiveScene();
-            SetResult(null);
             SetStatus("", false);
-            runScene = scene;
-            sceneChanged = false;
-            runSettings = null;
-            runRoomBoxes = null;
-            run = ProbeRun.Outdoor(scene, ProjectRules.WithoutRooms(), state.OutdoorSettings(), Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize);
+            spaceRunScene = SceneManager.GetActiveScene();
+            run = ProbeRun.PlayerSpace(spaceRunScene, ProjectRules.WithoutRooms(), state.OutdoorSettings());
+            runIsSpace = true;
             Updates(Tick, true);
         }
+
+        // The run in flight reads where the player can be (StartSpaceRun), of this scene: its end goes to SpaceOutcome.
+        bool runIsSpace;
+        Scene spaceRunScene;
 
         // One step of the run per editor update; the window is repainted a few times a second for the stage and the clock.
         void Tick()
@@ -702,6 +703,12 @@ namespace SashaRX.UnityMeshLab
                     UiJob.LeaveBehind(ToolName, stage, work, cancellation);
             }
             ended.Dispose();
+            if (runIsSpace)
+            {
+                runIsSpace = false;
+                SpaceOutcome(spaceRunScene, ended.Result, ended.Seconds, ended.Cancelled, ended.Error);
+                return;
+            }
             SetRunOutcome(runScene, ended.Result, ended.Seconds, ended.Cancelled, ended.Error);
         }
 
@@ -710,6 +717,12 @@ namespace SashaRX.UnityMeshLab
 
         internal void SetRunOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
         {
+            // A read of where the player can be holds no probe: it never stands as the result.
+            if (value != null && value.SpaceOnly)
+            {
+                SpaceOutcome(scene, value, seconds, cancelled, error);
+                return;
+            }
             runScene = scene;
             if (value != null && value.Outdoor == null && value.RoomBoxes == null && runRoomBoxes != null)
             {
@@ -733,7 +746,6 @@ namespace SashaRX.UnityMeshLab
                 state.showDraft = false;
                 editDraft = false;
             }
-            FoundRoomsAfterRun();
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
