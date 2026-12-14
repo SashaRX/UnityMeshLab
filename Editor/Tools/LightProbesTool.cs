@@ -558,18 +558,28 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // The street's own scope (the other streets left out) is read in the same job, after the areas.
+            // Read when its stage starts (the job itself may wait for a read in flight): the areas and the scene as they are then.
             ProbeAreaScope streetScope = null;
-            var scene = SceneManager.GetActiveScene();
-            var set = StreetSet(street);
-            RefreshBeforeRun(() => StartOutdoorRunNow(street, streetScope),
-                job => job.InSlices("Reading the street", () => set.Resolving(scene, true, true, read => streetScope = read)));
+            var streetScene = default(Scene);
+            RefreshBeforeRun(() => StartOutdoorRunNow(street, streetScope, streetScene),
+                job => job.InSlices("Reading the street", () =>
+                {
+                    streetScene = SceneManager.GetActiveScene();
+                    return StreetSet(street).Resolving(streetScene, true, true, read => streetScope = read);
+                }));
         }
 
-        void StartOutdoorRunNow(int street, ProbeAreaScope streetScope)
+        void StartOutdoorRunNow(int street, ProbeAreaScope streetScope, Scene streetScene)
         {
             if (!IsActive || run != null || streetScope == null)
                 return;
             var scene = SceneManager.GetActiveScene();
+            // The street was read from another scene than the one now active: not this scene's areas.
+            if (streetScene != scene)
+            {
+                SetStatus("The scene changed while the street was read: nothing was started. Start it again.", false);
+                return;
+            }
             SetResult(null);
             SetStatus("", false);
             runScene = scene;

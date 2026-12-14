@@ -176,6 +176,7 @@ namespace SashaRX.UnityMeshLab
                 byPath[i] = string.IsNullOrEmpty(wanted[i].path) ? null : FindByPath(scene, wanted[i].path);
                 yield return 0f;
             }
+            DropMoved(wanted, byPath);
             var verified = Verified(wanted, byPath);
             yield return .5f;
             var byId = ById(wanted, verified);
@@ -185,6 +186,17 @@ namespace SashaRX.UnityMeshLab
                 wanted[i].found = found != null && found.scene == scene ? found.transform : byPath[i];
             }
             yield return 1f;
+        }
+
+        // The paths were read a step each: an object renamed or moved meanwhile is no longer at its entry's path. Dropped, the
+        // entry is looked up again by the next read (the change marks this one out of date).
+        private static void DropMoved(List<ProbeAreaObject> wanted, Transform[] byPath)
+        {
+            for (int i = 0; i < wanted.Count; i++)
+            {
+                if (byPath[i] != null && ProbeSceneCapture.PathOf(byPath[i]) != wanted[i].path)
+                    byPath[i] = null;
+            }
         }
 
         // The entries whose path's object is theirs: it has their id (read for them all in one call), or they keep none.

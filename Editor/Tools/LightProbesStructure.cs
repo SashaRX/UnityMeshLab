@@ -136,6 +136,7 @@ namespace SashaRX.UnityMeshLab
         {
             var scene = SceneManager.GetActiveScene();
             var set = Areas();
+            int version = set.version;
             ProbeAreaScope listed = null;
             ProbeSceneStructureReading reading = null;
             ProbeStructureSettings settings = null;
@@ -158,6 +159,12 @@ namespace SashaRX.UnityMeshLab
                 // Another scene opened meanwhile: the report is not of the scene on screen.
                 if (outcome != UiJobOutcome.Done || report == null || scene != SceneManager.GetActiveScene())
                     return;
+                // The areas edited meanwhile: the report is of the areas as they were.
+                if (!ReferenceEquals(set, areas) || set.version != version)
+                {
+                    SetStatus("The areas changed during the analysis: analyse the structure again.", false);
+                    return;
+                }
                 structureRead = reading.Result;
                 structureSettings = settings;
                 structurePlayer = player;
@@ -213,13 +220,16 @@ namespace SashaRX.UnityMeshLab
                 () => AsTakenSteps(read, shown, structureSettings, structurePlayer, analysed => report = analysed));
             job.Then((outcome, error) =>
             {
-                if (outcome == UiJobOutcome.Failed)
-                    SetStatus("The scene's structure: " + error?.Message, true);
                 // Analysed again or dropped meanwhile: this one is not on screen any more.
                 bool done = outcome == UiJobOutcome.Done && report != null && ReferenceEquals(structure, shown);
                 if (done)
                     structure = report;
                 then(done);
+                // The rooms stay taken either way; the status says the report did not follow.
+                if (outcome == UiJobOutcome.Failed)
+                    SetStatus("The rooms read from the structure are taken; analysing them again failed: " + error?.Message, true);
+                else if (!done)
+                    SetStatus("The rooms read from the structure are taken; the report is out of date: analyse the structure again.", false);
                 RequestRepaint?.Invoke();
             });
             if (Run(job))
@@ -227,6 +237,7 @@ namespace SashaRX.UnityMeshLab
             // Not analysed as taken: the report on screen would show the walls' container as a problem it no longer is.
             structure = null;
             then(false);
+            SetStatus("The rooms read from the structure are taken; " + (JobBlockedBy ?? "the report could not be analysed again now."), false);
         }
 
         internal static bool StructureRoomsTaken(ProbeAreaSet set) =>
@@ -251,7 +262,11 @@ namespace SashaRX.UnityMeshLab
             // The report on screen was read before the rooms were taken: it goes on as the next analysis would give it. The
             // count is read after that: with the walls' container read as the shell, taking can find rooms the report had not.
             if (structure != null && structureRead != null && structureSettings != null && structureOf == SceneManager.GetActiveScene())
-                AfterAreaRead(() => AnalyseStructureAsTaken(_ => SayTaken()));
+                AfterAreaRead(() => AnalyseStructureAsTaken(done =>
+                {
+                    if (done)
+                        SayTaken();
+                }));
             else
                 SayTaken();
         }

@@ -151,9 +151,11 @@ namespace SashaRX.UnityMeshLab
                 while (steps.MoveNext())
                     yield return .5f + .5f * steps.Current;
             }
-            // An object destroyed during the walk's later steps is no room.
-            boxes.RemoveAll(box => box.zone == null);
+            // An object destroyed during the walk's later steps is no room, nor one the second walk no longer read as a room
+            // (renamed meanwhile): the boxes and the keys are of the same rooms.
             objects.RemoveAll(zone => zone == null);
+            var rooms = new HashSet<Transform>(objects);
+            boxes.RemoveAll(box => box.zone == null || !rooms.Contains(box.zone));
             take(new ZoneRead { scope = scope, scene = scene, boxes = boxes, keyed = rules.WithZoneKeys(ProbeZoneKeys.Of(objects)) });
         }
 
@@ -198,6 +200,7 @@ namespace SashaRX.UnityMeshLab
                 if (ReferenceEquals(areaScopeDropped, job))
                 {
                     areaScopeDropped = null;
+                    NotStarted(then);
                     return;
                 }
                 areaScopeQueued = false;
@@ -213,11 +216,16 @@ namespace SashaRX.UnityMeshLab
                 if (outcome != UiJobOutcome.Done || read == null || !ReferenceEquals(set, areas) || set.version != version
                     || scene != SceneManager.GetActiveScene())
                 {
+                    if (outcome == UiJobOutcome.Done)
+                        NotStarted(then);
                     RequestRepaint?.Invoke();
                     return;
                 }
                 // A calculation's own read is the scene as the calculation starts: a change during it does not mark it out of date.
-                TakeAreaScope(read, version, then == null && changes != hierarchyChanges, rooms);
+                // Its rooms are another matter: moved or renamed meanwhile, they are read again as the calculation starts, so
+                // the boxes it keeps for the draft are of the rooms it calculates.
+                bool changed = changes != hierarchyChanges;
+                TakeAreaScope(read, version, then == null && changed, then != null && changed ? null : rooms);
                 then?.Invoke();
             });
             var previous = areaScopeJob;
@@ -228,10 +236,19 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
+        // A calculation whose read was dropped (the areas forgotten, edited or another scene meanwhile) does not start: the
+        // status says so, not a button that did nothing.
+        void NotStarted(Action then)
+        {
+            if (then != null && IsActive)
+                SetStatus("The areas or the scene changed while they were read: nothing was started. Start it again.", false);
+        }
+
         // Another of the tab's jobs starts now, or once the view's read of the areas in flight is over (it is short): the strip
         // holds one job at a time, and a read cancelled for it would leave the job waiting for its end anyway.
         // A start left waiting is dropped when the tab is left or the window closes meanwhile (DropDeferredStarts): leaving
-        // cancels the read, and its end must not start work behind a tab the user left or a window that is gone.
+        // cancels the read, and its end must not start work behind a tab the user left or a window that is gone; and when
+        // another scene is active by then.
         internal void AfterAreaRead(Action start)
         {
             var reading = areaScopeJob;
@@ -241,9 +258,11 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             int asked = deferredStarts;
+            var scene = SceneManager.GetActiveScene();
             reading.Then((outcome, error) =>
             {
-                if (asked == deferredStarts)
+                // Asked in another scene than the one now active: what it would start is not the scene the user asked about.
+                if (asked == deferredStarts && IsActive && scene == SceneManager.GetActiveScene())
                     start();
             });
         }

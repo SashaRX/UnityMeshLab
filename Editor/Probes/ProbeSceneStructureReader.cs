@@ -56,11 +56,13 @@ namespace SashaRX.UnityMeshLab
                 if (root == null || !root.activeSelf || root.transform == reference)
                     continue;
                 float done = index / (float)roots.Length;
-                int rootNode = Add(root.transform, -1);
+                var rootTransform = root.transform;
+                int rootNode = Add(rootTransform, -1);
                 yield return done;
-                if (rootNode < 0 || Leaf(Result.Nodes[rootNode]))
+                // Destroyed during the step: the other roots are read on.
+                if (rootTransform == null || rootNode < 0 || Leaf(Result.Nodes[rootNode]))
                     continue;
-                using (var below = Below(root.transform, rootNode))
+                using (var below = Below(rootTransform, rootNode))
                 {
                     while (below.MoveNext())
                         yield return done;
@@ -71,24 +73,33 @@ namespace SashaRX.UnityMeshLab
         // What lies under a root's node, an object a step.
         IEnumerator<float> Below(Transform root, int rootNode)
         {
-            // Each level of the walk: an object's node and the next of its children to read.
-            var stack = new Stack<(Transform parent, int node, int next)>();
-            stack.Push((root, rootNode, 0));
+            // Each level of the walk: an object's node, its children as they stood when it was reached (a child deleted between
+            // two steps shifts no sibling out of the walk) and the next of them to read.
+            var stack = new Stack<(int node, Transform[] children, int next)>();
+            stack.Push((rootNode, Children(root), 0));
             while (stack.Count > 0)
             {
-                var (parent, node, next) = stack.Pop();
-                // Destroyed between two steps: what lies under it is gone with it.
-                if (parent == null || next >= parent.childCount)
+                var (node, children, next) = stack.Pop();
+                if (next >= children.Length)
                     continue;
-                stack.Push((parent, node, next + 1));
-                var child = parent.GetChild(next);
-                if (!child.gameObject.activeSelf)
+                stack.Push((node, children, next + 1));
+                var child = children[next];
+                // Destroyed between two steps: what lies under it is gone with it.
+                if (child == null || !child.gameObject.activeSelf)
                     continue;
                 int childNode = Add(child, node);
                 if (childNode >= 0 && !Leaf(Result.Nodes[childNode]))
-                    stack.Push((child, childNode, 0));
+                    stack.Push((childNode, Children(child), 0));
                 yield return 0f;
             }
+        }
+
+        static Transform[] Children(Transform parent)
+        {
+            var children = new Transform[parent.childCount];
+            for (int i = 0; i < children.Length; i++)
+                children[i] = parent.GetChild(i);
+            return children;
         }
 
         // Nothing under it is read: a model's parts are counted into it, and open ground is the open space's.
