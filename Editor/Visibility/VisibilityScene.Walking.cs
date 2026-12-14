@@ -406,7 +406,7 @@ namespace SashaRX.UnityMeshLab
                             var level = CaptureLevel(each, astarType, local, unwalkable, named => source = named);
                             while (level.MoveNext()) yield return progress;
                         }
-                        // Every level's unwalkable part stays out of parkour, also one from a scene that adds no floors of its own.
+                        // Every level's unwalkable part is climbed onto only, also one from a scene that adds no floors of its own.
                         climbingUnwalkable.AddRange(unwalkable);
                         bool built = false;
                         // Everything a NavMesh built from the colliders walks, reached or not: what parkour climbs onto.

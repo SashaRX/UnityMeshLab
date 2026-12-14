@@ -121,12 +121,44 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void FloorOnTheUnwalkableSectorIsNotClimbedOnto()
+        public void ARaisedFloorOnTheUnwalkableSectorIsClimbedOnto()
         {
+            // A container's floor on a truck's bed: a bot's graph marks it unwalkable, a player vaults onto it.
             var top = Quad(10.6f, 4, 11.8f, 6, 1.5f);
             var unwalkable = new List<ProbeTriangle>(Quad(10.6f, 4, 11.8f, 6, 1.5f));
-            Assert.IsEmpty(VisibilityScene.Climbed(Built(top), Street(), Reach(), null, unwalkable),
-                "What the level's author made unwalkable stays out, climbed onto or not.");
+            var climbed = VisibilityScene.Climbed(Built(top), Street(), Reach(), null, unwalkable);
+            Assert.IsNotEmpty(climbed, "A floor 1.5 m up is climbed onto, unwalkable for bots or not.");
+            Assert.IsTrue(climbed.TrueForAll(t => t.Center.y > 1f), "The street is not added again.");
+        }
+
+        [Test]
+        public void AnUnwalkableFloorWithinAStepIsLeftOut()
+        {
+            // Ground the author fenced off, 0.3 m over the street (under UnwalkableClimb): no climb, so it stays out.
+            var yard = Quad(10.6f, 4, 14, 8, .3f);
+            var unwalkable = new List<ProbeTriangle>(Quad(10.6f, 4, 14, 8, .3f));
+            Assert.IsEmpty(VisibilityScene.Climbed(Built(yard), Street(), Reach(), null, unwalkable));
+        }
+
+        [Test]
+        public void AnUnwalkableFloorIsNeitherJumpedNorDroppedOnto()
+        {
+            // A roof climbed onto, then a lower unwalkable floor beyond: only a climb up reaches the unwalkable part.
+            var roof = Quad(10.6f, 4, 12, 6, 1.8f);
+            var lower = Quad(13, 4, 15, 6, .9f);
+            var unwalkable = new List<ProbeTriangle>(Quad(13, 4, 15, 6, .9f));
+            var climbed = VisibilityScene.Climbed(Built(roof, lower), Street(), Reach(climb: 2f), null, unwalkable);
+            Assert.IsTrue(climbed.Exists(t => t.Center.y > 1.5f), "The roof is climbed onto.");
+            Assert.IsFalse(climbed.Exists(t => Mathf.Abs(t.Center.y - .9f) < .05f), "The unwalkable floor below it is not dropped onto.");
+        }
+
+        [Test]
+        public void TheUnwalkableFloorNextToAWalkedOneStaysOut()
+        {
+            // Unwalkable ground beside the street at its own height never joins the street's piece.
+            var beside = Quad(10, 0, 14, 10);
+            var unwalkable = new List<ProbeTriangle>(Quad(10.5f, 0, 14, 10));
+            Assert.IsEmpty(VisibilityScene.Climbed(Built(beside), Street(), Reach(), null, unwalkable));
         }
 
         [Test]

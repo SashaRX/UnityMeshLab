@@ -31,7 +31,8 @@ namespace SashaRX.UnityMeshLab
         // The most files kept: the oldest go first.
         const int MaxFiles = 12;
         const int Magic = 0x4B4C5756; // "VWLK"
-        const int Version = 3;
+        // 4: parkour climbs onto a raised floor of the unwalkable part (VisibilityScene.UnwalkableClimb).
+        const int Version = 4;
 
         static readonly Dictionary<string, VisibilityWalking> Memory = new Dictionary<string, VisibilityWalking>();
         static string folder;
