@@ -182,7 +182,8 @@ namespace SashaRX.UnityMeshLab
 
             drawing = true;
             usedBlocks = 0;
-            encodeUntil = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(EncodeSeconds * System.Diagnostics.Stopwatch.Frequency);
+            encodeTicks = 0;
+            encodedThisFrame = 0;
             encodeDeferred = false;
             lineRibbons.Repaint = RequestRepaint;
             lineRibbons.Prune();
@@ -862,10 +863,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The share of a frame spent making encodings: past it the rest show neutral grey and come in the
-        /// frames after (a level's 18,493 masks encoded in one frame held it 400–600 ms).</summary>
+        /// frames after (a level's 18,493 masks encoded in one frame held it 400–600 ms). Only the encoding is
+        /// counted, never the drawing of the meshes already encoded, and a frame always makes at least one, so
+        /// every mesh comes in however long the frame's drawing takes.</summary>
         internal const double EncodeSeconds = 0.008;
-        long encodeUntil;
+        long encodeTicks;
+        int encodedThisFrame;
         bool encodeDeferred;
+
+        bool EncodeBudgetSpent =>
+            encodedThisFrame > 0 && encodeTicks > (long)(EncodeSeconds * System.Diagnostics.Stopwatch.Frequency);
 
         // A clone carrying the mode's data as vertex colours, cached per (mesh, mode).
         Mesh Encoded(Mesh mesh, Shading mode)
@@ -880,14 +887,21 @@ namespace SashaRX.UnityMeshLab
                 Object.DestroyImmediate(cached);
             }
             else if (ReferenceEquals(cached, null) && encodedCache.ContainsKey(key)) return null;   // the mesh lacks the mode's data
-            if (drawing && System.Diagnostics.Stopwatch.GetTimestamp() > encodeUntil) { encodeDeferred = true; return null; }
-            var colors = EncodeColors(mesh, mode);
-            if (colors == null) { encodedCache[key] = null; return null; }
-            var clone = Object.Instantiate(mesh);
-            clone.name = mesh.name + "_" + mode; clone.hideFlags = HideFlags.HideAndDontSave;
-            clone.colors32 = colors;
-            encodedCache[key] = clone;
-            return clone;
+            if (drawing && EncodeBudgetSpent) { encodeDeferred = true; return null; }
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            try {
+                var colors = EncodeColors(mesh, mode);
+                if (colors == null) { encodedCache[key] = null; return null; }
+                var clone = Object.Instantiate(mesh);
+                clone.name = mesh.name + "_" + mode; clone.hideFlags = HideFlags.HideAndDontSave;
+                clone.colors32 = colors;
+                encodedCache[key] = clone;
+                return clone;
+            }
+            finally {
+                encodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                ++encodedThisFrame;
+            }
         }
 
         /// <summary>The colour encoding of a shading mode (null when the mesh lacks the
