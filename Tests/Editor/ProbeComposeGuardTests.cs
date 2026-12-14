@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var before = new ProbeComposeState(Point(.09f, sky: .3f));
             var after = new ProbeComposeState(Point(.12f, sky: .27f));
             Assert.Less(after.Score, before.Score, "negative control: the old maximum-score guard accepts this change");
-            Assert.AreEqual(ProbeComposeHarm.Leak, ProbeComposeGuard.Harm(before, after, new ProbeOutdoorSettings()));
+            Assert.AreEqual(ProbeComposeHarms.Leak, ProbeComposeGuard.Harm(before, after, new ProbeOutdoorSettings()));
         }
 
         [Test]
@@ -30,7 +30,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var before = new ProbeComposeState(Point(.3f, sun: .2f));
             var after = new ProbeComposeState(Point(.27f, sun: .3f));
             Assert.Less(after.Score, before.Score);
-            Assert.AreEqual(ProbeComposeHarm.Sun, ProbeComposeGuard.Harm(before, after, new ProbeOutdoorSettings()));
+            Assert.AreEqual(ProbeComposeHarms.Sun, ProbeComposeGuard.Harm(before, after, new ProbeOutdoorSettings()));
         }
 
         [Test]
@@ -39,32 +39,32 @@ namespace SashaRX.UnityMeshLab.Tests
             var before = new ProbeComposeState(Point(.02f, sun: .75f, sky: .1f));
             var after = new ProbeComposeState(Point(.02f, sun: .65f, sky: .2f));
             Assert.Less(after.Score, before.Score);
-            Assert.AreEqual(ProbeComposeHarm.Sky, ProbeComposeGuard.Harm(before, after, new ProbeOutdoorSettings()));
+            Assert.AreEqual(ProbeComposeHarms.Sky, ProbeComposeGuard.Harm(before, after, new ProbeOutdoorSettings()));
         }
 
-        [TestCase(.125f, (int)ProbeComposeHarm.None)]
-        [TestCase(.14f, (int)ProbeComposeHarm.Leak)]
+        [TestCase(.125f, (int)ProbeComposeHarms.None)]
+        [TestCase(.14f, (int)ProbeComposeHarms.Leak)]
         public void ExistingLeakKeepsTheNormalizedPruneWorsenAllowance(float afterLeak, int expected)
         {
             var settings = new ProbeOutdoorSettings();
             Assert.AreEqual(.1f, settings.PruneWorsen);
-            Assert.AreEqual((ProbeComposeHarm)expected, ProbeComposeGuard.Harm(new ProbeComposeState(Point(.12f)), new ProbeComposeState(Point(afterLeak)), settings));
+            Assert.AreEqual((ProbeComposeHarms)expected, ProbeComposeGuard.Harm(new ProbeComposeState(Point(.12f)), new ProbeComposeState(Point(afterLeak)), settings));
         }
 
-        [TestCase(false, .10009f, (int)ProbeComposeHarm.None)]
-        [TestCase(false, .10011f, (int)ProbeComposeHarm.Leak)]
-        [TestCase(true, .10009f, (int)ProbeComposeHarm.Leak)]
-        [TestCase(true, .1f, (int)ProbeComposeHarm.None)]
+        [TestCase(false, .10009f, (int)ProbeComposeHarms.None)]
+        [TestCase(false, .10011f, (int)ProbeComposeHarms.Leak)]
+        [TestCase(true, .10009f, (int)ProbeComposeHarms.Leak)]
+        [TestCase(true, .1f, (int)ProbeComposeHarms.None)]
         public void CapsuleClassificationMatchesTheRoomReportWithoutRelaxingOrdinaryChecks(bool capsule, float leak, int expected)
         {
-            Assert.AreEqual((ProbeComposeHarm)expected, ProbeComposeGuard.Harm(new ProbeComposeState(Point(.09f, capsule: capsule)),
+            Assert.AreEqual((ProbeComposeHarms)expected, ProbeComposeGuard.Harm(new ProbeComposeState(Point(.09f, capsule: capsule)),
                 new ProbeComposeState(Point(leak, capsule: capsule)), new ProbeOutdoorSettings()));
         }
 
         [Test]
         public void CapsuleCheckDoesNotInventSunOrSkyRequirements()
         {
-            Assert.AreEqual(ProbeComposeHarm.None, ProbeComposeGuard.Harm(new ProbeComposeState(Point(.05f, capsule: true)),
+            Assert.AreEqual(ProbeComposeHarms.None, ProbeComposeGuard.Harm(new ProbeComposeState(Point(.05f, capsule: true)),
                 new ProbeComposeState(Point(.05f, sun: 1f, sky: 1f, capsule: true)), new ProbeOutdoorSettings()));
         }
 
@@ -75,9 +75,9 @@ namespace SashaRX.UnityMeshLab.Tests
             point.user = "vehicle";
             var before = new ProbeComposeState(point);
             point.sunError = point.skyError = 1f;
-            Assert.AreEqual(ProbeComposeHarm.None, ProbeComposeGuard.Harm(before, new ProbeComposeState(point), new ProbeOutdoorSettings()));
+            Assert.AreEqual(ProbeComposeHarms.None, ProbeComposeGuard.Harm(before, new ProbeComposeState(point), new ProbeOutdoorSettings()));
             point.leak = .2f;
-            Assert.AreEqual(ProbeComposeHarm.Leak, ProbeComposeGuard.Harm(before, new ProbeComposeState(point), new ProbeOutdoorSettings()));
+            Assert.AreEqual(ProbeComposeHarms.Leak, ProbeComposeGuard.Harm(before, new ProbeComposeState(point), new ProbeOutdoorSettings()));
         }
 
         [Test]
@@ -86,11 +86,11 @@ namespace SashaRX.UnityMeshLab.Tests
             var point = Point(.05f);
             var before = new ProbeComposeState(point);
             point.inside = false;
-            Assert.AreEqual(ProbeComposeHarm.Coverage, ProbeComposeGuard.Harm(before, new ProbeComposeState(point), new ProbeOutdoorSettings()));
+            Assert.AreEqual(ProbeComposeHarms.Coverage, ProbeComposeGuard.Harm(before, new ProbeComposeState(point), new ProbeOutdoorSettings()));
             var outside = new ProbeComposeState(point);
             point.inside = true;
             point.leak = .5f;
-            Assert.AreEqual(ProbeComposeHarm.None, ProbeComposeGuard.Harm(outside, new ProbeComposeState(point), new ProbeOutdoorSettings()),
+            Assert.AreEqual(ProbeComposeHarms.None, ProbeComposeGuard.Harm(outside, new ProbeComposeState(point), new ProbeOutdoorSettings()),
                 "new coverage is not rejected for a nonexistent old measurement");
         }
 
@@ -98,7 +98,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(float.PositiveInfinity)]
         public void InvalidNewMeasurementIsNeverAccepted(float invalid)
         {
-            Assert.AreEqual(ProbeComposeHarm.Leak, ProbeComposeGuard.Harm(new ProbeComposeState(Point(.05f)),
+            Assert.AreEqual(ProbeComposeHarms.Leak, ProbeComposeGuard.Harm(new ProbeComposeState(Point(.05f)),
                 new ProbeComposeState(Point(invalid)), new ProbeOutdoorSettings()));
         }
 
@@ -108,7 +108,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var point = Point(.05f);
             var before = new ProbeComposeState(point);
             point.leak = .2f;
-            var changes = new[] { new ProbeComposeChange(point, before, new ProbeComposeState(point), ProbeComposeHarm.Leak) };
+            var changes = new[] { new ProbeComposeChange(point, before, new ProbeComposeState(point), ProbeComposeHarms.Leak) };
             var a = new ProbeCandidate { position = Vector3.right };
             var b = new ProbeCandidate { position = Vector3.up };
             var kept = new HashSet<ProbeCandidate> { a, b };
@@ -126,7 +126,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var b = new ProbeCandidate { position = Vector3.up };
             point.corners[0] = a.position;
             var kept = new HashSet<ProbeCandidate> { a, b };
-            var changes = new[] { new ProbeComposeChange(point, before, new ProbeComposeState(point), ProbeComposeHarm.Leak) };
+            var changes = new[] { new ProbeComposeChange(point, before, new ProbeComposeState(point), ProbeComposeHarms.Leak) };
             CollectionAssert.AreEquivalent(new[] { a }, ProbeComposeGuard.TakeBack(changes, kept, false));
             CollectionAssert.AreEquivalent(kept, ProbeComposeGuard.TakeBack(changes, kept, true));
             Assert.IsEmpty(ProbeComposeGuard.TakeBack(Array.Empty<ProbeComposeChange>(), kept, true));
@@ -170,7 +170,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var changes = ProbeComposeGuard.Changes(retained, settings, false, round);
             Assert.AreEqual(1, changes.Count, "the cumulative trial still violates the original round's guard");
             Assert.AreEqual(.2f, changes[0].Before.Leak);
-            Assert.AreEqual(ProbeComposeHarm.Leak, changes[0].Harm);
+            Assert.AreEqual(ProbeComposeHarms.Leak, changes[0].Harm);
         }
 
         [Test]

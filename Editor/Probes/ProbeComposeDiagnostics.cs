@@ -7,7 +7,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [Flags]
-    internal enum ProbeComposeHarm { None = 0, Coverage = 1, Leak = 2, Sun = 4, Sky = 8 }
+    internal enum ProbeComposeHarms { None = 0, Coverage = 1, Leak = 2, Sun = 4, Sky = 8 }
 
     // Keep each error, not only their maximum: a new leak must not hide behind an existing sky error.
     internal readonly struct ProbeComposeState
@@ -41,9 +41,9 @@ namespace SashaRX.UnityMeshLab
     {
         public readonly ProbeOutdoorOptimizer.Place Place;
         public readonly ProbeComposeState Before, After;
-        public readonly ProbeComposeHarm Harm;
+        public readonly ProbeComposeHarms Harm;
 
-        public ProbeComposeChange(ProbeOutdoorOptimizer.Place place, ProbeComposeState before, ProbeComposeState after, ProbeComposeHarm harm)
+        public ProbeComposeChange(ProbeOutdoorOptimizer.Place place, ProbeComposeState before, ProbeComposeState after, ProbeComposeHarms harm)
         {
             Place = place;
             Before = before;
@@ -61,20 +61,20 @@ namespace SashaRX.UnityMeshLab
     {
         private const float Pass = 1f + 1e-3f;
 
-        public static ProbeComposeHarm Harm(ProbeComposeState before, ProbeComposeState after, ProbeOutdoorSettings settings)
+        public static ProbeComposeHarms Harm(ProbeComposeState before, ProbeComposeState after, ProbeOutdoorSettings settings)
         {
             if (before.Inside && !after.Inside)
-                return ProbeComposeHarm.Coverage;
+                return ProbeComposeHarms.Coverage;
             if (!before.Inside || !after.Inside)
-                return ProbeComposeHarm.None;
+                return ProbeComposeHarms.None;
             // Room reports count leak > LeakTolerance exactly. Keep normal lighting checks' existing float slack, while
             // a capsule that was reported clean must not become a reported leak within that slack band.
             float leakPass = before.Capsule && after.Capsule ? 1f : Pass;
-            var harm = Worse(before.Leak, after.Leak, settings.LeakTolerance, settings.PruneWorsen, leakPass) ? ProbeComposeHarm.Leak : ProbeComposeHarm.None;
+            var harm = Worse(before.Leak, after.Leak, settings.LeakTolerance, settings.PruneWorsen, leakPass) ? ProbeComposeHarms.Leak : ProbeComposeHarms.None;
             if (before.ChecksLight && after.ChecksLight)
             {
-                if (Worse(before.Sun, after.Sun, settings.SunTolerance, settings.PruneWorsen)) harm |= ProbeComposeHarm.Sun;
-                if (Worse(before.Sky, after.Sky, settings.SkyTolerance, settings.PruneWorsen)) harm |= ProbeComposeHarm.Sky;
+                if (Worse(before.Sun, after.Sun, settings.SunTolerance, settings.PruneWorsen)) harm |= ProbeComposeHarms.Sun;
+                if (Worse(before.Sky, after.Sky, settings.SkyTolerance, settings.PruneWorsen)) harm |= ProbeComposeHarms.Sky;
             }
             return harm;
         }
@@ -98,12 +98,12 @@ namespace SashaRX.UnityMeshLab
                 var harm = Harm(prior, after, settings);
                 // Isolated replay cannot rebuild a rejected batch by accumulating several individually small worsenings.
                 // Keep the fresh baseline too: a point fixed by an earlier accepted support must not become bad again.
-                if (harm == ProbeComposeHarm.None && roundBefore != null && roundBefore.TryGetValue(pair.Key, out var original))
+                if (harm == ProbeComposeHarms.None && roundBefore != null && roundBefore.TryGetValue(pair.Key, out var original))
                 {
                     prior = original;
                     harm = Harm(prior, after, settings);
                 }
-                if (harm != ProbeComposeHarm.None)
+                if (harm != ProbeComposeHarms.None)
                     changes.Add(new ProbeComposeChange(pair.Key, prior, after, harm));
             }
             return changes;
