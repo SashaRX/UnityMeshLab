@@ -2293,17 +2293,22 @@ namespace SashaRX.UnityMeshLab
                     {
                         foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                             yield return step;
-                        // A place that passed and fails with the supports; one that failed before is weighed with the round
-                        // (ComposeBad): a support that repairs a room's points may move the light of one failing already.
+                        // A place that passed and fails with the supports, or that failed and fails worse by ComposeWorsen: a
+                        // support that repairs a room's points may move the light of one failing already a little.
                         var harmed = ComposeHeld.Where(place => place.Fails
                             && (before[place] <= 1f + 1e-3f || place.score > before[place] + _settings.ComposeWorsen)).ToList();
-                        if (harmed.Count == 0 || kept.Count == 0)
+                        // A support that leaves as many of its own points failing repairs none of them; it only moves which
+                        // tetrahedra they fall in. It goes back in the same loop: taking it out moves the tetrahedra again, and
+                        // the places held are measured once more before the round stays.
+                        var idle = new HashSet<ProbeCandidate>(kept.Where(support => groupOf[support].Count(point => point.Fails) >= groupOf[support].Count));
+                        if (harmed.Count == 0 && idle.Count == 0 || kept.Count == 0)
                             break;
-                        var back = pass < _settings.PrunePutBacks
+                        var back = harmed.Count == 0 ? new HashSet<ProbeCandidate>()
+                            : pass < _settings.PrunePutBacks
                             ? new HashSet<ProbeCandidate>(harmed.SelectMany(place => place.corners).Where(fresh.Contains)
                                 .SelectMany(corner => kept.Where(support => support.position == corner)))
                             : new HashSet<ProbeCandidate>(kept);
-                        if (back.Count == 0)
+                        if (back.Count == 0 && idle.Count == 0)
                             break;
                         foreach (var support in back)
                         {
@@ -2316,22 +2321,15 @@ namespace SashaRX.UnityMeshLab
                             kept.Remove(support);
                             SupportsTakenBack++;
                         }
-                        pass++;
-                    }
-                    // A support that leaves as many of its own points failing repairs none of them; it only moves which
-                    // tetrahedra they fall in.
-                    var idle = kept.Where(support => groupOf[support].Count(point => point.Fails) >= groupOf[support].Count).ToList();
-                    if (idle.Count > 0)
-                    {
-                        foreach (var support in idle)
+                        foreach (var support in idle.Where(kept.Contains))
                         {
                             ProbeCandidateGenerator.Reject(support, $"Taken back: as many of its {groupOf[support].Count} points failed with it "
                                 + $"(put for the probe at ({behind[support].x:0.##}, {behind[support].y:0.##}, {behind[support].z:0.##}))");
                             kept.Remove(support);
                             SupportsTakenBack++;
                         }
-                        foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
-                            yield return step;
+                        if (harmed.Count > 0)
+                            pass++;
                     }
                     if (kept.Count > 0 && ComposeBad(now) >= badBefore)
                     {
