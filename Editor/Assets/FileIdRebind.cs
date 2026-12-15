@@ -120,6 +120,8 @@ namespace SashaRX.UnityMeshLab
             var pending = new Queue<(string guid, HashSet<long> ids)>();
             pending.Enqueue((guid, new HashSet<long>(dropped)));
             var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+            var known = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+            Func<string, ICollection<long>> objectsOf = g => ObjectIdsOf(g, known);
             while (pending.Count > 0)
             {
                 var (source, ids) = pending.Dequeue();
@@ -128,23 +130,59 @@ namespace SashaRX.UnityMeshLab
                 if (ids.Count == 0) continue;
                 seen.UnionWith(ids);
                 foreach (string file in files)
-                    DropFile(file, source, ids, texts, changed, lost, pending, read);
+                    DropFile(file, source, ids, texts, changed, lost, pending, read, objectsOf);
             }
             return lost;
         }
 
         static void DropFile(string file, string source, HashSet<long> ids, Dictionary<string, string> texts, HashSet<string> changed,
-            Dictionary<string, Dropped> lost, Queue<(string guid, HashSet<long> ids)> pending, ProjectFiles read)
+            Dictionary<string, Dropped> lost, Queue<(string guid, HashSet<long> ids)> pending, ProjectFiles read,
+            Func<string, ICollection<long>> objectsOf)
         {
             if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
             if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) return;
             if (!lost.TryGetValue(file, out var count)) lost[file] = count = new Dropped();
-            string after = Drop(text, source, ids, count, out var gone);
+            string after = Drop(text, source, ids, count, objectsOf, out var gone);
             texts[file] = after;
             if (after != text) changed.Add(file);
             if (gone.Count == 0 || !file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) return;
             string fileGuid = read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file);
             if (!string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, gone));
+        }
+
+        // Every object the asset with GUID guid holds, by the IDs it names them by: a prefab's documents and, through each
+        // instance in it, the objects of the asset nested there (which have no document of their own unless overridden); a
+        // model's (or a binary asset's) objects as Unity numbers them. What an instance of it deleted from a file takes
+        // along. Read once per asset; main thread (Unity is asked for the path and a model's objects).
+        static HashSet<long> ObjectIdsOf(string guid, Dictionary<string, HashSet<long>> known)
+        {
+            if (known.TryGetValue(guid, out var ids)) return ids;
+            // Set before the walk: a prefab never holds itself, and a broken project's loop ends here.
+            known[guid] = ids = new HashSet<long>();
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return ids;
+            // From disk: the files are written only after every drop, so this is the text the instances' IDs were made of.
+            string text = path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ? File.ReadAllText(path) : null;
+            if (text != null && IsText(text))
+            {
+                var lines = new List<string>(text.Split('\n'));
+                var inString = StringLines(lines);
+                foreach (var doc in ReadDocs(lines, inString))
+                {
+                    ids.Add(doc.id);
+                    if (doc.type != PrefabInstanceClass) continue;
+                    string nested = NestedSource(lines, inString, doc);
+                    if (nested == null) continue;
+                    foreach (long id in ObjectIdsOf(nested, known)) ids.Add((doc.id ^ id) & InstanceMask);
+                }
+            }
+            else
+            {
+                foreach (var obj in AssetDatabase.LoadAllAssetsAtPath(path))
+                    if (obj != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out string _, out long local)) ids.Add(local);
+            }
+            ids.Remove(0);
+            return ids;
         }
 
         static void RewriteFile(string file, string source, IReadOnlyDictionary<long, long> map, Dictionary<string, string> texts,

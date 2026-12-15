@@ -85,13 +85,23 @@ namespace SashaRX.UnityMeshLab
         /// built on this one loses in turn. Pure text; any thread.
         /// </summary>
         internal static string Drop(string text, string source, ICollection<long> removed, Dropped count, out HashSet<long> gone)
+            => Drop(text, source, removed, count, null, out gone);
+
+        /// <summary>
+        /// As above; <paramref name="objectsOf"/> answers, by an asset's GUID, the IDs of every object the asset holds (those
+        /// of the prefabs nested in it as it names them): a nested instance deleted from the file takes them with it, under
+        /// the IDs this file gives them, which have no document of their own here (a reference or override of one is
+        /// dropped as of a removed object). Null: only the objects with a document leave.
+        /// </summary>
+        internal static string Drop(string text, string source, ICollection<long> removed, Dropped count,
+            Func<string, ICollection<long>> objectsOf, out HashSet<long> gone)
         {
             if (removed == null || removed.Count == 0 || text.IndexOf(source, StringComparison.Ordinal) < 0)
             {
                 gone = new HashSet<long>();
                 return text;
             }
-            var pass = new DropPass(text, source, removed, count);
+            var pass = new DropPass(text, source, removed, count) { objectsOf = objectsOf };
             pass.Instances();
             pass.Subtrees();
             pass.Clear();
@@ -115,6 +125,7 @@ namespace SashaRX.UnityMeshLab
             readonly ICollection<long> removed;
             readonly Dropped count;
             internal readonly HashSet<long> gone = new HashSet<long>();
+            internal Func<string, ICollection<long>> objectsOf;
 
             internal DropPass(string text, string source, ICollection<long> removed, Dropped count)
             {
@@ -166,16 +177,19 @@ namespace SashaRX.UnityMeshLab
                 count.added++;
             }
 
-            bool InstanceOf(Doc doc)
+            bool InstanceOf(Doc doc) => NestedSource(lines, inString, doc) == source;
+
+            // A deleted instance's objects that have no document here: every object of its asset, under this file's IDs.
+            void ImplicitObjects(Doc doc)
             {
-                // The document's own field, at its indent, never text in an override's value.
-                for (int i = doc.start + 1; i < doc.end; i++)
+                if (objectsOf == null || doc.type != PrefabInstanceClass) return;
+                string of = NestedSource(lines, inString, doc);
+                if (of == null) return;
+                foreach (long id in objectsOf(of))
                 {
-                    if (inString[i]) continue;
-                    var m = InstanceSource.Match(lines[i]);
-                    if (m.Success) return m.Groups[1].Value == source;
+                    long here = (doc.id ^ id) & InstanceMask;
+                    if (here != 0) gone.Add(here);
                 }
-                return false;
             }
 
             // What hangs on a gone object goes with it: a component on its GameObject, a child under its Transform, a
@@ -190,6 +204,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         doc.deleted = true;
                         gone.Add(doc.id);
+                        ImplicitObjects(doc);
                         if (doc.IsTransform && doc.gameObject != 0) gone.Add(doc.gameObject);
                         more = true;
                     }
@@ -370,6 +385,19 @@ namespace SashaRX.UnityMeshLab
                 else j++;
             }
             return -1;
+        }
+
+        // The GUID of the asset an instance document is of: the document's own field, at its indent, never text in an
+        // override's value. Null when it names none.
+        static string NestedSource(List<string> lines, bool[] inString, Doc doc)
+        {
+            for (int i = doc.start + 1; i < doc.end; i++)
+            {
+                if (inString[i]) continue;
+                var m = InstanceSource.Match(lines[i]);
+                if (m.Success) return m.Groups[1].Value;
+            }
+            return null;
         }
 
         // Whether a matched reference is a YAML value (a key's, a list entry's), not text inside a string value.

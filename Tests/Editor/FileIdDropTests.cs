@@ -359,5 +359,24 @@ LODGroup:
             Assert.AreEqual(prefix + kept, FileIdRebind.Drop(before, Model, new[] { 8L }, new FileIdRebind.Dropped(), out var gone));
             CollectionAssert.AreEquivalent(new[] { 1032L, 2048L, 2057L, 2058L }, gone);
         }
+
+        [Test]
+        public void ADeletedNestedInstanceTakesItsImplicitObjectsWithIt()
+        {
+            // The nested prefab's objects no override names have no document here: they leave by the IDs the instance
+            // gives them, and a reference to one is cleared as to any removed object.
+            string prefix = OneInstance(Model);
+            string before = prefix + "--- !u!1001 &2048\nPrefabInstance:\n  m_Modification:\n"
+                + "    m_TransformParent: {fileID: 1032}\n    m_Modifications: []\n"
+                + $"  m_SourcePrefab: {{fileID: 100100000, guid: {Other}, type: 3}}\n"
+                + "--- !u!114 &3000\nMonoBehaviour:\n  m_Target: {fileID: 2088}\n  m_Kept: {fileID: 3000}\n";
+            var asked = new List<string>();
+            string after = FileIdRebind.Drop(before, Model, new[] { 8L }, new FileIdRebind.Dropped(),
+                guid => { asked.Add(guid); return new[] { 40L, 41L }; }, out var gone);
+
+            Assert.AreEqual(prefix + "--- !u!114 &3000\nMonoBehaviour:\n  m_Target: {fileID: 0}\n  m_Kept: {fileID: 3000}\n", after);
+            CollectionAssert.AreEqual(new[] { Other }, asked);
+            CollectionAssert.AreEquivalent(new[] { 1032L, 2048L, 2048L ^ 40, 2048L ^ 41 }, gone);
+        }
     }
 }
