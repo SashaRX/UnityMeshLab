@@ -38,6 +38,8 @@ param(
     [string[]]$Labels = @('meshlab-unity', 'windows'),
     [string]$UnityPath = 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe',
     [string]$PowerShellVersion = '7.7.1',
+    # A job starts only when this much memory is available (one test run peaks near 3 GB).
+    [int]$MinAvailableMB = 6000,
     [switch]$NoStart
 )
 $ErrorActionPreference = 'Stop'
@@ -138,6 +140,27 @@ $computer = $env:COMPUTERNAME
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $taskFolder = '\GitHubRunners\'
 $labelList = $Labels -join ','
+
+# ---- job-started hook: wait for free memory ----
+# On a workstation the owner's own editors can take most of the RAM; a test run that starts then
+# gets allocation failures (xatlas returns no atlas) and fails tests that pass elsewhere. Each job
+# waits until the machine has MESHLAB_MIN_AVAILABLE_MB available, at most 45 minutes.
+$hook = Join-Path $Root 'hooks\wait-for-memory.ps1'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $hook) | Out-Null
+@'
+$need = [int]$env:MESHLAB_MIN_AVAILABLE_MB
+if ($need -le 0) { exit 0 }
+# Runners that pick up jobs at the same moment must not all see the same free memory.
+Start-Sleep -Seconds (Get-Random -Minimum 0 -Maximum 30)
+$deadline = (Get-Date).AddMinutes(45)
+while ($true) {
+    $available = [int](Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes
+    if ($available -ge $need) { Write-Output "Available memory $available MB (needs $need MB): starting."; exit 0 }
+    if ((Get-Date) -ge $deadline) { Write-Output "::warning::Only $available MB available after 45 minutes (needs $need MB); starting anyway."; exit 0 }
+    Write-Output "Available memory $available MB, waiting for $need MB..."
+    Start-Sleep -Seconds 30
+}
+'@ | Set-Content -LiteralPath $hook -Encoding ASCII
 $runnersRoot = Join-Path $Root 'runners'
 $registered = @(Invoke-Gh api "repos/$Repo/actions/runners" --paginate --jq '.runners[] | .name')
 
@@ -205,6 +228,9 @@ for ($n = 1; $n -le $Count; $n++) {
         "MESHLAB_POWERSHELL=$pwsh"
         # Generated test projects: a short path, since some transfer captures pass 260 characters under %TEMP%.
         "MESHLAB_WORK_ROOT=$(Join-Path $Root 'w')"
+        # Every job first waits for free memory (see the hook above).
+        "ACTIONS_RUNNER_HOOK_JOB_STARTED=$hook"
+        "MESHLAB_MIN_AVAILABLE_MB=$MinAvailableMB"
         ('PATH=' + (@($gitBin, (Split-Path -Parent $pwsh), $machinePath, $userPath) -join ';'))
     ) -join "`n"
     $envFile = Join-Path $dir '.env'
@@ -223,8 +249,16 @@ for ($n = 1; $n -le $Count; $n++) {
     Register-ScheduledTask -TaskPath $taskFolder -TaskName $name -Action $action -Trigger $trigger `
         -Settings $settings -Principal $principal -Description "GitHub Actions runner $name for $Repo" -Force | Out-Null
     $running = (Get-ScheduledTask -TaskPath $taskFolder -TaskName $name).State -eq 'Running'
-    if ($running -and $envChanged) {
-        # The runner reads .env only at start. Restarting cancels a job it is running: run this when idle.
+    $busy = @(Get-CimInstance Win32_Process -Filter "Name='Runner.Worker.exe'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    $pending = Join-Path $dir '.env.pending-restart'
+    if ($running -and $busy -and ($envChanged -or (Test-Path -LiteralPath $pending))) {
+        # Never cancel a job: write .env now, restart on a later run of this script when idle.
+        Write-Warning "$name is running a job; its new environment applies after a restart. Run this script again when it is idle."
+        Set-Content -LiteralPath $pending -Value '' -Encoding ASCII
+    } elseif ($running -and ($envChanged -or (Test-Path -LiteralPath $pending))) {
+        Remove-Item -LiteralPath $pending -ErrorAction SilentlyContinue
+        # The runner reads .env only at start.
         Write-Step "${name}: environment changed, restarting it"
         Stop-ScheduledTask -TaskPath $taskFolder -TaskName $name
         Get-CimInstance Win32_Process -Filter "Name='Runner.Listener.exe' OR Name='Runner.Worker.exe'" |
