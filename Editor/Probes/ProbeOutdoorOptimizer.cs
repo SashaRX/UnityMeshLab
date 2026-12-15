@@ -74,6 +74,23 @@ namespace SashaRX.UnityMeshLab
             // Over the tolerances. A little slack: a blend at a tolerance exactly (a place a quarter of the way between a
             // pair's probes) passes, whatever the float's last bit says.
             public bool Fails => score > 1f + 1e-3f;
+
+            // The last measure, to put back when the probes go back to what they were.
+            public Place Snapshot()
+            {
+                var copy = new Place();
+                copy.Restore(this);
+                return copy;
+            }
+
+            public void Restore(Place measured)
+            {
+                inside = measured.inside;
+                sunError = measured.sunError; skyError = measured.skyError; leak = measured.leak; score = measured.score;
+                sunBlend = measured.sunBlend;
+                leakHit = measured.leakHit; leakFace = measured.leakFace; leakSlab = measured.leakSlab; leakCorner = measured.leakCorner;
+                Array.Copy(measured.corners, corners, 4);
+            }
         }
 
         private const float LookupCell = 4f;
@@ -322,10 +339,11 @@ namespace SashaRX.UnityMeshLab
 
         // The same as steps: Unity's tetrahedralization on the main thread, the places on a worker; the editor stays alive
         // and the run can be cancelled while it measures.
-        private IEnumerable<string> MeasureSteps(IReadOnlyCollection<Vector3> probes, string stage, Action<Quality> done)
+        // only: the places to measure again, the others keep their last measure (their tetrahedra are known not to change).
+        private IEnumerable<string> MeasureSteps(IReadOnlyCollection<Vector3> probes, string stage, Action<Quality> done, Func<Place, bool> only = null)
         {
             int all = Tetrahedralize(probes, out var indices, out var positions);
-            var work = Task.Run(() => Evaluate(probes.Count, all, indices, positions), _cancel);
+            var work = Task.Run(() => Evaluate(probes.Count, all, indices, positions, only), _cancel);
             while (!work.IsCompleted)
                 yield return stage;
             done(work.GetAwaiter().GetResult());
@@ -343,7 +361,7 @@ namespace SashaRX.UnityMeshLab
             return all.Length;
         }
 
-        private Quality Evaluate(int own, int all, int[] indices, Vector3[] positions)
+        private Quality Evaluate(int own, int all, int[] indices, Vector3[] positions, Func<Place, bool> only = null)
         {
             var quality = new Quality { Probes = own, Places = Places.Count - Users };
             if (all < 4 || indices == null)
@@ -371,7 +389,8 @@ namespace SashaRX.UnityMeshLab
                 if ((i & 0xFF) == 0)
                     _cancel.ThrowIfCancellationRequested();
                 var place = Places[i];
-                MeasurePlace(place, indices, positions, lookup);
+                if (only == null || only(place))
+                    MeasurePlace(place, indices, positions, lookup);
                 if (place.user != null)
                 {
                     place.score = place.inside ? 0f : float.PositiveInfinity;
@@ -399,7 +418,8 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var check in RoomChecks)
             {
-                MeasurePlace(check, indices, positions, lookup);
+                if (only == null || only(check))
+                    MeasurePlace(check, indices, positions, lookup);
                 quality.RoomPlaces++;
                 if (check.Fails) quality.RoomBad++;
             }
@@ -409,7 +429,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if ((quality.RoomPoints & 0xFF) == 0)
                         _cancel.ThrowIfCancellationRequested();
-                    MeasurePlace(point, indices, positions, lookup);
+                    if (only == null || only(point))
+                        MeasurePlace(point, indices, positions, lookup);
                     quality.RoomPoints++;
                     if (point.Fails) quality.RoomPointsBad++;
                 }
@@ -417,7 +438,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if ((quality.RoomCapsules & 0xFF) == 0)
                         _cancel.ThrowIfCancellationRequested();
-                    MeasurePlace(point, indices, positions, lookup);
+                    if (only == null || only(point))
+                        MeasurePlace(point, indices, positions, lookup);
                     quality.RoomCapsules++;
                     if (!point.inside) quality.RoomCapsulesOutside++;
                     else if (point.leak > _settings.LeakTolerance) quality.RoomCapsulesLeaking++;
@@ -487,6 +509,19 @@ namespace SashaRX.UnityMeshLab
                 return geometry.Ray(from, direction, distance, out hit, barrier);
             others ??= barrier == null ? source => !own.Contains(source) : source => !own.Contains(source) && barrier.Accepts(source);
             return geometry.Ray(from, direction, distance, out hit, others);
+        }
+
+        // Whether p stands in the sphere through a tetrahedron's corners (a little over it: a probe on the sphere may or
+        // may not change the tetrahedron, so it counts as in).
+        internal static bool InCircumsphere(Vector3[] t, Vector3 p)
+        {
+            Vector3 a = t[1] - t[0], b = t[2] - t[0], c = t[3] - t[0];
+            float det = 2f * Vector3.Dot(a, Vector3.Cross(b, c));
+            if (Mathf.Abs(det) < 1e-9f)
+                return true;
+            var center = (a.sqrMagnitude * Vector3.Cross(b, c) + b.sqrMagnitude * Vector3.Cross(c, a) + c.sqrMagnitude * Vector3.Cross(a, b)) / det;
+            float r2 = center.sqrMagnitude;
+            return (p - t[0] - center).sqrMagnitude <= r2 * (1f + 1e-3f) + 1e-4f;
         }
 
         private static void ResetMeasurement(Place place)
@@ -1987,10 +2022,17 @@ namespace SashaRX.UnityMeshLab
                         _cancel.ThrowIfCancellationRequested();
                         before = ComposeBefore();
                         int singleBefore = now.RoomPointsBad;
+                        var nowBefore = now;
+                        // One probe put into a Delaunay tetrahedralization changes only the tetrahedra whose circumsphere holds it
+                        // (and a place outside the hull may come in): those places are measured again, the rest keep theirs, and
+                        // taking it back out restores exactly them.
+                        var site = support.position;
+                        var cavity = ComposeGuarded.Where(place => !place.inside || InCircumsphere(place.corners, site))
+                            .ToDictionary(place => place, place => place.Snapshot());
                         support.status = ProbeCandidateStatus.Accepted;
                         support.check = null;
                         SupportsIsolatedRetried++;
-                        foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
+                        foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality, cavity.ContainsKey))
                             yield return step;
                         var harmed = ProbeComposeGuard.Changes(before, _settings, ComposeTrace != null, roundBefore);
                         if (harmed.Count == 0 && now.RoomPointsBad < singleBefore)
@@ -2008,8 +2050,9 @@ namespace SashaRX.UnityMeshLab
                             TraceCompose(round, 0, "individual", "rejected", why, singleBefore, now.RoomPointsBad,
                                 1, support, behind[support], queue.Tries(behind[support]), harmed);
                             // Restore the measurements as well as the accepted set before testing the next support.
-                            foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
-                                yield return step;
+                            foreach (var pair in cavity)
+                                pair.Key.Restore(pair.Value);
+                            now = nowBefore;
                         }
                     }
                 done(now, kept);
@@ -2042,13 +2085,20 @@ namespace SashaRX.UnityMeshLab
                 yield return ComposeStage;
             RoomPoints = read.GetAwaiter().GetResult();
             if (RoomPoints.Count == 0)
-            {
                 ComposeStopReason = "no-room-points";
+            if (RoomPoints.Count == 0 && ComposeChecks.Count == 0)
                 yield break;
-            }
             _composing = true;
             try
             {
+                // No point round the rooms to search supports for, but the rooms' capsules to check: the final set is still
+                // measured, so they are reported as for any set.
+                if (RoomPoints.Count == 0)
+                {
+                    foreach (string step in MeasureSteps(Positions(candidates), FinalCheckStage, Curve.Add))
+                        yield return step;
+                    yield break;
+                }
                 Quality now = default;
                 foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                     yield return step;

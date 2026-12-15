@@ -42,14 +42,20 @@ namespace SashaRX.UnityMeshLab
         public readonly ProbeOutdoorOptimizer.Place Place;
         public readonly ProbeComposeState Before, After;
         public readonly ProbeComposeHarms Harm;
+        // Which measure Before is: "fresh" (just before this trial) or "round-start" (before the round's first trial).
+        public readonly string Baseline;
 
-        public ProbeComposeChange(ProbeOutdoorOptimizer.Place place, ProbeComposeState before, ProbeComposeState after, ProbeComposeHarms harm)
+        public ProbeComposeChange(ProbeOutdoorOptimizer.Place place, ProbeComposeState before, ProbeComposeState after, ProbeComposeHarms harm,
+            string baseline = FreshBaseline)
         {
             Place = place;
             Before = before;
             After = after;
             Harm = harm;
+            Baseline = baseline;
         }
+
+        public const string FreshBaseline = "fresh", RoundStartBaseline = "round-start";
 
         public string Describe() => string.Format(CultureInfo.InvariantCulture,
             "{0} at ({1:0.###}, {2:0.###}, {3:0.###}){4}: inside {5}->{6}, leak {7:0.#####}->{8:0.#####}, sun {9:0.#####}->{10:0.#####}, sky {11:0.#####}->{12:0.#####}",
@@ -94,17 +100,19 @@ namespace SashaRX.UnityMeshLab
             foreach (var pair in before)
             {
                 var after = new ProbeComposeState(pair.Key, corners);
-                var prior = pair.Value;
-                var harm = Harm(prior, after, settings);
+                var fresh = Harm(pair.Value, after, settings);
                 // Isolated replay cannot rebuild a rejected batch by accumulating several individually small worsenings.
                 // Keep the fresh baseline too: a point fixed by an earlier accepted support must not become bad again.
-                if (harm == ProbeComposeHarms.None && roundBefore != null && roundBefore.TryGetValue(pair.Key, out var original))
-                {
-                    prior = original;
-                    harm = Harm(prior, after, settings);
-                }
-                if (harm != ProbeComposeHarms.None)
-                    changes.Add(new ProbeComposeChange(pair.Key, prior, after, harm));
+                var round = ProbeComposeHarms.None;
+                ProbeComposeState original = default;
+                if (roundBefore != null && roundBefore.TryGetValue(pair.Key, out original) && (fresh == ProbeComposeHarms.None || corners))
+                    round = Harm(original, after, settings);
+                if (fresh != ProbeComposeHarms.None)
+                    changes.Add(new ProbeComposeChange(pair.Key, pair.Value, after, fresh));
+                // A harm by either measure takes the trial back, as before; with the trace on (corners) both comparisons are
+                // recorded, each with its own Before, not only the first that found one.
+                if (round != ProbeComposeHarms.None)
+                    changes.Add(new ProbeComposeChange(pair.Key, original, after, round, ProbeComposeChange.RoundStartBaseline));
             }
             return changes;
         }
@@ -159,7 +167,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class ProbeComposePointDiagnostic
     {
         public Vector3 position;
-        public string zone, kind, cause;
+        public string zone, kind, cause, baseline;
         public bool insideBefore, insideAfter;
         public string scoreBefore, scoreAfter, leakBefore, leakAfter, sunBefore, sunAfter, skyBefore, skyAfter;
         public Vector3[] cornersBefore, cornersAfter;
@@ -171,7 +179,7 @@ namespace SashaRX.UnityMeshLab
         {
             position = change.Place.position, zone = change.Place.zone,
             kind = change.Place.leakOnly ? "room-capsule" : change.Place.user != null ? "receiver" : "lighting-check",
-            cause = change.Harm.ToString(), insideBefore = change.Before.Inside, insideAfter = change.After.Inside,
+            cause = change.Harm.ToString(), baseline = change.Baseline, insideBefore = change.Before.Inside, insideAfter = change.After.Inside,
             scoreBefore = Number(change.Before.Score), scoreAfter = Number(change.After.Score),
             leakBefore = change.Before.Inside ? Number(change.Before.Leak) : null, leakAfter = change.After.Inside ? Number(change.After.Leak) : null,
             sunBefore = change.Before.Inside ? Number(change.Before.Sun) : null, sunAfter = change.After.Inside ? Number(change.After.Sun) : null,

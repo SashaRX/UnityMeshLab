@@ -223,10 +223,11 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertZones(fixture, independent, independent, trace, settings.LeakTolerance);
         }
 
-        // Both supports occur in the victim's changed tetrahedron, but only A harms it. Taking both back from their common
+        // The geometry the one-by-one replay rests on, measured by the influences alone (not through ValidateCompose): both
+        // supports occur in the victim's changed tetrahedron, but only A harms it, so taking both back from their common
         // tetrahedron would discard safe B. These coordinates are a synthetic geometric counterexample, not scene data.
         [Test]
-        public void ASharedTetrahedronDoesNotMakeBothSupportsHarmful()
+        public void InASharedTetrahedronOnlyOneOfTwoSupportsHarmsTheNeighbour()
         {
             var scene = new ProbeTestGeometry(Matrix4x4.identity);
             int slab = scene.Source("SyntheticSlab", true, "Slab", 40f, .3f);

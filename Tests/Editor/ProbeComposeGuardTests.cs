@@ -15,6 +15,34 @@ namespace SashaRX.UnityMeshLab.Tests
                 score = Math.Max(leak / .1f, Math.Max(sun / .25f, sky / .15f)), leakOnly = capsule,
             };
 
+        // A trial harms a point by both measures (since the trial before it and since the round's start): the trial goes back
+        // either way; with the trace on both comparisons are recorded, each with its own Before; with it off, the fresh one.
+        [Test]
+        public void TheTraceRecordsTheRoundStartComparisonBesideTheFreshOne()
+        {
+            var point = Point(.3f);
+            var fresh = new Dictionary<ProbeOutdoorOptimizer.Place, ProbeComposeState> { [point] = new ProbeComposeState(Point(.05f)) };
+            var roundStart = new Dictionary<ProbeOutdoorOptimizer.Place, ProbeComposeState> { [point] = new ProbeComposeState(Point(.02f)) };
+            var settings = new ProbeOutdoorSettings();
+
+            var traced = ProbeComposeGuard.Changes(fresh, settings, true, roundStart);
+            Assert.AreEqual(2, traced.Count);
+            Assert.AreEqual(ProbeComposeChange.FreshBaseline, traced[0].Baseline);
+            Assert.AreEqual(.05f, traced[0].Before.Leak, 1e-6f);
+            Assert.AreEqual(ProbeComposeChange.RoundStartBaseline, traced[1].Baseline);
+            Assert.AreEqual(.02f, traced[1].Before.Leak, 1e-6f);
+
+            var plain = ProbeComposeGuard.Changes(fresh, settings, false, roundStart);
+            Assert.AreEqual(1, plain.Count, "the acceptance rule is the same: one harm is enough");
+            Assert.AreEqual(ProbeComposeChange.FreshBaseline, plain[0].Baseline);
+
+            // Harmless since the trial before, harmful since the round's start: recorded with the round's Before either way.
+            var undone = new Dictionary<ProbeOutdoorOptimizer.Place, ProbeComposeState> { [point] = new ProbeComposeState(Point(.3f)) };
+            var late = ProbeComposeGuard.Changes(undone, settings, false, roundStart);
+            Assert.AreEqual(1, late.Count);
+            Assert.AreEqual(ProbeComposeChange.RoundStartBaseline, late[0].Baseline);
+        }
+
         [Test]
         public void NewLeakCannotHideBehindAnImprovingSkyError()
         {
