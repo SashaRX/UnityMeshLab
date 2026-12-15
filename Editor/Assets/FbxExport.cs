@@ -1635,6 +1635,19 @@ namespace SashaRX.UnityMeshLab
                 }
                 list.Add((child, parsedIndex, child.GetSiblingIndex()));
             }
+            // A mesh child named like a chain's base with no suffix (a source whose generated levels were
+            // added beside it, CafeTable_Leg with CafeTable_Leg_LOD1) is that chain's LOD0, unless the chain
+            // has one: renumbered without it, its first generated level would take the name _LOD0 and
+            // every level would show the geometry of the next.
+            foreach (Transform child in root.transform)
+            {
+                if (MeshNaming.IsCollision(child.name) || MeshNaming.TryParseLodSuffix(child.name, out _, out _)) continue;
+                if (!groupedLodChildren.TryGetValue(child.name, out var chain) || chain.Exists(c => c.index == 0)) continue;
+                var mf = child.GetComponent<MeshFilter>();
+                var smr = child.GetComponent<SkinnedMeshRenderer>();
+                if ((mf == null || mf.sharedMesh == null) && (smr == null || smr.sharedMesh == null)) continue;
+                chain.Add((child, -1, child.GetSiblingIndex()));
+            }
             foreach (var groupPrefix in groupOrder)
             {
                 var list = groupedLodChildren[groupPrefix];
@@ -1866,9 +1879,11 @@ namespace SashaRX.UnityMeshLab
                                 "skipping strip. Re-save collision to sidecar to fix.");
                     continue;
                 }
-                var stripped = new Mesh { name = srcCol.name };
+                // As many submeshes as the source, before any is set: a new mesh has one.
+                var stripped = new Mesh { name = srcCol.name, indexFormat = srcCol.indexFormat };
                 tempSink.Add(stripped);
                 stripped.SetVertices(srcCol.vertices);
+                stripped.subMeshCount = srcCol.subMeshCount;
                 for (int s = 0; s < srcCol.subMeshCount; s++)
                     stripped.SetTriangles(srcCol.GetTriangles(s), s);
                 stripped.RecalculateNormals();
