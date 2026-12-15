@@ -194,5 +194,46 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(pavement.leak, Is.Zero, "the same probe given as the open space's");
             Assert.That(pavement.Fails, Is.False);
         }
+
+        // The last step's supports are held to the pavement by a room's wall, each (a support that lights a point of it that
+        // passed goes back), and a round to the pavement's count of points lit by a room through a wall.
+        [Test]
+        public void TheLastStepHoldsAndWeighsThePavementByARoomsWall()
+        {
+            var optimizer = new ProbeOutdoorOptimizer(null, Wall(), null, new ProbeOutdoorSettings(), Tetrahedra, Rooms, CancellationToken.None);
+            var pavement = new ProbeOutdoorOptimizer.Place { position = Pavement, zone = ProbeOutdoorOptimizer.StreetZone, span = -1, leakOnly = true, roomLightOnly = true };
+            optimizer.StreetChecks.Add(pavement);
+            Assert.That(optimizer.ComposeHeld, Does.Contain(pavement));
+            var quality = optimizer.Measure(new List<Vector3> { Harmful });
+            Assert.That(quality.StreetCapsulesLeaking, Is.EqualTo(1));
+            Assert.That(ProbeOutdoorOptimizer.ComposeBad(quality), Is.EqualTo(quality.RoomPointsBad + quality.RoomCapsulesLeaking + 1));
+        }
+
+        // The rooms' player capsule centres and the ground by a room's wall are counted as leaking with the slack their own
+        // Fails has: a leak at the tolerance within its last bits is counted as passing, as the point is.
+        [Test]
+        public void TheCapsulesAreCountedLeakingAsTheyFail()
+        {
+            float leak = Measured(new ProbeOutdoorSettings()).street.leak;
+            Assert.That(leak, Is.GreaterThan(0f));
+            foreach (var (slack, fails) in new[] { (5e-4f, false), (3e-3f, true) })
+            {
+                var (street, room, quality) = Measured(new ProbeOutdoorSettings { LeakTolerance = leak / (1f + slack) });
+                Assert.That(street.Fails, Is.EqualTo(fails), $"the pavement, slack {slack}");
+                Assert.That(quality.StreetCapsulesLeaking, Is.EqualTo(fails ? 1 : 0), $"the pavement counted, slack {slack}");
+                Assert.That(quality.RoomCapsulesLeaking, Is.EqualTo(room.inside && room.Fails ? 1 : 0), $"the room's capsule counted as it fails, slack {slack}");
+            }
+        }
+
+        private static (ProbeOutdoorOptimizer.Place street, ProbeOutdoorOptimizer.Place room, ProbeOutdoorOptimizer.Quality quality) Measured(ProbeOutdoorSettings settings)
+        {
+            var optimizer = new ProbeOutdoorOptimizer(null, Wall(), null, settings, Tetrahedra, Rooms, CancellationToken.None);
+            var street = new ProbeOutdoorOptimizer.Place { position = Pavement, zone = ProbeOutdoorOptimizer.StreetZone, span = -1, leakOnly = true, roomLightOnly = true };
+            var room = new ProbeOutdoorOptimizer.Place { position = Pavement, zone = "room", span = -1, leakOnly = true };
+            optimizer.StreetChecks.Add(street);
+            optimizer.ComposeChecks.Add(room);
+            var quality = optimizer.Measure(new List<Vector3> { Harmful });
+            return (street, room, quality);
+        }
     }
 }
