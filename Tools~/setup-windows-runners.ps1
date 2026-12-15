@@ -17,7 +17,7 @@ What the script makes sure of, every run:
 - -Count registered runner instances named <COMPUTERNAME>-meshlab-<n>; extra ones
   above -Count are unregistered and deleted.
 - Per instance, a .env with MESHLAB_UNITY_PATH / MESHLAB_TEMPLATE_PROJECT /
-  MESHLAB_POWERSHELL (test.yml prefers these over the repository variables,
+  MESHLAB_POWERSHELL / MESHLAB_WORK_ROOT (test.yml prefers these over the repository variables,
   which hold the WSL host's paths) and a .path with Git Bash and PowerShell 7 first.
 - Per instance, a Task Scheduler task that starts the runner hidden at logon of
   the current user and restarts it if it exits. Runners run as this user, not as a
@@ -203,6 +203,8 @@ for ($n = 1; $n -le $Count; $n++) {
         "MESHLAB_UNITY_PATH=$UnityPath"
         "MESHLAB_TEMPLATE_PROJECT=$template"
         "MESHLAB_POWERSHELL=$pwsh"
+        # Generated test projects: a short path, since some transfer captures pass 260 characters under %TEMP%.
+        "MESHLAB_WORK_ROOT=$(Join-Path $Root 'w')"
         ('PATH=' + (@($gitBin, (Split-Path -Parent $pwsh), $machinePath, $userPath) -join ';'))
     ) -join "`n"
     $envFile = Join-Path $dir '.env'

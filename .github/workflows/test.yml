@@ -60,12 +60,15 @@ jobs:
           : "${UNITY_PATH:?Set the UNITY_COVERAGE_EDITOR_PATH repository variable}"
           : "${TEMPLATE_PROJECT:?Set the UNITY_COVERAGE_TEMPLATE_PROJECT repository variable}"
           mkdir -p "$RUNNER_TEMP/unity-editmode"
+          # A short folder for the generated projects: under %TEMP% some transfer captures pass 260 characters.
+          WORK_ROOT_ARGS=()
+          if [ -n "${MESHLAB_WORK_ROOT:-}" ]; then WORK_ROOT_ARGS=(-WorkRoot "$MESHLAB_WORK_ROOT"); fi
           # WSL's UNC checkout is remote to Windows; allow this script for this
           # PowerShell process without changing the host execution policy.
           "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.ps1")" \
             -Root "$(winpath "$GITHUB_WORKSPACE")" \
             -Output "$(winpath "$RUNNER_TEMP/unity-editmode")" \
-            -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT"
+            -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT" "${WORK_ROOT_ARGS[@]}"
 
       - name: Upload test results
         if: always()
