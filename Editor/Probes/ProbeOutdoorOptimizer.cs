@@ -2132,8 +2132,10 @@ namespace SashaRX.UnityMeshLab
         private const float RoomPointSpacing = .75f;
         // A probe behind a wall gets a support when at least this many points take their heaviest light from it so.
         private const int ComposeMinPoints = 2;
-        // Of a group's points, the nearest to their middle tried in turn for the support.
-        private const int ComposeTries = 4;
+        // Of a group's points, the nearest to their middle tried in turn for the support, each CornerOffset off the ones before.
+        // Level_Plan: 8 rather than 4 left 1855 points round the rooms' probes failing rather than 1905, 328 player places lit
+        // through a wall rather than 339, for 145 s more.
+        private const int ComposeTries = 8;
         // Supports a round puts at most: many at once change each other's tetrahedra and fail places none of them would alone.
         private const int ComposePerRound = 48;
         private bool _composing;
