@@ -90,6 +90,11 @@ namespace SashaRX.UnityMeshLab.Tests
             public Vector3[] positions, normals;
             public Vector2[] uv0, reference;
             public int[] triangles, vertexSource;
+            /// <summary>
+            /// An independently reviewed, frozen target atlas, with no invented donor map.
+            /// Only the opt-in furniture experiment sets this for manually authored LODs.
+            /// </summary>
+            public bool independentReference;
             /// <summary>What the LOD core says of the level; null for LOD0 itself.</summary>
             public LodLevel level;
             /// <summary>The error the level made, as a share of LOD0's diagonal.</summary>
@@ -114,6 +119,11 @@ namespace SashaRX.UnityMeshLab.Tests
             public string status, model, group, profile, level, error;
             public string scenario = "baseline", sampleKind = "transfer", injection = "none";
             public string geometry = "unspecified";
+            /// <summary>Optional furniture experiment provenance; absent on older captures.</summary>
+            public string modelHash, sourceMeshHash, targetMeshHash, caseHash, referenceHash;
+            public string family, truthSource, sourceAtlasMode, unityVersion, packageHead;
+            public bool thinPanel, independentUv0;
+            public int requestedResolution;
             public bool diagnosticsAvailable, autoTuneAvailable = true;
             public int injectedFaces;
             public bool[] faceInjected;
@@ -266,19 +276,22 @@ namespace SashaRX.UnityMeshLab.Tests
         internal static FaceTruth Measure(Case target, Vector2[] uv, int width, int height)
         {
             if (uv == null || uv.Length != target.positions.Length) throw new ArgumentException("One UV per vertex of the target is needed.", nameof(uv));
-            var charts = Charts(target.source.positions, target.source.uv2, target.sourceTriangles, out var winding);
+            if (target.reference == null || target.reference.Length != target.positions.Length)
+                throw new ArgumentException("One frozen reference UV per vertex is needed.", nameof(target));
+            var charts = ReferenceCharts(target, out var winding);
             int faces = target.triangles.Length / 3;
             var result = new FaceTruth { texels = new float[faces], truth = new Truth[faces] };
             double squares = 0;
             int finite = 0;
             for (int f = 0; f < faces; f++) {
                 int a = target.triangles[f * 3], b = target.triangles[f * 3 + 1], c = target.triangles[f * 3 + 2];
-                int chart = charts[target.vertexSource[a]];
-                if (chart != charts[target.vertexSource[b]] || chart != charts[target.vertexSource[c]]) {
+                int chart = charts[a];
+                if (chart != charts[b] || chart != charts[c]) {
                     result.truth[f] = Truth.SplitReference; ++result.splitReference; continue;
                 }
                 double area = SignedArea(target.reference[a], target.reference[b], target.reference[c]);
-                if (area == 0 || winding[chart] == 0 || (area > 0) != (winding[chart] > 0)) {
+                if (area == 0 || double.IsNaN(area) || double.IsInfinity(area)
+                    || (!target.independentReference && (winding[chart] == 0 || (area > 0) != (winding[chart] > 0)))) {
                     result.truth[f] = Truth.FoldedReference; ++result.foldedReference; continue;
                 }
                 float worst = Math.Max(Texels(uv[a], target.reference[a], width, height),
@@ -296,6 +309,21 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             result.rmsTexels = finite > 0 ? (float)Math.Sqrt(squares / finite) : 0;
             return result;
+        }
+
+        /// <summary>
+        /// Chart ids at target vertices. Generated levels use exact source provenance; a
+        /// reviewed manual atlas uses its own frozen chart topology. It never assigns a
+        /// source triangle by the nearest/facing metric being evaluated.
+        /// </summary>
+        internal static int[] ReferenceCharts(Case target, out sbyte[] winding)
+        {
+            if (target.independentReference)
+                return Charts(target.positions, target.reference, target.triangles, out winding);
+            var sourceCharts = Charts(target.source.positions, target.source.uv2, target.sourceTriangles, out winding);
+            var charts = new int[target.positions.Length];
+            for (int v = 0; v < charts.Length; v++) charts[v] = sourceCharts[target.vertexSource[v]];
+            return charts;
         }
 
         /// <summary>
