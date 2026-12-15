@@ -323,11 +323,12 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ALightmapThatMovedWithTheTextureHasASlideAndNoRemainder()
         {
-            // On the sheet .01 of UV0 across is .008 of the lightmap: 4.096 texels at 512.
-            const float step = .008f * Atlas;
+            // On the sheet .0075 of UV0 across is .006 of the lightmap: 3.072 texels at 512,
+            // under the 4 a slide may explain there.
+            const float step = .006f * Atlas;
             var target = SyntheticLodReference.Identity(Sheet(), "sheet");
             var uv = (Vector2[])target.reference.Clone();
-            for (int v = 0; v < 4; v++) { target.uv0[v] += new Vector2(.01f, 0); uv[v] += new Vector2(.008f, 0); }
+            for (int v = 0; v < 4; v++) { target.uv0[v] += new Vector2(.0075f, 0); uv[v] += new Vector2(.006f, 0); }
             var split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
             for (int f = 0; f < 2; f++) {
                 Assert.AreEqual(step, split.texels[f], 1e-2f);
@@ -454,8 +455,8 @@ namespace SashaRX.UnityMeshLab.Tests
         /// Levels reduced from a chair (a cushion, legs, a thin bent back), each with the UV2
         /// the harness holds to be right: LOD0's at every vertex. On the curved parts the
         /// texture of a level slides along the surface and the lightmap with it, and the match,
-        /// plain or facing, raises a good share of these faces. The remainder raises few: the
-        /// slide explains the rest. The counts are written to the test's output.
+        /// plain or facing, raises a good share of these faces. The remainder raises fewer: the
+        /// slide explains the rest, up to its limit. The counts are written to the test's output.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
@@ -476,7 +477,9 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             Assert.Greater(plain * 10, faces, "The plain match was to raise over a tenth of these faces.");
             Assert.Greater(facing * 10, faces, "Facing alone does not explain a slide.");
-            Assert.Less(rest * 4, plain);
+            // The slide limit gives back the faces of the chair whose slide is over 4 texels:
+            // a third of what the plain match raises on kept levels, a fifth on moved ones.
+            Assert.Less(rest * 2, plain);
         }
 
         [Test]

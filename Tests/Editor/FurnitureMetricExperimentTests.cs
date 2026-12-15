@@ -148,7 +148,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ACorrelatedUv0FaultRemainsWrongWhenTheRemainderAllowsIt()
+        public void ACorrelatedUv0FaultIsWrongAndOverTheSlideLimit()
         {
             var source = SyntheticLodStressCases.Sources().First(s => s.name == "sheet").surface;
             var baseline = SyntheticLodReference.Identity(source, "correlated-control");
@@ -160,7 +160,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(target.triangles.Length / 3, truth.wrongRegion);
             for (int f = 0; f < truth.truth.Length; f++) {
                 Assert.IsTrue(SyntheticLodReference.OverGapAllowance(split.texels[f], split.gapTexels[f]));
-                Assert.IsFalse(SyntheticLodReference.OverGapAllowance(split.remainderTexels[f], split.gapTexels[f]));
+                // The whole fault is slide, far over what a slide may explain: the remainder keeps it raised.
+                Assert.Greater(split.slideTexels[f], SyntheticLodReference.SlideExplainsAtMost * Atlas);
+                Assert.IsTrue(SyntheticLodReference.OverGapAllowance(split.remainderTexels[f], split.gapTexels[f]));
             }
             CollectionAssert.AreEqual(frozen, target.reference);
         }

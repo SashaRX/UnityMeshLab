@@ -38,6 +38,10 @@ median. A fixed grid of limits on what the slide may explain (`max(R, F − limi
 `SlideExplainsAtMost` = 1/128 of the lightmap's side (4 texels at 512) is now part
 of the remainder: nearly all of F's recall at about R's false positives. The limit
 was picked on this same corpus from a fixed grid, so it is not a held-out result.
+On the synthetic chair of the entry below (atlas 512) the limit gives some faces
+back: the remainder raises 157 of 2002 faces of kept levels (plain match 429) and
+215 of 2000 of moved ones (plain 887), against under a quarter of the plain match
+before; its texture slides further than the furniture's.
 
 What none of the rules fixes: on moved levels without UV0 stress every rule catches
 only 33 to 40 % of the wrong faces (the misses are not slides: the limit does not
