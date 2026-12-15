@@ -2194,12 +2194,15 @@ namespace SashaRX.UnityMeshLab
 
         // The last step: the whole set tetrahedralized, the points round the rooms' probes (and in the rooms round the open
         // ground's) measured, with the rooms' player capsule centres (ComposeChecks). The points that take their heaviest light
-        // through a wall or a slab, grouped by the probe it comes from (ComposeMinPoints or more), get a support among them (the one nearest their middle that is free, not by
-        // a probe, not in a collider and not within CornerOffset of a point tried for that probe before: the points by a wall
-        // stand on a grid finer than that, and the next of them would make the same tetrahedra and go back for the same place): the probe on the far side then makes no tetrahedron
-        // with them. Round by round (ComposePerRound at most), the most-blamed probes first, while the budget lasts, each
+        // through a wall or a slab, grouped by the probe it comes from (ComposeMinPoints or more), get a support among the rooms' points round them, failing
+        // or not (within CornerOffset over the group's reach from its middle, on its side of every wall that keeps a room's
+        // light): the one nearest their middle that is free, not by a probe, not in a collider and not within CornerOffset of a
+        // point tried for that probe before (the points by a wall stand on a grid finer than that, and the next of them would
+        // make the same tetrahedra and go back for the same place). The probe on the far side then makes no tetrahedron with
+        // them; the spot that cuts it off is often not one of the failing points (over them, off the wall). Round by round (ComposePerRound at most), the most-blamed probes first, while the budget lasts, each
         // until a support of its stays or ComposeTries points were tried; a support a place, a room's point by its opening or a point round
-        // the rooms that passed fails for (it is among that point's probes) goes back, after PrunePutBacks put-backs the
+        // the rooms that passed fails for (it is among that point's probes) goes back (a place failing already is the round's to
+        // weigh), after PrunePutBacks put-backs the
         // round goes back whole, and so does a round that fails no fewer points in the rooms (ComposeBad).
         internal IEnumerable<string> Compose(List<ProbeCandidate> candidates)
         {
@@ -2227,6 +2230,7 @@ namespace SashaRX.UnityMeshLab
                 // is left to try, ComposeRounds only guards against a loop that would not end.
                 var queue = new ProbeSupportQueue(ComposeTries);
                 var behind = new Dictionary<ProbeCandidate, Vector3>();
+                var spots = new RoomSpots(RoomPoints.Concat(ComposeChecks));
                 for (int round = 0; round < Math.Max(1, _settings.ComposeRounds); round++)
                 {
                     int left = Math.Min(ComposePerRound, _settings.MaxProbes > 0 ? _settings.MaxProbes - Positions(candidates).Count : int.MaxValue);
@@ -2246,11 +2250,13 @@ namespace SashaRX.UnityMeshLab
                             break;
                         _cancel.ThrowIfCancellationRequested();
                         var middle = group.Aggregate(Vector3.zero, (sum, point) => sum + point.position) / group.Count();
+                        var anchor = group.OrderBy(point => (point.position - middle).sqrMagnitude).First().position;
+                        float reach = Mathf.Sqrt(group.Max(point => (point.position - middle).sqrMagnitude)) + _settings.CornerOffset;
                         bool put = false;
-                        foreach (var point in group.OrderBy(point => (point.position - middle).sqrMagnitude))
+                        foreach (var at in spots.Within(middle, reach).OrderBy(at => (at - middle).sqrMagnitude).ThenBy(Hash))
                         {
-                            var at = point.position;
-                            if (queue.NearTried(group.Key, at, _settings.CornerOffset) || existing.Near(at) || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
+                            if (queue.NearTried(group.Key, at, _settings.CornerOffset) || existing.Near(at) || !SameSide(anchor, at)
+                                || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
                                 continue;
                             var support = new ProbeCandidate
                             {
@@ -2279,7 +2285,9 @@ namespace SashaRX.UnityMeshLab
                     {
                         foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                             yield return step;
-                        var harmed = ComposeHeld.Where(place => place.Fails && (before[place] <= 1f + 1e-3f || place.score > before[place] + _settings.PruneWorsen)).ToList();
+                        // A place that passed and fails with the supports; one that failed before is weighed with the round
+                        // (ComposeBad): a support that repairs a room's points may move the light of one failing already.
+                        var harmed = ComposeHeld.Where(place => place.Fails && before[place] <= 1f + 1e-3f).ToList();
                         if (harmed.Count == 0 || kept.Count == 0)
                             break;
                         var back = pass < _settings.PrunePutBacks
@@ -2348,6 +2356,47 @@ namespace SashaRX.UnityMeshLab
         }
 
         private Dictionary<Place, string> _heldKinds;
+
+        // Two points of a room with no wall that keeps a room's light between them.
+        private bool SameSide(Vector3 from, Vector3 to)
+        {
+            var direction = to - from;
+            return direction.sqrMagnitude <= 1e-6f || !_geometry.Ray(from, direction.normalized, direction.magnitude, out _, _roomBarrier);
+        }
+
+        // Where the last step may put a support: the rooms' points (round the rooms' probes and the player's capsule centres),
+        // failing or not, a metre's cells to look them up in.
+        private sealed class RoomSpots
+        {
+            private readonly Dictionary<Vector3Int, List<Vector3>> _cells = new Dictionary<Vector3Int, List<Vector3>>(GridKeyComparer.Cell3);
+
+            public RoomSpots(IEnumerable<Place> points)
+            {
+                var seen = new HashSet<Vector3>(ExactVector3Comparer.Instance);
+                foreach (var point in points)
+                {
+                    if (!seen.Add(point.position))
+                        continue;
+                    var key = Vector3Int.FloorToInt(point.position);
+                    if (!_cells.TryGetValue(key, out var cell))
+                        _cells[key] = cell = new List<Vector3>();
+                    cell.Add(point.position);
+                }
+            }
+
+            public IEnumerable<Vector3> Within(Vector3 centre, float reach)
+            {
+                var min = Vector3Int.FloorToInt(centre - Vector3.one * reach);
+                var max = Vector3Int.FloorToInt(centre + Vector3.one * reach);
+                for (int x = min.x; x <= max.x; x++)
+                    for (int y = min.y; y <= max.y; y++)
+                        for (int z = min.z; z <= max.z; z++)
+                            if (_cells.TryGetValue(new Vector3Int(x, y, z), out var cell))
+                                foreach (var at in cell)
+                                    if ((at - centre).sqrMagnitude <= reach * reach)
+                                        yield return at;
+            }
+        }
 
         internal static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking + quality.StreetCapsulesLeaking;
 
