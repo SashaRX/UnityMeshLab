@@ -192,7 +192,7 @@ namespace SashaRX.UnityMeshLab
         void OnObjectChanges(ref ObjectChangeEventStream stream)
         {
             if (ctx == null) return;
-            var effect = EditTargetChanges.Of(ref stream, ctx.ShownRoot);
+            var effect = EditTargetChanges.Of(ref stream, ctx.EditTargetShown);
             if (effect == EditTargetChanges.Effect.None) return;
             if (effect > objectChangesEffect) objectChangesEffect = effect;
             objectChangesQuietAt = EditorApplication.timeSinceStartup + ObjectChangesQuietSeconds;

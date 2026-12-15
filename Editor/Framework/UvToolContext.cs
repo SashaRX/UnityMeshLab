@@ -309,6 +309,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// The object the chain read now was read from (the nearest prefab instance root of the shown object, or the
+        /// prefab's contents): changes under it may change the chain. Null while none is read, as nothing then is stale.
+        /// </summary>
+        internal GameObject EditTargetShown => editTarget?.Shown;
+
         /// <summary>The shown instance's overrides were counted: the Target fold has their number now.</summary>
         internal event Action OnEditTargetCounted;
 
