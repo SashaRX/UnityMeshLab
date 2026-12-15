@@ -52,5 +52,27 @@ namespace SashaRX.UnityMeshLab.Tests
                 UiHoldMeter.WhileUserAnswers(() => { Hold(UiHoldMeter.ReportSeconds + 0.05); return true; });
             Assert.AreEqual(before, UiHoldMeter.LastReport);
         }
+
+        // A hold names its longest parts, the longest first; a short part and a part outside a span are not named.
+        [Test]
+        public void AHoldNamesItsLongestParts()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            using (UiHoldMeter.Part("outside")) Hold(0.02);
+            using (UiHoldMeter.Measure("window"))
+            {
+                using (UiHoldMeter.Part("canvas entries"))
+                using (UiHoldMeter.Part("mesh copies")) Hold(UiHoldMeter.ReportSeconds);
+                using (UiHoldMeter.Part("sidebar")) Hold(0.03);
+                using (UiHoldMeter.Part("toolbar")) { }
+            }
+            StringAssert.StartsWith("[Hold] window held the editor", UiHoldMeter.LastReport);
+            StringAssert.Contains("most of it in: canvas entries", UiHoldMeter.LastReport);
+            StringAssert.Contains("mesh copies", UiHoldMeter.LastReport);
+            Assert.Less(UiHoldMeter.LastReport.IndexOf("canvas entries", System.StringComparison.Ordinal),
+                UiHoldMeter.LastReport.IndexOf("sidebar", System.StringComparison.Ordinal));
+            StringAssert.DoesNotContain("toolbar", UiHoldMeter.LastReport);
+            StringAssert.DoesNotContain("outside", UiHoldMeter.LastReport);
+        }
     }
 }

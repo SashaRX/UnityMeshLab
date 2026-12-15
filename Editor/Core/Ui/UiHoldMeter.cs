@@ -5,7 +5,9 @@
 // in Editor.log with its name, to be moved to a UiJob.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
@@ -24,6 +26,12 @@ namespace SashaRX.UnityMeshLab
         // The outer span open now, and whether it already named an import.
         static string outerWhere;
         static bool importNamed;
+        // The named parts of the outer span open now (Part), the ticks each took: a report names the longest, so a
+        // hold of a whole window's draw says which part of it held.
+        static readonly Dictionary<string, long> partTicks = new Dictionary<string, long>();
+        // A part shorter than this is not named in a report.
+        const double PartReportSeconds = 0.01;
+        const int PartsReported = 4;
         // Stopwatch ticks spent while a dialog waited for the user (UiDialogs), left out of every span open meanwhile.
         static long answeringTicks;
 
@@ -83,6 +91,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     outerWhere = tab == null ? where : $"{where}, {tab} ({detail})";
                     importNamed = false;
+                    partTicks.Clear();
                 }
                 answeredBefore = Answering;
                 started = Stopwatch.GetTimestamp();
@@ -94,8 +103,47 @@ namespace SashaRX.UnityMeshLab
                 if (!outer) return;
                 long held = Stopwatch.GetTimestamp() - started - (Answering - answeredBefore);
                 double seconds = held / (double)Stopwatch.Frequency;
-                if (seconds > ReportSeconds) Report(tab == null ? where : $"{where}, {tab} ({detail})", seconds);
+                if (seconds > ReportSeconds) Report(tab == null ? where : $"{where}, {tab} ({detail})", seconds, PartsText());
+                partTicks.Clear();
             }
+        }
+
+        /// <summary>
+        /// Measures a named part of the span open now (a window's sidebar, its canvas entries, a mesh copy): a hold the
+        /// span reports names its longest parts after it, so the log says where in a draw the time went. Parts may
+        /// nest; each is counted under its own name, and one name used several times in a span adds up. Outside a
+        /// span a part measures nothing.
+        /// </summary>
+        internal static PartSpan Part(string name) => new PartSpan(depth > 0 ? name : null);
+
+        internal readonly struct PartSpan : IDisposable
+        {
+            readonly string name;
+            readonly long started, answeredBefore;
+
+            internal PartSpan(string name)
+            {
+                this.name = name;
+                answeredBefore = Answering;
+                started = name == null ? 0 : Stopwatch.GetTimestamp();
+            }
+
+            public void Dispose()
+            {
+                if (name == null || depth == 0) return;
+                long held = Stopwatch.GetTimestamp() - started - (Answering - answeredBefore);
+                partTicks.TryGetValue(name, out long before);
+                partTicks[name] = before + held;
+            }
+        }
+
+        // "most of it in: canvas entries 230 ms, sidebar 20 ms", the longest parts first; null when none was long.
+        static string PartsText()
+        {
+            long least = (long)(PartReportSeconds * Stopwatch.Frequency);
+            var longest = partTicks.Where(p => p.Value >= least).OrderByDescending(p => p.Value).Take(PartsReported)
+                .Select(p => $"{p.Key} {p.Value * 1000.0 / Stopwatch.Frequency:F0} ms").ToArray();
+            return longest.Length == 0 ? null : "most of it in: " + string.Join(", ", longest);
         }
 
         /// <summary>
@@ -113,11 +161,12 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Warn(LastReport);
         }
 
-        internal static void Report(string where, double seconds)
+        internal static void Report(string where, double seconds, string parts = null)
         {
             double now = EditorApplication.timeSinceStartup;
             string after = lastPressed != null && now - seconds - pressedAt <= PressReach ? $" after '{lastPressed}'" : "";
-            LastReport = $"[Hold] {where}{after} held the editor {seconds * 1000:F0} ms in one call. Work over 100 ms belongs in a UiJob (a worker stage or slices).";
+            string within = parts == null ? "" : $" ({parts})";
+            LastReport = $"[Hold] {where}{after} held the editor {seconds * 1000:F0} ms in one call{within}. Work over 100 ms belongs in a UiJob (a worker stage or slices).";
             UvtLog.Warn(LastReport);
             Reported?.Invoke(where + after, seconds);
         }
