@@ -231,6 +231,11 @@ namespace SashaRX.UnityMeshLab
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
         private Vector3[] _openingProbes = Array.Empty<Vector3>();
+        // The rooms' player capsule centres (their layout's points that are no object's) and their fixed door leaves: every
+        // step of the open space keeps the centres that pass from taking light through a wall. They keep the room calculation's
+        // lattice and heights; they are not sampled again around the probes.
+        private ProbeUsePoint[] _roomUsePoints = Array.Empty<ProbeUsePoint>();
+        private string[] _roomDoorLeaves = Array.Empty<string>();
         private bool _oneStreet;
         // A read of where the player can be alone (PlayerSpace): it stops once the places are classified.
         private bool _spaceOnly;
@@ -616,6 +621,9 @@ namespace SashaRX.UnityMeshLab
                 .Distinct().ToArray();
             _openingProbes = _keptOpenings.Concat(failed.Where(probe => probe.opening).Select(probe => probe.position))
                 .Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position)).Distinct().ToArray();
+            _roomUsePoints = rooms.Layout.Points.Where(point => point.name == null)
+                .Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToArray();
+            _roomDoorLeaves = rooms.Layout.DoorLeaves.ToArray();
             Room = null;
             _phaseBase = RoomsShare;
             _phaseSpan = 1f - RoomsShare;
@@ -966,7 +974,8 @@ namespace SashaRX.UnityMeshLab
             ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes)
         {
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
-                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null, _openingProbes)
+                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null, _openingProbes,
+                _roomUsePoints, _roomDoorLeaves)
             {
                 Solid = ColliderTest(_scene),
             };
@@ -986,6 +995,11 @@ namespace SashaRX.UnityMeshLab
             report.MaxLeak = optimizer.Places.Count > 0 ? optimizer.Places.Max(place => place.leak) : 0f;
             report.MeanLeak = optimizer.Places.Count > 0 ? optimizer.Places.Average(place => place.leak) : 0f;
             report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
+            if (last.RoomCapsules > 0)
+                report.Notes.Add($"The rooms' player places kept from light through a wall by every step of the open space: {last.RoomCapsules}; at the end outside the probes "
+                    + $"{last.RoomCapsulesOutside}, with light from behind a wall {last.RoomCapsulesLeaking}; pairs across the sun's shadow taken back for them: {optimizer.SunGapsTakenBack}"
+                    + (optimizer.RoomCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes in their tetrahedra: "
+                        + string.Join(", ", optimizer.RoomCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
             if (optimizer.SunGapsAdded > 0)
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
                     + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches.");
