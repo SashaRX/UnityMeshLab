@@ -2188,7 +2188,8 @@ namespace SashaRX.UnityMeshLab
         // The last step: the whole set tetrahedralized, the points round the rooms' probes (and in the rooms round the open
         // ground's) measured, with the rooms' player capsule centres (ComposeChecks). The points that take their heaviest light
         // through a wall or a slab, grouped by the probe it comes from (ComposeMinPoints or more), get a support among them (the one nearest their middle that is free, not by
-        // a probe, not in a collider and not tried for that probe before): the probe on the far side then makes no tetrahedron
+        // a probe, not in a collider and not within CornerOffset of a point tried for that probe before: the points by a wall
+        // stand on a grid finer than that, and the next of them would make the same tetrahedra and go back for the same place): the probe on the far side then makes no tetrahedron
         // with them. Round by round (ComposePerRound at most), the most-blamed probes first, while the budget lasts, each
         // until a support of its stays or ComposeTries points were tried; a support a place, a room's point by its opening or a point round
         // the rooms that passed fails for (it is among that point's probes) goes back, after PrunePutBacks put-backs the
@@ -2238,10 +2239,10 @@ namespace SashaRX.UnityMeshLab
                         _cancel.ThrowIfCancellationRequested();
                         var middle = group.Aggregate(Vector3.zero, (sum, point) => sum + point.position) / group.Count();
                         bool put = false;
-                        foreach (var point in group.OrderBy(point => (point.position - middle).sqrMagnitude).Take(ComposeTries))
+                        foreach (var point in group.OrderBy(point => (point.position - middle).sqrMagnitude))
                         {
                             var at = point.position;
-                            if (queue.Tried(group.Key, at) || existing.Near(at) || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
+                            if (queue.NearTried(group.Key, at, _settings.CornerOffset) || existing.Near(at) || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
                                 continue;
                             var support = new ProbeCandidate
                             {
