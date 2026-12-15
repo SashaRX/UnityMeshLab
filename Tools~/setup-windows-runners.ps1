@@ -38,7 +38,7 @@ param(
     [string[]]$Labels = @('meshlab-unity', 'windows'),
     [string]$UnityPath = 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe',
     [string]$PowerShellVersion = '7.7.1',
-    # A job starts only when this much memory is available (one test run peaks near 3 GB).
+    # A job waits (at most 45 minutes) until this much memory is available; one test run peaks near 3 GB.
     [int]$MinAvailableMB = 6000,
     [switch]$NoStart
 )
@@ -144,22 +144,32 @@ $labelList = $Labels -join ','
 # ---- job-started hook: wait for free memory ----
 # On a workstation the owner's own editors can take most of the RAM; a test run that starts then
 # gets allocation failures (xatlas returns no atlas) and fails tests that pass elsewhere. Each job
-# waits until the machine has MESHLAB_MIN_AVAILABLE_MB available, at most 45 minutes.
+# waits until the machine has MESHLAB_MIN_AVAILABLE_MB available, at most 45 minutes (then it starts
+# anyway with a warning, so a busy owner does not hold the queue forever).
 $hook = Join-Path $Root 'hooks\wait-for-memory.ps1'
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $hook) | Out-Null
 @'
 $need = [int]$env:MESHLAB_MIN_AVAILABLE_MB
 if ($need -le 0) { exit 0 }
-# Runners that pick up jobs at the same moment must not all see the same free memory.
-Start-Sleep -Seconds (Get-Random -Minimum 0 -Maximum 30)
+# One runner at a time checks and starts: runners that pick up jobs together must not all see the
+# same free memory. The lock is held a while after the check, until the started Unity has grown.
+$lockPath = Join-Path $PSScriptRoot 'wait-for-memory.lock'
 $deadline = (Get-Date).AddMinutes(45)
-while ($true) {
-    $available = [int](Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes
-    if ($available -ge $need) { Write-Output "Available memory $available MB (needs $need MB): starting."; exit 0 }
-    if ((Get-Date) -ge $deadline) { Write-Output "::warning::Only $available MB available after 45 minutes (needs $need MB); starting anyway."; exit 0 }
-    Write-Output "Available memory $available MB, waiting for $need MB..."
-    Start-Sleep -Seconds 30
+$lock = $null
+while (!$lock) {
+    try { $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { Start-Sleep -Seconds 5 }
 }
+try {
+    while ($true) {
+        $available = [int](Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes
+        if ($available -ge $need) { Write-Output "Available memory $available MB (needs $need MB): starting."; break }
+        if ((Get-Date) -ge $deadline) { Write-Output "::warning::Only $available MB available after 45 minutes (needs $need MB); starting anyway rather than holding the queue."; break }
+        Write-Output "Available memory $available MB, waiting for $need MB..."
+        Start-Sleep -Seconds 30
+    }
+    Start-Sleep -Seconds 120
+} finally { $lock.Dispose() }
 '@ | Set-Content -LiteralPath $hook -Encoding ASCII
 $runnersRoot = Join-Path $Root 'runners'
 $registered = @(Invoke-Gh api "repos/$Repo/actions/runners" --paginate --jq '.runners[] | .name')
