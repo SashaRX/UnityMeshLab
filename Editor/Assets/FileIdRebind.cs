@@ -65,7 +65,7 @@ namespace SashaRX.UnityMeshLab
             if (read != null)
                 foreach (string file in files) texts[file] = read.Text(file);
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var lost = dropping ? DropAll(guid, dropped, files, texts, changed, read) : null;
+            var lost = dropping ? DropAll(guid, dropped, moved, files, texts, changed, read) : null;
             if (moving) RebindAll(guid, moved, files, texts, changed, read);
             return WriteChanged(changed, texts, failed, lost, droppedWords);
         }
@@ -113,7 +113,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Drop through every file, then through the files built on a prefab that lost objects, one nesting level a step.
-        static Dictionary<string, Dropped> DropAll(string guid, ICollection<long> dropped, List<string> files, Dictionary<string, string> texts,
+        static Dictionary<string, Dropped> DropAll(string guid, ICollection<long> dropped, IReadOnlyDictionary<long, long> moved,
+            List<string> files, Dictionary<string, string> texts,
             HashSet<string> changed, ProjectFiles read)
         {
             var lost = new Dictionary<string, Dropped>(StringComparer.OrdinalIgnoreCase);
@@ -121,6 +122,11 @@ namespace SashaRX.UnityMeshLab
             pending.Enqueue((guid, new HashSet<long>(dropped)));
             var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
             var known = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+            // The edited asset is imported already: an instance of it saved in the files names its objects by the old
+            // IDs, which are its objects now, the moved ones as they were and the removed ones.
+            var before = ObjectIdsOf(guid, known);
+            if (moved != null) before.UnionWith(moved.Keys);
+            before.UnionWith(dropped);
             Func<string, ICollection<long>> objectsOf = g => ObjectIdsOf(g, known);
             while (pending.Count > 0)
             {
