@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 var args = new ChangeGameObjectParentEventArgs(part.GetInstanceID(), Scene, elsewhere.GetInstanceID(), Scene, 0);
                 builder.PushChangeGameObjectParentEvent(ref args);
-            }), "moved between two objects outside the shown one");
+            }), "moved from an object outside the shown one to the scene's root");
         }
 
         [Test]

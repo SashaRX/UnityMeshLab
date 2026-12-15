@@ -58,7 +58,7 @@ namespace SashaRX.UnityMeshLab
 
         static Effect OfProperties(Object changed, Transform root)
         {
-            var gameObject = changed is Component component ? component.gameObject : changed as GameObject;
+            var gameObject = GameObjectOf(changed);
             if (gameObject == null) return Effect.Chain;
             if (!gameObject.transform.IsChildOf(root)) return Effect.None;
             // A mesh set: the models the object renders may be others now.
@@ -67,9 +67,11 @@ namespace SashaRX.UnityMeshLab
 
         static bool Inside(int instanceId, Transform root)
         {
-            var changed = EditorUtility.InstanceIDToObject(instanceId);
-            var gameObject = changed is Component component ? component.gameObject : changed as GameObject;
+            var gameObject = GameObjectOf(EditorUtility.InstanceIDToObject(instanceId));
             return gameObject != null && gameObject.transform.IsChildOf(root);
         }
+
+        // The object a change names, or the object of the component it names; null for one destroyed or an asset that is neither.
+        static GameObject GameObjectOf(Object changed) => changed is Component component ? component.gameObject : changed as GameObject;
     }
 }
