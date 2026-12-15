@@ -1657,19 +1657,19 @@ namespace SashaRX.UnityMeshLab
             var scene = draftScene;
             var probes = draft.probes.Select(probe => probe.position).Distinct().ToArray();
             ProbeQuality.Prepared prepared = null;
-            ProbeQualityReport measured = null;
+            ProbeQualityReport quality = null;
             var job = new UiJob(ToolName)
                 .InSlices("The draft by the common measure: Unity's tetrahedra", () => PrepareDraftQuality(probes, check, scene, value => prepared = value))
                 .OnWorker("The draft by the common measure: the places and the objects",
-                    worker => measured = ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
+                    worker => quality = ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
             job.Then((outcome, error) =>
             {
                 if (outcome == UiJobOutcome.Failed)
                     SetDraftMessage("The draft was not measured: " + error?.Message, true);
                 // The draft edited or another one loaded meanwhile: the measure is of the probes as they were.
-                if (outcome != UiJobOutcome.Done || measured == null || !ReferenceEquals(of, draft) || draft.version != version)
+                if (outcome != UiJobOutcome.Done || quality == null || !ReferenceEquals(of, draft) || draft.version != version)
                     return;
-                draftQuality = measured;
+                draftQuality = quality;
                 Repaint();
             });
             if (!Run(job))

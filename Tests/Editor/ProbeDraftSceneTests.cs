@@ -299,14 +299,7 @@ namespace SashaRX.UnityMeshLab.Tests
             measureDraft.Invoke(tool, null);
             var job = UiJob.Current;
             Assert.IsNotNull(job, "the measure is a job of the tab");
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (job.IsRunning && clock.Elapsed.TotalSeconds < 60.0)
-            {
-                job.Advance();
-                if (job.IsRunning)
-                    System.Threading.Thread.Sleep(1);
-            }
-            Assert.IsFalse(job.IsRunning, "the measure ended");
+            CollisionGenerateJobTests.Pump(job);
 
             var quality = (ProbeQualityReport)measured.GetValue(tool);
             Assert.IsNotNull(quality);

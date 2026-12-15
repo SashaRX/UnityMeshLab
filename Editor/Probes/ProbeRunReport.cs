@@ -69,10 +69,11 @@ namespace SashaRX.UnityMeshLab
                     + $"light from behind a wall {room.Count(problem => problem.inside)}");
             var objects = quality.Problems.Where(problem => problem.receiver.IsObject).OrderByDescending(problem => problem.inside ? problem.leak : float.MaxValue).ToList();
             foreach (var problem in objects.Take(QualityListed))
-                lines.Add($"object {problem.receiver.name} at {problem.receiver.position:F2}: " + (problem.inside
-                    ? $"light from behind a wall {problem.leak:0.00}"
-                      + (sources != null && problem.wall >= 0 && problem.wall < sources.Count ? $", most of it past {sources[problem.wall].path}" : "")
-                    : "outside the probes"));
+            {
+                string past = sources != null && problem.wall >= 0 && problem.wall < sources.Count ? $", most of it past {sources[problem.wall].path}" : "";
+                lines.Add($"object {problem.receiver.name} at {problem.receiver.position:F2}: "
+                    + (problem.inside ? $"light from behind a wall {problem.leak:0.00}{past}" : "outside the probes"));
+            }
             if (objects.Count > QualityListed)
                 lines.Add($"and {objects.Count - QualityListed} more objects with a problem");
             lines.Add("");

@@ -229,40 +229,50 @@ namespace SashaRX.UnityMeshLab
                 var receiver = receivers[i];
                 if (receiver.IsObject) report.Objects++;
                 else report.Players++;
-                float leak = 0f;
                 var weights = default(Vector4);
                 int found = hull != null ? hull.Find(receiver.position, out weights) : -1;
-                if (found < 0)
-                {
-                    if (receiver.IsObject) report.ObjectsOutside++;
-                    else report.PlayersOutside++;
-                    report.Problems.Add((receiver, false, 0f, -1));
-                    continue;
-                }
+                bool inside = found >= 0;
                 int wall = -1;
-                float heaviest = 0f;
-                for (int k = 0; k < 4; k++)
-                {
-                    var target = hull.Vertices[found][k].position;
-                    if (!Wall(geometry, barrier, receiver.position, target, ownPassThrough ? receiver.own : null, out var hit))
-                        continue;
-                    leak += weights[k];
-                    if (weights[k] > heaviest)
-                    {
-                        heaviest = weights[k];
-                        wall = hit.source;
-                    }
-                }
-                if (leak > settings.LeakThreshold)
-                {
-                    if (receiver.IsObject) report.ObjectsLeaking++;
-                    else report.PlayersLeaking++;
-                    report.Problems.Add((receiver, true, leak, wall));
-                }
+                float leak = inside ? LeakAt(hull, found, weights, receiver, geometry, barrier, ownPassThrough, out wall) : 0f;
+                if (inside && !(leak > settings.LeakThreshold))
+                    continue;
+                CountProblem(report, receiver, inside);
+                report.Problems.Add((receiver, inside, leak, wall));
             }
             cancel.ThrowIfCancellationRequested();
             report.ClosePairs = ClosePairs(probes, ProbeQualityReport.PairDistance);
             return report;
+        }
+
+        // The weight of the probes of a receiver's tetrahedron that it sees only through a wall, and the surface before the
+        // heaviest of them (-1: none).
+        static float LeakAt(ProbeLayout.Hull hull, int found, Vector4 weights, ProbeReceiver receiver, ProbeGeometryIndex geometry, ProbeSourceFilter barrier,
+            bool ownPassThrough, out int wall)
+        {
+            wall = -1;
+            float leak = 0f, heaviest = 0f;
+            for (int k = 0; k < 4; k++)
+            {
+                var target = hull.Vertices[found][k].position;
+                if (!Wall(geometry, barrier, receiver.position, target, ownPassThrough ? receiver.own : null, out var hit))
+                    continue;
+                leak += weights[k];
+                if (weights[k] > heaviest)
+                {
+                    heaviest = weights[k];
+                    wall = hit.source;
+                }
+            }
+            return leak;
+        }
+
+        // A receiver with a problem: outside the probes, or inside them with light from behind a wall.
+        static void CountProblem(ProbeQualityReport report, ProbeReceiver receiver, bool inside)
+        {
+            if (receiver.IsObject && inside) report.ObjectsLeaking++;
+            else if (receiver.IsObject) report.ObjectsOutside++;
+            else if (inside) report.PlayersLeaking++;
+            else report.PlayersOutside++;
         }
 
         // The first separating surface between two points, the receiver's own surfaces (null: none) passed through: the one test of

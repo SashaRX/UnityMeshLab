@@ -314,10 +314,10 @@ namespace SashaRX.UnityMeshLab
             // The checks follow the draft's version: a probe deleted or a group loaded by a button above, in this same event,
             // is checked again before its indices are read.
             UpdateIssues();
+            string whole = QualityHasRun ? " The draft as a whole can be measured below, against the places and the objects of the last Calculate." : "";
             if (!ChecksHaveRun)
                 UiStatus.Note(result != null && result.Rooms != null && runScene == draftScene
-                    ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the zones calculated together."
-                      + (QualityHasRun ? " The draft as a whole can be measured below, against the places and the objects of the last Calculate." : "")
+                    ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the zones calculated together." + whole
                     : "Only duplicates are looked for now. After Calculate for these zones the draft is also checked for probes inside a model, too close to a "
                       + "surface and where the player cannot be, and its coverage can be measured.");
             if (draftIssues.Count == 0)
