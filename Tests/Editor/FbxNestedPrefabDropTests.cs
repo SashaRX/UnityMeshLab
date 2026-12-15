@@ -82,7 +82,12 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             try
             {
-                if (!string.IsNullOrEmpty(artifacts)) SaveEvidence("final");
+                if (!string.IsNullOrEmpty(artifacts))
+                {
+                    SaveEvidence("final");
+                    // The runner's workspace is cleaned after the job: a failure prints what the files held around the write.
+                    if (TestContext.CurrentContext.Result.Outcome.Status == NUnit.Framework.Interfaces.TestStatus.Failed) PrintEvidence();
+                }
             }
             finally
             {
@@ -640,6 +645,26 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             File.WriteAllLines(Path.Combine(destination, "observations.txt"), observations);
             TestContext.Out.WriteLine("Nested drop evidence: " + destination);
+        }
+
+        static readonly Regex EvidenceLine = new Regex(
+            @"^--- !u!|m_SourcePrefab|m_TransformParent|m_CorrespondingSourceObject|m_PrefabInstance:|sourceTransform|addedObject|targetCorrespondingSourceObject|m_Father|m_Name|- target:",
+            RegexOptions.None, MatchTimeout);
+
+        // The lines of the snapshots that say what holds what, for a failure read from the CI log alone.
+        void PrintEvidence()
+        {
+            string operation = Path.Combine(artifacts, "operation.txt");
+            if (File.Exists(operation)) TestContext.Out.WriteLine("operation.txt:\n" + File.ReadAllText(operation));
+            foreach (string phase in new[] { "before", "after-apply" })
+                foreach (string name in new[] { "Bridge.prefab", "Outer.prefab", "Variant.prefab", "NestedDrop.unity" })
+                {
+                    string file = Path.Combine(artifacts, phase, name);
+                    if (!File.Exists(file)) continue;
+                    var lines = File.ReadAllLines(file).Select((line, i) => (line, i)).Where(p => EvidenceLine.IsMatch(p.line))
+                        .Select(p => (p.i + 1).ToString(CultureInfo.InvariantCulture) + ": " + p.line);
+                    TestContext.Out.WriteLine("== " + phase + "/" + name + "\n" + string.Join("\n", lines));
+                }
         }
 
         void CaptureLog(string message, string stack, LogType type)
