@@ -1883,6 +1883,11 @@ namespace SashaRX.UnityMeshLab
         // RoomChecks), RoomPointSpacing apart. Only the last step measures them, and nothing earlier is held back by them.
         public List<Place> RoomPoints { get; private set; } = new List<Place>();
         public List<Place> ComposeChecks { get; }
+        // The places a player stands at that fail now: the outdoor places and the rooms' checks over their tolerances, the
+        // room capsules outside or lit through a wall.
+        private int PlayerBad() => Checked.Count(place => place.user == null && (!place.inside || place.leak > _settings.LeakTolerance))
+            + ComposeChecks.Count(point => !point.inside || point.leak > _settings.LeakTolerance);
+
         private IEnumerable<Place> ComposeGuarded => Checked.Concat(RoomPoints).Concat(ComposeChecks).Distinct();
         // Of the last run: supports the last step put, and those it took back for a place that failed for them.
         public int Supports { get; private set; }
@@ -1967,6 +1972,7 @@ namespace SashaRX.UnityMeshLab
         {
             var roundBefore = ComposeBefore();
             var before = roundBefore;
+            int playerBadBefore = PlayerBad();
             var kept = new HashSet<ProbeCandidate>(added);
             var committed = new HashSet<ProbeCandidate>();
             Quality now = default;
@@ -1981,7 +1987,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                         yield return step;
                     var harmed = ProbeComposeGuard.Changes(before, _settings, ComposeTrace != null);
-                    if (harmed.Count == 0 || kept.Count == 0)
+                    if (harmed.Count == 0 || kept.Count == 0 || PlayerBad() <= playerBadBefore)
                         break;
                     var back = ProbeComposeGuard.TakeBack(harmed, kept, pass >= _settings.PrunePutBacks);
                     foreach (var support in added.Where(back.Contains))
@@ -2035,7 +2041,7 @@ namespace SashaRX.UnityMeshLab
                         foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality, cavity.ContainsKey))
                             yield return step;
                         var harmed = ProbeComposeGuard.Changes(before, _settings, ComposeTrace != null, roundBefore);
-                        if (harmed.Count == 0 && now.RoomPointsBad < singleBefore)
+                        if ((harmed.Count == 0 || PlayerBad() <= playerBadBefore) && now.RoomPointsBad < singleBefore)
                         {
                             kept.Add(support);
                             committed.Add(support);
