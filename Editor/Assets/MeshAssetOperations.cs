@@ -1793,13 +1793,10 @@ namespace SashaRX.UnityMeshLab
             IEnumerator<float> SaveFile(int i, Action<bool> done, bool sliced, ModelImportBatch batch = null)
             {
                 if (InputsGone(chosen[i].source, chosen[i].group)) { done(false); yield break; }
+                // Between two steps before the file is written the write itself looks again (SaveDocumentGroup): past the
+                // write, the save releases the working copies it wrote, and nothing it has left to do reads them.
                 using var steps = SaveDocumentGroup(chosen[i].source, chosen[i].group, chosen[i].output, overwriteSource, rebuilds, done, sliced, batch);
-                while (steps.MoveNext())
-                {
-                    yield return steps.Current;
-                    // Between two steps something else may release the meshes the rest of the write reads.
-                    if (InputsGone(chosen[i].source, chosen[i].group)) yield break;
-                }
+                while (steps.MoveNext()) yield return steps.Current;
             }
             return RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(),
                 i =>
@@ -1920,6 +1917,7 @@ namespace SashaRX.UnityMeshLab
             // The plan and the reads after it (sidecar, users of the model) in steps of their own: nothing is changed yet,
             // so a stop here leaves the save as if it never began.
             if (sliced) yield return 0.02f;
+            if (InputsGone(sourceFbxPath, kv.Value)) yield break;
             bool isVariant = !string.IsNullOrEmpty(outputFbxPath)
                 && !string.Equals(outputFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
             var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
@@ -1956,7 +1954,9 @@ namespace SashaRX.UnityMeshLab
                 .Select(p => p.entry));
             // Read before the write: its import replaces the file meshes these compare with.
             // A variant never reports a released edit.
-            var editsLosingVertices = new HashSet<MeshEntry>(isVariant ? Enumerable.Empty<MeshEntry>() : superseded.Where(EditChangesFileVertices));
+            // What the warning says of each is worded now too: after the write the result is no longer the save's to read.
+            var editsLosingVertices = (isVariant ? Enumerable.Empty<MeshEntry>() : superseded.Where(EditChangesFileVertices))
+                .ToDictionary(e => e, e => VerticesAgainst(e.sceneEditMesh, kv.Value.First(p => p.entry == e).resultMesh));
             if (!isVariant) MarkSceneEditsSaved(sourceFbxPath, reshaped.Concat(superseded), _ => true);
 
             var report = !isVariant && welds.Count > 0 ? new FbxChannelWrite.WeldWriteReport { importAsset = DocumentImporter } : null;
@@ -1982,6 +1982,10 @@ namespace SashaRX.UnityMeshLab
                     if (!more) break;
                     if (sliced && UiJob.Current is { CancelHeld: true }) pastWrite.Take();
                     yield return steps.Current;
+                    // Until the file is written, something else between two steps (a reset of the working copies, a tab's
+                    // own cleanup) may release the meshes the write reads: it stops, the file as it was. Once written, the
+                    // file no longer reads them, and this save's own steps that follow release them (a finished Weld).
+                    if (!run.written && InputsGone(sourceFbxPath, kv.Value)) yield break;
                 }
                 settled = true;
             }
@@ -2088,11 +2092,11 @@ namespace SashaRX.UnityMeshLab
             {
                 // An edit on the file's own vertices loses nothing: the file has its faces
                 // and the written channels.
-                if (superseded.Contains(entry) && !editsLosingVertices.Contains(entry))
+                if (superseded.Contains(entry) && !editsLosingVertices.ContainsKey(entry))
                     UvtLog.Verbose($"[FBX Export] '{entry.sceneEditMesh.name}': released; the file has its faces and the written channels.");
                 else if (superseded.Contains(entry))
                     UvtLog.Warn($"[FBX Export] '{entry.sceneEditMesh.name}': the scene edit has the file's faces on other vertices " +
-                        $"({VerticesAgainst(entry.sceneEditMesh, resultMesh)}), so it cannot take them. " +
+                        $"({editsLosingVertices[entry]}), so it cannot take them. " +
                         "The renderer shows the file's mesh now; the edit's vertex changes (such as removed unused vertices) are not in the file, and Undo brings the edit back.");
                 else if (!reshaped.Contains(entry) && !welds.ContainsKey(entry)) SyncSceneEditChannels(entry, resultMesh, FbxChannelWrite.Supported, "FBX Export");
                 if (pastWrite.Held) yield return .97f;
