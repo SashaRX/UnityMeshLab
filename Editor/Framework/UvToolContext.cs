@@ -309,6 +309,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// The object the chain read now was read from (the nearest prefab instance root of the shown object, or the
+        /// prefab's contents): changes under it may change the chain. Null while none is read, as nothing then is stale.
+        /// </summary>
+        internal GameObject EditTargetShown => editTarget?.Shown;
+
         /// <summary>The shown instance's overrides were counted: the Target fold has their number now.</summary>
         internal event Action OnEditTargetCounted;
 
@@ -317,6 +323,19 @@ namespace SashaRX.UnityMeshLab
         {
             if (editTarget != null) EditTargetOverrideCount.Stop(editTarget.Instance);
             editTarget = null;
+        }
+
+        /// <summary>
+        /// The shown instance's overrides are counted again, its levels kept: a property of the shown object changed.
+        /// A count that failed is not tried again (it would only fail and warn once more).
+        /// </summary>
+        internal void RecountEditTargetOverrides()
+        {
+            var link = editTarget?.Instance;
+            if (link == null || !link.PrefabInstance || link.Overrides == EditTargetLink.CountFailed) return;
+            EditTargetOverrideCount.Stop(link);
+            link.Overrides = EditTargetLink.NotCounted;
+            EditTargetOverrideCount.Start(link, () => OnEditTargetCounted?.Invoke());
         }
 
         /// <summary>The object the context shows: the LODGroup's, the standalone root, or the one standalone renderer's.</summary>
