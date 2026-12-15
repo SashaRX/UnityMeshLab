@@ -594,6 +594,91 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The UV2 pipeline's Weld leaves a working copy (X_wc) on the entry, not a scene edit. The save that joins the
+        // file's points releases that copy itself once the import confirms the Weld: the file is written, and the save
+        // must finish (relink, sidecar, "written") instead of taking its own release for a reset of the working meshes.
+        [Test]
+        public void DocumentSaveOfAWeldedWorkingCopyFinishesAfterReleasingIt()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            string assetFolder = "Assets/MeshLabWeldCopy_" + Guid.NewGuid().ToString("N");
+            string path = assetFolder + "/pair.fbx";
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring(7));
+            var root = new GameObject("Weld copy");
+            Mesh copy = null;
+            var warnings = new List<string>();
+            void Listen(string message, string _, LogType type)
+            {
+                if (type == LogType.Warning || type == LogType.Error) warnings.Add(message);
+            }
+            try
+            {
+                WriteWeldPair(path, deformed: false);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.isReadable = true;
+                importer.weldVertices = false;
+                importer.importNormals = ModelImporterNormals.None;
+                importer.importTangents = ModelImporterTangents.None;
+                importer.generateSecondaryUV = false;
+                importer.materialImportMode = ModelImporterMaterialImportMode.None;
+                importer.SaveAndReimport();
+                var renderers = new List<Renderer>();
+                foreach (var mesh in AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>())
+                {
+                    var go = new GameObject(mesh.name);
+                    go.transform.SetParent(root.transform, false);
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    renderers.Add(go.AddComponent<MeshRenderer>());
+                }
+                var group = root.AddComponent<LODGroup>();
+                group.SetLODs(new[] { new LOD(.1f, renderers.ToArray()) });
+                var ctx = new UvToolContext();
+                ctx.Refresh(group);
+                var entry = ctx.MeshEntries.Single(e => e.fbxMesh.name == "Writable");
+                copy = MeshAccess.ReadableCopy(entry.Baseline);
+                copy.name = entry.fbxMesh.name + "_wc";
+                Assert.IsTrue(Uv0Analyzer.WeldInPlace(copy, WeldMode.ByPosition));
+                Assert.AreEqual(4, copy.vertexCount);
+                entry.originalMesh = copy;
+                entry.wasWelded = true;
+
+                ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+                // As a job, as the hub's Overwrite FBX runs it: past the write Cancel is held, and the steps that follow
+                // the written file (the Weld finished, its working copy released, the relink) are steps of their own.
+                IReadOnlyList<string> written = null;
+                var job = new UiJob("Weld save test").InSlices("Saving FBX", () => ctx.Assets.SaveModelSteps(true, files => written = files));
+                Application.logMessageReceived += Listen;
+                try
+                {
+                    Assert.IsTrue(job.Start(pump: false), "The job starts");
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    while (job.IsRunning && clock.ElapsedMilliseconds < 120000)
+                    {
+                        job.Advance();
+                        if (job.IsRunning) System.Threading.Thread.Yield();
+                    }
+                    Assert.IsFalse(job.IsRunning, "The job ended");
+                }
+                finally { Application.logMessageReceived -= Listen; }
+                CollectionAssert.AreEqual(new[] { path }, written, "The file counts as written.");
+
+                using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
+                    Assert.AreEqual(4, saved.Meshes.Single(m => m.GetName() == "Writable").GetControlPointsCount());
+                Assert.IsEmpty(warnings.Where(w => w.Contains("released during the save")).ToList(), string.Join("\n", warnings));
+                Assert.IsFalse(copy, "The save releases the working copy it wrote.");
+                var after = ctx.MeshEntries.Single(e => e.fbxMesh != null && e.fbxMesh.name == "Writable");
+                Assert.AreEqual(path, AssetDatabase.GetAssetPath(after.fbxMesh));
+                Assert.AreEqual(4, after.fbxMesh.vertexCount, "The context takes the written file's mesh.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                if (copy) UnityEngine.Object.DestroyImmediate(copy);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
         sealed class PreviewMaterialAsset : IDisposable
         {
             readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
