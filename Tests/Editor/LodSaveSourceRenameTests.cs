@@ -127,6 +127,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 count = 1, ratios = new[] { .5f }, core = LodPipelineOps.CoreOptions.Default,
             });
             Assert.IsTrue(generated.ok, generated.error);
+            // LOD Gen rebuilds a LODGroup the model does not own: the instance holds a new one.
+            group = instance.GetComponent<LODGroup>();
             CollectionAssert.AreEquivalent(new[] { "Table_Leg_LOD0", "Table_Top_LOD0" },
                 group.GetLODs()[0].renderers.Select(r => r.name), "LOD Gen named the sources in the scene");
 
@@ -152,6 +154,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(legMeshId, IdOf(legMesh), "the renamed mesh keeps its ID");
             Assert.IsNull(MeshAt(model, "Table_Leg"));
 
+            group = instance.GetComponent<LODGroup>();
+            Assert.IsNotNull(group, "the scene keeps its LODGroup");
             var lods = group.GetLODs();
             Assert.AreEqual(2, lods.Length);
             foreach (var lod in lods)
