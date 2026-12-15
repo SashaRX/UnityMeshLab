@@ -1610,7 +1610,12 @@ namespace SashaRX.UnityMeshLab
                         canvas.ClearFrameCaches();
                         InvalidateViewportCaches(false);
                     }
-                else { viewportSpotPointerValid = false; selectViewportSpotWhenReady = false; uvQualityHasKey = false; }
+                else {
+                    viewportSpotPointerValid = false; selectViewportSpotWhenReady = false; uvQualityHasKey = false;
+                    // The UV layer's textures in Lightmap mode show the lightmap, which its key does not hold: a change
+                    // of a renderer's lightmap or of its texture (in the content key) draws them again.
+                    if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Lightmap) uvLayer?.Invalidate();
+                }
             }
             bool channelSwitched = canvas.EnsurePreviewChannel(ctx);
             var mode = canvas.CurrentPreviewMode;
