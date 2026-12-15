@@ -1,6 +1,7 @@
 // LodHierarchyTests.cs — a LODGroup read from and written to a scratch hierarchy.
 using System.Collections.Generic;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -164,6 +165,68 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(.01f, single.GetLODs()[0].screenRelativeTransitionHeight, "a single level never culls");
 
             Assert.IsNull(LodHierarchy.CreateByName(Node("Empty", null), out _, out _));
+        }
+
+        const string ModelsFolder = "Assets/__MeshLabLodHierarchyTests";
+
+        GameObject Model(string name, Transform parent, Mesh mesh)
+        {
+            var model = Node(name, parent);
+            var lod0 = Node(name + "_LOD0", model.transform, mesh).GetComponent<Renderer>();
+            model.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { lod0 }) });
+            return model;
+        }
+
+        [Test]
+        public void CreateByNameNeverWrapsARootThatHoldsOtherModels()
+        {
+            if (!AssetDatabase.IsValidFolder(ModelsFolder)) AssetDatabase.CreateFolder("Assets", ModelsFolder.Substring("Assets/".Length));
+            try
+            {
+                // Prefab instances of a model with its own LODGroup, placed under a level's root.
+                var bike = Model("Bike", null, Tris(2));
+                var prefab = PrefabUtility.SaveAsPrefabAsset(bike, ModelsFolder + "/Bike.prefab");
+                var level = Node("Level", null);
+                for (int i = 0; i < 2; i++)
+                {
+                    var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, level.transform);
+                    scratch.Add(instance);
+                }
+                Node("Ground_LOD0", level.transform, Tris(1));
+                Node("Ground_LOD1", level.transform, Tris(1));
+                StringAssert.Contains("holds 2 model(s)", LodHierarchy.OtherModelsBelow(level));
+                Assert.IsNull(LodHierarchy.CreateByName(level, out _, out int removed));
+                Assert.AreEqual(0, removed);
+                Assert.IsNull(level.GetComponent<LODGroup>(), "the level root is never wrapped");
+                foreach (Transform child in level.transform)
+                    if (child.name == "Bike") Assert.IsNotNull(child.GetComponent<LODGroup>(), "each model keeps its own group");
+
+                // Unpacked objects: the groups below draw meshes of two model files.
+                var chairMesh = Tris(1);
+                var tableMesh = Tris(1);
+                AssetDatabase.CreateAsset(chairMesh, ModelsFolder + "/Chair.asset");
+                AssetDatabase.CreateAsset(tableMesh, ModelsFolder + "/Table.asset");
+                var room = Node("Room", null);
+                Model("Chair", room.transform, chairMesh);
+                Model("Table", room.transform, tableMesh);
+                StringAssert.Contains("holds 2 model(s)", LodHierarchy.OtherModelsBelow(room));
+                Assert.IsNull(LodHierarchy.CreateByName(room, out _, out _));
+                Assert.IsNotNull(room.transform.Find("Chair").GetComponent<LODGroup>());
+
+                // One model's parts, each with a group, meshes of one file: replaced as before.
+                var cabinet = Node("Cabinet", null);
+                Model("Door", cabinet.transform, chairMesh);
+                Model("Drawer", cabinet.transform, chairMesh);
+                Assert.IsNull(LodHierarchy.OtherModelsBelow(cabinet));
+                Assert.IsNotNull(LodHierarchy.CreateByName(cabinet, out _, out removed));
+                Assert.AreEqual(2, removed);
+            }
+            finally
+            {
+                foreach (var o in scratch) if (o is GameObject go && go != null) Object.DestroyImmediate(go);
+                scratch.RemoveAll(o => o is GameObject);
+                AssetDatabase.DeleteAsset(ModelsFolder);
+            }
         }
 
         [Test]
