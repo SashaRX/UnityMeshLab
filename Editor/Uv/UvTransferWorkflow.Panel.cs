@@ -256,11 +256,7 @@ namespace SashaRX.UnityMeshLab
         // Read again for another selection or after the hierarchy changed (an instance dragged in, a group removed).
         string SetupOtherModels(GameObject selected)
         {
-            if (!watchingHierarchy)
-            {
-                EditorApplication.hierarchyChanged += () => hierarchyStamp++;
-                watchingHierarchy = true;
-            }
+            WatchHierarchy();
             int selectionId = selected != null ? selected.GetInstanceID() : -1;
             if (selectionId != setupOtherModelsSelectionId || hierarchyStamp != setupOtherModelsStamp)
             {
@@ -274,6 +270,15 @@ namespace SashaRX.UnityMeshLab
         // Hierarchy changes since the domain loaded: one hook for every instance of the tab.
         static bool watchingHierarchy;
         static int hierarchyStamp;
+
+        static void WatchHierarchy()
+        {
+            if (watchingHierarchy) return;
+            EditorApplication.hierarchyChanged += OnHierarchyChangedForSetup;
+            watchingHierarchy = true;
+        }
+
+        static void OnHierarchyChangedForSetup() => hierarchyStamp++;
 
         static GameObject ParentOf(GameObject go) => go.transform.parent ? go.transform.parent.gameObject : null;
 
