@@ -14,6 +14,8 @@ That rule is a proposal: nothing here decides or enforces it. Schema 2 also reco
 independent UV0 scenarios, reference controls and injected UV2 faults. Controls never
 enter the transfer totals; the proposed stop rule retains only the original baseline
 reduced levels. Every scenario is also reported separately with its confusion matrix.
+Optional reviewed manually authored LODs use their own `manual` profile; they never
+enter the generated kept/moved totals or the proposed stop-rule cohort.
 """
 import argparse
 import collections
@@ -21,7 +23,7 @@ import json
 from pathlib import Path
 
 
-PROFILES = ("lod0", "kept", "moved")
+PROFILES = ("lod0", "kept", "moved", "manual")
 SAMPLE_KINDS = ("transfer", "reference", "injected")
 COUNTS = ("faces", "measured", "aligned", "shifted", "wrongRegion", "splitReference", "foldedReference", "notFinite",
           "wrongCaughtByAny", "wrongMissedByAll", "shiftedMissedByAll", "alignedRaisedByAny")

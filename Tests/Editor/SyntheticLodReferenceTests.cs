@@ -245,6 +245,243 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(SyntheticLodReference.OverGapAllowance(float.NaN, 0));
         }
 
+        /// <summary>
+        /// The sheet and a second sheet in the same place that faces the other way, as the two
+        /// sides of a thin board do: the same positions, the winding and the normals turned,
+        /// the lightmap charts half an atlas up.
+        /// </summary>
+        static LodSurface BackToBack(float scale)
+        {
+            var front = Sheet();
+            int count = front.positions.Length;
+            var positions = new Vector3[count * 2]; var normals = new Vector3[count * 2];
+            var uv0 = new Vector2[count * 2]; var uv2 = new Vector2[count * 2];
+            for (int v = 0; v < count; v++) {
+                positions[v] = positions[count + v] = front.positions[v] * scale;
+                normals[v] = Vector3.back; normals[count + v] = Vector3.forward;
+                uv0[v] = uv0[count + v] = front.uv0[v];
+                uv2[v] = front.uv2[v]; uv2[count + v] = front.uv2[v] + new Vector2(0, .5f);
+            }
+            var triangles = front.AllTriangles();
+            var all = new int[triangles.Length * 2];
+            for (int i = 0; i < triangles.Length; i += 3) {
+                all[i] = triangles[i]; all[i + 1] = triangles[i + 1]; all[i + 2] = triangles[i + 2];
+                all[triangles.Length + i] = triangles[i] + count; all[triangles.Length + i + 1] = triangles[i + 2] + count;
+                all[triangles.Length + i + 2] = triangles[i + 1] + count;
+            }
+            return new LodSurface(positions, new[] { all }, normals, uv0, uv2);
+        }
+
+        /// <summary>
+        /// Two sides of one board lie in one place: the nearest LOD0 point is on either, and
+        /// only the side that faces the same way has the face's own UV2. The second size is a
+        /// board whose faces are too small for a float normal to survive normalizing.
+        /// </summary>
+        [TestCase(1f)]
+        [TestCase(1e-4f)]
+        public void TheFacingMatchReadsTheSideThatFacesTheSameWay(float scale)
+        {
+            var target = SyntheticLodReference.Identity(BackToBack(scale), "board");
+            var split = SyntheticLodReference.LodMatchSplit(target, target.reference, Atlas, Atlas);
+            Assert.AreEqual(8, split.texels.Length);
+            Assert.That(split.texels, Is.All.LessThan(1e-2f));
+            Assert.That(split.remainderTexels, Is.All.LessThan(1e-2f));
+            Assert.That(split.slideTexels, Is.All.LessThan(1e-2f));
+
+            // The front side given the back side's UV2 is half an atlas off, on every face of it.
+            var uv = (Vector2[])target.reference.Clone();
+            for (int v = 0; v < 8; v++) uv[v] = target.reference[v + 8];
+            split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
+            for (int f = 0; f < 4; f++) {
+                Assert.AreEqual(Atlas * .5f, split.texels[f], 1e-1f);
+                Assert.AreEqual(Atlas * .5f, split.remainderTexels[f], 1e-1f);
+            }
+        }
+
+        [Test]
+        public void ATextureStepIsReadInLightmapTexelsThroughTheLod0Triangle()
+        {
+            // UV0 one unit wide and high over half the lightmap's width and a quarter of its height.
+            Vector2 ta = Vector2.zero, tb = Vector2.right, tc = Vector2.up;
+            Vector2 la = new Vector2(.1f, .1f), lb = new Vector2(.6f, .1f), lc = new Vector2(.1f, .35f);
+            Assert.IsTrue(SyntheticLodReference.TextureSlide(ta, tb, tc, la, lb, lc, new Vector2(.3f, .5f), new Vector2(.2f, .3f), 512, 256,
+                out double x, out double y));
+            Assert.AreEqual(.1 * .5 * 512, x, 1e-3);
+            Assert.AreEqual(.2 * .25 * 256, y, 1e-3);
+            // The same step where the texture is mirrored in U runs the other way in the lightmap.
+            Assert.IsTrue(SyntheticLodReference.TextureSlide(tb, ta, tc + Vector2.right, la, lb, lc, new Vector2(.3f, .5f), new Vector2(.2f, .3f), 512, 256,
+                out x, out y));
+            Assert.AreEqual(-.1 * .5 * 512, x, 1e-3);
+            Assert.AreEqual(.2 * .25 * 256, y, 1e-3);
+            // A LOD0 triangle without area in UV0 has no map to read a step through.
+            Assert.IsFalse(SyntheticLodReference.TextureSlide(ta, tb, tb * 2, la, lb, lc, new Vector2(.3f, .5f), new Vector2(.2f, .3f), 512, 256, out x, out y));
+            Assert.AreEqual(0, x);
+            Assert.AreEqual(0, y);
+            Assert.IsFalse(SyntheticLodReference.TextureSlide(ta, ta, ta, la, lb, lc, Vector2.one, Vector2.zero, 512, 256, out _, out _));
+        }
+
+        [Test]
+        public void ALightmapThatMovedWithTheTextureHasASlideAndNoRemainder()
+        {
+            // On the sheet .0075 of UV0 across is .006 of the lightmap: 3.072 texels at 512,
+            // under the 4 a slide may explain there.
+            const float step = .006f * Atlas;
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            var uv = (Vector2[])target.reference.Clone();
+            for (int v = 0; v < 4; v++) { target.uv0[v] += new Vector2(.0075f, 0); uv[v] += new Vector2(.006f, 0); }
+            var split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
+            for (int f = 0; f < 2; f++) {
+                Assert.AreEqual(step, split.texels[f], 1e-2f);
+                Assert.AreEqual(step, split.slideTexels[f], 1e-2f);
+                Assert.Less(split.remainderTexels[f], 1e-2f);
+                Assert.IsTrue(SyntheticLodReference.OverGapAllowance(split.texels[f], split.gapTexels[f]));
+                Assert.IsFalse(SyntheticLodReference.OverGapAllowance(split.remainderTexels[f], split.gapTexels[f]));
+            }
+            // The square whose texture stayed has neither.
+            for (int f = 2; f < 4; f++) {
+                Assert.Less(split.texels[f], 1e-2f);
+                Assert.Less(split.slideTexels[f], 1e-2f);
+            }
+
+            // The texture moved and the lightmap stayed: a slide, and nothing off in the lightmap.
+            split = SyntheticLodReference.LodMatchSplit(target, target.reference, Atlas, Atlas);
+            Assert.AreEqual(step, split.slideTexels[0], 1e-2f);
+            Assert.Less(split.texels[0], 1e-2f);
+            Assert.Less(split.remainderTexels[0], 1e-2f);
+        }
+
+        [Test]
+        public void ASlideExplainsNoMoreThanItsLimit()
+        {
+            // The lightmap followed a texture that moved .025 across: 10.24 texels at 512, over
+            // the 4 texels a slide may explain there. What is over the limit stays a remainder.
+            float limit = SyntheticLodReference.SlideExplainsAtMost * Atlas;
+            Assert.AreEqual(4f, limit, 1e-4f);
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            var uv = (Vector2[])target.reference.Clone();
+            for (int v = 0; v < 4; v++) { target.uv0[v] += new Vector2(.025f, 0); uv[v] += new Vector2(.02f, 0); }
+            var split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
+            for (int f = 0; f < 2; f++) {
+                Assert.AreEqual(.02f * Atlas, split.texels[f], 1e-2f);
+                Assert.AreEqual(.02f * Atlas, split.slideTexels[f], 1e-2f);
+                Assert.AreEqual(.02f * Atlas - limit, split.remainderTexels[f], 1e-2f);
+                Assert.IsTrue(SyntheticLodReference.OverGapAllowance(split.remainderTexels[f], split.gapTexels[f]));
+            }
+        }
+
+        [Test]
+        public void ALightmapThatMovedAloneKeepsItsRemainder()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            var uv = (Vector2[])target.reference.Clone();
+            for (int v = 0; v < 4; v++) uv[v] += new Vector2(4f / Atlas, 0);
+            var split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
+            for (int f = 0; f < 2; f++) {
+                Assert.AreEqual(4f, split.texels[f], 1e-2f);
+                Assert.Less(split.slideTexels[f], 1e-2f);
+                Assert.AreEqual(4f, split.remainderTexels[f], 1e-2f);
+                Assert.IsTrue(SyntheticLodReference.OverGapAllowance(split.remainderTexels[f], split.gapTexels[f]));
+            }
+
+            // Half of it explained by the texture: the remainder is the other half.
+            for (int v = 0; v < 4; v++) target.uv0[v] += new Vector2(.0025f, 0);
+            split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
+            Assert.AreEqual(4f, split.texels[0], 1e-2f);
+            Assert.AreEqual(.002f * Atlas, split.slideTexels[0], 1e-2f);
+            Assert.AreEqual(4f - .002f * Atlas, split.remainderTexels[0], 1e-2f);
+
+            // A slide that points away from the mismatch explains none of it: the remainder is never more than the match.
+            for (int v = 0; v < 4; v++) target.uv0[v] -= new Vector2(.0125f, 0);
+            split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
+            Assert.AreEqual(.008f * Atlas, split.slideTexels[0], 1e-2f);
+            Assert.AreEqual(4f, split.remainderTexels[0], 1e-2f);
+        }
+
+        [Test]
+        public void WithoutATextureTheRemainderIsTheMatch()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            target.uv0 = null;
+            var uv = (Vector2[])target.reference.Clone();
+            for (int v = 0; v < 4; v++) uv[v] += new Vector2(3f / Atlas, 0);
+            var split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
+            Assert.AreEqual(3f, split.texels[0], 1e-2f);
+            Assert.AreEqual(3f, split.remainderTexels[0], 1e-2f);
+            Assert.AreEqual(0f, split.slideTexels[0]);
+        }
+
+        [Test]
+        public void AFaceWithNoLod0InReachHasNoRemainderToAllow()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            for (int v = 0; v < 4; v++) target.positions[v] += new Vector3(0, 0, 10);
+            var split = SyntheticLodReference.LodMatchSplit(target, target.reference, Atlas, Atlas);
+            Assert.IsTrue(float.IsPositiveInfinity(split.texels[0]));
+            Assert.IsTrue(float.IsPositiveInfinity(split.remainderTexels[0]));
+            Assert.AreEqual(0f, split.gapTexels[0]);
+            Assert.AreEqual(0f, split.slideTexels[0]);
+            Assert.IsTrue(SyntheticLodReference.OverGapAllowance(split.remainderTexels[0], split.gapTexels[0]));
+            Assert.Less(split.texels[2], 1e-2f);
+        }
+
+        static int Raised(float[] texels, float[] gap)
+        {
+            int raised = 0;
+            for (int f = 0; f < texels.Length; f++) if (SyntheticLodReference.OverGapAllowance(texels[f], gap[f])) raised++;
+            return raised;
+        }
+
+        /// <summary>
+        /// A wardrobe of butt-jointed boards with its own UV2, which is right on every face.
+        /// Where a board's end lies on another board's side the nearest LOD0 point is on
+        /// either board, so the plain match reads the neighbour's chart on some faces and
+        /// raises them; the match at the nearest point that faces the same way raises none.
+        /// </summary>
+        [Test]
+        public void TouchingBoardsRaiseThePlainMatchAndNotTheFacingOne()
+        {
+            var target = SyntheticLodReference.Identity(LodFurnitureShapes.Cabinet(.1f), "cabinet");
+            SyntheticLodReference.LodMatch(target, target.reference, Atlas, Atlas, out _, out var texels, out var gap);
+            var split = SyntheticLodReference.LodMatchSplit(target, target.reference, Atlas, Atlas);
+            int plain = Raised(texels, gap);
+            TestContext.WriteLine("faces " + texels.Length + ", plain match raises " + plain + ", facing match " + Raised(split.texels, split.gapTexels));
+            Assert.Greater(plain, 0);
+            Assert.AreEqual(0, Raised(split.texels, split.gapTexels));
+            Assert.AreEqual(0, Raised(split.remainderTexels, split.gapTexels));
+            Assert.That(split.slideTexels, Is.All.LessThan(1e-2f));
+        }
+
+        /// <summary>
+        /// Levels reduced from a chair (a cushion, legs, a thin bent back), each with the UV2
+        /// the harness holds to be right: LOD0's at every vertex. On the curved parts the
+        /// texture of a level slides along the surface and the lightmap with it, and the match,
+        /// plain or facing, raises a good share of these faces. The remainder raises fewer: the
+        /// slide explains the rest, up to its limit. The counts are written to the test's output.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheRemainderAllowsWhatTheSlideOfAReducedLevelExplains(bool moved)
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var levels = SyntheticLodReference.Levels(LodFurnitureShapes.Chair(.04f), "chair", SyntheticLodReference.DefaultErrors, new List<string>(), moved);
+            Assert.IsNotEmpty(levels, "No level came out lighter than LOD0.");
+            int faces = 0, plain = 0, facing = 0, rest = 0;
+            foreach (var level in levels) {
+                SyntheticLodReference.LodMatch(level, level.reference, Atlas, Atlas, out _, out var texels, out var gap);
+                var split = SyntheticLodReference.LodMatchSplit(level, level.reference, Atlas, Atlas);
+                int levelPlain = Raised(texels, gap), levelFacing = Raised(split.texels, split.gapTexels), levelRest = Raised(split.remainderTexels, split.gapTexels);
+                TestContext.WriteLine(level.name + ": faces " + texels.Length + ", plain match raises " + levelPlain + ", facing match " + levelFacing
+                    + ", remainder " + levelRest);
+                for (int f = 0; f < texels.Length; f++) Assert.LessOrEqual(split.remainderTexels[f], split.texels[f], level.name + ", face " + f);
+                faces += texels.Length; plain += levelPlain; facing += levelFacing; rest += levelRest;
+            }
+            Assert.Greater(plain * 10, faces, "The plain match was to raise over a tenth of these faces.");
+            Assert.Greater(facing * 10, faces, "Facing alone does not explain a slide.");
+            // The slide limit gives back the faces of the chair whose slide is over 4 texels:
+            // a third of what the plain match raises on kept levels, a fifth on moved ones.
+            Assert.Less(rest * 2, plain);
+        }
+
         [Test]
         public void TexelDensityIsTexelsPerUnitOfLength()
         {
@@ -329,6 +566,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(gap);
             Assert.IsFalse(gap.existing);
             Assert.AreEqual(0, gap.onAligned);
+            // So are the facing match and the remainder.
+            foreach (string name in new[] { "candidate:lod0-match-facing-gap", "candidate:lod0-remainder-gap" }) {
+                SyntheticLodReference.CheckTally candidate = null;
+                foreach (var check in row.checks) if (check.check == name) candidate = check;
+                Assert.IsNotNull(candidate, name);
+                Assert.IsFalse(candidate.existing, name);
+                Assert.AreEqual(0, candidate.onAligned, name);
+            }
+        }
+
+        [Test]
+        public void TheSplitIsWrittenPerFaceWhenAskedFor()
+        {
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            for (int v = 0; v < 4; v++) target.positions[v] += new Vector3(0, 0, 10);
+            var row = SyntheticLodReference.RunControl(target, target.reference, Atlas, Atlas, "none", perFace: true);
+            Assert.AreEqual(4, row.faceFacingTexels.Length);
+            Assert.AreEqual(4, row.faceFacingGapTexels.Length);
+            Assert.AreEqual(4, row.faceSlideTexels.Length);
+            Assert.AreEqual(4, row.faceRemainderTexels.Length);
+            // No LOD0 in reach is written as the number that stands for it, not as infinity (JSON has none).
+            Assert.AreEqual(SyntheticLodReference.NotFinite, row.faceFacingTexels[0]);
+            Assert.AreEqual(SyntheticLodReference.NotFinite, row.faceRemainderTexels[0]);
+            Assert.Less(row.faceFacingTexels[2], 1e-2f);
+            row = SyntheticLodReference.RunControl(target, target.reference, Atlas, Atlas, "none");
+            Assert.IsNull(row.faceRemainderTexels);
         }
 
         /// <summary>
