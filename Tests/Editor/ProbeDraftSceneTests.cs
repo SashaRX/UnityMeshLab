@@ -258,6 +258,71 @@ namespace SashaRX.UnityMeshLab.Tests
             CheckWarning(true);
         }
 
+        // The draft by the common measure, against what the last calculation measured its own whole set against: a job of the
+        // tab, also where the rooms' own check of the draft has nothing to go by (a result without the rooms' analysis).
+        [Test]
+        public void TheDraftIsMeasuredAgainstWhatTheCalculationsWholeSetWas()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            const System.Reflection.BindingFlags own = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var measured = typeof(LightProbesTool).GetField("draftQuality", own);
+            var updateIssues = typeof(LightProbesTool).GetMethod("UpdateIssues", own);
+            var measureDraft = typeof(LightProbesTool).GetMethod("MeasureDraft", own);
+            Assert.IsNotNull(measured);
+            Assert.IsNotNull(updateIssues);
+            Assert.IsNotNull(measureDraft);
+
+            var draft = Select(b);
+            var rendered = new ProbeTestGeometry(Matrix4x4.identity);
+            int wall = rendered.Source("", true, "Wall", 6f, .2f);
+            rendered.Box(new Vector3(-.1f, -1f, -5f), new Vector3(.1f, 4f, 5f), wall);
+            var settings = new ProbeLayoutSettings();
+            var result = Calculation();
+            result.Quality = new ProbeQualityReport { Probes = 9, Players = 2 };
+            result.QualityCheck = new ProbeQualityCheck
+            {
+                Receivers = new[]
+                {
+                    new ProbeReceiver { position = new Vector3(-1.5f, 1f, 0f), zone = "left" },
+                    new ProbeReceiver { position = new Vector3(20f, 1f, 0f), zone = "far" },
+                },
+                Geometry = rendered.Build(), Sources = rendered.Sources, Settings = settings, Barrier = ProbeQuality.Barrier(rendered.Sources, settings),
+            };
+            tool.SetRunOutcome(b, result, 1, false, null);
+            foreach (var position in new[] { new Vector3(-1f, 0f, -2f), new Vector3(-1f, 0f, 2f), new Vector3(-1f, 3f, 0f), new Vector3(-4f, 1f, 0f) })
+                draft.Add(position, "Room");
+            tool.DraftChanged();
+            // As the panel's draw before the button is pressed.
+            updateIssues.Invoke(tool, null);
+            Assert.IsNull(measured.GetValue(tool));
+
+            measureDraft.Invoke(tool, null);
+            var job = UiJob.Current;
+            Assert.IsNotNull(job, "the measure is a job of the tab");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning && clock.Elapsed.TotalSeconds < 60.0)
+            {
+                job.Advance();
+                if (job.IsRunning)
+                    System.Threading.Thread.Sleep(1);
+            }
+            Assert.IsFalse(job.IsRunning, "the measure ended");
+
+            var quality = (ProbeQualityReport)measured.GetValue(tool);
+            Assert.IsNotNull(quality);
+            Assert.AreEqual(4, quality.Probes);
+            Assert.AreEqual(2, quality.Players);
+            Assert.AreEqual(1, quality.PlayersOutside, "the far one");
+            Assert.AreEqual(0, quality.PlayersLeaking, "the near one is inside its own side's probes");
+            // Drawn again with the draft as it was: the measure stays. After an edit it was of other probes.
+            updateIssues.Invoke(tool, null);
+            Assert.AreSame(quality, measured.GetValue(tool));
+            draft.Add(new Vector3(3f, 1f, 0f), "Room");
+            tool.DraftChanged();
+            updateIssues.Invoke(tool, null);
+            Assert.IsNull(measured.GetValue(tool));
+        }
+
         static System.Collections.Generic.IEnumerator<float> Forever()
         {
             while (true)

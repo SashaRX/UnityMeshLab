@@ -317,6 +317,7 @@ namespace SashaRX.UnityMeshLab
             if (!ChecksHaveRun)
                 UiStatus.Note(result != null && result.Rooms != null && runScene == draftScene
                     ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the zones calculated together."
+                      + (QualityHasRun ? " The draft as a whole can be measured below, against the places and the objects of the last Calculate." : "")
                     : "Only duplicates are looked for now. After Calculate for these zones the draft is also checked for probes inside a model, too close to a "
                       + "surface and where the player cannot be, and its coverage can be measured.");
             if (draftIssues.Count == 0)
@@ -331,13 +332,15 @@ namespace SashaRX.UnityMeshLab
                         state.showDraft = true;
                     });
             }
-            if (!ChecksHaveRun)
+            if (!ChecksHaveRun && !QualityHasRun)
                 return;
             UiSection.Gap();
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Measure the Draft's Coverage", "As in the calculation: is every place the player can be at inside the probes, and is "
-                        + "light from behind a wall mixed in. Measured against the geometry of the last Calculate; nothing is added or removed.",
+                        + "light from behind a wall mixed in. Measured against the geometry of the last Calculate; nothing is added or removed. After a "
+                        + "Calculate with the open space, the draft is also measured as a whole by the common measure: the same places of the player, "
+                        + "objects and walls as the calculation's own set, so the two compare.",
                         UiRole.Check, null, GUILayout.ExpandWidth(false)))
                     Later(MeasureDraft);
                 GUILayout.FlexibleSpace();
@@ -348,6 +351,7 @@ namespace SashaRX.UnityMeshLab
         // What Measure found: every place inside the probes, or the places outside them and lit from behind a wall, room by room.
         void DrawDraftCoverage()
         {
+            DrawDraftQuality();
             if (draftReport == null)
                 return;
             if (draftProblems.Count == 0)
@@ -369,6 +373,18 @@ namespace SashaRX.UnityMeshLab
                     parts.Add($"light from behind a wall {room.Leaking} (up to {room.MaxLeak:0.00})");
                 StepRow("draft/problem/" + room.Room, $"{room.Room}: {string.Join(", ", parts)}", room.Places, _ => state.showDraft = true);
             }
+        }
+
+        // The draft by the common measure, with the calculation's own set under it: the same places, objects and walls.
+        void DrawDraftQuality()
+        {
+            if (draftQuality == null)
+                return;
+            UiStatus.Line(ProbeResultSummary.QualityClean(draftQuality) ? UiState.Ok : UiState.Warning,
+                ProbeResultSummary.Quality(draftQuality, ProbeResultSummary.DraftSet),
+                "Measured against the places of the player, the objects and the walls of the last Calculate, with the probes tetrahedralized as Unity will.");
+            if (result != null && result.Quality != null)
+                UiStatus.Note(ProbeResultSummary.Quality(result.Quality, ProbeResultSummary.CalculatedSet));
         }
     }
 }

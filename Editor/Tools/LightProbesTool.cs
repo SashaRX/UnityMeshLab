@@ -917,6 +917,7 @@ namespace SashaRX.UnityMeshLab
             // The draft's checks go by the run's space and geometry.
             issuesVersion = -1;
             draftReport = null;
+            draftQuality = null;
             sliceDirty = true;
             sliceLayer = value?.Analysis != null ? ProbeDebugView.DefaultLayer(value.Analysis) : 0;
             // The lines are a run's: they do not hold a replaced run's space and geometry.
@@ -1210,6 +1211,8 @@ namespace SashaRX.UnityMeshLab
         // The coverage of the draft as it was at the press of the button; gone with the next change to the draft.
         ProbeLayoutReport draftReport;
         List<ProbeRoomProblems> draftProblems;
+        // The draft by the common measure (ProbeQuality), as it was at the press of the button; gone with the next change too.
+        ProbeQualityReport draftQuality;
         int issuesVersion = -1;
         string newGroupName = "";
         List<LightProbeGroup> overlapping;
@@ -1417,6 +1420,7 @@ namespace SashaRX.UnityMeshLab
             draftIssues.Clear();
             issuesVersion = -1;
             draftReport = null;
+            draftQuality = null;
             overlapVersion = -1;
             return draft;
         }
@@ -1624,14 +1628,58 @@ namespace SashaRX.UnityMeshLab
         // Rooms calculated one at a time leave only the last room's space.
         bool ChecksHaveRun => result != null && result.Rooms == null && result.Analysis != null && result.Geometry != null && runScene == draftScene;
 
+        // The run whose whole set was measured by the common measure (ProbeQuality), of this scene: the draft is measured against
+        // the same places, objects and walls, also where the rooms went one at a time.
+        bool QualityHasRun => result != null && result.QualityCheck != null && runScene == draftScene;
+
         void MeasureDraft()
         {
-            draftReport = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, ProbeDraftChecks.AsCandidates(draft.probes, result.Candidates),
-                new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates }, Lightmapping.Tetrahedralize, result.VolumeBoxes);
-            draftProblems = ProbeResultSummary.Problems(draftReport.Points, new ProbeLayoutSettings().LeakThreshold);
-            UiFolds.Set(DraftCoverageFold, true);
+            if (ChecksHaveRun)
+            {
+                draftReport = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, ProbeDraftChecks.AsCandidates(draft.probes, result.Candidates),
+                    new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates }, Lightmapping.Tetrahedralize, result.VolumeBoxes);
+                draftProblems = ProbeResultSummary.Problems(draftReport.Points, new ProbeLayoutSettings().LeakThreshold);
+                UiFolds.Set(DraftCoverageFold, true);
+            }
+            if (QualityHasRun)
+                MeasureDraftQuality();
             state.showDraft = true;
             SceneView.RepaintAll();
+        }
+
+        // The draft by the common measure, against what the calculation's whole set was measured against. A job of the tab:
+        // Unity's tetrahedra and the colliders in a step on the main thread, the places and the objects on a worker.
+        void MeasureDraftQuality()
+        {
+            var check = result.QualityCheck;
+            var of = draft;
+            int version = draft.version;
+            var scene = draftScene;
+            var probes = draft.probes.Select(probe => probe.position).Distinct().ToArray();
+            ProbeQuality.Prepared prepared = null;
+            ProbeQualityReport measured = null;
+            var job = new UiJob(ToolName)
+                .InSlices("The draft by the common measure: Unity's tetrahedra", () => PrepareDraftQuality(probes, check, scene, value => prepared = value))
+                .OnWorker("The draft by the common measure: the places and the objects",
+                    worker => measured = ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
+            job.Then((outcome, error) =>
+            {
+                if (outcome == UiJobOutcome.Failed)
+                    SetDraftMessage("The draft was not measured: " + error?.Message, true);
+                // The draft edited or another one loaded meanwhile: the measure is of the probes as they were.
+                if (outcome != UiJobOutcome.Done || measured == null || !ReferenceEquals(of, draft) || draft.version != version)
+                    return;
+                draftQuality = measured;
+                Repaint();
+            });
+            if (!Run(job))
+                SetDraftMessage(JobBlockedBy ?? "The draft could not be measured now.", true);
+        }
+
+        static IEnumerator<float> PrepareDraftQuality(Vector3[] probes, ProbeQualityCheck check, Scene scene, Action<ProbeQuality.Prepared> take)
+        {
+            take(ProbeQuality.Prepare(probes, check.Settings, Lightmapping.Tetrahedralize, ProbeRun.ColliderTest(scene)));
+            yield return 1f;
         }
 
         void UpdateIssues()
@@ -1642,6 +1690,7 @@ namespace SashaRX.UnityMeshLab
             // Measured for the probes as they were.
             draftReport = null;
             draftProblems = null;
+            draftQuality = null;
             var positions = draft.probes.Select(probe => probe.position).ToList();
             draftIssues = ChecksHaveRun ? ProbeDraftChecks.Issues(positions, result.Analysis, result.Geometry, draft.probes.Select(probe => probe.purpose).ToList())
                 : ProbeDraftChecks.Issues(positions, null, null);
