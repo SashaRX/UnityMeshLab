@@ -28,6 +28,11 @@ namespace SashaRX.UnityMeshLab
 
         public bool Tried(Vector3 probe, Vector3 at) => _tried.TryGetValue(probe, out var tried) && tried.Contains(at);
 
+        // A place closer than `apart` to one tried for the probe: a support there stands to the wall and to the probe as that
+        // one did, makes the same tetrahedra with them, and goes back for the same place; it is no new try.
+        public bool NearTried(Vector3 probe, Vector3 at, float apart) =>
+            _tried.TryGetValue(probe, out var tried) && tried.Any(was => (was - at).sqrMagnitude < apart * apart);
+
         // A support put at `at` for the probe: that place is not tried for it again.
         public void Try(Vector3 probe, Vector3 at)
         {
