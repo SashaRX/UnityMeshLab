@@ -291,12 +291,14 @@ namespace SashaRX.UnityMeshLab
                     if (!ProbeOutdoorSurface.Open(spans[i]))
                         continue;
                     var middle = new Vector3(center.x, spans[i].floor + 1f, center.z);
-                    if (_surface.InExcluded(middle) || !ByARoomsWall(middle))
+                    if (!ByARoomsWall(middle))
                         continue;
+                    // Each height left out where it is in an excluded volume, as the places are: a volume may hold the
+                    // ground's lower capsule centres and not its middle.
                     foreach (float height in heights)
                     {
                         var point = new Vector3(center.x, spans[i].floor + height, center.z);
-                        if (_geometry.IsFree(point, _settings.MinClearance))
+                        if (!_surface.InExcluded(point) && _geometry.IsFree(point, _settings.MinClearance))
                             checks.Add(new Place { position = point, zone = StreetZone, span = i, leakOnly = true, roomLightOnly = true });
                     }
                 }
@@ -2287,7 +2289,11 @@ namespace SashaRX.UnityMeshLab
                             break;
                         foreach (var support in back)
                         {
-                            ProbeCandidateGenerator.Reject(support, "Taken back: a place that passed failed for it");
+                            // After PrunePutBacks put-backs the round goes back whole: a support then may be a corner of none.
+                            var place = harmed.FirstOrDefault(held => held.corners.Contains(support.position));
+                            ProbeCandidateGenerator.Reject(support, place == null ? "Taken back: its round's put-backs ran out"
+                                : $"Taken back: {HeldKind(place)} at ({place.position.x:0.##}, {place.position.y:0.##}, {place.position.z:0.##}) that passed "
+                                + $"failed for it (from behind a wall {place.leak:0.00}, the sun {place.sunError:0.00}, the sky {place.skyError:0.00})");
                             kept.Remove(support);
                             SupportsTakenBack++;
                         }
@@ -2323,6 +2329,11 @@ namespace SashaRX.UnityMeshLab
         // with the pavement by the rooms' walls lit by a room's probe, so a round that trades a room's light for the street's
         // is no gain. A support itself is not a room's light (_roomLight): it is lit as the open space is, and held to the
         // pavement as one, every support by a wall would go back.
+        // What a place the last step holds is, for the reason of a support it takes back.
+        private string HeldKind(Place place) => StreetChecks.Contains(place) ? "the pavement by a room's wall"
+            : RoomPoints.Contains(place) ? "a point round a room's probes" : RoomChecks.Contains(place) ? "a room's point by its opening or a player's place"
+            : "a place of the open space";
+
         internal static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking + quality.StreetCapsulesLeaking;
 
         private const string MergedNote = "; merged with a probe {0:0.##} m away, now between them";
