@@ -155,6 +155,10 @@ namespace SashaRX.UnityMeshLab
         // The rounds end when no probe behind a wall is left to try (ProbeSupportQueue); this only guards against a loop
         // that would not end. On Level_Plan they end after 22.
         public int ComposeRounds = 64;
+        // A support goes back when a place that failed already fails worse for it by this much of its score (a whole
+        // tolerance: the leak by LeakTolerance, the sun by SunTolerance, the sky by SkyTolerance). PruneWorsen, a tenth of
+        // one, would take back nearly every support: a support moves the light of the failing places round it a little.
+        public float ComposeWorsen = 1f;
         // Objects lit by the probes more than UsersBelow under the lowest place of the ground or UsersAbove over the highest
         // are not the player's (a model parked out of sight): left out.
         public float UsersBelow = 10f;
