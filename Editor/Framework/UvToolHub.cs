@@ -544,10 +544,10 @@ namespace SashaRX.UnityMeshLab
             // pass only: Unity lays out before every event, so the event after it sees the same state, and a mouse
             // move (the window wants them) no longer reads the LODGroup twice.
             bool layoutPass = Event.current.type == EventType.Layout;
-            if (layoutPass) RefreshLodStructure();
+            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) RefreshLodStructure();
 
             canvas.SyncSnapshotVersion(ctx);
-            DrawHubToolbar();
+            using (UiHoldMeter.Part("hub toolbar")) DrawHubToolbar();
 
             if (ActiveTool is IUvToolFullWindow fullWindow)
             {
@@ -583,8 +583,8 @@ namespace SashaRX.UnityMeshLab
             float outerColumn = UiFields.BeginColumn(widths.x);
             try
             {
-                if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget);
-                ActiveTool?.OnDrawSidebar();
+                using (UiHoldMeter.Part("edit target")) if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget);
+                using (UiHoldMeter.Part("sidebar")) ActiveTool?.OnDrawSidebar();
             }
             finally { UiFields.EndColumn(outerColumn); }
             EditorGUILayout.EndScrollView();
@@ -601,17 +601,18 @@ namespace SashaRX.UnityMeshLab
             // canvas already took (a tab switched, a button pressed) collects them again, as every event did before.
             if (layoutPass || Event.current.type == EventType.Used || !canvasEntriesCollected)
             {
-                CollectCanvasEntries();
+                using (UiHoldMeter.Part("canvas entries")) CollectCanvasEntries();
                 canvasEntriesCollected = true;
             }
-            DrawCanvasToolbar();
-            DrawInspectionToolbar();
+            using (UiHoldMeter.Part("canvas toolbar")) DrawCanvasToolbar();
+            using (UiHoldMeter.Part("inspection toolbar")) DrawInspectionToolbar();
             canvas.InspectionShading = viewport.Mode;
 
             // The meshes' list stands at the right of the canvas, behind a divider the user drags: the tool's own
             // (UV2 Transfer: tick, Atlas per mesh, one mesh again) or, with Atlas per mesh, the hub's atlas picker.
             var meshPanel = ActiveTool as IUvToolMeshPanel;
-            bool toolMeshPanel = meshPanel != null && meshPanel.HasMeshPanel;
+            bool toolMeshPanel;
+            using (UiHoldMeter.Part("mesh list")) toolMeshPanel = meshPanel != null && meshPanel.HasMeshPanel;
             bool showGroupPanel = toolMeshPanel || (ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1);
             // A mesh picked in a list no longer shown stops hiding the others (the canvas and 3D view show one
             // mesh whenever one is picked).
@@ -648,7 +649,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.BeginVertical(GUILayout.Width(canvasW), GUILayout.ExpandHeight(true));
             if (canvas3D || UseGeometry2D)
             {
-                DrawViewport();
+                using (UiHoldMeter.Part("3D view")) DrawViewport();
             }
             else
             {
@@ -659,21 +660,23 @@ namespace SashaRX.UnityMeshLab
                 HandleCanvasModeSwitchInput(canvasArea);
                 HandleCanvasModeKey(canvasArea);
                 EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-                canvas.OnGUI(ctx,
-                    ActiveTool != null ? (Action<UvCanvasView, float, float, float>)ActiveTool.OnDrawCanvasOverlay : null);
+                using (UiHoldMeter.Part("UV canvas"))
+                    canvas.OnGUI(ctx,
+                        ActiveTool != null ? (Action<UvCanvasView, float, float, float>)ActiveTool.OnDrawCanvasOverlay : null);
                 EditorGUILayout.EndVertical();
                 if (Event.current.type == EventType.Repaint) canvasArea = GUILayoutUtility.GetLastRect();
                 DrawCanvasModeSwitch(canvasArea);
             }
-            DrawStatusBar();
+            using (UiHoldMeter.Part("status bar")) DrawStatusBar();
             EditorGUILayout.EndVertical();
             GUILayout.EndArea();
 
             if (showGroupPanel && groupPanelW > 0f)
             {
                 GUILayout.BeginArea(new Rect(canvasColumn - groupPanelW, slotTop, groupPanelW, slotHeight));
-                if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
-                else DrawMeshGroupPanel(groupPanelW);
+                using (UiHoldMeter.Part("mesh list"))
+                    if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
+                    else DrawMeshGroupPanel(groupPanelW);
                 GUILayout.EndArea();
             }
 
@@ -687,7 +690,7 @@ namespace SashaRX.UnityMeshLab
                 DrawResizeHandle(new Rect(canvasRect.xMax, body.y, handleW, body.height), true, widths, true);
                 GUILayout.BeginArea(rightRect);
                 rightSideScroll = EditorGUILayout.BeginScrollView(rightSideScroll);
-                rightSidebar.OnDrawRightSidebar();
+                using (UiHoldMeter.Part("right sidebar")) rightSidebar.OnDrawRightSidebar();
                 EditorGUILayout.EndScrollView();
                 GUILayout.EndArea();
             }
@@ -1586,24 +1589,40 @@ namespace SashaRX.UnityMeshLab
             toolOwnsUvContent = ActiveTool is IUvToolUvContent uvContent && uvContent.GetUvContent(uvContentEntries);
             canvas.EntriesOverride = toolOwnsUvContent ? uvContentEntries : null;
             bool dataChanged = previewCacheVersion != ctx.PreviewCacheVersion;
-            if (reapplyPreview || dataChanged) RestorePreferredChannel();
-            CollectViewportItems();
+            KeepModelMeshes();
+            if (reapplyPreview || dataChanged) using (UiHoldMeter.Part("preferred UV channel")) RestorePreferredChannel();
+            using (UiHoldMeter.Part("viewport items")) CollectViewportItems();
             canvas.EntriesOverride = viewportEntries;
-            int contentKey = PreviewContentKey();
+            int contentKey;
+            using (UiHoldMeter.Part("content key")) contentKey = PreviewContentKey();
             bool contentChanged = uvContentKey != contentKey;
             if (contentChanged || dataChanged) {
                 int channel = ctx.PreviewUvChannel;
                 RestorePreferredChannel();
                 if (channel != ctx.PreviewUvChannel) CollectViewportItems();
-                canvas.ClearHoverState(); canvas.ClearFrameCaches();
-                InvalidateViewportCaches(false);
+                canvas.ClearHoverState(); canvas.ForgetPreviewChannels();
+                // Another LOD of the same model (or one of its meshes alone) keeps what was read and built of every
+                // mesh: those caches are by mesh and the model's meshes stand as they were (a change of them moves
+                // the context's version). Dropped, a switch read and built the LOD again in its draw, and again on
+                // the way back.
+                if (dataChanged || !ShowsOnlyModelEntries())
+                    using (UiHoldMeter.Part("preview caches dropped")) {
+                        canvas.ClearFrameCaches();
+                        InvalidateViewportCaches(false);
+                    }
+                else {
+                    viewportSpotPointerValid = false; selectViewportSpotWhenReady = false; uvQualityHasKey = false;
+                    // The UV layer's textures in Lightmap mode show the lightmap, which its key does not hold: a change
+                    // of a renderer's lightmap or of its texture (in the content key) draws them again.
+                    if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Lightmap) uvLayer?.Invalidate();
+                }
             }
             bool channelSwitched = canvas.EnsurePreviewChannel(ctx);
             var mode = canvas.CurrentPreviewMode;
             bool applied = false;
             if (!suspendedPreviewMode.HasValue && mode != UvCanvasView.PreviewMode.Off
                 && (reapplyPreview || contentChanged || dataChanged || channelSwitched)) {
-                ApplyPreviewMode(mode);
+                using (UiHoldMeter.Part("3D preview " + mode)) ApplyPreviewMode(mode);
                 // Shell/lightmap overrides replace and release materials. Collect their
                 // new references before this frame renders, rather than one frame later.
                 CollectViewportItems();
@@ -1613,6 +1632,45 @@ namespace SashaRX.UnityMeshLab
             uvContentKey = contentChanged || dataChanged || channelSwitched || applied ? PreviewContentKey() : contentKey;
             previewCacheVersion = ctx.PreviewCacheVersion;
             reapplyPreview = false;
+        }
+
+        // The model's entries and meshes as last kept (KeepModelMeshes), by the context's version and entry count.
+        readonly HashSet<MeshEntry> modelEntries = new HashSet<MeshEntry>();
+        long modelEntriesKey = long.MinValue;
+        // Whether every mesh of the model keeps its readable copy: past MeshInspection's limits a LOD switch prunes
+        // the copies of the LOD left, and the caches read from them go with them.
+        bool modelMeshesKept;
+
+        // The readable copies of the model's meshes, every LOD, are kept and made ahead (MeshInspection.Keep): a LOD
+        // switch finds them made instead of copying the LOD in its draw. Taken again when the model's meshes change.
+        void KeepModelMeshes()
+        {
+            long key = ((long)ctx.PreviewCacheVersion << 32) ^ (uint)ctx.MeshEntries.Count;
+            if (key == modelEntriesKey) return;
+            modelEntriesKey = key;
+            modelEntries.Clear();
+            var meshes = new List<Mesh>(ctx.MeshEntries.Count);
+            foreach (var entry in ctx.MeshEntries)
+            {
+                if (entry == null) continue;
+                modelEntries.Add(entry);
+                // Every mesh the entry may show (the channel picks one: UV1 a working copy, UV0 the model's own), so
+                // a switch of the channel copies nothing it had either.
+                if (entry.originalMesh) meshes.Add(entry.originalMesh);
+                if (entry.repackedMesh) meshes.Add(entry.repackedMesh);
+                if (entry.transferredMesh) meshes.Add(entry.transferredMesh);
+            }
+            modelMeshesKept = inspection.Keep(meshes);
+        }
+
+        // Every item shown is one of the model's entries (no tool content, no proxy of a mesh the model does not hold),
+        // and the model's meshes keep their copies, so the caches read from them stay valid.
+        bool ShowsOnlyModelEntries()
+        {
+            if (toolOwnsUvContent || !modelMeshesKept) return false;
+            foreach (var entry in viewportEntries)
+                if (entry == null || !modelEntries.Contains(entry)) return false;
+            return true;
         }
 
         int PreviewContentKey()
@@ -1676,7 +1734,7 @@ namespace SashaRX.UnityMeshLab
         MeshEntry PrepareInspectionEntry(MeshViewport3D.Item item, MeshEntry entry, HashSet<(int, int)> active, out Mesh readable)
         {
             var key = (item.mesh.GetInstanceID(), entry?.GetHashCode() ?? 0);
-            readable = inspection.Readable(item.mesh);
+            using (UiHoldMeter.Part("readable mesh copies")) readable = inspection.Readable(item.mesh);
             if (entry != null) {
                 canvas.DisplayMeshes[entry] = readable;
                 return entry;
