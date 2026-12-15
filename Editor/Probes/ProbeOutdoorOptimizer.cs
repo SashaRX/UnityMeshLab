@@ -2146,6 +2146,8 @@ namespace SashaRX.UnityMeshLab
         public int Supports { get; private set; }
         public int SupportsTakenBack { get; private set; }
         public int RoomPointsBadFirst { get; private set; } = -1;
+        // Where the points round the rooms' probes failed as the last step began.
+        public List<Vector3> RoomPointsFailingFirst { get; private set; } = new List<Vector3>();
 
         private List<Place> ReadRoomPoints(IReadOnlyList<Vector3> open)
         {
@@ -2209,6 +2211,7 @@ namespace SashaRX.UnityMeshLab
             Supports = SupportsTakenBack = 0;
             _heldKinds = null;
             RoomPointsBadFirst = -1;
+            RoomPointsFailingFirst = new List<Vector3>();
             if (!_settings.Compose || _rooms.Length == 0 || _surface == null || _geometry == null || _tetrahedralize == null)
                 yield break;
             yield return ComposeStage;
@@ -2226,6 +2229,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                     yield return step;
                 RoomPointsBadFirst = now.RoomPointsBad;
+                RoomPointsFailingFirst = RoomPoints.Where(point => point.Fails).Select(point => point.position).ToList();
                 // Which probes behind a wall get a support tried, and which first (ProbeSupportQueue); the rounds end when none
                 // is left to try, ComposeRounds only guards against a loop that would not end.
                 var queue = new ProbeSupportQueue(ComposeTries);
