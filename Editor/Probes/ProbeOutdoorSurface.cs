@@ -189,6 +189,9 @@ namespace SashaRX.UnityMeshLab
         public float EnvelopeMargin = 4f;
         // A place a model stands on gives its probes to the nearest free place within this.
         public float PlaceReach = 1f;
+        // The open ground within this of a wall that keeps a room's light in: its capsule centres are held by every step of the
+        // open space as the rooms' are (ProbeOutdoorOptimizer.StreetChecks). 0: none.
+        public float StreetGuardReach = 3f;
         // The corners of the walls round the ground the player reaches get their own probes (ProbeOutdoorPlacement.Corners):
         // an outer corner one at the turn and one on each face CornerReach before it, an inner corner one in it, each
         // CornerOffset off the faces. A face shorter than MinCornerFace, or with less room than two columns in front of it,

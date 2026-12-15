@@ -1013,6 +1013,9 @@ namespace SashaRX.UnityMeshLab
                     + $"{last.RoomCapsulesOutside}, with light from behind a wall {last.RoomCapsulesLeaking}; pairs across the sun's shadow taken back for them: {optimizer.SunGapsTakenBack}"
                     + (optimizer.RoomCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes in their tetrahedra: "
                         + string.Join(", ", optimizer.RoomCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
+            if (last.StreetCapsules > 0)
+                report.Notes.Add($"The ground's player places within {settings.StreetGuardReach:0.#} m of a room's wall kept from light through a wall by every step of the "
+                    + $"open space: {last.StreetCapsules}; at the end outside the probes {last.StreetCapsulesOutside}, with light from behind a wall {last.StreetCapsulesLeaking}.");
             if (optimizer.SunGapsAdded > 0)
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
                     + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches.");
