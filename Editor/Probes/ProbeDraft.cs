@@ -610,7 +610,23 @@ namespace SashaRX.UnityMeshLab
                 readingAhead = path;
                 writesOf.TryGetValue(path, out writes);
             }
-            System.Threading.Tasks.Task.Run(() => ReadAheadNow(path, writes));
+            var reading = System.Threading.Tasks.Task.Run(() => ReadAheadNow(path, writes));
+            lock (ReadAheadLock)
+                readsAhead.Add(reading);
+        }
+
+        // The reads ahead still running: a file one of them has open cannot be deleted on Windows meanwhile.
+        private static readonly List<System.Threading.Tasks.Task> readsAhead = new List<System.Threading.Tasks.Task>();
+
+        // The reads ahead still running, for a caller about to delete a draft's file (a test's tear-down) to wait on: one
+        // of them may hold it open.
+        internal static System.Threading.Tasks.Task[] ReadsAheadRunning()
+        {
+            lock (ReadAheadLock)
+            {
+                readsAhead.RemoveAll(task => task.IsCompleted);
+                return readsAhead.ToArray();
+            }
         }
 
         [InitializeOnLoadMethod]

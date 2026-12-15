@@ -49,6 +49,8 @@ namespace SashaRX.UnityMeshLab.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             if (firstPath != null)
             {
+                // A read ahead the tab began may still hold the draft's file open: deleting it meanwhile fails on Windows.
+                Assert.IsTrue(System.Threading.Tasks.Task.WaitAll(ProbeDraft.ReadsAheadRunning(), System.TimeSpan.FromSeconds(10)), "a read ahead of a draft did not end");
                 string areaFile = ProbeDraft.PathFor(ProbeAreaSet.Folder, firstPath);
                 string draftFile = ProbeDraft.PathFor(ProbeDraft.Folder, firstPath);
                 if (File.Exists(areaFile)) File.Delete(areaFile);
