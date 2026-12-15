@@ -1433,8 +1433,15 @@ namespace SashaRX.UnityMeshLab
         {
             resultState = UiState.Error;
             resultLine = "Nothing written: " + outcome.refusal;
-            UvtLog.Warn("[reStruct] " + resultLine);
             ClearHierarchyOffers();
+            // Logged with the offer the tab makes, so the Console line says how to go on.
+            try { OfferAfterRefusal(outcome, dropUses, stepsKey, modelPath, submittedDraft); }
+            finally { UvtLog.Warn("[reStruct] " + resultLine); }
+        }
+
+        void OfferAfterRefusal(FbxNodeRename.Outcome outcome, bool dropUses, string stepsKey, string modelPath,
+            PivotHierarchyDraft submittedDraft)
+        {
             if (!ReferenceEquals(draft, submittedDraft) || draft == null || target == null
                 || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)
                 || StepsKey(draft.Steps(out _)) != stepsKey) return;
