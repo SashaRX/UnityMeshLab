@@ -941,7 +941,13 @@ namespace SashaRX.UnityMeshLab
                             changed = true;
                         }
                     }
-                    catch (Exception exception) { UvtLog.Warn("[3D] Attribute preview: " + exception.Message); }
+                    catch (Exception exception)
+                    {
+                        UvtLog.Warn("[3D] Attribute preview: " + exception.Message);
+                        // Not tried again in every repaint: the key stands as without the mode's data until the mesh is
+                        // invalidated or the cache cleared, as a mesh lacking the mode's data does.
+                        if (IsCurrentEncoding(request)) encodedCache[request.key] = null;
+                    }
                     finally
                     {
                         UiDestroyLater.Destroy(encoded);
