@@ -213,8 +213,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNull(LodHierarchy.CreateByName(room, out _, out _));
                 Assert.IsNotNull(room.transform.Find("Chair").GetComponent<LODGroup>());
 
+                // A root with meshes of its own and one group below drawing another file.
+                var shelf = Node("Shelf", null);
+                Node("Shelf_LOD0", shelf.transform, chairMesh);
+                Model("Vase", shelf.transform, tableMesh);
+                StringAssert.Contains("holds 1 model(s) with LODGroups of their own ('Vase')", LodHierarchy.OtherModelsBelow(shelf));
+
                 // One model's parts, each with a group, meshes of one file: replaced as before.
                 var cabinet = Node("Cabinet", null);
+                Node("Body_LOD0", cabinet.transform, chairMesh);
                 Model("Door", cabinet.transform, chairMesh);
                 Model("Drawer", cabinet.transform, chairMesh);
                 Assert.IsNull(LodHierarchy.OtherModelsBelow(cabinet));

@@ -308,7 +308,7 @@ namespace SashaRX.UnityMeshLab
         bool setupSelectionHasRenderers;
         int setupStandaloneSelectionId = -1;
         // Why the selection holds other models (LodHierarchy.OtherModelsBelow), read once per selection.
-        int setupOtherModelsSelectionId = -1;
+        int setupOtherModelsSelectionId = -1, setupOtherModelsStamp;
         string setupOtherModels;
         List<(GameObject go, int lodIndex)> setupStandaloneSiblings;
         readonly List<(GameObject go, int lodIndex, int rendererCount, int triangleCount)> cachedSetupDetectedLods =

@@ -184,8 +184,9 @@ namespace SashaRX.UnityMeshLab
         /// null when they may: a LODGroup below the root that belongs to another model makes the root a group of models
         /// (a level, a set of props), and wrapping it would register their renderers with two LODGroups each. A LODGroup
         /// below is another model's when it is part of a prefab instance other than the root's own (another asset placed
-        /// under the root), or when the LODGroups below draw meshes of more than one model file. One left on a part of the
-        /// same model (a door with a group of its own, the same file or none) is replaced as before.
+        /// under the root) and does not draw the root's own model file, or when it draws a model file other than the root's
+        /// own meshes' among more than one file. One left on a part of the same model (a door with a group of its own, the
+        /// root's file or none) is replaced as before.
         /// </summary>
         internal static string OtherModelsBelow(GameObject root)
         {
@@ -195,24 +196,35 @@ namespace SashaRX.UnityMeshLab
                 if (group.gameObject != root) nested.Add(group);
             if (nested.Count == 0) return null;
 
-            var rootInstance = PrefabUtility.GetNearestPrefabInstanceRoot(root);
-            var models = new List<GameObject>();
+            // The model files of the root's own meshes: every renderer below that no nested group draws.
+            var inGroups = new HashSet<Renderer>();
             foreach (var group in nested)
+                foreach (var lod in group.GetLODs())
+                    foreach (var r in lod.renderers) if (r != null) inGroups.Add(r);
+            var rootFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<Mesh>(); // a level repeats a few meshes many times: each asked for its file once
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                if (!inGroups.Contains(r) && MeshOf(r) is Mesh m && seen.Add(m) && FileOf(m) is string own) rootFiles.Add(own);
+
+            var rootInstance = PrefabUtility.GetNearestPrefabInstanceRoot(root);
+            var files = new HashSet<string>(rootFiles, StringComparer.OrdinalIgnoreCase);
+            var groupFiles = new string[nested.Count];
+            for (int i = 0; i < nested.Count; i++)
+                if ((groupFiles[i] = ModelFileOf(nested[i])) != null) files.Add(groupFiles[i]);
+
+            var models = new List<GameObject>();
+            for (int i = 0; i < nested.Count; i++)
             {
-                var instance = PrefabUtility.GetNearestPrefabInstanceRoot(group.gameObject);
-                if (instance != null && instance != rootInstance) models.Add(group.gameObject);
+                string file = groupFiles[i];
+                bool ownFile = file != null && rootFiles.Contains(file);
+                var instance = PrefabUtility.GetNearestPrefabInstanceRoot(nested[i].gameObject);
+                // Another asset placed under the root, unless it draws the root's own model file (a part saved as a prefab).
+                bool otherAsset = instance != null && instance != rootInstance && !ownFile;
+                // Unpacked objects: meshes of a model file other than the root's, among more than one file.
+                bool otherFile = file != null && !ownFile && files.Count > 1;
+                if (otherAsset || otherFile) models.Add(nested[i].gameObject);
             }
-            if (models.Count == 0)
-            {
-                // No prefab boundary (unpacked objects): the model files the groups' meshes come from.
-                var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var group in nested)
-                {
-                    string file = ModelFileOf(group);
-                    if (file != null && files.Add(file)) models.Add(group.gameObject);
-                }
-                if (files.Count < 2) return null;
-            }
+            if (models.Count == 0) return null;
             string names = string.Join(", ", models.Take(3).Select(m => "'" + m.name + "'")) + (models.Count > 3 ? ", …" : "");
             return $"'{root.name}' holds {models.Count} model(s) with LODGroups of their own ({names}): " +
                    "select one model; a LODGroup over all of them would claim their renderers twice";
@@ -223,14 +235,18 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var lod in group.GetLODs())
                 foreach (var r in lod.renderers)
-                {
-                    if (r == null) continue;
-                    Mesh mesh = r is SkinnedMeshRenderer skinned ? skinned.sharedMesh
-                        : r.TryGetComponent(out MeshFilter mf) ? mf.sharedMesh : null;
-                    string path = mesh != null ? AssetDatabase.GetAssetPath(mesh) : null;
-                    if (!string.IsNullOrEmpty(path)) return path;
-                }
+                    if (r != null && FileOf(MeshOf(r)) is string path) return path;
             return null;
+        }
+
+        static Mesh MeshOf(Renderer r) => r is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+            : r.TryGetComponent(out MeshFilter mf) ? mf.sharedMesh : null;
+
+        // The asset file of a mesh, or null for none or a mesh that is no asset.
+        static string FileOf(Mesh mesh)
+        {
+            string path = mesh != null ? AssetDatabase.GetAssetPath(mesh) : null;
+            return string.IsNullOrEmpty(path) ? null : path;
         }
 
         // A renderer going into the group is drawn: enabled, with its object and every
