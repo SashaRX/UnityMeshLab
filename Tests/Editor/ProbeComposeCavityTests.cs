@@ -27,7 +27,12 @@ namespace SashaRX.UnityMeshLab.Tests
                     var corners = tetrahedron.ToArray();
                     if (ProbeOutdoorOptimizer.InCircumsphere(corners, site))
                     {
-                        changed++;
+                        // Well inside the sphere (not on it, where either way is Delaunay), the tetrahedron is gone.
+                        if (StrictlyInside(corners, site))
+                        {
+                            changed++;
+                            Assert.IsFalse(after.Contains(tetrahedron), $"trial {trial}: a tetrahedron whose circumsphere holds {site} is gone");
+                        }
                         continue;
                     }
                     kept++;
@@ -38,6 +43,16 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             Assert.Greater(kept, 0);
             Assert.Greater(changed, 0);
+        }
+
+        private static bool StrictlyInside(Vector3[] t, Vector3 p)
+        {
+            Vector3 a = t[1] - t[0], b = t[2] - t[0], c = t[3] - t[0];
+            float det = 2f * Vector3.Dot(a, Vector3.Cross(b, c));
+            if (Mathf.Abs(det) < 1e-6f)
+                return false;
+            var center = (a.sqrMagnitude * Vector3.Cross(b, c) + b.sqrMagnitude * Vector3.Cross(c, a) + c.sqrMagnitude * Vector3.Cross(a, b)) / det;
+            return (p - t[0] - center).sqrMagnitude < center.sqrMagnitude * .99f;
         }
 
         private static HashSet<Tetrahedron> Tetrahedra(Vector3[] probes)

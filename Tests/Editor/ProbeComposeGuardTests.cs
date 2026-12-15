@@ -214,8 +214,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(.09f, changes[0].Before.Leak, "a newly clean point cannot fail again even below the original error");
         }
 
+        // The room capsule centres are fixed points (they never move); the zone diagnostic counts them before and after by the
+        // leak threshold exactly (a leak at .10009 over a .1 tolerance leaks).
         [Test]
-        public void ZoneDiagnosticUsesTheOriginalCapsuleCoordinatesAndExactLeakThreshold()
+        public void ZoneDiagnosticCountsTheFixedCapsuleCentresByTheExactLeakThreshold()
         {
             var west = Point(.10009f, capsule: true);
             west.zone = "WestStairs";
