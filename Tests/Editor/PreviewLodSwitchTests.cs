@@ -1502,6 +1502,51 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(ctx.PreviewLod, Is.EqualTo(0));
         }
 
+        // A LOD switch reads nothing it had: what the canvas read of a mesh is kept while the model stands, so switching
+        // back finds it as it was; another model drops it.
+        [Test]
+        public void LodSwitchKeepsWhatTheCanvasRead()
+        {
+            var ctx = Open(Group(lod1HasUv1: true, out var lod0, out _));
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            var mesh = ctx.DMesh(ctx.MeshEntries.Find(e => e.renderer == lod0));
+            var uv = canvas.RdUvCached(mesh, 1);
+            Assert.IsNotNull(uv);
+
+            SwitchLod(1);
+            SwitchLod(0);
+            Assert.AreSame(uv, canvas.RdUvCached(mesh, 1), "switching back reads nothing again");
+
+            SelectModel(Group(lod1HasUv1: true, out _, out _).gameObject);
+            Assert.AreNotSame(uv, canvas.RdUvCached(mesh, 1), "another model drops what was read of the first");
+        }
+
+        // The readable copies of a model's unreadable meshes stand for every LOD (a switch copies nothing it had) and
+        // go with the model.
+        [Test]
+        public void KeptMeshesKeepTheirReadableCopies()
+        {
+            var shown = Quad("Shown_LOD0", true); var hidden = Quad("Hidden_LOD1", true);
+            shown.UploadMeshData(true); hidden.UploadMeshData(true);
+            using (var inspection = new MeshInspection())
+            {
+                inspection.Keep(new[] { shown, hidden });
+                var hiddenCopy = inspection.Readable(hidden);
+                var shownCopy = inspection.Readable(shown);
+                Assert.AreNotSame(hidden, hiddenCopy);
+                Assert.IsTrue(hiddenCopy.isReadable);
+
+                inspection.Prune(new[] { new MeshViewport3D.Item(shownCopy, Matrix4x4.identity, null) });
+                Assert.IsTrue(hiddenCopy, "a kept mesh's copy outlives a LOD switch");
+                Assert.AreSame(hiddenCopy, inspection.Readable(hidden));
+
+                inspection.Keep(new Mesh[0]);
+                inspection.Prune(new[] { new MeshViewport3D.Item(shownCopy, Matrix4x4.identity, null) });
+                Assert.IsFalse(hiddenCopy, "a mesh no longer kept nor shown loses its copy");
+                Assert.IsTrue(shownCopy);
+            }
+        }
+
         [Test]
         public void SelectingAnotherModelKeepsTheCameraFrame()
         {

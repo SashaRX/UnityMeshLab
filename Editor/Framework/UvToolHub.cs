@@ -1589,6 +1589,7 @@ namespace SashaRX.UnityMeshLab
             toolOwnsUvContent = ActiveTool is IUvToolUvContent uvContent && uvContent.GetUvContent(uvContentEntries);
             canvas.EntriesOverride = toolOwnsUvContent ? uvContentEntries : null;
             bool dataChanged = previewCacheVersion != ctx.PreviewCacheVersion;
+            KeepModelMeshes();
             if (reapplyPreview || dataChanged) using (UiHoldMeter.Part("preferred UV channel")) RestorePreferredChannel();
             using (UiHoldMeter.Part("viewport items")) CollectViewportItems();
             canvas.EntriesOverride = viewportEntries;
@@ -1599,10 +1600,17 @@ namespace SashaRX.UnityMeshLab
                 int channel = ctx.PreviewUvChannel;
                 RestorePreferredChannel();
                 if (channel != ctx.PreviewUvChannel) CollectViewportItems();
-                using (UiHoldMeter.Part("preview caches dropped")) {
-                    canvas.ClearHoverState(); canvas.ClearFrameCaches();
-                    InvalidateViewportCaches(false);
-                }
+                canvas.ClearHoverState();
+                // Another LOD of the same model (or one of its meshes alone) keeps what was read and built of every
+                // mesh: those caches are by mesh and the model's meshes stand as they were (a change of them moves
+                // the context's version). Dropped, a switch read and built the LOD again in its draw, and again on
+                // the way back.
+                if (dataChanged || !ShowsOnlyModelEntries())
+                    using (UiHoldMeter.Part("preview caches dropped")) {
+                        canvas.ClearFrameCaches();
+                        InvalidateViewportCaches(false);
+                    }
+                else { viewportSpotPointerValid = false; selectViewportSpotWhenReady = false; uvQualityHasKey = false; }
             }
             bool channelSwitched = canvas.EnsurePreviewChannel(ctx);
             var mode = canvas.CurrentPreviewMode;
@@ -1619,6 +1627,38 @@ namespace SashaRX.UnityMeshLab
             uvContentKey = contentChanged || dataChanged || channelSwitched || applied ? PreviewContentKey() : contentKey;
             previewCacheVersion = ctx.PreviewCacheVersion;
             reapplyPreview = false;
+        }
+
+        // The model's entries and meshes as last kept (KeepModelMeshes), by the context's version and entry count.
+        readonly HashSet<MeshEntry> modelEntries = new HashSet<MeshEntry>();
+        long modelEntriesKey = long.MinValue;
+
+        // The readable copies of the model's meshes, every LOD, are kept and made ahead (MeshInspection.Keep): a LOD
+        // switch finds them made instead of copying the LOD in its draw. Taken again when the model's meshes change.
+        void KeepModelMeshes()
+        {
+            long key = ((long)ctx.PreviewCacheVersion << 32) ^ (uint)ctx.MeshEntries.Count;
+            if (key == modelEntriesKey) return;
+            modelEntriesKey = key;
+            modelEntries.Clear();
+            var meshes = new List<Mesh>(ctx.MeshEntries.Count);
+            foreach (var entry in ctx.MeshEntries)
+            {
+                if (entry == null) continue;
+                modelEntries.Add(entry);
+                var mesh = ctx.DMesh(entry);
+                if (mesh) meshes.Add(mesh);
+            }
+            inspection.Keep(meshes);
+        }
+
+        // Every item shown is one of the model's entries: no tool content, no proxy of a mesh the model does not hold.
+        bool ShowsOnlyModelEntries()
+        {
+            if (toolOwnsUvContent) return false;
+            foreach (var entry in viewportEntries)
+                if (entry == null || !modelEntries.Contains(entry)) return false;
+            return true;
         }
 
         int PreviewContentKey()
