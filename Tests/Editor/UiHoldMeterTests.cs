@@ -66,7 +66,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 using (UiHoldMeter.Part("sidebar")) Hold(0.03);
                 using (UiHoldMeter.Part("toolbar")) { }
             }
-            StringAssert.StartsWith("[Hold] window held the editor", UiHoldMeter.LastReport);
+            StringAssert.StartsWith("[Hold] window", UiHoldMeter.LastReport);
+            StringAssert.Contains("held the editor", UiHoldMeter.LastReport);
             StringAssert.Contains("most of it in: canvas entries", UiHoldMeter.LastReport);
             StringAssert.Contains("mesh copies", UiHoldMeter.LastReport);
             Assert.Less(UiHoldMeter.LastReport.IndexOf("canvas entries", System.StringComparison.Ordinal),

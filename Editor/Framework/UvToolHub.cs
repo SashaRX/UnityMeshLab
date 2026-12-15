@@ -1646,8 +1646,11 @@ namespace SashaRX.UnityMeshLab
             {
                 if (entry == null) continue;
                 modelEntries.Add(entry);
-                var mesh = ctx.DMesh(entry);
-                if (mesh) meshes.Add(mesh);
+                // Every mesh the entry may show (the channel picks one: UV1 a working copy, UV0 the model's own), so
+                // a switch of the channel copies nothing it had either.
+                if (entry.originalMesh) meshes.Add(entry.originalMesh);
+                if (entry.repackedMesh) meshes.Add(entry.repackedMesh);
+                if (entry.transferredMesh) meshes.Add(entry.transferredMesh);
             }
             inspection.Keep(meshes);
         }

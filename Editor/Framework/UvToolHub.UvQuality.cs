@@ -109,7 +109,10 @@ namespace SashaRX.UnityMeshLab
                 var token = uvQualityCancel.Token; uvQualityRequestKey = uvQualityReadKey;
                 uvQualityTask = Task.Run(() => LightmapUvQuality.Measure(parts, lod0, token), token);
             }
-            catch (Exception error) { uvQualityError = error.Message; uvQualityReads.Clear(); }
+            catch (Exception error) {
+                uvQualityError = error.Message;
+                uvQualityReads.Clear(); uvQualityShown.Clear(); uvQualityReference.Clear();
+            }
             Repaint();
             return UiPreviewScheduler.Result.Done;
         }
