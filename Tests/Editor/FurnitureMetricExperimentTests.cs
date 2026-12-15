@@ -12,7 +12,6 @@ namespace SashaRX.UnityMeshLab.Tests
         const int Atlas = FurnitureMetricExperiment.Atlas;
 
         [Test]
-        [NonParallelizable]
         public void ACommittedExperimentUsesItsActualHeadAndRejectsAStaleManifest()
         {
             string oldHead = Environment.GetEnvironmentVariable("MESHLAB_METRIC_PACKAGE_HEAD");
@@ -48,7 +47,6 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(null)]
         [TestCase("f818aac")]
         [TestCase("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")]
-        [NonParallelizable]
         public void MissingOrInvalidCheckoutHeadCannotLabelACapture(string head)
         {
             string previous = Environment.GetEnvironmentVariable("MESHLAB_METRIC_PACKAGE_HEAD");
