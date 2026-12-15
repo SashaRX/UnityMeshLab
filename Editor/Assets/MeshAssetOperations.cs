@@ -991,6 +991,15 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        static void RenameSidecarSync(SidecarSync sync, Dictionary<string, string> meshNames)
+        {
+            if (meshNames.Count == 0) return;
+            foreach (var entry in sync.entries)
+                if (entry != null && meshNames.TryGetValue(entry.meshName, out string renamed)) entry.meshName = renamed;
+            for (int i = 0; i < sync.dropped.Count; i++)
+                if (meshNames.TryGetValue(sync.dropped[i], out string renamed)) sync.dropped[i] = renamed;
+        }
+
         static void ApplySidecarSync(SidecarSync sync)
         {
             if (sync == null) return;
@@ -1920,12 +1929,23 @@ namespace SashaRX.UnityMeshLab
             if (InputsGone(sourceFbxPath, kv.Value)) yield break;
             bool isVariant = !string.IsNullOrEmpty(outputFbxPath)
                 && !string.Equals(outputFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
+            // A source node the write renames (its generated levels group with it): the project's files that may use
+            // the model are read on a worker now, for the rebind after the import.
+            if (!isVariant && plan.nodeRenames != null && plan.refusals.Count == 0)
+            {
+                using (var read = plan.nodeRenames.ReadSteps(sliced, 0.02f))
+                    while (read.MoveNext()) yield return read.Current;
+                FbxSavePhases.Mark("project files");
+                if (InputsGone(sourceFbxPath, kv.Value)) yield break;
+            }
             var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
             RestoreAllPreviews();
             // The source's persistent sidecar, or a variant's written into the project that
             // may already have one of its own.
             string sidecarFbx = SidecarFbxPath(sourceFbxPath, outputFbxPath, isVariant);
             var sidecar = sidecarFbx == null ? null : PrepareSidecarSync(sidecarFbx, kv.Value);
+            // The source's sidecar entries take the names its renamed nodes give their meshes.
+            if (!isVariant && sidecar != null && plan.nodeRenames != null) RenameSidecarSync(sidecar, plan.nodeRenames.MeshNames);
             if (!isVariant) PrepareStandaloneRelink(sourceFbxPath);
             // The objects beyond this model that show meshes a split or a merge takes out of the
             // file (other scenes' objects, prefab assets): read before the write, bound after it.

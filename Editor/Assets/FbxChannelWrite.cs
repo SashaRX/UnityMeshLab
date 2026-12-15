@@ -312,6 +312,9 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             var bindings = !isVariant && sceneRoot != null && !validationOnly ? FbxExport.CaptureSceneMeshReferences(sourceFbxPath, entries) : null;
+            // A source node the write renames: the import replaces its objects, and the slots holding them take the new ones.
+            var nodeRenames = !isVariant && !validationOnly && hasStructure ? structure.nodeRenames : null;
+            nodeRenames?.NoteSlots(sceneRoot);
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             bool swapUv = importer != null && importer.swapUVChannels;
             bool generatedUv1 = importer != null && importer.generateSecondaryUV;
@@ -632,6 +635,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (uv1Written) KeepWrittenUv1(sourceFbxPath);
                 MapMaterials(sourceFbxPath, options.materialRemaps);
+                // A renamed node's mesh keeps its ID under its new name; the sidecar's names follow.
+                nodeRenames?.BeforeImport();
             });
             void ImportFailed(Exception ex)
             {
@@ -705,8 +710,9 @@ namespace SashaRX.UnityMeshLab
                 if (sliced) yield return 0.95f;
                 try
                 {
-                    bindings?.Relink(sourceFbxPath);
-                    FbxExport.RelinkSceneMeshReferences(sourceFbxPath, null, sceneRoot);
+                    var meshNames = nodeRenames?.MeshNames;
+                    bindings?.Relink(sourceFbxPath, meshNames);
+                    FbxExport.RelinkSceneMeshReferences(sourceFbxPath, meshNames, sceneRoot);
                 }
                 catch (Exception ex)
                 {
@@ -715,6 +721,20 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written and imported, but relinking the scene to it failed: {ex.Message}. Reimport it once the cause is fixed.");
                     UvtLog.Verbose(ex.ToString());
                 }
+            }
+            // The renamed nodes' objects have new IDs: the LOD slots and the scenes and prefabs using the model follow.
+            if (!importFailed && nodeRenames != null)
+            {
+                if (sliced) yield return 0.97f;
+                var warnings = new List<string>();
+                try { nodeRenames.AfterImport(sceneRoot, warnings); }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    configured = false;
+                    UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written and imported, but following the rename of its nodes failed: {ex.Message}");
+                    UvtLog.Verbose(ex.ToString());
+                }
+                foreach (string warning in warnings) UvtLog.Warn($"[FBX Rename] '{targetFbxPath}': {warning}");
             }
             if (configured && !hasStructure && shadingSelection == null && savedContent.HasValue) RememberSaved(sourceFbxPath, targetFbxPath, savedContent.Value);
             // The source's meshes now hold what its file holds: what was written into them in memory is in the file.
