@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab.Tests
         // (one mesh of two quads apart, Pair_LOD0) too; with a plank, Plank (a 20 × 10 × 40 box turned 30° about Y
         // inside its node, the node itself turned 10° about X) with Peg (a quad) below it; with a stretch, Stretch (a quad
         // scaled 2, 3, 0.5 and turned 20° about Y) with Tip (a quad) below it.
-        static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false, bool stretch = false,
+        internal static void WriteModel(string path, bool otherSharesCrate = false, bool pair = false, bool plank = false, bool stretch = false,
             bool duplicatePins = false, bool nestedHolder = false, string crateMeshName = "Crate", bool thirdPin = false)
         {
             using var manager = FbxManager.Create();
@@ -1217,6 +1217,286 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(Deep(Model.transform, "Crate"));
             Assert.IsNotNull(Deep(AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform, "Pin").GetComponent<BoxCollider>(),
                 "a component added to a kept node stays on it");
+        }
+
+        [Test]
+        public void AHierarchyRemovalRefusedForWhatPrefabsSetOnTheNodeDropsItWhenAsked()
+        {
+            // The variant adds a collider and a child to Pin and turns Pin off; a prefab built on it holds an instance of it
+            // whose own constraint refers to Pin. Holder (Pin's parent) is removed; Crate keeps the variant's override.
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            var pinThere = Deep(instance.transform, "Pin");
+            pinThere.gameObject.AddComponent<BoxCollider>();
+            new GameObject("AddedUnderPin").transform.SetParent(pinThere, false);
+            pinThere.gameObject.SetActive(false);
+            Deep(instance.transform, "Crate").localScale = new Vector3(2, 2, 2);
+            string variantPath = folder + "/Variant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
+            UnityEngine.Object.DestroyImmediate(instance);
+            var outer = new GameObject("Outer");
+            var held = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(variantPath));
+            held.transform.SetParent(outer.transform, false);
+            var look = outer.AddComponent<UnityEngine.Animations.LookAtConstraint>();
+            look.AddSource(new UnityEngine.Animations.ConstraintSource { sourceTransform = Deep(held.transform, "Pin"), weight = 1 });
+            string outerPath = folder + "/OuterOfVariant.prefab";
+            PrefabUtility.SaveAsPrefabAsset(outer, outerPath);
+            UnityEngine.Object.DestroyImmediate(outer);
+
+            var steps = new[] { new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Holder[0]" } };
+            var refused = FbxNodeRename.ApplyHierarchy(model, steps);
+            Assert.IsFalse(refused.Done, "what the prefabs set on Pin would be lost");
+            CollectionAssert.Contains(refused.droppable, variantPath);
+            Assert.IsNotNull(Deep(Model.transform, "Pin"), "a refused removal leaves the file as it was");
+
+            var outcome = FbxNodeRename.ApplyHierarchy(model, steps, null, true);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsNull(Deep(Model.transform, "Holder"), "the node leaves the file");
+            AssetDatabase.ImportAsset(variantPath);
+            AssetDatabase.ImportAsset(outerPath);
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath);
+            Assert.IsNull(Deep(variant.transform, "Pin"));
+            Assert.IsNull(Deep(variant.transform, "AddedUnderPin"), "a child added to the removed node goes with it");
+            Assert.IsEmpty(variant.GetComponentsInChildren<BoxCollider>(true), "a component added to it goes with it");
+            Assert.AreEqual(new Vector3(2, 2, 2), Deep(variant.transform, "Crate").localScale, "an override of a kept node stays");
+            StringAssert.DoesNotContain("AddedUnderPin", System.IO.File.ReadAllText(variantPath));
+            var outerAsset = AssetDatabase.LoadAssetAtPath<GameObject>(outerPath);
+            Assert.IsNull(outerAsset.GetComponent<UnityEngine.Animations.LookAtConstraint>().GetSource(0).sourceTransform,
+                "a reference to the removed node names nothing");
+            Assert.IsTrue(outcome.warnings.Exists(w => w.Contains(variantPath)), "the result says what the variant lost");
+        }
+
+        [Test]
+        public void AHierarchySaveOfferIsWithheldWhileAUsingPrefabIsOpen()
+        {
+            Assume.That(PrefabStageUtility.GetCurrentPrefabStage(), Is.Null);
+            string variantPath = SaveHierarchyVariant("UsingModel", false);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PrefabUtility.InstantiatePrefab(Model, scene);
+            string scenePath = folder + "/DirtyHierarchy.unity";
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, scenePath));
+            EditorSceneManager.MarkSceneDirty(scene);
+            var before = SavedFiles();
+            var steps = RemoveHolder();
+
+            var saveOnly = FbxNodeRename.ApplyHierarchy(model, steps);
+            Assert.IsFalse(saveOnly.Done);
+            CollectionAssert.AreEqual(new[] { scenePath }, saveOnly.unsavedScenes,
+                "Saving the scene is offered when it is the only open-work blocker");
+            Assert.IsEmpty(saveOnly.droppable);
+            try
+            {
+                Assert.IsNotNull(PrefabStageUtility.OpenPrefab(variantPath));
+                var blocked = FbxNodeRename.ApplyHierarchy(model, steps);
+                Assert.IsFalse(blocked.Done);
+                StringAssert.Contains("close it first", blocked.refusal);
+                Assert.IsEmpty(blocked.unsavedScenes, "Saving cannot resolve the open Prefab Mode blocker");
+                Assert.IsEmpty(blocked.droppable);
+                AssertFilesUnchanged(before);
+                Assert.IsTrue(scene.isDirty, "Planning never saves the scene as a side effect");
+            }
+            finally { StageUtility.GoToMainStage(); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AHierarchyDropOfferRequiresTheKeptNodesPlacementToBeWritable(bool overridePlacement)
+        {
+            // Holder leaves while Crate moves under a new Group. Both branches are checked before an offer is made.
+            string variantPath = SaveHierarchyVariant("Placement", true, overridePlacement);
+            var before = SavedFiles();
+            var steps = RemoveHolder().Concat(new[] { AddHierarchyNode(".", "Group"), MoveHierarchyNode("Crate[0]", "Group[0]") }).ToArray();
+
+            var refused = FbxNodeRename.ApplyHierarchy(model, steps);
+            Assert.IsFalse(refused.Done);
+            Assert.IsEmpty(refused.unsavedScenes);
+            if (overridePlacement)
+            {
+                StringAssert.Contains("override the place", refused.refusal);
+                Assert.IsEmpty(refused.droppable, "Removing Pin's uses cannot fix Crate's placement override");
+            }
+            else CollectionAssert.AreEqual(new[] { variantPath }, refused.droppable,
+                "The removed node alone still offers dropping its uses");
+            AssertFilesUnchanged(before);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AHierarchySecondPlanFindsNewUsesOfARemovedNode(bool dropUses)
+        {
+            var crate = Deep(Model.transform, "Crate");
+            var crateObject = Identity(crate.gameObject);
+            var crateTransform = Identity(crate);
+            var crateMesh = Identity(crate.GetComponent<MeshFilter>().sharedMesh);
+            var pinObject = Identity(Deep(Model.transform, "Pin").gameObject);
+            byte[] modelBefore = File.ReadAllBytes(model);
+            string newUse = null, untouched = null;
+            byte[] newUseBefore = null, untouchedBefore = null;
+            Dictionary<string, string> guids = null;
+            (string guid, long id) keptVariantTransform = default;
+
+            var outcome = HierarchyAfterWorker(() => FbxNodeRename.ApplyHierarchy(model, RemoveHolder(), null, dropUses), () =>
+            {
+                // Neither file existed during the first plan. A separate kept-only prefab must remain byte-for-byte intact.
+                newUse = SaveHierarchyVariant("ArrivedDuringWorker", true, true);
+                untouched = SaveHierarchyVariant("KeptOnly", false, true);
+                newUseBefore = File.ReadAllBytes(newUse);
+                untouchedBefore = File.ReadAllBytes(untouched);
+                StringAssert.Contains($"fileID: {pinObject.id}, guid: {pinObject.guid}", File.ReadAllText(newUse),
+                    "The fixture really saved an override of the deleted GameObject");
+                StringAssert.DoesNotContain($"fileID: {pinObject.id}, guid: {pinObject.guid}", File.ReadAllText(untouched));
+                guids = new[] { model, newUse, untouched }.ToDictionary(path => path, path => AssetDatabase.AssetPathToGUID(path));
+                keptVariantTransform = Identity(Deep(AssetDatabase.LoadAssetAtPath<GameObject>(newUse).transform, "Crate"));
+            });
+
+            Assert.AreEqual(dropUses, outcome.Done, outcome.refusal);
+            foreach (var pair in guids) Assert.AreEqual(pair.Value, AssetDatabase.AssetPathToGUID(pair.Key), pair.Key + " GUID");
+            Assert.AreEqual(crateObject, Identity(Deep(Model.transform, "Crate").gameObject));
+            Assert.AreEqual(crateTransform, Identity(Deep(Model.transform, "Crate")));
+            Assert.AreEqual(crateMesh, Identity(Deep(Model.transform, "Crate").GetComponent<MeshFilter>().sharedMesh));
+            Assert.AreEqual(keptVariantTransform, Identity(Deep(AssetDatabase.LoadAssetAtPath<GameObject>(newUse).transform, "Crate")),
+                "A kept transform in the affected prefab keeps its GUID and local FileID");
+            CollectionAssert.AreEqual(untouchedBefore, File.ReadAllBytes(untouched), "The kept-only prefab is not rewritten");
+            Assert.IsEmpty(outcome.unsavedScenes);
+            if (dropUses)
+            {
+                Assert.IsNull(Deep(Model.transform, "Holder"));
+                CollectionAssert.Contains(outcome.rebound, newUse, "The second plan's uses reach the write and rebind");
+                StringAssert.DoesNotContain($"fileID: {pinObject.id}, guid: {pinObject.guid}", File.ReadAllText(newUse),
+                    "There is no dangling override of the deleted GameObject");
+                Assert.IsEmpty(outcome.droppable);
+                var saved = AssetDatabase.LoadAssetAtPath<GameObject>(newUse).transform;
+                Assert.IsNull(Deep(saved, "Pin"));
+                Assert.AreEqual(new Vector3(2, 3, 4), Deep(saved, "Crate").localScale,
+                    "The kept node's override survives the same file's cleanup");
+            }
+            else
+            {
+                CollectionAssert.AreEqual(new[] { newUse }, outcome.droppable, "A late refusal carries the actionable file list");
+                CollectionAssert.AreEqual(modelBefore, File.ReadAllBytes(model));
+                CollectionAssert.AreEqual(newUseBefore, File.ReadAllBytes(newUse));
+                Assert.AreEqual(pinObject, Identity(Deep(Model.transform, "Pin").gameObject));
+            }
+        }
+
+        [Test]
+        public void AHierarchySecondPlanWithoutNewUsesStillCommitsAndKeepsUnrelatedOverrides()
+        {
+            string kept = SaveHierarchyVariant("KeptBeforePlanning", false, true);
+            byte[] before = File.ReadAllBytes(kept);
+            var crate = Identity(Deep(Model.transform, "Crate"));
+            var outcome = HierarchyAfterWorker(() => FbxNodeRename.ApplyHierarchy(model, RemoveHolder(), null, true), () => { });
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsNull(Deep(Model.transform, "Holder"));
+            Assert.AreEqual(crate, Identity(Deep(Model.transform, "Crate")));
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(kept));
+            Assert.IsEmpty(outcome.droppable);
+            Assert.IsEmpty(outcome.unsavedScenes);
+            Assert.IsFalse(outcome.warnings.Any(w => w.Contains(" lost ")), "No uses were removed");
+        }
+
+        [Test]
+        public void AHierarchySecondPlanCarriesASceneSaveOfferWithoutWritingAnything()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PrefabUtility.InstantiatePrefab(Model, scene);
+            string scenePath = folder + "/BecameDirty.unity";
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, scenePath));
+            var before = SavedFiles();
+            var outcome = HierarchyAfterWorker(() => FbxNodeRename.ApplyHierarchy(model, RemoveHolder()), () =>
+            {
+                var added = new GameObject("Unsaved during the FBX edit");
+                SceneManager.MoveGameObjectToScene(added, scene);
+                EditorSceneManager.MarkSceneDirty(scene);
+            });
+
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains("unsaved changes", outcome.refusal);
+            CollectionAssert.AreEqual(new[] { scenePath }, outcome.unsavedScenes, "The late refusal retains Save Scene & Apply");
+            Assert.IsEmpty(outcome.droppable);
+            AssertFilesUnchanged(before);
+            Assert.IsTrue(scene.isDirty);
+        }
+
+        [Test]
+        public void AHierarchySecondPlanWithADifferentSignatureRefusesWithoutAnOffer()
+        {
+            var before = SavedFiles();
+            var steps = RemoveHolder();
+            var outcome = HierarchyAfterWorker(() => FbxNodeRename.ApplyHierarchy(model, steps, null, true), () =>
+                steps = new[] { new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Other[0]" } });
+
+            Assert.IsFalse(outcome.Done);
+            StringAssert.Contains("changed while the FBX was edited", outcome.refusal);
+            Assert.IsEmpty(outcome.droppable, "A changed plan cannot inherit a destructive continuation");
+            Assert.IsEmpty(outcome.unsavedScenes);
+            AssertFilesUnchanged(before);
+            Assert.IsNotNull(Deep(Model.transform, "Holder"));
+            Assert.IsNotNull(Deep(Model.transform, "Other"));
+        }
+
+        static PivotHierarchyDraft.Step[] RemoveHolder()
+            => new[] { new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = "Holder[0]" } };
+
+        string SaveHierarchyVariant(string name, bool overrideRemoved, bool overrideKeptPlacement = false)
+        {
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            string path = folder + "/" + name + ".prefab";
+            try
+            {
+                if (overrideRemoved)
+                {
+                    var pin = Deep(instance.transform, "Pin").gameObject;
+                    Undo.RecordObject(pin, "Turn off Pin");
+                    pin.SetActive(false);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(pin);
+                }
+                if (overrideKeptPlacement)
+                {
+                    var crate = Deep(instance.transform, "Crate");
+                    Undo.RecordObject(crate, "Scale Crate");
+                    crate.localScale = new Vector3(2, 3, 4);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(crate);
+                }
+                Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(instance, path));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(instance); }
+            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(path).transform;
+            Assert.AreEqual(!overrideRemoved, Deep(saved, "Pin").gameObject.activeSelf, "The fixture saved Pin's override");
+            Assert.AreEqual(overrideKeptPlacement ? new Vector3(2, 3, 4) : Vector3.one, Deep(saved, "Crate").localScale);
+            return path;
+        }
+
+        FbxNodeRename.Outcome HierarchyAfterWorker(Func<FbxNodeRename.Outcome> change, Action beforeCommit)
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            FbxNodeRename.Outcome outcome = null;
+            FbxNodeRename.Outcome planned = null;
+            byte[] original = File.ReadAllBytes(model);
+            int plans = 0;
+            using var run = FbxNodeRename.Steps(model, "Hierarchy replan regression", () =>
+            {
+                plans++;
+                return planned = change();
+            }, took => outcome = took, sliced: true);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool paused = false;
+            while (clock.ElapsedMilliseconds < 60000 && run.MoveNext())
+            {
+                // Steps explicitly yields 0.9 after the real worker edit and before CommitPlanned. No scheduler race.
+                if (run.Current == .9f) { paused = true; break; }
+                System.Threading.Thread.Yield();
+            }
+            Assert.IsTrue(paused, "The real FBX edit reached its pre-commit boundary");
+            Assert.AreEqual(1, plans);
+            Assert.IsTrue(planned.Done, planned.refusal ?? "The worker edit must succeed before the late-change fixture is installed");
+            Assert.IsNull(outcome, "The edit has not committed or refused yet");
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(model), "The worker stages its edit without writing the FBX");
+            beforeCommit();
+            Assert.IsFalse(run.MoveNext(), "The next step replans and commits or refuses the complete transaction");
+            Assert.AreEqual(2, plans, "Both plans ran against their respective project state");
+            Assert.IsNotNull(outcome);
+            return outcome;
         }
 
         [Test]
