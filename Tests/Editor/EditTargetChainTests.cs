@@ -71,6 +71,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APartOfAnInstanceIsReadFromTheInstanceRoot()
+        {
+            var instance = Instantiate(basePrefab);
+            var part = instance.transform.Find("Part").gameObject;
+
+            var chain = EditTargetChain.Resolve(part);
+
+            // The hub judges the scene's changes against this object (EditTargetChanges): a change of the instance root or
+            // a sibling of the part changes the chain's overrides and models too.
+            Assert.AreSame(instance, chain.Shown);
+            Assert.AreSame(instance, chain.Instance.Root);
+        }
+
+        [Test]
         public void InstanceOfBasePrefabEndsAtThePrefab()
         {
             var instance = Instantiate(basePrefab);

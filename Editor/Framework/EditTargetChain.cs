@@ -97,9 +97,9 @@ namespace SashaRX.UnityMeshLab
     {
         internal static readonly EditTargetChain Empty = new EditTargetChain(null, new List<EditTargetLink>());
 
-        EditTargetChain(GameObject selected, List<EditTargetLink> links)
+        EditTargetChain(GameObject selected, List<EditTargetLink> links, GameObject shown = null)
         {
-            Selected = selected; Links = links;
+            Selected = selected; Links = links; Shown = shown;
         }
 
         /// <summary>A chain of the given levels (tests, and a caller that read them itself).</summary>
@@ -108,6 +108,13 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The object the chain was read for.</summary>
         internal GameObject Selected { get; }
+
+        /// <summary>
+        /// The object whose hierarchy the chain was read from (the nearest prefab instance root, the prefab's contents,
+        /// the asset's root): a change under it may change the chain (<see cref="EditTargetChanges"/>). Null for a chain
+        /// not read by <see cref="Resolve"/>.
+        /// </summary>
+        internal GameObject Shown { get; }
 
         /// <summary>The levels, from the instance to the model.</summary>
         internal IReadOnlyList<EditTargetLink> Links { get; }
@@ -178,7 +185,7 @@ namespace SashaRX.UnityMeshLab
             }
             else shown = AddInstance(selected, links, countOverrides);
             AddRenderedModels(shown, links);
-            return new EditTargetChain(selected, links);
+            return new EditTargetChain(selected, links, shown);
         }
 
         /// <summary>The scene level of <paramref name="selected"/> and the assets behind it; returns the object it stands for (its nearest instance root).</summary>
