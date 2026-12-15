@@ -199,10 +199,13 @@ namespace SashaRX.UnityMeshLab
             WaitForObjectChangesToStop(true);
         }
 
-        void WaitForObjectChangesToStop(bool on)
+        void WaitForObjectChangesToStop(bool on) => HookUpdate(AfterObjectChangesStop, on);
+
+        // EditorApplication.update is a static delegate field: it is set from a static method (Sonar S2696).
+        static void HookUpdate(EditorApplication.CallbackFunction callback, bool on)
         {
-            EditorApplication.update -= AfterObjectChangesStop;
-            if (on) EditorApplication.update += AfterObjectChangesStop;
+            EditorApplication.update -= callback;
+            if (on) EditorApplication.update += callback;
         }
 
         void AfterObjectChangesStop()
