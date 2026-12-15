@@ -1600,7 +1600,7 @@ namespace SashaRX.UnityMeshLab
                 int channel = ctx.PreviewUvChannel;
                 RestorePreferredChannel();
                 if (channel != ctx.PreviewUvChannel) CollectViewportItems();
-                canvas.ClearHoverState();
+                canvas.ClearHoverState(); canvas.ForgetPreviewChannels();
                 // Another LOD of the same model (or one of its meshes alone) keeps what was read and built of every
                 // mesh: those caches are by mesh and the model's meshes stand as they were (a change of them moves
                 // the context's version). Dropped, a switch read and built the LOD again in its draw, and again on

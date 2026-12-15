@@ -110,6 +110,10 @@ namespace SashaRX.UnityMeshLab
         /// keeps it while the list, the context's version, its preview channel and the frame caches stand (the hub clears
         /// those when what it shows changes): a level root's 18,493 meshes asked channel by channel held every frame
         /// 30–60 ms.</summary>
+        /// <summary>The channels shown are asked again: the entries shown changed in a list the mask cannot tell apart
+        /// (the hub's entries list is one list for every LOD of a model).</summary>
+        internal void ForgetPreviewChannels() => channelMask = -1;
+
         internal int PreviewChannels(UvToolContext ctx)
         {
             var entries = Entries(ctx);
