@@ -171,6 +171,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal readonly List<NodeMove> nodeMoves = new List<NodeMove>();
         internal readonly List<string> refusals = new List<string>();
+        /// <summary>
+        /// The source nodes that take the suffix <c>_LOD0</c> in the same write, so that the generated levels beside
+        /// them group with them (CafeTable_Leg beside CafeTable_Leg_LOD1); null when none does.
+        /// </summary>
+        internal FbxNodeRename.InSave nodeRenames;
         /// <summary>A mesh written whole carries UV1 work (repack, transfer) of its own.</summary>
         internal bool wholeMeshUv1Edited;
 
@@ -261,6 +266,7 @@ namespace SashaRX.UnityMeshLab
                 else plan.refusals.Add($"'{name}' cannot be paired with the LOD{sourceLodIndex} mesh of '{System.IO.Path.GetFileName(fbxPath)}' it was generated from");
             }
             foreach (var split in plan.splits) RequireEveryPart(plan, split);
+            PlanSourceRenames(plan, fbxPath);
             plan.collisions.AddRange(SidecarStore.CollisionMeshes(fbxPath));
             foreach (var source in SidecarStore.CollisionSources(fbxPath))
                 plan.collisionSources[source.Key] = source.Value;
@@ -268,6 +274,39 @@ namespace SashaRX.UnityMeshLab
             // including their surface channels. Only an explicit collision replacement
             // or rebuild strips those channels; their presence must not block a UV save.
             return plan;
+        }
+
+        // A generated level is named after its source's base (CafeTable_Leg_LOD1). Unity's import groups
+        // levels by one base name with _LOD<N> suffixes, so a source node with no suffix takes _LOD0 in
+        // the same write, as LOD Gen named its object in the scene: through the shared node rename, which
+        // keeps the mesh's ID and rebinds what uses the model. The node at the model's root (an FBX's only
+        // node) keeps its name: its levels are named after its key instead.
+        static void PlanSourceRenames(FbxStructurePlan plan, string fbxPath)
+        {
+            if (plan.lods.Count == 0) return;
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            if (model == null) return;
+            var changes = new List<FbxNodeRename.Change>();
+            var planned = new HashSet<Transform>();
+            foreach (var lod in plan.lods)
+            {
+                if (!MeshNaming.TryParseLod(lod.name, out string levelBase, out _)) continue;
+                var nodes = model.GetComponentsInChildren<MeshFilter>(true)
+                    .Where(f => f.sharedMesh != null && f.sharedMesh.name == lod.sourceName
+                        && string.Equals(AssetDatabase.GetAssetPath(f.sharedMesh), fbxPath, StringComparison.OrdinalIgnoreCase))
+                    .Select(f => f.transform).Distinct().ToList();
+                // Several nodes of the mesh, or the root: left to the write, which refuses what it cannot place.
+                if (nodes.Count != 1 || nodes[0] == model.transform) continue;
+                var node = nodes[0];
+                if (MeshNaming.HasLodSuffix(node.name) || !string.Equals(node.name, levelBase, StringComparison.OrdinalIgnoreCase)) continue;
+                if (planned.Add(node))
+                    changes.Add(new FbxNodeRename.Change(CollisionHierarchyAnalyzer.RelativePath(model.transform, node), node.name + "_LOD0"));
+            }
+            if (changes.Count == 0) return;
+            plan.nodeRenames = FbxNodeRename.InSave.Take(fbxPath, changes, out string refusal);
+            if (refusal != null)
+                plan.refusals.Add($"{string.Join(", ", changes.Select(c => $"'{CollisionHierarchyAnalyzer.NodeName(c.path)}'"))} must take the suffix _LOD0 " +
+                    $"for the generated levels to group with it, and the rename cannot be made: {refusal}");
         }
 
         // The split node's mesh leaves the file with the save: a part left out of it (not loaded, not
@@ -1060,7 +1099,7 @@ namespace SashaRX.UnityMeshLab
             var splitSources = SplitSources(document, tagged, plan, keptNodes, mergeRemovals, preserveHierarchy);
             foreach (var lod in plan.lods)
             {
-                RequireLodSibling(scene, Ref(lod.sourceName), lod.name, preserveHierarchy);
+                RequireLodSibling(scene, Ref(lod.sourceName), lod.name, preserveHierarchy, plan.nodeRenames);
                 RequirePlaceable(Ref(lod.sourceName), lod.mesh, lod.name);
             }
             // Identical geometry does not make a persisted source path valid: a
@@ -1218,6 +1257,16 @@ namespace SashaRX.UnityMeshLab
                 FbxStructureEdit.RemoveSubtree(node);
                 log.Add($"'{removed}': removed, merged into '{merge.kept.nodeName}'");
                 changes++;
+            }
+            // Last: the nodes above are found by the names the import gave them.
+            if (plan.nodeRenames != null)
+            {
+                plan.nodeRenames.Edit(document);
+                foreach (var (oldName, newName) in plan.nodeRenames.Names)
+                {
+                    log.Add($"'{oldName}': renamed '{newName}', so that its generated levels group with it");
+                    changes++;
+                }
             }
             return changes;
         }
@@ -2480,9 +2529,12 @@ namespace SashaRX.UnityMeshLab
                 : $"collision '{key}': {string.Join(", ", matches.Select(m => $"'{m}'"))} all have that group key");
         }
 
-        static void RequireLodSibling(FbxScene scene, Reference source, string name, bool preserveHierarchy)
+        static void RequireLodSibling(FbxScene scene, Reference source, string name, bool preserveHierarchy, FbxNodeRename.InSave renames)
         {
             string sourceNode = source.node.GetName();
+            // A source the same write renames is grouped by its new name.
+            string renamed = renames?.Names.FirstOrDefault(n => n.oldName == sourceNode).newName;
+            if (renamed != null) sourceNode = renamed;
             if (!MeshNaming.TryParseLod(sourceNode, out string sourceBase, out _) || !MeshNaming.TryParseLod(name, out string newBase, out _)
                 || !string.Equals(sourceBase, newBase, StringComparison.OrdinalIgnoreCase))
                 throw new FbxStructureRefusalException(
