@@ -146,6 +146,55 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertFullMeasure(optimizer, geometry, capsules, Cube, Tetrahedra, "restored hull");
         }
 
+        // The same tetrahedra with each one's corners in another order: the exact-corner reuse misses, the place is measured
+        // again in the new order, bit for bit as a fresh measure, and every line to a probe is one it has met: no ray.
+        [Test]
+        public void TheSameTetrahedronWithItsCornersTurnedCastsNoNewLine()
+        {
+            bool turned = false;
+            void Tetrahedra(Vector3[] input, out int[] indices, out Vector3[] positions)
+            {
+                CubeSplit(input, out indices, out positions);
+                if (!turned)
+                    return;
+                var order = indices;
+                indices = Enumerable.Range(0, order.Length).Select(i => order[i - i % 4 + (i % 4 + 1) % 4]).ToArray();
+            }
+            var geometry = Wall();
+            var optimizer = Optimizer(geometry, new[] { Capsule }, Tetrahedra);
+            optimizer.Measure(Cube);
+            var before = optimizer.ComposeChecks[0].corners.ToArray();
+            Assert.That(optimizer.ComposeChecks[0].leak, Is.GreaterThan(0f), "a probe behind the wall: a line is cast");
+            long rays = optimizer.WallRays;
+            Assert.That(rays, Is.GreaterThan(0));
+
+            turned = true;
+            AssertFullMeasure(optimizer, geometry, new[] { Capsule }, Cube, Tetrahedra, "corners turned");
+            CollectionAssert.AreNotEqual(before, optimizer.ComposeChecks[0].corners, "the exact-corner reuse missed");
+            CollectionAssert.AreEquivalent(before, optimizer.ComposeChecks[0].corners, "the same tetrahedron");
+            Assert.That(optimizer.WallRays, Is.EqualTo(rays), "no line cast again");
+        }
+
+        // A probe put in by the place: its new tetrahedron is measured as a fresh one, and a line is cast to each probe it
+        // has not met before, to none it has.
+        [Test]
+        public void ANewProbeByAPlaceCastsLinesOnlyToTheProbesItHasNotMet()
+        {
+            var geometry = Wall();
+            var probes = Cube.ToList();
+            var optimizer = Optimizer(geometry, new[] { Capsule }, UnityEditor.Lightmapping.Tetrahedralize);
+            optimizer.Measure(probes);
+            var met = new HashSet<Vector3>(optimizer.ComposeChecks[0].corners);
+            long rays = optimizer.WallRays;
+
+            probes.Add(Capsule + new Vector3(.05f, .02f, .03f));
+            AssertFullMeasure(optimizer, geometry, new[] { Capsule }, probes, UnityEditor.Lightmapping.Tetrahedralize, "a probe put in");
+            var now = optimizer.ComposeChecks[0].corners;
+            Assert.That(now, Does.Contain(probes[probes.Count - 1]), "the place's tetrahedron changed");
+            Assert.That(optimizer.WallRays - rays, Is.EqualTo(now.Distinct().Count(corner => !met.Contains(corner))),
+                "a line to each new probe only");
+        }
+
         [Test]
         public void IncrementalAndFullMeasurementsAgreeOnUnitysCosphericalGrid()
         {
