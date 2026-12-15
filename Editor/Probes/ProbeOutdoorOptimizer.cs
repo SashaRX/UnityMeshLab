@@ -2198,7 +2198,7 @@ namespace SashaRX.UnityMeshLab
         // ground's) measured, with the rooms' player capsule centres (ComposeChecks). The points that take their heaviest light
         // through a wall or a slab, grouped by the probe it comes from (ComposeMinPoints or more), get a support among the rooms' points round them, failing
         // or not (within CornerOffset over the group's reach from its middle, on its side of every wall that keeps a room's
-        // light): the one nearest their middle that is free, not by a probe, not in a collider and not within CornerOffset of a
+        // light): the one nearest the probe behind the wall (SpotsTowards) that is free, not by a probe, not in a collider and not within CornerOffset of a
         // point tried for that probe before (the points by a wall stand on a grid finer than that, and the next of them would
         // make the same tetrahedra and go back for the same place). The probe on the far side then makes no tetrahedron with
         // them; the spot that cuts it off is often not one of the failing points (over them, off the wall). Round by round (ComposePerRound at most), the most-blamed probes first, while the budget lasts, each
@@ -2257,7 +2257,7 @@ namespace SashaRX.UnityMeshLab
                         var anchor = group.OrderBy(point => (point.position - middle).sqrMagnitude).First().position;
                         float reach = Mathf.Sqrt(group.Max(point => (point.position - middle).sqrMagnitude)) + _settings.CornerOffset;
                         bool put = false;
-                        foreach (var at in spots.Within(middle, reach).OrderBy(at => (at - middle).sqrMagnitude).ThenBy(Hash))
+                        foreach (var at in SpotsTowards(spots.Within(middle, reach), group.Key))
                         {
                             if (queue.NearTried(group.Key, at, _settings.CornerOffset) || existing.Near(at) || !SameSide(anchor, at)
                                 || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
@@ -2335,6 +2335,11 @@ namespace SashaRX.UnityMeshLab
                 _composing = false;
             }
         }
+
+        // A support's spots, the nearest the probe behind the wall first: it stands between the points and the light it cuts
+        // off. One in the middle of the points leaves those between it and the wall in tetrahedra with the probe behind it.
+        internal static IEnumerable<Vector3> SpotsTowards(IEnumerable<Vector3> spots, Vector3 behind) =>
+            spots.OrderBy(at => (at - behind).sqrMagnitude).ThenBy(Hash);
 
         // What the last step repairs: the points round the rooms' probes and the rooms' player capsule centres that take light
         // from behind a wall. The centres are repaired, not held: a support stands in a room to fix that room's points, and one
