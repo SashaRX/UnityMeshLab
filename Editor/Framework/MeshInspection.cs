@@ -283,7 +283,25 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        void Invalidate(Mesh mesh) { Clear(); }
+        // One mesh's channels changed: only what was copied and read of it goes (a kept mesh is copied again ahead),
+        // so a stroke on one mesh does not copy the whole model again.
+        void Invalidate(Mesh mesh)
+        {
+            if (!mesh) { Clear(); return; }
+            int id = mesh.GetInstanceID();
+            ForgetReads(id);
+            if (copies.TryGetValue(id, out var copy))
+            {
+                if (copy) { ForgetReads(copy.GetInstanceID()); Object.DestroyImmediate(copy); }
+                copies.Remove(id);
+            }
+            if (kept.Contains(id)) CopyKeptAhead();
+        }
+
+        void ForgetReads(int id)
+        {
+            reports.Remove(id); bvhs.Remove(id); supportedModes.Remove(id);
+        }
         public void InvalidateData()
         {
             reports.Clear(); bvhs.Clear(); supportedModes.Clear();

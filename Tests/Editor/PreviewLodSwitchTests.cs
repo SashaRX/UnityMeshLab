@@ -1540,6 +1540,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(hiddenCopy, "a kept mesh's copy outlives a LOD switch");
                 Assert.AreSame(hiddenCopy, inspection.Readable(hidden));
 
+                // A change of one mesh drops only that mesh's copy.
+                VertexChannels.RaiseChanged(hidden);
+                Assert.IsFalse(hiddenCopy, "the changed mesh's copy goes");
+                Assert.IsTrue(shownCopy, "the other mesh's copy stays");
+                hiddenCopy = inspection.Readable(hidden);
+
                 inspection.Keep(new Mesh[0]);
                 inspection.Prune(new[] { new MeshViewport3D.Item(shownCopy, Matrix4x4.identity, null) });
                 Assert.IsFalse(hiddenCopy, "a mesh no longer kept nor shown loses its copy");
