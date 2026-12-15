@@ -287,6 +287,8 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
             var tool=new RemeshBakeTool(); tool.SetSource(root);
             var window=ScriptableObject.CreateInstance<SashaRX.UnityMeshLab.Tests.ViewportSpotInputWindow>();
             var entries=new List<MeshEntry>();
+            var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var scheduled=typeof(RemeshBakeTool).GetField("sourcePreviewTicks",flags);
             int guiReads=0;
             try {
                 window.Input=evt=> {
@@ -298,12 +300,14 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                 };
                 window.Show();window.SendEvent(new Event {type=EventType.Layout});
                 Assert.Greater(guiReads,0);Assert.IsEmpty(entries,"GUI must only queue source reads.");
-                Assert.AreEqual(1,EditorApplication.update.GetInvocationList().Count(callback=>callback.Target==tool));
+                Assert.IsTrue(((UiPreviewScheduler.Work)scheduled.GetValue(tool)).IsScheduled);
+                Assert.IsFalse(EditorApplication.update?.GetInvocationList().Any(callback=>callback.Target==tool) ?? false,
+                    "Source building shares the preview scheduler instead of adding its own frame budget.");
                 tool.ClearSourcePreview();
+                Assert.IsFalse(((UiPreviewScheduler.Work)scheduled.GetValue(tool)).IsScheduled);
                 Assert.IsFalse(EditorApplication.update?.GetInvocationList().Any(callback=>callback.Target==tool) ?? false);
                 window.Input=null;
                 for(int i=0;i<3;++i)yield return null;
-                var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
                 Assert.IsEmpty((List<MeshEntry>)typeof(RemeshBakeTool).GetField("sourceEntries",flags).GetValue(tool));
                 Assert.AreSame(mesh,root.GetComponent<MeshFilter>().sharedMesh);
                 window.Input=evt=> {
@@ -483,6 +487,82 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                 Assert.AreSame(mesh, skin.sharedMesh);
             }
             finally { tool.ClearSourcePreview(); Object.DestroyImmediate(root); Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void RepeatedUnreadableStaticRenderersShareOneSourcePreviewCopy()
+        {
+            var root = new GameObject("Repeated static preview");
+            var mesh = TwoHoleBox();
+            var tool = new RemeshBakeTool();
+            try
+            {
+                var positions = mesh.vertices; var normals = mesh.normals; var uv = mesh.uv; var indices = mesh.triangles;
+                mesh.UploadMeshData(true);
+                var sourceFingerprint = FoliageTargetSnapshot.ContentFingerprint(mesh);
+                for (int i = 0; i < 96; i++)
+                {
+                    var instance = new GameObject("Static instance " + i);
+                    instance.transform.SetParent(root.transform, false);
+                    instance.transform.localPosition = Vector3.right * i * 3;
+                    instance.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    instance.AddComponent<MeshRenderer>();
+                }
+                tool.SetSource(root);
+                var entries = new List<MeshEntry>(); var items = new List<MeshViewport3D.Item>();
+                Assert.IsTrue(tool.GetUvContent(entries)); Assert.IsTrue(tool.Get3DContent(items));
+                Assert.AreEqual(96, entries.Count); Assert.AreEqual(96, items.Count);
+                Assert.AreEqual(1, entries.Select(entry => entry.originalMesh).Distinct().Count());
+                var copy = entries[0].originalMesh;
+                Assert.AreNotSame(mesh, copy); Assert.IsTrue(copy.isReadable);
+                CollectionAssert.AreEqual(positions, copy.vertices); CollectionAssert.AreEqual(normals, copy.normals);
+                CollectionAssert.AreEqual(uv, copy.uv); CollectionAssert.AreEqual(indices, copy.triangles);
+                for (int i = 0; i < items.Count; i++)
+                {
+                    Assert.AreSame(copy, items[i].mesh);
+                    Assert.AreEqual(Matrix4x4.Translate(Vector3.right * i * 3), items[i].matrix);
+                    Assert.AreSame(mesh, root.transform.GetChild(i).GetComponent<MeshFilter>().sharedMesh);
+                }
+                int pending = UiDestroyLater.Pending;
+                tool.ClearSourcePreview();
+                Assert.AreEqual(pending + 1, UiDestroyLater.Pending, "A shared copy has one destruction owner.");
+                UiDestroyLater.DestroyAll();
+                Assert.IsFalse(copy); Assert.IsTrue(mesh); Assert.IsFalse(mesh.isReadable);
+                Assert.AreEqual(sourceFingerprint, FoliageTargetSnapshot.ContentFingerprint(mesh));
+            }
+            finally { tool.ClearSourcePreview(); UiDestroyLater.DestroyAll(); Object.DestroyImmediate(root); Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void SkinnedRenderersSharingAnAssetKeepDistinctPosedPreviewMeshes()
+        {
+            var root = new GameObject("Different poses");
+            var mesh = new Mesh { name = "Shared skin", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 }, bindposes = new[] { Matrix4x4.identity },
+                boneWeights = new[] { new BoneWeight { boneIndex0 = 0, weight0 = 1 },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1 }, new BoneWeight { boneIndex0 = 0, weight0 = 1 } } };
+            var tool = new RemeshBakeTool();
+            try
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    var instance = new GameObject("Skin instance " + i); instance.transform.SetParent(root.transform, false);
+                    var bone = new GameObject("Bone"); bone.transform.SetParent(instance.transform, false);
+                    bone.transform.localPosition = Vector3.right * i;
+                    var renderer = instance.AddComponent<SkinnedMeshRenderer>(); renderer.sharedMesh = mesh;
+                    renderer.bones = new[] { bone.transform }; renderer.rootBone = bone.transform;
+                }
+                tool.SetSource(root);
+                var entries = new List<MeshEntry>(); Assert.IsTrue(tool.GetUvContent(entries));
+                Assert.AreEqual(2, entries.Count);
+                var first = entries[0].originalMesh; var second = entries[1].originalMesh;
+                Assert.AreNotSame(first, second); Assert.AreNotSame(mesh, first); Assert.AreNotSame(mesh, second);
+                for (int i = 0; i < mesh.vertexCount; i++)
+                    Assert.That(Vector3.Distance(second.vertices[i] - first.vertices[i], Vector3.right), Is.LessThan(1e-5f));
+                tool.ClearSourcePreview(); UiDestroyLater.DestroyAll();
+                Assert.IsFalse(first); Assert.IsFalse(second); Assert.IsTrue(mesh);
+            }
+            finally { tool.ClearSourcePreview(); UiDestroyLater.DestroyAll(); Object.DestroyImmediate(root); Object.DestroyImmediate(mesh); }
         }
 
         [Test]

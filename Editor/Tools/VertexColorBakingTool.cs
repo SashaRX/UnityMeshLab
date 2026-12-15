@@ -390,42 +390,61 @@ namespace SashaRX.UnityMeshLab
         // which one GetComponentsInChildren took 70–160 ms to give. The list drawn meanwhile is the last one read.
         IEnumerator<bool> hierarchyRead;
         GameObject hierarchyReadRoot;
-        bool hierarchyReadHooked, hierarchyReadMode, hierarchyReadAgain;
+        bool hierarchyReadMode, hierarchyReadAgain;
         double hierarchyReadRepaintAt;
+        UiPreviewScheduler.Work hierarchyReadWork;
 
         void StartHierarchyRead(GameObject root)
         {
+            StopHierarchyRead();
             hierarchyReadRoot = root;
             hierarchyReadMode = hierarchyMode;
             hierarchyReadAgain = false;
             hierarchyRead = ReadHierarchySteps(root);
-            if (hierarchyReadHooked) return;
-            EditorUpdates(AdvanceHierarchyRead, true);
-            hierarchyReadHooked = true;
+            hierarchyReadWork ??= new UiPreviewScheduler.Work(AdvanceHierarchyRead);
+            hierarchyReadWork.Schedule();
         }
 
         void StopHierarchyRead()
         {
+            var stopped = hierarchyRead;
             hierarchyRead = null;
-            if (!hierarchyReadHooked) return;
-            EditorUpdates(AdvanceHierarchyRead, false);
-            hierarchyReadHooked = false;
+            hierarchyReadWork?.Cancel();
+            stopped?.Dispose();
         }
 
-        void AdvanceHierarchyRead()
+        UiPreviewScheduler.Result AdvanceHierarchyRead(long until)
         {
-            if (hierarchyRead == null || !shown || !hierarchyMode || previewActive) { StopHierarchyRead(); return; }
-            long until = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(LayerStepSeconds * System.Diagnostics.Stopwatch.Frequency);
-            using (UiHoldMeter.Measure(ToolName + ": reading the root's meshes"))
+            try
             {
-                while (hierarchyRead != null && System.Diagnostics.Stopwatch.GetTimestamp() < until)
-                    if (!hierarchyRead.MoveNext()) StopHierarchyRead();
+                if (hierarchyRead == null || !shown || !hierarchyMode || previewActive)
+                {
+                    StopHierarchyRead();
+                    return UiPreviewScheduler.Result.Done;
+                }
+                using (UiHoldMeter.Measure(ToolName + ": reading the root's meshes"))
+                {
+                    while (hierarchyRead != null && System.Diagnostics.Stopwatch.GetTimestamp() < until)
+                    {
+                        var read = hierarchyRead;
+                        bool more = read.MoveNext();
+                        if (read != hierarchyRead) break; // a source event replaced this generation
+                        if (!more) StopHierarchyRead();
+                    }
+                }
+                // The window is drawn when the read ends, and about ten times a second meanwhile, not every tick.
+                if (hierarchyRead == null || EditorApplication.timeSinceStartup >= hierarchyReadRepaintAt)
+                {
+                    hierarchyReadRepaintAt = EditorApplication.timeSinceStartup + 0.1;
+                    Repaint();
+                }
+                return hierarchyRead == null ? UiPreviewScheduler.Result.Done : UiPreviewScheduler.Result.Continue;
             }
-            // The window is drawn when the read ends, and about ten times a second meanwhile, not every tick.
-            if (hierarchyRead == null || EditorApplication.timeSinceStartup >= hierarchyReadRepaintAt)
+            catch
             {
-                hierarchyReadRepaintAt = EditorApplication.timeSinceStartup + 0.1;
-                Repaint();
+                StopHierarchyRead();
+                hierarchyEntriesBuilt = false;
+                throw;
             }
         }
 

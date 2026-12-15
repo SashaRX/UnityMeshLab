@@ -33,7 +33,7 @@ namespace SashaRX.UnityMeshLab
         Task<Color[][]> layerTask;
         CancellationTokenSource layerCancel;
         List<MeshEntry> layerTaskTargets;
-        bool layerDirty, layerUpdateHooked, layerFailed;
+        bool layerDirty, layerFailed;
         // The check of what the stack paints or the read of its meshes in flight, a step at a time; a check asked for
         // (a change told, or the last one old enough); when the next check without a change is due.
         IEnumerator<bool> layerRead;
@@ -42,9 +42,8 @@ namespace SashaRX.UnityMeshLab
         // The next target the preview puts its colours on; -1 while none is being put.
         int layerPreviewNext = -1;
 
-        // The share of an editor tick the layers' work takes, and how often what the stack paints is checked while
-        // nothing tells of a change: at least four times the last check's length apart.
-        const double LayerStepSeconds = 0.008;
+        // How often what the stack paints is checked while nothing tells of a change:
+        // at least four times the last check's length apart. Reads/uploads share the preview scheduler.
         const double LayerRecheckSeconds = 1.0;
 
         // ── On the model ──
@@ -618,46 +617,58 @@ namespace SashaRX.UnityMeshLab
             HookLayerUpdate();
         }
 
+        UiPreviewScheduler.Work layerUpdateWork;
+
         void HookLayerUpdate()
         {
-            if (layerUpdateHooked) return;
-            EditorUpdates(LayerUpdate, true);
-            layerUpdateHooked = true;
+            layerUpdateWork ??= new UiPreviewScheduler.Work(LayerUpdate);
+            if (!layerUpdateWork.IsScheduled) layerUpdateWork.Schedule();
         }
 
-        void UnhookLayerUpdate()
-        {
-            if (!layerUpdateHooked) return;
-            EditorUpdates(LayerUpdate, false);
-            layerUpdateHooked = false;
-        }
-
-        static void EditorUpdates(EditorApplication.CallbackFunction handler, bool on)
-        {
-            EditorApplication.update -= handler;
-            if (on) EditorApplication.update += handler;
-        }
+        void UnhookLayerUpdate() => layerUpdateWork?.Cancel();
 
         // From the editor update, a few ms a tick: takes a finished run's colours, checks what the stack paints when
         // asked, reads the meshes and starts the next run for the stack as edited, puts the colours on the model.
-        void LayerUpdate()
+        UiPreviewScheduler.Result LayerUpdate(long until)
         {
-            bool busy = LayerBusy;
-            using (UiHoldMeter.Measure(ToolName + ": the colour layers"))
+            try
             {
-                if (layerTask != null && layerTask.IsCompleted) TakeLayerResult();
-                if (shown && bakeKind == BakeKind.Layers) StepLayers(Stopwatch.GetTimestamp() + (long)(LayerStepSeconds * Stopwatch.Frequency));
-                else
+                bool busy = LayerBusy;
+                using (UiHoldMeter.Measure(ToolName + ": the colour layers"))
                 {
-                    layerRead = null;
-                    layerCheckDue = false;
-                    layerPreviewNext = -1;
+                    if (layerTask != null && layerTask.IsCompleted) TakeLayerResult();
+                    if (shown && bakeKind == BakeKind.Layers) StepLayers(until);
+                    else
+                    {
+                        layerRead = null;
+                        layerCheckDue = false;
+                        layerPreviewNext = -1;
+                    }
                 }
+                bool more = LayerBusy || layerCheckDue || layerDirty && shown && bakeKind == BakeKind.Layers;
+                if (!more) UnhookLayerUpdate();
+                // The sidebar's line changes when a read, a run or the preview ends.
+                if (busy != LayerBusy) Repaint();
+                if (!more) return UiPreviewScheduler.Result.Done;
+                return layerRead != null || layerPreviewNext >= 0 || layerTask == null
+                    ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Wait;
             }
-            bool more = LayerBusy || layerCheckDue || layerDirty && shown && bakeKind == BakeKind.Layers;
-            if (!more) UnhookLayerUpdate();
-            // The sidebar's line changes when a read, a run or the preview ends.
-            if (busy != LayerBusy) Repaint();
+            catch
+            {
+                // A scheduler stops a failing callback. Leave no dead reader or independent "hooked" flag
+                // that could prevent the next edit from scheduling a fresh run; the pump reports the error.
+                var failed = layerRead;
+                layerRead = null;
+                layerCheckDue = layerDirty = false;
+                layerFailed = true;
+                layerModel = null; layerModelKey = null; layerColors = null;
+                layerTaskTargets = null; // a worker already running cannot publish for the failed inputs
+                layerCancel?.Cancel();
+                UnhookLayerUpdate();
+                try { failed?.Dispose(); RestoreLayerPreview(); }
+                finally { if (layerTask != null) HookLayerUpdate(); } // still observe its completion and release its token
+                throw;
+            }
         }
 
         bool LayerBusy => layerRead != null || layerPreviewNext >= 0 || layerTask != null;

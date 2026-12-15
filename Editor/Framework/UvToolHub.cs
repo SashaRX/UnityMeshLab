@@ -183,7 +183,42 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.projectChanged += ForgetEditTarget;
         }
 
-        void OnObjectChanges(ref ObjectChangeEventStream stream) => ForgetEditTarget();
+        // A drag in the Scene view publishes changes every frame: what they do to the Target fold is gathered and done
+        // once they stop for this long, never in every frame of the drag (EditTargetChanges).
+        const double ObjectChangesQuietSeconds = 0.3;
+        EditTargetChanges.Effect objectChangesEffect;
+        double objectChangesQuietAt;
+
+        void OnObjectChanges(ref ObjectChangeEventStream stream)
+        {
+            if (ctx == null) return;
+            var effect = EditTargetChanges.Of(ref stream, ctx.EditTargetShown);
+            if (effect == EditTargetChanges.Effect.None) return;
+            if (effect > objectChangesEffect) objectChangesEffect = effect;
+            objectChangesQuietAt = EditorApplication.timeSinceStartup + ObjectChangesQuietSeconds;
+            WaitForObjectChangesToStop(true);
+        }
+
+        void WaitForObjectChangesToStop(bool on) => HookUpdate(AfterObjectChangesStop, on);
+
+        // EditorApplication.update is a static delegate field: it is set from a static method (Sonar S2696).
+        static void HookUpdate(EditorApplication.CallbackFunction callback, bool on)
+        {
+            EditorApplication.update -= callback;
+            if (on) EditorApplication.update += callback;
+        }
+
+        void AfterObjectChangesStop()
+        {
+            if (EditorApplication.timeSinceStartup < objectChangesQuietAt) return;
+            WaitForObjectChangesToStop(false);
+            var effect = objectChangesEffect;
+            objectChangesEffect = EditTargetChanges.Effect.None;
+            if (ctx == null) return;
+            if (effect == EditTargetChanges.Effect.Chain) ctx.ForgetEditTarget();
+            else ctx.RecountEditTargetOverrides();
+            Repaint();
+        }
 
         void ForgetEditTarget()
         {
@@ -223,6 +258,8 @@ namespace SashaRX.UnityMeshLab
             Undo.undoRedoPerformed -= OnUndoRedo;
             UvProgress.OnChanged -= OnProgressChanged;
             ObjectChangeEvents.changesPublished -= OnObjectChanges;
+            WaitForObjectChangesToStop(false);
+            objectChangesEffect = EditTargetChanges.Effect.None;
             EditorApplication.projectChanged -= ForgetEditTarget;
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
