@@ -42,6 +42,7 @@ namespace SashaRX.UnityMeshLab
         readonly List<MeshEntry> sourceEntries = new List<MeshEntry>();
         readonly List<Renderer> sourceRenderers = new List<Renderer>();
         readonly List<Mesh> ownedSourceMeshes = new List<Mesh>();
+        readonly Dictionary<Mesh, Mesh> readableSourceMeshes = new Dictionary<Mesh, Mesh>();
         GameObject previewSourceRoot;
         bool sourcePreviewDirty = true, previewLod0Only;
         bool sourcePreviewQueued;
@@ -180,8 +181,9 @@ namespace SashaRX.UnityMeshLab
 
         internal void ClearSourcePreview()
         {
-            QueueSourcePreview(RebuildSourcePreview, false);
+            QueueSourcePreview(false);
             sourcePreviewQueued = false;
+            sourcePreviewBuild?.Dispose();
             sourcePreviewBuild = null;
             ClearSourceMeshes();
         }
@@ -191,6 +193,7 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var mesh in ownedSourceMeshes) if (mesh) UiDestroyLater.Destroy(mesh);
             ownedSourceMeshes.Clear(); sourceEntries.Clear(); sourceRenderers.Clear();
+            readableSourceMeshes.Clear();
             previewData.sourceVertices = previewData.sourceTriangles = 0;
             previewSourceRoot = null; sourcePreviewDirty = true;
             sourcePreviewError = null;
@@ -206,36 +209,36 @@ namespace SashaRX.UnityMeshLab
                 if (root != previewSourceRoot || settings.lod0Only != previewLod0Only) ClearSourcePreview();
                 if (!sourcePreviewQueued) {
                     sourcePreviewQueued = true;
-                    QueueSourcePreview(RebuildSourcePreview, true);
+                    QueueSourcePreview(true);
                 }
                 return;
             }
             ClearSourcePreview();
-            var build = SourcePreviewSteps();
+            using var build = SourcePreviewSteps();
             bool more = true;
             while (more) more = build.MoveNext();
         }
 
-        static void QueueSourcePreview(EditorApplication.CallbackFunction rebuild, bool queued)
+        void QueueSourcePreview(bool queued)
         {
-            EditorApplication.update -= rebuild;
-            if (queued) EditorApplication.update += rebuild;
+            if (!queued) { sourcePreviewTicks?.Cancel(); return; }
+            sourcePreviewTicks ??= new UiPreviewScheduler.Work(RebuildSourcePreview);
+            sourcePreviewTicks.Schedule();
         }
 
         // A source's preview is read a few renderers an editor tick (a large root's 560–1,210 ms in one tick before).
         IEnumerator<bool> sourcePreviewBuild;
-        const double SourcePreviewStepMs = 8;
+        UiPreviewScheduler.Work sourcePreviewTicks;
 
-        void RebuildSourcePreview()
+        UiPreviewScheduler.Result RebuildSourcePreview(long until)
         {
-            if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating) return UiPreviewScheduler.Result.Wait;
             if (sourcePreviewBuild == null) sourcePreviewBuild = SourcePreviewSteps();
             var build = sourcePreviewBuild;
-            var watch = System.Diagnostics.Stopwatch.StartNew();
             bool more;
             try {
                 do more = build.MoveNext();
-                while (more && sourcePreviewBuild == build && watch.Elapsed.TotalMilliseconds < SourcePreviewStepMs);
+                while (more && sourcePreviewBuild == build && System.Diagnostics.Stopwatch.GetTimestamp() < until);
             }
             catch (Exception ex) {
                 // Said in the tab and in the log, never an empty preview without a word, nor a retry every tick.
@@ -245,15 +248,16 @@ namespace SashaRX.UnityMeshLab
                 previewSourceRoot = root; previewLod0Only = settings.lod0Only; sourcePreviewDirty = false;
                 sourcePreviewError = ex.Message;
                 Repaint();
-                return;
+                return UiPreviewScheduler.Result.Done;
             }
-            if (sourcePreviewBuild != build) return;
+            if (sourcePreviewBuild != build) return UiPreviewScheduler.Result.Continue;
             if (!more) {
+                build.Dispose();
                 sourcePreviewBuild = null;
-                QueueSourcePreview(RebuildSourcePreview, false);
                 sourcePreviewQueued = false;
             }
             Repaint();
+            return more ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Done;
         }
 
         // The entries are shown once every renderer is read: never a part of a source.
@@ -316,8 +320,14 @@ namespace SashaRX.UnityMeshLab
                 CopySkinAttributes(skin.sharedMesh, posed);
                 return posed;
             }
-            var mesh = MeshAccess.Readable(renderer.GetComponent<MeshFilter>().sharedMesh, out bool isCopy);
+            var filter = renderer.GetComponent<MeshFilter>();
+            var original = filter ? filter.sharedMesh : null;
+            if (!original) return null;
+            if (readableSourceMeshes.TryGetValue(original, out var shared)) return shared;
+            // Static prefab instances share geometry; only a skinned pose belongs to an individual renderer.
+            var mesh = MeshAccess.Readable(original, out bool isCopy);
             if (isCopy) ownedSourceMeshes.Add(mesh);
+            readableSourceMeshes.Add(original, mesh);
             return mesh;
         }
 

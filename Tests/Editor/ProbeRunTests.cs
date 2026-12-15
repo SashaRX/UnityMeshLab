@@ -297,6 +297,166 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        [Test]
+        public void FailedRoomPlayerPointsAndFixedLeavesJoinTheOpenSpaceGuards()
+        {
+            var passed = new ProbeUsePoint { position = new Vector3(1f, 1f, 1f), zone = "Passed", inside = true, leak = .03f };
+            var failed = new ProbeUsePoint { position = new Vector3(2f, 1f, 1f), zone = "Failed", inside = true, leak = .8f };
+            var rooms = new ProbeRunResult
+            {
+                Layout = new ProbeLayoutReport { Points = new List<ProbeUsePoint> { passed }, DoorLeaves = new List<string> { "SharedLeaf" } },
+                Rooms = new List<ProbeRoomRun>
+                {
+                    // A successful room is already in the combined report and must not be counted again.
+                    new ProbeRoomRun { Zone = "Passed", Layout = new ProbeLayoutReport { Points = new List<ProbeUsePoint> { passed } } },
+                    new ProbeRoomRun
+                    {
+                        Zone = "Failed", Error = "tetrahedralization failed",
+                        Layout = new ProbeLayoutReport
+                        {
+                            Points = new List<ProbeUsePoint> { failed, new ProbeUsePoint { position = Vector3.one, zone = "Failed", name = "Object" } },
+                            DoorLeaves = new List<string> { "SharedLeaf", "FailedLeaf" },
+                        },
+                    },
+                    // Failure before the lattice was built supplies no invented player points.
+                    new ProbeRoomRun { Zone = "Unread", Error = "capture failed" },
+                },
+            };
+
+            var (points, leaves) = ProbeRun.RoomGuards(rooms);
+
+            CollectionAssert.AreEqual(new[] { passed.position, failed.position }, points.Select(point => point.position));
+            CollectionAssert.AreEqual(new[] { "Passed", "Failed" }, points.Select(point => point.zone));
+            CollectionAssert.AreEquivalent(new[] { "SharedLeaf", "FailedLeaf" }, leaves);
+            Assert.AreNotSame(failed, points[1], "the open space must measure its own copy");
+            Assert.IsTrue(points.All(point => point.name == null && !point.inside && point.leak == 0f), "incomplete room measurements are not reused");
+            CollectionAssert.AreEqual(new[] { passed }, rooms.Layout.Points, "failed room data is not reported as a completed room calculation");
+        }
+
+        [Test]
+        public void RebuildingTheRoomGuardsDropsOldPointsAndFixedLeaves()
+        {
+            var failed = new ProbeRoomRun
+            {
+                Zone = "Failed", Error = "layout failed",
+                Layout = new ProbeLayoutReport
+                {
+                    Points = new List<ProbeUsePoint> { new ProbeUsePoint { position = Vector3.one, zone = "Failed" } },
+                    DoorLeaves = new List<string> { "OldLeaf" },
+                },
+            };
+            var rooms = new ProbeRunResult { Rooms = new List<ProbeRoomRun> { failed } };
+            var first = ProbeRun.RoomGuards(rooms);
+            // Reports may be rebuilt and their old lists cleared. Already retained checks own their positions.
+            failed.Layout.Points[0].position = Vector3.zero;
+            failed.Layout.Points.Clear();
+            failed.Layout.DoorLeaves.Clear();
+            failed.Layout.Points.Add(new ProbeUsePoint { position = Vector3.up, zone = "Failed" });
+            failed.Layout.DoorLeaves.Add("NewLeaf");
+
+            var second = ProbeRun.RoomGuards(rooms);
+
+            CollectionAssert.AreEqual(new[] { Vector3.one }, first.points.Select(point => point.position));
+            CollectionAssert.AreEqual(new[] { "OldLeaf" }, first.doorLeaves);
+            CollectionAssert.AreEqual(new[] { Vector3.up }, second.points.Select(point => point.position));
+            CollectionAssert.AreEqual(new[] { "NewLeaf" }, second.doorLeaves);
+            failed.Layout = null;
+            var empty = ProbeRun.RoomGuards(rooms);
+            Assert.IsEmpty(empty.points);
+            Assert.IsEmpty(empty.doorLeaves);
+        }
+
+        // Inject a real layout failure after its use points exist. The other room finishes and the actual open-space
+        // phase measures the failed room's retained lattice too, both with and without a worker reading ahead.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AFailedRoomStillSuppliesItsPlayerChecksToTheOpenSpace(bool readAhead)
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            var outdoor = new ProbeOutdoorSettings { Optimize = false, Compose = false, MergeDistance = 0f, SunGapRounds = 0, CheckProbeUsers = false };
+            bool injected = false;
+            var kept = new Dictionary<string, List<(Vector3 position, bool opening)>>();
+            void Tetrahedralize(Vector3[] input, out int[] indices, out Vector3[] positions)
+            {
+                if (!injected)
+                {
+                    injected = true;
+                    // The probes already in the draft survive the failed replacement calculation.
+                    kept["Area_A"] = input.Select(position => (position, false)).ToList();
+                    throw new System.InvalidOperationException("injected room tetrahedralization failure");
+                }
+                Lightmapping.Tetrahedralize(input, out indices, out positions);
+            }
+
+            bool previous = ProbeRun.ReadAhead;
+            ProbeRun.ReadAhead = readAhead;
+            try
+            {
+                if (UvtLog.Current >= UvtLog.Level.Warning && UvtLog.IsCategoryEnabled(UvtLog.Category.General))
+                    LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Light probes: Area_A: injected room tetrahedralization failure"));
+                var rules = new ProbeSceneRules();
+                using (var run = ProbeRun.Calculation(scene, rules, settings, new[] { "Area_A", "Area_B" }, rules, outdoor, null,
+                    Tetrahedralize, keptIfFailed: kept))
+                {
+                    Pump(run);
+
+                    Assert.IsTrue(injected);
+                    Assert.IsNull(run.Error, run.Error);
+                    Assert.IsFalse(run.Cancelled);
+                    Assert.IsNotNull(run.Result.OpenSpace);
+                    var rooms = run.Result.RoomsHalf;
+                    var failed = rooms.Rooms.Single(room => room.Zone == "Area_A");
+                    StringAssert.Contains("injected", failed.Error);
+                    Assert.IsNull(failed.Result, "a failed layout commits no new room probes");
+                    Assert.IsNotNull(failed.Layout, "the sampled points survive the later failure");
+                    int failedPlayers = failed.Layout.Points.Count(point => point.name == null);
+                    Assert.Greater(failedPlayers, 0);
+                    Assert.IsTrue(rooms.Rooms.Any(room => room.Zone == "Area_B" && room.Error == null && room.Final != null));
+                    Assert.IsFalse(rooms.Layout.Points.Any(point => point.zone == "Area_A"), "the combined report still describes only completed rooms");
+                    int players = rooms.Layout.Points.Count(point => point.name == null) + failedPlayers;
+                    string expected = $"The rooms' player places kept from light through a wall by every step of the open space: {players};";
+                    Assert.IsTrue(run.Result.OpenSpace.Layout.Notes.Any(note => note.StartsWith(expected, System.StringComparison.Ordinal)),
+                        string.Join("\n", run.Result.OpenSpace.Layout.Notes));
+                }
+            }
+            finally
+            {
+                ProbeRun.ReadAhead = previous;
+            }
+        }
+
+        [Test]
+        public void CancellingAfterTheRoomPointsAreReadDoesNotStartTheOpenSpace()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            bool sampled = false;
+            var rules = new ProbeSceneRules();
+            using (var run = ProbeRun.Calculation(scene, rules, settings, new[] { "Area_A", "Area_B" }, rules,
+                new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run, () =>
+                {
+                    if (run.Stage != "Use points")
+                        return;
+                    sampled = true;
+                    run.Cancel();
+                });
+
+                Assert.IsTrue(sampled, "the cancellation comes after the room's player lattice exists");
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsNull(run.Error);
+                Assert.IsNotNull(run.Result);
+                Assert.IsTrue(run.Result.Interrupted);
+                Assert.IsNull(run.Result.OpenSpace);
+                Assert.IsEmpty(run.Result.Rooms, "cancellation is not a failed room whose replacement can continue");
+                Assert.IsEmpty(ProbeRun.RoomGuards(run.Result).points);
+            }
+        }
+
         // Cancelled in the open space: the rooms' result stands, cut short, and says the open space was not calculated.
         [Test]
         public void CancellingACalculationInTheOpenSpaceKeepsTheRooms()
