@@ -602,19 +602,16 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(scenePath))
                 return;
             string path = PathFor(folder, scenePath);
-            int writes;
             lock (ReadAheadLock)
             {
                 if (readingAhead == path || readAhead != null && readAhead.path == path && Stands(readAhead))
                     return;
                 readingAhead = path;
-                writesOf.TryGetValue(path, out writes);
-            }
-            var reading = System.Threading.Tasks.Task.Run(() => ReadAheadNow(path, writes));
-            lock (ReadAheadLock)
-            {
+                writesOf.TryGetValue(path, out int writes);
+                // Started and listed under the one lock, so a caller that collects the reads running never misses one
+                // already begun (the read itself takes the lock only at its end).
                 readsAhead.RemoveAll(task => task.IsCompleted);
-                readsAhead.Add(reading);
+                readsAhead.Add(System.Threading.Tasks.Task.Run(() => ReadAheadNow(path, writes)));
             }
         }
 
