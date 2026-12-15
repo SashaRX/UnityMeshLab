@@ -106,6 +106,15 @@ namespace SashaRX.UnityMeshLab
                 if (seconds > ReportSeconds) Report(tab == null ? where : $"{where}, {tab} ({detail})", seconds, PartsText());
                 partTicks.Clear();
             }
+
+            // "most of it in: canvas entries 230 ms, sidebar 20 ms", the longest parts first; null when none was long.
+            static string PartsText()
+            {
+                long least = (long)(PartReportSeconds * Stopwatch.Frequency);
+                var longest = partTicks.Where(p => p.Value >= least).OrderByDescending(p => p.Value).Take(PartsReported)
+                    .Select(p => $"{p.Key} {p.Value * 1000.0 / Stopwatch.Frequency:F0} ms").ToArray();
+                return longest.Length == 0 ? null : "most of it in: " + string.Join(", ", longest);
+            }
         }
 
         /// <summary>
@@ -135,15 +144,6 @@ namespace SashaRX.UnityMeshLab
                 partTicks.TryGetValue(name, out long before);
                 partTicks[name] = before + held;
             }
-        }
-
-        // "most of it in: canvas entries 230 ms, sidebar 20 ms", the longest parts first; null when none was long.
-        static string PartsText()
-        {
-            long least = (long)(PartReportSeconds * Stopwatch.Frequency);
-            var longest = partTicks.Where(p => p.Value >= least).OrderByDescending(p => p.Value).Take(PartsReported)
-                .Select(p => $"{p.Key} {p.Value * 1000.0 / Stopwatch.Frequency:F0} ms").ToArray();
-            return longest.Length == 0 ? null : "most of it in: " + string.Join(", ", longest);
         }
 
         /// <summary>

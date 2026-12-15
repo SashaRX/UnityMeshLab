@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -63,7 +64,7 @@ namespace SashaRX.UnityMeshLab
         void CopyKeptAhead()
         {
             ahead.Clear();
-            foreach (var mesh in keptMeshes) if (!HasReadable(mesh)) ahead.Enqueue(mesh);
+            foreach (var mesh in keptMeshes.Where(mesh => !HasReadable(mesh))) ahead.Enqueue(mesh);
             aheadWork ??= new UiPreviewScheduler.Work(CopyAhead);
             if (ahead.Count > 0) aheadWork.Schedule(); else aheadWork.Cancel();
         }
