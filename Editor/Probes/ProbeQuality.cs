@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -41,6 +42,18 @@ namespace SashaRX.UnityMeshLab
         public readonly List<(ProbeReceiver receiver, bool inside, float leak, int wall)> Problems = new List<(ProbeReceiver, bool, float, int)>();
 
         public int Problematic => PlayersOutside + PlayersLeaking + ObjectsOutside + ObjectsLeaking;
+    }
+
+    // What a calculation measured its whole set against, kept with its result: another set of the same scene (the draft) is
+    // measured against the same receivers, geometry and walls, and the two measures compare.
+    internal sealed class ProbeQualityCheck
+    {
+        public IReadOnlyList<ProbeReceiver> Receivers;
+        public ProbeGeometryIndex Geometry;
+        public ProbeSourceFilter Barrier;
+        public ProbeLayoutSettings Settings;
+        // The geometry sources the barrier and a problem's wall index go by.
+        public IReadOnlyList<ProbeGeometrySource> Sources;
     }
 
     internal static class ProbeQuality
@@ -164,54 +177,102 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // What separates light for the measure: ProbeLayout.Separates, and the fixed furniture leaves the rooms' layouts took as
+        // walls (as ProbeLayout.MeasureAt and the open space's check of the rooms' places; a leaf that opens stays out).
+        public static ProbeSourceFilter Barrier(IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutSettings settings, IEnumerable<string> doorLeaves = null)
+        {
+            var leaves = new HashSet<string>(doorLeaves ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            return new ProbeSourceFilter(source => source >= 0 && source < sources.Count && (ProbeLayout.Separates(sources[source], settings)
+                || (sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens && leaves.Contains(sources[source].group))));
+        }
+
         // The receivers against a probe set as Unity tetrahedralizes it. barrier: what separates light (ProbeLayout.Separates
         // and the closed leaves); ownPassThrough off measures as the layouts have (an object's own surface is a wall).
+        // In one call, on the caller's thread: a set of a level's size goes by Prepare and Evaluate instead.
         public static ProbeQualityReport Measure(IReadOnlyList<Vector3> probes, IReadOnlyList<ProbeReceiver> receivers, ProbeGeometryIndex geometry,
             ProbeSourceFilter barrier, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, Func<Vector3, bool> solid,
-            bool ownPassThrough = true)
+            bool ownPassThrough = true) =>
+            Evaluate(Prepare(probes, settings, tetrahedralize, solid), receivers, geometry, barrier, settings, default, ownPassThrough);
+
+        // The measure's main-thread half: Unity's tetrahedra of the set (an editor call) and its probes in colliders (physics).
+        internal sealed class Prepared
         {
-            var report = new ProbeQualityReport { Probes = probes.Count };
+            public IReadOnlyList<Vector3> Probes;
+            // Null with fewer than four probes: every receiver is outside them.
+            public ProbeLayout.Hull Hull;
+            public int ProbesInColliders;
+        }
+
+        public static Prepared Prepare(IReadOnlyList<Vector3> probes, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, Func<Vector3, bool> solid)
+        {
             var candidates = probes.Select(position => new ProbeCandidate { position = position, status = ProbeCandidateStatus.Accepted }).ToList();
-            var hull = candidates.Count < 4 ? null : ProbeLayout.Hull.Build(candidates, tetrahedralize, settings.HullBucket);
-            foreach (var receiver in receivers)
+            return new Prepared
             {
+                Probes = probes,
+                Hull = candidates.Count < 4 ? null : ProbeLayout.Hull.Build(candidates, tetrahedralize, settings.HullBucket),
+                ProbesInColliders = solid != null ? probes.Count(solid) : 0,
+            };
+        }
+
+        // The other half, no Unity object in it: the receivers in the tetrahedra and the walls between them and the probes. On a
+        // worker for a set of a level's size (tens of thousands of receivers, a ray to each probe of a receiver's tetrahedron).
+        public static ProbeQualityReport Evaluate(Prepared prepared, IReadOnlyList<ProbeReceiver> receivers, ProbeGeometryIndex geometry,
+            ProbeSourceFilter barrier, ProbeLayoutSettings settings, CancellationToken cancel = default, bool ownPassThrough = true)
+        {
+            var probes = prepared.Probes;
+            var hull = prepared.Hull;
+            var report = new ProbeQualityReport { Probes = probes.Count, ProbesInColliders = prepared.ProbesInColliders };
+            for (int i = 0; i < receivers.Count; i++)
+            {
+                if ((i & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var receiver = receivers[i];
                 if (receiver.IsObject) report.Objects++;
                 else report.Players++;
-                float leak = 0f;
                 var weights = default(Vector4);
                 int found = hull != null ? hull.Find(receiver.position, out weights) : -1;
-                if (found < 0)
-                {
-                    if (receiver.IsObject) report.ObjectsOutside++;
-                    else report.PlayersOutside++;
-                    report.Problems.Add((receiver, false, 0f, -1));
-                    continue;
-                }
+                bool inside = found >= 0;
                 int wall = -1;
-                float heaviest = 0f;
-                for (int k = 0; k < 4; k++)
-                {
-                    var target = hull.Vertices[found][k].position;
-                    if (!Wall(geometry, barrier, receiver.position, target, ownPassThrough ? receiver.own : null, out var hit))
-                        continue;
-                    leak += weights[k];
-                    if (weights[k] > heaviest)
-                    {
-                        heaviest = weights[k];
-                        wall = hit.source;
-                    }
-                }
-                if (leak > settings.LeakThreshold)
-                {
-                    if (receiver.IsObject) report.ObjectsLeaking++;
-                    else report.PlayersLeaking++;
-                    report.Problems.Add((receiver, true, leak, wall));
-                }
+                float leak = inside ? LeakAt(hull, found, weights, receiver, geometry, barrier, ownPassThrough, out wall) : 0f;
+                if (inside && !(leak > settings.LeakThreshold))
+                    continue;
+                CountProblem(report, receiver, inside);
+                report.Problems.Add((receiver, inside, leak, wall));
             }
-            if (solid != null)
-                report.ProbesInColliders = probes.Count(solid);
+            cancel.ThrowIfCancellationRequested();
             report.ClosePairs = ClosePairs(probes, ProbeQualityReport.PairDistance);
             return report;
+        }
+
+        // The weight of the probes of a receiver's tetrahedron that it sees only through a wall, and the surface before the
+        // heaviest of them (-1: none).
+        static float LeakAt(ProbeLayout.Hull hull, int found, Vector4 weights, ProbeReceiver receiver, ProbeGeometryIndex geometry, ProbeSourceFilter barrier,
+            bool ownPassThrough, out int wall)
+        {
+            wall = -1;
+            float leak = 0f, heaviest = 0f;
+            for (int k = 0; k < 4; k++)
+            {
+                var target = hull.Vertices[found][k].position;
+                if (!Wall(geometry, barrier, receiver.position, target, ownPassThrough ? receiver.own : null, out var hit))
+                    continue;
+                leak += weights[k];
+                if (weights[k] > heaviest)
+                {
+                    heaviest = weights[k];
+                    wall = hit.source;
+                }
+            }
+            return leak;
+        }
+
+        // A receiver with a problem: outside the probes, or inside them with light from behind a wall.
+        static void CountProblem(ProbeQualityReport report, ProbeReceiver receiver, bool inside)
+        {
+            if (receiver.IsObject && inside) report.ObjectsLeaking++;
+            else if (receiver.IsObject) report.ObjectsOutside++;
+            else if (inside) report.PlayersLeaking++;
+            else report.PlayersOutside++;
         }
 
         // The first separating surface between two points, the receiver's own surfaces (null: none) passed through: the one test of

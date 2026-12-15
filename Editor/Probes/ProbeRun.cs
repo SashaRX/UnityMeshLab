@@ -179,6 +179,13 @@ namespace SashaRX.UnityMeshLab
         public bool GlassIsolates = true;
         // The boxes of the calculation's volume in this run; null when the scene had none. A draft is measured within the same.
         public ProbeTurnedBox[] VolumeBoxes;
+        // The whole set by the common measure (ProbeQuality), the one every way of placing the probes is compared by: the open
+        // space's probes and the rooms' beside them, as Unity will tetrahedralize them, against the rooms' player places, the
+        // open ground's and the objects lit by the probes. Null where no open space was measured (rooms alone, a read of where
+        // the player can be, nothing seen in the region but colliders). QualityCheck: what it was measured against, for a
+        // measure of another set of the same scene (the draft).
+        public ProbeQualityReport Quality;
+        public ProbeQualityCheck QualityCheck;
 
         public List<(string room, ProbeTurnedBox box)> CompletedRoomBoxes(List<(string room, ProbeTurnedBox box)> requested)
         {
@@ -203,6 +210,9 @@ namespace SashaRX.UnityMeshLab
             joined.Layout = Layout.Joined(openSpace.Layout);
             joined.RoomsHalf = this;
             joined.OpenSpace = openSpace;
+            // Measured at the end of the open space on the probes of both halves.
+            joined.Quality = openSpace.Quality;
+            joined.QualityCheck = openSpace.QualityCheck;
             return joined;
         }
     }
@@ -854,7 +864,10 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             var measured = new ProbeLayoutReport();
-            foreach (string step in MeasureOutdoor(found.surface, found.geometry, snapshot.Sources, settings, found.candidates, measured, fixedProbes))
+            ProbeQualityReport quality = null;
+            ProbeQualityCheck qualityCheck = null;
+            foreach (string step in MeasureOutdoor(found.surface, found.geometry, snapshot.Sources, settings, found.candidates, measured, fixedProbes,
+                         (whole, against) => (quality, qualityCheck) = (whole, against)))
                 yield return step;
             found.candidates.AddRange(centres.Select(centre => ProbeMovingCentres.Candidate(centre, null)));
             if (centres.Count > 0)
@@ -911,7 +924,7 @@ namespace SashaRX.UnityMeshLab
             Result = new ProbeRunResult
             {
                 ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
-                Candidates = found.candidates, Layout = layout, Edges = edges,
+                Candidates = found.candidates, Layout = layout, Edges = edges, Quality = quality, QualityCheck = qualityCheck,
                 Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built, Placed = found.placed },
             };
         }
@@ -983,14 +996,18 @@ namespace SashaRX.UnityMeshLab
         // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
         // together as Unity will. With Optimize, the probes are chosen by the error the player would see (ProbeOutdoorOptimizer):
         // added where it is worst, taken out where no place needs them, duplicates merged. The last measure goes into `report`.
+        // Then the whole set by the common measure (MeasureWhole), handed to `whole` with what it was measured against.
         private IEnumerable<string> MeasureOutdoor(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
-            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes)
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes,
+            Action<ProbeQualityReport, ProbeQualityCheck> whole)
         {
+            // The objects lit by the probes: the optimizer's to check when asked for, the whole set's measure's either way.
+            var objects = geometry != null ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null;
+            var solid = ColliderTest(_scene);
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
-                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null, _openingProbes,
-                _roomUsePoints, _roomDoorLeaves, _roomProbes)
+                settings.CheckProbeUsers ? objects : null, _openingProbes, _roomUsePoints, _roomDoorLeaves, _roomProbes)
             {
-                Solid = ColliderTest(_scene),
+                Solid = solid,
             };
             if (geometry == null)
             {
@@ -1025,6 +1042,54 @@ namespace SashaRX.UnityMeshLab
             string kinds = KindsNote(optimizer);
             if (kinds != null)
                 report.Notes.Add(kinds);
+            foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report, whole))
+                yield return step;
+        }
+
+        internal const string WholeSetStage = "the whole set by the common measure";
+
+        // The whole set by the common measure (ProbeQuality): the open space's probes with the fixed ones beside them (the
+        // rooms', the sides of the moving leaves), as Unity will tetrahedralize them, against the rooms' player places, the open
+        // ground's and the objects lit by the probes. One measure for every way of placing the probes, whatever each optimizer
+        // counted for itself on the way. Unity's tetrahedra and the colliders on the main thread, the receivers on a worker.
+        private IEnumerable<string> MeasureWhole(ProbeOutdoorOptimizer optimizer, List<ProbeReceiver> objects, ProbeGeometryIndex geometry,
+            IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, Vector3[] fixedProbes,
+            Func<Vector3, bool> solid, ProbeLayoutReport report, Action<ProbeQualityReport, ProbeQualityCheck> whole)
+        {
+            yield return WholeSetStage;
+            var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
+            var check = new ProbeQualityCheck
+            {
+                Receivers = QualityReceivers(optimizer.ComposeChecks, optimizer.Places, objects, settings),
+                Geometry = geometry, Sources = sources, Settings = layout, Barrier = ProbeQuality.Barrier(sources, layout, _roomDoorLeaves),
+            };
+            var probes = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position)
+                .Concat(fixedProbes).Distinct().ToArray();
+            var prepared = ProbeQuality.Prepare(probes, layout, _tetrahedralize, solid);
+            var token = _cancel.Token;
+            var work = Task.Run(() => ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, token), token);
+            _work = work;
+            while (!work.IsCompleted)
+                yield return null;
+            var quality = work.GetAwaiter().GetResult();
+            report.Notes.Add(ProbeResultSummary.Quality(quality));
+            whole(quality, check);
+        }
+
+        // The receivers of the whole set's measure: the rooms' player capsule centres, the open ground's places (those walked
+        // round the walls' corners with them) and the objects lit by the probes, less the objects far under or over every place
+        // of the ground (a model parked out of sight is not the player's: as ProbeOutdoorOptimizer.ReadPlaces leaves them out).
+        internal static List<ProbeReceiver> QualityReceivers(IEnumerable<ProbeOutdoorOptimizer.Place> roomPlaces, IEnumerable<ProbeOutdoorOptimizer.Place> places,
+            IEnumerable<ProbeReceiver> objects, ProbeOutdoorSettings settings)
+        {
+            var receivers = roomPlaces.Select(place => new ProbeReceiver { position = place.position, zone = place.zone }).ToList();
+            var ground = places.Where(place => place.user == null).ToList();
+            receivers.AddRange(ground.Select(place => new ProbeReceiver { position = place.position, zone = OutdoorZone }));
+            float lowest = ground.Count > 0 ? ground.Min(place => place.position.y) : 0f;
+            float highest = ground.Count > 0 ? ground.Max(place => place.position.y) : 0f;
+            receivers.AddRange((objects ?? Enumerable.Empty<ProbeReceiver>()).Where(receiver => ground.Count == 0
+                || (receiver.position.y >= lowest - settings.UsersBelow && receiver.position.y <= highest + settings.UsersAbove)));
+            return receivers;
         }
 
         // Whether a probe touches a collider: the clearance's test and the final check of a written group are this one query,

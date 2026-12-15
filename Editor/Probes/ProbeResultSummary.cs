@@ -115,6 +115,21 @@ namespace SashaRX.UnityMeshLab
 
         public static bool IsProblem(ProbeUsePoint point, float leakThreshold) => !point.inside || point.leak > leakThreshold;
 
+        // A set by the common measure (ProbeQuality) in a line, for the tab and the notes. `subject`: whose set it is.
+        public const string WholeSet = "The whole set as Unity will blend it";
+        public const string DraftSet = "The draft as Unity will blend it";
+        public const string CalculatedSet = "The calculation's own set, measured the same way";
+
+        public static string Quality(ProbeQualityReport quality, string subject = WholeSet) =>
+            $"{subject}, {quality.Probes} probes: of {quality.Players} places of the player {quality.PlayersOutside} outside the probes and "
+            + $"{quality.PlayersLeaking} with light from behind a wall; of {quality.Objects} objects lit by the probes {quality.ObjectsOutside} outside the probes and "
+            + $"{quality.ObjectsLeaking} with light from behind a wall; {quality.ProbesInColliders} probes in colliders; {quality.ClosePairs} pairs of probes closer than "
+            + $"{ProbeQualityReport.PairDistance:0.#} m.";
+
+        // Nothing in a measure for a person to look at: every receiver inside the probes with its own side's light, no probe
+        // in a collider. Close pairs cost probes, not light: they do not make a set one to look at.
+        public static bool QualityClean(ProbeQualityReport quality) => quality.Problematic == 0 && quality.ProbesInColliders == 0;
+
         // The rooms with problem points, the one with most first.
         public static List<ProbeRoomProblems> Problems(IEnumerable<ProbeUsePoint> points, float leakThreshold)
         {
