@@ -117,6 +117,7 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal void BeforeImport()
             {
+                sidecarRenamed = true;
                 RenameInSidecar(plan, null);
                 var meshes = new Dictionary<long, (string oldName, string newName)>();
                 foreach (var node in plan.changed)
@@ -129,6 +130,24 @@ namespace SashaRX.UnityMeshLab
                 KeepMeshIds(importer, meshes);
                 EditorUtility.SetDirty(importer);
                 AssetDatabase.WriteImportSettingsIfDirty(plan.modelPath);
+            }
+
+            bool sidecarRenamed;
+
+            /// <summary>
+            /// The written file was put back before its import (a batch stopped): the sidecar's names and paths go back
+            /// with it. The importer's name table is in the .meta the batch puts back too. Main thread.
+            /// </summary>
+            internal void RollBack()
+            {
+                if (!sidecarRenamed) return;
+                sidecarRenamed = false;
+                var data = SidecarStore.Load(plan.modelPath);
+                if (data == null) return;
+                bool changed = plan.meshNames.Count > 0 && RenameMeshes(data, plan.meshNames.ToDictionary(p => p.Value, p => p.Key, StringComparer.Ordinal));
+                var paths = plan.paths.Where(p => p.Key != p.Value).ToDictionary(p => p.Value, p => p.Key, StringComparer.Ordinal);
+                changed |= RenamePaths(data, paths);
+                if (changed) SidecarStore.Save(data);
             }
 
             /// <summary>

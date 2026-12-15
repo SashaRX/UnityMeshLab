@@ -665,6 +665,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (ticket.RolledBack)
                 {
+                    // The sidecar's renames go back with the file.
+                    nodeRenames?.RollBack();
                     // Put back by the batch's end with no import: as a save stopped before its write.
                     run.written = false;
                     run.outcome = FbxWriteOutcome.NotWritten;
