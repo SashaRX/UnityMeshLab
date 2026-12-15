@@ -211,20 +211,25 @@ namespace SashaRX.UnityMeshLab
 
             var rootInstance = PrefabUtility.GetNearestPrefabInstanceRoot(root);
             var files = new HashSet<string>(rootFiles, StringComparer.OrdinalIgnoreCase);
-            var groupFiles = new string[nested.Count];
-            for (int i = 0; i < nested.Count; i++)
-                if ((groupFiles[i] = ModelFileOf(nested[i])) != null) files.Add(groupFiles[i]);
+            var groupFiles = new List<HashSet<string>>(nested.Count);
+            foreach (var group in nested)
+            {
+                var own = ModelFilesOf(group);
+                files.UnionWith(own);
+                groupFiles.Add(own);
+            }
 
             var models = new List<GameObject>();
             for (int i = 0; i < nested.Count; i++)
             {
-                string file = groupFiles[i];
-                bool ownFile = file != null && rootFiles.Contains(file);
+                // A level of the group drawing a file the root's own meshes do not come from.
+                bool foreignFile = false;
+                foreach (string file in groupFiles[i]) if (!rootFiles.Contains(file)) { foreignFile = true; break; }
                 var instance = PrefabUtility.GetNearestPrefabInstanceRoot(nested[i].gameObject);
-                // Another asset placed under the root, unless it draws the root's own model file (a part saved as a prefab).
-                bool otherAsset = instance != null && instance != rootInstance && !ownFile;
+                // Another asset placed under the root, unless it draws only the root's own model files (a part saved as a prefab).
+                bool otherAsset = instance != null && instance != rootInstance && (foreignFile || groupFiles[i].Count == 0);
                 // Unpacked objects: meshes of a model file other than the root's, among more than one file.
-                bool otherFile = file != null && !ownFile && files.Count > 1;
+                bool otherFile = foreignFile && files.Count > 1;
                 if (otherAsset || otherFile) models.Add(nested[i].gameObject);
             }
             if (models.Count == 0) return null;
@@ -233,23 +238,33 @@ namespace SashaRX.UnityMeshLab
                    "select one model; a LODGroup over all of them would claim their renderers twice";
         }
 
-        // The asset file of the first mesh a LODGroup draws, or null for meshes that are no asset.
-        static string ModelFileOf(LODGroup group)
+        // The model files of every mesh a LODGroup draws; meshes that are no asset name none.
+        static HashSet<string> ModelFilesOf(LODGroup group)
         {
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var asked = new Dictionary<Mesh, string>();
             foreach (var lod in group.GetLODs())
                 foreach (var r in lod.renderers)
-                    if (r != null && FileOf(MeshOf(r)) is string path) return path;
-            return null;
+                {
+                    var mesh = r != null ? MeshOf(r) : null;
+                    if (mesh == null) continue;
+                    if (!asked.TryGetValue(mesh, out string path)) asked[mesh] = path = FileOf(mesh);
+                    if (path != null) files.Add(path);
+                }
+            return files;
         }
 
         static Mesh MeshOf(Renderer r) => r is SkinnedMeshRenderer skinned ? skinned.sharedMesh
             : r.TryGetComponent(out MeshFilter mf) ? mf.sharedMesh : null;
 
-        // The asset file of a mesh, or null for none or a mesh that is no asset.
+        // The project file of a mesh, or null for none, a mesh that is no asset, or one of the editor's built-in meshes
+        // (a Cube, a Quad: they share one resource file and make no model of their own).
         static string FileOf(Mesh mesh)
         {
             string path = mesh != null ? AssetDatabase.GetAssetPath(mesh) : null;
-            return string.IsNullOrEmpty(path) ? null : path;
+            if (string.IsNullOrEmpty(path)) return null;
+            return path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase) ? path : null;
         }
 
         // A renderer going into the group is drawn: enabled, with its object and every
