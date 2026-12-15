@@ -28,16 +28,7 @@ namespace SashaRX.UnityMeshLab
             if (!uvQualityHasKey || uvQualityKey != key) {
                 CancelUvQuality(); uvQualityKey = key; uvQualityHasKey = true;
                 uvQualityReport = null; uvQualityError = null;
-                if (viewportItems.Count > 0) {
-                    try {
-                        var parts = CaptureQualityParts();
-                        var reference = ctx.PreviewLod == 0 || toolOwnsUvContent ? null : CaptureQualityLod0();
-                        uvQualityCancel = new CancellationTokenSource();
-                        var token = uvQualityCancel.Token; uvQualityRequestKey = key;
-                        uvQualityTask = Task.Run(() => LightmapUvQuality.Measure(parts, reference, token), token);
-                    }
-                    catch (Exception error) { uvQualityError = error.Message; }
-                }
+                if (viewportItems.Count > 0) StartQualityCapture(key);
             }
             if (uvQualityTask != null && uvQualityTask.IsCompleted) {
                 if (uvQualityTask.IsFaulted) uvQualityError = uvQualityTask.Exception.GetBaseException().Message;
@@ -72,27 +63,58 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        LightmapUvQuality.Part[] CaptureQualityParts()
+        // The meshes of a measure to read (the shown ones, then LOD0's as its reference), read a mesh a step in the
+        // preview budget: read in one call, a LOD switch read every mesh of the LOD and of LOD0 in one editor frame.
+        readonly List<(Mesh mesh, MeshEntry entry, Matrix4x4 matrix, bool reference)> uvQualityReads =
+            new List<(Mesh, MeshEntry, Matrix4x4, bool)>();
+        readonly List<LightmapUvQuality.Part> uvQualityShown = new List<LightmapUvQuality.Part>();
+        readonly List<LightmapUvQuality.Part> uvQualityReference = new List<LightmapUvQuality.Part>();
+        int uvQualityRead, uvQualityReadKey, uvQualityReadChannel;
+        bool uvQualityHasReference;
+        UiPreviewScheduler.Work uvQualityReadWork;
+
+        void StartQualityCapture(int key)
         {
-            var parts = new List<LightmapUvQuality.Part>();
+            uvQualityReads.Clear(); uvQualityShown.Clear(); uvQualityReference.Clear();
             for (int i = 0; i < viewportItems.Count; ++i) {
                 var item = viewportItems[i];
-                if (!item.mesh) continue;
-                parts.Add(CaptureQualityPart(inspection.Readable(item.mesh), viewportEntries[i], item.matrix, ctx.PreviewUvChannel));
+                if (item.mesh) uvQualityReads.Add((item.mesh, viewportEntries[i], item.matrix, false));
             }
-            return parts.ToArray();
+            uvQualityHasReference = ctx.PreviewLod != 0 && !toolOwnsUvContent;
+            if (uvQualityHasReference)
+                foreach (var entry in ctx.MeshEntries.Where(e => e.include && e.lodIndex == 0)) {
+                    var mesh = ctx.DMesh(entry);
+                    if (mesh) uvQualityReads.Add((mesh, entry, ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null), true));
+                }
+            uvQualityRead = 0; uvQualityReadKey = key; uvQualityReadChannel = ctx.PreviewUvChannel;
+            uvQualityReadWork ??= new UiPreviewScheduler.Work(ReadQualityStep);
+            uvQualityReadWork.Schedule();
         }
 
-        LightmapUvQuality.Part[] CaptureQualityLod0()
+        UiPreviewScheduler.Result ReadQualityStep(long until)
         {
-            var parts = new List<LightmapUvQuality.Part>();
-            foreach (var entry in ctx.MeshEntries.Where(e => e.include && e.lodIndex == 0)) {
-                var mesh = ctx.DMesh(entry);
-                if (!mesh) continue;
-                parts.Add(CaptureQualityPart(inspection.Readable(mesh), entry,
-                    ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null), ctx.PreviewUvChannel));
+            // A newer key (another LOD, channel or mesh) started its own reads, or the window is gone.
+            if (ctx == null || inspection == null || !uvQualityHasKey || uvQualityKey != uvQualityReadKey) return UiPreviewScheduler.Result.Done;
+            try {
+                if (uvQualityRead < uvQualityReads.Count) {
+                    var (mesh, entry, matrix, reference) = uvQualityReads[uvQualityRead++];
+                    if (mesh) (reference ? uvQualityReference : uvQualityShown)
+                        .Add(CaptureQualityPart(inspection.Readable(mesh), entry, matrix, uvQualityReadChannel));
+                    if (uvQualityRead < uvQualityReads.Count) return UiPreviewScheduler.Result.Continue;
+                }
+                var parts = uvQualityShown.ToArray();
+                var lod0 = uvQualityHasReference ? uvQualityReference.ToArray() : null;
+                uvQualityReads.Clear(); uvQualityShown.Clear(); uvQualityReference.Clear();
+                uvQualityCancel = new CancellationTokenSource();
+                var token = uvQualityCancel.Token; uvQualityRequestKey = uvQualityReadKey;
+                uvQualityTask = Task.Run(() => LightmapUvQuality.Measure(parts, lod0, token), token);
             }
-            return parts.ToArray();
+            catch (Exception error) {
+                uvQualityError = error.Message;
+                uvQualityReads.Clear(); uvQualityShown.Clear(); uvQualityReference.Clear();
+            }
+            Repaint();
+            return UiPreviewScheduler.Result.Done;
         }
 
         internal static LightmapUvQuality.Part CaptureQualityPart(Mesh mesh, MeshEntry entry, Matrix4x4 transform, int channel)
@@ -196,6 +218,8 @@ namespace SashaRX.UnityMeshLab
             // Observe errors even when a stale worker finishes after cancellation.
             if (uvQualityTask != null) _ = uvQualityTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
             uvQualityTask = null;
+            uvQualityReadWork?.Cancel();
+            uvQualityReads.Clear(); uvQualityShown.Clear(); uvQualityReference.Clear();
         }
         void DisposeUvQuality()
         {

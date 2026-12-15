@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -24,11 +25,72 @@ namespace SashaRX.UnityMeshLab
         readonly List<int> pickTriangles = new List<int>();
         readonly List<int> pickSubmeshTriangles = new List<int>();
 
+        // The model's meshes (every LOD, not only the one shown): their copies outlive a LOD switch, and the ones not
+        // copied yet are copied ahead, a mesh a step in the preview budget, so a switch finds them made. By source id.
+        readonly HashSet<int> kept = new HashSet<int>();
+        readonly List<Mesh> keptMeshes = new List<Mesh>();
+        // A model past either of these keeps no copies ahead: its copies would hold more memory than a switch saves.
+        internal const int KeptMeshesMost = 1024;
+        internal const long KeptVerticesMost = 4_000_000;
+        readonly Queue<Mesh> ahead = new Queue<Mesh>();
+        UiPreviewScheduler.Work aheadWork;
+
         readonly Action<IReadOnlyCollection<Mesh>> invalidateMany;
         public MeshInspection()
         {
             invalidateMany = _ => Clear();
             VertexChannels.Changed += Invalidate; VertexChannels.ManyChanged += invalidateMany;
+        }
+
+        /// <summary>
+        /// The meshes of the model shown (all its LODs): their readable copies are kept while another LOD is shown and
+        /// made ahead in the preview budget, so a LOD switch copies nothing in its draw. Replaces the meshes kept before.
+        /// False when the meshes are past the limits and none is kept: the copies of a LOD not shown are then pruned.
+        /// </summary>
+        public bool Keep(IEnumerable<Mesh> meshes)
+        {
+            kept.Clear(); keptMeshes.Clear();
+            long vertices = 0;
+            foreach (var mesh in meshes)
+            {
+                if (!mesh || mesh.isReadable || kept.Contains(mesh.GetInstanceID())) continue;
+                // A level's thousands of meshes are not copied ahead: past the limits only the LOD shown has copies.
+                vertices += mesh.vertexCount;
+                if (keptMeshes.Count >= KeptMeshesMost || vertices > KeptVerticesMost)
+                {
+                    kept.Clear(); keptMeshes.Clear();
+                    CopyKeptAhead();
+                    return false;
+                }
+                kept.Add(mesh.GetInstanceID()); keptMeshes.Add(mesh);
+            }
+            CopyKeptAhead();
+            return true;
+        }
+
+        void CopyKeptAhead()
+        {
+            ahead.Clear();
+            foreach (var mesh in keptMeshes.Where(mesh => !HasReadable(mesh))) ahead.Enqueue(mesh);
+            aheadWork ??= new UiPreviewScheduler.Work(CopyAhead);
+            if (ahead.Count > 0) aheadWork.Schedule(); else aheadWork.Cancel();
+        }
+
+        /// <summary>Whether a mesh's readable copy is made (or none is needed): tests, and a draw that would rather wait.</summary>
+        internal bool HasReadable(Mesh mesh) => !mesh || mesh.isReadable || copies.TryGetValue(mesh.GetInstanceID(), out var copy) && copy;
+
+        // One copy a step: a copy is one Unity call that cannot be split, a mesh of the model at most.
+        UiPreviewScheduler.Result CopyAhead(long until)
+        {
+            while (ahead.Count > 0)
+            {
+                var mesh = ahead.Dequeue();
+                if (!mesh || !kept.Contains(mesh.GetInstanceID()) || HasReadable(mesh)) continue;
+                try { Readable(mesh); }
+                catch (Exception error) { UvtLog.Warn($"[MeshLab] No readable copy of '{mesh.name}' ahead: {error.Message}"); }
+                return ahead.Count > 0 ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Done;
+            }
+            return UiPreviewScheduler.Result.Done;
         }
 
         public Mesh Readable(Mesh mesh)
@@ -228,7 +290,25 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        void Invalidate(Mesh mesh) { Clear(); }
+        // One mesh's channels changed: only what was copied and read of it goes (a kept mesh is copied again ahead),
+        // so a stroke on one mesh does not copy the whole model again.
+        void Invalidate(Mesh mesh)
+        {
+            if (!mesh) { Clear(); return; }
+            int id = mesh.GetInstanceID();
+            ForgetReads(id);
+            if (copies.TryGetValue(id, out var copy))
+            {
+                if (copy) { ForgetReads(copy.GetInstanceID()); Object.DestroyImmediate(copy); }
+                copies.Remove(id);
+            }
+            if (kept.Contains(id)) CopyKeptAhead();
+        }
+
+        void ForgetReads(int id)
+        {
+            reports.Remove(id); bvhs.Remove(id); supportedModes.Remove(id);
+        }
         public void InvalidateData()
         {
             reports.Clear(); bvhs.Clear(); supportedModes.Clear();
@@ -247,6 +327,9 @@ namespace SashaRX.UnityMeshLab
 
         void PruneCopies(HashSet<int> active, List<int> dropped)
         {
+            // A kept mesh's copy stays, and its cached reads with it.
+            foreach (var pair in copies)
+                if (pair.Value && kept.Contains(pair.Key)) { active.Add(pair.Key); active.Add(pair.Value.GetInstanceID()); }
             foreach (var pair in copies)
                 if (!pair.Value || !active.Contains(pair.Value.GetInstanceID())) dropped.Add(pair.Key);
             foreach (int id in dropped)
@@ -267,7 +350,14 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var mesh in copies.Values) if (mesh) Object.DestroyImmediate(mesh);
             copies.Clear(); InvalidateData();
+            // The kept meshes' copies are made again ahead, from what the meshes hold now.
+            if (keptMeshes.Count > 0) CopyKeptAhead();
         }
-        public void Dispose() { VertexChannels.Changed -= Invalidate; VertexChannels.ManyChanged -= invalidateMany; Clear(); }
+        public void Dispose()
+        {
+            VertexChannels.Changed -= Invalidate; VertexChannels.ManyChanged -= invalidateMany;
+            aheadWork?.Cancel(); ahead.Clear(); kept.Clear(); keptMeshes.Clear();
+            Clear();
+        }
     }
 }
