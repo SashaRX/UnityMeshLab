@@ -54,6 +54,7 @@ namespace SashaRX.UnityMeshLab
         // A scalar that opens with a quote: its quote, after the indent, a list's dash, a key.
         static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:" + ScalarKey + @": )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex BlockScalarStart = new Regex(@"^(\s*)(- )?(" + ScalarKey + @": )?[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$", RegexOptions.Compiled, DropMatchTimeout);
+        static readonly Regex Corresponding = new Regex(@"^  m_CorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex InstanceSource = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
         const int GameObjectClass = 1, TransformClass = 4, RectTransformClass = 224, SceneRootsClass = 1660057539;
 
@@ -63,6 +64,9 @@ namespace SashaRX.UnityMeshLab
             internal int start, end, type;
             internal long id;
             internal long gameObject, father, prefabInstance, transformParent;
+            // The object of the source asset this one stands for (an instance's object): its ID and the asset's GUID.
+            internal long correspondingId;
+            internal string correspondingGuid;
             internal bool deleted;
 
             // A Transform (or RectTransform) takes its GameObject with it.
@@ -151,6 +155,10 @@ namespace SashaRX.UnityMeshLab
                         if (!cut[i] && !inString[i]) InstanceLine(i, doc.end);
                     foreach (long id in removed) gone.Add((doc.id ^ id) & InstanceMask);
                 }
+                // A scene names an instance's object by an ID of its own (not the instance's ^ the source's): the document
+                // that stands for a removed object of the asset goes by what it says it stands for.
+                foreach (var doc in docs)
+                    if (doc.correspondingGuid == source && removed.Contains(doc.correspondingId)) gone.Add(doc.id);
                 gone.Remove(0);
             }
 
@@ -457,6 +465,14 @@ namespace SashaRX.UnityMeshLab
         // the same name; an instance's parent is in its m_Modification.
         static void ReadOwner(Doc doc, string line, string ownerGroup)
         {
+            var corresponding = Corresponding.Match(line);
+            if (corresponding.Success && doc.read.Add("m_CorrespondingSourceObject")
+                && long.TryParse(corresponding.Groups[1].Value, out long source))
+            {
+                doc.correspondingId = source;
+                doc.correspondingGuid = corresponding.Groups[2].Value;
+                return;
+            }
             var owner = Owner.Match(line);
             if (!owner.Success || !long.TryParse(owner.Groups[2].Value, out long id)) return;
             string field = owner.Groups[1].Value;

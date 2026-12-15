@@ -378,5 +378,24 @@ LODGroup:
             CollectionAssert.AreEqual(new[] { Other }, asked);
             CollectionAssert.AreEquivalent(new[] { 1032L, 2048L, 2048L ^ 40, 2048L ^ 41 }, gone);
         }
+
+        [Test]
+        public void ASceneObjectStandingForARemovedOneGoesByWhatItStandsFor()
+        {
+            // A scene names an instance's object by an ID of its own, not by the instance's ID ^ the source's: the stripped
+            // document leaves by its m_CorrespondingSourceObject, with a child added under it, and a reference to it is cleared.
+            string prefix = OneInstance(Model);
+            string stripped = "--- !u!4 &568911917 stripped\nTransform:\n"
+                + $"  m_CorrespondingSourceObject: {{fileID: 8, guid: {Model}, type: 3}}\n"
+                + "  m_PrefabInstance: {fileID: 1024}\n  m_PrefabAsset: {fileID: 0}\n";
+            const string child = "--- !u!1 &700\nGameObject:\n  m_Component:\n  - component: {fileID: 701}\n  m_Name: AddedInScene\n"
+                + "--- !u!4 &701\nTransform:\n  m_GameObject: {fileID: 700}\n  m_Father: {fileID: 568911917}\n";
+            const string observer = "--- !u!114 &900\nMonoBehaviour:\n  m_Sources:\n  - sourceTransform: {fileID: 568911917}\n    weight: 0.25\n";
+
+            string after = FileIdRebind.Drop(prefix + stripped + child + observer, Model, new[] { 8L }, new FileIdRebind.Dropped(), out var gone);
+
+            Assert.AreEqual(prefix + observer.Replace("{fileID: 568911917}", "{fileID: 0}"), after);
+            CollectionAssert.AreEquivalent(new[] { 1032L, 568911917L, 700L, 701L }, gone);
+        }
     }
 }
