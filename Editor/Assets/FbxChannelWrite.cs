@@ -661,12 +661,12 @@ namespace SashaRX.UnityMeshLab
                 finally
                 {
                     ModelImportBatch.RollBack(ticket);
+                    // The sidecar's renames go back with the file, also when a cancel disposes these steps here.
+                    if (ticket.RolledBack) nodeRenames?.RollBack();
                     FbxSavePhases.Unpark(parked, "import (with the other files)");
                 }
                 if (ticket.RolledBack)
                 {
-                    // The sidecar's renames go back with the file.
-                    nodeRenames?.RollBack();
                     // Put back by the batch's end with no import: as a save stopped before its write.
                     run.written = false;
                     run.outcome = FbxWriteOutcome.NotWritten;
