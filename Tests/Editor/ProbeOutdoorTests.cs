@@ -269,7 +269,7 @@ namespace SashaRX.UnityMeshLab.Tests
             corner.Box(new Vector3(26f, 0f, 16f), new Vector3(30f, 3f, 20f), cornerSource);
             Assert.IsTrue(Reachable(Build(corner, NavMesh(10f)), new Vector3(28f, 3f, 18f)), "a roof across the crate's corner");
 
-            // A floor on the roof the bots' graph marks unwalkable, a step up from the roof's edge: a jump starts no climb, so
+            // A floor on the roof the bots' graph marks unwalkable, a step up from the roof's edge: a jump is no climb, so
             // walking on from where it lands never takes the player onto it.
             var graph = NavMesh(10f);
             Vector3 a = new Vector3(30f, 3.3f, 10f), b = new Vector3(30f, 3.3f, 14f), c = new Vector3(31f, 3.3f, 14f), d = new Vector3(31f, 3.3f, 10f);
@@ -280,6 +280,36 @@ namespace SashaRX.UnityMeshLab.Tests
             var stepped = Build(raised, graph);
             Assert.IsTrue(Reachable(stepped, new Vector3(28f, 3f, 12f)), "the roof, jumped to");
             Assert.IsFalse(Reachable(stepped, new Vector3(30.5f, 3.3f, 12f)), "the unwalkable step on it");
+        }
+
+        // A climb from where a jump landed is a climb of its own, as the Visibility tab's parkour climbs from every floor it
+        // reached: a ledge on the jumped-to roof that the bots' graph marks unwalkable, 1.5 m up, is climbed onto from the
+        // roof; one a step up is not (a jump is no climb, and the step is walked).
+        [Test]
+        public void AClimbFromAJumpsLandingTakesTheUnwalkablePartAndAStepFromItDoesNot()
+        {
+            ProbeTestGeometry Scene(float ledge)
+            {
+                var scene = Ground(out int ground);
+                scene.Box(new Vector3(20f, 0f, 10f), new Vector3(24f, 1.5f, 14f), ground);
+                scene.Box(new Vector3(27f, 0f, 10f), new Vector3(31f, 3f, 14f), ground);
+                scene.Box(new Vector3(30f, 3f, 10f), new Vector3(31f, 3f + ledge, 14f), scene.Source("", true, "Ledge", 4f, .1f));
+                return scene;
+            }
+            List<ProbeTriangle> Graph(float ledge)
+            {
+                var graph = NavMesh(10f);
+                float y = 3f + ledge;
+                Vector3 a = new Vector3(30f, y, 10f), b = new Vector3(30f, y, 14f), c = new Vector3(31f, y, 14f), d = new Vector3(31f, y, 10f);
+                graph.Add(new ProbeTriangle(a, b, c, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+                graph.Add(new ProbeTriangle(a, c, d, Vector3.up, ProbeNavMeshCapture.Unwalkable, false));
+                return graph;
+            }
+            var climbed = Build(Scene(1.5f), Graph(1.5f));
+            Assert.IsTrue(Reachable(climbed, new Vector3(28f, 3f, 12f)), "the roof, jumped to");
+            Assert.IsTrue(Reachable(climbed, new Vector3(30.5f, 4.5f, 12f)), "the unwalkable ledge, climbed onto from the landing");
+            var stepped = Build(Scene(.3f), Graph(.3f));
+            Assert.IsFalse(Reachable(stepped, new Vector3(30.5f, 3.3f, 12f)), "the unwalkable step, walked to from the landing");
         }
 
         // A jump across a corner measures its gap from edge to edge of the columns, not from centre to centre: a roof off a

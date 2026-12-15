@@ -1413,8 +1413,9 @@ namespace SashaRX.UnityMeshLab
                     Spans[i].reachable = true;
                     ReachableCount++;
                 }
-                // A jump or a drop starts no climb: what is walked to from where it lands never takes the climb's way onto the
-                // unwalkable part.
+                // A jump or a drop is no climb: neither its landing nor what is walked to from there takes the climb's way onto
+                // the unwalkable part. A climb from the landing is a climb of its own (as the Visibility tab's parkour climbs from
+                // every floor it reached, a jumped-to one too) and goes from the landing's floor.
                 if (leap || !climbing && a.jumped)
                 {
                     Spans[i].jumped = true;
