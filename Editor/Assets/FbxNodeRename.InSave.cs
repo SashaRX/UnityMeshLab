@@ -103,7 +103,7 @@ namespace SashaRX.UnityMeshLab
                         if (source == null || !renamed.TryGetValue(source, out var node)) continue;
                         // The instance's root: as many levels up from the renderer as the node is below the model's root.
                         var root = renderer.transform;
-                        for (var t = source; t != null && t != plan.model.transform; t = t.parent) root = root.parent;
+                        for (var t = source; root != null && t != null && t != plan.model.transform; t = t.parent) root = root.parent;
                         if (root != null) slots.Add((group, level, slot, root, node.newPath));
                     }
             }
@@ -200,7 +200,7 @@ namespace SashaRX.UnityMeshLab
                         changed = true;
                     }
                     if (!changed) continue;
-                    Undo.RecordObject(group, "Rename LOD0");
+                    Undo.RecordObject(group, "Retake Renamed LOD Renderers");
                     group.SetLODs(lods);
                     group.RecalculateBounds();
                     if (PrefabUtility.IsPartOfPrefabInstance(group)) PrefabUtility.RecordPrefabInstancePropertyModifications(group);

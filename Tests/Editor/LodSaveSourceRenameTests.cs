@@ -19,7 +19,6 @@ namespace SashaRX.UnityMeshLab.Tests
     {
         string folder;
         string model;
-        readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
 
         [SetUp]
         public void SetUp()
@@ -43,8 +42,6 @@ namespace SashaRX.UnityMeshLab.Tests
         [TearDown]
         public void TearDown()
         {
-            foreach (var o in owned) if (o != null && !EditorUtility.IsPersistent(o)) UnityEngine.Object.DestroyImmediate(o);
-            owned.Clear();
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             if (folder != null) AssetDatabase.DeleteAsset(folder);
         }

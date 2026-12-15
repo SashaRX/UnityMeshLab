@@ -732,6 +732,7 @@ namespace SashaRX.UnityMeshLab
                 try { nodeRenames.AfterImport(sceneRoot, warnings); }
                 catch (Exception ex) when (!(ex is OutOfMemoryException))
                 {
+                    if (weld != null) weld.retryImport = configured;
                     configured = false;
                     UvtLog.Error($"[FBX Export] '{targetFbxPath}' was written and imported, but following the rename of its nodes failed: {ex.Message}");
                     UvtLog.Verbose(ex.ToString());
