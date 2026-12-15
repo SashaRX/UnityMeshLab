@@ -329,7 +329,7 @@ namespace SashaRX.UnityMeshLab
         {
             // A kept mesh's copy stays, and its cached reads with it.
             foreach (var pair in copies)
-                if (pair.Value && kept.Contains(pair.Key)) active.Add(pair.Value.GetInstanceID());
+                if (pair.Value && kept.Contains(pair.Key)) { active.Add(pair.Key); active.Add(pair.Value.GetInstanceID()); }
             foreach (var pair in copies)
                 if (!pair.Value || !active.Contains(pair.Value.GetInstanceID())) dropped.Add(pair.Key);
             foreach (int id in dropped)
