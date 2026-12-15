@@ -127,6 +127,11 @@ namespace SashaRX.UnityMeshLab
         public Dictionary<string, int> RoomCapsulesFailedUnblamed { get; } = new Dictionary<string, int>();
         private IEnumerable<Place> Checked => Places.Concat(RoomChecks).Concat(ComposeChecks);
         private IEnumerable<Place> RoomGuards => RoomChecks.Concat(ComposeChecks);
+        // What the last step's supports in the rooms are held to: the open space's places, the points by the openings and those
+        // round the rooms' probes. The rooms' capsule centres are not: a support stands in a room to fix that room's points, and
+        // a batch of them held to every centre a support moves loses the supports the rooms need (Area_1_3_Landing on
+        // Level_Plan: 282 supports → 243, its capsule centres lit from behind a wall 1 → 19).
+        private IEnumerable<Place> ComposeHeld => Places.Concat(RoomChecks).Concat(RoomPoints);
         public List<Quality> Curve { get; } = new List<Quality>();
         public int Removed { get; private set; }
         // Probes merged with a neighbour into one between them (the neighbour taken out).
@@ -2086,7 +2091,7 @@ namespace SashaRX.UnityMeshLab
                     if (left <= 0 || now.RoomPointsBad == 0)
                         break;
                     int badBefore = now.RoomPointsBad;
-                    var before = Checked.Concat(RoomPoints).ToDictionary(place => place, place => place.score);
+                    var before = ComposeHeld.ToDictionary(place => place, place => place.score);
                     var groups = RoomPoints.Where(point => point.inside && point.Fails && point.leak > _settings.LeakTolerance && point.leakCorner >= 0)
                         .GroupBy(point => point.corners[point.leakCorner])
                         .Where(group => group.Count() >= ComposeMinPoints);
@@ -2132,7 +2137,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
                             yield return step;
-                        var harmed = Checked.Concat(RoomPoints).Where(place => place.Fails && (before[place] <= 1f + 1e-3f || place.score > before[place] + _settings.PruneWorsen)).ToList();
+                        var harmed = ComposeHeld.Where(place => place.Fails && (before[place] <= 1f + 1e-3f || place.score > before[place] + _settings.PruneWorsen)).ToList();
                         if (harmed.Count == 0 || kept.Count == 0)
                             break;
                         var back = pass < _settings.PrunePutBacks
