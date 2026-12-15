@@ -991,6 +991,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        static string ImportedName(Dictionary<string, string> renamed, string name)
+            => renamed != null && renamed.TryGetValue(name, out string now) ? now : name;
+
         static void RenameSidecarSync(SidecarSync sync, Dictionary<string, string> meshNames)
         {
             if (meshNames.Count == 0) return;
@@ -1958,6 +1961,9 @@ namespace SashaRX.UnityMeshLab
             var reshaped = new HashSet<MeshEntry>(kv.Value.Select(p => p.entry)
                 .Where(e => e.fbxMesh != null && plan.reshaped.Any(r => r.name == e.fbxMesh.name)));
             var welds = new Dictionary<MeshEntry, (string name, long id, Mesh result)>();
+            // A source node the save renames to _LOD0 gives its mesh the new name on import: the identities
+            // looked up after it take that name.
+            var renamedMeshes = isVariant ? null : plan.nodeRenames?.MeshNames;
             foreach (var (entry, result) in kv.Value)
             {
                 var source = entry.fbxMesh;
@@ -1965,7 +1971,7 @@ namespace SashaRX.UnityMeshLab
                 bool planned = plan.joins.Contains(source.name) && result.vertexCount < source.vertexCount;
                 if (!planned && !(retry?.Contains(source.name) == true && HoldsWorkingCopy(entry))) continue;
                 AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out string _, out long id);
-                welds.Add(entry, (source.name, id, result));
+                welds.Add(entry, (ImportedName(renamedMeshes, source.name), id, result));
             }
             // Only an edit whose mesh the channel step writes: a name the structure step writes
             // whole (a generated LOD may take it) keeps its channels out of the file.
@@ -1979,6 +1985,13 @@ namespace SashaRX.UnityMeshLab
             var editsLosingVertices = (isVariant ? Enumerable.Empty<MeshEntry>() : superseded.Where(EditChangesFileVertices))
                 .ToDictionary(e => e, e => VerticesAgainst(e.sceneEditMesh, kv.Value.First(p => p.entry == e).resultMesh));
             if (!isVariant) MarkSceneEditsSaved(sourceFbxPath, reshaped.Concat(superseded), _ => true);
+            if (renamedMeshes != null && renamedMeshes.Count > 0)
+                for (int i = 0; i < savedSceneEdits.Count; i++)
+                {
+                    var saved = savedSceneEdits[i];
+                    if (string.Equals(saved.fbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase))
+                        savedSceneEdits[i] = (saved.entry, saved.fbxPath, ImportedName(renamedMeshes, saved.meshName), saved.localId);
+                }
 
             var report = !isVariant && welds.Count > 0 ? new FbxChannelWrite.WeldWriteReport { importAsset = DocumentImporter } : null;
             bool retriedImport = false;
