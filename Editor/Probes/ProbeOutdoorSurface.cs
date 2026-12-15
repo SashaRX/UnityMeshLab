@@ -1112,7 +1112,7 @@ namespace SashaRX.UnityMeshLab
                         if (z < SizeZ - ahead) Spread(colliders, span, column, column + ahead * SizeX, settings, queue, climbOnly: true);
                     }
                 // A jump leaves from an edge only: a column next to air over a floor more than a step under this one.
-                if (settings.JumpGap > 0f && !_walkOnly && AtAnEdge(x, z, Spans[span].floor, settings))
+                if (settings.JumpGap > 0f && !_walkOnly && AtAnEdge(colliders, x, z, Spans[span].floor, settings))
                     foreach (var (ox, oz) in JumpOffsets(settings))
                     {
                         int tx = x + ox, tz = z + oz;
@@ -1153,13 +1153,13 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a column next to (x, z), the diagonals included, has air at the height `floor` over a floor more than a step
         // under it: the first column a jump from there passes over has (OverGap), whatever way it goes.
-        private bool AtAnEdge(int x, int z, float floor, ProbeOutdoorSettings settings)
+        private bool AtAnEdge(ProbeGeometryIndex colliders, int x, int z, float floor, ProbeOutdoorSettings settings)
         {
             for (int oz = -1; oz <= 1; oz++)
                 for (int ox = -1; ox <= 1; ox++)
                 {
                     int tx = x + ox, tz = z + oz;
-                    if ((ox != 0 || oz != 0) && tx >= 0 && tx < SizeX && tz >= 0 && tz < SizeZ && AirOver(tz * SizeX + tx, floor, floor, settings))
+                    if ((ox != 0 || oz != 0) && tx >= 0 && tx < SizeX && tz >= 0 && tz < SizeZ && AirOver(colliders, tz * SizeX + tx, floor, floor, settings))
                         return true;
                 }
             return false;
@@ -1169,7 +1169,7 @@ namespace SashaRX.UnityMeshLab
         // the line's height (`height`, the higher floor's) over a floor more than a step under the lower of the two (`low`). A
         // floor nearer under the line is walked on, the way a walk, a climb within ClimbReach or a drop off a ledge; no air at
         // the line's height is solid matter (the bed under a lip). Neither is a jump.
-        private bool OverGap(int fromColumn, int column, float low, float height, ProbeOutdoorSettings settings)
+        private bool OverGap(ProbeGeometryIndex colliders, int fromColumn, int column, float low, float height, ProbeOutdoorSettings settings)
         {
             Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
             int samples = Mathf.CeilToInt(Vector3.Distance(start, end) / (ColumnSize * .25f));
@@ -1180,19 +1180,23 @@ namespace SashaRX.UnityMeshLab
                 if (over == last || over == column || over < 0)
                     continue;
                 last = over;
-                if (!AirOver(over, low, height, settings))
+                if (!AirOver(colliders, over, low, height, settings))
                     return false;
             }
             return true;
         }
 
-        // The span of the column the height `height` stands in has its floor more than a step under `low`.
-        private bool AirOver(int column, float low, float height, ProbeOutdoorSettings settings)
+        // Open air down the column from the body's height over the line (`height` and PoseHeight) to a step under `low`: no
+        // floor found there and nothing hit by a ray down it. A floor nearer is walked on; a hit with no floor is solid matter
+        // (the bed under a lip) or an obstacle. No floor at all under it (a void, a chasm past the region's floor) is air.
+        private bool AirOver(ProbeGeometryIndex colliders, int column, float low, float height, ProbeOutdoorSettings settings)
         {
+            float bottom = low - settings.StepHeight, top = height + settings.PoseHeight;
             for (int i = Start[column]; i < Start[column + 1]; i++)
-                if (Spans[i].floor <= height && height < Spans[i].ceiling)
-                    return Spans[i].floor < low - settings.StepHeight;
-            return false;
+                if (Spans[i].floor >= bottom && Spans[i].floor <= top)
+                    return false;
+            var center = ColumnCenter(column);
+            return !colliders.Ray(new Vector3(center.x, top, center.z), Vector3.down, top - bottom, out _);
         }
 
         // While set, Flood and Spread take steps alone: the pieces of ReachByWalking are what a walk joins, a climb being one way.
@@ -1385,7 +1389,7 @@ namespace SashaRX.UnityMeshLab
                 bool step = !climbOnly && !jump && IsStep(a, b, dx, dz, settings);
                 bool climb = !step && !_walkOnly && !jump && IsClimb(a, b, settings);
                 bool leap = !step && !climb && !_walkOnly && (jump
-                    ? IsJump(a, b, settings) && OverGap(fromColumn, column, Mathf.Min(a.floor, b.floor), Mathf.Max(a.floor, b.floor), settings)
+                    ? IsJump(a, b, settings) && OverGap(colliders, fromColumn, column, Mathf.Min(a.floor, b.floor), Mathf.Max(a.floor, b.floor), settings)
                     : !climbOnly && settings.DropHeight > 0f && IsDrop(a, b, settings));
                 if (!step && !climb && !leap || again && (leap || !climb && !a.climbed))
                     continue;

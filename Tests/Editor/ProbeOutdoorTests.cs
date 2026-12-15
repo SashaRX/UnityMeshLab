@@ -296,6 +296,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Reachable(Build(scene, NavMesh(5f), settings: new ProbeOutdoorSettings { JumpGap = 1.2f }), roof), "past a 1.2 m jump");
         }
 
+        // Two platforms over a void, nothing under the gap down to the region's floor: the gap is open air, not solid matter
+        // for having no floor, and the jump joins them.
+        [Test]
+        public void AJumpCrossesAGapOverAVoid()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int source = scene.Source("", true, "Ground", 48f, .1f);
+            scene.Box(new Vector3(10f, 0f, 10f), new Vector3(14f, 3f, 14f), source);
+            scene.Box(new Vector3(16f, 0f, 10f), new Vector3(20f, 3f, 14f), source);
+            Vector3 a = new Vector3(10f, 3f, 10f), b = new Vector3(10f, 3f, 14f), c = new Vector3(14f, 3f, 14f), d = new Vector3(14f, 3f, 10f);
+            var graph = new List<ProbeTriangle> { new ProbeTriangle(a, b, c, Vector3.up, 0, false), new ProbeTriangle(a, c, d, Vector3.up, 0, false) };
+            var far = new Vector3(18f, 3f, 12f);
+            Assert.IsTrue(Reachable(Build(scene, graph), new Vector3(12f, 3f, 12f)), "the platform the NavMesh is on");
+            Assert.IsTrue(Reachable(Build(scene, graph), far), "the other, jumped to over the void");
+            Assert.IsFalse(Reachable(Build(scene, graph, settings: new ProbeOutdoorSettings { JumpGap = 1f }), far), "past a 1 m jump");
+        }
+
         // A drop off a ledge reaches a floor up to DropHeight under it that no walk reaches (a yard walled round); never deeper.
         [Test]
         public void ADropOffALedgeReachesAWalledYardNoDeeperThanTheDropHeight()
