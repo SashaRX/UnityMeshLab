@@ -95,17 +95,17 @@ Write-Step "PowerShell 7: $pwsh"
 # ---- consumer template project ----
 # run-editmode-tests.ps1 copies Assets, Packages and ProjectSettings from here into a fresh
 # project per run and adds the package; Unity fills in the rest of ProjectSettings.
+# The same packages as the WSL host's template: no AI module (NavMesh) and no Burst, so both hosts
+# compile and run the same set of tests.
 $template = Join-Path $Root 'template'
 $manifest = @'
 {
   "dependencies": {
-    "com.unity.burst": "1.8.28",
-    "com.unity.collections": "2.5.7",
+    "com.autodesk.fbx": "5.1.1",
     "com.unity.formats.fbx": "5.1.5",
-    "com.unity.mathematics": "1.3.3",
+    "com.unity.settings-manager": "2.1.0",
     "com.unity.test-framework": "1.6.0",
-    "com.unity.ugui": "2.0.0",
-    "com.unity.modules.ai": "1.0.0",
+    "com.unity.timeline": "1.8.9",
     "com.unity.modules.animation": "1.0.0",
     "com.unity.modules.assetbundle": "1.0.0",
     "com.unity.modules.audio": "1.0.0",
@@ -113,9 +113,7 @@ $manifest = @'
     "com.unity.modules.imgui": "1.0.0",
     "com.unity.modules.jsonserialize": "1.0.0",
     "com.unity.modules.physics": "1.0.0",
-    "com.unity.modules.terrain": "1.0.0",
     "com.unity.modules.ui": "1.0.0",
-    "com.unity.modules.uielements": "1.0.0",
     "com.unity.modules.unitywebrequest": "1.0.0"
   },
   "testables": []
