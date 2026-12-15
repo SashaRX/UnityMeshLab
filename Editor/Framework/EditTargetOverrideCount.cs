@@ -30,10 +30,10 @@ namespace SashaRX.UnityMeshLab
         static readonly List<Count> queue = new List<Count>();
 
         /// <summary>Instances with more objects than this are not counted (tests set it lower).</summary>
-        internal static int ObjectLimit = 1000;
+        internal static int ObjectLimit { get; set; } = 1000;
 
         /// <summary>A PrefabUtility call longer than this leaves the instance uncounted from then on (tests set it lower).</summary>
-        internal static double StepLimitSeconds = UiJob.StepBudgetSeconds;
+        internal static double StepLimitSeconds { get; set; } = UiJob.StepBudgetSeconds;
 
         // The instance roots whose count held the editor over StepLimitSeconds: never counted again while the editor
         // runs, so the reads of the chain after each edit and import do not hold it once more.
