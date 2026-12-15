@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
             internal Mesh source, ribbons;
             internal int vertices;
             internal readonly PreviewWork<Data> work = new PreviewWork<Data>("[3D] Line ribbons");
-            public void Dispose() { work.Dispose(); if (ribbons) Object.DestroyImmediate(ribbons); }
+            public void Dispose() { work.Dispose(); UiDestroyLater.Destroy(ribbons); }
         }
 
         readonly Dictionary<long, Entry> entries = new Dictionary<long, Entry>();
@@ -91,6 +91,14 @@ namespace SashaRX.UnityMeshLab
             long key = (long)source.GetInstanceID() << 1;
             for (int color = 0; color < 2; ++color)
                 if (entries.Remove(key + color, out var entry)) entry.Dispose();
+        }
+
+        /// <summary>Drops the ribbons of every source whose instance ID is in <paramref name="sources"/>.</summary>
+        internal void Remove(HashSet<int> sources)
+        {
+            stale.Clear();
+            foreach (var item in entries) if (sources.Contains((int)(item.Key >> 1))) stale.Add(item.Key);
+            foreach (long key in stale) { entries[key].Dispose(); entries.Remove(key); }
         }
 
         internal void Prune()

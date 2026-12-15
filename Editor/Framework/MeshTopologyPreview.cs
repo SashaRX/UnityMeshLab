@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
         string search = "";
         int selectedRim = -1;
         readonly List<(Mesh mesh, int item, int rim)> shownRims = new List<(Mesh, int, int)>();
-        internal MeshTopologyPreview() { VertexChannels.Changed += InvalidateMesh; }
+        internal MeshTopologyPreview() { VertexChannels.Changed += InvalidateMesh; VertexChannels.ManyChanged += InvalidateMeshes; }
         internal bool Active => Mode != Element.Off || ShowHoles;
 
         internal void Toolbar(IReadOnlyList<MeshViewport3D.Item> items, MeshViewport3D viewport)
@@ -303,6 +303,14 @@ namespace SashaRX.UnityMeshLab
             if (selected.mesh == mesh) selected = default;
             selectedRim = -1;
         }
+        void InvalidateMeshes(IReadOnlyCollection<Mesh> meshes)
+        {
+            var gone = new HashSet<Mesh>(meshes);
+            foreach (var mesh in caches.Keys.Where(gone.Contains).ToArray()) InvalidateMesh(mesh);
+            if (!ReferenceEquals(hover.mesh, null) && gone.Contains(hover.mesh)) hover = default;
+            if (!ReferenceEquals(selected.mesh, null) && gone.Contains(selected.mesh)) selected = default;
+            selectedRim = -1;
+        }
         internal void Clear()
         {
             foreach (var mesh in caches.Keys.ToArray()) InvalidateMesh(mesh);
@@ -310,7 +318,7 @@ namespace SashaRX.UnityMeshLab
         }
         public void Dispose()
         {
-            VertexChannels.Changed -= InvalidateMesh; Clear();
+            VertexChannels.Changed -= InvalidateMesh; VertexChannels.ManyChanged -= InvalidateMeshes; Clear();
             if (hoverFace) Object.DestroyImmediate(hoverFace);
             if (selectedFace) Object.DestroyImmediate(selectedFace);
         }

@@ -49,6 +49,7 @@ namespace SashaRX.UnityMeshLab
         MeshInspection inspection;
         MeshTopologyPreview topologyPreview;
         Action<Mesh> meshInvalidated;
+        Action<IReadOnlyCollection<Mesh>> meshesInvalidated;
         bool inspectMesh;
         int inspectedItem, planarProjection;
         Vector2 inspectionScroll;
@@ -136,6 +137,7 @@ namespace SashaRX.UnityMeshLab
             ctx = new UvToolContext();
             ctx.BeforeRefresh += PrepareModelSelection;
             ctx.OnMeshEntriesChanged += OnContextEntriesChanged;
+            ctx.OnEditTargetCounted += Repaint;
             canvas = new UvCanvasView();
             canvas.Init();
             canvas.RequestRepaint = Repaint;
@@ -151,6 +153,11 @@ namespace SashaRX.UnityMeshLab
                 DiagnosticWorkflow?.InvalidateTransferSource(mesh);
             };
             VertexChannels.Changed += meshInvalidated;
+            meshesInvalidated = meshes => {
+                ctx.ClearAllCaches();
+                DiagnosticWorkflow?.InvalidateTransferSources(meshes);
+            };
+            VertexChannels.ManyChanged += meshesInvalidated;
             canvas3D = EditorPrefs.GetBool(Canvas3DPref, false);
 
             ctx.Assets.BeforeWrite = BeforeAssetWrite;
@@ -227,6 +234,8 @@ namespace SashaRX.UnityMeshLab
             if (ctx != null) {
                 ctx.BeforeRefresh -= PrepareModelSelection;
                 ctx.OnMeshEntriesChanged -= OnContextEntriesChanged;
+                ctx.OnEditTargetCounted -= Repaint;
+                ctx.ForgetEditTarget();
                 ctx.Assets.BeforeWrite = null; ctx.Assets.AfterWrite = null; ctx.Assets.WriteFinished = null;
             }
 
@@ -252,6 +261,8 @@ namespace SashaRX.UnityMeshLab
             topologyPreview?.Dispose(); topologyPreview = null;
             inspectionEntries.Clear();
             VertexChannels.Changed -= meshInvalidated; meshInvalidated = null;
+            VertexChannels.ManyChanged -= meshesInvalidated; meshesInvalidated = null;
+            sidecarRead = null; HookSidecarRead(ReadSidecar, false);
 
             // An operation still in flight is asked to stop, and what it hands to the entries
             // after this point is released when it ends: no window is left to do it later.
@@ -1162,12 +1173,7 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.Space(4);
 
                 // ── LOD tri count ──
-                long lodTris = 0;
-                foreach (var e in ctx.ForLod(ctx.PreviewLod))
-                {
-                    Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
-                    if (m != null) lodTris += MeshInspection.TriangleCount(m);
-                }
+                long lodTris = LodTriangles();
                 var triStyle = new GUIStyle(EditorStyles.toolbarButton) {
                     normal = { textColor = new Color(.3f, 1f, .5f) },
                     fontStyle = FontStyle.Bold,
@@ -1207,6 +1213,41 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Y Up", "Use Y as vertical for the perspective camera and floor (Unity convention)."),
             new GUIContent("Z Up", "Use Z as vertical for the perspective camera and floor (3ds Max convention).")
         };
+
+        long lodTrianglesKey = long.MinValue, lodTriangles;
+
+        /// <summary>The triangles of the previewed LOD's meshes, counted again only when its meshes, the LOD or the
+        /// context's version change: counted on every event, a level root's 18,493 meshes took a toolbar 30 ms.</summary>
+        long LodTriangles()
+        {
+            var entries = ctx.ForLod(ctx.PreviewLod);
+            long key;
+            unchecked {
+                key = ((long)ctx.PreviewCacheVersion * 31 + ctx.PreviewLod) * 31 + entries.Count;
+                foreach (var e in entries) {
+                    Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                    key = key * 31 + (ReferenceEquals(m, null) ? 0 : m.GetInstanceID());
+                }
+            }
+            if (key == lodTrianglesKey) return lodTriangles;
+            // A mesh's count is kept while the context's version stands, so a new selection counts only its new meshes.
+            if (meshTrianglesVersion != ctx.PreviewCacheVersion) { meshTriangles.Clear(); meshTrianglesVersion = ctx.PreviewCacheVersion; }
+            long triangles = 0;
+            foreach (var e in entries)
+            {
+                Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                if (m == null) continue;
+                int id = m.GetInstanceID();
+                if (!meshTriangles.TryGetValue(id, out long count)) meshTriangles[id] = count = MeshInspection.TriangleCount(m);
+                triangles += count;
+            }
+            if (meshTriangles.Count > 4 * entries.Count + 1024) meshTriangles.Clear();
+            lodTrianglesKey = key; lodTriangles = triangles;
+            return triangles;
+        }
+
+        readonly Dictionary<int, long> meshTriangles = new Dictionary<int, long>();
+        int meshTrianglesVersion = int.MinValue;
 
         void DrawUvChannelToggle()
         {
@@ -1350,7 +1391,7 @@ namespace SashaRX.UnityMeshLab
         // With no mesh shown (every mesh unticked) the canvas stays the UV canvas: its toolbars keep their rows, so the
         // window does not jump as meshes are ticked and unticked.
         bool UseGeometry2D => planarProjection > 0 || viewportItems.Count > 0 && (!canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel) ||
-            viewportItems.Any(item => item.mesh && !MeshInspection.HasOnlyTriangles(item.mesh)));
+            viewportItems.Any(item => item.mesh && !inspection.OnlyTriangles(item.mesh)));
 
         void DrawInspectionToolbar()
         {
@@ -1359,9 +1400,16 @@ namespace SashaRX.UnityMeshLab
             // active mode stays listed (and visibly unsupported) instead of vanishing.
             var modes = new List<MeshViewport3D.Shading>();
             var names = new List<string>(MeshViewport3D.ShadingNames.Length);
+            // Each mesh's modes are looked up once, and counted for every mode from that one lookup.
+            var presentOf = new int[MeshViewport3D.ShadingNames.Length];
+            foreach (var item in viewportItems) {
+                int mask = inspection.ModeMask(item.mesh);
+                for (int mode = 0; mode < presentOf.Length; ++mode)
+                    if ((mask & (1 << mode)) != 0) ++presentOf[mode];
+            }
             for (int mode = 0; mode < MeshViewport3D.ShadingNames.Length; ++mode) {
                 var shading = (MeshViewport3D.Shading)mode;
-                int present = viewportItems.Count(item => inspection.SupportsMode(item.mesh, shading));
+                int present = presentOf[mode];
                 if (present == 0 && shading != viewport.Mode) continue;
                 string label = MeshViewport3D.ShadingNames[mode];
                 // The (n/m) count marks partial support across several meshes; the
@@ -1385,7 +1433,7 @@ namespace SashaRX.UnityMeshLab
             if (UseGeometry2D && !canvas3D && planarProjection == 0)
                 GUILayout.Label("UV layout unavailable · XY geometry", EditorStyles.miniLabel);
             else if (!canvas3D && planarProjection == 0) {
-                int mapped = viewportItems.Count(item => inspection.SupportsMode(item.mesh, MeshViewport3D.Shading.UV0 + ctx.PreviewUvChannel));
+                int mapped = presentOf[(int)MeshViewport3D.Shading.UV0 + Mathf.Clamp(ctx.PreviewUvChannel, 0, 7)];
                 if (mapped < viewportItems.Count) GUILayout.Label($"UV{ctx.PreviewUvChannel}: {mapped}/{viewportItems.Count} meshes", EditorStyles.miniLabel);
             }
             GUILayout.FlexibleSpace();
@@ -1424,6 +1472,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Content for the 3D canvas: the active tool's, or the context's preview
         /// LOD meshes with their scene materials (the same meshes the UV canvas shows).</summary>
+        // The placements of a collection's transforms, each read once (cleared at the start of every collection).
+        readonly Dictionary<Transform, Matrix4x4?> placements = new Dictionary<Transform, Matrix4x4?>();
+
         List<MeshViewport3D.Item> CollectViewportItems()
         {
             // Recollect from canonical entries, never from the output list that this
@@ -1438,19 +1489,24 @@ namespace SashaRX.UnityMeshLab
                 // A tool item showing the same mesh as one of the tool's UV entries gets
                 // that entry, so the UV layer (fill, island borders) and spot picking work
                 // on it in 3D exactly as on a context mesh; other items only get the wire.
-                for (int i = 0; i < viewportItems.Count; i++)
+                // The entries by the mesh they show, the first one for a mesh: thousands of items each asked of
+                // every entry took seconds a frame on a level's root.
+                var entryOfMesh = new Dictionary<Mesh, MeshEntry>();
+                foreach (var e in canvas.Entries(ctx))
                 {
-                    MeshEntry match = null;
-                    foreach (var e in canvas.Entries(ctx))
-                        if (viewportItems[i].mesh != null && ctx.DMesh(e) == viewportItems[i].mesh) { match = e; break; }
-                    viewportEntries.Add(match);
+                    var shown = ctx.DMesh(e);
+                    if (shown != null && !entryOfMesh.ContainsKey(shown)) entryOfMesh.Add(shown, e);
                 }
+                foreach (var item in viewportItems)
+                    viewportEntries.Add(item.mesh != null && entryOfMesh.TryGetValue(item.mesh, out var match) ? match : null);
                 PrepareInspectionEntries();
                 canvas.EntriesOverride = viewportEntries;
                 return viewportItems;
             }
             viewportItems.Clear();
             List<string> groupKeys = canvas.EntriesOverride == null && ctx.IsolatedMeshGroup >= 0 ? ctx.BuildGroupKeys(ctx.PreviewLod) : null;
+            var previewRoot = ctx.PreviewRoot;
+            placements.Clear();
             foreach (var e in canvas.Entries(ctx))
             {
                 if (groupKeys != null && ctx.IsolatedMeshGroup < groupKeys.Count)
@@ -1460,7 +1516,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 Mesh mesh = ctx.DMesh(e);
                 if (mesh == null) continue;
-                var matrix = ctx.PreviewMatrix(e.renderer ? e.renderer.transform : null);
+                var matrix = PreviewSpace.LocalToRoot(e.renderer ? e.renderer.transform : null, previewRoot, placements);
                 // Surface retains the active Checker/Lightmap scene preview; channel
                 // inspection samples the authored material beneath it. Avoid resolving
                 // authored materials only to discard them for ordinary Surface draws:
@@ -1472,6 +1528,7 @@ namespace SashaRX.UnityMeshLab
 
                 viewportEntries.Add(e);
             }
+            placements.Clear();
             PrepareInspectionEntries();
             canvas.EntriesOverride = viewportEntries;
             return viewportItems;
@@ -1506,14 +1563,17 @@ namespace SashaRX.UnityMeshLab
             }
             bool channelSwitched = canvas.EnsurePreviewChannel(ctx);
             var mode = canvas.CurrentPreviewMode;
+            bool applied = false;
             if (!suspendedPreviewMode.HasValue && mode != UvCanvasView.PreviewMode.Off
                 && (reapplyPreview || contentChanged || dataChanged || channelSwitched)) {
                 ApplyPreviewMode(mode);
                 // Shell/lightmap overrides replace and release materials. Collect their
                 // new references before this frame renders, rather than one frame later.
                 CollectViewportItems();
+                applied = true;
             }
-            uvContentKey = PreviewContentKey();
+            // With nothing changed since it was taken, the key stands: a second pass over a level's entries is not needed.
+            uvContentKey = contentChanged || dataChanged || channelSwitched || applied ? PreviewContentKey() : contentKey;
             previewCacheVersion = ctx.PreviewCacheVersion;
             reapplyPreview = false;
         }
@@ -1691,6 +1751,11 @@ namespace SashaRX.UnityMeshLab
                     topologyPreview.Draw(view, items);
                 });
                 if (canvas.SpotMode) canvas.DrawShellInfoPanel(rect);
+                if (uvLayer.Skipped)
+                    GUI.Label(new Rect(rect.x + 6, rect.yMax - EditorGUIUtility.singleLineHeight - 4, rect.width - 12, EditorGUIUtility.singleLineHeight),
+                        new GUIContent($"UV layer and borders: not drawn past {UvLayer3D.MaxLayeredItems} meshes",
+                            "A texture and a mesh for each of thousands of meshes would hold the window for every frame. Select fewer meshes to see them."),
+                        EditorStyles.miniLabel);
             }
             DrawCanvasModeSwitch(rect);
             if (Event.current.type == EventType.Repaint) canvasArea = rect;
@@ -2560,16 +2625,61 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
+        // The selection's UV2 sidecar is looked for a few ms an editor tick; Reset UV2 shows once it is found.
+        IEnumerator<bool> sidecarRead;
+
         void UpdateSelectedSidecar()
         {
             selectedSidecarPath = selectedFbxPath = selectedResetLabel = null;
             // The loaded entries' FBX files, else those under the selected object.
-            var fbxPaths = SidecarStore.FbxPaths(ctx?.MeshEntries);
-            if (fbxPaths.Count == 0)
-                fbxPaths = SidecarStore.FbxPaths(Selection.activeGameObject);
-            if (!SidecarStore.TryFindFirst(fbxPaths, out selectedFbxPath, out selectedSidecarPath, withUv2: true))
-                return;
-            selectedResetLabel = System.IO.Path.GetFileNameWithoutExtension(selectedFbxPath);
+            var meshes = new List<Mesh>();
+            if (ctx?.MeshEntries != null)
+                foreach (var entry in ctx.MeshEntries)
+                    if (entry != null) meshes.Add(entry.fbxMesh ?? entry.originalMesh);
+            meshes.RemoveAll(mesh => mesh == null);
+            var selected = Selection.activeGameObject;
+            sidecarRead = SidecarStore.FindFirstSteps(meshes, true, (fbx, sidecar) =>
+            {
+                selectedFbxPath = fbx; selectedSidecarPath = sidecar;
+                selectedResetLabel = System.IO.Path.GetFileNameWithoutExtension(fbx);
+            }, selected != null ? SelectedMeshes(selected) : null).GetEnumerator();
+            HookSidecarRead(ReadSidecar, true);
+        }
+
+        static IEnumerable<Mesh> SelectedMeshes(GameObject root)
+        {
+            if (!root) yield break;   // deleted before the look came to it
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>())
+                if (filter) yield return filter.sharedMesh;
+        }
+
+        static void HookSidecarRead(EditorApplication.CallbackFunction read, bool on)
+        {
+            EditorApplication.update -= read;
+            if (on) EditorApplication.update += read;
+        }
+
+        void ReadSidecar()
+        {
+            var read = sidecarRead;
+            if (read == null) { HookSidecarRead(ReadSidecar, false); return; }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            bool more;
+            try
+            {
+                do more = read.MoveNext();
+                while (more && sidecarRead == read && watch.Elapsed.TotalSeconds < UiDestroyLater.StepSeconds);
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Warn("[Reset] The selection's UV2 sidecar could not be looked for: " + ex.Message);
+                more = false;
+            }
+            if (sidecarRead != read || more) return;
+            sidecarRead = null;
+            read.Dispose();
+            HookSidecarRead(ReadSidecar, false);
+            if (selectedSidecarPath != null) Repaint();
         }
 
         void ResetSelectedUv2()

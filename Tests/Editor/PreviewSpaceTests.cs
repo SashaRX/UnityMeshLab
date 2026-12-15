@@ -91,6 +91,18 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(Matrix4x4.identity, PreviewSpace.LocalToRoot(null, root.transform));
                 Assert.AreEqual(Matrix4x4.identity, PreviewSpace.LocalToRoot(ancestor.transform, root.transform));
                 Assert.AreEqual(new Vector3(3, sceneScale, 4), root.transform.localScale);
+                // One pass over many sources shares their parents' placements and answers exactly as one at a time,
+                // whichever source comes first.
+                var sibling = new GameObject("Sibling");
+                sibling.transform.SetParent(branch.transform, false);
+                sibling.transform.localPosition = new Vector3(3, -1, 7);
+                var known = new Dictionary<Transform, Matrix4x4?>();
+                foreach (var source in new[] { child.transform, sibling.transform, branch.transform, root.transform, ancestor.transform, child.transform })
+                    Assert.AreEqual(PreviewSpace.LocalToRoot(source, root.transform), PreviewSpace.LocalToRoot(source, root.transform, known), source.name);
+                known.Clear();
+                Assert.AreEqual(Matrix4x4.identity, PreviewSpace.LocalToRoot(ancestor.transform, root.transform, known));
+                Assert.AreEqual(PreviewSpace.LocalToRoot(sibling.transform, root.transform), PreviewSpace.LocalToRoot(sibling.transform, root.transform, known));
+                Assert.AreEqual(Matrix4x4.identity, PreviewSpace.LocalToRoot(null, root.transform, known));
             }
             finally { Object.DestroyImmediate(ancestor); }
         }

@@ -87,7 +87,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 while (!ribbons && EditorApplication.timeSinceStartup < deadline) { yield return null; ribbons = cache.Get(source); }
                 Assert.IsTrue(ribbons);
                 Assert.AreSame(ribbons, cache.Get(source));
-                Object.DestroyImmediate(source); cache.Prune();
+                Object.DestroyImmediate(source); cache.Prune(); UiDestroyLater.DestroyAll();
                 Assert.IsFalse(ribbons, "destroying the boundary/cage source must release its uploaded ribbons");
             }
             finally { if (source) Object.DestroyImmediate(source); }
@@ -120,7 +120,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     }
                     Assert.Greater(whiteGreen, 30);
                     Assert.Greater(redRed, 30); Assert.Less(redGreen, whiteGreen * .01f);
-                    cache.Remove(source);
+                    cache.Remove(source); UiDestroyLater.DestroyAll();
                     Assert.IsFalse(uniform); Assert.IsFalse(colored);
                 }
                 finally { Object.DestroyImmediate(source); }

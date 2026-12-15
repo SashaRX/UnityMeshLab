@@ -190,11 +190,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 Mesh first = null; double deadline = EditorApplication.timeSinceStartup + 10;
                 while (!first && EditorApplication.timeSinceStartup < deadline) { first = layer.ShellMesh(canvas, ctx, mesh, 0, false, null); yield return null; }
                 Assert.IsTrue(first); Assert.AreEqual(3, first.vertexCount); Assert.AreEqual(3, first.GetIndexCount(0));
-                Assert.IsNull(layer.ShellMesh(canvas, ctx, mesh, 1, false, null)); Assert.IsFalse(first);
+                Assert.IsNull(layer.ShellMesh(canvas, ctx, mesh, 1, false, null)); UiDestroyLater.DestroyAll(); Assert.IsFalse(first);
                 Mesh next = null;
                 while (!next && EditorApplication.timeSinceStartup < deadline) { next = layer.ShellMesh(canvas, ctx, mesh, 1, false, null); yield return null; }
                 Assert.IsTrue(next); Assert.AreEqual(3, next.vertexCount);
-                layer.Invalidate(); Assert.IsFalse(next);
+                layer.Invalidate(); UiDestroyLater.DestroyAll(); Assert.IsFalse(next);
             }
             finally { canvas.Cleanup(); Object.DestroyImmediate(mesh); }
         }
@@ -230,7 +230,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Mesh mesh = null; double deadline = EditorApplication.timeSinceStartup + 10;
                 while (!mesh && EditorApplication.timeSinceStartup < deadline) { mesh = cache.Get(source); yield return null; }
                 Assert.IsTrue(mesh); Assert.AreEqual(8, mesh.vertexCount); Assert.AreSame(mesh, cache.Get(source));
-                Object.DestroyImmediate(source); cache.Prune(); Assert.IsFalse(mesh);
+                Object.DestroyImmediate(source); cache.Prune(); UiDestroyLater.DestroyAll(); Assert.IsFalse(mesh);
             }
             finally { if (source) Object.DestroyImmediate(source); }
         }
@@ -342,7 +342,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.AreSame(fill, layer.FillMesh(canvas, context, mesh, entry, null));
                 }
                 CollectionAssert.AreEqual(original, TransferMeshSnapshot.Capture(mesh));
-                layer.Invalidate(); Assert.IsFalse(fill);
+                layer.Invalidate(); UiDestroyLater.DestroyAll(); Assert.IsFalse(fill);
             }
             finally { canvas.Cleanup(); Object.DestroyImmediate(mesh); }
         }

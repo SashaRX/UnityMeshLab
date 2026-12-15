@@ -653,9 +653,9 @@ namespace SashaRX.UnityMeshLab
 
             if (stage <= Stage.Transfer)
             {
+                FoliageTargetSnapshot.Destroy(targets.Select(t => t.working));
                 foreach (var t in targets)
                 {
-                    FoliageTargetSnapshot.Destroy(t.working);
                     t.working = null;
                 }
                 TransferDiagnostics = null;
@@ -692,9 +692,10 @@ namespace SashaRX.UnityMeshLab
             }
             if (stage <= Stage.Capture)
             {
+                FoliageTargetSnapshot.Destroy(targets.SelectMany(t => new[] { t.working, t.original }));
                 foreach (var t in targets)
                 {
-                    t.Dispose();
+                    t.working = null;
                 }
 
                 targets.Clear();
