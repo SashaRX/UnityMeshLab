@@ -985,7 +985,7 @@ namespace SashaRX.UnityMeshLab
                     if (!colliders.Ray(new Vector3(center.x, from, center.z), Vector3.down, from - bottom, out var hit))
                         break;
                     float y = hit.point.y;
-                    if (hit.normal.y >= minUp && ceiling - y >= settings.PoseHeight)
+                    if (hit.normal.y >= minUp && ceiling - y >= settings.PoseHeight && !OnAFace(colliders, center, y, ceiling, settings))
                         spans.Add(new ProbeOutdoorSpan { floor = y, ceiling = ceiling, normal = hit.normal, interior = Inside(interiors, new Vector3(center.x, y + .1f, center.z)) });
                     ceiling = y;
                     from = y - Skip;
@@ -994,6 +994,14 @@ namespace SashaRX.UnityMeshLab
             Start[ColumnCount] = spans.Count;
             Spans = spans.ToArray();
         }
+
+        // A column's ray in the plane of a face (a wall standing on the grid's line, two walls' faces meeting there) or down a
+        // crack between two of them goes past the walls' sides, which a ray in their plane does not hit, to the floor under
+        // them. No body stands there: a floor whose column passes within FaceSlack of a surface at the body's middle is none.
+        private const float FaceSlack = .02f;
+
+        private static bool OnAFace(ProbeGeometryIndex colliders, Vector3 center, float floor, float ceiling, ProbeOutdoorSettings settings) =>
+            colliders.Nearest(new Vector3(center.x, floor + Mathf.Min(settings.PoseHeight, ceiling - floor) * .5f, center.z), FaceSlack, out _);
 
         private static bool Inside(IReadOnlyList<ProbeTurnedBox> boxes, Vector3 point)
         {
