@@ -146,7 +146,9 @@ namespace SashaRX.UnityMeshLab
                 var data = SidecarStore.Load(plan.modelPath);
                 if (data == null) return;
                 bool changed = plan.meshNames.Count > 0 && RenameMeshes(data, plan.meshNames.ToDictionary(p => p.Value, p => p.Key, StringComparer.Ordinal));
-                var paths = plan.paths.Where(p => p.Key != p.Value).ToDictionary(p => p.Value, p => p.Key, StringComparer.Ordinal);
+                // Every path, unchanged ones too: a full path that stays keeps RenamePaths from renaming a part of it.
+                var paths = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var p in plan.paths) paths[p.Value] = p.Key;
                 changed |= RenamePaths(data, paths);
                 if (changed) SidecarStore.Save(data);
             }
@@ -155,8 +157,8 @@ namespace SashaRX.UnityMeshLab
             /// Once the written file is imported: the LOD slots noted take the renamed renderers, and the scenes and
             /// prefabs that use the model are rebound to the renamed objects' new IDs. A loaded scene with unsaved
             /// changes, the one holding <paramref name="sceneRoot"/>, or a prefab open in Prefab Mode, is not rewritten (its file would be reloaded
-            /// over its changes): what it refers to beyond the slots follows once it is saved and the save is run
-            /// again. Answers the files rebound. Main thread.
+            /// over its changes): what it refers to beyond the slots is lost and named in a warning. Answers the
+            /// files rebound. Main thread.
             /// </summary>
             internal List<string> AfterImport(LODGroup sceneRoot, List<string> warnings)
             {
@@ -181,7 +183,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (string file in held)
                     warnings.Add(file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)
                         ? $"the prefab '{System.IO.Path.GetFileNameWithoutExtension(file)}' open in Prefab Mode refers to {string.Join(", ", plan.changed.Select(n => $"'{n.oldName}'"))}: " +
-                          "it was not rewritten; close it and save again to rebind it"
+                          "it was not rewritten, so what it pointed at there is lost; set those references again"
                         : $"the open scene '{System.IO.Path.GetFileNameWithoutExtension(file)}' refers to {string.Join(", ", plan.changed.Select(n => $"'{n.oldName}'"))} " +
                           "and has unsaved changes: its LODGroup took the renamed objects, anything else there that pointed at them lost them");
                 UvtLog.Info($"[FBX Rename] '{plan.modelPath}': {string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"))} with the save; " +
