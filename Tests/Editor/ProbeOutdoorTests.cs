@@ -148,8 +148,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(Reachable(surface, new Vector3(5f, 0f, 5f)));
             Assert.IsFalse(Reachable(surface, new Vector3(12f, 3f, 12f)), "the roof");
             Assert.IsTrue(Reachable(surface, new Vector3(24f, .6f, 24f)), "the deck up the steps");
+            // The inside of the closed kiosk (its floor under its roof) is a piece of its own: no column along its walls' faces
+            // joins it to the ground round it.
+            Assert.IsFalse(Reachable(surface, new Vector3(12f, 0f, 12f)), "the inside of the kiosk");
             Assert.AreEqual(1, surface.Notes.Count);
-            StringAssert.Contains("1 pieces", surface.Notes[0]);
+            StringAssert.Contains("2 pieces", surface.Notes[0]);
 
             var every = Build(scene, settings: new ProbeOutdoorSettings { GroundShare = 0f });
             Assert.IsTrue(Reachable(every, new Vector3(12f, 3f, 12f)));
@@ -277,6 +280,20 @@ namespace SashaRX.UnityMeshLab.Tests
             var stepped = Build(raised, graph);
             Assert.IsTrue(Reachable(stepped, new Vector3(28f, 3f, 12f)), "the roof, jumped to");
             Assert.IsFalse(Reachable(stepped, new Vector3(30.5f, 3.3f, 12f)), "the unwalkable step on it");
+        }
+
+        // A jump across a corner measures its gap from edge to edge of the columns, not from centre to centre: a roof off a
+        // crate's corner, the two 1.06 m apart along each axis (1.5 m across the corner), is jumped to within a 1.5 m gap.
+        [Test]
+        public void AJumpAcrossACornerMeasuresTheGapFromEdgeToEdge()
+        {
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(10f, 0f, 10f), new Vector3(14f, 1.5f, 14f), ground);
+            scene.Box(new Vector3(15.06f, 0f, 15.06f), new Vector3(19f, 3f, 19f), ground);
+            var roof = new Vector3(17f, 3f, 17f);
+            Assert.IsTrue(Reachable(Build(scene, NavMesh(5f), settings: new ProbeOutdoorSettings { JumpGap = 1.5f }), new Vector3(12f, 1.5f, 12f)), "the crate, climbed onto");
+            Assert.IsTrue(Reachable(Build(scene, NavMesh(5f), settings: new ProbeOutdoorSettings { JumpGap = 1.5f }), roof), "across the corner within 1.5 m");
+            Assert.IsFalse(Reachable(Build(scene, NavMesh(5f), settings: new ProbeOutdoorSettings { JumpGap = 1.2f }), roof), "past a 1.2 m jump");
         }
 
         // A drop off a ledge reaches a floor up to DropHeight under it that no walk reaches (a yard walled round); never deeper.

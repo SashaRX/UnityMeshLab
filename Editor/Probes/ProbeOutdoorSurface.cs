@@ -1016,7 +1016,7 @@ namespace SashaRX.UnityMeshLab
                     if (!colliders.Ray(new Vector3(center.x, from, center.z), Vector3.down, from - bottom, out var hit))
                         break;
                     float y = hit.point.y;
-                    if (hit.normal.y >= minUp && ceiling - y >= settings.PoseHeight)
+                    if (hit.normal.y >= minUp && ceiling - y >= settings.PoseHeight && !OnAFace(colliders, center, y, ceiling, settings))
                         spans.Add(new ProbeOutdoorSpan { floor = y, ceiling = ceiling, normal = hit.normal, interior = Inside(interiors, new Vector3(center.x, y + .1f, center.z)) });
                     ceiling = y;
                     from = y - Skip;
@@ -1025,6 +1025,14 @@ namespace SashaRX.UnityMeshLab
             Start[ColumnCount] = spans.Count;
             Spans = spans.ToArray();
         }
+
+        // A column's ray in the plane of a face (a wall standing on the grid's line, two walls' faces meeting there) or down a
+        // crack between two of them goes past the walls' sides, which a ray in their plane does not hit, to the floor under
+        // them. No body stands there: a floor whose column passes within FaceSlack of a surface at the body's middle is none.
+        private const float FaceSlack = .02f;
+
+        private static bool OnAFace(ProbeGeometryIndex colliders, Vector3 center, float floor, float ceiling, ProbeOutdoorSettings settings) =>
+            colliders.Nearest(new Vector3(center.x, floor + Mathf.Min(settings.PoseHeight, ceiling - floor) * .5f, center.z), FaceSlack, out _);
 
         private static bool Inside(IReadOnlyList<ProbeTurnedBox> boxes, Vector3 point)
         {
@@ -1103,7 +1111,8 @@ namespace SashaRX.UnityMeshLab
                         if (z >= ahead) Spread(colliders, span, column, column - ahead * SizeX, settings, queue, climbOnly: true);
                         if (z < SizeZ - ahead) Spread(colliders, span, column, column + ahead * SizeX, settings, queue, climbOnly: true);
                     }
-                if (settings.JumpGap > 0f && !_walkOnly)
+                // A jump leaves from an edge only: a column next to air over a floor more than a step under this one.
+                if (settings.JumpGap > 0f && !_walkOnly && AtAnEdge(x, z, Spans[span].floor, settings))
                     foreach (var (ox, oz) in JumpOffsets(settings))
                     {
                         int tx = x + ox, tz = z + oz;
@@ -1114,8 +1123,9 @@ namespace SashaRX.UnityMeshLab
             return count;
         }
 
-        // The columns a jump lands in, round the one it leaves in every direction: further than the next column and, edge to
-        // edge (a column's width less than centre to centre), no further than JumpGap, as the Visibility tab's parkour measures.
+        // The columns a jump lands in, round the one it leaves in every direction: further than the next column (the diagonal
+        // neighbours included, which no step reaches) and no further than JumpGap from edge to edge of the two columns' squares,
+        // across a corner too, as the Visibility tab's parkour measures.
         private (int x, int z)[] _jumpOffsets;
         private float _jumpOffsetsGap = -1f;
 
@@ -1123,15 +1133,66 @@ namespace SashaRX.UnityMeshLab
         {
             if (_jumpOffsets != null && Mathf.Abs(_jumpOffsetsGap - settings.JumpGap) < 1e-6f)
                 return _jumpOffsets;
-            float reach = settings.JumpGap + ColumnSize + 1e-4f;
-            int most = Mathf.FloorToInt(reach / ColumnSize);
+            float reach = settings.JumpGap + 1e-4f;
+            int most = Mathf.FloorToInt(reach / ColumnSize) + 1;
             var offsets = new List<(int x, int z)>();
             for (int oz = -most; oz <= most; oz++)
                 for (int ox = -most; ox <= most; ox++)
-                    if (Mathf.Max(Mathf.Abs(ox), Mathf.Abs(oz)) >= 2 && Mathf.Sqrt(ox * ox + oz * oz) * ColumnSize <= reach)
+                    if ((Mathf.Max(Mathf.Abs(ox), Mathf.Abs(oz)) >= 2 || Mathf.Abs(ox) == 1 && Mathf.Abs(oz) == 1) && EdgeToEdge(ox, oz) * ColumnSize <= reach)
                         offsets.Add((ox, oz));
             _jumpOffsetsGap = settings.JumpGap;
             return _jumpOffsets = offsets.ToArray();
+        }
+
+        // In columns, the distance between the squares of two columns ox, oz apart: none along an axis they share a row on.
+        private static float EdgeToEdge(int ox, int oz)
+        {
+            int gx = Mathf.Max(Mathf.Abs(ox) - 1, 0), gz = Mathf.Max(Mathf.Abs(oz) - 1, 0);
+            return Mathf.Sqrt(gx * gx + gz * gz);
+        }
+
+        // Whether a column next to (x, z), the diagonals included, has air at the height `floor` over a floor more than a step
+        // under it: the first column a jump from there passes over has (OverGap), whatever way it goes.
+        private bool AtAnEdge(int x, int z, float floor, ProbeOutdoorSettings settings)
+        {
+            for (int oz = -1; oz <= 1; oz++)
+                for (int ox = -1; ox <= 1; ox++)
+                {
+                    int tx = x + ox, tz = z + oz;
+                    if ((ox != 0 || oz != 0) && tx >= 0 && tx < SizeX && tz >= 0 && tz < SizeZ && AirOver(tz * SizeX + tx, floor, floor, settings))
+                        return true;
+                }
+            return false;
+        }
+
+        // A jump crosses a gap: every column its line passes over between the one it leaves and the one it lands in has air at
+        // the line's height (`height`, the higher floor's) over a floor more than a step under the lower of the two (`low`). A
+        // floor nearer under the line is walked on, the way a walk, a climb within ClimbReach or a drop off a ledge; no air at
+        // the line's height is solid matter (the bed under a lip). Neither is a jump.
+        private bool OverGap(int fromColumn, int column, float low, float height, ProbeOutdoorSettings settings)
+        {
+            Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
+            int samples = Mathf.CeilToInt(Vector3.Distance(start, end) / (ColumnSize * .25f));
+            int last = fromColumn;
+            for (int s = 1; s < samples; s++)
+            {
+                int over = ColumnAt(Vector3.Lerp(start, end, s / (float)samples));
+                if (over == last || over == column || over < 0)
+                    continue;
+                last = over;
+                if (!AirOver(over, low, height, settings))
+                    return false;
+            }
+            return true;
+        }
+
+        // The span of the column the height `height` stands in has its floor more than a step under `low`.
+        private bool AirOver(int column, float low, float height, ProbeOutdoorSettings settings)
+        {
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+                if (Spans[i].floor <= height && height < Spans[i].ceiling)
+                    return Spans[i].floor < low - settings.StepHeight;
+            return false;
         }
 
         // While set, Flood and Spread take steps alone: the pieces of ReachByWalking are what a walk joins, a climb being one way.
@@ -1279,7 +1340,8 @@ namespace SashaRX.UnityMeshLab
 
         // A wall, a fence or a railing thinner than a column stands between two columns' rays. It is looked for in the slab the
         // player's body sweeps on the step, from what is stepped over up to the head: by rays along the step at several heights
-        // (what stands upright) and by rays down through the slab between the columns (a bar lying across).
+        // (what stands upright) and by rays down through the slab between the columns (a bar lying across), a quarter of a
+        // column apart however long the way (a jump's): a bar is thinner than a column, not than the jump.
         private const int WallRays = 4, BarRays = 3;
 
         private static bool Walled(ProbeGeometryIndex colliders, Vector3 from, Vector3 to, ProbeOutdoorSettings settings)
@@ -1291,8 +1353,10 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < WallRays; i++)
                 if (colliders.Ray(from + Vector3.up * Mathf.Lerp(low, high, i / (WallRays - 1f)), direction, length, out _))
                     return true;
-            for (int i = 1; i <= BarRays; i++)
-                if (colliders.Ray(Vector3.Lerp(from, to, i / (BarRays + 1f)) + Vector3.up * high, Vector3.down, high - low, out _))
+            float flat = new Vector2(step.x, step.z).magnitude;
+            int bars = Mathf.Max(BarRays, Mathf.CeilToInt(flat / (settings.ColumnSize / (BarRays + 1f)) - 1e-3f) - 1);
+            for (int i = 1; i <= bars; i++)
+                if (colliders.Ray(Vector3.Lerp(from, to, i / (bars + 1f)) + Vector3.up * high, Vector3.down, high - low, out _))
                     return true;
             return false;
         }
@@ -1320,7 +1384,9 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 bool step = !climbOnly && !jump && IsStep(a, b, dx, dz, settings);
                 bool climb = !step && !_walkOnly && !jump && IsClimb(a, b, settings);
-                bool leap = !step && !climb && !_walkOnly && (jump ? IsJump(a, b, settings) : !climbOnly && settings.DropHeight > 0f && IsDrop(a, b, settings));
+                bool leap = !step && !climb && !_walkOnly && (jump
+                    ? IsJump(a, b, settings) && OverGap(fromColumn, column, Mathf.Min(a.floor, b.floor), Mathf.Max(a.floor, b.floor), settings)
+                    : !climbOnly && settings.DropHeight > 0f && IsDrop(a, b, settings));
                 if (!step && !climb && !leap || again && (leap || !climb && !a.climbed))
                     continue;
                 // The NavMesh's unwalkable part is no walk's, jump's or drop's. A floor in it higher than a step over where the
