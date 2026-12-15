@@ -2027,7 +2027,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         _cancel.ThrowIfCancellationRequested();
                         before = ComposeBefore();
-                        int singleBefore = now.RoomPointsBad;
+                        int singleBefore = now.RoomPointsBad, playerBadSingle = PlayerBad();
                         var nowBefore = now;
                         // One probe put into a Delaunay tetrahedralization changes only the tetrahedra whose circumsphere holds it
                         // (and a place outside the hull may come in): those places are measured again, the rest keep theirs, and
@@ -2041,7 +2041,7 @@ namespace SashaRX.UnityMeshLab
                         foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality, cavity.ContainsKey))
                             yield return step;
                         var harmed = ProbeComposeGuard.Changes(before, _settings, ComposeTrace != null, roundBefore);
-                        if ((harmed.Count == 0 || PlayerBad() <= playerBadBefore) && now.RoomPointsBad < singleBefore)
+                        if ((harmed.Count == 0 || PlayerBad() <= playerBadSingle) && now.RoomPointsBad < singleBefore)
                         {
                             kept.Add(support);
                             committed.Add(support);
