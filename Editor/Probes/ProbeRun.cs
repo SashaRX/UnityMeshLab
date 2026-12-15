@@ -115,7 +115,8 @@ namespace SashaRX.UnityMeshLab
         public string Zone;
         // Why the room was not calculated (no architecture, nowhere to stand); the other rooms go on.
         public string Error;
-        // Pass 1, the room alone: its accepted probes, its layout and its reference match.
+        // Pass 1, the room alone: its accepted probes, its layout and its reference match. A failed layout keeps the player
+        // points and fixed door leaves it had already read; they still guard the probes that stay in the draft for that room.
         public List<ProbeCandidate> Result;
         public ProbeLayoutReport Layout;
         public ProbeReferenceMatch Reference;
@@ -231,6 +232,11 @@ namespace SashaRX.UnityMeshLab
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
         private Vector3[] _openingProbes = Array.Empty<Vector3>();
+        // The rooms' player capsule centres (their layout's points that are no object's) and their fixed door leaves: every
+        // step of the open space keeps the centres that pass from taking light through a wall. They keep the room calculation's
+        // lattice and heights; they are not sampled again around the probes.
+        private ProbeUsePoint[] _roomUsePoints = Array.Empty<ProbeUsePoint>();
+        private string[] _roomDoorLeaves = Array.Empty<string>();
         private bool _oneStreet;
         // A read of where the player can be alone (PlayerSpace): it stops once the places are classified.
         private bool _spaceOnly;
@@ -616,6 +622,7 @@ namespace SashaRX.UnityMeshLab
                 .Distinct().ToArray();
             _openingProbes = _keptOpenings.Concat(failed.Where(probe => probe.opening).Select(probe => probe.position))
                 .Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position)).Distinct().ToArray();
+            (_roomUsePoints, _roomDoorLeaves) = RoomGuards(rooms);
             Room = null;
             _phaseBase = RoomsShare;
             _phaseSpan = 1f - RoomsShare;
@@ -626,6 +633,20 @@ namespace SashaRX.UnityMeshLab
             var openSpace = Result;
             openSpace.Seconds = _watch.Elapsed.TotalSeconds - rooms.Seconds;
             Result = rooms.WithOpenSpace(openSpace);
+        }
+
+        // Successful rooms use the final report's lattice. A room that failed after reading its player points still keeps
+        // its old probes in the draft, so those points and its fixed door leaves must guard the open space too. The failed
+        // layout's incomplete measurements never enter the successful rooms' report or become a new probe result.
+        internal static (ProbeUsePoint[] points, string[] doorLeaves) RoomGuards(ProbeRunResult rooms)
+        {
+            var layouts = new List<ProbeLayoutReport> { rooms.Layout };
+            if (rooms.Rooms != null)
+                layouts.AddRange(rooms.Rooms.Where(room => room.Error != null && room.Layout != null).Select(room => room.Layout));
+            var points = layouts.SelectMany(layout => layout.Points).Where(point => point.name == null)
+                .Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToArray();
+            var leaves = layouts.SelectMany(layout => layout.DoorLeaves).Distinct().ToArray();
+            return (points, leaves);
         }
 
         // Whether the draft keeps out a new probe at the far side of an opening, in a room not calculated now: that room's own probe
@@ -966,7 +987,8 @@ namespace SashaRX.UnityMeshLab
             ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, ProbeLayoutReport report, Vector3[] fixedProbes)
         {
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
-                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null, _openingProbes)
+                geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null, _openingProbes,
+                _roomUsePoints, _roomDoorLeaves)
             {
                 Solid = ColliderTest(_scene),
             };
@@ -986,6 +1008,11 @@ namespace SashaRX.UnityMeshLab
             report.MaxLeak = optimizer.Places.Count > 0 ? optimizer.Places.Max(place => place.leak) : 0f;
             report.MeanLeak = optimizer.Places.Count > 0 ? optimizer.Places.Average(place => place.leak) : 0f;
             report.Notes.Add(OptimizerNote(optimizer, settings, _roomProbes.Length));
+            if (last.RoomCapsules > 0)
+                report.Notes.Add($"The rooms' player places kept from light through a wall by every step of the open space: {last.RoomCapsules}; at the end outside the probes "
+                    + $"{last.RoomCapsulesOutside}, with light from behind a wall {last.RoomCapsulesLeaking}; pairs across the sun's shadow taken back for them: {optimizer.SunGapsTakenBack}"
+                    + (optimizer.RoomCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes in their tetrahedra: "
+                        + string.Join(", ", optimizer.RoomCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
             if (optimizer.SunGapsAdded > 0)
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
                     + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches.");
@@ -1493,7 +1520,9 @@ namespace SashaRX.UnityMeshLab
 
             // Stage 5 on the main thread (the tetrahedra are an editor call), the editor getting control back between its steps.
             var watchLayout = System.Diagnostics.Stopwatch.StartNew();
-            var layout = new ProbeLayoutReport();
+            // Keep the sampled player points even if a later tetrahedralization fails. No candidates are committed until
+            // the whole layout succeeds; RoomByRoom uses this partial report only for the open space's guards.
+            var layout = run.Layout = new ProbeLayoutReport();
             foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
                          _settings.Layout(), _tetrahedralize, layout, RoomReceivers(spaceAnalysis, sources)))
             {
@@ -1579,7 +1608,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         // One broken room (no architecture, nowhere to stand) must not stop the other twenty.
                         UvtLog.Warn($"Light probes: {_zones[i]}: {failure.Message}");
-                        rooms.Add(new ProbeRoomRun { Zone = _zones[i], Error = failure.Message });
+                        rooms.Add(new ProbeRoomRun { Zone = _zones[i], Error = failure.Message, Layout = run.Layout });
                     }
                     else
                     {
