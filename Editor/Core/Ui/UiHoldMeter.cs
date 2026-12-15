@@ -55,15 +55,38 @@ namespace SashaRX.UnityMeshLab
         internal static T WhileUserAnswers<T>(Func<T> ask)
         {
             long from = Stopwatch.GetTimestamp();
+            bool outerAsk = answeringSince == 0;
+            if (outerAsk) System.Threading.Volatile.Write(ref answeringSince, from);
             try { return ask(); }
-            finally { answeringTicks += Stopwatch.GetTimestamp() - from; }
+            finally
+            {
+                if (outerAsk)
+                {
+                    System.Threading.Volatile.Write(ref answeringSince, 0);
+                    System.Threading.Interlocked.Add(ref answeringTicks, Stopwatch.GetTimestamp() - from);
+                }
+            }
+        }
+
+        // When the dialog open now began (Stopwatch ticks), 0 while none is open: a job's watch thread reads it.
+        static long answeringSince;
+
+        /// <summary>
+        /// The Stopwatch ticks the user has spent answering dialogs so far, the one open now included (any thread): a
+        /// job's step takes the difference over the step out of its hold, as a span does.
+        /// </summary>
+        internal static long AnsweringNow()
+        {
+            long since = System.Threading.Volatile.Read(ref answeringSince);
+            long total = System.Threading.Interlocked.Read(ref answeringTicks);
+            return since == 0 ? total : total + (Stopwatch.GetTimestamp() - since);
         }
 
         static bool Enter() => depth++ == 0;
 
         static void Leave() => depth = Math.Max(0, depth - 1);
 
-        static long Answering => answeringTicks;
+        static long Answering => System.Threading.Interlocked.Read(ref answeringTicks);
 
         /// <summary>
         /// Measures what runs until the span is disposed, as <paramref name="where"/>. Spans inside a span are not
