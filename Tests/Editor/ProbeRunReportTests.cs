@@ -157,5 +157,62 @@ namespace SashaRX.UnityMeshLab.Tests
                 Colliders = new ProbeColliderCapture.Result { Triangles = scene.Triangles, Names = scene.Sources.Select(source => source.path).ToList() },
             };
         }
+
+        // The whole set by the common measure leads the report, under its first line: its counts, the player's problem places
+        // room by room and the objects with a problem.
+        [Test]
+        public void TheWholeSetsMeasureLeadsTheReport()
+        {
+            var result = Result(out _);
+            var bare = ProbeRunReport.Lines(result, new ProbeRunSettings());
+            Assert.IsFalse(bare.Contains(ProbeRunReport.QualityTitle), "a result with no measure of the whole set has no block of it");
+
+            var quality = new ProbeQualityReport
+            {
+                Probes = 40, ProbesInColliders = 2, ClosePairs = 5, Players = 200, PlayersOutside = 1, PlayersLeaking = 3, Objects = 4, ObjectsOutside = 1, ObjectsLeaking = 1,
+            };
+            quality.Problems.Add((new ProbeReceiver { position = Vector3.zero, zone = "Area_B" }, true, .3f, 0));
+            quality.Problems.Add((new ProbeReceiver { position = Vector3.zero, zone = "Area_A" }, false, 0f, -1));
+            quality.Problems.Add((new ProbeReceiver { position = Vector3.zero, zone = "Area_A" }, true, .2f, 0));
+            quality.Problems.Add((new ProbeReceiver { position = Vector3.zero, zone = "Area_A" }, true, .5f, 0));
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(1f, 2f, 3f), name = "Crate" }, true, .4f, 0));
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(4f, 5f, 6f), name = "Lamp" }, false, 0f, -1));
+            result.Quality = quality;
+            result.QualityCheck = new ProbeQualityCheck { Sources = result.Sources };
+
+            var lines = ProbeRunReport.Lines(result, new ProbeRunSettings());
+            StringAssert.EndsWith("Assets/Flat.unity", lines[0]);
+            Assert.AreEqual(ProbeRunReport.QualityTitle, lines[1]);
+            Assert.AreEqual($"probes: 40; in colliders 2; pairs closer than {ProbeQualityReport.PairDistance:0.#} m: 5", lines[2]);
+            Assert.AreEqual($"places of the player: 200; outside the probes 1 ({.5f:0.0} %), light from behind a wall 3 ({1.5f:0.0} %)", lines[3]);
+            Assert.AreEqual($"objects lit by the probes: 4; outside the probes 1 ({25f:0.0} %), light from behind a wall 1 ({25f:0.0} %)", lines[4]);
+            Assert.AreEqual("places of the player, Area_A: outside the probes 1, light from behind a wall 2", lines[5], "the room with most first");
+            Assert.AreEqual("places of the player, Area_B: outside the probes 0, light from behind a wall 1", lines[6]);
+            StringAssert.StartsWith("object Lamp at ", lines[7], "outside the probes before a leak");
+            StringAssert.EndsWith(": outside the probes", lines[7]);
+            StringAssert.StartsWith("object Crate at ", lines[8]);
+            StringAssert.EndsWith($": light from behind a wall {.4f:0.00}, most of it past {result.Sources[0].path}", lines[8]);
+            Assert.AreEqual("", lines[9]);
+            // The rest is the report as it was.
+            CollectionAssert.AreEqual(bare.Skip(1).ToList(), lines.Skip(10).ToList());
+        }
+
+        [Test]
+        public void TheWholeSetsMeasureListsSoManyObjectsAndCountsTheRest()
+        {
+            var quality = new ProbeQualityReport { Probes = 8, Objects = ProbeRunReport.QualityListed + 2, ObjectsLeaking = ProbeRunReport.QualityListed + 2 };
+            for (int i = 0; i < ProbeRunReport.QualityListed + 2; i++)
+                quality.Problems.Add((new ProbeReceiver { position = Vector3.right * i, name = "Object " + i }, true, .2f + i * .01f, 7));
+
+            // No sources given, or a wall's index outside them: the object is listed without the surface.
+            var lines = ProbeRunReport.QualityLines(quality, null);
+            Assert.AreEqual(ProbeRunReport.QualityListed, lines.Count(line => line.StartsWith("object ")));
+            Assert.IsFalse(lines.Any(line => line.Contains("most of it past")));
+            StringAssert.StartsWith($"object Object {ProbeRunReport.QualityListed + 1} at ", lines.First(line => line.StartsWith("object ")), "the heaviest leak first");
+            Assert.AreEqual("and 2 more objects with a problem", lines[lines.Count - 2]);
+            Assert.AreEqual("", lines[lines.Count - 1]);
+            // No player's place in the measure: no share of none.
+            Assert.IsTrue(lines.Contains("places of the player: 0; outside the probes 0, light from behind a wall 0"));
+        }
     }
 }
