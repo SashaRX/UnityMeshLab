@@ -2388,10 +2388,26 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            // The cells of the cube round the centre, or every occupied cell where the cube holds more cells than there
+            // are: a group spread over a large room or several reaches far, and its cube is mostly empty.
             public IEnumerable<Vector3> Within(Vector3 centre, float reach)
             {
                 var min = Vector3Int.FloorToInt(centre - Vector3.one * reach);
                 var max = Vector3Int.FloorToInt(centre + Vector3.one * reach);
+                long span = (long)(max.x - min.x + 1) * (max.y - min.y + 1) * (max.z - min.z + 1);
+                if (span > _cells.Count)
+                {
+                    foreach (var pair in _cells)
+                    {
+                        var key = pair.Key;
+                        if (key.x < min.x || key.x > max.x || key.y < min.y || key.y > max.y || key.z < min.z || key.z > max.z)
+                            continue;
+                        foreach (var at in pair.Value)
+                            if ((at - centre).sqrMagnitude <= reach * reach)
+                                yield return at;
+                    }
+                    yield break;
+                }
                 for (int x = min.x; x <= max.x; x++)
                     for (int y = min.y; y <= max.y; y++)
                         for (int z = min.z; z <= max.z; z++)
