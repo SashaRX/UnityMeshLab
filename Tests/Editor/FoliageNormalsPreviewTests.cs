@@ -331,6 +331,128 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator RepeatedSourcesShareGeometryAndMasksButKeepTheirOwnPlacementAndNormals()
+        {
+            foreach (bool unreadable in new[] { false, true })
+            {
+                using var leaf = new FoliageNormalTransferTests.Fixture();
+                using var preview = new FoliageNormalsPreview(); using var pipeline = new FoliageNormalsPipeline();
+                var root = new GameObject("Repeated foliage preview");
+                try
+                {
+                    leaf.root.transform.SetParent(root.transform, false);
+                    for (int i = 1; i < 96; i++)
+                    {
+                        var instance = new GameObject("Leaf instance " + i);
+                        instance.transform.SetParent(root.transform, false);
+                        instance.transform.localPosition = new Vector3(i * 2, i % 3, 0);
+                        instance.transform.localRotation = Quaternion.Euler(10, i * 5, 0);
+                        instance.transform.localScale = new Vector3(2, .75f, 1);
+                        instance.AddComponent<MeshFilter>().sharedMesh = leaf.mesh;
+                        instance.AddComponent<MeshRenderer>();
+                    }
+                    if (unreadable) leaf.mesh.UploadMeshData(true);
+                    preview.Refresh(root, new FoliageNormalsSettings(), pipeline);
+                    yield return AwaitPreview(preview);
+                    var shown = preview.Sources(0).ToArray();
+                    Assert.AreEqual(96, shown.Length);
+                    Assert.AreEqual(1, shown.Select(source => source.mesh).Distinct().Count(), "Immutable source copies belong to meshes, not renderer instances.");
+                    Assert.AreEqual(1, shown.Select(source => source.mask).Distinct().Count(), "The same face selection has one local-space mask.");
+                    var copy = shown[0].mesh; var mask = shown[0].mask;
+                    Assert.AreNotSame(leaf.mesh, copy);
+                    foreach (var source in shown)
+                    {
+                        var expected = PreviewSpace.LocalToRelatedRoot(source.renderer.transform, root.transform);
+                        Assert.AreEqual(expected, source.matrix);
+                        Assert.That(Vector3.Distance(source.normalLines[0], expected.MultiplyPoint3x4(Vector3.zero)), Is.LessThan(1e-5f));
+                        var direction = expected.inverse.transpose.MultiplyVector(Vector3.forward).normalized;
+                        Assert.That(Vector3.Distance(source.normalLines[1] - source.normalLines[0], direction), Is.LessThan(1e-5f));
+                        Assert.AreSame(leaf.mesh, source.renderer.GetComponent<MeshFilter>().sharedMesh);
+                    }
+                    preview.Dispose(); UiDestroyLater.DestroyAll();
+                    Assert.IsFalse(copy); Assert.IsFalse(mask); Assert.IsTrue(leaf.mesh);
+                    Assert.AreEqual(!unreadable, leaf.mesh.isReadable);
+                    Assert.IsFalse(preview.IsPending);
+                }
+                finally { preview.Dispose(); UiDestroyLater.DestroyAll(); Object.DestroyImmediate(root); }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SharedGeometryKeepsDifferentSelectionsAndLodRolesSeparateAndRefreshesChangedData()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var preview = new FoliageNormalsPreview(); using var pipeline = new FoliageNormalsPipeline();
+            var root = new GameObject("Shared LOD selection");
+            try
+            {
+                leaf.root.name = "Leaves_LOD0"; leaf.root.transform.SetParent(root.transform, false);
+                var lod1 = new GameObject("Leaves_LOD1"); lod1.transform.SetParent(root.transform, false);
+                lod1.AddComponent<MeshFilter>().sharedMesh = leaf.mesh;
+                var lower = lod1.AddComponent<MeshRenderer>();
+                var excluded = new GameObject("Unselected context"); excluded.transform.SetParent(root.transform, false);
+                excluded.AddComponent<MeshFilter>().sharedMesh = leaf.mesh; excluded.AddComponent<MeshRenderer>();
+                root.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.6f, new Renderer[] { leaf.renderer }),
+                    new LOD(.2f, new Renderer[] { lower }) });
+                var settings = new FoliageNormalsSettings { filterRenderers = true, renderers = new[] { leaf.renderer },
+                    lod0Only = true, selection = FoliageFaceSelection.SelectedSubmeshIndices, submeshes = new[] { 1 } };
+                preview.Refresh(root, settings, pipeline); yield return AwaitPreview(preview);
+                var first = preview.Sources(0).Single(source => source.renderer == leaf.renderer);
+                var second = preview.Sources(1).Single(source => source.renderer == lower);
+                var context = preview.Sources(0).Single(source => source.renderer.gameObject == excluded);
+                Assert.AreSame(first.mesh, second.mesh); Assert.AreSame(first.mesh, context.mesh);
+                Assert.AreNotSame(first.mask, second.mask); Assert.AreNotSame(first.mask, context.mask);
+                Assert.AreNotSame(second.mask, context.mask);
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.ExcludedColor, 3), first.mask.colors32.Take(3));
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.ProxySourceColor, 3), first.mask.colors32.Skip(3));
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.TransferOnlyColor, 3), second.mask.colors32.Skip(3));
+                Assert.IsTrue(context.mask.colors32.All(color => color.Equals(FoliageNormalsPreview.ExcludedColor)));
+                Assert.IsEmpty(context.normalLines);
+                var previous = first.mesh;
+                leaf.mesh.vertices = leaf.mesh.vertices.Select(position => position + Vector3.right).ToArray();
+                leaf.mesh.RecalculateBounds();
+                settings.submeshes = new[] { 0 };
+                preview.Refresh(root, settings, pipeline); yield return AwaitPreview(preview);
+                UiDestroyLater.DestroyAll();
+                var next = preview.Sources(0).Single(source => source.renderer == leaf.renderer);
+                Assert.IsFalse(previous, "Sharing is bounded to one build, so source edits cannot reuse a stale copy.");
+                CollectionAssert.AreEqual(leaf.mesh.vertices, next.mesh.vertices);
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.ProxySourceColor, 3), next.mask.colors32.Take(3));
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.ExcludedColor, 3), next.mask.colors32.Skip(3));
+            }
+            finally { preview.Dispose(); UiDestroyLater.DestroyAll(); Object.DestroyImmediate(root); }
+        }
+
+        [UnityTest]
+        public IEnumerator SharedMeshWithDifferentMaterialSelectionsGetsDistinctMasks()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var preview = new FoliageNormalsPreview(); using var pipeline = new FoliageNormalsPipeline();
+            var root = new GameObject("Material selection variants");
+            var selected = new Material(Shader.Find("Hidden/InternalErrorShader"));
+            var excluded = new Material(Shader.Find("Hidden/InternalErrorShader"));
+            try
+            {
+                leaf.root.transform.SetParent(root.transform, false);
+                leaf.renderer.sharedMaterials = new[] { selected, excluded };
+                var other = new GameObject("Other material selection"); other.transform.SetParent(root.transform, false);
+                other.AddComponent<MeshFilter>().sharedMesh = leaf.mesh;
+                var renderer = other.AddComponent<MeshRenderer>(); renderer.sharedMaterials = new[] { excluded, selected };
+                preview.Refresh(root, new FoliageNormalsSettings { selection = FoliageFaceSelection.SelectedMaterials,
+                    materials = new[] { selected } }, pipeline);
+                yield return AwaitPreview(preview);
+                var first = preview.Sources(0).Single(source => source.renderer == leaf.renderer);
+                var second = preview.Sources(0).Single(source => source.renderer == renderer);
+                Assert.AreSame(first.mesh, second.mesh); Assert.AreNotSame(first.mask, second.mask);
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.ProxySourceColor, 3), first.mask.colors32.Take(3));
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.ExcludedColor, 3), first.mask.colors32.Skip(3));
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.ExcludedColor, 3), second.mask.colors32.Take(3));
+                CollectionAssert.AreEqual(Enumerable.Repeat(FoliageNormalsPreview.ProxySourceColor, 3), second.mask.colors32.Skip(3));
+            }
+            finally { preview.Dispose(); UiDestroyLater.DestroyAll(); Object.DestroyImmediate(root); Object.DestroyImmediate(selected); Object.DestroyImmediate(excluded); }
+        }
+
+        [UnityTest]
         public IEnumerator PreCaptureNormalArrowsSampleSelectedVerticesBeforeApplyingTheLimit()
         {
             var positions = Enumerable.Range(0, 512).Select(i => new Vector3(i % 32, i / 32, 0)).ToArray();
@@ -348,6 +470,28 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 int vertex = Array.FindIndex(positions, p => p == lines[i]);
                 Assert.AreEqual(1, vertex % 2); Assert.AreEqual(Vector3.forward * .1f, lines[i + 1] - lines[i]);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SharedNormalSamplingKeepsTheOriginalStrideForLargeSparseSelections()
+        {
+            var positions = Enumerable.Range(0, 1200).Select(i => new Vector3(i % 40, i / 40, 0)).ToArray();
+            using var leaf = new FoliageNormalTransferTests.Fixture(positions);
+            leaf.mesh.SetTriangles(Enumerable.Range(0, 600).Select(i => i * 2).ToArray(), 0);
+            leaf.mesh.SetTriangles(Enumerable.Range(0, 600).Select(i => i * 2 + 1).ToArray(), 1);
+            using var preview = new FoliageNormalsPreview(); using var pipeline = new FoliageNormalsPipeline();
+            preview.Refresh(leaf.root, new FoliageNormalsSettings { selection = FoliageFaceSelection.SelectedSubmeshIndices,
+                submeshes = new[] { 1 } }, pipeline);
+            yield return AwaitPreview(preview);
+            var lines = preview.Sources(0).Single().normalLines;
+            int stride = (600 + 255) / 256;
+            var expected = Enumerable.Range(0, 600).Where(i => i % stride == 0).Select(i => positions[i * 2 + 1]).ToArray();
+            Assert.AreEqual(expected.Length * 2, lines.Length);
+            for (int i = 0; i < expected.Length; i++)
+            {
+                Assert.AreEqual(expected[i], lines[i * 2]);
+                Assert.AreEqual(expected[i] + Vector3.forward, lines[i * 2 + 1]);
             }
         }
 
@@ -625,6 +769,37 @@ namespace SashaRX.UnityMeshLab.Tests
 
         static Func<Func<CancellationToken, T>> BlockingPreview<T>(ManualResetEventSlim started, ManualResetEventSlim release)
             => () => token => { started.Set(); release.Wait(); token.ThrowIfCancellationRequested(); return default; };
+
+        static Func<Func<CancellationToken, T>> ObservingCancellation<T>(ManualResetEventSlim started,
+            ManualResetEventSlim release, ManualResetEventSlim cancelled)
+            => () => token => {
+                using var registration = token.Register(cancelled.Set);
+                started.Set(); release.Wait(); token.ThrowIfCancellationRequested(); return default;
+            };
+
+        [UnityTest]
+        public IEnumerator RefreshingAnEmptyRootCancelsPaintBeforeAnyReplacementIsPrepared()
+        {
+            using var preview = new FoliageNormalsPreview(); using var pipeline = new FoliageNormalsPipeline();
+            using var started = new ManualResetEventSlim(); using var release = new ManualResetEventSlim(); using var cancelled = new ManualResetEventSlim();
+            var worker = typeof(FoliageNormalsPreview).GetField("work", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(preview);
+            var resultType = worker.GetType().GetGenericArguments()[0];
+            var prepare = typeof(FoliageNormalsPreviewTests).GetMethod(nameof(ObservingCancellation), BindingFlags.Static | BindingFlags.NonPublic)
+                .MakeGenericMethod(resultType).Invoke(null, new object[] { started, release, cancelled });
+            worker.GetType().GetMethod("Enqueue").Invoke(worker, new[] { prepare, null });
+            try
+            {
+                double end = EditorApplication.timeSinceStartup + 5;
+                while (!started.IsSet && EditorApplication.timeSinceStartup < end) yield return null;
+                Assert.IsTrue(started.IsSet);
+                preview.Refresh(null, new FoliageNormalsSettings(), pipeline);
+                Assert.IsTrue(cancelled.IsSet, "Cancellation cannot wait until a replacement reaches the paint stage; an empty root never does.");
+                Assert.IsEmpty(preview.Sources(0));
+                release.Set(); yield return AwaitPreview(preview);
+                Assert.IsEmpty(preview.Sources(0));
+            }
+            finally { release.Set(); }
+        }
 
         [UnityTest]
         public IEnumerator RefreshWaitsForCancelledPaintBeforePreparingTheLatestSource()
