@@ -1338,8 +1338,13 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
             }
-            StartHierarchyWrite(dropUses);
+            bool started = StartHierarchyWrite(dropUses);
             if (ReferenceEquals(saveOffer, paths)) saveOffer = null;
+            if (started) return;
+            // Something changed between the click and this call (another job, an edited draft): say so, the scenes stay saved.
+            resultState = UiState.Warning;
+            resultLine = "Scenes saved, but the hierarchy was not written: " + (HierarchyBlockedBy() ?? "the draft changed") + "; apply again";
+            Repaint();
         }
 
         void DropUsesAndWrite(List<string> files)
@@ -1363,13 +1368,14 @@ namespace SashaRX.UnityMeshLab
 
         void StartHierarchyWrite() => StartHierarchyWrite(false);
 
-        void StartHierarchyWrite(bool dropUses)
+        // Whether the write was started.
+        bool StartHierarchyWrite(bool dropUses)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (dropUses && (!OfferStands() || (dropOffer == null && !saveOfferDrops))) return;
-            if (target == null || draft == null || HierarchyBlockedBy() != null) return;
+            if (dropUses && (!OfferStands() || (dropOffer == null && !saveOfferDrops))) return false;
+            if (target == null || draft == null || HierarchyBlockedBy() != null) return false;
             var steps = draft.Steps(out _);
-            if (steps == null || steps.Count == 0) return;
+            if (steps == null || steps.Count == 0) return false;
             string stepsKey = StepsKey(steps);
             var submittedDraft = draft;
             ClearHierarchyOffers();
@@ -1381,6 +1387,9 @@ namespace SashaRX.UnityMeshLab
                 $"Applying {steps.Count} hierarchy step(s) in {file}",
                 () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses), took => outcome = took);
             Run(job.Then((_, error) => TookHierarchy(outcome, error, dropUses, stepsKey, modelPath, submittedDraft)));
+            return true;
+#else
+            return false;
 #endif
         }
 

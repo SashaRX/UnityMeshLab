@@ -229,6 +229,8 @@ namespace SashaRX.UnityMeshLab.Tests
             scenes.Add(reopened);
             Assert.AreEqual("Unsaved", reopened.GetRootGameObjects().Single().name);
             Assert.IsNull(Get<List<string>>(tool, "saveOffer"));
+            // The blocked write is said, not left silent.
+            StringAssert.StartsWith("Scenes saved, but the hierarchy was not written", Get<string>(tool, "resultLine"));
         }
 
         (Scene scene, string path, byte[] before) DirtySavedScene()
