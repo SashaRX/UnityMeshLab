@@ -92,6 +92,7 @@ namespace SashaRX.UnityMeshLab
                     outerWhere = tab == null ? where : $"{where}, {tab} ({detail})";
                     importNamed = false;
                     partTicks.Clear();
+                    openParts.Clear();
                 }
                 answeredBefore = Answering;
                 started = Stopwatch.GetTimestamp();
@@ -120,10 +121,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Measures a named part of the span open now (a window's sidebar, its canvas entries, a mesh copy): a hold the
         /// span reports names its longest parts after it, so the log says where in a draw the time went. Parts may
-        /// nest; each is counted under its own name, and one name used several times in a span adds up. Outside a
-        /// span a part measures nothing.
+        /// nest; each is counted under its own name, and one name used several times in a span adds up (a part inside a
+        /// part of its own name is the outer one's time, not counted again). Outside a span a part measures nothing.
         /// </summary>
-        internal static PartSpan Part(string name) => new PartSpan(depth > 0 ? name : null);
+        internal static PartSpan Part(string name) => new PartSpan(depth > 0 && openParts.Add(name) ? name : null);
+
+        // The parts open now, by name: a part inside one of its own name measures nothing.
+        static readonly HashSet<string> openParts = new HashSet<string>();
 
         internal readonly struct PartSpan : IDisposable
         {
@@ -139,7 +143,9 @@ namespace SashaRX.UnityMeshLab
 
             public void Dispose()
             {
-                if (name == null || depth == 0) return;
+                if (name == null) return;
+                openParts.Remove(name);
+                if (depth == 0) return;
                 long held = Stopwatch.GetTimestamp() - started - (Answering - answeredBefore);
                 partTicks.TryGetValue(name, out long before);
                 partTicks[name] = before + held;
