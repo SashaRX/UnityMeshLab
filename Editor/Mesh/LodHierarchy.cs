@@ -201,10 +201,13 @@ namespace SashaRX.UnityMeshLab
             foreach (var group in nested)
                 foreach (var lod in group.GetLODs())
                     foreach (var r in lod.renderers) if (r != null) inGroups.Add(r);
+            // Collision objects are left out as CreateByName leaves them: a _COL saved apart is no model of its own.
+            var colSet = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(root.transform));
             var rootFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var seen = new HashSet<Mesh>(); // a level repeats a few meshes many times: each asked for its file once
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
-                if (!inGroups.Contains(r) && MeshOf(r) is Mesh m && seen.Add(m) && FileOf(m) is string own) rootFiles.Add(own);
+                if (!inGroups.Contains(r) && !colSet.Contains(r.gameObject) && !MeshNaming.IsCollision(r.gameObject.name)
+                    && MeshOf(r) is Mesh m && seen.Add(m) && FileOf(m) is string own) rootFiles.Add(own);
 
             var rootInstance = PrefabUtility.GetNearestPrefabInstanceRoot(root);
             var files = new HashSet<string>(rootFiles, StringComparer.OrdinalIgnoreCase);

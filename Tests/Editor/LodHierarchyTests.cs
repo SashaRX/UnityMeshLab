@@ -224,7 +224,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 Node("Body_LOD0", cabinet.transform, chairMesh);
                 Model("Door", cabinet.transform, chairMesh);
                 Model("Drawer", cabinet.transform, chairMesh);
-                Assert.IsNull(LodHierarchy.OtherModelsBelow(cabinet));
+                var cabinetCollision = Tris(1);
+                AssetDatabase.CreateAsset(cabinetCollision, ModelsFolder + "/Cabinet_COL.asset");
+                Node("Cabinet_COL", cabinet.transform, cabinetCollision);
+                Assert.IsNull(LodHierarchy.OtherModelsBelow(cabinet), "a collision mesh saved apart is no model");
                 Assert.IsNotNull(LodHierarchy.CreateByName(cabinet, out _, out removed));
                 Assert.AreEqual(2, removed);
             }
