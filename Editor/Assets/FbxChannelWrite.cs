@@ -653,6 +653,9 @@ namespace SashaRX.UnityMeshLab
                 // (Cancel before the batch's import, an error in another file) puts the file and its .meta back.
                 SetSourceImportSettings();
                 var ticket = batch.Wait(targetFbxPath, kept, weld?.importAsset);
+                // The sidecar's renames go back with the file, before it (its put-back may import it), however the
+                // batch stops: a cancel disposing these steps here, or the batch putting back every waiting file.
+                if (nodeRenames != null) ticket.undo = nodeRenames.RollBack;
                 var parked = FbxSavePhases.Park();
                 try
                 {
@@ -661,8 +664,6 @@ namespace SashaRX.UnityMeshLab
                 finally
                 {
                     ModelImportBatch.RollBack(ticket);
-                    // The sidecar's renames go back with the file, also when a cancel disposes these steps here.
-                    if (ticket.RolledBack) nodeRenames?.RollBack();
                     FbxSavePhases.Unpark(parked, "import (with the other files)");
                 }
                 if (ticket.RolledBack)

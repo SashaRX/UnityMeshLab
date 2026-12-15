@@ -1944,8 +1944,9 @@ namespace SashaRX.UnityMeshLab
             // may already have one of its own.
             string sidecarFbx = SidecarFbxPath(sourceFbxPath, outputFbxPath, isVariant);
             var sidecar = sidecarFbx == null ? null : PrepareSidecarSync(sidecarFbx, kv.Value);
-            // The source's sidecar entries take the names its renamed nodes give their meshes.
-            if (!isVariant && sidecar != null && plan.nodeRenames != null) RenameSidecarSync(sidecar, plan.nodeRenames.MeshNames);
+            // The sidecar's entries (the source's, or the variant's own) take the names the renamed nodes give their
+            // meshes in the written file.
+            if (sidecar != null && plan.nodeRenames != null) RenameSidecarSync(sidecar, plan.nodeRenames.MeshNames);
             if (!isVariant) PrepareStandaloneRelink(sourceFbxPath);
             // The objects beyond this model that show meshes a split or a merge takes out of the
             // file (other scenes' objects, prefab assets): read before the write, bound after it.
