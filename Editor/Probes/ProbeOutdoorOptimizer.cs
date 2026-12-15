@@ -377,23 +377,43 @@ namespace SashaRX.UnityMeshLab
         private Quality Evaluate(int own, int all, int[] indices, Vector3[] positions, Func<Place, bool> only = null)
         {
             var quality = new Quality { Probes = own, Places = Places.Count - Users };
-            var capsules = CapsuleCavity(positions, all >= 4 && indices != null);
             if (all < 4 || indices == null)
-            {
-                foreach (var place in Checked)
-                    ResetMeasurement(place);
-                quality.Outside = quality.Bad = quality.Places;
-                quality.RoomPlaces = quality.RoomBad = RoomChecks.Count;
-                quality.RoomCapsules = quality.RoomCapsulesOutside = ComposeChecks.Count;
-                quality.UsersOutside = UsersOutside = Users;
-                if (UsersOutsideFirst < 0)
-                    UsersOutsideFirst = UsersOutside;
-                return quality;
-            }
+                return WithoutTetrahedra(quality);
             quality.Tetrahedra = indices.Length / 4;
             var lookup = Lookup(indices, positions);
+            MeasurePlaces(indices, positions, lookup, only, ref quality);
+            quality.RoomPlaces = RoomChecks.Count;
+            quality.RoomBad = MeasureChecks(RoomChecks, indices, positions, lookup, only);
+            MeasureCapsules(indices, positions, lookup, only, ref quality);
+            if (_composing)
+            {
+                quality.RoomPoints = RoomPoints.Count;
+                quality.RoomPointsBad = MeasureChecks(RoomPoints, indices, positions, lookup, only);
+            }
+            UsersOutside = quality.UsersOutside;
+            UsersLeaking = quality.UsersLeaking;
+            if (UsersOutsideFirst < 0)
+                UsersOutsideFirst = UsersOutside;
+            return quality;
+        }
+
+        private Quality WithoutTetrahedra(Quality quality)
+        {
+            foreach (var place in Checked)
+                ResetMeasurement(place);
+            quality.Outside = quality.Bad = quality.Places;
+            quality.RoomPlaces = quality.RoomBad = RoomChecks.Count;
+            quality.RoomCapsules = quality.RoomCapsulesOutside = ComposeChecks.Count;
+            quality.UsersOutside = UsersOutside = Users;
+            if (UsersOutsideFirst < 0)
+                UsersOutsideFirst = UsersOutside;
+            return quality;
+        }
+
+        private void MeasurePlaces(int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup,
+            Func<Place, bool> only, ref Quality quality)
+        {
             double sunSum = 0, skySum = 0;
-            int usersOutside = 0, usersLeaking = 0;
             for (int i = 0; i < Places.Count; i++)
             {
                 if ((i & 0xFF) == 0)
@@ -402,65 +422,75 @@ namespace SashaRX.UnityMeshLab
                 if (only == null || only(place))
                     MeasurePlace(place, indices, positions, lookup);
                 if (place.user != null)
-                {
-                    place.score = place.inside ? 0f : float.PositiveInfinity;
-                    usersOutside += place.inside ? 0 : 1;
-                    usersLeaking += place.inside && place.leak > _settings.LeakTolerance ? 1 : 0;
-                    continue;
-                }
-                if (!place.inside)
-                {
-                    quality.Outside++;
-                    quality.Bad++;
-                    continue;
-                }
-                sunSum += place.sunError;
-                skySum += place.skyError;
-                if (place.sunError > _settings.SunTolerance * (1f + 1e-3f)) quality.SunBad++;
-                if (place.skyError > _settings.SkyTolerance * (1f + 1e-3f)) quality.SkyBad++;
-                if (place.leak > _settings.LeakTolerance * (1f + 1e-3f)) quality.Leaking++;
-                if (place.Fails) quality.Bad++;
-                if (place.corner)
-                {
-                    quality.CornerPlaces++;
-                    if (place.Fails) quality.CornerBad++;
-                }
+                    CountUser(place, ref quality);
+                else
+                    CountGroundPlace(place, ref quality, ref sunSum, ref skySum);
             }
-            foreach (var check in RoomChecks)
+            quality.Places = Places.Count - Users;
+            int inside = quality.Places - quality.Outside;
+            quality.SunMean = inside > 0 ? (float)(sunSum / inside) : 0f;
+            quality.SkyMean = inside > 0 ? (float)(skySum / inside) : 0f;
+        }
+
+        private void CountUser(Place place, ref Quality quality)
+        {
+            place.score = place.inside ? 0f : float.PositiveInfinity;
+            quality.UsersOutside += place.inside ? 0 : 1;
+            quality.UsersLeaking += place.inside && place.leak > _settings.LeakTolerance ? 1 : 0;
+        }
+
+        private void CountGroundPlace(Place place, ref Quality quality, ref double sunSum, ref double skySum)
+        {
+            if (!place.inside)
+            {
+                quality.Outside++;
+                quality.Bad++;
+                return;
+            }
+            sunSum += place.sunError;
+            skySum += place.skyError;
+            if (place.sunError > _settings.SunTolerance * (1f + 1e-3f)) quality.SunBad++;
+            if (place.skyError > _settings.SkyTolerance * (1f + 1e-3f)) quality.SkyBad++;
+            if (place.leak > _settings.LeakTolerance * (1f + 1e-3f)) quality.Leaking++;
+            if (place.Fails) quality.Bad++;
+            if (place.corner)
+            {
+                quality.CornerPlaces++;
+                if (place.Fails) quality.CornerBad++;
+            }
+        }
+
+        private int MeasureChecks(IEnumerable<Place> checks, int[] indices, Vector3[] positions,
+            Dictionary<Vector3Int, List<int>> lookup, Func<Place, bool> only)
+        {
+            int bad = 0;
+            foreach (var check in checks)
             {
                 if (only == null || only(check))
                     MeasurePlace(check, indices, positions, lookup);
-                quality.RoomPlaces++;
-                if (check.Fails) quality.RoomBad++;
+                if (check.Fails) bad++;
             }
+            return bad;
+        }
+
+        private void MeasureCapsules(int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup,
+            Func<Place, bool> only, ref Quality quality)
+        {
+            // One scratch buffer for the whole lattice; MeasureTetrahedron copies corners into each place's own array.
+            var corners = new Vector3[4];
             for (int i = 0; i < ComposeChecks.Count; i++)
             {
                 if ((i & 0xFF) == 0)
                     _cancel.ThrowIfCancellationRequested();
                 var point = ComposeChecks[i];
-                if (only != null ? only(point) : capsules(point))
-                    MeasurePlace(point, indices, positions, lookup);
+                // Use the same first containing tetrahedron as a full measure, including ties on shared faces. A set of
+                // co-spherical probes can split differently even when no position changed. Reuse only its light/ray work,
+                // and only when the actual ordered corners match; an explicit selection still forces a fresh measure.
+                MeasurePlace(point, indices, positions, lookup, reuse: only == null || !only(point), corners: corners);
                 quality.RoomCapsules++;
                 if (!point.inside) quality.RoomCapsulesOutside++;
                 else if (point.leak > _settings.LeakTolerance) quality.RoomCapsulesLeaking++;
             }
-            if (_composing)
-                foreach (var point in RoomPoints)
-                {
-                    if (only == null || only(point))
-                        MeasurePlace(point, indices, positions, lookup);
-                    quality.RoomPoints++;
-                    if (point.Fails) quality.RoomPointsBad++;
-                }
-            UsersOutside = quality.UsersOutside = usersOutside;
-            UsersLeaking = quality.UsersLeaking = usersLeaking;
-            if (UsersOutsideFirst < 0)
-                UsersOutsideFirst = usersOutside;
-            quality.Places = Places.Count - Users;
-            int inside = quality.Places - quality.Outside;
-            quality.SunMean = inside > 0 ? (float)(sunSum / inside) : 0f;
-            quality.SkyMean = inside > 0 ? (float)(skySum / inside) : 0f;
-            return quality;
         }
 
         // A tetrahedron over more cells than this is not spread over them: it is checked for every place (BigCell).
@@ -522,26 +552,6 @@ namespace SashaRX.UnityMeshLab
         // may not change the tetrahedron, so it counts as in).
         internal static bool InCircumsphere(Vector3[] t, Vector3 p) => Sphere(t).Holds(new[] { p });
 
-        // The probes of the last set the room capsule centres were measured with (CapsuleCavity).
-        private HashSet<Vector3> _capsuleSet;
-
-        // Which room capsule centres a set changes from the last one they were measured with: a probe put into a Delaunay
-        // tetrahedralization changes only the tetrahedra whose circumsphere holds it, one taken out only those it is a corner
-        // of. The others keep their measure: the capsules are many (every room's), most far from what a step of the open space
-        // changes. The first set, and a set of no tetrahedra, measure them all.
-        private Func<Place, bool> CapsuleCavity(Vector3[] positions, bool tetrahedra)
-        {
-            var before = _capsuleSet;
-            _capsuleSet = tetrahedra ? new HashSet<Vector3>(positions, ExactVector3Comparer.Instance) : null;
-            if (before == null || _capsuleSet == null)
-                return _ => true;
-            var added = _capsuleSet.Where(probe => !before.Contains(probe)).ToArray();
-            var removed = new HashSet<Vector3>(before.Where(probe => !_capsuleSet.Contains(probe)), ExactVector3Comparer.Instance);
-            if (added.Length == 0 && removed.Count == 0)
-                return _ => false;
-            return place => !place.inside || place.corners.Any(removed.Contains) || Sphere(place.corners).Holds(added);
-        }
-
         private readonly struct CircumSphere
         {
             private readonly Vector3 _center;
@@ -587,52 +597,83 @@ namespace SashaRX.UnityMeshLab
             Array.Clear(place.corners, 0, place.corners.Length);
         }
 
-        private void MeasurePlace(Place place, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup)
+        private void MeasurePlace(Place place, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup,
+            bool reuse = false, Vector3[] corners = null)
         {
-            ResetMeasurement(place);
             lookup.TryGetValue(Vector3Int.FloorToInt(place.position / LookupCell), out var list);
-            var corners = new Vector3[4];
-            foreach (int t in (list ?? Enumerable.Empty<int>()).Concat(lookup[BigCell]))
+            corners ??= new Vector3[4];
+            if (FindTetrahedron(place.position, list, indices, positions, corners, out var weights)
+                || FindTetrahedron(place.position, lookup[BigCell], indices, positions, corners, out weights))
+            {
+                if (reuse && place.inside && SameCorners(place.corners, corners))
+                    return;
+                ResetMeasurement(place);
+                MeasureTetrahedron(place, corners, weights);
+                return;
+            }
+            ResetMeasurement(place);
+        }
+
+        private static bool FindTetrahedron(Vector3 point, List<int> tetrahedra, int[] indices, Vector3[] positions,
+            Vector3[] corners, out Vector4 weights)
+        {
+            weights = default;
+            if (tetrahedra == null)
+                return false;
+            foreach (int t in tetrahedra)
             {
                 for (int k = 0; k < 4; k++)
                     corners[k] = positions[indices[t + k]];
-                if (!ProbeLayout.Barycentric(corners, place.position, out var weights))
-                    continue;
-                place.inside = true;
-                float sun = 0f, sky = 0f, leak = 0f, heaviest = 0f;
-                for (int k = 0; k < 4; k++)
-                {
-                    var light = Light(corners[k]);
-                    sun += weights[k] * light.sun;
-                    sky += weights[k] * light.sky;
-                    var direction = corners[k] - place.position;
-                    if (direction.sqrMagnitude <= 1e-6f || _geometry == null || !Wall(place, corners[k], out var hit))
-                        continue;
-                    leak += weights[k];
-                    if (weights[k] <= heaviest)
-                        continue;
-                    heaviest = weights[k];
-                    place.leakCorner = k;
-                    place.leakHit = hit.point;
-                    // The face towards the place: the hit's normal turned to it, flat. A face mostly up or down is a slab (a
-                    // floor, a ceiling): no side to stand off it in plan, the support goes under or over it (Support).
-                    var toward = Vector3.Dot(hit.normal, direction) < 0f ? hit.normal : -hit.normal;
-                    place.leakSlab = Mathf.Abs(toward.y) > SlabFace;
-                    var face = new Vector3(toward.x, 0f, toward.z);
-                    var back = -new Vector3(direction.x, 0f, direction.z);
-                    place.leakFace = !place.leakSlab && face.sqrMagnitude > 1e-6f ? face.normalized : back.sqrMagnitude > 1e-6f ? back.normalized : Vector3.zero;
-                }
-                // The sun: how far the blend is outside what the body's points see.
-                place.sunError = Mathf.Max(0f, Mathf.Max(place.sunLow - sun, sun - place.sunHigh));
-                place.sunBlend = sun;
-                for (int k = 0; k < 4; k++)
-                    place.corners[k] = corners[k];
-                place.skyError = Mathf.Abs(sky - place.sky);
-                place.leak = leak;
-                place.score = place.leakOnly ? leak / _settings.LeakTolerance
-                    : Mathf.Max(place.sunError / _settings.SunTolerance, place.skyError / _settings.SkyTolerance, leak / _settings.LeakTolerance);
-                return;
+                if (ProbeLayout.Barycentric(corners, point, out weights))
+                    return true;
             }
+            return false;
+        }
+
+        private static bool SameCorners(Vector3[] before, Vector3[] after) =>
+            before[0].Equals(after[0]) && before[1].Equals(after[1]) && before[2].Equals(after[2]) && before[3].Equals(after[3]);
+
+        private void MeasureTetrahedron(Place place, Vector3[] corners, Vector4 weights)
+        {
+            place.inside = true;
+            float sun = 0f, sky = 0f, leak = 0f, heaviest = 0f;
+            for (int k = 0; k < 4; k++)
+            {
+                var light = Light(corners[k]);
+                sun += weights[k] * light.sun;
+                sky += weights[k] * light.sky;
+                var direction = corners[k] - place.position;
+                if (direction.sqrMagnitude <= 1e-6f || _geometry == null || !Wall(place, corners[k], out var hit))
+                    continue;
+                leak += weights[k];
+                if (weights[k] <= heaviest)
+                    continue;
+                heaviest = weights[k];
+                place.leakCorner = k;
+                place.leakHit = hit.point;
+                place.leakFace = FaceToward(hit, direction, out place.leakSlab);
+            }
+            // The sun: how far the blend is outside what the body's points see.
+            place.sunError = Mathf.Max(0f, Mathf.Max(place.sunLow - sun, sun - place.sunHigh));
+            place.sunBlend = sun;
+            Array.Copy(corners, place.corners, 4);
+            place.skyError = Mathf.Abs(sky - place.sky);
+            place.leak = leak;
+            place.score = place.leakOnly ? leak / _settings.LeakTolerance
+                : Mathf.Max(place.sunError / _settings.SunTolerance, place.skyError / _settings.SkyTolerance, leak / _settings.LeakTolerance);
+        }
+
+        // The face towards the place: the hit's normal turned to it, flat. A face mostly up or down is a slab (a floor, a
+        // ceiling): no side to stand off it in plan, the support goes under or over it (Support).
+        private static Vector3 FaceToward(ProbeSurfaceHit hit, Vector3 direction, out bool slab)
+        {
+            var toward = Vector3.Dot(hit.normal, direction) < 0f ? hit.normal : -hit.normal;
+            slab = Mathf.Abs(toward.y) > SlabFace;
+            var face = new Vector3(toward.x, 0f, toward.z);
+            var back = -new Vector3(direction.x, 0f, direction.z);
+            if (!slab && face.sqrMagnitude > 1e-6f)
+                return face.normalized;
+            return back.sqrMagnitude > 1e-6f ? back.normalized : Vector3.zero;
         }
 
         // The first separating surface between a place and a probe. An object's own surfaces are passed through: its point is
@@ -1591,14 +1632,21 @@ namespace SashaRX.UnityMeshLab
                     break;
                 if (pass >= _settings.PrunePutBacks)
                     back.UnionWith(live);
-                foreach (var probe in back.ToList())
-                    if (partner != null && partner.TryGetValue(probe, out var other) && other.status == ProbeCandidateStatus.Accepted)
-                        back.Add(other);
+                IncludeAcceptedPartners(back, partner);
                 foreach (var probe in back)
                     ProbeCandidateGenerator.Reject(probe, TakenBackForRoom);
                 count += back.Count;
             }
             taken(count);
+        }
+
+        private static void IncludeAcceptedPartners(HashSet<ProbeCandidate> back, IReadOnlyDictionary<ProbeCandidate, ProbeCandidate> partner)
+        {
+            if (partner == null)
+                return;
+            foreach (var probe in back.ToList())
+                if (partner.TryGetValue(probe, out var other) && other.status == ProbeCandidateStatus.Accepted)
+                    back.Add(other);
         }
 
         // A step's name without its round or pass.

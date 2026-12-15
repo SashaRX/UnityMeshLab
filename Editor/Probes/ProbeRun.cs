@@ -115,7 +115,8 @@ namespace SashaRX.UnityMeshLab
         public string Zone;
         // Why the room was not calculated (no architecture, nowhere to stand); the other rooms go on.
         public string Error;
-        // Pass 1, the room alone: its accepted probes, its layout and its reference match.
+        // Pass 1, the room alone: its accepted probes, its layout and its reference match. A failed layout keeps the player
+        // points and fixed door leaves it had already read; they still guard the probes that stay in the draft for that room.
         public List<ProbeCandidate> Result;
         public ProbeLayoutReport Layout;
         public ProbeReferenceMatch Reference;
@@ -621,9 +622,7 @@ namespace SashaRX.UnityMeshLab
                 .Distinct().ToArray();
             _openingProbes = _keptOpenings.Concat(failed.Where(probe => probe.opening).Select(probe => probe.position))
                 .Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position)).Distinct().ToArray();
-            _roomUsePoints = rooms.Layout.Points.Where(point => point.name == null)
-                .Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToArray();
-            _roomDoorLeaves = rooms.Layout.DoorLeaves.ToArray();
+            (_roomUsePoints, _roomDoorLeaves) = RoomGuards(rooms);
             Room = null;
             _phaseBase = RoomsShare;
             _phaseSpan = 1f - RoomsShare;
@@ -634,6 +633,20 @@ namespace SashaRX.UnityMeshLab
             var openSpace = Result;
             openSpace.Seconds = _watch.Elapsed.TotalSeconds - rooms.Seconds;
             Result = rooms.WithOpenSpace(openSpace);
+        }
+
+        // Successful rooms use the final report's lattice. A room that failed after reading its player points still keeps
+        // its old probes in the draft, so those points and its fixed door leaves must guard the open space too. The failed
+        // layout's incomplete measurements never enter the successful rooms' report or become a new probe result.
+        internal static (ProbeUsePoint[] points, string[] doorLeaves) RoomGuards(ProbeRunResult rooms)
+        {
+            var layouts = new List<ProbeLayoutReport> { rooms.Layout };
+            if (rooms.Rooms != null)
+                layouts.AddRange(rooms.Rooms.Where(room => room.Error != null && room.Layout != null).Select(room => room.Layout));
+            var points = layouts.SelectMany(layout => layout.Points).Where(point => point.name == null)
+                .Select(point => new ProbeUsePoint { position = point.position, zone = point.zone }).ToArray();
+            var leaves = layouts.SelectMany(layout => layout.DoorLeaves).Distinct().ToArray();
+            return (points, leaves);
         }
 
         // Whether the draft keeps out a new probe at the far side of an opening, in a room not calculated now: that room's own probe
@@ -1507,7 +1520,9 @@ namespace SashaRX.UnityMeshLab
 
             // Stage 5 on the main thread (the tetrahedra are an editor call), the editor getting control back between its steps.
             var watchLayout = System.Diagnostics.Stopwatch.StartNew();
-            var layout = new ProbeLayoutReport();
+            // Keep the sampled player points even if a later tetrahedralization fails. No candidates are committed until
+            // the whole layout succeeds; RoomByRoom uses this partial report only for the open space's guards.
+            var layout = run.Layout = new ProbeLayoutReport();
             foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
                          _settings.Layout(), _tetrahedralize, layout, RoomReceivers(spaceAnalysis, sources)))
             {
@@ -1593,7 +1608,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         // One broken room (no architecture, nowhere to stand) must not stop the other twenty.
                         UvtLog.Warn($"Light probes: {_zones[i]}: {failure.Message}");
-                        rooms.Add(new ProbeRoomRun { Zone = _zones[i], Error = failure.Message });
+                        rooms.Add(new ProbeRoomRun { Zone = _zones[i], Error = failure.Message, Layout = run.Layout });
                     }
                     else
                     {
