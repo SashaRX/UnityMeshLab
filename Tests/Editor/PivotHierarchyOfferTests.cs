@@ -239,13 +239,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
             }
             var previous = SceneManager.GetActiveScene();
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            // The runner's own scene is untitled and changed, and the editor refuses a second untitled scene beside it:
+            // the scene starts as an empty file and opens additively.
+            string path = folder + "/Saved.unity";
+            File.WriteAllText(path, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+            AssetDatabase.ImportAsset(path);
+            var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
             scenes.Add(scene);
             try
             {
                 Assert.IsTrue(SceneManager.SetActiveScene(scene));
                 var root = new GameObject("Saved");
-                string path = folder + "/Saved.unity";
                 Assert.IsTrue(EditorSceneManager.SaveScene(scene, path));
                 byte[] before = File.ReadAllBytes(path);
                 root.name = "Unsaved";

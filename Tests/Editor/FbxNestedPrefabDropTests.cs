@@ -65,7 +65,11 @@ namespace SashaRX.UnityMeshLab.Tests
             outer = folder + "/Outer.prefab";
             variant = folder + "/Variant.prefab";
             scenePath = folder + "/NestedDrop.unity";
-            fixtureScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            // The runner's own scene is untitled and changed, and the editor refuses a second untitled scene beside it:
+            // the scene starts as an empty file and opens additively.
+            System.IO.File.WriteAllText(scenePath, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
+            AssetDatabase.ImportAsset(scenePath);
+            fixtureScene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
             SceneManager.SetActiveScene(fixtureScene);
             logs.Clear();
             removedUses.Clear();
