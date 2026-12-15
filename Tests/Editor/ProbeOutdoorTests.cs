@@ -134,6 +134,22 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Reachable(seeded, new Vector3(20f, 4.3f, 20f)));
         }
 
+        // A yard walled round, its walls 1 m thick on the columns' lines: a column in a wall's face plane, or down the joint of
+        // two walls, finds the floor under the walls (a ray in a face's plane does not hit it). No walk goes through there.
+        [Test]
+        public void AWalledYardIsNotWalkedIntoAlongTheWallsFaces()
+        {
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(19f, 0f, 19f), new Vector3(20f, 3f, 31f), ground);
+            scene.Box(new Vector3(30f, 0f, 19f), new Vector3(31f, 3f, 31f), ground);
+            scene.Box(new Vector3(20f, 0f, 19f), new Vector3(30f, 3f, 20f), ground);
+            scene.Box(new Vector3(20f, 0f, 30f), new Vector3(30f, 3f, 31f), ground);
+            var surface = Build(scene, NavMesh(15f));
+            Assert.IsTrue(Reachable(surface, new Vector3(10f, 0f, 25f)), "the ground outside");
+            Assert.IsFalse(Reachable(surface, new Vector3(25f, 0f, 25f)), "the yard");
+            Assert.Less(surface.SpanAt(new Vector3(20.5f, 1f, 19f), .1f), 0, "no floor under the wall along its face");
+        }
+
         [Test]
         public void WithoutANavMeshARoofNoStepsLeadToIsNotGround()
         {
@@ -148,8 +164,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(Reachable(surface, new Vector3(5f, 0f, 5f)));
             Assert.IsFalse(Reachable(surface, new Vector3(12f, 3f, 12f)), "the roof");
             Assert.IsTrue(Reachable(surface, new Vector3(24f, .6f, 24f)), "the deck up the steps");
+            // The inside of the closed kiosk (its floor under its roof) is a piece of its own: no column along its walls' faces
+            // joins it to the ground round it.
+            Assert.IsFalse(Reachable(surface, new Vector3(12f, 0f, 12f)), "the inside of the kiosk");
             Assert.AreEqual(1, surface.Notes.Count);
-            StringAssert.Contains("1 pieces", surface.Notes[0]);
+            StringAssert.Contains("2 pieces", surface.Notes[0]);
 
             var every = Build(scene, settings: new ProbeOutdoorSettings { GroundShare = 0f });
             Assert.IsTrue(Reachable(every, new Vector3(12f, 3f, 12f)));
