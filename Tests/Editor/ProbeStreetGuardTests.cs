@@ -29,12 +29,12 @@ namespace SashaRX.UnityMeshLab.Tests
             return new List<ProbeTriangle> { new ProbeTriangle(a, b, c, Vector3.up, 0, false), new ProbeTriangle(a, c, d, Vector3.up, 0, false) };
         }
 
-        private static ProbeOutdoorOptimizer Read(float reach, bool rooms = true)
+        private static ProbeOutdoorOptimizer Read(float reach, bool rooms = true, IReadOnlyList<ProbeTurnedBox> excluded = null)
         {
             var scene = Street();
             var geometry = scene.Build();
             var settings = new ProbeOutdoorSettings { StreetGuardReach = reach };
-            var surface = ProbeOutdoorSurface.Build(geometry, Region, NavMesh(), null, settings, CancellationToken.None);
+            var surface = ProbeOutdoorSurface.Build(geometry, Region, NavMesh(), null, settings, CancellationToken.None, excluded);
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, null, rooms ? new[] { new Vector3(30f, 1f, 20f) } : null,
                 CancellationToken.None);
             optimizer.ReadPlaces();
@@ -59,6 +59,19 @@ namespace SashaRX.UnityMeshLab.Tests
                 Is.EqualTo(heights.OrderBy(y => y)).Within(1e-3f), "the floor's capsule centres");
             Assert.That(Read(0f).StreetChecks, Is.Empty, "reach 0: none");
             Assert.That(Read(3f, rooms: false).StreetChecks, Is.Empty, "no room, no room's light to keep in");
+        }
+
+        // An excluded volume over the ground by the wall up to 0.8 m: the lowest capsule centres in it are left out, the ones
+        // over it kept, though the middle a metre up, where the wall is looked for, is out of it.
+        [Test]
+        public void AnExcludedVolumeLeavesOutTheHeightsInIt()
+        {
+            var excluded = new[] { new ProbeTurnedBox(new Vector3(18.5f, .4f, 20f), new Vector3(3f, .8f, 40f)) };
+            var checks = Read(3f, excluded: excluded).StreetChecks;
+            bool In(Vector3 point) => point.x > 17f && point.x < 20f && point.y < .8f;
+            Assert.That(checks.Where(check => In(check.position)), Is.Empty, "none in the volume");
+            Assert.That(checks.Any(check => check.position.x > 17f && check.position.x < 20f && check.position.y > .8f), Is.True,
+                "the heights over it by the same wall");
         }
 
         // Three room probes far off, one more apex, and a room's probe behind a wall at x 5 from the point: a step that puts a

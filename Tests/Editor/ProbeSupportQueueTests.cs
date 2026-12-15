@@ -69,5 +69,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(queue.Open(other), "closed: its support stayed or it had none to put");
             Assert.AreEqual(0, queue.Order(new[] { wall, other }, probe => probe, _ => 2, Hash).Count);
         }
+
+        // The next try for a probe stands apart from the ones before: the place next to a tried one on the grid of the
+        // points is no new try; one as far as `apart` is, and the tries of another probe do not count.
+        [Test]
+        public void ATryNextToOneTriedForTheSameProbeIsNoNewTry()
+        {
+            var queue = new ProbeSupportQueue(4);
+            var wall = new Vector3(1f, 2f, 3f);
+            queue.Try(wall, Vector3.zero);
+            Assert.IsTrue(queue.NearTried(wall, new Vector3(.5f, 0f, 0f), .75f), "the next point of the grid");
+            Assert.IsTrue(queue.NearTried(wall, new Vector3(.5f, .5f, 0f), .75f), "the next point across");
+            Assert.IsFalse(queue.NearTried(wall, new Vector3(.75f, 0f, 0f), .75f), "as far as apart");
+            Assert.IsFalse(queue.NearTried(new Vector3(4f, 5f, 6f), new Vector3(.5f, 0f, 0f), .75f), "another probe's tries");
+        }
     }
 }
