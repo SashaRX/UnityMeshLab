@@ -319,6 +319,19 @@ namespace SashaRX.UnityMeshLab
             editTarget = null;
         }
 
+        /// <summary>
+        /// The shown instance's overrides are counted again, its levels kept: a property of the shown object changed.
+        /// A count that failed is not tried again (it would only fail and warn once more).
+        /// </summary>
+        internal void RecountEditTargetOverrides()
+        {
+            var link = editTarget?.Instance;
+            if (link == null || !link.PrefabInstance || link.Overrides == EditTargetLink.CountFailed) return;
+            EditTargetOverrideCount.Stop(link);
+            link.Overrides = EditTargetLink.NotCounted;
+            EditTargetOverrideCount.Start(link, () => OnEditTargetCounted?.Invoke());
+        }
+
         /// <summary>The object the context shows: the LODGroup's, the standalone root, or the one standalone renderer's.</summary>
         internal GameObject ShownRoot
         {
