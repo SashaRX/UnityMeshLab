@@ -1,5 +1,50 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Real furniture run of PR 906: the remainder with a slide limit — 2026-12-15
+
+Measurement only. `Tools~/run-pr906-furniture-metrics.ps1` at b106d08, Unity
+6000.2.6f2, 37 furniture FBX of the game (35 measured: chairs, stools, tables,
+cabinets, shelves, sofas, beds, benches), generated kept/moved levels only (the
+83 artist-made levels were skipped: no reviewed truth, no thin-panel marks). 12 935
+cases, 52 minutes. The source preparation asked for 512 and packed at 2024 to 4460,
+so a "texel" below is a texel of that atlas. Rates are recall / false-positive rate
+over faces; positive = reference error over 1 texel, negative = at most 0.25.
+
+| Population | O (nearest) | F (facing) | R (remainder) |
+|---|---|---|---|
+| actual transfer, no UV0 stress | 47.2 / 7.8 | 42.8 / 6.5 | 41.2 / 2.8 |
+| actual transfer, every scenario | | 92.3 / 4.9 | 83.6 / 3.1 |
+| transfer, UV0 mirrored shells (kept) | | 99.7 / 4.9 | 44.5 / 3.6 |
+| injected lightmap that followed the UV0 slide | 100 | 100 | 58.9 |
+| unchanged right UV2, moved levels | 16.2 % raised | 14.6 % | 4.3 % |
+
+`R ⊆ F` held on every face, so `F|R = F`, `F&R = R`; O added a few points of recall
+on moved levels for 13 to 16 % false positives. R kept F's recall on plain transfers
+at a third of its false positives, and missed the two faults that are all slide.
+Their slides are large: on right faces of reduced levels the slide (in texels of a
+512 atlas) is 0 at the median and 0.66 at p90; on the misses it is 61 to 274 at the
+median. A fixed grid of limits on what the slide may explain (`max(R, F − limit)`,
+0.25 to 8 texels at 512, computed from the per-face capture):
+
+| Limit at 512 | transfer, every scenario | mirrored shells kept / moved | followed slide | right UV2, moved |
+|---|---|---|---|---|
+| none (R) | 83.6 / 3.1 | 44.5 / 37.3 | 58.9 | 4.3 % |
+| 1 | 92.1 / 3.8 | 98.7 / 88.1 | 100 | 8.7 % |
+| 2 | 91.8 / 3.4 | 96.4 / 86.3 | 100 | 6.7 % |
+| 4 | 91.4 / 3.2 | 93.3 / 84.0 | 100 | 5.2 % |
+| 8 | 90.6 / 3.1 | 87.2 / 79.4 | 100 | 4.5 % |
+| F | 92.3 / 4.9 | 99.7 / 89.1 | 100 | 14.6 % |
+
+`SlideExplainsAtMost` = 1/128 of the lightmap's side (4 texels at 512) is now part
+of the remainder: nearly all of F's recall at about R's false positives. The limit
+was picked on this same corpus from a fixed grid, so it is not a held-out result.
+
+What none of the rules fixes: on moved levels without UV0 stress every rule catches
+only 33 to 40 % of the wrong faces (the misses are not slides: the limit does not
+move them), and a 1-texel injected offset is caught on about half the faces. The
+artist-made LODs and thin panels are still unmeasured (they need a reviewed
+`review-manifest.json`).
+
 ## Synthetic reference: facing LOD0 match, texture slide and remainder — 2026-12-14
 
 Measurement only, PR #906: two more candidates and four per-face values in

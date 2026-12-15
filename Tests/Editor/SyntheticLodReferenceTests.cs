@@ -350,6 +350,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASlideExplainsNoMoreThanItsLimit()
+        {
+            // The lightmap followed a texture that moved .025 across: 10.24 texels at 512, over
+            // the 4 texels a slide may explain there. What is over the limit stays a remainder.
+            float limit = SyntheticLodReference.SlideExplainsAtMost * Atlas;
+            Assert.AreEqual(4f, limit, 1e-4f);
+            var target = SyntheticLodReference.Identity(Sheet(), "sheet");
+            var uv = (Vector2[])target.reference.Clone();
+            for (int v = 0; v < 4; v++) { target.uv0[v] += new Vector2(.025f, 0); uv[v] += new Vector2(.02f, 0); }
+            var split = SyntheticLodReference.LodMatchSplit(target, uv, Atlas, Atlas);
+            for (int f = 0; f < 2; f++) {
+                Assert.AreEqual(.02f * Atlas, split.texels[f], 1e-2f);
+                Assert.AreEqual(.02f * Atlas, split.slideTexels[f], 1e-2f);
+                Assert.AreEqual(.02f * Atlas - limit, split.remainderTexels[f], 1e-2f);
+                Assert.IsTrue(SyntheticLodReference.OverGapAllowance(split.remainderTexels[f], split.gapTexels[f]));
+            }
+        }
+
+        [Test]
         public void ALightmapThatMovedAloneKeepsItsRemainder()
         {
             var target = SyntheticLodReference.Identity(Sheet(), "sheet");

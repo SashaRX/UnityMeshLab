@@ -43,7 +43,7 @@ against the corresponding distances:
 |---|---|---|
 | O | `candidate:lod0-match-1-texel-gap` | nearest-point mismatch > 1 + 2 × nearest gap |
 | F | `candidate:lod0-match-facing-gap` | facing-point mismatch > 1 + 2 × facing gap |
-| R | `candidate:lod0-remainder-gap` | remainder > 1 + 2 × facing gap |
+| R | `candidate:lod0-remainder-gap` | remainder > 1 + 2 × facing gap; the slide explains at most 1/128 of the atlas side (`SlideExplainsAtMost`, since the first real run) |
 
 All distances are in lightmap texels. Missing reachable source surface remains
 an alarm, represented by the existing finite sentinel in exported JSON. It is

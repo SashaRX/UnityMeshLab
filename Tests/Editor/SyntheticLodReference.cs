@@ -42,6 +42,15 @@ namespace SashaRX.UnityMeshLab.Tests
         /// point that faces the same way. 0.25 is what the offline check used (EXPERIMENTS.md).
         /// </summary>
         internal const float FacingNormalDot = .25f;
+        /// <summary>
+        /// The most of the LOD0 match the texture's slide may explain, as a share of the
+        /// lightmap's side: 4 texels at 512, 16 at 2048. A slide of a reduced level that is
+        /// right stays under a texel of a 512 lightmap on nine faces of ten on the furniture of
+        /// the game; a lightmap that followed a mirrored UV0 shell, or a UV0 that was itself
+        /// moved, slides hundreds. Without the limit the remainder takes those for slides that
+        /// explain the mismatch and misses them (EXPERIMENTS.md, the real furniture run of PR 906).
+        /// </summary>
+        internal const float SlideExplainsAtMost = 1f / 128;
 
         /// <summary>
         /// The error each level may make, as a share of LOD0's diagonal. The LOD core takes a
@@ -407,7 +416,9 @@ namespace SashaRX.UnityMeshLab.Tests
         /// taken through the hit LOD0 triangle's own UV0 to UV2 map, in texels; the remainder is
         /// the match with the slide taken off, never more than the match itself. A UV2 that
         /// moved together with the texture has a slide and no remainder; one that moved alone
-        /// has the remainder. A LOD0 triangle without area in UV0 explains nothing.
+        /// has the remainder. A LOD0 triangle without area in UV0 explains nothing, and no
+        /// slide explains more than <see cref="SlideExplainsAtMost"/> of the lightmap's side:
+        /// the remainder is never under the match less that much.
         /// </summary>
         internal static MatchSplit LodMatchSplit(Case target, Vector2[] uv, int width, int height)
         {
@@ -425,6 +436,7 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var p in source.positions) { low = Vector3.Min(low, p); high = Vector3.Max(high, p); }
             float reach = Math.Max(1e-7f, (high - low).magnitude * .01f);
             bool textured = source.uv0 != null && target.uv0 != null;
+            double slideLimit = SlideExplainsAtMost * Math.Max(width, height);
             for (int f = 0; f < faces; f++) {
                 int a = target.triangles[f * 3], b = target.triangles[f * 3 + 1], c = target.triangles[f * 3 + 2];
                 Vector3 pa = target.positions[a], pb = target.positions[b], pc = target.positions[c];
@@ -457,7 +469,7 @@ namespace SashaRX.UnityMeshLab.Tests
                         if (TextureSlide(source.uv0[sa], source.uv0[sb], source.uv0[sc], source.uv2[sa], source.uv2[sb], source.uv2[sc],
                                 texture, lod0Texture, width, height, out double slideX, out double slideY)) {
                             double x = ((double)here.x - expected.x) * width - slideX, y = ((double)here.y - expected.y) * height - slideY;
-                            rest = Math.Min(rest, Math.Sqrt(x * x + y * y));
+                            rest = Math.Max(Math.Min(rest, Math.Sqrt(x * x + y * y)), distance - slideLimit);
                             split.slideTexels[f] = Math.Max(split.slideTexels[f], (float)Math.Sqrt(slideX * slideX + slideY * slideY));
                         }
                     }
