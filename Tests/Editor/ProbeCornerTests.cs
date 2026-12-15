@@ -922,6 +922,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Less(optimizer.Curve[optimizer.Curve.Count - 1].RoomCapsulesLeaking, lit,
                 $"the last step repairs them: supports {optimizer.Supports}, taken back {optimizer.SupportsTakenBack}, points round the probes failing "
                 + $"{optimizer.RoomPointsBadFirst} → {optimizer.Curve[optimizer.Curve.Count - 1].RoomPointsBad}, capsules {optimizer.ComposeChecks.Count}");
+            // Its supports join no room's probe to the pavement outside across the wall.
+            Assert.That(optimizer.StreetChecks, Is.Not.Empty, "the pavement round the room");
+            Assert.LessOrEqual(optimizer.Curve[optimizer.Curve.Count - 1].StreetCapsulesLeaking, without.Curve[without.Curve.Count - 1].StreetCapsulesLeaking,
+                $"the pavement lit by the room through its wall, of {optimizer.StreetChecks.Count}");
         }
 
         // A long room whose probes all stand at one end: by its far wall the street's probes stand outside, metres from any of

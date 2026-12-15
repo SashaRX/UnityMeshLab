@@ -146,7 +146,9 @@ namespace SashaRX.UnityMeshLab
         // round the rooms' probes. The rooms' capsule centres are not: a support stands in a room to fix that room's points, and
         // a batch of them held to every centre a support moves loses the supports the rooms need (Area_1_3_Landing on
         // Level_Plan: 282 supports → 243, its capsule centres lit from behind a wall 1 → 19).
-        private IEnumerable<Place> ComposeHeld => Places.Concat(RoomChecks).Concat(RoomPoints);
+        // The pavement by a room's wall is held too: a support moves the tetrahedra round it, and may join a room's probe to
+        // the pavement across the wall.
+        internal IEnumerable<Place> ComposeHeld => Places.Concat(RoomChecks).Concat(RoomPoints).Concat(StreetChecks);
         public List<Quality> Curve { get; } = new List<Quality>();
         public int Removed { get; private set; }
         // Probes merged with a neighbour into one between them (the neighbour taken out).
@@ -413,6 +415,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Every place against the probes (with the rooms'); the places get their errors, the quality is returned.
+        // Light from behind a wall over the tolerance, with the slack of Place.Fails: a count agrees with the points it counts.
+        private bool OverLeak(float leak) => leak > _settings.LeakTolerance * (1f + 1e-3f);
+
         public Quality Measure(IReadOnlyCollection<Vector3> probes)
         {
             var all = Tetrahedralize(probes, out var indices, out var positions);
@@ -519,7 +524,7 @@ namespace SashaRX.UnityMeshLab
             skySum += place.skyError;
             if (place.sunError > _settings.SunTolerance * (1f + 1e-3f)) quality.SunBad++;
             if (place.skyError > _settings.SkyTolerance * (1f + 1e-3f)) quality.SkyBad++;
-            if (place.leak > _settings.LeakTolerance * (1f + 1e-3f)) quality.Leaking++;
+            if (OverLeak(place.leak)) quality.Leaking++;
             if (place.Fails) quality.Bad++;
             if (place.corner)
             {
@@ -554,7 +559,7 @@ namespace SashaRX.UnityMeshLab
                 MeasureCapsule(point, indices, positions, lookup, only, corners);
                 quality.RoomCapsules++;
                 if (!point.inside) quality.RoomCapsulesOutside++;
-                else if (point.leak > _settings.LeakTolerance) quality.RoomCapsulesLeaking++;
+                else if (OverLeak(point.leak)) quality.RoomCapsulesLeaking++;
             }
             for (int i = 0; i < StreetChecks.Count; i++)
             {
@@ -564,7 +569,7 @@ namespace SashaRX.UnityMeshLab
                 MeasureCapsule(point, indices, positions, lookup, only, corners);
                 quality.StreetCapsules++;
                 if (!point.inside) quality.StreetCapsulesOutside++;
-                else if (point.leak > _settings.LeakTolerance) quality.StreetCapsulesLeaking++;
+                else if (OverLeak(point.leak)) quality.StreetCapsulesLeaking++;
             }
         }
 
@@ -2313,11 +2318,11 @@ namespace SashaRX.UnityMeshLab
 
         // What the last step repairs: the points round the rooms' probes and the rooms' player capsule centres that take light
         // from behind a wall. The centres are repaired, not held: a support stands in a room to fix that room's points, and one
-        // held to every centre it moves loses the supports the rooms need (ComposeHeld), so a round is weighed by them all.
-        // The pavement by the room's wall is neither: a support by a wall stands in tetrahedra across it, which carry light
-        // both ways, so held to the pavement, or weighed with it, no support stands (none of 105 in a closed room on a street)
-        // and the room stays lit; a support that keeps both sides takes a pair across the wall.
-        private static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking;
+        // held to every centre it moves loses the supports the rooms need (ComposeHeld), so a round is weighed by them all;
+        // with the pavement by the rooms' walls lit by a room's probe, so a round that trades a room's light for the street's
+        // is no gain. A support itself is not a room's light (_roomLight): it is lit as the open space is, and held to the
+        // pavement as one, every support by a wall would go back.
+        internal static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking + quality.StreetCapsulesLeaking;
 
         private const string MergedNote = "; merged with a probe {0:0.##} m away, now between them";
 
