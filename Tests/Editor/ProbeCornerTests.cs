@@ -918,21 +918,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Less(optimizer.Curve[optimizer.Curve.Count - 1].RoomPointsBad, lit.Count);
         }
 
-        // Points along a wall light through it by a probe behind it: the support stands between them and the wall, not in
-        // their middle, where those between it and the wall would still make tetrahedra with the probe behind it.
+        // Points along a wall lit through it by a probe behind it: the support stands at the failing point nearest that probe,
+        // among the points it is for; with none free, at the rooms' other point nearest it, not in the points' middle, where
+        // those between it and the wall would still make tetrahedra with the probe behind it.
         [Test]
-        public void ASupportStandsBetweenItsPointsAndTheProbeBehindTheWall()
+        public void ASupportStandsAtItsFailingPointNearestTheProbeBehindTheWall()
         {
             var behind = new Vector3(0f, 2.5f, 1.5f);
             var spots = new List<Vector3>();
             for (float z = -2f; z <= .01f; z += .5f)
                 for (float x = -1f; x <= 1.01f; x += .5f)
                     spots.Add(new Vector3(x, 1.9f, z));
-            var middle = spots.Aggregate(Vector3.zero, (sum, at) => sum + at) / spots.Count;
-            var first = ProbeOutdoorOptimizer.SpotsTowards(spots, behind).First();
-            Assert.AreEqual(0f, first.z, 1e-4f, "by the wall");
+            var failing = spots.Where(at => at.z < -.75f && at.z > -1.75f).ToList();
+            var first = ProbeOutdoorOptimizer.SpotsTowards(spots, behind, failing).First();
+            Assert.IsTrue(failing.Contains(first), "a failing point first: " + first);
+            Assert.AreEqual(-1f, first.z, 1e-4f, "the failing row nearest the wall");
             Assert.AreEqual(0f, first.x, 1e-4f, "facing the probe");
-            Assert.Greater((first - middle).magnitude, .9f, "not the points' middle");
+
+            var middle = spots.Aggregate(Vector3.zero, (sum, at) => sum + at) / spots.Count;
+            var other = ProbeOutdoorOptimizer.SpotsTowards(spots, behind, new Vector3[0]).First();
+            Assert.AreEqual(0f, other.z, 1e-4f, "by the wall");
+            Assert.Greater((other - middle).magnitude, .9f, "not the points' middle");
         }
 
         // The same room with its player capsule centres along its walls, a metre in: the street's probes light some of them

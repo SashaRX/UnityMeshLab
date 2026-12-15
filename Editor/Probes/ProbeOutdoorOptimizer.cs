@@ -2198,13 +2198,14 @@ namespace SashaRX.UnityMeshLab
         // ground's) measured, with the rooms' player capsule centres (ComposeChecks). The points that take their heaviest light
         // through a wall or a slab, grouped by the probe it comes from (ComposeMinPoints or more), get a support among the rooms' points round them, failing
         // or not (within CornerOffset over the group's reach from its middle, on its side of every wall that keeps a room's
-        // light): the one nearest the probe behind the wall (SpotsTowards) that is free, not by a probe, not in a collider and not within CornerOffset of a
+        // light): its failing points first, the nearest the probe behind the wall first (SpotsTowards), the first that is free, not by a probe, not in a collider and not within CornerOffset of a
         // point tried for that probe before (the points by a wall stand on a grid finer than that, and the next of them would
         // make the same tetrahedra and go back for the same place). The probe on the far side then makes no tetrahedron with
         // them; the spot that cuts it off is often not one of the failing points (over them, off the wall). Round by round (ComposePerRound at most), the most-blamed probes first, while the budget lasts, each
         // until a support of its stays or ComposeTries points were tried; a support a place, a room's point by its opening or a point round
-        // the rooms that passed fails for (it is among that point's probes) goes back (a place failing already is the round's to
-        // weigh), after PrunePutBacks put-backs the
+        // the rooms that passed fails for, or that failed and fails worse by ComposeWorsen (it is among that point's probes),
+        // goes back, and so does one that leaves as many of its own points failing;
+        // after PrunePutBacks put-backs the
         // round goes back whole, and so does a round that fails no fewer points in the rooms (ComposeBad).
         internal IEnumerable<string> Compose(List<ProbeCandidate> candidates)
         {
@@ -2234,6 +2235,8 @@ namespace SashaRX.UnityMeshLab
                 // is left to try, ComposeRounds only guards against a loop that would not end.
                 var queue = new ProbeSupportQueue(ComposeTries);
                 var behind = new Dictionary<ProbeCandidate, Vector3>();
+                // Each support's group: the points it was put for, and how many of them failed through the wall then.
+                var groupOf = new Dictionary<ProbeCandidate, List<Place>>();
                 var spots = new RoomSpots(RoomPoints.Concat(ComposeChecks));
                 for (int round = 0; round < Math.Max(1, _settings.ComposeRounds); round++)
                 {
@@ -2257,7 +2260,7 @@ namespace SashaRX.UnityMeshLab
                         var anchor = group.OrderBy(point => (point.position - middle).sqrMagnitude).First().position;
                         float reach = Mathf.Sqrt(group.Max(point => (point.position - middle).sqrMagnitude)) + _settings.CornerOffset;
                         bool put = false;
-                        foreach (var at in SpotsTowards(spots.Within(middle, reach), group.Key))
+                        foreach (var at in SpotsTowards(spots.Within(middle, reach), group.Key, group.Select(point => point.position)))
                         {
                             if (queue.NearTried(group.Key, at, _settings.CornerOffset) || existing.Near(at) || !SameSide(anchor, at)
                                 || !_geometry.IsFree(at, _settings.MinClearance) || Occupied(at))
@@ -2273,6 +2276,7 @@ namespace SashaRX.UnityMeshLab
                             added.Add(support);
                             queue.Try(group.Key, at);
                             behind[support] = group.Key;
+                            groupOf[support] = group.ToList();
                             put = true;
                             break;
                         }
@@ -2291,7 +2295,8 @@ namespace SashaRX.UnityMeshLab
                             yield return step;
                         // A place that passed and fails with the supports; one that failed before is weighed with the round
                         // (ComposeBad): a support that repairs a room's points may move the light of one failing already.
-                        var harmed = ComposeHeld.Where(place => place.Fails && before[place] <= 1f + 1e-3f).ToList();
+                        var harmed = ComposeHeld.Where(place => place.Fails
+                            && (before[place] <= 1f + 1e-3f || place.score > before[place] + _settings.ComposeWorsen)).ToList();
                         if (harmed.Count == 0 || kept.Count == 0)
                             break;
                         var back = pass < _settings.PrunePutBacks
@@ -2305,12 +2310,28 @@ namespace SashaRX.UnityMeshLab
                             // After PrunePutBacks put-backs the round goes back whole: a support then may be a corner of none.
                             var place = harmed.FirstOrDefault(held => held.corners.Contains(support.position));
                             ProbeCandidateGenerator.Reject(support, place == null ? "Taken back: its round's put-backs ran out"
-                                : $"Taken back: {HeldKind(place)} at ({place.position.x:0.##}, {place.position.y:0.##}, {place.position.z:0.##}) passed before it "
-                                + $"and fails with it (from behind a wall {place.leak:0.00}, the sun {place.sunError:0.00}, the sky {place.skyError:0.00})");
+                                : $"Taken back: {HeldKind(place)} at ({place.position.x:0.##}, {place.position.y:0.##}, {place.position.z:0.##}) "
+                                + (before[place] <= 1f + 1e-3f ? "passed before it and fails with it" : $"failed before it and fails worse with it ({before[place]:0.00} → {place.score:0.00} of its tolerance)")
+                                + $" (from behind a wall {place.leak:0.00}, the sun {place.sunError:0.00}, the sky {place.skyError:0.00})");
                             kept.Remove(support);
                             SupportsTakenBack++;
                         }
                         pass++;
+                    }
+                    // A support that leaves as many of its own points failing repairs none of them; it only moves which
+                    // tetrahedra they fall in.
+                    var idle = kept.Where(support => groupOf[support].Count(point => point.Fails) >= groupOf[support].Count).ToList();
+                    if (idle.Count > 0)
+                    {
+                        foreach (var support in idle)
+                        {
+                            ProbeCandidateGenerator.Reject(support, $"Taken back: as many of its {groupOf[support].Count} points failed with it "
+                                + $"(put for the probe at ({behind[support].x:0.##}, {behind[support].y:0.##}, {behind[support].z:0.##}))");
+                            kept.Remove(support);
+                            SupportsTakenBack++;
+                        }
+                        foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
+                            yield return step;
                     }
                     if (kept.Count > 0 && ComposeBad(now) >= badBefore)
                     {
@@ -2336,10 +2357,16 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // A support's spots, the nearest the probe behind the wall first: it stands between the points and the light it cuts
-        // off. One in the middle of the points leaves those between it and the wall in tetrahedra with the probe behind it.
-        internal static IEnumerable<Vector3> SpotsTowards(IEnumerable<Vector3> spots, Vector3 behind) =>
-            spots.OrderBy(at => (at - behind).sqrMagnitude).ThenBy(Hash);
+
+        // A support's spots: its failing points first, then the rooms' other points round them, each the nearest the probe
+        // behind the wall first. A support at a failing point stands among the points it cuts that probe off; one in their
+        // middle leaves those between it and the wall in tetrahedra with the probe, and one beside or over them may cut off
+        // none of them.
+        internal static IEnumerable<Vector3> SpotsTowards(IEnumerable<Vector3> spots, Vector3 behind, IEnumerable<Vector3> failing)
+        {
+            var own = new HashSet<Vector3>(failing, ExactVector3Comparer.Instance);
+            return spots.OrderBy(at => own.Contains(at) ? 0 : 1).ThenBy(at => (at - behind).sqrMagnitude).ThenBy(Hash);
+        }
 
         // What the last step repairs: the points round the rooms' probes and the rooms' player capsule centres that take light
         // from behind a wall. The centres are repaired, not held: a support stands in a room to fix that room's points, and one
