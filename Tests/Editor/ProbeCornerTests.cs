@@ -87,7 +87,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Probes(scene, settings, out optimizer, out _);
 
         internal static List<Vector3> Probes(ProbeTestGeometry scene, ProbeOutdoorSettings settings, out ProbeOutdoorOptimizer optimizer,
-            out List<ProbeCandidate> candidates, System.Func<Vector3, bool> solid = null, List<Vector3> rooms = null, List<Vector3> openings = null, IReadOnlyList<ProbeBox> interiors = null)
+            out List<ProbeCandidate> candidates, System.Func<Vector3, bool> solid = null, List<Vector3> rooms = null, List<Vector3> openings = null, IReadOnlyList<ProbeBox> interiors = null,
+            IEnumerable<ProbeUsePoint> roomUsePoints = null)
         {
             // As ProbeRun does it: the sparse start of the choice by the error, the corners' faces walls only.
             var geometry = scene.Build();
@@ -100,7 +101,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
             candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _,
                 source => ProbeLayout.Separates(scene.Sources[source], layout));
-            optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, rooms, CancellationToken.None, null, openings)
+            optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, rooms, CancellationToken.None, null, openings, roomUsePoints)
             {
                 Solid = solid,
             };
@@ -877,6 +878,54 @@ namespace SashaRX.UnityMeshLab.Tests
             Probes(scene, off, out var without, out _, rooms: rooms, interiors: new[] { room });
             Assert.AreEqual(0, without.Supports);
             Assert.AreEqual(-1, without.RoomPointsBadFirst);
+        }
+
+        // The same room with its player capsule centres along its walls, a metre in: the street's probes light some of them
+        // through the wall. The last step repairs them as it does the points round the room's probes, by supports in the room;
+        // without it as many stay lit.
+        [Test]
+        public void TheLastStepRepairsTheRoomsPlayerPlacesTheStreetLightsThroughItsWall()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int ground = scene.Source("", true, "Ground", 48f, .1f);
+            scene.Quad(new Vector3(-4f, 0f, -4f), new Vector3(-4f, 0f, 44f), new Vector3(44f, 0f, 44f), new Vector3(44f, 0f, -4f), ground);
+            int walls = scene.Source("Area_Test", true, "Walls", 10f, 3.3f);
+            scene.Box(new Vector3(24f, 0f, 24f), new Vector3(24.3f, 3f, 36f), walls);
+            scene.Box(new Vector3(35.7f, 0f, 24f), new Vector3(36f, 3f, 36f), walls);
+            scene.Box(new Vector3(24.3f, 0f, 24f), new Vector3(35.7f, 3f, 24.3f), walls);
+            scene.Box(new Vector3(24.3f, 0f, 35.7f), new Vector3(35.7f, 3f, 36f), walls);
+            scene.Box(new Vector3(24f, 3f, 24f), new Vector3(36f, 3.3f, 36f), walls);
+            var room = new ProbeBox(new Vector3(24f, 0f, 24f), new Vector3(36f, 3.3f, 36f));
+            var rooms = new List<Vector3>();
+            foreach (float x in new[] { 27f, 33f })
+                foreach (float z in new[] { 27f, 33f })
+                    foreach (float y in new[] { .8f, 2.4f })
+                        rooms.Add(new Vector3(x, y, z));
+            var capsules = new List<ProbeUsePoint>();
+            for (float along = 25.5f; along < 35f; along += .5f)
+                foreach (float height in new ProbeLayoutSettings().UseHeights)
+                {
+                    capsules.Add(new ProbeUsePoint { position = new Vector3(25.3f, height, along), zone = "Area_Test" });
+                    capsules.Add(new ProbeUsePoint { position = new Vector3(34.7f, height, along), zone = "Area_Test" });
+                    capsules.Add(new ProbeUsePoint { position = new Vector3(along, height, 25.3f), zone = "Area_Test" });
+                    capsules.Add(new ProbeUsePoint { position = new Vector3(along, height, 34.7f), zone = "Area_Test" });
+                }
+
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
+            var off = settings.Copy();
+            off.Compose = false;
+            Probes(scene, off, out var without, out _, rooms: rooms, interiors: new[] { room }, roomUsePoints: capsules);
+            int lit = without.Curve[without.Curve.Count - 1].RoomCapsulesLeaking;
+            Assert.Greater(lit, 0, "the street's probes light some of the room's player places through the wall");
+
+            Probes(scene, settings, out var optimizer, out _, rooms: rooms, interiors: new[] { room }, roomUsePoints: capsules);
+            Assert.Less(optimizer.Curve[optimizer.Curve.Count - 1].RoomCapsulesLeaking, lit,
+                $"the last step repairs them: supports {optimizer.Supports}, taken back {optimizer.SupportsTakenBack}, points round the probes failing "
+                + $"{optimizer.RoomPointsBadFirst} → {optimizer.Curve[optimizer.Curve.Count - 1].RoomPointsBad}, capsules {optimizer.ComposeChecks.Count}");
+            // Its supports join no room's probe to the pavement outside across the wall.
+            Assert.That(optimizer.StreetChecks, Is.Not.Empty, "the pavement round the room");
+            Assert.LessOrEqual(optimizer.Curve[optimizer.Curve.Count - 1].StreetCapsulesLeaking, without.Curve[without.Curve.Count - 1].StreetCapsulesLeaking,
+                $"the pavement lit by the room through its wall, of {optimizer.StreetChecks.Count}");
         }
 
         // A long room whose probes all stand at one end: by its far wall the street's probes stand outside, metres from any of
