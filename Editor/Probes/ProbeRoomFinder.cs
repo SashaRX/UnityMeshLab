@@ -238,7 +238,10 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var key = (cells[i].x, cells[i].z);
                 if (!byColumn.TryGetValue(key, out var here))
-                    byColumn.Add(key, here = new List<int>(1));
+                {
+                    here = new List<int>(1);
+                    byColumn.Add(key, here);
+                }
                 here.Add(i);
             }
             for (int r = 0; r < found.Length; r++)
