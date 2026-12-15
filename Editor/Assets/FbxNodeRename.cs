@@ -2235,7 +2235,7 @@ namespace SashaRX.UnityMeshLab
         {
             var data = SidecarStore.Load(plan.modelPath);
             if (data == null) return false;
-            bool changed = meshNames != null ? RenameMeshes(data, meshNames) : RenamePaths(data, plan);
+            bool changed = meshNames != null ? RenameMeshes(data, meshNames) : RenamePaths(data, plan.paths);
             if (changed) SidecarStore.Save(data);
             return changed;
         }
@@ -2255,18 +2255,18 @@ namespace SashaRX.UnityMeshLab
             return changed;
         }
 
-        static bool RenamePaths(Uv2DataAsset data, Plan plan)
+        static bool RenamePaths(Uv2DataAsset data, Dictionary<string, string> paths)
         {
             bool changed = false;
             foreach (var entry in data.collisionEntries)
             {
-                changed |= Rename(ref entry.sourceHierarchyPath, plan.paths);
-                changed |= RenameDocumentPath(ref entry.sourceDocumentHierarchyPath, plan.paths);
+                changed |= Rename(ref entry.sourceHierarchyPath, paths);
+                changed |= RenameDocumentPath(ref entry.sourceDocumentHierarchyPath, paths);
             }
             for (int i = 0; i < (data.collisionAtRoot?.Count ?? 0); i++)
             {
                 string path = data.collisionAtRoot[i];
-                if (Rename(ref path, plan.paths)) { data.collisionAtRoot[i] = path; changed = true; }
+                if (Rename(ref path, paths)) { data.collisionAtRoot[i] = path; changed = true; }
             }
             return changed;
         }
