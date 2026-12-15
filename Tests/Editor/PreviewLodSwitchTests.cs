@@ -1530,7 +1530,7 @@ namespace SashaRX.UnityMeshLab.Tests
             shown.UploadMeshData(true); hidden.UploadMeshData(true);
             using (var inspection = new MeshInspection())
             {
-                inspection.Keep(new[] { shown, hidden });
+                Assert.That(inspection.Keep(new[] { shown, hidden }), Is.True, "two small meshes are within the limits");
                 var hiddenCopy = inspection.Readable(hidden);
                 var shownCopy = inspection.Readable(shown);
                 Assert.AreNotSame(hidden, hiddenCopy);

@@ -1632,6 +1632,9 @@ namespace SashaRX.UnityMeshLab
         // The model's entries and meshes as last kept (KeepModelMeshes), by the context's version and entry count.
         readonly HashSet<MeshEntry> modelEntries = new HashSet<MeshEntry>();
         long modelEntriesKey = long.MinValue;
+        // Whether every mesh of the model keeps its readable copy: past MeshInspection's limits a LOD switch prunes
+        // the copies of the LOD left, and the caches read from them go with them.
+        bool modelMeshesKept;
 
         // The readable copies of the model's meshes, every LOD, are kept and made ahead (MeshInspection.Keep): a LOD
         // switch finds them made instead of copying the LOD in its draw. Taken again when the model's meshes change.
@@ -1652,13 +1655,14 @@ namespace SashaRX.UnityMeshLab
                 if (entry.repackedMesh) meshes.Add(entry.repackedMesh);
                 if (entry.transferredMesh) meshes.Add(entry.transferredMesh);
             }
-            inspection.Keep(meshes);
+            modelMeshesKept = inspection.Keep(meshes);
         }
 
-        // Every item shown is one of the model's entries: no tool content, no proxy of a mesh the model does not hold.
+        // Every item shown is one of the model's entries (no tool content, no proxy of a mesh the model does not hold),
+        // and the model's meshes keep their copies, so the caches read from them stay valid.
         bool ShowsOnlyModelEntries()
         {
-            if (toolOwnsUvContent) return false;
+            if (toolOwnsUvContent || !modelMeshesKept) return false;
             foreach (var entry in viewportEntries)
                 if (entry == null || !modelEntries.Contains(entry)) return false;
             return true;

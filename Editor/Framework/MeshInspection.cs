@@ -45,8 +45,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The meshes of the model shown (all its LODs): their readable copies are kept while another LOD is shown and
         /// made ahead in the preview budget, so a LOD switch copies nothing in its draw. Replaces the meshes kept before.
+        /// False when the meshes are past the limits and none is kept: the copies of a LOD not shown are then pruned.
         /// </summary>
-        public void Keep(IEnumerable<Mesh> meshes)
+        public bool Keep(IEnumerable<Mesh> meshes)
         {
             kept.Clear(); keptMeshes.Clear();
             long vertices = 0;
@@ -55,10 +56,16 @@ namespace SashaRX.UnityMeshLab
                 if (!mesh || mesh.isReadable || kept.Contains(mesh.GetInstanceID())) continue;
                 // A level's thousands of meshes are not copied ahead: past the limits only the LOD shown has copies.
                 vertices += mesh.vertexCount;
-                if (keptMeshes.Count >= KeptMeshesMost || vertices > KeptVerticesMost) { kept.Clear(); keptMeshes.Clear(); break; }
+                if (keptMeshes.Count >= KeptMeshesMost || vertices > KeptVerticesMost)
+                {
+                    kept.Clear(); keptMeshes.Clear();
+                    CopyKeptAhead();
+                    return false;
+                }
                 kept.Add(mesh.GetInstanceID()); keptMeshes.Add(mesh);
             }
             CopyKeptAhead();
+            return true;
         }
 
         void CopyKeptAhead()
