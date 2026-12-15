@@ -238,6 +238,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(rooms.Any(room => room.Box.min.y < 0f) && rooms.Any(room => room.Box.min.y > 2.5f));
         }
 
+        // A room upstairs whose edge is ragged (a column short at a corner), over a room downstairs on the same columns: its
+        // pieces join into one box, the room downstairs is not at the height its places reach.
+        [Test]
+        public void ARoomOverAnotherIsOneBox()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 10, 10, 0f));
+            cells.AddRange(Rect(0, 0, 10, 10, 3.2f).Where(cell => !(cell.x == 9 && cell.z == 9)));
+            var rooms = Find(cells);
+            Assert.AreEqual(2, rooms.Count);
+            var upstairs = rooms.Single(room => room.Box.min.y > 2.5f);
+            Assert.AreEqual(1, upstairs.Boxes.Count, "the room downstairs does not keep the pieces upstairs apart");
+            AssertHoldsItsPlaces(upstairs, cells);
+            Assert.Greater(upstairs.Boxes[0].Bounds.min.y, 2.5f, "and the box does not reach down into it");
+        }
+
+        // A counter's top in the middle of a room, its places a step over the floor and too few to be a room (MinArea): no
+        // room of its own, and the room round it is one box over it.
+        [Test]
+        public void ACountersTopInARoomLeavesItOneBox()
+        {
+            var cells = Rect(0, 0, 12, 12).Select(cell => cell.x >= 5 && cell.x <= 6 && cell.z >= 5 && cell.z <= 6
+                ? new ProbeRoomCell(cell.x, cell.z, .9f, 3f) : cell).ToList();
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count, "the counter's top is no room");
+            Assert.AreEqual(140, rooms[0].Cells.Count);
+            Assert.AreEqual(1, rooms[0].Boxes.Count, "the counter does not split the room's box");
+            AssertHoldsItsPlaces(rooms[0], cells);
+        }
+
         [Test]
         public void NarrowCorridorWithNoCoreIsARoomOfItsOwn()
         {
@@ -491,8 +521,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ATurnedRoomWithAnotherRoomsColumnInsideKeepsStraightBoxes()
         {
-            // The 8 × 5 m room at 30° with one column inside it another room's alone (a place upstairs over a hole below): the
-            // turned columns could hold that column in a box, so the room keeps its straight boxes, which never do.
+            // The 8 × 5 m room at 30° with a column inside it another room's alone, at a height the room reaches (the end of a
+            // ledge 1.5 m up that comes in from outside, a room of its own: a step too high, and over MinArea): the turned
+            // columns could hold that column in a box, so the room keeps its straight boxes, which never do.
             var cells = new List<ProbeRoomCell>();
             float cos = Mathf.Cos(30f * Mathf.Deg2Rad), sin = Mathf.Sin(30f * Mathf.Deg2Rad);
             for (int x = -24; x <= 24; x++)
@@ -500,8 +531,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     float wx = x * Column, wz = z * Column;
                     if (Mathf.Abs(wx * cos + wz * sin) <= 4f && Mathf.Abs(-wx * sin + wz * cos) <= 2.5f)
-                        cells.Add(x == 0 && z == 3 ? new ProbeRoomCell(x, z, 3.2f, 6.2f) : new ProbeRoomCell(x, z, 0f, 3f));
+                        cells.Add(x == 0 && z >= 3 ? new ProbeRoomCell(x, z, 1.5f, 3f) : new ProbeRoomCell(x, z, 0f, 3f));
                 }
+            for (int z = 6; z <= 14; z++)
+                if (!cells.Any(cell => cell.x == 0 && cell.z == z))
+                    cells.Add(new ProbeRoomCell(0, z, 1.5f, 3f));
             var down = Find(cells).Single(room => room.Cells.All(i => cells[i].floor < 1f));
             Assert.IsTrue(down.Boxes.All(box => !box.Turned));
         }

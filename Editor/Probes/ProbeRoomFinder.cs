@@ -227,13 +227,19 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < count; i++)
                 (found[label[i]] ??= new ProbeFoundRoom()).Cells.Add(i);
             float cellArea = columnSize * columnSize;
-            // Which room's places stand in each column, any floor (-2: more than one room's): a room's box never takes a
-            // column another room stands in, above or below.
-            var owner = new Dictionary<(int x, int z), int>();
+            // The rooms' places by column: a room's box never takes a column where another room's place stands at a height
+            // the room's own places reach (from its lowest floor to its highest ceiling); a room on the storey over or under
+            // it does not keep its boxes apart. Places too few to be a room (MinArea: a table's or a counter's top, a step)
+            // are none: no box is made for them, and a room's box goes over them as over its own floor.
+            var byColumn = new Dictionary<(int x, int z), List<int>>();
             for (int i = 0; i < count; i++)
             {
+                if (found[label[i]].Cells.Count * cellArea < settings.MinArea)
+                    continue;
                 var key = (cells[i].x, cells[i].z);
-                owner[key] = owner.TryGetValue(key, out int was) && was != label[i] ? -2 : label[i];
+                if (!byColumn.TryGetValue(key, out var here))
+                    byColumn.Add(key, here = new List<int>(1));
+                here.Add(i);
             }
             for (int r = 0; r < found.Length; r++)
             {
@@ -241,8 +247,10 @@ namespace SashaRX.UnityMeshLab
                 room.Area = room.Cells.Count * cellArea;
                 if (room.Area < settings.MinArea) continue;
                 int self = r;
+                float low = room.Cells.Min(i => cells[i].floor), high = room.Cells.Max(i => Top(cells[i], settings));
                 room.Boxes = ShapeOf(room.Cells, cells, columnSize, origin, settings,
-                    (x, z) => owner.TryGetValue((x, z), out int who) && who != self);
+                    (x, z) => byColumn.TryGetValue((x, z), out var here)
+                        && here.Any(i => label[i] != self && cells[i].floor < high && Top(cells[i], settings) > low));
                 room.Outline = OutlineOf(room.Cells, cells, columnSize, origin, settings);
                 room.Box = room.Boxes[0].Bounds;
                 foreach (var box in room.Boxes)
@@ -319,7 +327,7 @@ namespace SashaRX.UnityMeshLab
         // it; then joined into few large boxes, the whole room one box where it fills it well (JoinPieces). Each box from the
         // lowest floor to the highest ceiling of its own places. A room at a slant to the world's axes (its walls a staircase of
         // columns) is laid out again on columns turned along its walls (TurnOf), and takes those boxes when they are fewer.
-        // foreign: a column another room's places stand in, which no box of this room takes (null: none).
+        // foreign: a column where another room's place stands at a height this room's places reach, which no box of this room takes (null: none).
         static List<ProbeTurnedBox> ShapeOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings,
             Func<int, int, bool> foreign = null)
         {
@@ -871,6 +879,10 @@ namespace SashaRX.UnityMeshLab
 
         // A piece's box: over its rectangle of columns (on columns turned by yaw about the grid's origin) and past it by the
         // wall margin, from the lowest floor to the highest ceiling of its places.
+        // The top of the space over a place: its ceiling, at most MaxHeight over its floor (none: MaxHeight).
+        static float Top(ProbeRoomCell cell, ProbeRoomFinderSettings settings) =>
+            float.IsInfinity(cell.ceiling) || cell.ceiling - cell.floor > settings.MaxHeight ? cell.floor + settings.MaxHeight : cell.ceiling;
+
         static ProbeTurnedBox BoxOf(ProbeShapePiece piece, float yaw, Vector2 phase, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin,
             ProbeRoomFinderSettings settings)
         {
@@ -879,8 +891,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var cell = cells[i];
                 floor = Mathf.Min(floor, cell.floor);
-                float ceiling = float.IsInfinity(cell.ceiling) || cell.ceiling - cell.floor > settings.MaxHeight ? cell.floor + settings.MaxHeight : cell.ceiling;
-                top = Mathf.Max(top, ceiling);
+                top = Mathf.Max(top, Top(cell, settings));
             }
             float pad = .5f + settings.WallMargin / columnSize;
             float x0 = piece.x0 - pad, x1 = piece.x1 + pad, z0 = piece.z0 - pad, z1 = piece.z1 + pad;
