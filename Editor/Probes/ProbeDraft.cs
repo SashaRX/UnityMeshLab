@@ -612,7 +612,10 @@ namespace SashaRX.UnityMeshLab
             }
             var reading = System.Threading.Tasks.Task.Run(() => ReadAheadNow(path, writes));
             lock (ReadAheadLock)
+            {
+                readsAhead.RemoveAll(task => task.IsCompleted);
                 readsAhead.Add(reading);
+            }
         }
 
         // The reads ahead still running: a file one of them has open cannot be deleted on Windows meanwhile.
