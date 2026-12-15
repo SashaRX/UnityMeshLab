@@ -880,6 +880,67 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(-1, without.RoomPointsBadFirst);
         }
 
+        // The same room where no support may stand at a point the street lights through the wall (a small collider at each):
+        // the last step puts its supports at the room's points round them that pass, and repairs them from there (Level_Plan:
+        // a landing lit through its wall from a roof's rim, where a support over the lit points cuts the rim's probe off).
+        [Test]
+        public void TheLastStepPutsASupportAtARoomsPointThatPasses()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int ground = scene.Source("", true, "Ground", 48f, .1f);
+            scene.Quad(new Vector3(-4f, 0f, -4f), new Vector3(-4f, 0f, 44f), new Vector3(44f, 0f, 44f), new Vector3(44f, 0f, -4f), ground);
+            int walls = scene.Source("Area_Test", true, "Walls", 10f, 3.3f);
+            scene.Box(new Vector3(24f, 0f, 24f), new Vector3(24.3f, 3f, 36f), walls);
+            scene.Box(new Vector3(35.7f, 0f, 24f), new Vector3(36f, 3f, 36f), walls);
+            scene.Box(new Vector3(24.3f, 0f, 24f), new Vector3(35.7f, 3f, 24.3f), walls);
+            scene.Box(new Vector3(24.3f, 0f, 35.7f), new Vector3(35.7f, 3f, 36f), walls);
+            scene.Box(new Vector3(24f, 3f, 24f), new Vector3(36f, 3.3f, 36f), walls);
+            var room = new ProbeBox(new Vector3(24f, 0f, 24f), new Vector3(36f, 3.3f, 36f));
+            var rooms = new List<Vector3>();
+            foreach (float x in new[] { 27f, 33f })
+                foreach (float z in new[] { 27f, 33f })
+                    foreach (float y in new[] { .8f, 2.4f })
+                        rooms.Add(new Vector3(x, y, z));
+
+            var settings = new ProbeOutdoorSettings { SunDirection = Sun };
+            Probes(scene, settings, out var first, out _, rooms: rooms, interiors: new[] { room });
+            var lit = first.RoomPointsFailingFirst;
+            Assert.Greater(lit.Count, 0, "the street's probes light some of the room's points through the wall");
+            Assert.AreEqual(first.RoomPointsBadFirst, lit.Count);
+            bool AtALitPoint(Vector3 at) => lit.Any(point => (point - at).sqrMagnitude < .05f * .05f);
+
+            Probes(scene, settings, out var optimizer, out var candidates, solid: AtALitPoint, rooms: rooms, interiors: new[] { room });
+            Assert.AreEqual(lit.Count, optimizer.RoomPointsBadFirst, "the same points fail before the last step");
+            var supports = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.StartsWith(ProbeOutdoorOptimizer.ComposePrefix)).ToList();
+            Assert.Greater(supports.Count, 0, "supports at the room's points that pass");
+            Assert.IsTrue(supports.All(support => support.position.x > 24.3f && support.position.x < 35.7f && support.position.z > 24.3f
+                && support.position.z < 35.7f && support.position.y < 3f), "in the room: " + string.Join(", ", supports.Select(support => support.position)));
+            Assert.Less(optimizer.Curve[optimizer.Curve.Count - 1].RoomPointsBad, lit.Count);
+        }
+
+        // Points along a wall lit through it by a probe behind it: the support stands at the failing point nearest that probe,
+        // among the points it is for; with none free, at the rooms' other point nearest it, not in the points' middle, where
+        // those between it and the wall would still make tetrahedra with the probe behind it.
+        [Test]
+        public void ASupportStandsAtItsFailingPointNearestTheProbeBehindTheWall()
+        {
+            var behind = new Vector3(0f, 2.5f, 1.5f);
+            var spots = new List<Vector3>();
+            for (float z = -2f; z <= .01f; z += .5f)
+                for (float x = -1f; x <= 1.01f; x += .5f)
+                    spots.Add(new Vector3(x, 1.9f, z));
+            var failing = spots.Where(at => at.z < -.75f && at.z > -1.75f).ToList();
+            var first = ProbeOutdoorOptimizer.SpotsTowards(spots, behind, failing).First();
+            Assert.IsTrue(failing.Contains(first), "a failing point first: " + first);
+            Assert.AreEqual(-1f, first.z, 1e-4f, "the failing row nearest the wall");
+            Assert.AreEqual(0f, first.x, 1e-4f, "facing the probe");
+
+            var middle = spots.Aggregate(Vector3.zero, (sum, at) => sum + at) / spots.Count;
+            var other = ProbeOutdoorOptimizer.SpotsTowards(spots, behind, new Vector3[0]).First();
+            Assert.AreEqual(0f, other.z, 1e-4f, "by the wall");
+            Assert.Greater((other - middle).magnitude, .9f, "not the points' middle");
+        }
+
         // The same room with its player capsule centres along its walls, a metre in: the street's probes light some of them
         // through the wall. The last step repairs them as it does the points round the room's probes, by supports in the room;
         // without it as many stay lit.
