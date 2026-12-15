@@ -1580,7 +1580,8 @@ namespace SashaRX.UnityMeshLab
             IReadOnlyDictionary<ProbeCandidate, ProbeCandidate> partner, IReadOnlyCollection<Place> passed, string stage, Action<int> taken)
         {
             int count = 0;
-            for (int pass = 0; ; pass++)
+            // At PrunePutBacks every live probe goes back, so the pass after it finds none: the bound is never the stop.
+            for (int pass = 0; pass <= _settings.PrunePutBacks + 1; pass++)
             {
                 foreach (string step in MeasureSteps(Positions(candidates), stage, _ => { }))
                     yield return step;
