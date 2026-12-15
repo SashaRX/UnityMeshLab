@@ -54,6 +54,8 @@ namespace SashaRX.UnityMeshLab.Tests
             else EditorPrefs.SetString(PreferencesKey, previousPreferences);
             // Closes A and B, whichever are still open: the last open scene cannot be closed, only replaced.
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            // A read ahead the tab began may still hold the draft's file open: deleting it meanwhile fails on Windows.
+            Assert.IsTrue(System.Threading.Tasks.Task.WaitAll(ProbeDraft.ReadsAheadRunning(), System.TimeSpan.FromSeconds(10)), "a read ahead of a draft did not end");
             string jsonA = ProbeDraft.PathFor(ProbeDraft.Folder, PathA);
             if (File.Exists(jsonA)) File.Delete(jsonA);
             if (File.Exists(JsonB)) File.Delete(JsonB);
