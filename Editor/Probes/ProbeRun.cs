@@ -988,7 +988,7 @@ namespace SashaRX.UnityMeshLab
         {
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
                 geometry != null && settings.CheckProbeUsers ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null, _openingProbes,
-                _roomUsePoints, _roomDoorLeaves)
+                _roomUsePoints, _roomDoorLeaves, _roomProbes)
             {
                 Solid = ColliderTest(_scene),
             };
@@ -1015,7 +1015,10 @@ namespace SashaRX.UnityMeshLab
                         + string.Join(", ", optimizer.RoomCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
             if (last.StreetCapsules > 0)
                 report.Notes.Add($"The ground's player places within {settings.StreetGuardReach:0.#} m of a room's wall kept from light through a wall by every step of the "
-                    + $"open space: {last.StreetCapsules}; at the end outside the probes {last.StreetCapsulesOutside}, with light from behind a wall {last.StreetCapsulesLeaking}.");
+                    + $"open space: {last.StreetCapsules}; at the end outside the probes {last.StreetCapsulesOutside}, with a room's light from "
+                    + $"behind a wall {last.StreetCapsulesLeaking}"
+                    + (optimizer.StreetCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes in their tetrahedra: "
+                        + string.Join(", ", optimizer.StreetCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
             if (optimizer.SunGapsAdded > 0)
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
                     + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches.");

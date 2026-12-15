@@ -57,8 +57,8 @@ namespace SashaRX.UnityMeshLab
             public string zone;
             // A room capsule's layout promises coverage and isolation, not an outdoor sun/sky approximation.
             public bool leakOnly;
-            // Of the open ground by a room's wall (StreetChecks): only a room's probe behind a wall counts as light from behind
-            // one, the light the room keeps in; the open space's own probes there are the places' to judge.
+            // Of the open ground by a room's wall (StreetChecks): only a room's probe behind a wall (_roomLight) counts as light
+            // from behind one; the open space's own probes there are the places' to judge.
             public bool roomLightOnly;
             // An object's own geometry sources (ProbeReceiver.own): its surfaces are not a wall between its point and the probes.
             public HashSet<int> own;
@@ -107,7 +107,8 @@ namespace SashaRX.UnityMeshLab
         private readonly ProbeOutdoorSettings _settings;
         private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
         private readonly Vector3[] _rooms;
-        private readonly HashSet<Vector3> _roomSet;
+        // The probes that hold a room's light: the rooms' own (not the moving leaves' centres among the fixed probes).
+        private readonly HashSet<Vector3> _roomLight;
         // The rooms' probes at their openings (a window's or a door's jambs, inside and on the outer face).
         private readonly Vector3[] _openings;
         private readonly CancellationToken _cancel;
@@ -132,6 +133,8 @@ namespace SashaRX.UnityMeshLab
         public int SunGapsTakenBack { get; private set; }
         // By step, the room capsule centres that passed before it and fail after it with nothing of the step's to blame.
         public Dictionary<string, int> RoomCapsulesFailedUnblamed { get; } = new Dictionary<string, int>();
+        // The same for the capsule centres of the ground by a room's wall (StreetChecks).
+        public Dictionary<string, int> StreetCapsulesFailedUnblamed { get; } = new Dictionary<string, int>();
         // The player's capsule centres over the open ground by a room's wall (StreetGuardReach from a wall that keeps a room's
         // light in): judged on a room's probes behind a wall alone (roomLightOnly), and held by the same steps as ComposeChecks.
         // The open space's places stand MeasureStep apart; a step's probe can bring a room's probe into the tetrahedra of the
@@ -171,7 +174,7 @@ namespace SashaRX.UnityMeshLab
         public ProbeOutdoorOptimizer(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeOutdoorSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms, CancellationToken cancel,
             IEnumerable<ProbeReceiver> users = null, IEnumerable<Vector3> openings = null, IEnumerable<ProbeUsePoint> roomUsePoints = null,
-            IEnumerable<string> roomDoorLeaves = null)
+            IEnumerable<string> roomDoorLeaves = null, IEnumerable<Vector3> roomLight = null)
         {
             _users = (users ?? Enumerable.Empty<ProbeReceiver>()).ToArray();
             _openings = (openings ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
@@ -180,7 +183,9 @@ namespace SashaRX.UnityMeshLab
             _settings = settings;
             _tetrahedralize = tetrahedralize;
             _rooms = (rooms ?? Enumerable.Empty<Vector3>()).Distinct().ToArray();
-            _roomSet = new HashSet<Vector3>(_rooms, ExactVector3Comparer.Instance);
+            // The fixed probes are the rooms' and the moving leaves' centres in the open (ProbeRun): only the rooms' hold a
+            // room's light. With none given, all of them.
+            _roomLight = new HashSet<Vector3>(roomLight ?? _rooms, ExactVector3Comparer.Instance);
             ComposeChecks = (roomUsePoints ?? Enumerable.Empty<ProbeUsePoint>()).Where(point => point.name == null)
                 .Select(point => new Place { position = point.position, zone = point.zone, span = -1, leakOnly = true }).ToList();
             _cancel = cancel;
@@ -303,8 +308,11 @@ namespace SashaRX.UnityMeshLab
         // under it and a ceiling over it are no wall.
         private bool ByARoomsWall(Vector3 point)
         {
+            // A wall turned between two of the eight directions is met by the nearer of them within 22.5° of its normal: the
+            // rays go that much further, and the distance to the wall is taken square to its face.
+            float reach = _settings.StreetGuardReach, ray = reach / Mathf.Cos(22.5f * Mathf.Deg2Rad) + 1e-3f;
             foreach (var direction in RoomCheckDirections)
-                if (_geometry.Ray(point, direction, _settings.StreetGuardReach, out _, _roomBarrier))
+                if (_geometry.Ray(point, direction, ray, out var hit, _roomBarrier) && hit.distance * Mathf.Abs(Vector3.Dot(direction, hit.normal)) <= reach)
                     return true;
             return false;
         }
@@ -717,7 +725,7 @@ namespace SashaRX.UnityMeshLab
                 sun += weights[k] * light.sun;
                 sky += weights[k] * light.sky;
                 var direction = corners[k] - place.position;
-                if (direction.sqrMagnitude <= 1e-6f || _geometry == null || place.roomLightOnly && !_roomSet.Contains(corners[k])
+                if (direction.sqrMagnitude <= 1e-6f || _geometry == null || place.roomLightOnly && !_roomLight.Contains(corners[k])
                     || !Wall(place, corners[k], out var hit))
                     continue;
                 leak += weights[k];
@@ -1683,7 +1691,8 @@ namespace SashaRX.UnityMeshLab
                 if (!blamed && check.leakOnly)
                 {
                     string key = StepName(step);
-                    RoomCapsulesFailedUnblamed[key] = RoomCapsulesFailedUnblamed.TryGetValue(key, out int n) ? n + 1 : 1;
+                    var unblamed = check.roomLightOnly ? StreetCapsulesFailedUnblamed : RoomCapsulesFailedUnblamed;
+                    unblamed[key] = unblamed.TryGetValue(key, out int n) ? n + 1 : 1;
                 }
             }
             return back;
@@ -2281,7 +2290,9 @@ namespace SashaRX.UnityMeshLab
                     if (kept.Count > 0 && ComposeBad(now) >= badBefore)
                     {
                         foreach (var support in kept)
+                        {
                             ProbeCandidateGenerator.Reject(support, "Taken back: its round failed no fewer points in the rooms");
+                        }
                         SupportsTakenBack += kept.Count;
                         kept.Clear();
                         foreach (string step in MeasureSteps(Positions(candidates), ComposeStage, quality => now = quality))
@@ -2303,6 +2314,9 @@ namespace SashaRX.UnityMeshLab
         // What the last step repairs: the points round the rooms' probes and the rooms' player capsule centres that take light
         // from behind a wall. The centres are repaired, not held: a support stands in a room to fix that room's points, and one
         // held to every centre it moves loses the supports the rooms need (ComposeHeld), so a round is weighed by them all.
+        // The pavement by the room's wall is neither: a support by a wall stands in tetrahedra across it, which carry light
+        // both ways, so held to the pavement, or weighed with it, no support stands (none of 105 in a closed room on a street)
+        // and the room stays lit; a support that keeps both sides takes a pair across the wall.
         private static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking;
 
         private const string MergedNote = "; merged with a probe {0:0.##} m away, now between them";

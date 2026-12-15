@@ -112,5 +112,87 @@ namespace SashaRX.UnityMeshLab.Tests
                 probes.Where(probe => probe.status == ProbeCandidateStatus.Accepted).Select(probe => probe.position), "the merge by the wall is undone, the other kept");
             Assert.That(pavement.Fails, Is.False, "the pavement passes again");
         }
+
+        // A wall turned 22.5° off the axes, between two of the eight directions the walls are looked for in: the ground is
+        // taken by its distance square to the wall's face, up to the reach and no further.
+        [Test]
+        public void TheGroundByATurnedWallIsTakenSquareToItsFace()
+        {
+            var scene = new ProbeTestGeometry(Matrix4x4.identity);
+            int ground = scene.Source("", true, "Ground", 48f, .1f);
+            scene.Quad(new Vector3(-4f, 0f, -4f), new Vector3(-4f, 0f, 44f), new Vector3(44f, 0f, 44f), new Vector3(44f, 0f, -4f), ground);
+            float angle = 22.5f * Mathf.Deg2Rad;
+            var along = new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle));
+            var normal = new Vector3(Mathf.Cos(angle), 0f, -Mathf.Sin(angle));
+            var middle = new Vector3(20f, 0f, 20f);
+            Vector3 a = middle - along * 30f, b = middle + along * 30f;
+            scene.Quad(a + Vector3.down, a + Vector3.up * 4f, b + Vector3.up * 4f, b + Vector3.down, scene.Source("", true, "Facade", 8f, .01f));
+            var geometry = scene.Build();
+            var settings = new ProbeOutdoorSettings { StreetGuardReach = 3f };
+            var surface = ProbeOutdoorSurface.Build(geometry, Region, NavMesh(), null, settings, CancellationToken.None);
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, null, new[] { middle + normal * 5f + Vector3.up },
+                CancellationToken.None);
+            optimizer.ReadPlaces();
+            float Distance(Vector3 point) => Mathf.Abs(Vector3.Dot(point - middle, normal));
+            var taken = optimizer.StreetChecks.Select(check => new Vector2(check.position.x, check.position.z)).ToList();
+            Assert.That(optimizer.StreetChecks.All(check => Distance(check.position) <= 3f + 1e-3f), Is.True, "none further than the reach");
+            // The ground's columns 2.6 to 2.9 m off the face, away from the region's edge: every one taken.
+            int near = 0;
+            for (float x = 4f; x <= 36f; x += .5f)
+                for (float z = 4f; z <= 36f; z += .5f)
+                {
+                    var point = new Vector3(x, 1f, z);
+                    float distance = Distance(point);
+                    if (distance < 2.6f || distance > 2.9f)
+                        continue;
+                    near++;
+                    Assert.That(taken.Any(at => (at - new Vector2(x, z)).sqrMagnitude < 1e-4f), Is.True, $"({x}, {z}), {distance:0.00} m off the wall");
+                }
+            Assert.That(near, Is.GreaterThan(0));
+        }
+
+        // A point of the ground by a room's wall that fails after a step with none of the step's probes in its tetrahedron is
+        // counted as the ground's, not as a room's player place.
+        [Test]
+        public void AStreetFailureWithNothingOfTheStepsToBlameIsCountedAsTheStreets()
+        {
+            var optimizer = new ProbeOutdoorOptimizer(null, Wall(), null, new ProbeOutdoorSettings { MergeRounds = 1, PrunePutBacks = 1 }, Tetrahedra, Rooms,
+                CancellationToken.None);
+            var pavement = new ProbeOutdoorOptimizer.Place { position = Pavement, zone = ProbeOutdoorOptimizer.StreetZone, span = -1, leakOnly = true, roomLightOnly = true };
+            optimizer.StreetChecks.Add(pavement);
+            optimizer.Measure(new List<Vector3>());
+            Assert.That(pavement.Fails, Is.False);
+            var before = Probe(Harmful);
+            var fresh = Probe(new Vector3(20f, .5f, 0f));
+            var candidates = new List<ProbeCandidate> { before, fresh };
+            int taken = -1;
+
+            foreach (string _ in optimizer.GuardRooms(candidates, new[] { fresh }, null, new List<ProbeOutdoorOptimizer.Place> { pavement }, "adding probes, round 3", n => taken = n)) { }
+
+            Assert.That(pavement.Fails, Is.True);
+            Assert.That(taken, Is.Zero);
+            Assert.That(optimizer.StreetCapsulesFailedUnblamed["adding probes"], Is.EqualTo(1));
+            Assert.That(optimizer.RoomCapsulesFailedUnblamed, Is.Empty);
+        }
+
+        // Only the probes given as the rooms' hold a room's light: a fixed probe of the open space (a moving leaf's centre)
+        // behind the same wall does not fail the ground by it.
+        [Test]
+        public void OnlyTheRoomsProbesAreARoomsLight()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var pavement = new ProbeOutdoorOptimizer.Place { position = Pavement, zone = ProbeOutdoorOptimizer.StreetZone, span = -1, leakOnly = true, roomLightOnly = true };
+            var rooms = new ProbeOutdoorOptimizer(null, Wall(), null, settings, Tetrahedra, Rooms, CancellationToken.None);
+            rooms.StreetChecks.Add(pavement);
+            rooms.Measure(new List<Vector3> { Harmful });
+            Assert.That(pavement.Fails, Is.True, "the room's probe behind the wall");
+
+            var open = new ProbeOutdoorOptimizer(null, Wall(), null, settings, Tetrahedra, Rooms, CancellationToken.None, roomLight: Rooms.Take(4));
+            pavement = new ProbeOutdoorOptimizer.Place { position = Pavement, zone = ProbeOutdoorOptimizer.StreetZone, span = -1, leakOnly = true, roomLightOnly = true };
+            open.StreetChecks.Add(pavement);
+            open.Measure(new List<Vector3> { Harmful });
+            Assert.That(pavement.leak, Is.Zero, "the same probe given as the open space's");
+            Assert.That(pavement.Fails, Is.False);
+        }
     }
 }
