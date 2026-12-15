@@ -2204,6 +2204,7 @@ namespace SashaRX.UnityMeshLab
         internal IEnumerable<string> Compose(List<ProbeCandidate> candidates)
         {
             Supports = SupportsTakenBack = 0;
+            _heldKinds = null;
             RoomPointsBadFirst = -1;
             if (!_settings.Compose || _rooms.Length == 0 || _surface == null || _geometry == null || _tetrahedralize == null)
                 yield break;
@@ -2292,8 +2293,8 @@ namespace SashaRX.UnityMeshLab
                             // After PrunePutBacks put-backs the round goes back whole: a support then may be a corner of none.
                             var place = harmed.FirstOrDefault(held => held.corners.Contains(support.position));
                             ProbeCandidateGenerator.Reject(support, place == null ? "Taken back: its round's put-backs ran out"
-                                : $"Taken back: {HeldKind(place)} at ({place.position.x:0.##}, {place.position.y:0.##}, {place.position.z:0.##}) that passed "
-                                + $"failed for it (from behind a wall {place.leak:0.00}, the sun {place.sunError:0.00}, the sky {place.skyError:0.00})");
+                                : $"Taken back: {HeldKind(place)} at ({place.position.x:0.##}, {place.position.y:0.##}, {place.position.z:0.##}) passed before it "
+                                + $"and fails with it (from behind a wall {place.leak:0.00}, the sun {place.sunError:0.00}, the sky {place.skyError:0.00})");
                             kept.Remove(support);
                             SupportsTakenBack++;
                         }
@@ -2330,9 +2331,23 @@ namespace SashaRX.UnityMeshLab
         // is no gain. A support itself is not a room's light (_roomLight): it is lit as the open space is, and held to the
         // pavement as one, every support by a wall would go back.
         // What a place the last step holds is, for the reason of a support it takes back.
-        private string HeldKind(Place place) => StreetChecks.Contains(place) ? "the pavement by a room's wall"
-            : RoomPoints.Contains(place) ? "a point round a room's probes" : RoomChecks.Contains(place) ? "a room's point by its opening or a player's place"
-            : "a place of the open space";
+        // The lists are indexed once per Compose (_heldKinds), not scanned for every support taken back.
+        private string HeldKind(Place place)
+        {
+            if (_heldKinds == null)
+            {
+                _heldKinds = new Dictionary<Place, string>();
+                foreach (var held in RoomChecks)
+                    _heldKinds[held] = "a room's point by its opening or a player's place";
+                foreach (var held in RoomPoints)
+                    _heldKinds[held] = "a point round a room's probes";
+                foreach (var held in StreetChecks)
+                    _heldKinds[held] = "the pavement by a room's wall";
+            }
+            return _heldKinds.TryGetValue(place, out string kind) ? kind : "a place of the open space";
+        }
+
+        private Dictionary<Place, string> _heldKinds;
 
         internal static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking + quality.StreetCapsulesLeaking;
 
