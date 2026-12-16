@@ -256,7 +256,10 @@ namespace SashaRX.UnityMeshLab
             Func<Vector3, Vector3, bool> exitBlocked = null)
         {
             bool same = draft.predictionId == measurement.id;
-            bool Stays(int index) => draftAt[index] < 0 || draft.probes[draftAt[index]].pinned || inRoom != null && !inRoom(index);
+            // A moving object's centre probe stands in its model on purpose (ProbeMovingCentres): dark there by the bake or
+            // not, it is the object's light and is neither moved nor taken out.
+            bool Stays(int index) => draftAt[index] < 0 || draft.probes[draftAt[index]].pinned || ProbeMovingCentres.IsCentre(draft.probes[draftAt[index]])
+                || inRoom != null && !inRoom(index);
             var plan = new Plan();
             // The bake gives light and neighbours; only the current draft says which places are occupied. Even a probe still
             // matched by IndicesAt may have moved by up to SameSpot. Deleted and moved-away baked positions reserve no space.

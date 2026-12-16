@@ -541,6 +541,25 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 4 }, roomed.redundant);
         }
 
+        // A moving object's centre probe stands in its model on purpose: the bake reads it dark there, and it stays as a pinned
+        // probe does, neither moved nor taken out.
+        [Test]
+        public void AMovingObjectsCentreProbeStaysThoughTheBakeReadsItDark()
+        {
+            var measurement = Level(out _);
+            var draft = Draft(measurement);
+            foreach (int index in new[] { 0, 3 })
+            {
+                draft.probes[index].origin = ProbeDraftOrigin.Generated;
+                draft.probes[index].purpose = ProbeCandidatePurpose.MovingCentre;
+                draft.probes[index].reason = ProbeMovingCentres.CentreReason + " Door";
+            }
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), null, null, Model, Open);
+            Assert.IsEmpty(plan.dark);
+            CollectionAssert.AreEqual(new[] { 5, 4 }, plan.redundant);
+        }
+
         [Test]
         public void NothingToDoSaysSoAndCountsTheDarkProbesLeft()
         {
