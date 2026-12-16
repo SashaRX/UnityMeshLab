@@ -1364,6 +1364,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             source = DraftFollowing(source, pendingSource, previous);
+            UnwrittenFollows(source.scenePath, path);
             source.scenePath = path;
             firstWrites.Add(source);
             SetViewedDraft(views, source);
