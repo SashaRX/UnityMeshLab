@@ -123,6 +123,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheSunIsReadForTheProbesAlongItsShadowWithTheOtherLightChangesOff()
+        {
+            var sun = UnityLamp(new GameObject("Unity sun"));
+            sun.type = LightType.Directional;
+            sun.shadows = LightShadows.Hard;
+            RenderSettings.sun = sun;
+            var off = new ProbeOutdoorSettings { EdgeSpacing = 0f };
+            StringAssert.Contains("not looked at", ProbeRun.Sun(scene, off));
+            Assert.That(off.SunDirection.sqrMagnitude, Is.Zero, "no light's change is asked for: no sun");
+
+            var along = new ProbeOutdoorSettings { EdgeSpacing = 0f, ShadowEdgeSpacing = 6f };
+            StringAssert.Contains("Unity sun", ProbeRun.Sun(scene, along));
+            Assert.Less(Vector3.Angle(-sun.transform.forward, along.SunDirection), .01f, "the shadow's edge is asked for: the sun's direction");
+        }
+
+        [Test]
         public void SectionResetsKeepTheSharedBakerySettingUntilGlobalReset()
         {
             var stateType = typeof(LightProbesTool).GetNestedType("State", System.Reflection.BindingFlags.NonPublic);

@@ -1070,7 +1070,8 @@ namespace SashaRX.UnityMeshLab
         {
             settings.SunDirection = Vector3.zero;
             settings.SunAngle = 0f;
-            if (settings.EdgeSpacing <= 0f)
+            // The probes along the shadow's edge need the sun with the other light's changes off too.
+            if (settings.EdgeSpacing <= 0f && settings.ShadowEdgeSpacing <= 0f)
                 return "The sun's shadow is not looked at: the light's changes are off.";
             if (settings.BakeryLightSources && ProbeBakeryLights.TrySun(scene, rules ?? new ProbeSceneRules(), out string bakeryName, out var bakeryDirection, out float bakeryAngle))
             {
