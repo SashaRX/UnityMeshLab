@@ -518,6 +518,45 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheShadowsEdgeGetsProbesOnBothSidesAtBothHeightsEachInItsOwnLight()
+        {
+            // The sun 45° up in the east; a tower 10 m tall over x, z 18..22 throws its shadow west. The shadow is a volume:
+            // its end stands at x 8.5 half a metre up and at x 10.5 over the player's head.
+            var sun = new Vector3(1f, 1f, 0f).normalized;
+            var settings = new ProbeOutdoorSettings { SunDirection = sun, EdgeSpacing = 0f, ShadowEdgeSpacing = 4f };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var probes = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out var counts);
+
+            var edge = probes.Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix)).ToList();
+            Assert.AreEqual(edge.Count, counts.SunEdges);
+            Assert.IsTrue(edge.All(probe => probe.status == ProbeCandidateStatus.Accepted));
+            foreach (var purpose in new[] { ProbeCandidatePurpose.OutdoorLow, ProbeCandidatePurpose.OutdoorHigh })
+            {
+                Assert.IsTrue(edge.Any(probe => probe.purpose == purpose && probe.reason.Contains("in the sun")), purpose + " in the sun");
+                Assert.IsTrue(edge.Any(probe => probe.purpose == purpose && probe.reason.Contains("in the shadow")), purpose + " in the shadow");
+            }
+            Assert.IsTrue(edge.Any(probe => probe.reason.Contains(ProbeShadowEdges.CornerMark)), "the corners of the shadow's end");
+            Assert.IsTrue(edge.Where(probe => probe.reason.Contains(ProbeShadowEdges.CornerMark)).All(ProbeOutdoorPlacement.Pinned));
+            // Each stands in the light its side names, at its own height.
+            foreach (var probe in edge)
+                Assert.AreEqual(probe.reason.Contains("in the shadow"), geometry.Ray(probe.position, sun, 300f, out _), probe.reason + " at " + probe.position);
+            // By the shadow and no further from it than the side's offset and the lean of its edge between the heights.
+            var shadow = new Bounds(new Vector3(14f, 0f, 20f), new Vector3(16f, 1f, 4f));
+            foreach (var probe in edge)
+                Assert.Less(Mathf.Sqrt(shadow.SqrDistance(new Vector3(probe.position.x, 0f, probe.position.z))), 3f, probe.position.ToString());
+
+            // Off by default in the calculation's own settings: the tab turns it on.
+            var none = new ProbeOutdoorSettings { SunDirection = sun, EdgeSpacing = 0f };
+            Assert.IsFalse(ProbeOutdoorPlacement.Place(surface, geometry, none, CancellationToken.None, out _)
+                .Any(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix)));
+        }
+
+        [Test]
         public void ProbesGoAlongBothSidesOfTheEdgeOfTheSunsShadowButNotAPolesLine()
         {
             // The sun 45° up in the east; a tower 10 m tall over x, z 18..22 throws its shadow west over x 9.5..18; a pole 6 m

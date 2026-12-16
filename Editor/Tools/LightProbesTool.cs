@@ -95,6 +95,8 @@ namespace SashaRX.UnityMeshLab
             // A new name: the passes it replaces were two by default, and their saved value is not taken over.
             public int outdoorSunGapPasses = new ProbeOutdoorSettings().SunGapRounds;
             public float outdoorSunGapSpacing = new ProbeOutdoorSettings().SunGapSpacing;
+            // Pairs along the edge of the sun's shadow before the rounds (ProbeShadowEdges): how far apart on a straight run. 0: none.
+            public float outdoorShadowEdge = 6f;
             public bool outdoorPrune = new ProbeOutdoorSettings().Prune;
             public float outdoorPruneWorsen = new ProbeOutdoorSettings().PruneWorsen;
             public float outdoorMerge = new ProbeOutdoorSettings().MergeDistance;
@@ -135,6 +137,7 @@ namespace SashaRX.UnityMeshLab
                 return Mathf.Approximately(outdoorSunTolerance, fresh.outdoorSunTolerance) && Mathf.Approximately(outdoorSkyTolerance, fresh.outdoorSkyTolerance)
                     && Mathf.Approximately(outdoorRoundSpacing, fresh.outdoorRoundSpacing) && outdoorMaxRounds == fresh.outdoorMaxRounds
                     && outdoorSunGapPasses == fresh.outdoorSunGapPasses && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
+                    && Mathf.Approximately(outdoorShadowEdge, fresh.outdoorShadowEdge)
                     && outdoorPrune == fresh.outdoorPrune
                     && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen) && Mathf.Approximately(outdoorMerge, fresh.outdoorMerge);
             }
@@ -154,6 +157,7 @@ namespace SashaRX.UnityMeshLab
                 MaxRounds = Mathf.Max(1, outdoorMaxRounds),
                 SunGapRounds = Mathf.Max(0, outdoorSunGapPasses),
                 SunGapSpacing = Mathf.Max(0f, outdoorSunGapSpacing),
+                ShadowEdgeSpacing = Mathf.Max(0f, outdoorShadowEdge),
                 Prune = outdoorPrune,
                 PruneWorsen = Mathf.Max(0f, outdoorPruneWorsen),
                 MergeDistance = Mathf.Max(0f, outdoorMerge),
@@ -185,6 +189,7 @@ namespace SashaRX.UnityMeshLab
                 outdoorMaxRounds = fresh.outdoorMaxRounds;
                 outdoorSunGapPasses = fresh.outdoorSunGapPasses;
                 outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
+                outdoorShadowEdge = fresh.outdoorShadowEdge;
                 outdoorPrune = fresh.outdoorPrune;
                 outdoorPruneWorsen = fresh.outdoorPruneWorsen;
                 outdoorMerge = fresh.outdoorMerge;
@@ -216,6 +221,7 @@ namespace SashaRX.UnityMeshLab
                 outdoorMaxRounds = fresh.outdoorMaxRounds;
                 outdoorSunGapPasses = fresh.outdoorSunGapPasses;
                 outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
+                outdoorShadowEdge = fresh.outdoorShadowEdge;
                 outdoorPrune = fresh.outdoorPrune;
                 outdoorPruneWorsen = fresh.outdoorPruneWorsen;
                 outdoorMerge = fresh.outdoorMerge;
