@@ -133,25 +133,10 @@ namespace SashaRX.UnityMeshLab
                 : point => volume(point) && !boxes.Any(point);
             var calculated = new Half(false, list, every, volume);
             var others = new Half(true, null, every, outside);
-            // Each probe is asked once, with the rooms whose calculation takes it (a half of each room alone, asked of every
-            // probe, was the rooms times the probes times the boxes: seconds of the editor on a level's draft).
-            var stays = new List<ProbeDraftEntry>();
             var replaced = new Dictionary<string, List<(Vector3 position, bool opening)>>();
-            foreach (var room in list)
-                if (!replaced.ContainsKey(room.room))
-                    replaced[room.room] = new List<(Vector3 position, bool opening)>();
-            var goes = new List<string>();
-            foreach (var probe in probes)
-            {
-                if (!others.Keeps(probe, resolveZone))
-                    continue;
-                calculated.GoesWith(probe, resolveZone, goes);
-                if (goes.Count == 0)
-                    stays.Add(probe);
-                else if (!OfOpenSpace(probe.purpose, probe.zone))
-                    foreach (string room in goes)
-                        replaced[room].Add((probe.position, ProbeRun.OpeningPurpose(probe.purpose)));
-            }
+            foreach (string room in list.Select(room => room.room).Distinct())
+                replaced[room] = new List<(Vector3 position, bool opening)>();
+            var stays = Split(calculated, others, resolveZone, replaced);
             var refused = stays.Select(probe => probe.position)
                 .Concat(stays.Where(probe => probe.origin == ProbeDraftOrigin.Moved).Select(probe => probe.generatedAt))
                 .Concat(deleted).ToList();
@@ -160,6 +145,25 @@ namespace SashaRX.UnityMeshLab
                 .Where(probe => probe.room != null)
                 .GroupBy(probe => probe.room).ToDictionary(group => group.Key, group => group.Select(probe => probe.position).ToList());
             return (stays.Where(probe => !OfOpenSpace(probe.purpose, probe.zone)).ToList(), refused, replaced, neighbours);
+        }
+
+        // The probes both halves keep; those the open space keeps and a room's calculation takes go into `replaced` under that
+        // room. Each probe is asked once, with the rooms whose calculation takes it (a half of each room alone, asked of every
+        // probe, was the rooms times the probes times the boxes: seconds of the editor on a level's draft).
+        private List<ProbeDraftEntry> Split(Half calculated, Half others, Func<string, Vector3, string> resolveZone,
+            Dictionary<string, List<(Vector3 position, bool opening)>> replaced)
+        {
+            var stays = new List<ProbeDraftEntry>();
+            var goes = new List<string>();
+            foreach (var probe in probes.Where(probe => others.Keeps(probe, resolveZone)))
+            {
+                calculated.GoesWith(probe, resolveZone, goes);
+                if (goes.Count == 0)
+                    stays.Add(probe);
+                else if (!OfOpenSpace(probe.purpose, probe.zone))
+                    goes.ForEach(room => replaced[room].Add((probe.position, ProbeRun.OpeningPurpose(probe.purpose))));
+            }
+            return stays;
         }
 
         // The probes an open space calculated alone is checked with, as Unity will join them: the rooms' and the user's, without

@@ -1648,6 +1648,19 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
+        internal static bool IsFoundRoomName(string name) => name.StartsWith("Found room ", StringComparison.Ordinal);
+
+        // The room given by boxes that holds the point: the stored one where it does, else the first that does; null: none.
+        internal static string BoxRoomAt(IReadOnlyList<(string room, ProbeTurnedBox box)> rooms, string stored, Vector3 point)
+        {
+            if (stored != null && rooms.Any(room => room.room == stored && room.box.Contains(point)))
+                return stored;
+            foreach (var (room, box) in rooms)
+                if (box.Contains(point))
+                    return room;
+            return null;
+        }
+
         // BoxRoomAt over the rooms' boxes filed by cells (`set` over `rooms` in their order; `holding` is its scratch list).
         internal static string BoxRoomAt(IReadOnlyList<(string room, ProbeTurnedBox box)> rooms, ProbeBoxSet set, List<int> holding, string stored, Vector3 point)
         {
@@ -1662,19 +1675,6 @@ namespace SashaRX.UnityMeshLab
                     first = index;
             }
             return first < 0 ? null : rooms[first].room;
-        }
-
-        internal static bool IsFoundRoomName(string name) => name.StartsWith("Found room ", StringComparison.Ordinal);
-
-        // The room given by boxes that holds the point: the stored one where it does, else the first that does; null: none.
-        internal static string BoxRoomAt(IReadOnlyList<(string room, ProbeTurnedBox box)> rooms, string stored, Vector3 point)
-        {
-            if (stored != null && rooms.Any(room => room.room == stored && room.box.Contains(point)))
-                return stored;
-            foreach (var (room, box) in rooms)
-                if (box.Contains(point))
-                    return room;
-            return null;
         }
 
         internal void TakeResultIntoDraft()
