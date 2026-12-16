@@ -120,7 +120,6 @@ namespace SashaRX.UnityMeshLab
             job.InSlices($"The draft {when} the refinement: Unity's tetrahedra", () =>
                 {
                     prepared = null;
-                    // The centres of moving objects stand in their models on purpose: counted apart, as the draft's own measure does.
                     return wanted() ? PrepareDraftQuality(of.probes.Select(probe => probe.position).Distinct().ToArray(),
                             of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), check, scene, value => prepared = value)
                         : Enumerable.Repeat(1f, 1).GetEnumerator();
