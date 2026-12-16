@@ -100,6 +100,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AClosePairOfTwoProbesAtOpeningsIsCountedApart()
+        {
+            // A door's jambs on its two sides, 0.3 m apart; a room's probe 0.4 m from one of them; two fillers 0.2 m apart.
+            Vector3 inner = new Vector3(0f, 1f, 0f), outer = new Vector3(0f, 1f, .3f), beside = new Vector3(.4f, 1.2f, 0f);
+            var probes = new[] { inner, outer, beside, new Vector3(5f, 2f, 5f), new Vector3(5.2f, 2f, 5f) };
+            var openings = new HashSet<Vector3>(new[] { inner, outer });
+            Assert.AreEqual(2, ProbeQuality.ClosePairs(probes, .6f, openings, out int atOpenings), "an opening's probe and another kind are a pair as any");
+            Assert.AreEqual(1, atOpenings);
+            Assert.AreEqual(3, ProbeQuality.ClosePairs(probes, .6f));
+
+            var settings = new ProbeLayoutSettings();
+            var prepared = ProbeQuality.Prepare(probes, settings, UnityEditor.Lightmapping.Tetrahedralize, null, null, openings);
+            var report = ProbeQuality.Evaluate(prepared, new ProbeReceiver[0], null, null, settings);
+            Assert.AreEqual(2, report.ClosePairs);
+            Assert.AreEqual(1, report.OpeningPairs);
+            StringAssert.Contains("(1 more on the two sides of one opening", ProbeResultSummary.Quality(report));
+            StringAssert.DoesNotContain("one opening", ProbeResultSummary.Quality(new ProbeQualityReport { ClosePairs = 2 }));
+        }
+
+        [Test]
         public void ClosePairsAreCountedOnce()
         {
             var probes = new List<Vector3> { Vector3.zero, new Vector3(.5f, 0f, 0f), new Vector3(.55f, 0f, .1f), new Vector3(3f, 0f, 0f) };

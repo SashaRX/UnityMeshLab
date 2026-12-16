@@ -124,7 +124,11 @@ namespace SashaRX.UnityMeshLab
             $"{subject}, {quality.Probes} probes: of {quality.Players} places of the player {quality.PlayersOutside} outside the probes and "
             + $"{quality.PlayersLeaking} with light from behind a wall; of {quality.Objects} objects lit by the probes {quality.ObjectsOutside} outside the probes and "
             + $"{quality.ObjectsLeaking} with light from behind a wall; {quality.ProbesInColliders} probes in colliders{MovingObjects(quality)}; {quality.ClosePairs} pairs of probes closer than "
-            + $"{ProbeQualityReport.PairDistance:0.#} m.";
+            + $"{ProbeQualityReport.PairDistance:0.#} m{OpeningPairs(quality)}.";
+
+        // The close pairs at openings, said beside the pairs they are not counted with.
+        internal static string OpeningPairs(ProbeQualityReport quality) => quality.OpeningPairs == 0 ? ""
+            : $" ({quality.OpeningPairs} more on the two sides of one opening, put so on purpose)";
 
         // The probes at the centres of moving objects, said beside the probes in colliders they are not counted with.
         internal static string MovingObjects(ProbeQualityReport quality) => quality.ProbesInMovingObjects == 0 ? ""
