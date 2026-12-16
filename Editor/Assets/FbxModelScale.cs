@@ -318,6 +318,9 @@ namespace SashaRX.UnityMeshLab
             readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
             readonly List<(string what, double ms)> laps = new List<(string, double)>();
             double last;
+            readonly string what;
+
+            internal PlanTimings(string what = "Bake Scale") { this.what = what; }
 
             internal void Lap(string what)
             {
@@ -329,7 +332,7 @@ namespace SashaRX.UnityMeshLab
             internal void Report(string modelPath)
             {
                 if (clock.Elapsed.TotalMilliseconds < 50) return;
-                UvtLog.Info($"[reStruct] Bake Scale of '{System.IO.Path.GetFileName(modelPath)}': its checks took {clock.Elapsed.TotalMilliseconds:0} ms: "
+                UvtLog.Info($"[reStruct] {what} of '{System.IO.Path.GetFileName(modelPath)}': its checks took {clock.Elapsed.TotalMilliseconds:0} ms: "
                     + string.Join(", ", laps.Where(l => l.ms >= 1).OrderByDescending(l => l.ms).Select(l => $"{l.what} {l.ms:0} ms")));
             }
         }
