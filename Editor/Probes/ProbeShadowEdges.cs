@@ -22,7 +22,8 @@ namespace SashaRX.UnityMeshLab
         private const float TurnReach = 2f;
         // The edge at a probe's height is looked for in steps of this along the crossing's normal.
         private const float EdgeStep = .25f;
-        private const float MaxLean = 4f;
+        // The furthest the edge is looked for from the marked one (a sun 5° up moves it 11 m for a metre of height).
+        private const float MaxLean = 12f;
 
         internal struct Crossing
         {
@@ -206,7 +207,7 @@ namespace SashaRX.UnityMeshLab
         private static Vector3? At(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, Sun sun, Crossing crossing, bool shaded,
             float floor, float height, out int under)
         {
-            float lean = sun != null ? EdgeAt(sun, crossing, floor + height, Lean(settings, sun)) : 0f;
+            float lean = sun != null ? EdgeAt(sun, crossing, floor + height, Lean(settings, sun, height)) : 0f;
             under = Beside(surface, settings, crossing, shaded, lean);
             var point = surface.ColumnCenter(columnOf[under]);
             point.y = surface.Spans[under].floor + height;
@@ -214,11 +215,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         // How far the edge can stand from the marked one at a probe's height: the shadow's side leans as the sun's rays do.
-        private static float Lean(ProbeOutdoorSettings settings, Sun sun)
+        // The marked edge is the one at SunHeight: from there to the probe's height, along the sun's rays, and a metre more.
+        private static float Lean(ProbeOutdoorSettings settings, Sun sun, float height)
         {
             float flat = new Vector2(sun.towards.x, sun.towards.z).magnitude;
-            float rise = Mathf.Max(settings.SunHeight, settings.HighHeight) + .5f;
-            return Mathf.Min(MaxLean, sun.towards.y > 1e-3f ? rise * flat / sun.towards.y + .5f : MaxLean);
+            float rise = Mathf.Abs(height - settings.SunHeight);
+            return Mathf.Min(MaxLean, sun.towards.y > 1e-3f ? rise * flat / sun.towards.y + 1f : MaxLean);
         }
 
         // How far along the crossing's normal the sun gives way to the shadow at a height, the step nearest to the marked edge
