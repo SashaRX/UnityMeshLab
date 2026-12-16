@@ -546,7 +546,8 @@ namespace SashaRX.UnityMeshLab
                 outside.RoomBoxes.AddRange(found.Select(shape => shape.box));
                 openSpaceRules = openSpaceRules.WithAreas(outside);
             }
-            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes))
+            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes),
+                    Rules.Areas != null && Rules.Areas.HasVolume ? Rules.Areas.InVolume : (Func<Vector3, bool>)null)
                 : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
                     new Dictionary<string, List<Vector3>>());
             SetResult(null);
@@ -1572,7 +1573,9 @@ namespace SashaRX.UnityMeshLab
             if (surface == null)
                 return null;
             var region = surface.Region;
-            return point => point.x >= region.min.x && point.x <= region.max.x && point.z >= region.min.z && point.z <= region.max.z && !surface.InExcluded(point);
+            var interiors = openSpace.Outdoor.Scope?.Interiors?.Select(box => box.Grown(ProbeDraft.RoomBoxMargin)).ToList() ?? new List<ProbeTurnedBox>();
+            return point => point.x >= region.min.x && point.x <= region.max.x && point.z >= region.min.z && point.z <= region.max.z && !surface.InExcluded(point)
+                && !interiors.Any(box => box.Contains(point));
         }
 
         // Where the rooms were calculated: inside the calculation's volume (null: no volume, all of each room).

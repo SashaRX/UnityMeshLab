@@ -123,20 +123,24 @@ namespace SashaRX.UnityMeshLab
         public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<(Vector3 position, bool opening)>> replaced,
             Dictionary<string, List<Vector3>> neighbours) BesideRooms(
             IEnumerable<(string room, ProbeTurnedBox box)> rooms, Func<string, Vector3, string> resolveZone = null,
-            IEnumerable<ProbeTurnedBox> everyRoom = null)
+            IEnumerable<ProbeTurnedBox> everyRoom = null, Func<Vector3, bool> volume = null)
         {
             var list = rooms.ToList();
             var every = everyRoom?.ToList();
-            var halves = new[] { new Half(false, list, every), new Half(true, null, every) };
+            // volume: the calculation's volume, known before the run: a group's probe outside it stays, as Take will leave it.
+            var boxes = every?.Select(box => box.Grown(RoomBoxMargin)).ToList();
+            Func<Vector3, bool> outside = volume == null || boxes == null ? (Func<Vector3, bool>)null
+                : point => volume(point) && !boxes.Any(box => box.Contains(point));
+            var halves = new[] { new Half(false, list, every, volume), new Half(true, null, every, outside) };
             var stays = probes.Where(probe => halves.All(half => half.Keeps(probe, resolveZone))).ToList();
             var refused = stays.Select(probe => probe.position)
                 .Concat(stays.Where(probe => probe.origin == ProbeDraftOrigin.Moved).Select(probe => probe.generatedAt))
                 .Concat(deleted).ToList();
-            var others = new Half(true, null, every);
+            var others = new Half(true, null, every, outside);
             var replaced = new Dictionary<string, List<(Vector3 position, bool opening)>>();
             foreach (var room in list.Select(room => room.room).Distinct())
             {
-                var alone = new Half(false, list.Where(other => other.room == room), every);
+                var alone = new Half(false, list.Where(other => other.room == room), every, volume);
                 replaced[room] = probes.Where(probe => others.Keeps(probe, resolveZone) && !alone.Keeps(probe, resolveZone)
                     && !OfOpenSpace(probe.purpose, probe.zone)).Select(probe => (probe.position, ProbeRun.OpeningPurpose(probe.purpose))).ToList();
             }
@@ -178,7 +182,8 @@ namespace SashaRX.UnityMeshLab
                 if (_everyRoom == null)
                     return false;
                 if (openSpace)
-                    return !_everyRoom.Any(box => box.Contains(point)) && (_scope == null || _scope(point));
+                    // The open space's own scope knows the rooms it left out (a room it was opened into by selection is its own).
+                    return _scope != null ? _scope(point) : !_everyRoom.Any(box => box.Contains(point));
                 if (_scope != null && !_scope(point))
                     return false;
                 return taken != null ? taken.Any(calculated => calculated.box.Contains(point)) : _everyRoom.Any(box => box.Contains(point));
