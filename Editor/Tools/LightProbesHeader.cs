@@ -22,7 +22,10 @@ namespace SashaRX.UnityMeshLab
         void DrawHeader()
         {
             if (Event.current.type == EventType.Layout)
+            {
                 ReadHeader();
+                ReadNext();
+            }
             GUILayout.Space(UiTheme.RowGap);
             bool error = headerState == UiState.Error;
             using (new EditorGUILayout.HorizontalScope())
@@ -35,6 +38,7 @@ namespace SashaRX.UnityMeshLab
             if (error)
                 UiStatus.Message(UiState.Error, headerLine);
             GUILayout.Space(UiTheme.RowGap);
+            DrawNext();
         }
 
         void ReadHeader()
