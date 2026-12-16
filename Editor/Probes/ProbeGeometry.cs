@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.UnityMeshLab.FiniteValues;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -110,6 +111,7 @@ namespace SashaRX.UnityMeshLab
         // The sources met in the triangles, each once, and their span; read by a filter's table.
         private readonly int[] _sourceSet;
         private readonly int _firstSource, _lastSource;
+        private readonly Dictionary<int, bool> _closedSources = new Dictionary<int, bool>();
 
         // Built within the run, its cancel stops the build; a build that stopped is not kept, and a query after the run (the
         // result's index, asked by the tab once the run's token is cancelled) builds it whole.
@@ -164,6 +166,94 @@ namespace SashaRX.UnityMeshLab
             _sourceSet = new HashSet<int>(_sources).ToArray();
             _firstSource = _sourceSet.Length > 0 ? _sourceSet.Min() : 0;
             _lastSource = _sourceSet.Length > 0 ? _sourceSet.Max() : -1;
+        }
+
+        // Permission to escape a source needs a closed surface, not just a back-facing nearest triangle. The immutable
+        // index caches this only for sources that are asked about; its first query may build the managed tree. Exact
+        // position pairs join split vertices without welding cracks. Open, duplicate or inconsistently wound faces fail.
+        internal bool IsClosedSource(int source)
+        {
+            lock (_closedSources)
+            {
+                if (!_closedSources.TryGetValue(source, out bool closed))
+                {
+                    closed = CheckClosedSource(source);
+                    _closedSources.Add(source, closed);
+                }
+                return closed;
+            }
+        }
+
+        private bool CheckClosedSource(int source)
+        {
+            var tree = Tree;
+            var vertices = tree.Vertices;
+            var indices = tree.Triangles;
+            var edges = new Dictionary<(Vector3 from, Vector3 to), int>();
+            var faces = new List<int>();
+            for (int triangle = 0; triangle < _sources.Length; triangle++)
+            {
+                if (_sources[triangle] != source)
+                    continue;
+                int at = triangle * 3;
+                var a = vertices[indices[at]];
+                var b = vertices[indices[at + 1]];
+                var c = vertices[indices[at + 2]];
+                if (!Finite(a) || !Finite(b) || !Finite(c) || a.Equals(b) || b.Equals(c) || c.Equals(a))
+                    return false;
+                // Tuple/Vector3.Equals compares exact components; Vector3.operator== would hide small open cracks.
+                int face = faces.Count;
+                if (!edges.TryAdd((a, b), face) || !edges.TryAdd((b, c), face) || !edges.TryAdd((c, a), face))
+                    return false;
+                faces.Add(triangle);
+            }
+            if (faces.Count == 0)
+                return false;
+            var parent = Enumerable.Range(0, faces.Count).ToArray();
+            int Component(int face)
+            {
+                while (parent[face] != face)
+                {
+                    parent[face] = parent[parent[face]];
+                    face = parent[face];
+                }
+                return face;
+            }
+            foreach (var edge in edges)
+            {
+                if (!edges.TryGetValue((edge.Key.to, edge.Key.from), out int reverse))
+                    return false;
+                int one = Component(edge.Value), other = Component(reverse);
+                if (one != other)
+                    parent[other] = one;
+            }
+            var seen = new bool[faces.Count];
+            var origins = new Vector3[faces.Count];
+            var volumes = new double[faces.Count];
+            for (int face = 0; face < faces.Count; face++)
+            {
+                int component = Component(face);
+                int at = faces[face] * 3;
+                var a = vertices[indices[at]];
+                var b = vertices[indices[at + 1]];
+                var c = vertices[indices[at + 2]];
+                if (!seen[component])
+                {
+                    seen[component] = true;
+                    origins[component] = a;
+                }
+                // Six times signed volume, relative to a component vertex to avoid cancellation at large world positions.
+                var origin = origins[component];
+                double ax = (double)a.x - origin.x, ay = (double)a.y - origin.y, az = (double)a.z - origin.z;
+                double bx = (double)b.x - origin.x, by = (double)b.y - origin.y, bz = (double)b.z - origin.z;
+                double cx = (double)c.x - origin.x, cy = (double)c.y - origin.y, cz = (double)c.z - origin.z;
+                volumes[component] += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+            }
+            // A separate closed box must not lend its volume to a flat, two-sided wall in the same source.
+            for (int component = 0; component < faces.Count; component++)
+                if (seen[component] && (!Finite(volumes[component]) || volumes[component] == 0d))
+                    return false;
+            return true;
         }
 
         // A filter's verdict per source of this index, from the first source (null: the span is too wide).
