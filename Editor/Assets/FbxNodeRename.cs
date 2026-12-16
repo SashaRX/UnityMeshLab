@@ -896,7 +896,7 @@ namespace SashaRX.UnityMeshLab
             // A positive walk stops at its first use. Keep that object so a removed reference cannot leave a sticky true.
             readonly Dictionary<int, Transform> witnesses = new Dictionary<int, Transform>();
             // Counts whole-scene walks, not incremental checks (also used by the regression tests).
-            internal int sceneWalks;
+            internal int SceneWalks { get; private set; }
             SceneWalk checking;
 
             internal Project(string modelPath) { this.modelPath = modelPath; }
@@ -993,8 +993,15 @@ namespace SashaRX.UnityMeshLab
             internal bool ReadNow(Scene scene)
             {
                 using var check = CheckScene(scene, false);
-                while (check.MoveNext()) { }
+                while (check.MoveNext())
+                    continue;
                 return scenes.TryGetValue(scene.handle, out bool held) ? held : SceneWalk.Holds(scene, modelPath);
+            }
+
+            static Transform TransformOf(UnityEngine.Object obj)
+            {
+                if (obj is Component c) return c.transform;
+                return obj is GameObject go ? go.transform : null;
             }
 
             List<Transform> ChangedObjects(Scene scene, bool held)
@@ -1006,8 +1013,7 @@ namespace SashaRX.UnityMeshLab
                     touched.Remove(scene.handle);
                     foreach (int id in ids)
                     {
-                        var obj = EditorUtility.InstanceIDToObject(id);
-                        var t = obj is Component c ? c.transform : obj is GameObject go ? go.transform : null;
+                        var t = TransformOf(EditorUtility.InstanceIDToObject(id));
                         if (t != null && t.gameObject.scene.handle == scene.handle) objects.Add(t);
                     }
                 }
@@ -1072,9 +1078,24 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!watching) return;
                 watching = false;
-                ObjectChangeEvents.changesPublished -= Changed;
-                Undo.postprocessModifications -= Modified;
-                Undo.undoRedoPerformed -= Invalidate;
+                Watch(this, false);
+            }
+
+            // The editor's notices of object changes, recorded property edits and Undo/Redo, taken or given back.
+            static void Watch(Project project, bool on)
+            {
+                if (on)
+                {
+                    ObjectChangeEvents.changesPublished += project.Changed;
+                    Undo.postprocessModifications += project.Modified;
+                    Undo.undoRedoPerformed += project.Invalidate;
+                }
+                else
+                {
+                    ObjectChangeEvents.changesPublished -= project.Changed;
+                    Undo.postprocessModifications -= project.Modified;
+                    Undo.undoRedoPerformed -= project.Invalidate;
+                }
             }
 
             internal IDisposable Use() => new Scope(this);
@@ -1102,9 +1123,7 @@ namespace SashaRX.UnityMeshLab
                 if (!watching)
                 {
                     watching = true;
-                    ObjectChangeEvents.changesPublished += Changed;
-                    Undo.postprocessModifications += Modified;
-                    Undo.undoRedoPerformed += Invalidate;
+                    Watch(this, true);
                 }
                 Undo.FlushUndoRecordObjects();
                 int count = SceneManager.sceneCount;
@@ -1143,7 +1162,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 // A first walk, structural change, or the loss of the only known use. No repeat walk for property noise.
                 touched.Remove(scene.handle);
-                sceneWalks++;
+                SceneWalks++;
                 using var walk = new SceneWalk(scene, modelPath);
                 using (var read = Read(scene, walk, before, sliced))
                     while (read.MoveNext()) yield return read.Current;
@@ -1217,7 +1236,8 @@ namespace SashaRX.UnityMeshLab
             internal Transform witness;
             Transform visiting;
             Component reading;
-            bool readingChanged;
+            // The component whose properties changed while it was read: its iterator is not resumed.
+            Component retired;
             IEnumerator<bool> scan;
 
             internal SceneWalk(Scene scene, string modelPath)
@@ -1266,7 +1286,7 @@ namespace SashaRX.UnityMeshLab
             internal void PropertyChanged(int instanceId)
             {
                 if (reading != null && (reading.GetInstanceID() == instanceId || reading.gameObject.GetInstanceID() == instanceId))
-                    readingChanged = true;
+                    retired = reading;
             }
 
             // A single GameObject can have a large hierarchy or a serialized array of references. Yield within it,
@@ -1290,7 +1310,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (var component in components)
                     {
                         reading = component;
-                        readingChanged = false;
+                        retired = null;
                         try
                         {
                             using var references = Refers(component);
@@ -1298,7 +1318,7 @@ namespace SashaRX.UnityMeshLab
                             {
                                 yield return references.Current;
                                 // Before MoveNext resumes Refers (including its saved SerializedProperty).
-                                if (readingChanged) break;
+                                if (ReferenceEquals(retired, component)) break;
                             }
                         }
                         finally { reading = null; }

@@ -202,7 +202,7 @@ namespace SashaRX.UnityMeshLab.Tests
             yield return ReferenceFrames(2);
             using var cache = new ReferenceSceneCache(model);
             yield return cache.Walk();
-            Assert.AreEqual(false, cache.Answer(scene));
+            Assert.That(cache.Answer(scene), Is.False);
 
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
@@ -211,13 +211,13 @@ namespace SashaRX.UnityMeshLab.Tests
             filter.sharedMesh = removedMesh;
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(group);
-            Assert.AreEqual(true, cache.Answer(scene),
+            Assert.That(cache.Answer(scene), Is.True,
                 "The flushed recorded edit must be visible before ObjectChangeEvents publishes on the next update.");
 
             Undo.PerformUndo();
             Assert.IsNull(filter.sharedMesh);
             yield return cache.Walk();
-            Assert.AreEqual(false, cache.Answer(scene));
+            Assert.That(cache.Answer(scene), Is.False);
 
             // Redo and Apply deliberately share an editor tick. Neither a yield nor a manually published stream
             // can invalidate the negative answer for the writer; Undo.undoRedoPerformed must do so.
@@ -294,7 +294,7 @@ namespace SashaRX.UnityMeshLab.Tests
             yield return ReferenceFrames(2);
             using var cache = new ReferenceSceneCache(model);
             yield return cache.Walk();
-            Assert.AreEqual(false, cache.Answer(scene));
+            Assert.That(cache.Answer(scene), Is.False);
             int fullWalks = cache.FullWalks;
             Assert.Greater(fullWalks, 0, "The baseline must include a real scene walk.");
 
@@ -314,7 +314,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.AreEqual(0, changes.StructuralEvents);
                 }
                 yield return cache.Walk();
-                Assert.AreEqual(false, cache.Answer(scene));
+                Assert.That(cache.Answer(scene), Is.False);
                 Assert.AreEqual(fullWalks, cache.FullWalks,
                     "300 changed components must be handled as deltas, not restart the full level walk (round " + round + ").");
             }
@@ -570,7 +570,7 @@ namespace SashaRX.UnityMeshLab.Tests
             object Call(string name, params object[] args) => type.GetMethod(name, Methods).Invoke(cache, args);
             internal bool? Answer(Scene scene) => (bool?)Call("Answer", scene);
             internal IDisposable Use() => (IDisposable)Call("Use");
-            internal int FullWalks => (int)type.GetField("sceneWalks", Methods).GetValue(cache);
+            internal int FullWalks => (int)type.GetProperty("SceneWalks", Methods).GetValue(cache);
             internal IEnumerator Walk()
             {
                 using var walk = (IEnumerator<float>)Call("CheckScenes");

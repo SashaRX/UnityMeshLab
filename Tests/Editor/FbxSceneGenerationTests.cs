@@ -98,7 +98,7 @@ namespace SashaRX.UnityMeshLab.Tests
             project.LocalChange(changed);
 
             Assert.IsNull(project.Answer(changed), "A structural edit needs a fresh walk of that scene.");
-            Assert.AreEqual(false, project.Answer(untouched), "Another scene's completed answer stays valid.");
+            Assert.That(project.Answer(untouched), Is.False, "Another scene's completed answer stays valid.");
             Assert.AreEqual(before, project.Generation(untouched));
         }
 
@@ -153,7 +153,7 @@ namespace SashaRX.UnityMeshLab.Tests
             project.SetActiveWalk(null);
             project.RememberNegative(scene); // The interrupted object's fresh inspection is still pending.
 
-            Assert.AreEqual(true, project.Answer(scene),
+            Assert.That(project.Answer(scene), Is.True,
                 "The queued object must be inspected with a new SerializedObject before the negative answer is used.");
             Assert.AreSame(mesh, fixture.slots.Single().asset);
         }
