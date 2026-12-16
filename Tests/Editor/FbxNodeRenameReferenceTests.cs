@@ -237,33 +237,42 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var scene = ReferenceScene(ReferenceKind.Filter, out var component, out _);
             SaveReferenceVariant();
-            var marker = SidecarStore.LoadOrCreate(model);
+            // An asset of its own marks the final save: the model's sidecar may be replaced or dropped by the change's
+            // own stages, and an object left behind by that would never reach the save.
+            string markerPath = folder + "/FinalSaveMarker.asset";
+            AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<Uv2DataAsset>(), markerPath);
+            AssetDatabase.SaveAssets();
             var before = SavedFiles();
             var removedMesh = MeshNamed("Pin");
             var meshId = Identity(removedMesh);
             int plans = 0, saves = 0;
+            bool secondPlanDone = false;
             try
             {
                 var outcome = HierarchyAfterWorker(() =>
                 {
                     var result = FbxNodeRename.ApplyHierarchy(model, RemoveHolder(), null, true);
                     plans++;
+                    if (plans == 2) secondPlanDone = result.Done;
                     if (plans == 2 && result.Done)
                     {
                         // All saving done inside either plan has already completed. Only Running.Commit's final
-                        // SaveAssets can consume this callback. The sidecar content itself is unchanged.
-                        FbxReferenceSaveHook.Arm(SidecarStore.PathFor(model), () =>
+                        // SaveAssets can consume this callback. The marker's change is real, so that save writes it.
+                        FbxReferenceSaveHook.Arm(markerPath, () =>
                         {
                             saves++;
                             Undo.RecordObject(component, "Assign a reference from the final asset-save callback");
                             ((MeshFilter)component).sharedMesh = removedMesh;
                         });
+                        var marker = AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(markerPath);
+                        marker.collisionAtRoot.Add("final save");
                         EditorUtility.SetDirty(marker);
                     }
                     return result;
                 }, () => { });
 
                 Assert.AreEqual(2, plans);
+                Assert.IsTrue(secondPlanDone, "The plan made again before the write passed its checks");
                 Assert.AreEqual(1, saves, "The real OnWillSaveAssets callback ran exactly at the final save boundary.");
                 Assert.IsFalse(outcome.Done);
                 StringAssert.Contains("unsaved changes", outcome.refusal);
