@@ -139,6 +139,86 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { new Vector3(21f, 1f, 1f) }, neighbours["B"]);
         }
 
+        // Many rooms taken at once: each probe is asked once for all of them (the rooms times the probes times the boxes held
+        // the editor 6.5 s at a Calculate on Level_Plan). What goes with a room is what a calculation of that room alone says.
+        [Test]
+        public void TheProbesThatGoWithEachOfManyRoomsAreThoseEachRoomAloneTakes()
+        {
+            var random = new System.Random(7);
+            float Next(float from, float to) => from + (float)random.NextDouble() * (to - from);
+            // A row of rooms wall to wall, every third turned, and two rooms left out of the calculation.
+            var all = new List<(string room, ProbeTurnedBox box)>();
+            for (int i = 0; i < 14; i++)
+                all.Add((room: "R" + i, box: new ProbeTurnedBox(new Vector3(i * 6f, 1.5f, i % 2 * 5f), new Vector3(6f, 3f, 5f), i % 3 == 0 ? 20f : 0f)));
+            // One room in two boxes.
+            all.Add((room: "R3", box: new ProbeTurnedBox(new Vector3(18f, 1.5f, 11f), new Vector3(4f, 3f, 4f))));
+            var taken = all.Where(room => room.room != "R5" && room.room != "R9").ToList();
+            var every = all.Select(room => room.box).ToList();
+            var draft = Draft();
+            var imported = Enumerable.Range(0, 300).Select(_ => new Vector3(Next(-6f, 90f), Next(.2f, 2.8f), Next(-6f, 16f))).ToArray();
+            draft.Import(Group("Group_ManyRoomsTest", Vector3.zero, imported));
+            draft.TogglePin(new[] { 3, 17 });
+            for (int i = 0; i < 200; i++)
+            {
+                var at = new Vector3(Next(-6f, 90f), Next(.2f, 2.8f), Next(-6f, 16f));
+                string zone = i % 5 == 0 ? null : "R" + random.Next(0, 14);
+                draft.probes.Add(new ProbeDraftEntry
+                {
+                    position = at, generatedAt = at, zone = zone,
+                    purpose = zone == null ? ProbeCandidatePurpose.OutdoorLow : i % 7 == 0 ? ProbeCandidatePurpose.PortalLow : ProbeCandidatePurpose.Corner,
+                    origin = i % 11 == 0 ? ProbeDraftOrigin.Added : ProbeDraftOrigin.Generated,
+                });
+            }
+            System.Func<Vector3, bool> volume = point => point.x < 70f;
+
+            var together = draft.BesideRooms(taken, everyRoom: every, volume: volume);
+
+            CollectionAssert.AreEquivalent(taken.Select(room => room.room).Distinct(), together.replaced.Keys);
+            int gone = 0;
+            foreach (string room in together.replaced.Keys)
+            {
+                var alone = draft.BesideRooms(taken.Where(other => other.room == room), everyRoom: every, volume: volume);
+                CollectionAssert.AreEqual(alone.replaced[room], together.replaced[room], room);
+                gone += together.replaced[room].Count;
+            }
+            Assert.Greater(gone, 50, "the rooms take probes out");
+            // What stays is what every room's own calculation leaves.
+            var leaves = new HashSet<Vector3>(together.replaced.Values.SelectMany(list => list).Select(probe => probe.position));
+            Assert.IsFalse(together.kept.Any(probe => leaves.Contains(probe.position)));
+            Assert.Greater(together.kept.Count, 20);
+        }
+
+        // The boxes filed by cells answer as a walk over all of them: straight, turned, one as large as a level.
+        [Test]
+        public void TheBoxSetAnswersAsAWalkOverEveryBox()
+        {
+            var random = new System.Random(11);
+            float Next(float from, float to) => from + (float)random.NextDouble() * (to - from);
+            var boxes = new List<ProbeTurnedBox>();
+            for (int i = 0; i < 120; i++)
+                boxes.Add(new ProbeTurnedBox(new Vector3(Next(-200f, 200f), Next(-5f, 5f), Next(-200f, 200f)),
+                    new Vector3(Next(1f, 40f), Next(2f, 8f), Next(1f, 40f)), i % 2 == 0 ? Next(-180f, 180f) : 0f));
+            boxes.Insert(40, new ProbeTurnedBox(Vector3.zero, new Vector3(50000f, 6f, 50000f), 30f));
+            boxes.Add(new ProbeTurnedBox(new Vector3(-37f, 0f, 55f), Vector3.zero));
+            var set = new ProbeBoxSet(boxes);
+            var holding = new List<int>();
+            int inSome = 0;
+            for (int i = 0; i < 4000; i++)
+            {
+                var point = new Vector3(Next(-260f, 260f), Next(-7f, 7f), Next(-260f, 260f));
+                var expected = Enumerable.Range(0, boxes.Count).Where(index => boxes[index].Contains(point)).ToList();
+                holding.Clear();
+                set.All(point, holding);
+                CollectionAssert.AreEquivalent(expected, holding);
+                Assert.AreEqual(expected.Count > 0 ? expected[0] : -1, set.First(point));
+                Assert.AreEqual(expected.Count > 0, set.Any(point));
+                if (expected.Count > 1)
+                    inSome++;
+            }
+            Assert.Greater(inSome, 100);
+            Assert.IsFalse(new ProbeBoxSet(new List<ProbeTurnedBox>()).Any(Vector3.zero));
+        }
+
         // An open space calculated alone is checked with the probes the draft will hold beside its result: not with a group's
         // probe out in the open, which Take Result takes out (a result measured with it is not the set left after).
         [Test]

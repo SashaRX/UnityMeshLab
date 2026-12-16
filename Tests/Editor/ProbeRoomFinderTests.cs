@@ -131,6 +131,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Found room 2", LightProbesTool.BoxRoomAt(rooms, "Found room 2", new Vector3(0f, 1f, 3.5f)), "in the second box of its shape");
             Assert.AreEqual("Found room 1", LightProbesTool.BoxRoomAt(rooms, null, new Vector3(10f, 1f, 1f)));
             Assert.IsNull(LightProbesTool.BoxRoomAt(rooms, "Found room 1", new Vector3(30f, 1f, 0f)), "in no room: the caller keeps the stored name");
+            // By cells, as the draft's resolver asks: the same answers.
+            var set = new ProbeBoxSet(rooms.Select(room => room.box).ToList());
+            var holding = new List<int>();
+            foreach (string stored in new[] { "Found room 1", "Found room 2", null, "Found room 9" })
+                foreach (var point in new[] { new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 3.5f), new Vector3(10f, 1f, 1f), new Vector3(30f, 1f, 0f) })
+                    Assert.AreEqual(LightProbesTool.BoxRoomAt(rooms, stored, point), LightProbesTool.BoxRoomAt(rooms, set, holding, stored, point), $"{stored} at {point}");
             Assert.IsTrue(LightProbesTool.IsFoundRoomName("Found room 3 (2)"));
             Assert.IsFalse(LightProbesTool.IsFoundRoomName("Area_Kitchen"));
         }
