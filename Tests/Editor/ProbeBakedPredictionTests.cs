@@ -137,6 +137,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheProbesByValueLeaveOutTheHullAndTheDarkAndPutTheOneThatHoldsMostLastOrFirst()
+        {
+            var positions = Lattice();
+            int lamp = Enumerable.Range(0, positions.Length).First(index => (positions[index] - new Vector3(2f, 2f, 2f)).magnitude < .2f);
+            var measurement = Measure(positions, positions.Select((position, index) => index == lamp ? Warm() : Lit(1f)).ToArray());
+
+            var least = ProbeBakedPrediction.ByValue(measurement);
+            var most = ProbeBakedPrediction.ByValue(measurement, mostFirst: true);
+
+            Assert.That(least, Is.Not.Empty);
+            Assert.That(least.Select(probe => probe.error), Has.None.EqualTo(float.PositiveInfinity), "a probe on the hull has no value to order by");
+            Assert.That(least.Select(probe => probe.Value), Is.Ordered);
+            Assert.That(most.Select(probe => probe.Value), Is.Ordered.Descending);
+            Assert.That(most[0].Value, Is.EqualTo(least[least.Count - 1].Value));
+            Assert.That(most.Take(1 + measurement.neighbours[lamp].Count).Select(probe => probe.index), Has.Member(lamp), "the lamp's probe is among the ones that hold most");
+            Assert.That(ProbeBakedPrediction.ByValue(measurement, of: probe => probe.index == lamp).Select(probe => probe.index), Is.EqualTo(new[] { lamp }));
+            Assert.That(ProbeBakedPrediction.ValuePercentile(measurement, 1f), Is.EqualTo(most[0].Value));
+            Assert.That(ProbeBakedPrediction.ValuePercentile(measurement, 0f), Is.EqualTo(least[0].Value));
+        }
+
+        [Test]
         public void ADarkPlaceHasNoColourToTell()
         {
             Assert.AreEqual(0f, ProbeBakedPrediction.ColourDifference(new Vector3(.004f, 0f, 0f), new Vector3(0f, 0f, .004f)));
