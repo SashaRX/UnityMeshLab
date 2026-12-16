@@ -1459,9 +1459,8 @@ namespace SashaRX.UnityMeshLab
         internal void DraftChanged()
         {
             draftSelection.RemoveAll(index => index < 0 || index >= draft.probes.Count);
-            // A change of a draft this session saw no write of: it is not in a group.
-            if (!ReferenceEquals(writtenDraft, draft))
-                DraftIsNotWritten();
+            // A change of the draft is not in a group until Write (or Load Group, which calls this first) says so.
+            DraftIsNotWritten();
             // One write per editor tick, not one per drag frame.
             if (!saveScheduled)
             {
@@ -1681,7 +1680,6 @@ namespace SashaRX.UnityMeshLab
                 + (replaced > 0 ? $" {MeshValidation.Plural(replaced, Probe, Probes)} opened from a group gave way to them where the calculation worked (pin a probe to keep it)." : ""), false);
             state.step = (int)Step.Draft;
             DraftChanged();
-            DraftIsNotWritten();
         }
 
         // ── The draft in the tab ──

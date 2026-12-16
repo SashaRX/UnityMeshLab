@@ -2,6 +2,7 @@
 // Calculate, the result into the Draft, the draft written to a group, a bake in Unity, the bake checked and the draft refined
 // from it. LightProbesNext decides the line from a few facts (pure, tested); the tab reads the facts and draws it.
 
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -73,10 +74,10 @@ namespace SashaRX.UnityMeshLab
 
     internal sealed partial class LightProbesTool
     {
-        // The draft as it was last written to a group or loaded from one: a change after it is not in the group yet. Known
-        // for this session only; a draft of a session before is taken as written.
-        ProbeDraft writtenDraft;
-        int writtenVersion;
+        // The scenes whose draft changed since it was last written to a group or loaded from one: the change is not in the
+        // group yet. By scene, not by the draft's object: leaving the tab releases the draft and coming back loads a new one.
+        // Known for this session only; a draft of a session before is taken as written until it changes.
+        static readonly HashSet<string> UnwrittenDrafts = new HashSet<string>(System.StringComparer.Ordinal);
 
         // Read once a frame on Layout, as the header's line is.
         LightProbesNext.Kind next;
@@ -84,15 +85,14 @@ namespace SashaRX.UnityMeshLab
 
         void DraftIsWritten()
         {
-            writtenDraft = draft;
-            writtenVersion = draft != null ? draft.version : 0;
+            if (draft != null)
+                UnwrittenDrafts.Remove(draft.scenePath ?? "");
         }
 
-        // A result taken into the draft is not in a group, also in a session that saw no write of this draft.
         void DraftIsNotWritten()
         {
-            writtenDraft = draft;
-            writtenVersion = -1;
+            if (draft != null)
+                UnwrittenDrafts.Add(draft.scenePath ?? "");
         }
 
         void ReadNext()
@@ -105,7 +105,7 @@ namespace SashaRX.UnityMeshLab
                 canTake = CanTakeResult,
                 taken = result != null && draft != null && draft.takenResultId == result.Id,
                 draftProbes = draft != null ? draft.probes.Count : 0,
-                unwritten = draft != null && ReferenceEquals(writtenDraft, draft) && writtenVersion != draft.version,
+                unwritten = draft != null && UnwrittenDrafts.Contains(draft.scenePath ?? ""),
                 writtenAfterBake = WrittenAfterBake,
                 baked = BakedCount,
                 darkLooked = dark != null,
