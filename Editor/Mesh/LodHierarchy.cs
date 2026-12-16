@@ -238,7 +238,9 @@ namespace SashaRX.UnityMeshLab
             var groupIsChain = new HashSet<LODGroup>(nestedGroup.Where(kv => !IsLodNamed(kv.Key, root)).Select(kv => kv.Value));
 
             var chains = new List<SortedDictionary<int, List<Renderer>>>();
-            var chainByName = new Dictionary<string, SortedDictionary<int, List<Renderer>>>(StringComparer.OrdinalIgnoreCase);
+            // By name within its owner (OwnerOf): two prefab instances' Body_LOD0 are two chains, while a model's
+            // level containers (LOD0/Body_LOD0, LOD1/Body_LOD1) still make one.
+            var chainByName = new Dictionary<(Transform, string), SortedDictionary<int, List<Renderer>>>(new OwnerNameComparer());
             var chainByGroup = new Dictionary<LODGroup, SortedDictionary<int, List<Renderer>>>();
             SortedDictionary<int, List<Renderer>> Of<TKey>(Dictionary<TKey, SortedDictionary<int, List<Renderer>>> by, TKey key)
             {
@@ -257,7 +259,7 @@ namespace SashaRX.UnityMeshLab
                 if (IsLodNamed(r, root))
                 {
                     MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod);
-                    Add(groupIsChain.Contains(g) ? Of(chainByGroup, g) : Of(chainByName, key), lod, r);
+                    Add(groupIsChain.Contains(g) ? Of(chainByGroup, g) : Of(chainByName, (OwnerOf(r.transform, root.transform), key)), lod, r);
                 }
                 else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
                 {
@@ -266,7 +268,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 else if (r.transform == root.transform || named.Contains((r.transform.parent, key)))
                 {
-                    Add(Of(chainByName, key), 0, r);
+                    Add(Of(chainByName, (OwnerOf(r.transform, root.transform), key)), 0, r);
                 }
                 else
                 {
@@ -274,6 +276,24 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             return chains;
+        }
+
+        // The object a renderer's LOD chain belongs to: the nearest prefab instance or LODGroup between it and
+        // the root (a model of its own put under the root), else the root.
+        static Transform OwnerOf(Transform t, Transform root)
+        {
+            for (var p = t.parent; p != null && p != root; p = p.parent)
+                if (PrefabUtility.IsOutermostPrefabInstanceRoot(p.gameObject) || p.GetComponent<LODGroup>() != null) return p;
+            return root;
+        }
+
+        sealed class OwnerNameComparer : IEqualityComparer<(Transform owner, string name)>
+        {
+            public bool Equals((Transform owner, string name) a, (Transform owner, string name) b) =>
+                a.owner == b.owner && StringComparer.OrdinalIgnoreCase.Equals(a.name, b.name);
+
+            public int GetHashCode((Transform owner, string name) k) =>
+                (k.owner != null ? k.owner.GetInstanceID() : 0) * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(k.name ?? "");
         }
 
         // A renderer below the root whose node name carries a LOD index.

@@ -333,6 +333,43 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CreateByNameKeepsChainsOfTheSameNameInTwoReplacedGroupsApart()
+        {
+            var root = Node("Yard", null);
+            for (int i = 0; i < 4; i++) Node("Frame_LOD" + i, root.transform, Tris(1));
+            var a = Node("A", root.transform);
+            var a0 = Node("Body_LOD0", a.transform, Tris(2)).GetComponent<Renderer>();
+            var a1 = Node("Body_LOD1", a.transform, Tris(1)).GetComponent<Renderer>();
+            a.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { a0 }), new LOD(.2f, new[] { a1 }) });
+            var b = Node("B", root.transform);
+            var b1 = Node("Body_LOD1", b.transform, Tris(2)).GetComponent<Renderer>();
+            var b2 = Node("Body_LOD2", b.transform, Tris(1)).GetComponent<Renderer>();
+            b.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { b1 }), new LOD(.2f, new[] { b2 }) });
+
+            LodHierarchy.CreateByName(root, false, out _, out _, out _, out int shortChains, out int off);
+            Assert.AreEqual(2, shortChains, "A's Body and B's Body are two chains");
+            Assert.AreEqual(2, off);
+            Assert.IsTrue(a0.enabled && !a1.enabled, "A keeps its LOD0");
+            Assert.IsTrue(b1.enabled && !b2.enabled, "B keeps its own first level, LOD1");
+        }
+
+        [Test]
+        public void CreateByNameJoinsAChainAcrossLevelContainers()
+        {
+            var root = Node("Bench", null);
+            var near = Node("LOD0", root.transform);
+            var far = Node("LOD1", root.transform);
+            var frame0 = Node("Frame_LOD0", near.transform, Tris(2)).GetComponent<Renderer>();
+            var frame1 = Node("Frame_LOD1", far.transform, Tris(1)).GetComponent<Renderer>();
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out _, out int shortChains, out _).GetLODs();
+            Assert.AreEqual(2, levels);
+            Assert.AreEqual(0, shortChains, "Frame under LOD0 and under LOD1 is one chain");
+            CollectionAssert.AreEqual(new[] { frame0 }, lods[0].renderers);
+            CollectionAssert.AreEqual(new[] { frame1 }, lods[1].renderers);
+        }
+
+        [Test]
         public void CreateByNameClosesGapsEveryChainShares()
         {
             var root = Node("Lamp", null);
