@@ -1,6 +1,7 @@
 // UiFields.cs — a tab's settings at fixed widths: a 150 px label, then a 64 px number
 // or a 180 px slider, popup, text or object field, and free space after it. A field
-// never stretches to the window, so a row reads the same at 800 and at 1900 px.
+// never stretches to the window, so a row reads the same at 800 and at 1900 px. A
+// check box whose label is longer than the label column moves right of its words.
 //
 // Every field takes its tooltip: the explanation of a setting lives there, not in a
 // box under it.
@@ -98,7 +99,11 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Label(label, tooltip);
+                // A box's label longer than the label column takes its own width: the box follows it, never cuts
+                // its words ("Meshes without LODs in e…"); a short one keeps the column, its box in line with the fields.
+                GUIContent content = UiContent.Temp(label, tooltip);
+                float width = Mathf.Max(UiTheme.LabelWidth, GUI.skin.label.CalcSize(content).x);
+                GUILayout.Label(content, GUILayout.Width(width));
                 value = Box(value);
                 GUILayout.FlexibleSpace();
             }
