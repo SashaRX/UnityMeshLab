@@ -552,7 +552,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 draft.probes[index].origin = ProbeDraftOrigin.Generated;
                 draft.probes[index].purpose = ProbeCandidatePurpose.MovingCentre;
-                draft.probes[index].reason = ProbeMovingCentres.CentreReason + " Door";
+                draft.probes[index].reason = "The centre of Door, a moving object lit by the probes";
             }
 
             var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), null, null, Model, Open);
