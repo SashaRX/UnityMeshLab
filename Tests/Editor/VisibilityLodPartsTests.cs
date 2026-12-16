@@ -147,6 +147,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ALaterLodMeshSelectedFindsItsPart()
+        {
+            var results = Listed(Settings()).Select(Result).ToList();
+
+            var held = VisibilityTool.HeldAt(VisibilityTool.ByObject(results), back1.transform);
+
+            CollectionAssert.AreEqual(new[] { results[2] }, held, "The back's mesh of the next LOD is the back's.");
+        }
+
+        [Test]
+        public void ALaterLodMeshUnderAnotherPartsObjectStillFindsItsOwnPart()
+        {
+            // The back's next LOD sits under the body's object, which is an object of the list itself and holds no mesh of
+            // the back: the walk goes on to the LODGroup's root.
+            back1.transform.SetParent(body0.transform, false);
+            var results = Listed(Settings()).Select(Result).ToList();
+
+            var held = VisibilityTool.HeldAt(VisibilityTool.ByObject(results), back1.transform);
+
+            CollectionAssert.AreEqual(new[] { results[2] }, held);
+        }
+
+        [Test]
         public void APartTurnsOffAloneInEveryLod()
         {
             var tool = Tool(out var results);

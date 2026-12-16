@@ -39,7 +39,7 @@ namespace SashaRX.UnityMeshLab
         {
             // Variants saved, and existing ones of the same prefab without the same meshes that were used as they are.
             public int saved, reused;
-            // Scene instances swapped to a variant, and the renderers that are gone from them.
+            // Scene instances swapped to a variant, and the renderers that are gone from them (not the ones only turned off).
             public int instances, renderers;
             // Hidden renderers left alone: in no prefab (a scene's own object, an object added to an instance).
             public int notInPrefab;
@@ -47,6 +47,13 @@ namespace SashaRX.UnityMeshLab
             public int turnedOff;
             public readonly List<string> paths = new List<string>();
             public readonly List<string> problems = new List<string>();
+
+            /// <summary>Instances swapped to one variant that lost <paramref name="removed"/> renderers, <paramref name="turnedOff"/> of them only turned off.</summary>
+            public void Swapped(int swapped, int removed, int turnedOff)
+            {
+                instances += swapped;
+                renderers += swapped * Math.Max(0, removed - turnedOff);
+            }
 
             public string Words()
             {
@@ -154,18 +161,18 @@ namespace SashaRX.UnityMeshLab
             if (!item.sourcePath.StartsWith("Assets/", StringComparison.Ordinal))
                 throw new InvalidOperationException("the prefab is in a package, where no variant can be saved beside it.");
             string path = PathFor(item, out var variant);
+            // A variant used again is one without every one of these renderers (Without): none of them is only turned off.
+            int turnedOff = 0;
             if (variant != null) report.reused++;
             else
             {
-                variant = Build(item, path, out int turnedOff);
+                variant = Build(item, path, out turnedOff);
                 report.saved++;
                 report.turnedOff += turnedOff;
-                UvtLog.Info($"[Visibility] Saved '{path}': '{item.sourcePath}' without {item.remove.Count} hidden mesh(es).");
+                UvtLog.Info($"[Visibility] Saved '{path}': '{item.sourcePath}' without {item.remove.Count - turnedOff} hidden mesh(es).");
             }
             report.paths.Add(path);
-            int swapped = VariantExportPipeline.UseVariant(item.instances, variant);
-            report.instances += swapped;
-            report.renderers += swapped * item.remove.Count;
+            report.Swapped(VariantExportPipeline.UseVariant(item.instances, variant), item.remove.Count, turnedOff);
         }
 
         /// <summary>
@@ -291,7 +298,9 @@ namespace SashaRX.UnityMeshLab
         {
             var go = renderer.gameObject;
             var filter = renderer is MeshRenderer ? go.GetComponent<MeshFilter>() : null;
-            UnityEngine.Object.DestroyImmediate(renderer);
+            // Asked first, so Unity does not log an error for a renderer it refuses to destroy; one it still refuses (a
+            // built-in component's need, which no attribute tells) is turned off the same way.
+            if (!NeededByAnother(renderer)) UnityEngine.Object.DestroyImmediate(renderer);
             if (renderer != null)
             {
                 renderer.enabled = false;
@@ -304,5 +313,20 @@ namespace SashaRX.UnityMeshLab
                 UnityEngine.Object.DestroyImmediate(go);
             return true;
         }
+
+        // Whether a component beside the renderer declares it needs one of its kind ([RequireComponent]).
+        static bool NeededByAnother(Renderer renderer)
+        {
+            var kind = renderer.GetType();
+            foreach (var other in renderer.GetComponents<Component>())
+            {
+                if (other == null || other == renderer) continue;
+                foreach (RequireComponent need in other.GetType().GetCustomAttributes(typeof(RequireComponent), true))
+                    if (Needs(need.m_Type0, kind) || Needs(need.m_Type1, kind) || Needs(need.m_Type2, kind)) return true;
+            }
+            return false;
+        }
+
+        static bool Needs(Type required, Type kind) => required != null && required.IsAssignableFrom(kind);
     }
 }

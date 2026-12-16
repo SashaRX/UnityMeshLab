@@ -1221,10 +1221,22 @@ namespace SashaRX.UnityMeshLab
             if (go == null) return null;
             if (listDirty) RebuildList();
             if (byObject == null) byObject = ByObject(results);
-            for (var t = go.transform; t != null; t = t.parent)
+            var held = HeldAt(byObject, go.transform);
+            return held == null ? null : ListedOf(held);
+        }
+
+        /// <summary>
+        /// The results of the object selected, or of the nearest parent whose results hold a renderer at or under the
+        /// selection; null when none does. A parent that is an object but holds nothing there is passed: a later LOD's mesh
+        /// that sits under another part's object still finds its own part at the LODGroup's root.
+        /// </summary>
+        internal static List<VisibilityResult> HeldAt(Dictionary<GameObject, List<VisibilityResult>> byObject, Transform selected)
+        {
+            for (var t = selected; t != null; t = t.parent)
             {
                 if (!byObject.TryGetValue(t.gameObject, out var own)) continue;
-                return ListedOf(t == go.transform ? own : Holding(own, go.transform));
+                var held = t == selected ? own : Holding(own, selected);
+                if (held.Count > 0) return held;
             }
             return null;
         }
@@ -1239,7 +1251,7 @@ namespace SashaRX.UnityMeshLab
             return holding;
         }
 
-        static Dictionary<GameObject, List<VisibilityResult>> ByObject(List<VisibilityResult> all)
+        internal static Dictionary<GameObject, List<VisibilityResult>> ByObject(List<VisibilityResult> all)
         {
             var map = new Dictionary<GameObject, List<VisibilityResult>>();
             foreach (var r in all)
