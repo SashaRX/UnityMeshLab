@@ -347,7 +347,13 @@ namespace SashaRX.UnityMeshLab
             position = centre.position, found = centre.position, zone = zone, purpose = ProbeCandidatePurpose.MovingCentre,
             status = ProbeCandidateStatus.Accepted, reason = centre.side
                 ? $"A side of a leaf of {centre.name}, a moving object lit by the probes: the leaf takes part in the bake and shades a probe inside it"
-                : $"The centre of {centre.name}, a moving object lit by the probes",
+                : CentreReason + $"{centre.name}, a moving object lit by the probes",
         };
+
+        private const string CentreReason = "The centre of ";
+
+        // Whether a draft's probe is a moving object's centre (not a side of a leaf): it stands in the object's model on purpose.
+        public static bool IsCentre(ProbeDraftEntry probe) => probe.purpose == ProbeCandidatePurpose.MovingCentre
+            && probe.reason != null && probe.reason.StartsWith(CentreReason, System.StringComparison.Ordinal);
     }
 }

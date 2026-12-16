@@ -546,7 +546,7 @@ namespace SashaRX.UnityMeshLab
                 outside.RoomBoxes.AddRange(found.Select(shape => shape.box));
                 openSpaceRules = openSpaceRules.WithAreas(outside);
             }
-            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes))
+            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes))
                 : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
                     new Dictionary<string, List<Vector3>>());
             SetResult(null);
@@ -1561,6 +1561,17 @@ namespace SashaRX.UnityMeshLab
             return calculated.CompletedRoomBoxes(requested);
         }
 
+        // The boxes of every room of the scene and of the rooms a calculation takes by a box (the found rooms): where a probe the
+        // draft opened from a group stands in a room or in the open space (ProbeDraft.TakeResult). Null while the scene's rooms
+        // are not read: such probes all stay then.
+        List<ProbeTurnedBox> EveryRoomBox(IEnumerable<(string room, ProbeTurnedBox box)> calculated)
+        {
+            Zones();
+            if (zoneOwners == null || zonesScene != SceneManager.GetActiveScene())
+                return null;
+            return zoneOwners.Select(box => (ProbeTurnedBox)box).Concat(calculated?.Select(room => room.box) ?? Enumerable.Empty<ProbeTurnedBox>()).ToList();
+        }
+
         // The draft's room resolver with a result's rooms given by a box (the found rooms): the scene's keys do not know them, so
         // their names stand for themselves, and a recalculation replaces their probes like a scene room's.
         Func<string, Vector3, string> ResolveWithBoxRooms(ProbeRunResult calculated) => ResolveWithBoxRooms(calculated.RoomBoxes);
@@ -1611,13 +1622,18 @@ namespace SashaRX.UnityMeshLab
             if (result.Outdoor == null)
                 Zones();
             // Rooms and the open space after them: each half replaces its own probes, both halves' old ones gone before either's new ones come in.
+            var calculated = result.Outdoor == null ? CalculatedRooms(result) : null;
+            // The rooms as the calculation had them: the boxes it asked for, also of a room that failed.
+            var every = EveryRoomBox(result.RoomBoxes ?? calculated);
+            int fromGroup = draft.Count(ProbeDraftOrigin.Imported);
             int taken = result.OpenSpace != null
-                ? draft.TakeResults(result.RoomsHalf.Accepted, CalculatedRooms(result), result.OpenSpace.Accepted, result.Id, ResolveWithBoxRooms(result))
-                : draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, result.Outdoor == null ? CalculatedRooms(result) : null,
-                    ResolveWithBoxRooms(result));
+                ? draft.TakeResults(result.RoomsHalf.Accepted, calculated, result.OpenSpace.Accepted, result.Id, ResolveWithBoxRooms(result), every)
+                : draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, calculated, ResolveWithBoxRooms(result), every);
             draftSelection.Clear();
             state.showDraft = true;
-            SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept.", false);
+            int replaced = fromGroup - draft.Count(ProbeDraftOrigin.Imported);
+            SetDraftMessage($"{MeshValidation.Plural(taken, Probe, Probes)} taken from the calculation; your edits are kept."
+                + (replaced > 0 ? $" {MeshValidation.Plural(replaced, Probe, Probes)} opened from a group gave way to them where the calculation worked (pin a probe to keep it)." : ""), false);
             state.step = (int)Step.Draft;
             DraftChanged();
         }
@@ -1656,10 +1672,12 @@ namespace SashaRX.UnityMeshLab
             int version = draft.version;
             var scene = draftScene;
             var probes = draft.probes.Select(probe => probe.position).Distinct().ToArray();
+            // The centres of moving objects stand in their models on purpose: counted apart from the probes in colliders.
+            var inside = draft.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray();
             ProbeQuality.Prepared prepared = null;
             ProbeQualityReport quality = null;
             var job = new UiJob(ToolName)
-                .InSlices("The draft by the common measure: Unity's tetrahedra", () => PrepareDraftQuality(probes, check, scene, value => prepared = value))
+                .InSlices("The draft by the common measure: Unity's tetrahedra", () => PrepareDraftQuality(probes, inside, check, scene, value => prepared = value))
                 .OnWorker("The draft by the common measure: the places and the objects",
                     worker => quality = ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
             job.Then((outcome, error) =>
@@ -1676,9 +1694,9 @@ namespace SashaRX.UnityMeshLab
                 SetDraftMessage(JobBlockedBy ?? "The draft could not be measured now.", true);
         }
 
-        static IEnumerator<float> PrepareDraftQuality(Vector3[] probes, ProbeQualityCheck check, Scene scene, Action<ProbeQuality.Prepared> take)
+        static IEnumerator<float> PrepareDraftQuality(Vector3[] probes, Vector3[] inside, ProbeQualityCheck check, Scene scene, Action<ProbeQuality.Prepared> take)
         {
-            take(ProbeQuality.Prepare(probes, check.Settings, Lightmapping.Tetrahedralize, ProbeRun.ColliderTest(scene)));
+            take(ProbeQuality.Prepare(probes, check.Settings, Lightmapping.Tetrahedralize, ProbeRun.ColliderTest(scene), inside));
             yield return 1f;
         }
 
@@ -1804,13 +1822,62 @@ namespace SashaRX.UnityMeshLab
             return found;
         }
 
-        internal void TakeFinding(BakedProbeCheck.Finding finding)
+        // The dark probe in the draft, to move or delete it. A draft that holds the probe already (written to the group and
+        // baked from it) keeps what it knows of every probe: the probe is selected in it. Another draft is replaced by the
+        // probe's group, asked first when it holds probes: on Level_Plan a click here replaced a calculated draft by the written
+        // group, its 7 542 probes then stood as placed by hand and the next calculation was laid over them.
+        internal void TakeFinding(BakedProbeCheck.Finding finding, Func<string, string, string, string, bool> confirm = null)
         {
             int index = CurrentIndex(finding);
             if (index < 0)
                 return;
+            int own = DraftIndexAt(finding.position);
+            if (own >= 0)
+            {
+                draftSelection.Clear();
+                draftSelection.Add(own);
+                state.showDraft = true;
+                editDraft = true;
+                state.step = (int)Step.Draft;
+                SetDraftMessage("The dark probe is in the draft: selected.", false);
+                Frame(finding.position);
+                Repaint();
+                return;
+            }
+            if (draft.probes.Count > 0 && !(confirm ?? UiDialogs.Ask)("Open the group in the draft",
+                    $"The draft does not hold this probe. Its {MeshValidation.Plural(draft.probes.Count, Probe, Probes)} are replaced by those of "
+                    + $"{finding.group.name}, which then stand as placed by hand. Undo brings the draft back.", "Open", "Cancel"))
+                return;
             LoadGroup(finding.group, index);
             Frame(finding.position);
+        }
+
+        // The draft's probe at a point (within the dark check's own match distance), the nearest; -1: none.
+        int DraftIndexAt(Vector3 point)
+        {
+            int found = -1;
+            float best = BakedProbeCheck.MatchDistance * BakedProbeCheck.MatchDistance;
+            for (int i = 0; i < draft.probes.Count; i++)
+            {
+                float distance = (draft.probes[i].position - point).sqrMagnitude;
+                if (distance > best)
+                    continue;
+                best = distance;
+                found = i;
+            }
+            return found;
+        }
+
+        // Load Group over a draft that holds probes: asked first, as opening a group from the Groups step is.
+        internal void LoadGroupAsked(LightProbeGroup group, Func<string, string, string, string, bool> confirm)
+        {
+            if (group == null)
+                return;
+            if (draft.probes.Count > 0 && !confirm("Load the group into the draft",
+                    $"The draft's {MeshValidation.Plural(draft.probes.Count, Probe, Probes)} are replaced by those of {group.name}, which then stand as "
+                    + "placed by hand. Undo brings the draft back.", "Load", "Cancel"))
+                return;
+            LoadGroup(group);
         }
 
         internal void LoadGroup(LightProbeGroup group, int findingIndex = -1)

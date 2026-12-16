@@ -55,7 +55,7 @@ namespace SashaRX.UnityMeshLab
             var lines = new List<string>
             {
                 QualityTitle,
-                $"probes: {quality.Probes}; in colliders {quality.ProbesInColliders}; pairs closer than {ProbeQualityReport.PairDistance:0.#} m: {quality.ClosePairs}",
+                $"probes: {quality.Probes}; in colliders {quality.ProbesInColliders}{ProbeResultSummary.MovingObjects(quality)}; pairs closer than {ProbeQualityReport.PairDistance:0.#} m: {quality.ClosePairs}",
                 $"places of the player: {quality.Players}; outside the probes {quality.PlayersOutside}{Share(quality.PlayersOutside, quality.Players)}, "
                     + $"light from behind a wall {quality.PlayersLeaking}{Share(quality.PlayersLeaking, quality.Players)}",
                 $"objects lit by the probes: {quality.Objects}; outside the probes {quality.ObjectsOutside}{Share(quality.ObjectsOutside, quality.Objects)}, "

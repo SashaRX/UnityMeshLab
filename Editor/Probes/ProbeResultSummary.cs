@@ -123,8 +123,12 @@ namespace SashaRX.UnityMeshLab
         public static string Quality(ProbeQualityReport quality, string subject = WholeSet) =>
             $"{subject}, {quality.Probes} probes: of {quality.Players} places of the player {quality.PlayersOutside} outside the probes and "
             + $"{quality.PlayersLeaking} with light from behind a wall; of {quality.Objects} objects lit by the probes {quality.ObjectsOutside} outside the probes and "
-            + $"{quality.ObjectsLeaking} with light from behind a wall; {quality.ProbesInColliders} probes in colliders; {quality.ClosePairs} pairs of probes closer than "
+            + $"{quality.ObjectsLeaking} with light from behind a wall; {quality.ProbesInColliders} probes in colliders{MovingObjects(quality)}; {quality.ClosePairs} pairs of probes closer than "
             + $"{ProbeQualityReport.PairDistance:0.#} m.";
+
+        // The probes at the centres of moving objects, said beside the probes in colliders they are not counted with.
+        internal static string MovingObjects(ProbeQualityReport quality) => quality.ProbesInMovingObjects == 0 ? ""
+            : $" ({quality.ProbesInMovingObjects} more at the centres of moving objects, inside their models on purpose)";
 
         // Nothing in a measure for a person to look at: every receiver inside the probes with its own side's light, no probe
         // in a collider. Close pairs cost probes, not light: they do not make a set one to look at.

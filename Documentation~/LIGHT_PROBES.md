@@ -60,7 +60,9 @@ draft's checks leave it be. A flat one (a mark on the floor) gets it 0.5 m over
 it; one wider than 6 m holds many objects and gets none. One in a room's box is
 the room's calculation's; one outside every room is Open Space's, fixed as the
 rooms' probes are and outside its probe budget. Probes closer than the minimum
-spacing are one.
+spacing are one. The object takes its light at that probe, so it is no use point
+of its room's repairs, and the measure of the whole set counts such a probe
+apart from the probes in colliders.
 
 A leaf that takes part in the bake (Contribute GI with Receive GI from the
 probes, casting shadows: the door leaves of Level_Plan) shades a probe inside it,
@@ -528,7 +530,12 @@ scene under `Library/` and survives closing the editor.
   moved or pinned stay, and a place you deleted a probe from stays empty. Two
   probes of the result closer than 0.1 m come in once.
 * **Load** brings in the probes of the `LightProbeGroup` selected in the
-  Hierarchy, to edit them and write them back.
+  Hierarchy, to edit them and write them back (asked first when the draft holds
+  probes). A group carries no rooms and no purposes, so its probes stand as
+  placed by hand. The next **Take Result** replaces them where the calculation
+  worked, in the rooms it calculated and on the open ground outside every room,
+  and leaves those in the rooms left unticked and every pinned one; the
+  Calculate step says so while the draft holds such probes.
 * **Clear** empties the draft (Undo brings it back).
 
 With **Editing in Scene** on: click selects a probe, Shift+click adds to the
@@ -582,8 +589,9 @@ times darker than the probes around it).
 **Room** narrows the list and the marks to the dark probes inside one room's box
 (the smallest box when rooms nest), or to those outside every room. **Mark**
 turns the black spheres in the Scene view off and on; **Clear** forgets the
-findings. **Show** frames one, **To Draft** loads its group into the draft with
-the probe selected, to move or delete it and write the group back.
+findings. **Show** frames one. **To Draft** selects the probe in the draft, to
+move or delete it and write the group back; a draft that does not hold the probe
+is replaced by the probe's group, asked first.
 
 After a group is written, the tab warns that the baked probes are the ones from
 before the write, until the next bake. The mark is kept only while the editor
@@ -627,7 +635,7 @@ box is past the snapshot's limit, both lengths are halved (down to 50 m) and
 without Contribute GI and glass. The sun's and the lamps' rays also pass what
 casts no shadows.
 - `lights.tsv`, `scene_probes.tsv` (the probes in the scene's groups), and
-  `moving.tsv` (the Probe at Centre probes, which are leaf sides, and why an
+  `moving.tsv` (the Probe at Centre probes, centres and leaf sides, and why an
   object got none).
 
 ### Interpolation

@@ -57,7 +57,7 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Button(selectedGroup != null ? $"Load {selectedGroup.name}" : "Load Group",
                         "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.",
                         UiRole.Neutral, selectedGroup == null ? "Select a LightProbeGroup in the Hierarchy first." : TargetError(selectedGroup)))
-                    LoadGroup(selectedGroup);
+                    Later(() => LoadGroupAsked(selectedGroup, UiDialogs.Ask));
                 if (UiActions.Button("Clear", "Remove every probe and every place kept empty from the draft (Undo brings them back).", UiRole.Neutral,
                         draft.probes.Count == 0 && draft.deleted.Count == 0 ? EmptyDraftReason : null, GUILayout.ExpandWidth(false)))
                 {

@@ -139,6 +139,55 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { new Vector3(21f, 1f, 1f) }, neighbours["B"]);
         }
 
+        // A group opened in the draft carries no room and no purpose. A calculation replaces its probes where it works (in the
+        // rooms it took, and for the open space outside every room's box), not laid over them: on Level_Plan a written group of
+        // 7 542 probes under a calculation gave 11 197 probes with 2 648 pairs closer than 0.6 m. Those in a room left out stay,
+        // and so does a pinned one.
+        [Test]
+        public void ACalculationReplacesTheProbesOpenedFromAGroupWhereItWorks()
+        {
+            var boxA = (room: "A", box: (ProbeTurnedBox)new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(5f, 3f, 5f)));
+            ProbeTurnedBox boxB = new Bounds(new Vector3(22f, 1.5f, 2f), new Vector3(5f, 3f, 5f));
+            var every = new[] { boxA.box, boxB };
+            var inA = new Vector3(1f, 1f, 1f);
+            var pinnedInA = new Vector3(3f, 1f, 3f);
+            var inB = new Vector3(21f, 1f, 1f);
+            var street = new Vector3(1f, 1f, 30f);
+            ProbeDraft Opened()
+            {
+                var draft = Draft();
+                var group = Group("Group_OpenedTest", Vector3.zero, new[] { inA, pinnedInA, inB, street });
+                draft.Import(group);
+                draft.TogglePin(new[] { 1 });
+                return draft;
+            }
+            var roomResult = new[] { new ProbeCandidate { position = new Vector3(1f, 1f, 1.02f), zone = "A", purpose = ProbeCandidatePurpose.Corner } };
+            var streetResult = new[] { new ProbeCandidate { position = new Vector3(1f, 1f, 30.02f), purpose = ProbeCandidatePurpose.OutdoorLow } };
+
+            // The open space is told what Take Result will leave: B's and the pinned one, not the ones that give way.
+            var beside = Opened().BesideRooms(new[] { boxA }, everyRoom: every);
+            CollectionAssert.AreEquivalent(new[] { pinnedInA, inB }, beside.kept.Select(probe => probe.position));
+            CollectionAssert.DoesNotContain(beside.refused, inA);
+            CollectionAssert.DoesNotContain(beside.refused, street);
+
+            var both = Opened();
+            Assert.AreEqual(2, both.TakeResults(roomResult, new[] { boxA }, streetResult, everyRoom: every));
+            CollectionAssert.AreEquivalent(new[] { pinnedInA, inB, roomResult[0].position, streetResult[0].position }, both.probes.Select(probe => probe.position));
+
+            // Rooms alone: the street's stays. The open space alone: the rooms' stay.
+            var rooms = Opened();
+            Assert.AreEqual(1, rooms.TakeResult(roomResult, rooms: new[] { boxA }, everyRoom: every));
+            CollectionAssert.AreEquivalent(new[] { pinnedInA, inB, street, roomResult[0].position }, rooms.probes.Select(probe => probe.position));
+            var open = Opened();
+            Assert.AreEqual(1, open.TakeResult(streetResult, true, everyRoom: every));
+            CollectionAssert.AreEquivalent(new[] { inA, pinnedInA, inB, streetResult[0].position }, open.probes.Select(probe => probe.position));
+
+            // The rooms' boxes not given: where such a probe stands is not known, every one stays and keeps a new one off its spot.
+            var unknown = Opened();
+            Assert.AreEqual(0, unknown.TakeResults(roomResult, new[] { boxA }, streetResult));
+            Assert.AreEqual(4, unknown.probes.Count);
+        }
+
         [Test]
         public void MovingThenClosingOneWindowRefreshesItsOuterFaceAndKeepsTheNeighbour()
         {

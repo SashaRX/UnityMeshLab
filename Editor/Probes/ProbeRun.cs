@@ -545,6 +545,7 @@ namespace SashaRX.UnityMeshLab
                     ProbeTimings.Reset();
                     _steps = Steps().GetEnumerator();
                 }
+                CountStage();
                 if (_steps.MoveNext())
                 {
                     if (_steps.Current != null)
@@ -563,6 +564,65 @@ namespace SashaRX.UnityMeshLab
             }
             Finish();
             return false;
+        }
+
+        // Where the time of a run goes, by the stage it was at: the time since the last step is the stage's that stood then,
+        // a worker's wait included. Figures in a stage's name (a round, a room) do not split it.
+        private readonly Dictionary<string, double> _stageSeconds = new Dictionary<string, double>();
+        private double _stageSince;
+
+        private void CountStage()
+        {
+            double now = _watch.Elapsed.TotalSeconds;
+            string stage = _stage;
+            if (stage != null)
+            {
+                string key = StageKey(stage);
+                _stageSeconds.TryGetValue(key, out double seconds);
+                _stageSeconds[key] = seconds + now - _stageSince;
+            }
+            _stageSince = now;
+        }
+
+        internal static string StageKey(string stage)
+        {
+            var key = new System.Text.StringBuilder(stage.Length);
+            bool digits = false;
+            foreach (char c in stage)
+            {
+                bool digit = char.IsDigit(c);
+                if (!digit)
+                    key.Append(c);
+                else if (!digits)
+                    key.Append('#');
+                digits = digit;
+            }
+            return key.ToString();
+        }
+
+        // The stages so far as a note, longest first, and the phases of the layout with them (ProbeTimings); both start again.
+        private List<string> TakeTimeNotes(string of)
+        {
+            CountStage();
+            var notes = new List<string>();
+            if (_stageSeconds.Count > 0)
+                notes.Add(StageNote(of, _stageSeconds));
+            _stageSeconds.Clear();
+            string phases = ProbeTimings.Note();
+            if (phases != null)
+                notes.Add(phases);
+            ProbeTimings.Reset();
+            return notes;
+        }
+
+        internal const int StagesNamed = 16;
+
+        internal static string StageNote(string of, IReadOnlyDictionary<string, double> seconds)
+        {
+            var order = seconds.OrderByDescending(stage => stage.Value).ThenBy(stage => stage.Key, StringComparer.Ordinal).ToList();
+            string rest = order.Count > StagesNamed ? $", the other {order.Count - StagesNamed} stages {order.Skip(StagesNamed).Sum(stage => stage.Value):0.0} s" : "";
+            return $"Time by stage, {of} (a worker's wait is the stage's it works at): "
+                + string.Join(", ", order.Take(StagesNamed).Select(stage => $"{stage.Key} {stage.Value:0.0} s")) + rest + ".";
         }
 
         public void Dispose()
@@ -600,9 +660,11 @@ namespace SashaRX.UnityMeshLab
                 Result.Seconds = _watch.Elapsed.TotalSeconds;
                 Result.GlassIsolates = _settings.GlassIsolates;
                 Result.VolumeBoxes = CandidateSettings().VolumeBoxes;
-                string timings = ProbeTimings.Note();
-                if (timings != null && Result.Layout != null)
-                    Result.Layout.Notes.Add(timings);
+                // Of the half the run ended in: the report prints each half's notes, the tab the joined ones.
+                var timings = TakeTimeNotes(_openSpacePhase || _outdoor != null ? "the open space" : "the rooms");
+                Result.Layout?.Notes.AddRange(timings);
+                if (Result.OpenSpace?.Layout != null && !ReferenceEquals(Result.OpenSpace.Layout, Result.Layout))
+                    Result.OpenSpace.Layout.Notes.AddRange(timings);
             }
         }
 
@@ -618,6 +680,7 @@ namespace SashaRX.UnityMeshLab
             _cancel.Token.ThrowIfCancellationRequested();
             var rooms = Result;
             rooms.Seconds = _watch.Elapsed.TotalSeconds;
+            rooms.Layout?.Notes.AddRange(TakeTimeNotes("the rooms"));
             // As the draft will take them: a new probe where it takes none is not beside the open space.
             var refused = new ProbeOutdoorOptimizer.SpatialSet(_refusedRoomSpots, ProbeDraft.SameSpot);
             var accepted = rooms.Accepted.Where(candidate => !refused.Near(candidate.position) && !NeighbourKeeps(candidate)).ToList();
@@ -718,40 +781,66 @@ namespace SashaRX.UnityMeshLab
             var box = zones[0].bounds;
             foreach (var zone in zones.Skip(1))
                 box.Encapsulate(zone.bounds);
-            return ProbeQuality.ObjectReceivers(ObjectPoints(), new ProbeBox(box.min, box.max), sources);
+            var receivers = ProbeQuality.ObjectReceivers(ObjectPoints(), new ProbeBox(box.min, box.max), sources);
+            // A moving object with a probe at its centre takes that probe's light where it is sampled: no repair of the layout is
+            // spent on it (the probe joins the result after the layout, AddRoomCentres).
+            var own = FiledCentres().Where(filed => !filed.centre.side).Select(filed => filed.centre.position).ToList();
+            if (own.Count == 0)
+                return receivers;
+            var served = new ProbeOutdoorOptimizer.SpatialSet(own, _settings.MinSpacing);
+            return receivers.Where(receiver => !served.Near(receiver.position)).ToList();
         }
 
-        // The probes at the sides of the moving leaves of the rooms calculated (ProbeMovingCentres), each filed under the first of
-        // the rooms whose box holds it. Added to the result as they are: no check moves or removes them.
-        private void AddRoomCentres(List<ProbeCandidate> candidates, ProbeLayoutReport layout)
+        // The moving objects' probes of the rooms calculated (ProbeMovingCentres), each under the first of the rooms whose box
+        // holds it, read once a run on the main thread. One outside the calculation's volume or in no room calculated is not
+        // the rooms': the volume ends the rooms' probes as it ends the open space's.
+        private List<(ProbeMovingCentre centre, string zone)> _filedCentres;
+
+        private List<(ProbeMovingCentre centre, string zone)> FiledCentres()
         {
-            if (candidates == null || layout == null)
-                return;
-            // Only the sides of the leaves that take part in the bake: an object's centre is in its model (a crate, a pane, a door
-            // on its network), where a probe takes the model's dark; the object is a use point of the layout instead.
-            var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing).Where(centre => centre.side).ToList();
+            if (_filedCentres != null)
+                return _filedCentres;
+            _filedCentres = new List<(ProbeMovingCentre centre, string zone)>();
+            var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing);
             if (centres.Count == 0)
-                return;
+                return _filedCentres;
             var zones = SceneZones();
             var sceneZones = _boxRooms != null ? ProbeSceneCapture.Zones(_scene, _rules) : null;
             // A room given by boxes holds what is in its shape, not in the box around it.
             bool Holds(string name, Vector3 point) => sceneZones != null && !sceneZones.ContainsKey(name)
                 ? _boxRooms.Any(shape => shape.room == name && shape.box.Contains(point))
                 : zones.TryGetValue(name, out var box) && box.Contains(point);
-            var filed = new List<ProbeMovingCentre>();
             foreach (var centre in centres)
             {
-                // The calculation's volume ends the rooms' probes as it ends the open space's.
                 if (_rules.Areas != null && !_rules.Areas.InVolume(centre.position))
                     continue;
                 string zone = _zones.FirstOrDefault(name => Holds(name, centre.position));
-                if (zone == null)
-                    continue;
+                if (zone != null)
+                    _filedCentres.Add((centre, zone));
+            }
+            return _filedCentres;
+        }
+
+        // Where a moving object's probe stands inside its model on purpose (its centre): the whole set's measure does not count
+        // these as probes in colliders.
+        private readonly HashSet<Vector3> _insideOnPurpose = new HashSet<Vector3>(ExactVector3Comparer.Instance);
+
+        // The moving objects' probes of the rooms calculated (ProbeMovingCentres): the centre of an object that is not baked (a
+        // door on its network, a breakable pane, a crate), the sides of a leaf that takes part in the bake. Each filed under the
+        // first of the rooms whose box holds it. Added to the result as they are: no check moves or removes them.
+        private void AddRoomCentres(List<ProbeCandidate> candidates, ProbeLayoutReport layout)
+        {
+            if (candidates == null || layout == null)
+                return;
+            var filed = FiledCentres();
+            foreach (var (centre, zone) in filed)
+            {
                 candidates.Add(ProbeMovingCentres.Candidate(centre, zone));
-                filed.Add(centre);
+                if (!centre.side)
+                    _insideOnPurpose.Add(centre.position);
             }
             if (filed.Count > 0)
-                layout.Notes.Add(MovingNote(filed, "kept whatever the checks say."));
+                layout.Notes.Add(MovingNote(filed.Select(entry => entry.centre).ToList(), "kept whatever the checks say."));
         }
 
         // What the moving objects' probes are: at the centres of their renderers that are not baked, or at the sides of their
@@ -759,9 +848,14 @@ namespace SashaRX.UnityMeshLab
         private static string SkippedCollidersNote(int skipped)
             => $"Colliders of a kind that is not read (terrain, wheel): {skipped}. Ground made of them is missing here.";
 
-        private static string MovingNote(List<ProbeMovingCentre> centres, string kept) =>
-            $"Moving objects: {centres.Count} probes at the sides of their leaves that take part in the bake (Contribute GI: a probe at the centre would be "
-            + "in the leaf's shade), " + kept + " The other moving objects get no probe in them: their points are checked as the player's are.";
+        internal static string MovingNote(List<ProbeMovingCentre> centres, string kept)
+        {
+            int sides = centres.Count(centre => centre.side);
+            string note = $"Moving objects: {centres.Count - sides} probes at the centres of their renderers that are not baked (network doors, breakable panes, crates)";
+            if (sides > 0)
+                note += $", {sides} at the sides of their leaves that take part in the bake (Contribute GI: a probe at the centre would be in the leaf's shade)";
+            return note + ", " + kept;
+        }
 
         // The open space: the scene is read here, the ground and the probes are worked out on a worker, the links between the
         // probes come from Unity's tetrahedra. The lighting check needs render geometry; collider clearance always runs.
@@ -794,9 +888,10 @@ namespace SashaRX.UnityMeshLab
             // The level NavMesh's unwalkable part goes along: the walk over the colliders is not let into it.
             navMesh.AddRange(unwalkable.Where(triangle => triangle.Bounds.Intersects(regionBox)));
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
-            // The moving leaves over the region and in no room's box: their sides are the open space's; fixed, as the rooms' probes.
+            // The moving objects over the region and in no room's box: theirs are the open space's; fixed, as the rooms' probes.
             var centres = (_spaceOnly ? new List<ProbeMovingCentre>() : ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing))
-                .Where(centre => centre.side && region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
+                .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
+            _insideOnPurpose.UnionWith(centres.Where(centre => !centre.side).Select(centre => centre.position));
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
             // The boxes of the rooms calculated before the open space in this run: what their calculation left is the open space's.
             // A room given by boxes by the boxes of its shape, not their bounds: an L-shaped room round a room not calculated
@@ -1065,7 +1160,7 @@ namespace SashaRX.UnityMeshLab
             };
             var probes = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position)
                 .Concat(fixedProbes).Distinct().ToArray();
-            var prepared = ProbeQuality.Prepare(probes, layout, _tetrahedralize, solid);
+            var prepared = ProbeQuality.Prepare(probes, layout, _tetrahedralize, solid, _insideOnPurpose);
             var token = _cancel.Token;
             var work = Task.Run(() => ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, token), token);
             _work = work;

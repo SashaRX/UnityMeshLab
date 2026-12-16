@@ -658,39 +658,35 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        // A moving door in the doorway between two rooms, its collider and all: no probe is put in it; its point (the centre of its
-        // renderer, where Unity reads the probes for it) is a use point of the rooms, inside their probes and not lit from behind a
-        // wall, its own leaf passed through. One outside every room is not the rooms'.
+        // A moving door in the doorway between two rooms, its collider and all: its probe stands at its centre, inside it, kept
+        // by every check, filed under the first of the rooms whose box holds it. The door takes that probe's light where Unity
+        // reads the probes for it, so it is no use point of the rooms' layout. One outside every room is not the rooms'.
         [Test]
-        public void AMovingObjectInARoomIsServedAsAUsePointWithNoProbeInIt()
+        public void AMovingObjectBetweenTwoRoomsGetsAProbeAtItsCentreAndIsNoUsePoint()
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
             var door = MovingCube("Door_Test", World.MultiplyPoint3x4(new Vector3(1.95f, 1.05f, 3.1f)), new Vector3(.9f, 2.1f, .05f));
             MovingCube("Far_Test", World.MultiplyPoint3x4(new Vector3(40f, 1f, 40f)), Vector3.one);
             var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
-            // Both rooms of the doorway: one room's probes stop at its side of the door, the other's stand past it.
             using (var run = new ProbeRun(scene, rules, Settings(), new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize))
             {
                 Pump(run);
 
                 Assert.IsNull(run.Error, run.Error);
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre));
-                var collider = door.GetComponent<Collider>();
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => collider.bounds.Contains(candidate.position)), "No probe in the door");
-                var point = run.Result.Layout.Points.SingleOrDefault(use => use.name == "Door_Test");
-                Assert.IsNotNull(point, "The door's point is a use point of the room");
-                Assert.AreEqual(0f, (point.position - door.position).magnitude, 1e-3f);
-                CollectionAssert.Contains(new[] { "Area_A", "Area_B" }, point.zone);
-                Assert.IsTrue(point.inside, "Inside the probes of the two rooms");
-                Assert.LessOrEqual(point.leak, new ProbeLayoutSettings().LeakThreshold, "Not lit from behind a wall");
+                var centres = run.Result.Accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).ToList();
+                Assert.AreEqual(1, centres.Count, string.Join("; ", centres.Select(centre => centre.reason)));
+                Assert.AreEqual(0f, (centres[0].position - door.position).magnitude, 1e-3f);
+                CollectionAssert.Contains(new[] { "Area_A", "Area_B" }, centres[0].zone);
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.StartsWith("Moving objects: 1 probes at the centres")));
+                Assert.IsFalse(run.Result.Layout.Points.Any(use => use.name == "Door_Test"), "Served by its own probe: no use point of the layout");
                 Assert.IsFalse(run.Result.Layout.Points.Any(use => use.name == "Far_Test"));
             }
         }
 
-        // One room of the doorway alone: its probes stop on its side of the door, so the door's point stays outside them (the other
-        // room's or the open ground's probes take it in), and no probe goes into the door.
+        // A moving door in a room's doorway, its collider and all: its probe stands at its centre, inside it, kept by every
+        // check, filed under the room; the draft's checks leave it be.
         [Test]
-        public void OneRoomOfADoorwayLeavesTheDoorOutsideWithNoProbeForIt()
+        public void AMovingObjectInARoomGetsAProbeAtItsCentre()
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
             var door = MovingCube("Door_Test", World.MultiplyPoint3x4(new Vector3(1.95f, 1.05f, 3.1f)), new Vector3(.9f, 2.1f, .05f));
@@ -700,16 +696,22 @@ namespace SashaRX.UnityMeshLab.Tests
                 Pump(run);
 
                 Assert.IsNull(run.Error, run.Error);
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre));
-                var collider = door.GetComponent<Collider>();
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => collider.bounds.Contains(candidate.position)), "No probe in the door");
-                var point = run.Result.Layout.Points.Single(use => use.name == "Door_Test");
-                Assert.AreEqual("Area_A", point.zone);
-                Assert.IsFalse(point.inside, "On the room's edge: outside its probes alone");
+                var centres = run.Result.Accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).ToList();
+                Assert.AreEqual(1, centres.Count);
+                Assert.AreEqual(0f, (centres[0].position - door.position).magnitude, 1e-3f);
+                Assert.AreEqual("Area_A", centres[0].zone);
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.StartsWith("Moving objects: 1")));
+                // In the door's collider and mesh on purpose: the draft's checks leave it be.
+                var accepted = run.Result.Accepted.ToList();
+                var issues = ProbeDraftChecks.Issues(accepted.Select(candidate => candidate.position).ToList(), run.Result.Analysis, run.Result.Geometry,
+                    accepted.Select(candidate => candidate.purpose).ToList());
+                Assert.IsFalse(issues.ContainsKey(accepted.IndexOf(centres[0])));
+                Assert.IsFalse(run.Result.Layout.Points.Any(use => use.name == "Door_Test"), "Served by its own probe: no use point of the layout");
+                Assert.IsTrue(run.Result.Layout.Notes.Any(note => note.StartsWith("Time by stage, the rooms")), "Where the run's time went");
             }
         }
 
-        // The calculation's volume ends the room's probes: a moving door of the room that stands outside it is not served, the run
+        // The calculation's volume ends the room's probes: a moving door of the room that stands outside it gets none, the run
         // remembers the volume, and nothing accepted lies outside it.
         [Test]
         public void TheVolumeLeavesOutAMovingObjectOfTheRoomThatStandsOutsideIt()
@@ -728,6 +730,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
                 Assert.IsNull(run.Error, run.Error);
                 Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre));
+                Assert.IsFalse(run.Result.Layout.Notes.Any(note => note.StartsWith("Moving objects:")));
                 Assert.IsFalse(run.Result.Layout.Points.Any(point => point.name == "Door_Test"), "Outside the volume: not the room's use point");
                 CollectionAssert.AreEqual(new ProbeTurnedBox[] { volume }, run.Result.VolumeBoxes);
                 Assert.IsNotEmpty(run.Result.Accepted, "The room's part inside the volume gets probes");
@@ -776,9 +779,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(ProbeReferenceMatch.Within(points, new ProbeAreaScope { VolumeEnabled = true }), "A volume with no box holds nothing");
         }
 
-        // On the street a moving object gets no probe in it: the open space's probes take it inside their hull, none in its box.
+        // On the street a moving object's probe is the open space's, fixed: the clearance and the budget leave it; one in a
+        // room's box is the room's.
         [Test]
-        public void AMovingObjectOnTheStreetGetsNoProbeInItAndIsInsideTheOpenSpacesProbes()
+        public void AMovingObjectOnTheStreetGetsAProbeAtItsCentreInTheOpenSpace()
         {
             OpenGround(out var hut);
             var origin = World.MultiplyPoint3x4(Vector3.zero);
@@ -791,14 +795,37 @@ namespace SashaRX.UnityMeshLab.Tests
                 Pump(run);
 
                 Assert.IsNull(run.Error, run.Error);
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre));
-                var box = kiosk.GetComponent<Collider>().bounds;
-                Assert.IsFalse(run.Result.Accepted.Any(candidate => box.Contains(candidate.position)), "No probe in the kiosk");
+                var centres = run.Result.Accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).ToList();
+                Assert.AreEqual(1, centres.Count, string.Join("; ", centres.Select(centre => centre.reason)));
+                Assert.AreEqual(0f, (centres[0].position - kiosk.position).magnitude, 1e-3f);
+                Assert.IsTrue(string.IsNullOrEmpty(centres[0].zone));
+                Assert.IsTrue(ProbeDraft.OfOpenSpace(centres[0].purpose, centres[0].zone));
                 var probes = run.Result.Accepted.Select(candidate => candidate.position).ToList();
                 var hull = ProbeLayout.Hull.Build(probes.Select(position => new ProbeCandidate { position = position, status = ProbeCandidateStatus.Accepted }).ToList(),
                     Lightmapping.Tetrahedralize, new ProbeLayoutSettings().HullBucket);
                 Assert.GreaterOrEqual(hull.Find(kiosk.position, out _), 0, "The kiosk is inside the probes");
             }
+        }
+
+        // Where a run's time went is said by stage, longest first, the figures in a stage's name not splitting it.
+        [Test]
+        public void TheTimeOfARunIsSaidByStage()
+        {
+            Assert.AreEqual("round # of #: pairs", ProbeRun.StageKey("round 12 of 40: pairs"));
+            Assert.AreEqual("links between the probes", ProbeRun.StageKey("links between the probes"));
+            var seconds = new Dictionary<string, double> { ["thinning"] = 2.04, ["reading the room's geometry"] = 31.5, ["round # of #: pairs"] = 7 };
+            string note = ProbeRun.StageNote("the rooms", seconds);
+            StringAssert.StartsWith("Time by stage, the rooms", note);
+            Assert.Less(note.IndexOf("reading the room's geometry", System.StringComparison.Ordinal), note.IndexOf("round # of #: pairs", System.StringComparison.Ordinal));
+            Assert.Less(note.IndexOf("round # of #: pairs", System.StringComparison.Ordinal), note.IndexOf("thinning", System.StringComparison.Ordinal));
+            StringAssert.Contains($"thinning {2.04:0.0} s", note);
+            StringAssert.DoesNotContain("the other", note);
+
+            // A long run names its longest stages and sums the rest.
+            var many = Enumerable.Range(0, ProbeRun.StagesNamed + 3).ToDictionary(i => "stage " + (char)('a' + i), i => (double)(100 - i));
+            string longNote = ProbeRun.StageNote("the open space", many);
+            StringAssert.Contains($"the other 3 stages {84 + 83 + 82:0.0} s", longNote);
+            StringAssert.DoesNotContain("stage " + (char)('a' + ProbeRun.StagesNamed) + " ", longNote);
         }
 
         private Transform MovingCube(string name, Vector3 at, Vector3 size)
