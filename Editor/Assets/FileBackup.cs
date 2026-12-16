@@ -27,25 +27,29 @@ namespace SashaRX.UnityMeshLab
         internal const int KeepCount = 30;
 
         [ThreadStatic] static FileBackup current;
+        // A backup handed from one stage of a write to the next (the scenes copied before their save, then the write itself):
+        // the next Begin for the same model goes on in it instead of a new folder.
+        [ThreadStatic] static FileBackup carried;
 
         /// <summary>The folder of the last backup that kept a file, for the tab's Show Backup; null before any.</summary>
         internal static string Last { get; private set; }
 
         readonly string projectRoot, folder, what, model;
         readonly DateTime started;
-        readonly FileBackup outer;
-        readonly bool ambient;
+        FileBackup outer;
+        bool isCurrent;
+        // Went on from an earlier stage that already changed files (scenes saved): a refusal later keeps what it holds.
+        bool keepOnDiscard;
         // Each file kept, by its full path: the project-relative path it was at and the copy, or null when it did not exist.
         readonly Dictionary<string, (string path, string copy)> kept = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
         readonly List<string> notes = new List<string>();
         readonly List<string> failures = new List<string>();
         bool disposed;
 
-        FileBackup(string what, string model, string projectRoot, bool ambient)
+        FileBackup(string what, string model, string projectRoot)
         {
             this.what = what;
             this.model = model;
-            this.ambient = ambient;
             this.projectRoot = Path.GetFullPath(projectRoot ?? Path.Combine(Application.dataPath, ".."));
             started = DateTime.Now;
             string name = Safe(Path.GetFileNameWithoutExtension(model ?? "") ?? "");
@@ -54,9 +58,21 @@ namespace SashaRX.UnityMeshLab
             folder = Path.Combine(root, string.IsNullOrEmpty(name) ? stamp : stamp + "-" + name);
             for (int n = 2; Directory.Exists(folder); n++)
                 folder = Path.Combine(root, (string.IsNullOrEmpty(name) ? stamp : stamp + "-" + name) + "-" + n);
-            if (!ambient) return;
+        }
+
+        void MakeCurrent()
+        {
             outer = current;
             current = this;
+            isCurrent = true;
+        }
+
+        void LeaveCurrent()
+        {
+            if (!isCurrent) return;
+            isCurrent = false;
+            if (ReferenceEquals(current, this)) current = outer;
+            outer = null;
         }
 
         /// <summary>
@@ -64,11 +80,44 @@ namespace SashaRX.UnityMeshLab
         /// kept is described in its README when it is disposed; a backup that kept nothing leaves no folder.
         /// </summary>
         internal static FileBackup Begin(string what, string modelPath, string projectRoot = null)
-            => new FileBackup(what, modelPath, projectRoot, true);
+        {
+            var backup = carried;
+            carried = null;
+            if (backup != null && (backup.disposed || !string.Equals(backup.model, modelPath, StringComparison.Ordinal)))
+            {
+                backup.Dispose();
+                backup = null;
+            }
+            if (backup != null)
+            {
+                backup.keepOnDiscard = true;
+                backup.AddNote(what + ":");
+            }
+            backup ??= new FileBackup(what, modelPath, projectRoot);
+            backup.MakeCurrent();
+            return backup;
+        }
 
         /// <summary>A backup filled through <see cref="Add"/> alone, from any thread: never the current one.</summary>
         internal static FileBackup Detached(string what, string modelPath, string projectRoot = null)
-            => new FileBackup(what, modelPath, projectRoot, false);
+            => new FileBackup(what, modelPath, projectRoot);
+
+        /// <summary>
+        /// Hands <paramref name="backup"/> to the next <see cref="Begin"/> for its model on this thread, so a write in two
+        /// stages (scenes saved, then the FBX and the rebind) keeps one backup with every file as it was before the first.
+        /// </summary>
+        internal static void Carry(FileBackup backup)
+        {
+            if (carried != null && !ReferenceEquals(carried, backup)) carried.Dispose();
+            carried = backup;
+        }
+
+        /// <summary>Ends a hand-over: the backup, if no Begin took it, is closed as it is (its README written).</summary>
+        internal static void EndCarry(FileBackup backup)
+        {
+            if (ReferenceEquals(carried, backup)) carried = null;
+            backup?.Dispose();
+        }
 
         /// <summary>The current backup of this thread, or null.</summary>
         internal static FileBackup Current => current;
@@ -192,7 +241,7 @@ namespace SashaRX.UnityMeshLab
                 if (disposed) return;
                 disposed = true;
             }
-            if (ambient && ReferenceEquals(current, this)) current = outer;
+            LeaveCurrent();
             if (!Any && failures.Count == 0) return;
             try
             {
@@ -212,12 +261,19 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Drops the backup of a write that wrote nothing after all: no folder, no README.</summary>
         internal void Discard()
         {
+            // Files changed by an earlier stage (scenes saved) stay changed: their copies stay too.
+            if (keepOnDiscard)
+            {
+                LeaveCurrent();
+                Dispose();
+                return;
+            }
             lock (kept)
             {
                 if (disposed) return;
                 disposed = true;
             }
-            if (ambient && ReferenceEquals(current, this)) current = outer;
+            LeaveCurrent();
             try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
         }

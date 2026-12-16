@@ -119,6 +119,41 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWriteAfterSavedScenesGoesOnInTheirBackup_AndARefusalKeepsTheScenesCopies()
+        {
+            Write("Assets/Level.unity", "scene before its save");
+            Write("Assets/Models/Box.fbx", "fbx before");
+            var scenes = FileBackup.Detached("scenes saved", "Assets/Models/Box.fbx", project);
+            scenes.Add("Assets/Level.unity");
+            Write("Assets/Level.unity", "scene saved");
+            FileBackup.Carry(scenes);
+
+            var write = FileBackup.Begin("write", "Assets/Models/Box.fbx", project);
+            Assert.AreSame(scenes, write, "the write goes on in the scenes' backup");
+            FileBackup.Keep("Assets/Level.unity"); // the rebind rewrites the saved scene: the copy before the save stays
+            write.Add("Assets/Models/Box.fbx");
+            write.Discard(); // refused before the FBX was replaced: the scenes were saved all the same
+            FileBackup.EndCarry(scenes);
+
+            Assert.AreEqual("scene before its save", File.ReadAllText(Copy(write, "Assets/Level.unity")));
+            Assert.IsTrue(File.Exists(Path.Combine(write.Folder, "README.txt")));
+        }
+
+        [Test]
+        public void ACarriedBackupIsNotTakenByAnotherModelsWrite()
+        {
+            Write("Assets/Level.unity", "scene");
+            var scenes = FileBackup.Detached("scenes saved", "Assets/Models/Box.fbx", project);
+            scenes.Add("Assets/Level.unity");
+            FileBackup.Carry(scenes);
+            FileBackup other;
+            using (other = FileBackup.Begin("write", "Assets/Models/Other.fbx", project))
+                Assert.AreNotSame(scenes, other);
+            FileBackup.EndCarry(scenes);
+            Assert.IsTrue(File.Exists(Path.Combine(scenes.Folder, "README.txt")), "the scenes' backup is closed, not lost");
+        }
+
+        [Test]
         public void TheNewestBackupsAreKept()
         {
             string root = Path.Combine(project, FileBackup.FolderName);

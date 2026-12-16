@@ -128,9 +128,10 @@ namespace SashaRX.UnityMeshLab
         UiState resultState;
         // Grows when the window closes: a save queued by a refused write before that does nothing after it.
         int lifetime;
-        // The scenes saved before the write running now and the backup of their files before that save; said with its result.
+        // The scenes saved before the write running now, said with its result, and the backup that holds their files as they
+        // were before that save, which the write goes on in.
         List<string> savedScenes;
-        string savedScenesBackup;
+        FileBackup carriedBackup;
 
         // The hierarchy write goes on past what it can settle itself: what scenes and prefabs set on the removed nodes leaves
         // them, and the open scenes holding the model with unsaved changes are saved, then the write runs again once.
@@ -163,6 +164,9 @@ namespace SashaRX.UnityMeshLab
         protected override void OnClosing()
         {
             lifetime++;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            EndCarriedBackup();
+#endif
             UpdateHook(Settled, false);
             DropElements();
             SelectionChanges(MarkStale, false);
@@ -1310,43 +1314,55 @@ namespace SashaRX.UnityMeshLab
         // the result and the backup's README: the scene's unsaved changes go to its file, and can be taken back from there.
         bool SaveScenesAndWriteAgain(List<string> paths, string stepsKey, string modelPath, FileBackup backup)
         {
-            using (backup)
+            if (draft == null || target == null || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)
+                || StepsKey(draft.Steps(out _)) != stepsKey)
             {
-                if (draft == null || target == null || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)
-                    || StepsKey(draft.Steps(out _)) != stepsKey)
+                backup.Discard();
+                return false;
+            }
+            var saved = new List<string>();
+            foreach (string path in paths)
+            {
+                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
+                if (!scene.IsValid() || !scene.isLoaded || !scene.isDirty) continue;
+                // Copied on the worker; a scene not copied there (a failure noted in the backup) is copied now.
+                backup.Add(path);
+                if (!UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene))
                 {
-                    backup.Discard();
+                    // The scenes saved before this one stay saved: said, with the backup of their files before the save.
+                    backup.Dispose();
+                    resultState = UiState.Error;
+                    resultLine = $"Nothing written: the scene '{scene.name}' holds the model, has unsaved changes and could not be saved"
+                        + (saved.Count > 0 ? $"; saved before it with their unsaved changes: {string.Join(", ", saved)} (their files before that save are kept: Show Backup)" : "");
+                    UvtLog.Warn("[reStruct] " + resultLine + (saved.Count > 0 ? $" in '{backup.Folder}'" : ""));
+                    Repaint();
                     return false;
                 }
-                var saved = new List<string>();
-                foreach (string path in paths)
-                {
-                    var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
-                    if (!scene.IsValid() || !scene.isLoaded || !scene.isDirty) continue;
-                    // Copied on the worker; a scene not copied there (a failure noted in the backup) is copied now.
-                    backup.Add(path);
-                    if (!UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene))
-                    {
-                        resultState = UiState.Error;
-                        resultLine = $"Nothing written: the scene '{scene.name}' holds the model, has unsaved changes and could not be saved";
-                        UvtLog.Warn("[reStruct] " + resultLine);
-                        Repaint();
-                        return false;
-                    }
-                    saved.Add(path);
-                    backup.AddNote($"'{path}' was saved with its unsaved changes so that the write could rebind it; the copy here is its file before that save");
-                }
-                if (saved.Count == 0)
-                {
-                    backup.Discard();
-                    return StartHierarchyWrite(true);
-                }
-                savedScenes = saved;
-                savedScenesBackup = backup.Folder;
-                UvtLog.Warn($"[reStruct] Saved {saved.Count} scene(s) with their unsaved changes before writing the hierarchy of '{modelPath}', " +
-                    $"since the write rebinds their files: {string.Join(", ", saved)}. Their files as they were before this save: '{backup.Folder}'");
+                saved.Add(path);
+                backup.AddNote($"'{path}' was saved with its unsaved changes so that the write could rebind it; the copy here is its file before that save");
+                UvtLog.Warn($"[reStruct] Saved the scene '{path}' with its unsaved changes before writing the hierarchy of '{modelPath}', since the write " +
+                    $"rebinds its file. Its file as it was before this save: '{backup.Folder}'");
             }
-            return StartHierarchyWrite(true);
+            if (saved.Count == 0)
+            {
+                backup.Discard();
+                return StartHierarchyWrite(true);
+            }
+            savedScenes = saved;
+            // One backup for the saves and the write after them: the write goes on in this folder, and its README says both.
+            carriedBackup = backup;
+            FileBackup.Carry(backup);
+            if (StartHierarchyWrite(true)) return true;
+            EndCarriedBackup();
+            savedScenes = null;
+            return false;
+        }
+
+        void EndCarriedBackup()
+        {
+            if (carriedBackup == null) return;
+            FileBackup.EndCarry(carriedBackup);
+            carriedBackup = null;
         }
 
         // The open scenes holding the model with unsaved changes, copied as their files are on a worker (a level's scene is
@@ -1462,8 +1478,12 @@ namespace SashaRX.UnityMeshLab
                     + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "")
                     + (outcome.backup != null ? ". Every file changed is kept as it was before: Show Backup" : "");
             }
+            // Not written after the scenes were saved for it: the saves stand, and are said with the backup of their files.
+            if (savedScenes != null && outcome?.Done != true)
+                resultLine += $"; the scenes {string.Join(", ", savedScenes)} were saved with their unsaved changes for it (their files before that save are kept: Show Backup)";
+            // The write is over (or refused before writing): the backup of the scenes it saved is closed as it is.
+            EndCarriedBackup();
             savedScenes = null;
-            savedScenesBackup = null;
             bool written = outcome?.Done == true;
             if (written || error != null) Context?.RefreshShown();
             // With the FBX unchanged (cancelled, refused, failed before the write) the draft stays for another try:
