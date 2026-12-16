@@ -289,25 +289,25 @@ namespace SashaRX.UnityMeshLab
         internal struct ReleaseBatch : System.IDisposable
         {
             // The last batch to end runs the releases gathered, then destroys what the restores freed.
-            public void Dispose() => EndReleaseBatch();
-        }
+            public void Dispose() => End();
 
-        static void EndReleaseBatch()
-        {
-            if (releaseBatchDepth == 0) return;
-            releaseBatchDepth--;
-            if (releaseBatchDepth > 0) return;
-            var releases = pendingReleases.ToArray();
-            var freed = destroyAfterRelease.ToArray();
-            pendingReleases.Clear();
-            destroyAfterRelease.Clear();
-            try
+            static void End()
             {
-                ReleaseByRoot(releases);
-            }
-            finally
-            {
-                foreach (var obj in freed.Where(o => o != null)) Object.DestroyImmediate(obj);
+                if (releaseBatchDepth == 0) return;
+                releaseBatchDepth--;
+                if (releaseBatchDepth > 0) return;
+                var releases = pendingReleases.ToArray();
+                var freed = destroyAfterRelease.ToArray();
+                pendingReleases.Clear();
+                destroyAfterRelease.Clear();
+                try
+                {
+                    ReleaseByRoot(releases);
+                }
+                finally
+                {
+                    foreach (var obj in freed.Where(o => o != null)) Object.DestroyImmediate(obj);
+                }
             }
         }
 
