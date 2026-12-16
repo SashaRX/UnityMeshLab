@@ -835,19 +835,17 @@ namespace SashaRX.UnityMeshLab
 
             // What changed in the open scenes while the worker edited, read in slices before the write: the commit plans
             // the change again and asks the scenes once more, and must find their answers, not walk a scene in its step.
-            IEnumerator<float> Rechecking()
-            {
-                if (skipped || running == null || !running.outcome.Done) yield break;
-                for (int attempt = 0; attempt < 4 && project.ScenesUnanswered(); attempt++)
-                    using (var again = project.CheckScenes())
-                        while (again.MoveNext()) yield return again.Current;
-            }
-
-            // The scenes read again a few ms a step, then the write in the step after the last of them.
+            // The scenes read again a few ms a step, then the write: the last look at them and the write are one step, so
+            // no editor frame between them can bring an edit the slices did not see.
             internal IEnumerator<float> Writing()
             {
-                using (var again = Rechecking())
-                    while (again.MoveNext()) yield return .9f * again.Current;
+                bool rechecks = !skipped && running != null && running.outcome.Done;
+                for (int attempt = 0; rechecks && attempt < 4; attempt++)
+                {
+                    if (!project.ScenesUnanswered()) break;
+                    using (var again = project.CheckScenes())
+                        while (again.MoveNext()) yield return .9f * again.Current;
+                }
                 Commit();
                 yield return 1f;
             }
@@ -1093,6 +1091,8 @@ namespace SashaRX.UnityMeshLab
             // Include pending property edits, so Reading drains them in slices instead of in the plan's one step.
             internal bool ScenesUnanswered()
             {
+                // An edit recorded but not yet flushed drops the answers only when it is: flushed here, before they count.
+                Undo.FlushUndoRecordObjects();
                 for (int i = 0; i < SceneManager.sceneCount; i++)
                 {
                     var scene = SceneManager.GetSceneAt(i);
