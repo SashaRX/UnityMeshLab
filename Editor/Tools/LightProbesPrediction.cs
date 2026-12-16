@@ -32,6 +32,8 @@ namespace SashaRX.UnityMeshLab
         int predictionDraftVersion = -1;
         // Clear and a new bake invalidate work already in flight, including its later completion callback.
         int predictionGeneration;
+        // The measurement going by its own button, if any: Clear stops it.
+        UiJob predictionJob;
 
         // What the draft can take from the measurement, read once per layout: the redundant probes that can go at once and
         // the gaps shown that have no probe yet.
@@ -70,6 +72,11 @@ namespace SashaRX.UnityMeshLab
         void ClearPrediction()
         {
             predictionGeneration++;
+            // A measurement still going would be dropped when it ends: it is asked to stop now. Only the measurement: a
+            // refinement that changed the draft ends by its own checks.
+            if (predictionJob != null && predictionJob.IsRunning)
+                predictionJob.Cancel();
+            predictionJob = null;
             prediction = null;
             predictionDark = null;
             predictionDarkKinds = null;
@@ -191,6 +198,8 @@ namespace SashaRX.UnityMeshLab
             var predictionRun = AddPredictionPhases(job, probes);
             job.Then((outcome, error) => PredictionMeasured(predictionRun, outcome, error));
             StartBakeCheck(job, "The measurement could not start.");
+            if (job.IsRunning)
+                predictionJob = job;
         }
 
         // The measurement's phases at the end of a job: the measurement alone, or the refinement of the draft that starts with it.

@@ -14,15 +14,15 @@ namespace SashaRX.UnityMeshLab.Tests
     {
         private static readonly Vector3 From = new Vector3(20f, 30f, 40f);
         private readonly List<Mesh> meshes = new List<Mesh>();
-        private Scene scene, previous;
+        private Scene scene;
         private bool backfaces, triggers;
 
         [SetUp]
         public void SetUp()
         {
-            previous = SceneManager.GetActiveScene();
-            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            SceneManager.SetActiveScene(scene);
+            // Like the repository's scene tests, the EditMode runner may own an untitled scene, and Unity opens no
+            // second scene beside an unsaved untitled one: the temporary scene takes its place.
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             backfaces = Physics.queriesHitBackfaces;
             triggers = Physics.queriesHitTriggers;
             Physics.queriesHitBackfaces = false;
@@ -33,10 +33,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Physics.queriesHitBackfaces = backfaces;
             Physics.queriesHitTriggers = triggers;
-            if (previous.IsValid() && previous.isLoaded)
-                SceneManager.SetActiveScene(previous);
-            if (scene.IsValid() && scene.isLoaded)
-                EditorSceneManager.CloseScene(scene, true);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             foreach (var mesh in meshes)
                 UnityEngine.Object.DestroyImmediate(mesh);
             meshes.Clear();
