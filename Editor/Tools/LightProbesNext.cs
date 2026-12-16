@@ -144,7 +144,7 @@ namespace SashaRX.UnityMeshLab
             return found;
         }
 
-        Step StepOf(LightProbesNext.Kind kind)
+        static Step StepOf(LightProbesNext.Kind kind)
         {
             switch (kind)
             {
