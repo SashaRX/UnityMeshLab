@@ -99,6 +99,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AProbeThatMovedTowardsOneItTookTakesNoOtherSoEachChangeIsTakenBackOnItsOwn()
+        {
+            var middle = Filler(.4f, 6f);
+            var near = Filler(.4f, 6.4f);
+            var far = Filler(.4f, 5.5f);
+            var plan = ProbeFinalPass.Plan(new[] { middle, near, far }, null, (probe, place) => true, null, null, default,
+                place => ProbeWeights.Surroundings(CornerRoom, place));
+            Assert.AreEqual(1, plan.Count(change => change.kept != null));
+            Assert.IsFalse(plan.GroupBy(change => change.kept).Any(group => group.Key != null && group.Count() > 1));
+            foreach (var change in plan) change.Apply();
+            foreach (var change in plan) change.Undo();
+            Assert.That(middle.candidate.position.z, Is.EqualTo(6f).Within(1e-6f));
+            Assert.That(near.candidate.position.z, Is.EqualTo(6.4f).Within(1e-6f));
+            Assert.That(far.candidate.position.z, Is.EqualTo(5.5f).Within(1e-6f));
+        }
+
+        [Test]
         public void WithNoPlacesReadTheFinalPassMergesByRankAndMovesNone()
         {
             var one = Filler(.4f, 6f);

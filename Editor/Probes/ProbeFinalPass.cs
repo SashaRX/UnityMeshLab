@@ -179,9 +179,12 @@ namespace SashaRX.UnityMeshLab
             // than the merge distance.
             var gone = new HashSet<int>();
             var kept = new HashSet<int>();
+            // A probe moves towards one it took at most once, only while it has taken no other, and takes none after: each
+            // change is then taken back on its own, to where its probe stood.
+            var shifted = new HashSet<int>();
             foreach (var (_, first, second) in ClosePairs(probes, at, cells, moved, rules, cancel))
             {
-                if (gone.Contains(first) || gone.Contains(second) || (separated != null && separated(at[first], at[second])))
+                if (gone.Contains(first) || gone.Contains(second) || shifted.Contains(first) || shifted.Contains(second) || (separated != null && separated(at[first], at[second])))
                     continue;
                 int goes = Goes(probes, first, second);
                 float firstWeight = 1f, secondWeight = 1f;
@@ -199,15 +202,18 @@ namespace SashaRX.UnityMeshLab
                 if (kept.Contains(goes))
                     continue;
                 gone.Add(goes);
-                kept.Add(stays);
+                bool tookAnother = !kept.Add(stays);
                 var merge = new Change { candidate = probes[goes].candidate, from = at[goes], to = at[stays], merged = true };
                 changes.Add(merge);
-                if (surroundings == null || free == null || probes[stays].candidate == null)
+                if (surroundings == null || free == null || probes[stays].candidate == null || tookAnother)
                     continue;
                 float change = ProbeWeights.Change(Around(first), Around(second));
                 var place = ProbeWeights.Place(at[stays], stays == first ? firstWeight : secondWeight, at[goes], goes == first ? firstWeight : secondWeight, change);
                 if (MayStand(probes, at, cells, gone, stays, goes, place, free, separated, rules))
+                {
                     Shift(merge, probes[stays].candidate, stays, place, at, cells);
+                    shifted.Add(stays);
+                }
             }
         }
 
