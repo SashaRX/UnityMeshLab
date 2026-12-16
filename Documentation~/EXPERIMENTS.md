@@ -1,5 +1,27 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Manual references: a face turned over inside its chart is no reference — 2026-12-16
+
+Measurement only; two review remarks on PR 906, no production code.
+
+`SyntheticLodReference.Measure` skipped the chart-direction check for a reviewed
+manual (artist-made) level, so a face folded over its neighbour inside the artist's
+own UV2 chart counted as usable truth and could land in the binary matrix as a clean
+or a wrong face. It is now `FoldedReference` like on a generated level, judged
+against the manual atlas's own charts (a chart the artist mirrored whole is still
+measured: every face of it agrees with the chart).
+
+`InventoryPrivateFurnitureCorpus` failed, instead of being ignored, when only
+`MESHLAB_FURNITURE_CORPUS` was set: that variable also turns on the older furniture
+tests, and the inventory then stopped on its missing runtime settings. It now needs
+`MESHLAB_METRIC_INVENTORY_OUTPUT`, which `run-pr906-furniture-metrics.ps1
+-InventoryOnly` already sets.
+
+No recorded number changes: the 83 artist-made levels of the run below were skipped
+and are still unmeasured. Three tests added (folded manual face, mirrored manual
+chart, the inventory's opt-in); the folded one fails without the change. Run outside
+Unity only (the harness tests built against stand-ins for Unity's API); not run in Unity.
+
 ## Real furniture run of PR 906: the remainder with a slide limit — 2026-12-15
 
 Measurement only. `Tools~/run-pr906-furniture-metrics.ps1` at b106d08, Unity

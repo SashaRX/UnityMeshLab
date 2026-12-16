@@ -65,6 +65,14 @@ namespace SashaRX.UnityMeshLab.Tests
 
         internal static bool Enabled => Environment.GetEnvironmentVariable("MESHLAB_METRIC_EXPERIMENT") == "1";
 
+        internal const string InventoryOutput = "MESHLAB_METRIC_INVENTORY_OUTPUT";
+
+        /// <summary>
+        /// The inventory has its own opt-in: the corpus path alone also turns on the older
+        /// furniture tests, and a run of those did not ask for an inventory.
+        /// </summary>
+        internal static bool InventoryRequested => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(InventoryOutput));
+
         internal static void RequireRuntime()
         {
             Assert.AreEqual(UnityVersion, Application.unityVersion, "This capture is pinned to the requested Unity editor.");
