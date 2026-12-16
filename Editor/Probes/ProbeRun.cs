@@ -909,8 +909,10 @@ namespace SashaRX.UnityMeshLab
             // (A probe is the centre by its place, to a centimetre: the draft's file rounds a position.)
             var atCentres = new ProbeOutdoorOptimizer.SpatialSet(everyCentre.Where(centre => !centre.side).Select(centre => centre.position), KeptCentreNear);
             _insideOnPurpose.UnionWith(_roomProbes.Where(atCentres.Near));
+            // As the rooms' centres: one where the draft will take none (deleted there, or moved from there) holds nothing up.
+            var refusedSpots = new ProbeOutdoorOptimizer.SpatialSet(_refusedRoomSpots, ProbeDraft.SameSpot);
             var centres = everyCentre
-                .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
+                .Where(centre => !refusedSpots.Near(centre.position) && region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
             _insideOnPurpose.UnionWith(centres.Where(centre => !centre.side).Select(centre => centre.position));
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
             // The boxes of the rooms calculated before the open space in this run: what their calculation left is the open space's.
