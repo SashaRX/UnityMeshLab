@@ -70,6 +70,8 @@ namespace SashaRX.UnityMeshLab
             // switch it replaces was off by default, and its saved value is not taken over.
             public bool bakeryLights = true;
             public bool showInScene = true, showLinks = true, compareReference;
+            // The classes of probes the Scene view leaves out (a bit per ProbeClass): the filter over the result's and the draft's key.
+            public int hiddenClasses;
             // The column the Groups step's list is ordered by; none: as the scene has them.
             public UiSort groupSort;
             public bool onlyReferenceZones, showSettings, showDraft;
@@ -1154,7 +1156,10 @@ namespace SashaRX.UnityMeshLab
             float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
             if (!view.Holds(candidate.position, size * 1.5f) || ProbeHidden(candidate.zone, candidate.position))
                 return;
-            var color = ProbePalette.Class(ProbeResultSummary.ClassOf(candidate.purpose, candidate.reason));
+            var probeClass = ProbeResultSummary.ClassOf(candidate.purpose, candidate.reason);
+            if (ClassHidden(probeClass) && index != selected)
+                return;
+            var color = ProbePalette.Class(probeClass);
             if (repaint && ProbeMarked(candidate.zone, candidate.position))
             {
                 var drawing = SceneView.currentDrawingSceneView;
@@ -2013,7 +2018,11 @@ namespace SashaRX.UnityMeshLab
                 float size = HandleUtility.GetHandleSize(probe.position) * .12f;
                 if (!view.Holds(probe.position, size * 1.5f) || ProbeHidden(probe.zone, probe.position))
                     continue;
-                Handles.color = ProbePalette.Class(ProbeResultSummary.ClassOf(probe.purpose, probe.reason));
+                var probeClass = ProbeResultSummary.ClassOf(probe.purpose, probe.reason);
+                // A selected probe stays in sight whatever the filter: it is being edited.
+                if (ClassHidden(probeClass) && !(picked != null ? picked.Contains(i) : draftSelection.Contains(i)))
+                    continue;
+                Handles.color = ProbePalette.Class(probeClass);
                 bool shift = e.shift;
                 if (Handles.Button(probe.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
                 {

@@ -234,6 +234,7 @@ namespace SashaRX.UnityMeshLab
                 state.showDraft = shown || editDraft;
                 SceneView.RepaintAll();
             }
+            DrawDraftClassFilter();
             if (editDraft)
                 UiStatus.Note("In the Scene view: click a probe to select it, Shift+click adds to the selection; drag the arrows to move; Ctrl+click on a "
                     + "surface puts a new probe 15 cm off it; Delete removes; P pins (a pinned probe survives a recalculation); Esc clears the selection. "

@@ -55,15 +55,64 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The result's probes by what they are for: a swatch of the colour they have in the Scene view, the class and its count.
-        void DrawClassLegend()
+        void DrawClassLegend() => DrawClassFilter(classCounts);
+
+        // The probes by what they are for, each class a switch: a swatch of its colour in the Scene view, its name and count;
+        // switched off, the Scene view leaves that class out (of the result and of the draft alike), so one kind is looked at
+        // alone. Only shows and hides: the calculation, the draft and what is written stay whole.
+        void DrawClassFilter(int[] counts)
         {
-            for (int probeClass = 0; probeClass < classCounts.Length; probeClass++)
+            bool changed = false;
+            for (int probeClass = 0; probeClass < counts.Length; probeClass++)
             {
-                // A class no calculation of rooms gives is named only when the result has it.
-                if (probeClass >= (int)ProbeClass.Manual && classCounts[probeClass] == 0)
+                // A class no calculation of rooms gives is named only when the set has it.
+                if (probeClass >= (int)ProbeClass.Manual && counts[probeClass] == 0)
                     continue;
-                UiStatus.Swatch(ProbePalette.Classes[probeClass], $"{ClassShort[probeClass]} {classCounts[probeClass]}", ClassNames[probeClass]);
-                GUILayout.Space(UiTheme.SectionGap);
+                bool hidden = (state.hiddenClasses & 1 << probeClass) != 0, shown = !hidden;
+                UiStatus.Swatch(hidden ? ProbePalette.Dimmed(ProbePalette.Classes[probeClass]) : ProbePalette.Classes[probeClass], "", ClassNames[probeClass]);
+                if (UiActions.Chip(ref shown, $"{ClassShort[probeClass]} {counts[probeClass]}",
+                        ClassNames[probeClass] + ". Click to show or hide these probes in the Scene view."))
+                {
+                    state.hiddenClasses = shown ? state.hiddenClasses & ~(1 << probeClass) : state.hiddenClasses | 1 << probeClass;
+                    changed = true;
+                }
+                GUILayout.Space(UiTheme.RowGap);
+            }
+            if (state.hiddenClasses != 0 && UiActions.Row("All", "Show the probes of every kind in the Scene view again", UiTheme.RowButtonWidth))
+            {
+                state.hiddenClasses = 0;
+                changed = true;
+            }
+            if (changed)
+            {
+                SaveWindowPreferences();
+                SceneView.RepaintAll();
+            }
+        }
+
+        bool ClassHidden(ProbeClass probeClass) => (state.hiddenClasses & 1 << (int)probeClass) != 0;
+
+        // The draft's probes by class, counted again only when the draft changed.
+        int[] draftClassCounts;
+        int draftClassVersion = -1;
+        ProbeDraft draftClassOf;
+
+        void DrawDraftClassFilter()
+        {
+            if (draft == null)
+                return;
+            if (draftClassCounts == null || draftClassVersion != draft.version || !ReferenceEquals(draftClassOf, draft))
+            {
+                draftClassCounts = new int[ProbeResultSummary.ClassCount];
+                foreach (var probe in draft.probes)
+                    draftClassCounts[(int)ProbeResultSummary.ClassOf(probe.purpose, probe.reason)]++;
+                draftClassVersion = draft.version;
+                draftClassOf = draft;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                DrawClassFilter(draftClassCounts);
+                GUILayout.FlexibleSpace();
             }
         }
 

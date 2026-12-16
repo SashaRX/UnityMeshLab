@@ -501,6 +501,11 @@ disabled, including when the change happens between cleanup batches. Editing a
 light probe group or a light does not count. Press Calculate again to bring the
 result up to date before taking it into the draft.
 
+The key of the probes' kinds (corners, props, fill, light, by hand, moving) is a
+row of switches, under the result and in the Draft step: a kind switched off is
+left out of the Scene view, so one kind is looked at alone; **All** brings every
+kind back. The filter only shows and hides.
+
 ### Save Report
 
 **Save Report** writes the calculation as a text file under
