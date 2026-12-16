@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             Assert.AreEqual("before", File.ReadAllText(Copy(backup, "Assets/Models/Box.fbx")));
             Assert.AreEqual("meta before", File.ReadAllText(Copy(backup, "Assets/Models/Box.fbx.meta")));
-            CollectionAssert.AreEquivalent(new[] { "Assets/Models/Box.fbx", "Assets/Models/Box.fbx.meta" }, backup.Files);
+            CollectionAssert.AreEquivalent(new[] { "Assets/Models/Box.fbx", "Assets/Models/Box.fbx.meta" }, backup.KeptFiles());
             string readme = File.ReadAllText(Path.Combine(backup.Folder, "README.txt"));
             StringAssert.Contains("Assets/Models/Box.fbx", readme);
             StringAssert.Contains("To undo the write", readme);
@@ -105,6 +105,7 @@ namespace SashaRX.UnityMeshLab.Tests
             string readme = File.ReadAllText(Path.Combine(backup.Folder, "README.txt"));
             StringAssert.Contains("lost what it set on the removed nodes", readme);
             StringAssert.Contains("Assets/Models/Box_uv2data.asset  (did not exist before the write", readme);
+            StringAssert.Contains("Assets/Models/Box_uv2data.asset.meta  (did not exist before the write", readme);
         }
 
         [Test]

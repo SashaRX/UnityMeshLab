@@ -55,25 +55,38 @@ namespace SashaRX.UnityMeshLab
             string name = Safe(Path.GetFileNameWithoutExtension(model ?? "") ?? "");
             string stamp = started.ToString("yyyyMMdd-HHmmss-fff");
             string root = Path.Combine(this.projectRoot, FolderName);
-            folder = Path.Combine(root, string.IsNullOrEmpty(name) ? stamp : stamp + "-" + name);
-            for (int n = 2; Directory.Exists(folder); n++)
-                folder = Path.Combine(root, (string.IsNullOrEmpty(name) ? stamp : stamp + "-" + name) + "-" + n);
+            folder = FreeFolder(root, string.IsNullOrEmpty(name) ? stamp : stamp + "-" + name);
         }
 
-        void MakeCurrent()
+        // The folder of that name, or with -2, -3, ... after it while one of the name is there.
+        static string FreeFolder(string root, string name)
         {
-            outer = current;
-            current = this;
-            isCurrent = true;
+            string path = Path.Combine(root, name);
+            int n = 2;
+            while (Directory.Exists(path))
+            {
+                path = Path.Combine(root, name + "-" + n);
+                n++;
+            }
+            return path;
         }
 
-        void LeaveCurrent()
+        static void MakeCurrent(FileBackup backup)
         {
-            if (!isCurrent) return;
-            isCurrent = false;
-            if (ReferenceEquals(current, this)) current = outer;
-            outer = null;
+            backup.outer = current;
+            current = backup;
+            backup.isCurrent = true;
         }
+
+        static void LeaveCurrent(FileBackup backup)
+        {
+            if (!backup.isCurrent) return;
+            backup.isCurrent = false;
+            if (ReferenceEquals(current, backup)) current = backup.outer;
+            backup.outer = null;
+        }
+
+        static void Kept(string folder) => Last = folder;
 
         /// <summary>
         /// A backup for one write, current on this thread until disposed (an outer one is current again after it). What it
@@ -94,7 +107,7 @@ namespace SashaRX.UnityMeshLab
                 backup.AddNote(what + ":");
             }
             backup ??= new FileBackup(what, modelPath, projectRoot);
-            backup.MakeCurrent();
+            MakeCurrent(backup);
             return backup;
         }
 
@@ -132,10 +145,10 @@ namespace SashaRX.UnityMeshLab
         internal string Folder => folder;
 
         /// <summary>The project-relative paths of the files kept, in the order they were kept.</summary>
-        internal IReadOnlyList<string> Files { get { lock (kept) return kept.Values.Select(k => k.path).ToList(); } }
+        internal IReadOnlyList<string> KeptFiles() { lock (kept) return kept.Values.Select(k => k.path).ToList(); }
 
         /// <summary>The files that could not be copied, with the reason: they are written all the same.</summary>
-        internal IReadOnlyList<string> Failures { get { lock (kept) return failures.ToList(); } }
+        internal IReadOnlyList<string> CopyFailures() { lock (kept) return failures.ToList(); }
 
         internal bool Any { get { lock (kept) return kept.Count > 0; } }
 
@@ -160,8 +173,8 @@ namespace SashaRX.UnityMeshLab
                 if (disposed || kept.ContainsKey(full)) return;
                 if (!File.Exists(full))
                 {
-                    // A .meta that is not there is no file of the write's.
-                    if (!full.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) kept[full] = (relative, null);
+                    // New with the write (a sidecar made, its .meta with it): to restore, it is deleted.
+                    kept[full] = (relative, null);
                     return;
                 }
                 string copy = Path.Combine(folder, "files", relative.Replace('/', Path.DirectorySeparatorChar));
@@ -241,13 +254,13 @@ namespace SashaRX.UnityMeshLab
                 if (disposed) return;
                 disposed = true;
             }
-            LeaveCurrent();
+            LeaveCurrent(this);
             if (!Any && failures.Count == 0) return;
             try
             {
                 Directory.CreateDirectory(folder);
                 WholeFile.WriteAllText(Path.Combine(folder, "README.txt"), Readme());
-                Last = folder;
+                Kept(folder);
                 UvtLog.Info($"[Backup] {what}: {kept.Count} file(s) as they were before the write kept in '{folder}' (README.txt says how to put them back)");
                 foreach (string failure in failures) UvtLog.Warn($"[Backup] {what}: {failure}; the write went on without its copy");
                 Prune(Path.Combine(projectRoot, FolderName), KeepCount);
@@ -264,7 +277,7 @@ namespace SashaRX.UnityMeshLab
             // Files changed by an earlier stage (scenes saved) stay changed: their copies stay too.
             if (keepOnDiscard)
             {
-                LeaveCurrent();
+                LeaveCurrent(this);
                 Dispose();
                 return;
             }
@@ -273,7 +286,7 @@ namespace SashaRX.UnityMeshLab
                 if (disposed) return;
                 disposed = true;
             }
-            LeaveCurrent();
+            LeaveCurrent(this);
             try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
         }

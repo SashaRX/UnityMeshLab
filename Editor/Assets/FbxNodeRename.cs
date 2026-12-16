@@ -1434,7 +1434,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (string file in outcome.rebound) backup.AddNote($"'{file}' rewritten (references to the model's objects rebound)");
                 foreach (string warning in outcome.warnings) backup.AddNote(warning);
                 outcome.backup = backup.Folder;
-                foreach (string failure in backup.Failures) outcome.warnings.Add($"backup: {failure}");
+                foreach (string failure in backup.CopyFailures()) outcome.warnings.Add($"backup: {failure}");
             }
 
             void Imported()
