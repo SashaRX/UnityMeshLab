@@ -48,8 +48,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Counts the times what a refinement did was dropped: a job that started before the last of them shows nothing.
+        int refinementsForgotten;
+
         void ForgetRefinement()
         {
+            refinementsForgotten++;
             refined = null;
             refinedBefore = null;
             refinedAfter = null;
@@ -66,8 +70,10 @@ namespace SashaRX.UnityMeshLab
                 return;
             bakedError = null;
             ForgetRefinement();
+            int forgotten = refinementsForgotten;
             var of = draft;
             int version = draft.version;
+            int applied = -1;
             var check = QualityHasRun ? result.QualityCheck : null;
             var scene = draftScene;
             ProbeQualityReport before = null, after = null;
@@ -76,11 +82,20 @@ namespace SashaRX.UnityMeshLab
             var predictionRun = prediction == null ? AddPredictionPhases(job, probes) : null;
             if (check != null)
                 AddDraftQualityPhases(job, "before", of, check, scene, () => true, value => before = value);
-            job.InSlices("Refining the draft from the bake", () => RefineSteps(of, version, predictionRun, check?.Geometry, () => before = null, value => done = value));
+            job.InSlices("Refining the draft from the bake", () => RefineSteps(of, version, predictionRun, check?.Geometry, () => before = null, value =>
+            {
+                done = value;
+                applied = of.version;
+            }));
+            // The measure after is of the draft as the refinement left it: a draft edited since then is measured by Measure.
             if (check != null)
-                AddDraftQualityPhases(job, "after", of, check, scene, () => before != null && done.HasValue && done.Value.Changed, value => after = value);
+                AddDraftQualityPhases(job, "after", of, check, scene, () => before != null && done.HasValue && done.Value.Changed && of.version == applied,
+                    value => after = value);
             job.Then((outcome, error) =>
             {
+                // A bake that ended meanwhile, or another scene, dropped what was shown: nothing of this job is shown over it.
+                if (forgotten != refinementsForgotten)
+                    return;
                 if (outcome == UiJobOutcome.Failed)
                     bakedError = "Refinement: " + error?.Message;
                 if (!done.HasValue)
@@ -148,11 +163,12 @@ namespace SashaRX.UnityMeshLab
                 place => inCollider(place) || geometry != null && !geometry.IsFree(place, ProbeRun.ClearanceRadius),
                 (from, to) => Walled(from, to) || geometry != null && !geometry.Visible(from, to),
                 place => BakedProbeCheck.RoomAt(place, zoneBoxes).id, null, made => plan = made);
-            while (planning.MoveNext())
-                yield return .1f + planning.Current * .8f;
             // The window stays live between the slices: a draft edited or a bake's findings dropped meanwhile takes no plan made
-            // for what was there.
-            if (!ReferenceEquals(of, draft) || draft.version != planned || !ReferenceEquals(measurement, prediction))
+            // for what was there, and the plan is not gone on with (it reads the draft by the indices found above).
+            bool Same() => ReferenceEquals(of, draft) && draft.version == planned && ReferenceEquals(measurement, prediction);
+            while (Same() && planning.MoveNext())
+                yield return .1f + planning.Current * .8f;
+            if (!Same())
             {
                 SetDraftMessage("The draft changed while its refinement was planned: nothing was changed. Refine it again.", true);
                 yield break;

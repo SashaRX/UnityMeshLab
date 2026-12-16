@@ -722,7 +722,7 @@ Interpolation** was not run on it, then reads what the baked probes hold:
 * A **dark probe** (all zero or black; one only darker than its neighbours
   counts when it stands inside geometry, otherwise it is a lit probe in a
   shadow and stays) is moved toward the nearest lit probe Unity blends it
-  with: to the first place on the way that is outside geometry, 0.25 m a step
+  with (a probe in a shadow is one too): to the first place on the way that is outside geometry, 0.25 m a step
   and 1.5 m at most, when the lit probe is seen from there, the place is in the
   same room's box and no other probe is within 0.5 m (the bake's probes and
   the ones the draft got or moved since). A probe inside geometry goes through
@@ -736,7 +736,7 @@ Interpolation** was not run on it, then reads what the baked probes hold:
   that was moved or deleted: their error was measured with that probe in
   place, so they wait for the next bake.
 * A pinned probe is added at each **gap**, as **Add at the Gaps to the Draft**
-  does.
+  does, unless the draft has a probe at that place already.
 
 Inside geometry means a collider at the place (a sphere of 0.05 m) and, where
 the last Calculate measured its whole set, the rendered geometry it read as
@@ -744,7 +744,8 @@ well: a model with no collider holds a probe too. The thresholds are the ones
 set in **Interpolation**, and a room chosen there narrows the refinement to
 that room. Pinned probes and baked probes the draft does not hold are left
 alone, and what was taken from a measurement is kept with the draft, so a
-second press on the same bake changes nothing.
+second press on the same bake changes nothing, also for a dark probe put back
+by hand where the bake had it (pin it, or bake again).
 
 Where the last Calculate measured its whole set by the common measure, the
 draft is measured the same way before and after the change and both are shown

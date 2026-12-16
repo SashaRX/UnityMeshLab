@@ -148,7 +148,7 @@ namespace SashaRX.UnityMeshLab
             if (dark[index] == BakedProbeCheck.Darkness.Darker && !inside)
                 return null;
             var step = new DarkStep { index = index, kind = dark[index], act = inside ? DarkAct.TakenOut : DarkAct.Left };
-            foreach (int lit in measurement.neighbours[index].Where(other => !dark.ContainsKey(other))
+            foreach (int lit in measurement.neighbours[index].Where(other => Lit(measurement, dark, other, solid))
                 .OrderBy(other => (measurement.probes[other].position - at).sqrMagnitude).ThenBy(other => other))
             {
                 if (!Place(at, measurement.probes[lit].position, index, places, solid, blocked, roomAt, settings, out var to))
@@ -159,6 +159,12 @@ namespace SashaRX.UnityMeshLab
             }
             return step;
         }
+
+        // A probe to go toward: one the bake did not find dark, or one only darker than its neighbours that stands outside
+        // geometry (lit, in a shadow: the same reading that gives such a probe no step of its own).
+        private static bool Lit(ProbeBakedPrediction.Measurement measurement, IReadOnlyDictionary<int, BakedProbeCheck.Darkness> dark, int index,
+            Func<Vector3, bool> solid) =>
+            !dark.TryGetValue(index, out var kind) || (kind == BakedProbeCheck.Darkness.Darker && !solid(measurement.probes[index].position));
 
         // The first place on the way from a dark probe to a lit one that is outside geometry: taken when the lit probe is seen
         // from it, it is in the dark probe's room and no other probe stands within the spacing. The first free place and no
@@ -214,7 +220,8 @@ namespace SashaRX.UnityMeshLab
         /// The whole plan for a draft. `draftAt`: the draft's probe at each baked probe (-1: none), as ProbeDraft.IndicesAt gives
         /// it. `gaps`: the gaps of the measurement to fill (already narrowed to a room if one is chosen). `inRoom`: whether a
         /// baked probe is in the room chosen (null: every room). What the draft already took from this measurement (its record)
-        /// is not taken again.
+        /// is not taken again: a dark probe moved once and put back by hand stays, and so does a gap with its probe. A gap where
+        /// the draft has a probe already (added by hand, or from a measurement of the same bake made anew) gets no second one.
         /// </summary>
         public static Plan Make(ProbeBakedPrediction.Measurement measurement, IReadOnlyDictionary<int, BakedProbeCheck.Darkness> dark, ProbeDraft draft,
             int[] draftAt, IEnumerable<ProbeBakedPrediction.Gap> gaps, Func<int, bool> inRoom, Func<Vector3, bool> solid, Func<Vector3, Vector3, bool> blocked,
@@ -240,15 +247,18 @@ namespace SashaRX.UnityMeshLab
             // The draft's probes the bake does not hold, added or moved since it: a moved probe keeps its distance from them too.
             var held = new HashSet<int>(draftAt.Where(index => index >= 0));
             var others = draft.probes.Where((probe, index) => !held.Contains(index)).Select(probe => probe.position).ToList();
-            var planning = PlanDarkSteps(measurement, dark, Stays, solid, blocked, roomAt, settings, plan.dark, others);
+            // A dark probe this measurement already moved has its step behind it, wherever the probe is now.
+            var settled = new HashSet<int>(same ? draft.predictionTakenOut : Enumerable.Empty<int>());
+            var planning = PlanDarkSteps(measurement, dark, index => Stays(index) || settled.Contains(index), solid, blocked, roomAt, settings, plan.dark, others);
             while (planning.MoveNext())
                 yield return planning.Current * .9f;
             // A probe beside a dark one that moves or goes was measured with it in place: it stays for the next bake's measurement.
-            var taken = (same ? draft.predictionTakenOut : Enumerable.Empty<int>())
-                .Concat(plan.dark.Where(step => step.act != DarkAct.Left).Select(step => step.index)).ToList();
+            var taken = settled.Concat(plan.dark.Where(step => step.act != DarkAct.Left).Select(step => step.index)).ToList();
             plan.redundant = ProbeBakedPrediction.TakeOut(measurement, Stays, taken);
             var given = same ? new HashSet<long>(draft.predictionAddedGaps) : new HashSet<long>();
-            plan.gaps = (gaps ?? Enumerable.Empty<ProbeBakedPrediction.Gap>()).Where(gap => !given.Contains(GapKey(measurement, gap))).ToList();
+            var open = (gaps ?? Enumerable.Empty<ProbeBakedPrediction.Gap>()).Where(gap => !given.Contains(GapKey(measurement, gap))).ToList();
+            var filled = draft.IndicesAt(open.Select(gap => gap.at).ToList());
+            plan.gaps = open.Where((gap, index) => filled[index] < 0).ToList();
             take(plan);
             yield return 1f;
         }

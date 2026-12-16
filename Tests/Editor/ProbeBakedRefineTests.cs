@@ -117,6 +117,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ADarkProbeGoesTowardAProbeInAShadowOutsideGeometry()
+        {
+            // The nearer neighbour is only darker than its own neighbours: lit, in a shadow, and a probe to go toward.
+            var measurement = Corner();
+            var dark = new Dictionary<int, BakedProbeCheck.Darkness> { [0] = BakedProbeCheck.Darkness.Black, [1] = BakedProbeCheck.Darkness.Darker };
+
+            var step = ProbeBakedRefine.PlanDark(measurement, dark, null, Model, Open).Single();
+            Assert.AreEqual(0, step.index, "the probe in a shadow gets no step of its own");
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, step.act);
+            Assert.AreEqual(1, step.toward);
+
+            // Inside geometry the same neighbour is dark itself: the way goes toward the next lit probe.
+            var steps = ProbeBakedRefine.PlanDark(measurement, dark, null, place => Model(place) || (place - new Vector3(2f, 1f, 0f)).magnitude < .1f, Open);
+            Assert.AreEqual(2, steps.First(found => found.index == 0).toward);
+        }
+
+        [Test]
         public void AMovedProbeKeepsItsDistanceFromTheOthersAndStaysInItsRoom()
         {
             // Another probe 0.3 m from the first free place toward the first lit probe, and far enough from the one toward the second.
@@ -282,6 +299,32 @@ namespace SashaRX.UnityMeshLab.Tests
             var again = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { gap }, null, Model, Open);
             Assert.IsTrue(again.Empty);
             Assert.IsEmpty(again.dark);
+
+            // Put back by hand where the bake had it: its step from this bake is behind it.
+            moved.position = new Vector3(0f, 1f, 0f);
+            var back = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { gap }, null, Model, Open);
+            Assert.IsEmpty(back.dark);
+            Assert.IsTrue(back.Empty);
+
+            // The same bake measured anew is another measurement with no record in the draft: the dark probe is its to move,
+            // and the gap has the probe added before at its place.
+            var anew = Level(out var same);
+            var renewed = ProbeBakedRefine.Make(anew, Dark(0), draft, At(draft, anew), new[] { same }, null, Model, Open);
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, renewed.dark.Single().act);
+            Assert.IsEmpty(renewed.gaps, "no second probe at one place");
+        }
+
+        [Test]
+        public void AGapWithAProbeOfTheDraftAtItsPlaceGetsNoSecondOne()
+        {
+            var measurement = Level(out var gap);
+            var draft = Draft(measurement);
+            draft.Add(gap.at + new Vector3(.02f, 0f, 0f), "Room 1");
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { gap }, null, Model, Open);
+
+            Assert.IsEmpty(plan.gaps);
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, plan.dark.Single().act, "the rest of the plan is as it was");
         }
 
         [Test]
