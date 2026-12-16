@@ -1221,8 +1221,10 @@ namespace SashaRX.UnityMeshLab
                 (one, other) => ProbeQuality.Wall(geometry, check.Barrier, one, other, null, out _) || ProbeQuality.Wall(geometry, check.Barrier, other, one, null, out _),
                 null, _cancel.Token,
                 // A probe's place for its weight (ProbeWeights): read only of the probes in a close pair.
-                place => ProbeWeights.Surroundings((from, direction, length) => geometry.Ray(from, direction, length, out var hit) ? hit.distance : -1f, place,
-                    settings.SunDirection, settings.SunReach));
+                // With no geometry read there is no place to weigh: the ranks decide.
+                geometry == null ? (Func<Vector3, float[]>)null
+                    : place => ProbeWeights.Surroundings((from, direction, length) => geometry.Ray(from, direction, length, out var hit) ? hit.distance : -1f, place,
+                        settings.SunDirection, settings.SunReach));
             if (plan.Count == 0)
                 yield break;
             var session = new ProbeFinalPass.Session(plan, prepared, quality, check.Receivers);

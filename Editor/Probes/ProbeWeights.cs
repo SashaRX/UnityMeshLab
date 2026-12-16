@@ -38,7 +38,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The most a bake adds to a probe's weight, times.</summary>
         public const float BakedGain = 3f;
 
-        /// <summary>The axes, the diagonals of the faces and of the cube: the same on every run, alike in every horizontal turn of 45°.</summary>
+        /// <summary>The axes, the diagonals of the faces and of the cube: the same on every run, alike in every turn of 90° about an axis.</summary>
         public static readonly Vector3[] Directions = MakeDirections();
 
         private static Vector3[] MakeDirections()
