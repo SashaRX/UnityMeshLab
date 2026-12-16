@@ -134,9 +134,12 @@ namespace SashaRX.UnityMeshLab
             + $"colliders {before.ProbesInColliders} and {after.ProbesInColliders}; pairs closer than {ProbeQualityReport.PairDistance:0.#} m {before.ClosePairs} and "
             + $"{after.ClosePairs}.";
 
-        // A change that made nothing worse by the common measure: no more receivers with a problem, no more probes in colliders.
+        // A change that made nothing worse by the common measure: no more receivers with a problem of any kind, no more probes
+        // in colliders. Kind by kind: a place outside the probes fewer and a leak more is a new problem, not none.
         public static bool QualityNotWorse(ProbeQualityReport before, ProbeQualityReport after) =>
-            after.Problematic <= before.Problematic && after.ProbesInColliders <= before.ProbesInColliders;
+            after.PlayersOutside <= before.PlayersOutside && after.PlayersLeaking <= before.PlayersLeaking
+            && after.ObjectsOutside <= before.ObjectsOutside && after.ObjectsLeaking <= before.ObjectsLeaking
+            && after.ProbesInColliders <= before.ProbesInColliders;
 
         // Nothing in a measure for a person to look at: every receiver inside the probes with its own side's light, no probe
         // in a collider. Close pairs cost probes, not light: they do not make a set one to look at.
