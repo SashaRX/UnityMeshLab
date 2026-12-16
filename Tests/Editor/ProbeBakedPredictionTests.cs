@@ -140,6 +140,8 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ADarkPlaceHasNoColourToTell()
         {
             Assert.AreEqual(0f, ProbeBakedPrediction.ColourDifference(new Vector3(.004f, 0f, 0f), new Vector3(0f, 0f, .004f)));
+            Assert.AreEqual(0f, ProbeBakedPrediction.ColourDifference(new Vector3(.03f, 0f, 0f), new Vector3(0f, .03f, 0f)),
+                "dark by its luminance, though the channels sum to more than the floor");
             Assert.That(ProbeBakedPrediction.ColourDifference(new Vector3(1f, 1f, 1f), new Vector3(3f, 3f, 3f)), Is.EqualTo(0f).Within(1e-6f), "brighter, the same colour");
             Assert.That(ProbeBakedPrediction.ColourDifference(new Vector3(1f, 1f, 1f), new Vector3(1.9f, .76f, .72f)), Is.GreaterThan(ProbeBakedPrediction.ColourLimit));
         }

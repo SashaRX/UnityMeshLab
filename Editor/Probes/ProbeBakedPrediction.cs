@@ -490,9 +490,10 @@ namespace SashaRX.UnityMeshLab
         // How unlike two lights' colours are, whatever their brightness: the largest difference of a share of red, green or blue.
         internal static float ColourDifference(Vector3 one, Vector3 other)
         {
-            float first = one.x + one.y + one.z, second = other.x + other.y + other.z;
-            if (first < Floor || second < Floor)
+            // Dark by its luminance, as everywhere Floor is used: a dim saturated light has a channel sum over it and tells nothing.
+            if (Luminance(new Color(one.x, one.y, one.z)) < Floor || Luminance(new Color(other.x, other.y, other.z)) < Floor)
                 return 0f;
+            float first = one.x + one.y + one.z, second = other.x + other.y + other.z;
             var difference = one / first - other / second;
             return Mathf.Max(Mathf.Abs(difference.x), Mathf.Max(Mathf.Abs(difference.y), Mathf.Abs(difference.z)));
         }
