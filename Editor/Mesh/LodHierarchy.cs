@@ -203,16 +203,24 @@ namespace SashaRX.UnityMeshLab
             }
             SortedDictionary<int, List<Renderer>> Chain(string name) =>
                 chainByName.TryGetValue(name ?? "", out var c) ? c : chainByName[name ?? ""] = NewChain();
+            // A replaced group whose renderers are not all named _LOD{N} (Door_LOD0 beside DoorFar) is one chain:
+            // its names cannot say which renderers stand for one another.
+            var groupIsChain = new HashSet<LODGroup>();
+            foreach (var kv in nestedGroup)
+                if (kv.Key.transform != root.transform && !MeshNaming.TryParseLod(kv.Key.gameObject.name, out _, out _))
+                    groupIsChain.Add(kv.Value);
+            SortedDictionary<int, List<Renderer>> GroupChain(LODGroup g) =>
+                chainByGroup.TryGetValue(g, out var c) ? c : chainByGroup[g] = NewChain();
             var noLods = new List<Renderer>();
             foreach (var r in renderers)
             {
                 string key = MeshNaming.GroupKey(r.gameObject.name);
+                bool inGroupChain = nestedGroup.TryGetValue(r, out var g) && groupIsChain.Contains(g);
                 if (r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod))
-                    Add(Chain(key), lod, r);
+                    Add(inGroupChain ? GroupChain(g) : Chain(key), lod, r);
                 else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
                 {
-                    var g = nestedGroup[r];
-                    if (!chainByGroup.TryGetValue(g, out var own)) chainByGroup[g] = own = NewChain();
+                    var own = GroupChain(nestedGroup[r]);
                     foreach (int i in at) Add(own, i, r);
                 }
                 else if (r.transform == root.transform || named.Contains((r.transform.parent, key)))

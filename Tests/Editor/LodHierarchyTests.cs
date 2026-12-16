@@ -308,6 +308,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CreateByNameKeepsAReplacedGroupOfMixedNamesAsOneChain()
+        {
+            var root = Node("Cabinet", null);
+            var body = new[]
+            {
+                Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>(),
+                Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>(),
+            };
+            var door = Node("Door", root.transform);
+            var door0 = Node("Door_LOD0", door.transform, Tris(2)).GetComponent<Renderer>();
+            var doorFar = Node("DoorFar", door.transform, Tris(1)).GetComponent<Renderer>();
+            door.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { door0 }), new LOD(.2f, new[] { doorFar }) });
+
+            foreach (bool everyLevel in new[] { false, true })
+            {
+                var lods = LodHierarchy.CreateByName(root, everyLevel, out _, out _, out _, out int shortChains, out int off).GetLODs();
+                Assert.AreEqual(0, shortChains, "Door_LOD0 and DoorFar are the door group's two levels");
+                Assert.AreEqual(0, off);
+                CollectionAssert.AreEquivalent(new[] { body[0], door0 }, lods[0].renderers);
+                CollectionAssert.AreEquivalent(new[] { body[1], doorFar }, lods[1].renderers);
+                door.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { door0 }), new LOD(.2f, new[] { doorFar }) });
+            }
+        }
+
+        [Test]
         public void CreateByNameClosesGapsEveryChainShares()
         {
             var root = Node("Lamp", null);
