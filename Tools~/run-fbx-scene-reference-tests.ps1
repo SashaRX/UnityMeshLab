@@ -91,6 +91,7 @@ $referenceRequiredCases = [ordered]@{
     "$referenceFixture.APropertyReferenceAddedBeforeCommitIsFoundForSkinnedMeshRenderer" = 1
     "$referenceFixture.APropertyReferenceAddedBeforeCommitIsFoundInsideSerializedData" = 1
     "$referenceFixture.RemovingTheLastReferenceDoesNotRefuseApply" = 1
+    "$referenceFixture.AReferenceRemovedOnlyInMemoryStillAsksToSaveTheSceneWhoseFileNamesTheModel" = 1
     "$referenceFixture.RemovingOneReferenceDoesNotHideAnotherReference" = 1
     "$referenceFixture.ARecordedReferenceAssignedImmediatelyBeforeCommitIsFoundWithoutAnEditorUpdate" = 1
     "$referenceFixture.AReferenceAddedByTheFinalAssetSaveKeepsTheSceneSaveContinuationAndFiles" = 1
