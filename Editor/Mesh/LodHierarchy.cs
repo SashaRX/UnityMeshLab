@@ -293,15 +293,17 @@ namespace SashaRX.UnityMeshLab
             foreach (int i in levels) Add(chain, i, r);
         }
 
-        // The object a renderer's LOD chain belongs to: its own object when that holds a LODGroup, else the
-        // nearest prefab instance or LODGroup between it and the root (a model of its own under the root), else the root.
+        // The object a renderer's LOD chain belongs to: the nearest prefab instance root or LODGroup from its own
+        // object up to, not including, the root (a model of its own under the root), else the root.
         static Transform OwnerOf(Transform t, Transform root)
         {
-            if (t != root && t.GetComponent<LODGroup>() != null) return t;
+            if (t != root && IsOwner(t)) return t;
             for (var p = t.parent; p != null && p != root; p = p.parent)
-                if (PrefabUtility.IsAnyPrefabInstanceRoot(p.gameObject) || p.GetComponent<LODGroup>() != null) return p;
+                if (IsOwner(p)) return p;
             return root;
         }
+
+        static bool IsOwner(Transform t) => PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || t.GetComponent<LODGroup>() != null;
 
         sealed class OwnerNameComparer : IEqualityComparer<(Transform owner, string name)>
         {
