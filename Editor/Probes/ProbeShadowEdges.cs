@@ -161,8 +161,8 @@ namespace SashaRX.UnityMeshLab
                     low.Add(under);
                 if (highY - lowY < settings.MinLayerGap)
                     continue;
-                at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, highY, out _);
-                Stands(make, at, ProbeCandidatePurpose.OutdoorHigh, what + Overhead(place), into);
+                at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, highY, out int over);
+                Stands(make, at, ProbeCandidatePurpose.OutdoorHigh, what + Overhead(surface.Spans[over]), into);
             }
         }
 

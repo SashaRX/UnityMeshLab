@@ -1125,7 +1125,7 @@ namespace SashaRX.UnityMeshLab
                 ? $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
                     + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. "
                 : "The light's changes not looked for. ")
-            + (settings.ShadowEdgeSpacing > 0f ? $"Along the sun's shadow, on both sides of its edge at the probes' two heights: corners {settings.ShadowCornerSpacing:0.#} m "
+            + (settings.ShadowEdgeSpacing > 0f && placed.SunEdges > 0 ? $"Along the sun's shadow, on both sides of its edge at the probes' two heights: corners {settings.ShadowCornerSpacing:0.#} m "
                 + $"apart, straight runs {settings.ShadowEdgeSpacing:0.#} m. " : "")
             + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
             + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
