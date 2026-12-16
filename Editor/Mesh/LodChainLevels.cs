@@ -13,7 +13,7 @@ namespace SashaRX.UnityMeshLab
         {
             /// <summary>The items of each level of the group, by LOD index (gaps close up when the group is made).</summary>
             internal readonly SortedDictionary<int, List<T>> levels = new SortedDictionary<int, List<T>>();
-            /// <summary>Items left out of the group as they stand, drawn at every distance: a short chain's first level, a mesh without LODs.</summary>
+            /// <summary>The first level of a short chain left out of the group: drawn at every distance. (A mesh without LODs left out stays as it stands.)</summary>
             internal readonly List<T> leftOut = new List<T>();
             /// <summary>Items of a short chain left out past its first level: turned off, so the chain is not drawn twice.</summary>
             internal readonly List<T> turnedOff = new List<T>();
@@ -69,9 +69,12 @@ namespace SashaRX.UnityMeshLab
                 plan.shortChains++;
                 if (leaveOut)
                 {
-                    int first = FirstIndex(chain);
+                    var kept = chain[FirstIndex(chain)];
+                    plan.leftOut.AddRange(kept);
+                    // A renderer a replaced group had in its first level and a later one stays drawn.
                     foreach (var kv in chain)
-                        (kv.Key == first ? plan.leftOut : plan.turnedOff).AddRange(kv.Value);
+                        foreach (var item in kv.Value)
+                            if (!kept.Contains(item) && !plan.turnedOff.Contains(item)) plan.turnedOff.Add(item);
                     continue;
                 }
                 if (!fillMissing) { foreach (var kv in chain) AddAll(plan.levels, kv.Key, kv.Value); continue; }
@@ -87,8 +90,6 @@ namespace SashaRX.UnityMeshLab
             plan.shortChains += withoutLods.Count;
             if (fillMissing)
                 foreach (int i in indices) AddAll(plan.levels, i, withoutLods);
-            else
-                plan.leftOut.AddRange(withoutLods);
             return plan;
         }
 

@@ -46,7 +46,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Frame0" }, plan.levels[0]);
             CollectionAssert.AreEqual(new[] { "Frame1" }, plan.levels[1]);
             CollectionAssert.AreEqual(new[] { "Frame2" }, plan.levels[2]);
-            CollectionAssert.AreEquivalent(new[] { "SlatA0", "SlatB0", "Bolt" }, plan.leftOut);
+            CollectionAssert.AreEquivalent(new[] { "SlatA0", "SlatB0" }, plan.leftOut, "the bolt stays as it stands");
+            foreach (var level in plan.levels.Values) CollectionAssert.DoesNotContain(level, "Bolt");
             CollectionAssert.AreEquivalent(new[] { "SlatA1", "SlatB1" }, plan.turnedOff);
             Assert.AreEqual(2, plan.shortChains);
         }
@@ -65,6 +66,19 @@ namespace SashaRX.UnityMeshLab.Tests
             var off = LodChainLevels.Fill(chains, new string[0], false);
             CollectionAssert.AreEqual(new[] { "Lid0" }, off.leftOut);
             CollectionAssert.AreEqual(new[] { "Lid2" }, off.turnedOff);
+        }
+
+        [Test]
+        public void AnItemInAShortChainsFirstLevelIsNeverTurnedOff()
+        {
+            var chains = new List<SortedDictionary<int, List<string>>>
+            {
+                Chain((0, "Frame0"), (1, "Frame1"), (2, "Frame2")),
+                Chain((0, "Knob"), (1, "Knob")),
+            };
+            var plan = LodChainLevels.Fill(chains, new string[0], false);
+            CollectionAssert.AreEqual(new[] { "Knob" }, plan.leftOut);
+            Assert.IsEmpty(plan.turnedOff, "a renderer in its first and a later level stays drawn");
         }
 
         [Test]

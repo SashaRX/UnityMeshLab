@@ -233,6 +233,8 @@ namespace SashaRX.UnityMeshLab.Tests
         public void CreateByNameLeavesAShortChainOutOfTheGroupOtherwise()
         {
             var (root, frame, slat0, slat1) = Bench();
+            slat0[0].enabled = false;
+            slat0[1].gameObject.SetActive(false);
             Undo.IncrementCurrentGroup();
             var lg = LodHierarchy.CreateByName(root, false, out int levels, out _, out int withoutLods, out int shortChains, out int off);
             Assert.AreEqual(3, levels, "the frame keeps its three levels");
@@ -243,7 +245,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { frame[0] }, lods[0].renderers);
             CollectionAssert.AreEquivalent(new[] { frame[1] }, lods[1].renderers);
             CollectionAssert.AreEquivalent(new[] { frame[2] }, lods[2].renderers);
-            foreach (var r in slat0) Assert.IsTrue(r.enabled, "a short chain's first level is drawn at every distance");
+            foreach (var r in slat0)
+                Assert.IsTrue(r.enabled && r.gameObject.activeSelf, "a short chain's first level is drawn at every distance");
             foreach (var r in slat1) Assert.IsFalse(r.enabled, "its other levels are turned off: never drawn twice");
 
             Undo.PerformUndo();

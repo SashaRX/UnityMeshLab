@@ -233,9 +233,15 @@ namespace SashaRX.UnityMeshLab
                 if (nested.gameObject != root) { Undo.DestroyObjectImmediate(nested); removedGroups++; }
             foreach (var list in byIndex.Values)
                 foreach (var r in list) Show(r, root.transform);
-            // A short chain left out is drawn as its first level alone, never twice.
+            // A short chain left out is drawn as its first level alone, at every distance, never twice.
+            foreach (var r in plan.leftOut) Show(r, root.transform);
             foreach (var r in plan.turnedOff)
-                if (r.enabled) { Undo.RecordObject(r, "Create LODGroup by name"); r.enabled = false; }
+                if (r.enabled)
+                {
+                    Undo.RecordObject(r, "Create LODGroup by name");
+                    r.enabled = false;
+                    RecordInstanceOverride(r);
+                }
 
             var lods = LodsFromNames(byIndex, keepEmptySlots: false, Transitions.Halving);
             if (lods.Length == 1) lods[0].screenRelativeTransitionHeight = 0.01f;
@@ -255,13 +261,23 @@ namespace SashaRX.UnityMeshLab
             list.Add(r);
         }
 
-        // A renderer going into the group is drawn: enabled, with its object and every
-        // object between it and the root active.
+        // A renderer going into the group, or the first level of a short chain left out of it,
+        // is drawn: enabled, with its object and every object between it and the root active.
         static void Show(Renderer renderer, Transform root)
         {
-            if (!renderer.enabled) { Undo.RecordObject(renderer, "Create LODGroup by name"); renderer.enabled = true; }
+            if (!renderer.enabled)
+            {
+                Undo.RecordObject(renderer, "Create LODGroup by name");
+                renderer.enabled = true;
+                RecordInstanceOverride(renderer);
+            }
             for (var t = renderer.transform; t != null && t != root; t = t.parent)
-                if (!t.gameObject.activeSelf) { Undo.RecordObject(t.gameObject, "Create LODGroup by name"); t.gameObject.SetActive(true); }
+                if (!t.gameObject.activeSelf)
+                {
+                    Undo.RecordObject(t.gameObject, "Create LODGroup by name");
+                    t.gameObject.SetActive(true);
+                    RecordInstanceOverride(t.gameObject);
+                }
         }
 
         /// <summary>
