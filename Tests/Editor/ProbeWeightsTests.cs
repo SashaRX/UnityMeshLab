@@ -65,6 +65,45 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0f, ProbeWeights.Baked(float.PositiveInfinity, 1f, 0f, .5f), "a probe on the hull has no prediction: nothing added");
         }
 
+        // A floor at y = 0 and a wall 2 m high along x = 0, the sun low over it from -x: its shadow ends 1 m from the wall
+        // at a probe's height of 1 m.
+        static float LowWall(Vector3 from, Vector3 direction, float length)
+        {
+            float best = float.MaxValue;
+            if (direction.y < -1e-6f)
+                best = -from.y / direction.y;
+            if (Mathf.Abs(direction.x) > 1e-6f)
+            {
+                float t = -from.x / direction.x;
+                float y = from.y + direction.y * t;
+                if (t > 1e-6f && y >= 0f && y <= 2f)
+                    best = Mathf.Min(best, t);
+            }
+            return best <= length ? best : -1f;
+        }
+
+        static readonly Vector3 Sunward = new Vector3(-1f, 1f, 0f);
+
+        static float[] InTheOpen(float x) => ProbeWeights.Surroundings(LowWall, new Vector3(x, 1f, 0f), Sunward, 100f);
+
+        [Test]
+        public void APlaceInTheOpenAtTheEdgeOfTheSunsShadowWeighsMoreAndIsUnlikeTheOnesBesideIt()
+        {
+            const ProbeCandidatePurpose fill = ProbeCandidatePurpose.Coverage;
+            var lit = InTheOpen(3f);
+            var litToo = InTheOpen(3.4f);
+            var edge = InTheOpen(1.2f);
+            Assert.IsFalse(ProbeWeights.AtShadowEdge(lit));
+            Assert.IsTrue(ProbeWeights.AtShadowEdge(edge), "lit, and half a metre towards the wall is shade");
+            Assert.IsTrue(ProbeWeights.AtShadowEdge(InTheOpen(.8f)), "in the shade, and half a metre out is lit");
+            Assert.IsFalse(ProbeWeights.AtShadowEdge(InTheOpen(.3f)), "deep in the shade: the point behind the wall is not its light");
+            Assert.Greater(ProbeWeights.Weight(fill, edge), ProbeWeights.Weight(fill, lit) * ProbeWeights.Dominates);
+            Assert.Greater(ProbeWeights.Change(edge, lit), ProbeWeights.StraightChange, "no straight run across a shadow's edge");
+            Assert.Less(ProbeWeights.Change(lit, litToo), ProbeWeights.StraightChange);
+            Assert.AreEqual(1f, ProbeWeights.Change(InTheOpen(1.2f), InTheOpen(.8f)), "a lit place and a shaded one are never alike");
+            Assert.IsFalse(ProbeWeights.AtShadowEdge(ProbeWeights.Surroundings(LowWall, new Vector3(1.2f, 1f, 0f))), "no sun known: no edge");
+        }
+
         [Test]
         public void TheFinalPassKeepsTheProbeInTheCornerAndMovesNeitherOfTwoThatDiffer()
         {

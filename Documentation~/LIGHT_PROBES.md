@@ -509,7 +509,12 @@ beside it, one by a wall and one away from it). Only two probes of a like weight
 on a straight run, places that see the same surfaces at the same distances,
 become one probe between them, nearer the heavier by the weights. The same holds
 for the merge inside the open space, which until now put the kept probe halfway
-whatever stood around the two. After a bake a probe's weight also grows with the
+whatever stood around the two. A place in the open can still stand where the
+light changes, so each place is also read towards the sun, itself and half a
+metre to each side: a place at the edge of the sun's shadow weighs twice as
+much, and a lit place and a shaded one are never taken as alike, so no probe is
+put between them. Before a bake only the sun's shadow is known this way; the
+light of lamps and the bounced light are not. After a bake a probe's weight also grows with the
 light and the probe occlusion it holds that its neighbours do not predict, so
 the probe at the edge of a shadow is the one that stays.
 

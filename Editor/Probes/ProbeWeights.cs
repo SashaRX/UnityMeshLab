@@ -8,6 +8,9 @@ namespace SashaRX.UnityMeshLab
     //   ceiling within Reach, read along Directions (Surroundings). A probe in a corner weighs more than one by a straight wall,
     //   and that more than one in the open. After a bake the weight grows with what the probe holds that its neighbours do not
     //   predict: light, and probe occlusion at the edge of a shadow (Baked).
+    //   A place in the open can still stand where the light changes: at the edge of the sun's shadow. So a place is also read
+    //   towards the sun, itself and a step to each side (ShadowStep): one that is lit while a point beside it is not, or the
+    //   other way, is at a shadow's edge and weighs ShadowGain times more, and a lit place and a shaded one are never alike.
     //   Of two merged probes the heavier stays (Lighter is the one that goes). It stays where it is when it is the heavier by
     //   Dominates, or when the two places differ (Change over StraightChange: one by a corner, one not; one in a shadow's edge).
     //   Only two probes of a like weight on a straight run, places that see the same surfaces at the same distances, become one
@@ -26,6 +29,12 @@ namespace SashaRX.UnityMeshLab
         public const float StraightChange = .06f;
         /// <summary>The weight of a place in the open, where a fully closed one is 1 more.</summary>
         public const float OpenPlace = .1f;
+        /// <summary>How far to each side of a place the sun is looked for, metres: the place is at a shadow's edge when the answers differ.</summary>
+        public const float ShadowStep = .5f;
+        /// <summary>How much more a place at the edge of the sun's shadow weighs before a bake, times.</summary>
+        public const float ShadowGain = 2f;
+        /// <summary>After Directions in a place's surroundings: whether the sun reaches it (1 or 0), whether it is at a shadow's edge.</summary>
+        public const int Lit = DirectionCount, Edge = DirectionCount + 1;
         /// <summary>The most a bake adds to a probe's weight, times.</summary>
         public const float BakedGain = 3f;
 
@@ -48,13 +57,32 @@ namespace SashaRX.UnityMeshLab
         /// A place's surroundings: along each of Directions how far the nearest surface is, as a share of Reach (1: none within it).
         /// `ray`: the distance to the first surface from a point along a direction within a length, or a negative number.
         /// </summary>
-        public static float[] Surroundings(Func<Vector3, Vector3, float, float> ray, Vector3 at)
+        /// `sunward`: the direction to the sun and how far a shadow is cast from, or zero: no sun known, no place lit or at an edge.
+        public static float[] Surroundings(Func<Vector3, Vector3, float, float> ray, Vector3 at, Vector3 sunward = default, float sunReach = 0f)
         {
-            var open = new float[DirectionCount];
+            var open = new float[DirectionCount + 2];
             for (int i = 0; i < DirectionCount; i++)
             {
                 float distance = ray(at, Directions[i], Reach);
                 open[i] = distance < 0f ? 1f : Mathf.Clamp01(distance / Reach);
+            }
+            if (sunward.sqrMagnitude < 1e-6f || sunReach <= 0f)
+                return open;
+            sunward.Normalize();
+            bool lit = ray(at, sunward, sunReach) < 0f;
+            open[Lit] = lit ? 1f : 0f;
+            // To each side across the sun's direction, and up and down it on the ground's plane: a shadow's edge runs any way.
+            var across = Vector3.Cross(sunward, Vector3.up);
+            across = across.sqrMagnitude < 1e-6f ? Vector3.right : across.normalized;
+            var along = Vector3.Cross(Vector3.up, across).normalized;
+            foreach (var step in new[] { across, -across, along, -along })
+            {
+                var beside = at + step * ShadowStep;
+                // A point behind a wall beside the place is no point of its light.
+                if (ray(at, step, ShadowStep) >= 0f || ray(beside, sunward, sunReach) < 0f == lit)
+                    continue;
+                open[Edge] = 1f;
+                break;
             }
             return open;
         }
@@ -65,24 +93,32 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public static float Closed(float[] surroundings)
         {
-            if (surroundings == null || surroundings.Length == 0)
+            if (surroundings == null || surroundings.Length < DirectionCount)
                 return 0f;
             float sum = 0f;
-            foreach (float open in surroundings)
-                sum += (1f - open) * (1f - open);
-            return sum / surroundings.Length;
+            for (int i = 0; i < DirectionCount; i++)
+                sum += (1f - surroundings[i]) * (1f - surroundings[i]);
+            return sum / DirectionCount;
         }
 
-        /// <summary>How much two places differ: the mean difference of their surroundings. 0 along a straight wall.</summary>
+        /// <summary>
+        /// How much two places differ: the mean difference of their surroundings, 0 along a straight wall; 1 when the sun reaches
+        /// one and not the other, or one is at a shadow's edge and the other is not.
+        /// </summary>
         public static float Change(float[] one, float[] other)
         {
-            if (one == null || other == null || one.Length != other.Length || one.Length == 0)
+            if (one == null || other == null || one.Length != other.Length || one.Length < DirectionCount)
                 return 0f;
+            if (one.Length > Edge && (one[Lit] != other[Lit] || one[Edge] != other[Edge]))
+                return 1f;
             float sum = 0f;
-            for (int i = 0; i < one.Length; i++)
+            for (int i = 0; i < DirectionCount; i++)
                 sum += Mathf.Abs(one[i] - other[i]);
-            return sum / one.Length;
+            return sum / DirectionCount;
         }
+
+        /// <summary>Whether a place stands at the edge of the sun's shadow (Surroundings read with the sun).</summary>
+        public static bool AtShadowEdge(float[] surroundings) => surroundings != null && surroundings.Length > Edge && surroundings[Edge] > 0f;
 
         /// <summary>What a probe was put for: a support of the room's shape over a prop's, that over one put to fill.</summary>
         public static float OfPurpose(ProbeCandidatePurpose purpose)
@@ -127,7 +163,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>A probe's weight: its purpose, its place, and after a bake what it holds (Baked, 0 before one).</summary>
         public static float Weight(ProbeCandidatePurpose purpose, float[] surroundings, float baked = 0f) =>
-            OfPurpose(purpose) * (OpenPlace + Closed(surroundings)) * (1f + BakedGain * Mathf.Clamp01(baked));
+            OfPurpose(purpose) * (OpenPlace + Closed(surroundings)) * (AtShadowEdge(surroundings) ? ShadowGain : 1f) * (1f + BakedGain * Mathf.Clamp01(baked));
 
         /// <summary>Of two probes merged, whether the first is the one that goes: the lighter; of two alike, the second.</summary>
         public static bool FirstGoes(float first, float second) => first < second;

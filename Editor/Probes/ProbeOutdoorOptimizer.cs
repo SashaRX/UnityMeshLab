@@ -2556,7 +2556,8 @@ namespace SashaRX.UnityMeshLab
 
         // A place as ProbeWeights reads it; with no geometry every place is alike.
         private float[] Around(Vector3 place) => _geometry == null ? null
-            : ProbeWeights.Surroundings((from, direction, length) => _geometry.Ray(from, direction, length, out var hit) ? hit.distance : -1f, place);
+            : ProbeWeights.Surroundings((from, direction, length) => _geometry.Ray(from, direction, length, out var hit) ? hit.distance : -1f, place,
+                _settings.SunDirection, _settings.SunReach);
 
         private bool Separated(Vector3 from, Vector3 to)
         {
