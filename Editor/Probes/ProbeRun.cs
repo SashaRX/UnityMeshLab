@@ -378,6 +378,14 @@ namespace SashaRX.UnityMeshLab
         private Vector3[] _keptRoomProbes = Array.Empty<Vector3>();
         private Vector3[] _keptOpenings = Array.Empty<Vector3>();
         private Vector3[] _refusedRoomSpots = Array.Empty<Vector3>();
+
+        // Rooms alone refuse as a calculation with the open space does: where the draft will take no new probe (ProbeDraft.BesideRooms'
+        // `refused`), a moving object's centre exempts none of its object's points from the layout's checks.
+        public ProbeRun Refusing(IEnumerable<Vector3> refused)
+        {
+            _refusedRoomSpots = refused != null ? refused.ToArray() : Array.Empty<Vector3>();
+            return this;
+        }
         private IReadOnlyDictionary<string, List<(Vector3 position, bool opening)>> _keptIfFailed;
         private IReadOnlyDictionary<string, List<Vector3>> _neighbours;
         // The rooms' new probes the open space stands beside, and the places among them the draft keeps a probe of its own at:

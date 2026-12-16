@@ -566,6 +566,14 @@ namespace SashaRX.UnityMeshLab
             Updates(Tick, true);
         }
 
+        // Where the draft will take no new probe of these rooms, for a run of rooms alone (as Calculate hands its run).
+        private List<Vector3> RefusedBeside(List<(string room, ProbeTurnedBox box)> roomBoxes)
+        {
+            Func<Vector3, bool> volume = null;
+            if (Rules.Areas != null && Rules.Areas.HasVolume) volume = Rules.Areas.InVolume;
+            return draft?.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes), volume).refused;
+        }
+
         // The open ground the Calculate step chose and the objects that make it (none: every collider outside the rooms): the
         // streets, everything outside the rooms (the streets still open ground), or the selection.
         (ProbeSceneRules rules, IEnumerable<Transform> within) OpenSpaceRun(Scene scene)
@@ -612,7 +620,7 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.RunSettings();
             var boxes = Zones();
             runRoomBoxes = names.Select(name => (room: name, box: (ProbeTurnedBox)boxes[name])).ToList();
-            run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize);
+            run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize).Refusing(RefusedBeside(runRoomBoxes));
             Updates(Tick, true);
         }
 
@@ -674,7 +682,7 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.RunSettings();
             // Each room in its shape: Take Result replaces the probes in it, not in the box around it.
             runRoomBoxes = boxes.ToList();
-            run = new ProbeRun(scene, rules ?? Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes);
+            run = new ProbeRun(scene, rules ?? Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes).Refusing(RefusedBeside(runRoomBoxes));
             Updates(Tick, true);
         }
 
