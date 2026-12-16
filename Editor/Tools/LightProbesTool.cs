@@ -1631,18 +1631,37 @@ namespace SashaRX.UnityMeshLab
             if (boxRooms == null || boxRooms.Count == 0 || resolveRoom == null)
                 return resolveRoom;
             var scene = resolveRoom;
+            // By cells: a draft's every probe asked of every box of every found room was seconds of the editor.
+            var set = new ProbeBoxSet(shapes.Select(room => room.box).ToList());
+            var holding = new List<int>();
             return (stored, point) =>
             {
                 // A found room's probe goes with the room it stands in: the names follow the rooms' order by area, which a
                 // change of the geometry may turn round.
                 if (stored == null || boxRooms.Contains(stored) || IsFoundRoomName(stored))
                 {
-                    string at = BoxRoomAt(shapes, stored, point);
+                    string at = BoxRoomAt(shapes, set, holding, stored, point);
                     if (at != null)
                         return at;
                 }
                 return stored != null && boxRooms.Contains(stored) ? stored : scene(stored, point);
             };
+        }
+
+        // BoxRoomAt over the rooms' boxes filed by cells (`set` over `rooms` in their order; `holding` is its scratch list).
+        internal static string BoxRoomAt(IReadOnlyList<(string room, ProbeTurnedBox box)> rooms, ProbeBoxSet set, List<int> holding, string stored, Vector3 point)
+        {
+            holding.Clear();
+            set.All(point, holding);
+            int first = -1;
+            foreach (int index in holding)
+            {
+                if (stored != null && rooms[index].room == stored)
+                    return stored;
+                if (first < 0 || index < first)
+                    first = index;
+            }
+            return first < 0 ? null : rooms[first].room;
         }
 
         internal static bool IsFoundRoomName(string name) => name.StartsWith("Found room ", StringComparison.Ordinal);

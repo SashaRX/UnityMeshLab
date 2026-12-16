@@ -359,6 +359,32 @@ namespace SashaRX.UnityMeshLab
                 + (kept < rooms.Count ? $"; {rooms.Count - kept} in the scene's zones already left out." : "."), false);
         }
 
+        // ProbeSceneCapture.Zones in the short steps of a job's sliced stage: the zones' boxes, then their keys.
+        static IEnumerator<float> NamedZonesSteps(Scene scene, ProbeSceneRules rules, System.Action<Dictionary<string, Bounds>> take)
+        {
+            List<(Transform zone, Bounds bounds)> boxes = null;
+            List<Transform> objects = null;
+            using (var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => boxes = read))
+            {
+                while (steps.MoveNext())
+                    yield return .5f * steps.Current;
+            }
+            using (var steps = ProbeZoneKeys.ZoneObjectsSteps(scene, rules, read => objects = read))
+            {
+                while (steps.MoveNext())
+                    yield return .5f + .5f * steps.Current;
+            }
+            // An object destroyed during the later steps is no room, nor one the second walk no longer read as a room.
+            objects.RemoveAll(zone => zone == null);
+            var rooms = new HashSet<Transform>(objects);
+            var keyed = rules.WithZoneKeys(ProbeZoneKeys.Of(objects));
+            var zones = new Dictionary<string, Bounds>();
+            foreach (var (zone, bounds) in boxes)
+                if (zone != null && rooms.Contains(zone))
+                    zones[keyed.KeyOf(zone)] = bounds;
+            take(zones);
+        }
+
         // The finder over the places of a result or of the player space read, on a worker, the places read out of the surface there too.
         // matchWith: the rooms they are matched with (null: the scene's zones by its names alone); then: called once they are found.
         void FindRooms(ProbeRunResult of, Dictionary<string, Bounds> matchWith = null, System.Action then = null)
@@ -368,12 +394,19 @@ namespace SashaRX.UnityMeshLab
                 return;
             float column = surface.ColumnSize;
             List<ProbeFoundRoom> found = null;
-            // The scene's zones are read here, on the main thread (scene objects): one walk over its transforms.
-            var named = matchWith ?? ProbeSceneCapture.Zones(SceneManager.GetActiveScene(), ProjectRules);
+            var named = matchWith;
             ProbeRoomZoneMatch[] matches = null;
             var groups = new List<string>();
-            var job = new UiJob(ToolName)
-                .OnWorker("Rooms: joined and split at doorways", worker =>
+            var job = new UiJob(ToolName);
+            // The scene's zones are read on the main thread (scene objects), a few hundred objects a step: the walk over a
+            // level's transforms at once held the editor half a second.
+            if (named == null)
+            {
+                var scene = SceneManager.GetActiveScene();
+                var rules = ProjectRules;
+                job.InSlices("Rooms: the scene's zones", () => NamedZonesSteps(scene, rules, read => named = read));
+            }
+            job.OnWorker("Rooms: joined and split at doorways", worker =>
                 {
                     worker.Report(-1f, "the places read as inside");
                     var cells = surface.RoomCells(out var origin);
