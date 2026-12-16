@@ -120,7 +120,8 @@ namespace SashaRX.UnityMeshLab
             job.InSlices($"The draft {when} the refinement: Unity's tetrahedra", () =>
                 {
                     prepared = null;
-                    return wanted() ? PrepareDraftQuality(of.probes.Select(probe => probe.position).Distinct().ToArray(), check, scene, value => prepared = value)
+                    return wanted() ? PrepareDraftQuality(of.probes.Select(probe => probe.position).Distinct().ToArray(),
+                            of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), check, scene, value => prepared = value)
                         : Enumerable.Repeat(1f, 1).GetEnumerator();
                 })
                 .OnWorker($"The draft {when} the refinement: the places and the objects", worker =>
