@@ -172,23 +172,6 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void InstanceWithMoreObjectsThanTheLimitIsNotCounted()
-        {
-            var instance = Instantiate(basePrefab);
-            var chain = EditTargetChain.Resolve(instance, false);
-            int limit = EditTargetOverrideCount.ObjectLimit;
-            try
-            {
-                EditTargetOverrideCount.ObjectLimit = 1; // the root and its Part: two objects
-                EditTargetOverrideCount.Start(chain.Instance, null);
-                Assert.IsNull(EditTargetOverrideCount.Counting, "Never queued: no editor tick holds on it");
-                Assert.AreEqual(EditTargetLink.TooLarge, chain.Instance.Overrides);
-                StringAssert.DoesNotContain("override", chain.Summary);
-            }
-            finally { EditTargetOverrideCount.ObjectLimit = limit; }
-        }
-
-        [Test]
         public void InstanceWhoseCountTookTooLongIsNotCountedAgain()
         {
             var instance = Instantiate(basePrefab);
@@ -217,11 +200,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ObjectCountStopsAtTheLimit()
+        public void RootPlaceIsNoOverrideButItsScaleIs()
         {
             var instance = Instantiate(basePrefab);
-            Assert.IsTrue(EditTargetOverrideCount.MoreObjectsThan(instance.transform, 1));
-            Assert.IsFalse(EditTargetOverrideCount.MoreObjectsThan(instance.transform, 2));
+            Undo.RecordObject(instance.transform, "Move");
+            instance.transform.position = new Vector3(5, 0, 2);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(instance.transform);
+            Assert.AreEqual(0, EditTargetChain.Resolve(instance).Instance.Overrides, "The root's place is a default override");
+
+            Undo.RecordObject(instance.transform, "Scale");
+            instance.transform.localScale = Vector3.one * 2;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(instance.transform);
+            Assert.AreEqual(1, EditTargetChain.Resolve(instance).Instance.Overrides);
+        }
+
+        [Test]
+        public void ManyChangesOfOneObjectAreOneOverride()
+        {
+            var instance = Instantiate(basePrefab);
+            var part = instance.transform.GetChild(0);
+            Undo.RecordObject(part, "Move");
+            part.localPosition = new Vector3(1, 2, 3);
+            part.localScale = new Vector3(2, 3, 4);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(part);
+            Assert.AreEqual(1, EditTargetChain.Resolve(instance).Instance.Overrides);
         }
 
         [Test]

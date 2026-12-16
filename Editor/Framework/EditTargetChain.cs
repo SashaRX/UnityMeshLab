@@ -167,8 +167,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// <see cref="Resolve(GameObject)"/>; without <paramref name="countOverrides"/> the instance's overrides are left
-        /// <see cref="EditTargetLink.NotCounted"/>: counting them is a few PrefabUtility calls of up to ~100 ms each on a large
-        /// instance, which the hub makes one an editor tick (<see cref="OverrideCounts"/>), never in a frame of the window.
+        /// <see cref="EditTargetLink.NotCounted"/>: on a large instance counting them takes many reads of its record, which
+        /// the hub makes a part an editor tick (<see cref="OverrideCounts"/>), never in a frame of the window.
         /// </summary>
         internal static EditTargetChain Resolve(GameObject selected, bool countOverrides)
         {
@@ -260,27 +260,108 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The overrides an instance holds, a kind at a time (changed objects, added and removed components, added and
-        /// removed objects), one PrefabUtility call for each: their sum is the instance's overrides.
+        /// The overrides an instance holds, in parts whose sum is the count: the objects with changed values (a
+        /// default override such as the root's place left out), the added and removed components and objects. Read
+        /// from the instance's own record of what it changes (its PrefabInstance), never by Unity's override calls:
+        /// those compare every object of the instance with its prefab, one call that cannot be split and held the
+        /// editor for seconds on a large instance (Unity's Hold on over EditTargetOverrideCount.Step). Each part
+        /// reads for at most about <see cref="UiJob.SliceSeconds"/>, so a tick of the editor that asks for one stays short.
         /// </summary>
         internal static IEnumerable<int> OverrideCounts(GameObject instanceRoot)
         {
-            yield return PrefabUtility.GetObjectOverrides(instanceRoot, false).Count;
-            yield return PrefabUtility.GetAddedComponents(instanceRoot).Count;
-            yield return PrefabUtility.GetRemovedComponents(instanceRoot).Count;
-            yield return PrefabUtility.GetAddedGameObjects(instanceRoot).Count;
-            yield return RemovedGameObjects(instanceRoot);
+            var handle = instanceRoot != null ? PrefabUtility.GetPrefabInstanceHandle(instanceRoot) : null;
+            if (handle == null) yield break;
+            using var record = new SerializedObject(handle);
+            var modification = record.FindProperty("m_Modification");
+            if (modification == null) yield break;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+
+            // A nested instance shares its outermost instance's record: only what lies under it counts.
+            HashSet<int> scope = null;
+            if (PrefabUtility.GetOutermostPrefabInstanceRoot(instanceRoot) != instanceRoot)
+            {
+                scope = new HashSet<int>();
+                var open = new Stack<Transform>();
+                open.Push(instanceRoot.transform);
+                while (open.Count > 0)
+                {
+                    var transform = open.Pop();
+                    AddSource(scope, transform.gameObject);
+                    foreach (var component in transform.GetComponents<Component>()) AddSource(scope, component);
+                    for (int i = 0; i < transform.childCount; i++) open.Push(transform.GetChild(i));
+                    if (watch.Elapsed.TotalSeconds > UiJob.SliceSeconds) { yield return 0; watch.Restart(); }
+                }
+            }
+
+            int changes = 0;
+            changes += CountIn(modification.FindPropertyRelative("m_RemovedComponents"), null, scope, instanceRoot);
+            changes += CountIn(modification.FindPropertyRelative("m_RemovedGameObjects"), null, scope, instanceRoot);
+            changes += CountIn(modification.FindPropertyRelative("m_AddedComponents"), "addedObject", null, instanceRoot);
+            changes += CountIn(modification.FindPropertyRelative("m_AddedGameObjects"), "addedObject", null, instanceRoot);
+            yield return changes;
+            watch.Restart();
+
+            var modifications = modification.FindPropertyRelative("m_Modifications");
+            if (modifications == null || !modifications.isArray) yield break;
+            var changed = new HashSet<int>();
+            int found = 0;
+            for (int i = 0; i < modifications.arraySize; i++)
+            {
+                var element = modifications.GetArrayElementAtIndex(i);
+                var targetProperty = element.FindPropertyRelative("target");
+                int target = targetProperty != null ? targetProperty.objectReferenceInstanceIDValue : 0;
+                if (target != 0 && !changed.Contains(target) && (scope == null || scope.Contains(target)))
+                {
+                    var targetObject = targetProperty.objectReferenceValue;
+                    string path = element.FindPropertyRelative("propertyPath")?.stringValue;
+                    if (targetObject != null && !PrefabUtility.IsDefaultOverride(new PropertyModification { target = targetObject, propertyPath = path }))
+                    {
+                        changed.Add(target);
+                        found++;
+                    }
+                }
+                if (watch.Elapsed.TotalSeconds > UiJob.SliceSeconds)
+                {
+                    yield return found;
+                    found = 0;
+                    watch.Restart();
+                }
+            }
+            yield return found;
         }
 
-        static readonly System.Reflection.MethodInfo GetRemovedGameObjects = typeof(PrefabUtility).GetMethod(
-            "GetRemovedGameObjects", new[] { typeof(GameObject) });
+        /// <summary>The object of the prefab that <paramref name="instanceObject"/> stands for, as a change's target names it.</summary>
+        static void AddSource(HashSet<int> scope, UnityEngine.Object instanceObject)
+        {
+            if (instanceObject == null) return;
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(instanceObject);
+            if (source != null) scope.Add(source.GetInstanceID());
+        }
 
         /// <summary>
-        /// Objects of the prefab removed from the instance (Unity 2022.2 on). Called by reflection: the
-        /// reference assemblies the compile check builds against predate it.
+        /// The entries of one list of an instance's record: an added object counts when it lies under
+        /// <paramref name="instanceRoot"/> (<paramref name="objectField"/> names it), a removed one when the prefab's
+        /// object it was is in <paramref name="scope"/> (every entry when there is no scope).
         /// </summary>
-        static int RemovedGameObjects(GameObject instanceRoot)
-            => GetRemovedGameObjects?.Invoke(null, new object[] { instanceRoot }) is System.Collections.ICollection removed ? removed.Count : 0;
+        static int CountIn(SerializedProperty list, string objectField, HashSet<int> scope, GameObject instanceRoot)
+        {
+            if (list == null || !list.isArray) return 0;
+            if (objectField == null && scope == null) return list.arraySize;
+            int count = 0;
+            for (int i = 0; i < list.arraySize; i++)
+            {
+                var element = list.GetArrayElementAtIndex(i);
+                if (objectField != null)
+                {
+                    var added = element.FindPropertyRelative(objectField)?.objectReferenceValue;
+                    var transform = added is Component component ? component.transform : added is GameObject go ? go.transform : null;
+                    if (transform != null && transform.IsChildOf(instanceRoot.transform)) count++;
+                }
+                else if (element.propertyType == SerializedPropertyType.ObjectReference && scope.Contains(element.objectReferenceInstanceIDValue))
+                    count++;
+            }
+            return count;
+        }
 
         /// <summary>The model files whose meshes <paramref name="root"/> renders, in name order; none for meshes saved as assets of their own.</summary>
         static IEnumerable<string> ModelsRenderedBy(GameObject root)
