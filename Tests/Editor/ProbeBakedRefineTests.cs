@@ -588,6 +588,93 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 5, 4 }, plan.redundant);
         }
 
+        [TestCase("pinned")]
+        [TestCase("missing")]
+        [TestCase("moving centre")]
+        [TestCase("another room")]
+        public void ASingleProtectedRedundantFindingLeavesThePlanEmpty(string protection)
+        {
+            var measurement = Corner();
+            measurement.probes[0].verdict = ProbeBakedPrediction.Verdict.Redundant;
+            var draft = Draft(measurement);
+            Func<int, bool> inRoom = null;
+            switch (protection)
+            {
+                case "pinned":
+                    draft.probes[0].pinned = true;
+                    break;
+                case "missing":
+                    draft.Delete(new[] { 0 });
+                    break;
+                case "moving centre":
+                    draft.probes[0].purpose = ProbeCandidatePurpose.MovingCentre;
+                    draft.probes[0].reason = "The centre of Door, a moving object lit by the probes";
+                    break;
+                case "another room":
+                    inRoom = index => index != 0;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(protection), protection, null);
+            }
+            var positions = draft.probes.Select(probe => probe.position).ToArray();
+            int version = draft.version;
+
+            var plan = ProbeBakedRefine.Make(measurement, null, draft, At(draft, measurement), null, inRoom, Nothing, Open);
+
+            Assert.AreEqual(1, measurement.probes.Count(probe => probe.verdict == ProbeBakedPrediction.Verdict.Redundant),
+                "the bake still reports the finding that Next used to count");
+            Assert.IsTrue(plan.Empty, "the finding cannot change this draft");
+            Assert.IsEmpty(plan.redundant);
+            Assert.AreEqual(version, draft.version, "planning a no-op must not change the draft");
+            CollectionAssert.AreEqual(positions, draft.probes.Select(probe => probe.position));
+        }
+
+        [Test]
+        public void ProtectedRedundantFindingsDoNotHideAnApplicableOne()
+        {
+            var measurement = Measurement(Enumerable.Range(0, 5).Select(index => new Vector3(index * 2f, 1f, 0f)).ToArray());
+            foreach (var probe in measurement.probes)
+                probe.verdict = ProbeBakedPrediction.Verdict.Redundant;
+            var draft = Draft(measurement);
+            draft.probes[0].pinned = true;
+            draft.probes[2].purpose = ProbeCandidatePurpose.MovingCentre;
+            draft.probes[2].reason = "The centre of Door, a moving object lit by the probes";
+            draft.Delete(new[] { 1 });
+            var at = At(draft, measurement);
+            CollectionAssert.AreEqual(new[] { 0, -1, 1, 2, 3 }, at);
+
+            var plan = ProbeBakedRefine.Make(measurement, null, draft, at, null, index => index != 3, Nothing, Open);
+
+            Assert.IsFalse(plan.Empty, "a protected, missing or out-of-room finding must not hide the removable one");
+            CollectionAssert.AreEqual(new[] { 4 }, plan.redundant);
+            var outcome = ProbeBakedRefine.Apply(draft, measurement, at, plan);
+            Assert.IsTrue(outcome.Changed);
+            Assert.AreEqual(1, outcome.redundant);
+            CollectionAssert.AreEqual(new[] { 0, 2, 3 }.Select(index => measurement.probes[index].position),
+                draft.probes.Select(probe => probe.position), "only the applicable probe is removed");
+            Assert.IsTrue(draft.probes[0].pinned);
+            Assert.IsTrue(ProbeMovingCentres.IsCentre(draft.probes[1]));
+        }
+
+        [Test]
+        public void APlanWithOnlyDarkProbesLeftAndFilledGapsIsEmpty()
+        {
+            var measurement = Corner();
+            var gap = new ProbeBakedPrediction.Gap { from = 0, to = 1, at = new Vector3(1f, 1f, 0f), length = 2f, difference = 1.2f };
+            var draft = Draft(measurement);
+            draft.Add(gap.at, "Room 0");
+            var positions = draft.probes.Select(probe => probe.position).ToArray();
+            int version = draft.version;
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { gap }, null, Nothing, (from, to) => true);
+
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Left, plan.dark.Single().act);
+            Assert.IsEmpty(plan.gaps, "the draft already fills the measured gap");
+            Assert.IsTrue(plan.Empty, "a dark probe left in place is a finding, but is not a draft change");
+            Assert.AreEqual(version, draft.version);
+            CollectionAssert.AreEqual(positions, draft.probes.Select(probe => probe.position));
+        }
+
         [Test]
         public void NothingToDoSaysSoAndCountsTheDarkProbesLeft()
         {

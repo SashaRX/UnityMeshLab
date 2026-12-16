@@ -642,6 +642,401 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(after, EditorJsonUtility.ToJson(draft));
         }
 
+        [TestCase("pinned")]
+        [TestCase("missing")]
+        [TestCase("moving centre")]
+        [TestCase("another room")]
+        public void EmptyRefinementStopsNextForUnchangeableRedundantProbes(string protection)
+        {
+            PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, protection);
+            string before = EditorJsonUtility.ToJson(draft);
+            int version = draft.version;
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+
+            var outcome = RunRefinementSteps(draft);
+
+            Assert.IsFalse(outcome.Changed);
+            Assert.AreEqual(before, EditorJsonUtility.ToJson(draft), "an empty Apply must not change probes or measurement history");
+            Assert.AreEqual(version, draft.version, "an empty Apply is not a draft edit");
+            Assert.AreEqual(LightProbesNext.Kind.None, NextForCheckedBake(draft));
+            object remembered = ReadToolField<object>("emptyRefinement");
+            Assert.IsNotNull(remembered);
+            for (int layout = 0; layout < 10; layout++)
+            {
+                CallTool("ReadNext");
+                Assert.AreEqual(0, CallTool("RefinementFindings"));
+                Assert.AreSame(remembered, ReadToolField<object>("emptyRefinement"), "Layout reuses the completed plan's answer");
+            }
+            Assert.AreNotEqual(LightProbesNext.Kind.Write, ReadToolField<LightProbesNext.Kind>("next"), "no-op does not mark a written draft unwritten");
+        }
+
+        [TestCase("pinned")]
+        [TestCase("missing")]
+        [TestCase("moving centre")]
+        public void EditingTheDraftRestoresNextAndAnApplicableRefinement(string protection)
+        {
+            var measurement = PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, protection);
+            Assert.IsFalse(RunRefinementSteps(draft).Changed);
+            Assert.AreEqual(0, CallTool("RefinementFindings"));
+
+            if (protection == "pinned")
+                draft.TogglePin(new[] { 3 });
+            else if (protection == "missing")
+            {
+                int added = draft.Add(measurement.probes[3].position, null);
+                draft.TogglePin(new[] { added });
+            }
+            else
+                draft.Move(new[] { 3 }, Vector3.right * .05f);
+            // Versioned draft operations invalidate the memo even before the tab receives its notification.
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+            tool.DraftChanged();
+            CallTool("ReadNext");
+            Assert.AreEqual(LightProbesNext.Kind.Write, ReadToolField<LightProbesNext.Kind>("next"), "the existing write-first priority stays conservative");
+
+            Assert.AreEqual(1, RunRefinementSteps(draft).redundant);
+            Assert.IsNull(ReadToolField<object>("emptyRefinement"), "a nonempty plan must not dismiss the hint");
+        }
+
+        [Test]
+        public void ChangingTheRoomRestoresNextForAnApplicableFinding()
+        {
+            PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, "another room");
+            Assert.IsFalse(RunRefinementSteps(draft).Changed);
+            Assert.AreEqual(LightProbesNext.Kind.None, NextForCheckedBake(draft));
+
+            SetToolField("gapRoom", new BakedProbeCheck.Room(2, "The finding's room"));
+
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+            Assert.AreEqual(1, RunRefinementSteps(draft).redundant);
+        }
+
+        [Test]
+        public void ChangingTheThresholdRestoresNextWithoutReplacingTheMeasurement()
+        {
+            var measurement = PrepareNextRefinement(out var draft);
+            measurement.probes[1].error = .075f;
+            ProtectNextFinding(draft, "pinned");
+            Assert.IsFalse(RunRefinementSteps(draft).Changed);
+            Assert.AreEqual(0, CallTool("RefinementFindings"));
+
+            SetNextThreshold("predictRedundant", .1f);
+
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft), "even before the next judgement of the same measurement");
+            Assert.AreEqual(1, RunRefinementSteps(draft).redundant, "the newly eligible probe can be removed");
+            Assert.AreSame(measurement, ReadToolField<ProbeBakedPrediction.Measurement>("prediction"));
+            Assert.IsTrue(draft.probes.Any(probe => probe.pinned), "the original protected finding stays");
+        }
+
+        [Test]
+        public void ANewMeasurementWithTheSameProbeCountRestoresNext()
+        {
+            var original = PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, "pinned");
+            Assert.IsFalse(RunRefinementSteps(draft).Changed);
+            Assert.AreEqual(0, CallTool("RefinementFindings"));
+            var fresh = new ProbeBakedPrediction.Measurement { neighbours = original.neighbours };
+            foreach (var probe in original.probes)
+                fresh.probes.Add(new ProbeBakedPrediction.Probe
+                {
+                    index = probe.index, position = probe.position, light = probe.light,
+                    error = probe.index == 1 ? .01f : probe.error,
+                });
+            SetToolField("prediction", fresh);
+            CallTool("JudgePrediction");
+
+            Assert.AreEqual(original.probes.Count, fresh.probes.Count);
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+            Assert.AreEqual(1, RunRefinementSteps(draft).redundant);
+        }
+
+        [Test]
+        public void NewGapsRestoreNextAndAreApplied()
+        {
+            PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, "pinned");
+            Assert.IsFalse(RunRefinementSteps(draft).Changed);
+            Assert.AreEqual(0, CallTool("RefinementFindings"));
+            var gap = new ProbeBakedPrediction.Gap { from = 1, to = 4, at = new Vector3(12f, 1f, 0f), length = 6f };
+            SetToolField("gaps", new List<ProbeBakedPrediction.Gap> { gap });
+
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+            Assert.AreEqual(1, RunRefinementSteps(draft).added);
+            Assert.IsTrue(draft.probes.Any(probe => probe.position == gap.at));
+        }
+
+        [Test]
+        public void DarkProbesLeftAndFilledGapsDoNotKeepSuggestingRefine()
+        {
+            var measurement = PrepareNextRefinement(out var draft);
+            measurement.probes[3].error = .5f;
+            measurement.neighbours[0].Clear();
+            SetToolField("predictionDark", new HashSet<int> { 0 });
+            SetToolField("predictionDarkKinds", new Dictionary<int, BakedProbeCheck.Darkness> { [0] = BakedProbeCheck.Darkness.Black });
+            SetToolField("dark", new List<BakedProbeCheck.Finding> { new BakedProbeCheck.Finding { index = 0, kind = BakedProbeCheck.Darkness.Black } });
+            CallTool("JudgePrediction");
+            SetToolField("gaps", new List<ProbeBakedPrediction.Gap>
+            {
+                new ProbeBakedPrediction.Gap { from = 1, to = 4, at = draft.probes[1].position },
+            });
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+
+            var outcome = RunRefinementSteps(draft);
+
+            Assert.IsFalse(outcome.Changed);
+            Assert.AreEqual(1, outcome.left);
+            StringAssert.Contains("stayed", outcome.Summary());
+            Assert.AreEqual(LightProbesNext.Kind.None, NextForCheckedBake(draft));
+        }
+
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public void AbandonedRefinementDoesNotDismissNext(int slices)
+        {
+            PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, "pinned");
+            using (var steps = RefinementSteps(draft, () => { }, _ => Assert.Fail("Apply must not run")))
+                for (int slice = 0; slice < slices; slice++)
+                    Assert.IsTrue(steps.MoveNext());
+
+            Assert.IsNull(ReadToolField<object>("emptyRefinement"));
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+        }
+
+        [TestCase("threshold")]
+        [TestCase("room")]
+        [TestCase("scene")]
+        public void AnInputChangeAfterPlanningCannotDismissNextForTheNewInputs(string change)
+        {
+            PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, "pinned");
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => { }, value => done = value))
+            {
+                Assert.IsTrue(steps.MoveNext()); // before judging
+                Assert.IsTrue(steps.MoveNext()); // before planning
+                Assert.IsTrue(steps.MoveNext()); // empty plan is ready, not applied yet
+                if (change == "threshold")
+                    SetNextThreshold("predictRedundant", .1f);
+                else if (change == "room")
+                    SetToolField("gapRoom", new BakedProbeCheck.Room(7, "A different room"));
+                else
+                    NotifyNextGeometryChange(new GameObject("A new refinement wall", typeof(BoxCollider)).transform);
+                Drain(steps);
+            }
+
+            Assert.IsTrue(done.HasValue);
+            Assert.IsFalse(done.Value.Changed);
+            Assert.IsNull(ReadToolField<object>("emptyRefinement"));
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+        }
+
+        [TestCase("threshold")]
+        [TestCase("room")]
+        public void AFilterChangeWhilePlanningAppliesNoNonEmptyPlan(string change)
+        {
+            PrepareNextRefinement(out var draft);
+            int version = draft.version;
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => { }, value => done = value))
+            {
+                Assert.IsTrue(steps.MoveNext()); // before judging
+                Assert.IsTrue(steps.MoveNext()); // before planning
+                Assert.IsTrue(steps.MoveNext()); // the plan, which would take out the redundant probe, is ready
+                if (change == "threshold")
+                    SetNextThreshold("predictRedundant", .1f);
+                else
+                    SetToolField("gapRoom", new BakedProbeCheck.Room(7, "A different room"));
+                Drain(steps);
+            }
+
+            Assert.IsFalse(done.HasValue, "a plan made under other filters must not be applied");
+            Assert.AreEqual(version, draft.version);
+            Assert.IsNull(ReadToolField<object>("emptyRefinement"));
+        }
+
+        [Test]
+        public void AThresholdAwaitingJudgementCannotBeRememberedAsAnEmptyRefinement()
+        {
+            var measurement = PrepareNextRefinement(out var draft);
+            measurement.probes[1].error = .075f;
+            ProtectNextFinding(draft, "pinned");
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => { }, value => done = value))
+            {
+                Assert.IsTrue(steps.MoveNext());
+                Assert.IsTrue(steps.MoveNext()); // old thresholds judged, snapshot not captured yet
+                SetNextThreshold("predictRedundant", .1f);
+                Drain(steps);
+            }
+
+            Assert.IsTrue(done.HasValue);
+            Assert.IsFalse(done.Value.Changed, "this plan used the verdicts judged before the slider change");
+            Assert.IsNull(ReadToolField<object>("emptyRefinement"), "the new threshold still needs judgement");
+            Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+            Assert.AreEqual(1, RunRefinementSteps(draft).redundant, "the next refinement judges and applies the new threshold");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ClearingOrBakingDropsTheEmptyRefinement(bool newBake)
+        {
+            PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, "pinned");
+            Assert.IsFalse(RunRefinementSteps(draft).Changed);
+            Assert.IsNotNull(ReadToolField<object>("emptyRefinement"));
+
+            if (newBake) tool.OnBaked();
+            else CallTool("ClearPrediction");
+
+            Assert.IsNull(ReadToolField<object>("emptyRefinement"));
+            Assert.IsNull(ReadToolField<ProbeBakedPrediction.Measurement>("prediction"));
+            var run = FinishedPredictionRun();
+            CallTool("TakePrediction", run);
+            Assert.IsNotNull(ReadToolField<ProbeBakedPrediction.Measurement>("prediction"));
+            Assert.IsNull(ReadToolField<object>("emptyRefinement"), "a fresh measurement does not inherit the old no-op");
+        }
+
+        [Test]
+        public void ReplacingTheDraftAtTheSameVersionDoesNotInheritAnEmptyRefinement()
+        {
+            var measurement = PrepareNextRefinement(out var original);
+            ProtectNextFinding(original, "pinned");
+            Assert.IsFalse(RunRefinementSteps(original).Changed);
+            int version = original.version;
+            var replacement = Object.Instantiate(original);
+            replacement.probes[3].pinned = false;
+            replacement.version = version;
+            SetToolField("draft", replacement);
+            try
+            {
+                Assert.AreSame(measurement, ReadToolField<ProbeBakedPrediction.Measurement>("prediction"));
+                Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(replacement));
+                Assert.AreEqual(1, RunRefinementSteps(replacement).redundant);
+            }
+            finally
+            {
+                SetToolField("draft", original);
+                Object.DestroyImmediate(replacement);
+            }
+        }
+
+        [Test]
+        public void EveryGeometryEditRestoresNextEvenWhenTheCalculationWasAlreadyStale()
+        {
+            PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, "pinned");
+            var wall = new GameObject("Next refinement wall", typeof(BoxCollider));
+            SetToolField("sceneChanged", true);
+            for (int edit = 0; edit < 2; edit++)
+            {
+                Assert.IsFalse(RunRefinementSteps(draft).Changed);
+                Assert.AreEqual(0, CallTool("RefinementFindings"));
+                tool.OnHierarchyChanged();
+                Assert.AreEqual(0, CallTool("RefinementFindings"), "unrelated background hierarchy notifications must not resurrect the loop");
+                wall.transform.position += Vector3.right;
+                NotifyNextGeometryChange(wall.transform);
+                Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
+            }
+        }
+
+        [Test]
+        public void UndoOfAGroupOnlyWriteStillRequestsWriteAndRestoresTheRefinementHint()
+        {
+            PrepareNextRefinement(out var draft);
+            ProtectNextFinding(draft, "pinned");
+            var original = new[] { new Vector3(20f, 1f, 0f) };
+            var group = Group("Next group Undo", original[0]);
+            draft.writeTarget = group;
+            Assert.IsFalse(RunRefinementSteps(draft).Changed);
+            Assert.AreEqual(0, CallTool("RefinementFindings"));
+            string before = EditorJsonUtility.ToJson(draft);
+            draft.Write(null, out _);
+            CallTool("DraftIsWritten");
+            EndClick();
+
+            Undo.PerformUndo();
+
+            Assert.AreEqual(before, EditorJsonUtility.ToJson(draft), "only the group's probes changed through Undo");
+            CollectionAssert.AreEqual(original, group.probePositions);
+            Assert.Greater((int)CallTool("RefinementFindings"), 0);
+            CallTool("ReadNext");
+            Assert.AreEqual(LightProbesNext.Kind.Write, ReadToolField<LightProbesNext.Kind>("next"));
+            Undo.PerformRedo();
+            CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), group.probePositions);
+            CallTool("ReadNext");
+            Assert.AreEqual(LightProbesNext.Kind.Write, ReadToolField<LightProbesNext.Kind>("next"), "Redo remains conservative too");
+        }
+
+        ProbeBakedPrediction.Measurement PrepareNextRefinement(out ProbeDraft draft)
+        {
+            var measurement = PrepareRefinement(out draft);
+            SetToolField("predictionDark", new HashSet<int>());
+            SetToolField("predictionDarkKinds", new Dictionary<int, BakedProbeCheck.Darkness>());
+            SetToolField("dark", new List<BakedProbeCheck.Finding>());
+            CallTool("JudgePrediction");
+            CallTool("DraftIsWritten");
+            return measurement;
+        }
+
+        void ProtectNextFinding(ProbeDraft draft, string protection)
+        {
+            if (protection == "pinned") draft.TogglePin(new[] { 3 });
+            else if (protection == "missing") draft.Delete(new[] { 3 });
+            else if (protection == "moving centre")
+            {
+                draft.probes[3].purpose = ProbeCandidatePurpose.MovingCentre;
+                draft.probes[3].reason = "The centre of Door, a moving object lit by the probes";
+                draft.version++;
+            }
+            else
+            {
+                ReadToolField<ProbeBakedPrediction.Measurement>("prediction").probes[3].room = new BakedProbeCheck.Room(2, "The finding's room");
+                SetToolField("gapRoom", new BakedProbeCheck.Room(1, "The selected room"));
+            }
+        }
+
+        // The headless fixture has no baked LightProbes asset. Use the real tab findings with the pure workflow's checked-bake
+        // facts; ReadNext itself is also exercised above for no-op and Write/Undo behaviour, which need no baked asset.
+        LightProbesNext.Kind NextForCheckedBake(ProbeDraft draft) => LightProbesNext.Of(new LightProbesNext.Facts
+        {
+            draftProbes = draft.probes.Count, baked = 5, darkLooked = true, interpolationMeasured = true,
+            findings = (int)CallTool("RefinementFindings"),
+        });
+
+        ProbeBakedRefine.Outcome RunRefinementSteps(ProbeDraft draft)
+        {
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => { }, value => done = value))
+                Drain(steps);
+            Assert.IsTrue(done.HasValue, "the real refinement iterator must reach Apply");
+            return done.Value;
+        }
+
+        void SetNextThreshold(string name, float value)
+        {
+            var state = ReadToolField<object>("state");
+            state.GetType().GetField(name).SetValue(state, value);
+        }
+
+        void NotifyNextGeometryChange(Component component)
+        {
+            var builder = new ObjectChangeEventStream.Builder(Unity.Collections.Allocator.Temp);
+            try
+            {
+                var args = new ChangeGameObjectOrComponentPropertiesEventArgs(component.GetInstanceID(), component.gameObject.scene);
+                builder.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
+                var stream = builder.ToStream(Unity.Collections.Allocator.Temp);
+                try { CallTool("OnSceneChanged", stream); }
+                finally { stream.Dispose(); }
+            }
+            finally { builder.Dispose(); }
+        }
+
         const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
 
         T ReadToolField<T>(string name) => (T)typeof(LightProbesTool).GetField(name, Private).GetValue(tool);

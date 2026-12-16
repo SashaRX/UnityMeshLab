@@ -208,6 +208,13 @@ done in; for a result not yet taken it takes it at once. Whether the draft is
 written is known for the session only: a draft of a session before counts as
 written until it changes.
 
+If Refine finishes without changing the draft, Next stops suggesting it for
+the same inputs. It can suggest Refine again after the draft, measurement,
+findings, selected room, thresholds or relevant scene geometry/areas change.
+The hint reuses that completed result; drawing the header does not plan a
+refinement. Undo and Redo still mark the draft as needing Write, including
+when only a LightProbeGroup was restored.
+
 ## Calculate
 
 One calculation with two engines inside: the ticked rooms first, then the open
