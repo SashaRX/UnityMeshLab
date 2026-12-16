@@ -795,9 +795,9 @@ namespace SashaRX.UnityMeshLab
             internal IEnumerator<float> Reading()
             {
                 if (skipped) yield break;
-                // A scene changed since it was walked (its answer dropped) is walked again here, a few ms a step, so that
-                // the plan below finds every answer instead of walking a level whole in one step. A scene that keeps
-                // changing under the walk is tried a few times; then the plan asks it itself.
+                // New scenes and structural changes need a walk; property changes need only their changed objects.
+                // Drain both in slices before planning. A scene still changing after these attempts is checked by the
+                // plan itself, without discarding a completed walk just because many properties changed.
                 for (int attempt = 0; attempt < 4 && project.ScenesUnanswered(); attempt++)
                     using (var again = project.CheckScenes())
                         while (again.MoveNext()) yield return 0.25f * again.Current;
@@ -893,6 +893,11 @@ namespace SashaRX.UnityMeshLab
             internal FileIdRebind.ProjectFiles files;
             // Each open scene with unsaved changes checked ahead, by its handle: whether it held the model then.
             internal readonly Dictionary<int, bool> scenes = new Dictionary<int, bool>();
+            // A positive walk stops at its first use. Keep that object so a removed reference cannot leave a sticky true.
+            readonly Dictionary<int, Transform> witnesses = new Dictionary<int, Transform>();
+            // Counts whole-scene walks, not incremental checks (also used by the regression tests).
+            internal int sceneWalks;
+            SceneWalk checking;
 
             internal Project(string modelPath) { this.modelPath = modelPath; }
 
@@ -906,8 +911,6 @@ namespace SashaRX.UnityMeshLab
             // What the change read ahead of its plan (BakeModelScale's holder and the files that use the model), or null.
             internal object ahead;
 
-            // An object changed in a scene after its check (a mesh of the model put on a MeshFilter meanwhile): the checks
-            // ahead no longer hold, and every scene's references are read again where the plan asks.
             // A change of the objects of one scene (one created, destroyed, moved, a component added) drops that scene's
             // answer alone: while any change dropped them all, a level whose objects kept changing never kept one, and
             // the plan then walked it whole in one main-thread step. A change of an asset, or of a kind not known here,
@@ -917,10 +920,8 @@ namespace SashaRX.UnityMeshLab
                 if (stream.length == 0) return;
                 for (int i = 0; i < stream.length; i++)
                 {
-                    // A property of an object changed: a script run in the editor ([ExecuteAlways], a light or terrain
-                    // tool) does it every frame. It adds no instance of the model and destroys nothing the walk holds,
-                    // so the walk goes on; the object is noted, and looked at again before the scene's answer is taken
-                    // (a reference to the model may have been set on it).
+                    // Property edits can add or remove model references. Revisit their objects, without throwing away
+                    // the rest of the scene. If this component is being read across slices, retire its old iterator.
                     if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties)
                     {
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
@@ -930,11 +931,7 @@ namespace SashaRX.UnityMeshLab
                     var scene = SceneOf(ref stream, i, out var other);
                     if (!scene.HasValue)
                     {
-                        // The per-scene counts stay: each scene's count of changes only ever grows, so a walk that
-                        // started before this one sees it (ChangesIn adds the two).
-                        changes++;
-                        scenes.Clear();
-                        touched.Clear();
+                        Invalidate();
                         return;
                     }
                     Touch(scene.Value);
@@ -942,44 +939,88 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // The objects whose properties changed in each scene since its walk began, by the scene's handle; past
-            // MaxTouched the scene's answer is dropped and it is walked again instead.
+            // Deduplicate property edits for this job. A large batch is still a batch of changed objects, not a reason
+            // to invalidate the entire scene (ordinary editor updates can touch more than 256 objects every frame).
             readonly Dictionary<int, HashSet<int>> touched = new Dictionary<int, HashSet<int>>();
-            const int MaxTouched = 256;
 
             void Touched(Scene scene, int instanceId)
             {
+                if (!scene.IsValid()) { Invalidate(); return; }
                 if (!touched.TryGetValue(scene.handle, out var ids)) touched[scene.handle] = ids = new HashSet<int>();
                 ids.Add(instanceId);
-                if (ids.Count > MaxTouched) Touch(scene);
+                checking?.PropertyChanged(instanceId);
             }
 
-            /// <summary>Whether the scene held the model at its walk, or holds it through an object changed since.
-            /// Null when the scene has no answer.</summary>
+            // ObjectChangeEvents is published once per editor frame. Observe recorded property edits as they are
+            // flushed too, so a reference assigned in the commit's frame is not hidden behind yesterday's answer.
+            UndoPropertyModification[] Modified(UndoPropertyModification[] modifications)
+            {
+                foreach (var modification in modifications)
+                {
+                    Modified(modification.currentValue?.target);
+                    if (modification.previousValue?.target != modification.currentValue?.target)
+                        Modified(modification.previousValue?.target);
+                }
+                return modifications;
+            }
+
+            void Modified(UnityEngine.Object obj)
+            {
+                // A changed asset can alter a scene's indirect use of the model. Match the global invalidation of
+                // ChangeAssetObjectProperties even when that frame's ObjectChangeEvents has not been delivered yet.
+                if (obj != null && EditorUtility.IsPersistent(obj)) { Invalidate(); return; }
+                var go = obj is Component component ? component.gameObject : obj as GameObject;
+                if (go != null && go.scene.IsValid()) Touched(go.scene, obj.GetInstanceID());
+            }
+
+            void Invalidate()
+            {
+                // Preserve the local counters: advancing the global generation must cancel every in-flight walk.
+                changes++;
+                scenes.Clear();
+                witnesses.Clear();
+                touched.Clear();
+            }
+
+            /// <summary>A fresh answer from a completed walk and its property edits; null if it needs a first walk.</summary>
             internal bool? Answer(Scene scene)
             {
                 if (!scenes.TryGetValue(scene.handle, out bool held)) return null;
-                if (held || !touched.TryGetValue(scene.handle, out var ids) || ids.Count == 0) return held;
+                if (!held && !touched.ContainsKey(scene.handle)) return false;
+                return ReadNow(scene);
+            }
+
+            internal bool ReadNow(Scene scene)
+            {
+                using var check = CheckScene(scene, false);
+                while (check.MoveNext()) { }
+                return scenes.TryGetValue(scene.handle, out bool held) ? held : SceneWalk.Holds(scene, modelPath);
+            }
+
+            List<Transform> ChangedObjects(Scene scene, bool held)
+            {
                 var objects = new List<Transform>();
-                foreach (int id in ids)
+                if (touched.TryGetValue(scene.handle, out var ids))
                 {
-                    var obj = EditorUtility.InstanceIDToObject(id);
-                    var t = obj is Component c ? c.transform : obj is GameObject go ? go.transform : null;
-                    if (t != null && t.gameObject.scene.handle == scene.handle) objects.Add(t);
+                    // Edits during this read go to a new set, to be checked before the answer is used.
+                    touched.Remove(scene.handle);
+                    foreach (int id in ids)
+                    {
+                        var obj = EditorUtility.InstanceIDToObject(id);
+                        var t = obj is Component c ? c.transform : obj is GameObject go ? go.transform : null;
+                        if (t != null && t.gameObject.scene.handle == scene.handle) objects.Add(t);
+                    }
                 }
-                ids.Clear();
-                using (var walk = new SceneWalk(objects.Distinct(), modelPath))
-                {
-                    walk.Step(null, 0);
-                    if (walk.holds) scenes[scene.handle] = true;
-                    return walk.holds;
-                }
+                if (held && witnesses.TryGetValue(scene.handle, out var witness) && witness != null
+                    && witness.gameObject.scene.handle == scene.handle) objects.Add(witness);
+                return objects;
             }
 
             void Touch(Scene scene)
             {
                 int handle = scene.handle;
                 scenes.Remove(handle);
+                witnesses.Remove(handle);
                 touched.Remove(handle);
                 changedIn.TryGetValue(handle, out int count);
                 changedIn[handle] = count + 1;
@@ -1015,13 +1056,14 @@ namespace SashaRX.UnityMeshLab
             // The changes seen in the scene: every change of all scenes and those of this one.
             int ChangesIn(Scene scene) => changes + (changedIn.TryGetValue(scene.handle, out int count) ? count : 0);
 
-            // Whether an open scene with unsaved changes has no answer from a walk: the plan would walk it in one step.
+            // Include pending property edits, so Reading drains them in slices instead of in the plan's one step.
             internal bool ScenesUnanswered()
             {
                 for (int i = 0; i < SceneManager.sceneCount; i++)
                 {
                     var scene = SceneManager.GetSceneAt(i);
-                    if (scene.isLoaded && (scene.isDirty || string.IsNullOrEmpty(scene.path)) && !scenes.ContainsKey(scene.handle)) return true;
+                    if (scene.isLoaded && (scene.isDirty || string.IsNullOrEmpty(scene.path))
+                        && (!scenes.ContainsKey(scene.handle) || touched.ContainsKey(scene.handle))) return true;
                 }
                 return false;
             }
@@ -1031,6 +1073,8 @@ namespace SashaRX.UnityMeshLab
                 if (!watching) return;
                 watching = false;
                 ObjectChangeEvents.changesPublished -= Changed;
+                Undo.postprocessModifications -= Modified;
+                Undo.undoRedoPerformed -= Invalidate;
             }
 
             internal IDisposable Use() => new Scope(this);
@@ -1059,38 +1103,81 @@ namespace SashaRX.UnityMeshLab
                 {
                     watching = true;
                     ObjectChangeEvents.changesPublished += Changed;
+                    Undo.postprocessModifications += Modified;
+                    Undo.undoRedoPerformed += Invalidate;
                 }
+                Undo.FlushUndoRecordObjects();
                 int count = SceneManager.sceneCount;
                 for (int i = 0; i < count && i < SceneManager.sceneCount; i++)
                 {
                     var scene = SceneManager.GetSceneAt(i);
-                    if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path)) || scenes.ContainsKey(scene.handle)) continue;
+                    if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path))) continue;
+                    if (scenes.TryGetValue(scene.handle, out bool held) && !held && !touched.ContainsKey(scene.handle)) continue;
                     using var check = CheckScene(scene);
                     while (check.MoveNext()) yield return (i + check.Current) / count;
                 }
                 yield return 1f;
             }
 
-            // A scene's objects walked a few ms a step (a level holds tens of thousands): an instance of the model or of
-            // an asset using it, or a component referring to one.
-            IEnumerator<float> CheckScene(Scene scene)
+            // A negative baseline needs only its changed objects. A positive baseline must still have a live witness;
+            // only when that last known use disappears do we need to finish the previously short-circuited scene.
+            IEnumerator<float> CheckScene(Scene scene, bool sliced = true)
             {
                 int before = ChangesIn(scene);
-                // What changed before the walk the walk itself sees.
-                touched.Remove(scene.handle);
-                using var walk = new SceneWalk(scene, modelPath);
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                while (true)
+                if (scenes.TryGetValue(scene.handle, out bool held))
                 {
-                    // The iterator can hold a SerializedObject between slices. Do not resume it after an edit.
-                    if (!scene.IsValid() || ChangesIn(scene) != before) yield break;
-                    bool more;
-                    using (Use()) more = walk.Step(clock, WalkStepSeconds);
-                    if (!more) break;
-                    yield return walk.Progress;
-                    clock.Restart();
+                    using var changed = new SceneWalk(ChangedObjects(scene, held).Distinct(), modelPath);
+                    using (var read = Read(scene, changed, before, sliced))
+                        while (read.MoveNext()) yield return read.Current;
+                    if (!Unchanged(scene, before)) yield break;
+                    if (changed.holds || !held)
+                    {
+                        Remember(scene, changed);
+                        yield break;
+                    }
+                    // An edit can retire the witness's serialized iterator mid-slice. That is an unfinished recheck,
+                    // not proof that its reference was removed: retry the queued objects before considering a full walk.
+                    if (sliced && touched.ContainsKey(scene.handle)) yield break;
+                    scenes.Remove(scene.handle);
+                    witnesses.Remove(scene.handle);
                 }
-                if (scene.IsValid() && ChangesIn(scene) == before) scenes[scene.handle] = walk.holds;
+                // A first walk, structural change, or the loss of the only known use. No repeat walk for property noise.
+                touched.Remove(scene.handle);
+                sceneWalks++;
+                using var walk = new SceneWalk(scene, modelPath);
+                using (var read = Read(scene, walk, before, sliced))
+                    while (read.MoveNext()) yield return read.Current;
+                if (Unchanged(scene, before)) Remember(scene, walk);
+            }
+
+            bool Unchanged(Scene scene, int before)
+                => scene.IsValid() && scene.isLoaded && ChangesIn(scene) == before;
+
+            void Remember(Scene scene, SceneWalk walk)
+            {
+                scenes[scene.handle] = walk.holds;
+                if (walk.holds) witnesses[scene.handle] = walk.witness;
+                else witnesses.Remove(scene.handle);
+            }
+
+            IEnumerator<float> Read(Scene scene, SceneWalk walk, int before, bool sliced)
+            {
+                var clock = sliced ? System.Diagnostics.Stopwatch.StartNew() : null;
+                checking = walk;
+                try
+                {
+                    while (Unchanged(scene, before))
+                    {
+                        Undo.FlushUndoRecordObjects();
+                        if (!Unchanged(scene, before)) break;
+                        bool more;
+                        using (Use()) more = walk.Step(clock, WalkStepSeconds);
+                        if (!more) break;
+                        yield return walk.Progress;
+                        clock?.Restart();
+                    }
+                }
+                finally { checking = null; }
             }
         }
 
@@ -1127,6 +1214,10 @@ namespace SashaRX.UnityMeshLab
             readonly List<Component> components = new List<Component>();
             int seen;
             internal bool holds;
+            internal Transform witness;
+            Transform visiting;
+            Component reading;
+            bool readingChanged;
             IEnumerator<bool> scan;
 
             internal SceneWalk(Scene scene, string modelPath)
@@ -1157,7 +1248,7 @@ namespace SashaRX.UnityMeshLab
                 scan ??= Walk();
                 while (scan.MoveNext())
                 {
-                    if (scan.Current) { holds = true; Dispose(); return false; }
+                    if (scan.Current) { holds = true; witness = visiting; Dispose(); return false; }
                     if (clock != null && clock.Elapsed.TotalSeconds > seconds) return true;
                 }
                 Dispose();
@@ -1170,6 +1261,14 @@ namespace SashaRX.UnityMeshLab
                 scan = null;
             }
 
+            // A serialized array can be resized between slices. Retire only the active component's iterator; Project
+            // has queued its object for a fresh read. Other objects' property changes do not restart this component.
+            internal void PropertyChanged(int instanceId)
+            {
+                if (reading != null && (reading.GetInstanceID() == instanceId || reading.gameObject.GetInstanceID() == instanceId))
+                    readingChanged = true;
+            }
+
             // A single GameObject can have a large hierarchy or a serialized array of references. Yield within it,
             // not just between objects, so the clock can stop the walk before inspecting another property.
             IEnumerator<bool> Walk()
@@ -1178,6 +1277,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var t = pending.Pop();
                     if (t == null) continue;
+                    visiting = t;
                     for (int c = below ? t.childCount - 1 : -1; c >= 0; c--)
                     {
                         pending.Push(t.GetChild(c));
@@ -1189,8 +1289,19 @@ namespace SashaRX.UnityMeshLab
                     go.GetComponents(components);
                     foreach (var component in components)
                     {
-                        using var references = Refers(component);
-                        while (references.MoveNext()) yield return references.Current;
+                        reading = component;
+                        readingChanged = false;
+                        try
+                        {
+                            using var references = Refers(component);
+                            while (references.MoveNext())
+                            {
+                                yield return references.Current;
+                                // Before MoveNext resumes Refers (including its saved SerializedProperty).
+                                if (readingChanged) break;
+                            }
+                        }
+                        finally { reading = null; }
                     }
                     seen++;
                     yield return false;
@@ -1390,9 +1501,11 @@ namespace SashaRX.UnityMeshLab
             internal void Commit()
             {
                 if (!outcome.Done || document == null) return;
+                // Saving assets can run editor callbacks which edit scene references. Check after those callbacks too.
+                SaveAssets();
                 // The editor was the user's while the worker edited: a scene holding the model may have unsaved changes
                 // now, or a prefab using it be open, which the reimport and the scene reload would drop. Asked again here.
-                string late = OpenWorkRefusal(plan.modelPath);
+                string late = OpenWorkRefusal(plan.modelPath, outcome.unsavedScenes);
                 if (late != null)
                 {
                     outcome.refusal = late + "; the FBX is left as it was";
@@ -1406,8 +1519,6 @@ namespace SashaRX.UnityMeshLab
                     Dispose();
                     return;
                 }
-                // And assets edited meanwhile go to their files before the rebind rewrites them.
-                SaveAssets();
                 // Every file the write changes is copied as it was the moment before it is written: the FBX with its .meta
                 // (the mesh IDs) and the sidecar here, each scene and prefab the rebind rewrites as it writes it. Undo
                 // cannot bring files back; the backup can (Library/MeshLab/Backups, its README says how).
@@ -1668,6 +1779,9 @@ namespace SashaRX.UnityMeshLab
         // scene or an open prefab does): saving them lets the change go on.
         static string OpenWorkRefusal(string modelPath, List<string> unsaved)
         {
+            // A property edit and commit can occur before the next changesPublished event. The staged project's Undo
+            // callback observes these pending records now, before any cached scene answer is trusted.
+            Undo.FlushUndoRecordObjects();
             string refusal = null;
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
@@ -1697,14 +1811,13 @@ namespace SashaRX.UnityMeshLab
             return refusal;
         }
 
-        // Whether the scene uses the model. A staged change walked its scenes ahead, a few ms a step: their answers hold
-        // until an object changes (an instance dragged in, a mesh put on a MeshFilter), which drops them all.
+        // A staged change keeps its negative baseline and revisits changed objects; a positive answer needs its witness
+        // to still hold the model. A late structural change needs one new walk, whose answer is kept for the next check.
         static bool Holds(Scene scene, string modelPath)
         {
             var project = current;
-            if (project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase)
-                && project.Answer(scene) is bool held)
-                return held;
+            if (project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase))
+                return project.Answer(scene) ?? project.ReadNow(scene);
             return SceneWalk.Holds(scene, modelPath);
         }
 
