@@ -2443,8 +2443,15 @@ namespace SashaRX.UnityMeshLab
         {
             if (ctx.LodCount <= 0) return;
             int clamped = Mathf.Clamp(lodIndex, 0, ctx.LodCount - 1);
-            if (ctx.PreviewLod == clamped) return;
+            bool changed = ctx.PreviewLod != clamped;
             ctx.PreviewLod = clamped;
+            // A tab showing its own content in 3D (a result, the source LOD) goes to the level pressed, also when the
+            // row already stood on it: before, the row switched only the Scene view there.
+            foreach (var tool in tools) (tool as IUvToolPreviewLod)?.OnPreviewLodPicked(clamped);
+            if (!changed) {
+                Repaint();
+                return;
+            }
             canvas.ClearHoverState();
             if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(clamped);
             // The canvas still lists the previous LOD's entries: CollectCanvasEntries

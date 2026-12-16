@@ -356,6 +356,33 @@ namespace SashaRX.UnityMeshLab
 
         // ── Helpers ──
         public List<MeshEntry> ForLod(int li) => MeshEntries.Where(e => e.lodIndex == li && e.include).ToList();
+
+        // The LOD Group's renderers the preview LOD does not show, as last read (GetLODs copies every level).
+        readonly HashSet<Renderer> renderersOutsidePreviewLod = new HashSet<Renderer>();
+        LODGroup outsideGroup;
+        int outsideLod = -1, outsideVersion = -1;
+
+        /// <summary>
+        /// Whether the renderer belongs to a level of the LOD Group other than the preview LOD (and not to it): a tab
+        /// showing a whole hierarchy in 3D leaves it out, so the LOD row switches its view as it does the Scene's.
+        /// False without a LOD Group or for a renderer outside it.
+        /// </summary>
+        internal bool OutsidePreviewLod(Renderer renderer)
+        {
+            if (renderer == null || LodGroup == null) return false;
+            if (outsideGroup != LodGroup || outsideLod != PreviewLod || outsideVersion != PreviewCacheVersion) {
+                outsideGroup = LodGroup; outsideLod = PreviewLod; outsideVersion = PreviewCacheVersion;
+                renderersOutsidePreviewLod.Clear();
+                var lods = LodGroup.GetLODs();
+                for (int i = 0; i < lods.Length; i++) {
+                    if (i == PreviewLod || lods[i].renderers == null) continue;
+                    renderersOutsidePreviewLod.UnionWith(lods[i].renderers.Where(r => r != null));
+                }
+                if (PreviewLod >= 0 && PreviewLod < lods.Length && lods[PreviewLod].renderers != null)
+                    renderersOutsidePreviewLod.ExceptWith(lods[PreviewLod].renderers.Where(r => r != null));
+            }
+            return renderersOutsidePreviewLod.Contains(renderer);
+        }
         public int LodCount => LodGroup != null ? LodGroup.GetLODs().Length : StandaloneMesh ? 1 : 0;
 
         /// <summary>

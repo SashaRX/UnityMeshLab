@@ -12,7 +12,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("foliage_normals", MeshLabLibraries.Geometry, MeshLabLibraries.Remesh, MeshLabLibraries.VertexChannels, MeshLabLibraries.Assets)]
-    internal sealed class FoliageNormalsTool : MeshLabTab, IUvTool3D, IUvToolFbxExport
+    internal sealed class FoliageNormalsTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod
     {
         internal enum Preview
         {
@@ -763,6 +763,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string PreviewName(Preview p) => ObjectNames.NicifyVariableName(p.ToString());
+
+        // The hub's LOD row picks the level shown, as the tab's Preview LOD field does, where the tab has that level.
+        public void OnPreviewLodPicked(int lod)
+        {
+            var levels = sourcePreview.Levels.Length > 0 ? sourcePreview.Levels : pipeline.LodLevels;
+            if (Array.IndexOf(levels, lod) < 0 || previewLod == lod) return;
+            previewLod = lod;
+            Repaint();
+        }
 
         void DrawLodPreview()
         {

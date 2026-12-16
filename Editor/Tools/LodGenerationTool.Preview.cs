@@ -238,17 +238,26 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(previewError)) UiStatus.Message(UiState.Warning, previewError);
         }
 
+        // The hub's LOD row shows the model's level pressed instead of a generated level.
+        public void OnPreviewLodPicked(int lod)
+        {
+            if (previewShown < 0) return;
+            previewShown = -1;
+            Repaint();
+        }
+
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
             if (!livePreview || Context == null) return false;
             var run = CurrentPreview;
             // The reduced source level, when the preview made one.
-            if (previewShown < 0 && run != null && run.ReducesSource) return AddPreviewLevel(items, run, -1);
+            int shownLod = Context.PreviewLod;
+            if (previewShown < 0 && run != null && run.ReducesSource && shownLod == Context.SourceLodIndex) return AddPreviewLevel(items, run, -1);
             if (previewShown < 0)
             {
-                // The source LOD itself, whatever LOD the hub's own switch shows: the levels are compared with it.
-                int sourceLod = Context.SourceLodIndex;
-                foreach (var entry in Context.MeshEntries.Where(e => e.include && e.lodIndex == sourceLod && e.renderer != null))
+                // The model's own level the hub's LOD row shows (the source LOD by default): the row switches this
+                // view as it does the Scene's.
+                foreach (var entry in Context.MeshEntries.Where(e => e.include && e.lodIndex == shownLod && e.renderer != null))
                 {
                     var mesh = entry.repackedMesh ?? entry.originalMesh ?? entry.fbxMesh;
                     if (mesh != null)

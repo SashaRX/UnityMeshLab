@@ -1658,7 +1658,8 @@ namespace SashaRX.UnityMeshLab
                 var (mesh, rootFromNode, materials) = target.shown[k];
                 if (mesh == null) continue;
                 var source = k < target.shownSource.Count ? target.shownSource[k] : null;
-                if (source != null && shownObjects.TryGetValue(source, out var go) && go != null && scene.IsHidden(go)) continue;
+                if (source != null && shownObjects.TryGetValue(source, out var go) && go != null
+                    && (scene.IsHidden(go) || (Context != null && Context.OutsidePreviewLod(go.GetComponent<Renderer>())))) continue;
                 if (HiddenForElements(source)) continue;
                 items.Add(new MeshViewport3D.Item(mesh, rootFromNode, materials));
             }

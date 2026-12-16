@@ -802,7 +802,7 @@ namespace SashaRX.UnityMeshLab
         public bool GetUvContent(List<MeshEntry> entries)
             => OnTextures && TexturePanel.GetUvContent(entries);
         public bool Get3DContent(List<MeshViewport3D.Item> items)
-            => OnTextures && TexturePanel.Get3DContent(items);
+            => OnTextures && ctx != null && TexturePanel.Get3DContent(items, ctx.PreviewLod);
         public void OnDraw3D(MeshViewport3D view) { }
 
         // Vertices or Textures, then what is baked there. A row of one choice is not drawn.

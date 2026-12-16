@@ -168,6 +168,16 @@ namespace SashaRX.UnityMeshLab
         void OnDraw3D(MeshViewport3D view);
     }
 
+    /// <summary>
+    /// Optional for a tool whose 3D content has a choice of level of its own (a result, the source LOD, a LOD
+    /// field): the hub's LOD row picked a level, and the tool's 3D view goes to the model's meshes of it.
+    /// </summary>
+    internal interface IUvToolPreviewLod
+    {
+        /// <summary>The LOD row was pressed on <paramref name="lod"/>, also when that level was shown already.</summary>
+        void OnPreviewLodPicked(int lod);
+    }
+
     /// <summary>Optional input before the shared viewport handles orbit and spot selection.</summary>
     internal interface IUvTool3DInput
     {

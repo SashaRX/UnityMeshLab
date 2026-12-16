@@ -15,7 +15,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("collision_mesh", MeshLabLibraries.Collision, MeshLabLibraries.Assets)]
-    internal sealed partial class CollisionMeshTool : MeshLabTab, IUvTool3D, IUvToolFbxExport
+    internal sealed partial class CollisionMeshTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod
     {
         // Set when the tab is shown; tests set it directly.
         UvToolContext ctx;
@@ -1520,6 +1520,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The hub's LOD row shows the model's level pressed under the collision's wire, not the hulls alone.
+        public void OnPreviewLodPicked(int lod)
+        {
+            previewSource = true;
+        }
+
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
             if (ctx?.LodGroup == null) return false;
@@ -1530,8 +1536,9 @@ namespace SashaRX.UnityMeshLab
             EnsurePreviewMeshes();
             if (previewSource || preview)
             {
+                // The level the hub's LOD row shows (the source LOD by default), so the row switches this view too.
                 foreach (var entry in ctx.MeshEntries)
-                    if (entry.include && entry.lodIndex == ctx.SourceLodIndex)
+                    if (entry.include && entry.lodIndex == ctx.PreviewLod)
                         items.Add(new MeshViewport3D.Item(entry.originalMesh ?? entry.fbxMesh,
                             ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null),
                             entry.renderer != null ? entry.renderer.sharedMaterials : null));
@@ -1579,7 +1586,7 @@ namespace SashaRX.UnityMeshLab
         public override void OnDrawToolbarExtra()
         {
             previewSource = GUILayout.Toggle(previewSource, new GUIContent("Source + collision wire",
-                "Show the source surface with collision edges, or the generated collision surface and edges."), EditorStyles.toolbarButton);
+                "Show the surface of the LOD picked in the LOD row with the collision edges, or the generated collision surface and edges."), EditorStyles.toolbarButton);
         }
     }
 }
