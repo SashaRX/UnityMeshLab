@@ -177,6 +177,11 @@ namespace SashaRX.UnityMeshLab
         // A room sees less of the sky than this (SkyRays rays up to SkyReach from RoomEyeHeight): walls on most sides and a
         // roof with open sides that let the sky in are a covered street.
         public float RoomSky = .35f;
+        // A place under an object of its own (no part of the shell) at least ObjectHeight tall and no wider than ObjectWidth
+        // across its shorter side is inside that object (a bus, a trailer, a container), which is no room
+        // (ProbeRoomFinderSettings.OneObjectShare).
+        public float ObjectWidth = 3.2f;
+        public float ObjectHeight = 1.5f;
         public string[] PlantWords = { "leaf", "leaves", "tree", "foliage", "bush", "grass", "ivy", "pine", "birch", "crown" };
         // A sparse shell over the level's outer bounds: along the region's sides low over the lowest ground and EnvelopeMargin
         // over the highest place the player reaches, and over the top. Whatever moves anywhere in the level's volume (a jump, a
@@ -428,6 +433,8 @@ namespace SashaRX.UnityMeshLab
             var around = new Vector3[8];
             for (int k = 0; k < 8; k++)
                 around[k] = new Vector3(Mathf.Cos(k * Mathf.PI / 4f), 0f, Mathf.Sin(k * Mathf.PI / 4f));
+            int[] cover = null;
+            var objects = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < Spans.Length; i++)
             {
                 if ((i & 0xFFF) == 0)
@@ -435,7 +442,43 @@ namespace SashaRX.UnityMeshLab
                 if (!Open(Spans[i]))
                     continue;
                 Spans[i].kind = KindOf(i, columnOf[i], geometry, sources, wall, groundAt, around, settings);
+                if (Spans[i].kind == ProbePlaceKind.Room && geometry != null && sources != null)
+                {
+                    cover ??= Enumerable.Repeat(-1, Spans.Length).ToArray();
+                    cover[i] = CoverObject(i, columnOf[i], geometry, sources, objects, settings);
+                }
             }
+            _roomCover = cover;
+        }
+
+        // Per span read as inside a room, the object it stands in (CoverObject) as a number of its own, -1: none; null when
+        // no place is a room's or the geometry's sources are not known.
+        private int[] _roomCover;
+
+        // The object a room's place is under, when it stands in that object's own box and the object is no part of the shell,
+        // at least ObjectHeight tall and no wider than ObjectWidth across its shorter side (a bus, a trailer, a container, by
+        // its box in its own axes, however it is turned): its number in `objects`, by its group. -1: under the shell, under
+        // something wider (a hall's roof, a tent), or under a thin slab (a ceiling's module).
+        private int CoverObject(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Dictionary<string, int> objects,
+            ProbeOutdoorSettings settings)
+        {
+            var place = Spans[span];
+            var center = ColumnCenter(column);
+            var eye = new Vector3(center.x, place.floor + Mathf.Min(settings.RoomEyeHeight, Mathf.Max(.3f, (place.ceiling - place.floor) * .5f)), center.z);
+            if (!geometry.Ray(eye, Vector3.up, settings.SkyReach, out var hit) || hit.source < 0 || hit.source >= sources.Count)
+                return -1;
+            var source = sources[hit.source];
+            if (source.architecture || source.kind == ProbeGeometryClass.Architecture || string.IsNullOrEmpty(source.group))
+                return -1;
+            var extents = source.groupExtents;
+            if (extents.y * 2f < settings.ObjectHeight || Mathf.Min(extents.x, extents.z) * 2f > settings.ObjectWidth)
+                return -1;
+            var local = Quaternion.Inverse(source.groupRotation) * (eye - source.groupCenter);
+            if (Mathf.Abs(local.x) > extents.x || Mathf.Abs(local.z) > extents.z || Mathf.Abs(local.y) > extents.y)
+                return -1;
+            if (!objects.TryGetValue(source.group, out int number))
+                objects.Add(source.group, number = objects.Count);
+            return number;
         }
 
         private ProbePlaceKind KindOf(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeSourceFilter wall,
@@ -598,6 +641,7 @@ namespace SashaRX.UnityMeshLab
         public void MarkRoomWalls(ProbeGeometryIndex colliders, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             var walls = new byte[Spans.Length];
+            var opens = new byte[Spans.Length];
             var columnOf = ColumnOfSpans();
             for (int i = 0; i < Spans.Length; i++)
             {
@@ -612,8 +656,37 @@ namespace SashaRX.UnityMeshLab
                 if (z < SizeZ - 1 && WalledTowards(colliders, i, column, column + SizeX, settings)) closed |= ProbeRoomCell.WallPlusZ;
                 if (z > 0 && WalledTowards(colliders, i, column, column - SizeX, settings)) closed |= ProbeRoomCell.WallMinusZ;
                 walls[i] = closed;
+                byte open = 0;
+                if (x < SizeX - 1 && OpenTowards(colliders, i, column, column + 1, settings)) open |= ProbeRoomCell.WallPlusX;
+                if (x > 0 && OpenTowards(colliders, i, column, column - 1, settings)) open |= ProbeRoomCell.WallMinusX;
+                if (z < SizeZ - 1 && OpenTowards(colliders, i, column, column + SizeX, settings)) open |= ProbeRoomCell.WallPlusZ;
+                if (z > 0 && OpenTowards(colliders, i, column, column - SizeX, settings)) open |= ProbeRoomCell.WallMinusZ;
+                opens[i] = open;
             }
             _roomWalls = walls;
+            _roomOpen = opens;
+        }
+
+        // Per span, the sides (ProbeRoomCell.open) where the player steps out of the room to a place of no room; null until
+        // MarkRoomWalls.
+        private byte[] _roomOpen;
+
+        // Whether the next column has a place that is no room's a step from this one, with no wall between: the room stands
+        // open to the street there.
+        private bool OpenTowards(ProbeGeometryIndex colliders, int from, int fromColumn, int column, ProbeOutdoorSettings settings)
+        {
+            Vector3 start = ColumnCenter(fromColumn), end = ColumnCenter(column);
+            start.y = Spans[from].floor;
+            for (int i = Start[column]; i < Start[column + 1]; i++)
+            {
+                var b = Spans[i];
+                if (!Open(b) || b.kind == ProbePlaceKind.Room || !IsStep(Spans[from], b, end.x - start.x, end.z - start.z, settings))
+                    continue;
+                end.y = b.floor;
+                if (!Walled(colliders, start, end, settings))
+                    return true;
+            }
+            return false;
         }
 
         // Whether every room floor of the next column a step from this one has a wall between (none: nothing is closed).
@@ -651,7 +724,7 @@ namespace SashaRX.UnityMeshLab
                 var normal = Spans[i].normal;
                 float riseX = normal.y > 1e-4f ? -normal.x / normal.y * ColumnSize : 0f, riseZ = normal.y > 1e-4f ? -normal.z / normal.y * ColumnSize : 0f;
                 cells.Add(new ProbeRoomCell(column % SizeX, column / SizeX, Spans[i].floor, Spans[i].ceiling, _roomWalls != null ? _roomWalls[i] : (byte)0,
-                    riseX, riseZ));
+                    riseX, riseZ, _roomOpen != null ? _roomOpen[i] : (byte)0, _roomCover != null ? _roomCover[i] : -1));
             }
             return cells;
         }

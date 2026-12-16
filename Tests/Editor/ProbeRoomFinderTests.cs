@@ -31,6 +31,48 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3f + 2 * .3f, box.size.y, 1e-3f, "From the floor up to the ceiling.");
         }
 
+        // Room places over a rectangle whose sides named in `open` stand open to places of no room, under the object `cover`.
+        static IEnumerable<ProbeRoomCell> Rect(int x0, int z0, int x1, int z1, byte open, int cover = -1)
+        {
+            for (int x = x0; x < x1; x++)
+                for (int z = z0; z < z1; z++)
+                {
+                    byte sides = 0;
+                    if (x == x1 - 1) sides |= (byte)(open & ProbeRoomCell.WallPlusX);
+                    if (x == x0) sides |= (byte)(open & ProbeRoomCell.WallMinusX);
+                    if (z == z1 - 1) sides |= (byte)(open & ProbeRoomCell.WallPlusZ);
+                    if (z == z0) sides |= (byte)(open & ProbeRoomCell.WallMinusZ);
+                    yield return new ProbeRoomCell(x, z, 0f, 3f, open: sides, cover: cover);
+                }
+        }
+
+        // The user's report of 2026-12-16: rooms were found in bushes and along facades. The strip under a facade's balconies
+        // has the wall on one long side and the street on the other.
+        [Test]
+        public void AStripOpenToTheStreetAlongItsLengthIsNoRoom()
+        {
+            Assert.AreEqual(0, Find(Rect(0, 0, 20, 2, ProbeRoomCell.WallPlusZ)).Count);
+            Assert.AreEqual(0, Find(Rect(0, 0, 8, 8, ProbeRoomCell.WallPlusX | ProbeRoomCell.WallMinusX | ProbeRoomCell.WallPlusZ | ProbeRoomCell.WallMinusZ)).Count,
+                "The shade of a bush: open all round");
+        }
+
+        [Test]
+        public void ARoomWithOneSideOpenIsStillARoom()
+        {
+            // A garage 4 × 6 m with its 4 m front open: 8 of its 40 sides.
+            Assert.AreEqual(1, Find(Rect(0, 0, 8, 12, ProbeRoomCell.WallMinusZ)).Count);
+        }
+
+        // The user's report of 2026-12-16: an empty bus was a room. Its places stand in one object no wider than a vehicle.
+        [Test]
+        public void TheInsideOfOneObjectIsNoRoom()
+        {
+            Assert.AreEqual(0, Find(Rect(0, 0, 5, 20, 0, cover: 3)).Count);
+            // A corridor of modules: each stretch under its own object.
+            var corridor = Rect(0, 0, 5, 10, 0, cover: 1).Concat(Rect(0, 10, 5, 20, 0, cover: 2));
+            Assert.AreEqual(1, Find(corridor).Count);
+        }
+
         [Test]
         public void TheOutlineLiesAtTheFloorOnly()
         {
