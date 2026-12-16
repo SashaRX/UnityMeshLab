@@ -24,7 +24,6 @@ Editor/Core/Assets/WholeFile.cs | sleep | 1 | A few ms between retries of a file
 
 # --- Unity calls that cannot be split ------------------------------------------------------
 Editor/Assets/FbxExport.cs | refresh | 1 | After an FBX write: Unity imports the written file; AssetDatabase has no asynchronous import.
-Editor/Assets/FbxNodeRename.cs | at-once | 1 | Stages: save of the edited document, SaveAndReimport of the model and ImportAsset of the rebound files in one call, which must not stop half way; Unity's import cannot be split. The FBX SDK edit before it runs on a worker.
 Editor/Assets/MeshAssetOperations.cs | refresh | 1 | One refresh after a batch of FBX writes, so the files import once together.
 Editor/Remesh/RemeshExporter.cs | refresh | 1 | Only when the export folder was just created and is unknown to the AssetDatabase.
 Editor/Framework/UvToolHub.cs | import | 1 | Backup from main: the one backup file written, imported.

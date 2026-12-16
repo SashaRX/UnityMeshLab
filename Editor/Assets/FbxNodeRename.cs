@@ -676,8 +676,9 @@ namespace SashaRX.UnityMeshLab
                 // One FBX SDK edit gives no sign of life while it runs (a split of a large mesh takes minutes): no stall
                 // limit. Cancel ends the job at once; the edit is left behind, its document disposed and nothing written.
                 .OnWorker(what + ": editing the FBX", worker => staged.Edit(worker.Token), stallSeconds: 0)
-                .InSlices(what + ": checking the open scenes again", staged.Rechecking)
-                .AtOnce(what + ": writing the FBX and importing it", staged.Commit)
+                // What changed in the open scenes meanwhile is read in slices, then the last step writes: no frame between
+                // them for an edit the slices did not see, and no scene walked whole inside the write.
+                .InSlices(what + ": writing the FBX and importing it", staged.Writing)
                 .Then((_, __) => staged.Dispose());
         }
 
@@ -708,11 +709,10 @@ namespace SashaRX.UnityMeshLab
                         if (sliced) yield return .3f + .2f * reading.Current;
                 using (var edit = OnWorkerIf(sliced, what + ": editing the FBX", staged.Edit, .5f))
                     while (edit.MoveNext()) yield return edit.Current;
-                using (var again = staged.Rechecking())
-                    while (again.MoveNext())
-                        if (sliced) yield return .5f + .3f * again.Current;
                 if (sliced) yield return .9f;
-                staged.Commit();
+                using (var writing = staged.Writing())
+                    while (writing.MoveNext())
+                        if (sliced && writing.Current < 1f) yield return .9f + .09f * writing.Current;
             }
             finally { staged.Dispose(); }
         }
@@ -835,12 +835,21 @@ namespace SashaRX.UnityMeshLab
 
             // What changed in the open scenes while the worker edited, read in slices before the write: the commit plans
             // the change again and asks the scenes once more, and must find their answers, not walk a scene in its step.
-            internal IEnumerator<float> Rechecking()
+            IEnumerator<float> Rechecking()
             {
                 if (skipped || running == null || !running.outcome.Done) yield break;
                 for (int attempt = 0; attempt < 4 && project.ScenesUnanswered(); attempt++)
                     using (var again = project.CheckScenes())
                         while (again.MoveNext()) yield return again.Current;
+            }
+
+            // The scenes read again a few ms a step, then the write in the step after the last of them.
+            internal IEnumerator<float> Writing()
+            {
+                using (var again = Rechecking())
+                    while (again.MoveNext()) yield return .9f * again.Current;
+                Commit();
+                yield return 1f;
             }
 
             internal void Commit()
