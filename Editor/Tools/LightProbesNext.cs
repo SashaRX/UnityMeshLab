@@ -5,6 +5,7 @@
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -83,25 +84,30 @@ namespace SashaRX.UnityMeshLab
         LightProbesNext.Kind next;
         string nextWords;
 
+        // A draft's key: its scene's path, or for a scene never saved the scene itself (two untitled scenes are two drafts).
+        static string UnwrittenKey(Scene scene, string path) => string.IsNullOrEmpty(path) ? "untitled:" + scene.handle : path;
+
+        string UnwrittenKey() => UnwrittenKey(draftScene, draft.scenePath);
+
         // A scene saved under a new path takes its draft along, and what is known of that draft with it. The scene left at
         // the old path keeps its own draft file and group: what is known of it stays; only an unsaved scene's key moves.
-        static void UnwrittenFollows(string from, string to)
+        static void UnwrittenFollows(Scene scene, string from, string to)
         {
-            bool unsaved = string.IsNullOrEmpty(from);
-            if (unsaved ? UnwrittenDrafts.Remove("") : UnwrittenDrafts.Contains(from))
-                UnwrittenDrafts.Add(to ?? "");
+            string key = UnwrittenKey(scene, from);
+            if (string.IsNullOrEmpty(from) ? UnwrittenDrafts.Remove(key) : UnwrittenDrafts.Contains(key))
+                UnwrittenDrafts.Add(to);
         }
 
         void DraftIsWritten()
         {
             if (draft != null)
-                UnwrittenDrafts.Remove(draft.scenePath ?? "");
+                UnwrittenDrafts.Remove(UnwrittenKey());
         }
 
         void DraftIsNotWritten()
         {
             if (draft != null)
-                UnwrittenDrafts.Add(draft.scenePath ?? "");
+                UnwrittenDrafts.Add(UnwrittenKey());
         }
 
         void ReadNext()
@@ -114,7 +120,7 @@ namespace SashaRX.UnityMeshLab
                 canTake = CanTakeResult,
                 taken = result != null && draft != null && draft.takenResultId == result.Id,
                 draftProbes = draft != null ? draft.probes.Count : 0,
-                unwritten = draft != null && UnwrittenDrafts.Contains(draft.scenePath ?? ""),
+                unwritten = draft != null && UnwrittenDrafts.Contains(UnwrittenKey()),
                 writtenAfterBake = WrittenAfterBake,
                 baked = BakedCount,
                 darkLooked = dark != null,
