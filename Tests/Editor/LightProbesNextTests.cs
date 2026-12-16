@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assert.AreEqual(LightProbesNext.Kind.Calculate, Of(new LightProbesNext.Facts()));
             Assert.AreEqual(LightProbesNext.Kind.None, Of(new LightProbesNext.Facts { running = true }));
-            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Calculate, false), Does.Contain("optional"));
+            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Calculate, new LightProbesNext.Facts()), Does.Contain("optional"));
         }
 
         [Test]
@@ -29,7 +29,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var facts = new LightProbesNext.Facts { hasResult = true, stale = true };
             Assert.AreEqual(LightProbesNext.Kind.Calculate, Of(facts));
-            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Calculate, true), Does.Contain("again"));
+            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Calculate, facts), Does.Contain("again"));
             facts.stale = false;
             Assert.AreEqual(LightProbesNext.Kind.None, Of(facts), "a result that gave nothing to take: nothing to tell");
         }
@@ -44,7 +44,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(LightProbesNext.Kind.Bake, Of(facts), "the bake is older than the group");
             facts.writtenAfterBake = false;
             Assert.AreEqual(LightProbesNext.Kind.Check, Of(facts));
-            facts.checkedBake = true;
+            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Check, facts), Does.Contain("Find Dark Probes").And.Contain("Measure Interpolation"));
+            facts.darkLooked = true;
+            Assert.AreEqual(LightProbesNext.Kind.Check, Of(facts), "no dark probe found says nothing of the interpolation");
+            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Check, facts), Does.Contain("Measure Interpolation").And.Not.Contain("Find Dark Probes"));
+            facts.interpolationMeasured = true;
             Assert.AreEqual(LightProbesNext.Kind.None, Of(facts), "checked and nothing found");
             facts.findings = 3;
             Assert.AreEqual(LightProbesNext.Kind.Refine, Of(facts));
@@ -56,7 +60,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void EveryKindButNoneHasWords()
         {
             foreach (LightProbesNext.Kind kind in System.Enum.GetValues(typeof(LightProbesNext.Kind)))
-                Assert.AreEqual(kind == LightProbesNext.Kind.None, LightProbesNext.Words(kind, false) == null);
+                Assert.AreEqual(kind == LightProbesNext.Kind.None, LightProbesNext.Words(kind, new LightProbesNext.Facts()) == null);
         }
     }
 }

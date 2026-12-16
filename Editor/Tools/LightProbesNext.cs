@@ -21,10 +21,11 @@ namespace SashaRX.UnityMeshLab
             public int draftProbes;
             // The draft changed since it was last written or loaded, as far as this session saw.
             public bool unwritten;
-            // A group was written with no bake since; the baked probes of the scene; the bake looked at, with what it found.
+            // A group was written with no bake since; the baked probes of the scene; the two checks of the bake, each made or
+            // not; what they found that a refinement acts on: dark probes, gaps, redundant probes that can go.
             public bool writtenAfterBake;
             public int baked;
-            public bool checkedBake;
+            public bool darkLooked, interpolationMeasured;
             public int findings;
         }
 
@@ -40,25 +41,33 @@ namespace SashaRX.UnityMeshLab
                 return Kind.Write;
             if (facts.writtenAfterBake || facts.baked == 0)
                 return Kind.Bake;
-            if (!facts.checkedBake)
+            if (!facts.darkLooked || !facts.interpolationMeasured)
                 return Kind.Check;
             return facts.findings > 0 ? Kind.Refine : Kind.None;
         }
 
-        internal static string Words(Kind kind, bool stale)
+        internal static string Words(Kind kind, Facts facts)
         {
             switch (kind)
             {
                 case Kind.Calculate:
-                    return stale ? "Next: Calculate again, the scene changed since the result."
+                    return facts.stale ? "Next: Calculate again, the scene changed since the result."
                         : "Next: Calculate. The areas of step 1 are optional: without them the whole scene is taken.";
                 case Kind.Take: return "Next: take the result into the draft.";
                 case Kind.Write: return "Next: write the draft to a LightProbeGroup (step 3).";
                 case Kind.Bake: return "Next: bake the lighting in Unity (Window > Rendering > Lighting), then check it in After a Bake.";
-                case Kind.Check: return "Next: check the bake (step 4): Find Dark Probes, Measure Interpolation.";
+                case Kind.Check: return "Next: check the bake (step 4): " + Checks(facts) + ".";
                 case Kind.Refine: return "Next: Refine the Draft from the Bake (step 4), then write it and bake again.";
                 default: return null;
             }
+        }
+
+        // The checks of the bake not made yet.
+        static string Checks(Facts facts)
+        {
+            if (facts.darkLooked)
+                return "Measure Interpolation";
+            return facts.interpolationMeasured ? "Find Dark Probes" : "Find Dark Probes, Measure Interpolation";
         }
     }
 
@@ -88,22 +97,23 @@ namespace SashaRX.UnityMeshLab
 
         void ReadNext()
         {
-            bool stale = result != null && sceneChanged;
-            next = LightProbesNext.Of(new LightProbesNext.Facts
+            var facts = new LightProbesNext.Facts
             {
                 running = run != null,
                 hasResult = result != null,
-                stale = stale,
+                stale = result != null && sceneChanged,
                 canTake = CanTakeResult,
                 taken = result != null && draft != null && draft.takenResultId == result.Id,
                 draftProbes = draft != null ? draft.probes.Count : 0,
                 unwritten = draft != null && ReferenceEquals(writtenDraft, draft) && writtenVersion != draft.version,
                 writtenAfterBake = WrittenAfterBake,
                 baked = BakedCount,
-                checkedBake = dark != null || prediction != null,
-                findings = (dark != null ? dark.Count : 0) + (gaps != null ? gaps.Count : 0),
-            });
-            nextWords = LightProbesNext.Words(next, stale);
+                darkLooked = dark != null,
+                interpolationMeasured = prediction != null,
+                findings = (dark != null ? dark.Count : 0) + (gaps != null ? gaps.Count : 0) + (prediction != null ? predictionTakeOut.Count : 0),
+            };
+            next = LightProbesNext.Of(facts);
+            nextWords = LightProbesNext.Words(next, facts);
         }
 
         Step StepOf(LightProbesNext.Kind kind)
