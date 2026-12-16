@@ -916,9 +916,10 @@ namespace SashaRX.UnityMeshLab
                     var scene = SceneOf(ref stream, i, out var other);
                     if (!scene.HasValue)
                     {
+                        // The per-scene counts stay: each scene's count of changes only ever grows, so a walk that
+                        // started before this one sees it (ChangesIn adds the two).
                         changes++;
                         scenes.Clear();
-                        changedIn.Clear();
                         return;
                     }
                     Touch(scene.Value);

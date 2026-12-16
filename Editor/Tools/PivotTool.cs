@@ -126,6 +126,9 @@ namespace SashaRX.UnityMeshLab
         // ── The last write ──
         string resultLine;
         UiState resultState;
+        // Grows when the window closes: a save queued by a refused write before that does nothing after it.
+        int lifetime;
+
         // The hierarchy write goes on past what it can settle itself: what scenes and prefabs set on the removed nodes leaves
         // them, and the open scenes holding the model with unsaved changes are saved, then the write runs again once.
 
@@ -156,6 +159,7 @@ namespace SashaRX.UnityMeshLab
 
         protected override void OnClosing()
         {
+            lifetime++;
             UpdateHook(Settled, false);
             DropElements();
             SelectionChanges(MarkStale, false);
@@ -1355,10 +1359,13 @@ namespace SashaRX.UnityMeshLab
                 if (!scenesSaved && outcome.unsavedScenes.Count > 0 && ReferenceEquals(draft, submittedDraft))
                 {
                     var scenes = outcome.unsavedScenes.ToList();
+                    int queuedIn = lifetime;
                     resultState = UiState.NotRun;
                     resultLine = "Saving the scenes that hold the model, then writing the hierarchy";
                     Later(() =>
                     {
+                        // The window closed meanwhile: its work was stopped, nothing is saved or written after it.
+                        if (queuedIn != lifetime) return;
                         if (!SaveScenesAndWriteAgain(scenes, stepsKey, modelPath) && resultState == UiState.NotRun)
                             RefusedHierarchy(outcome);
                     });
