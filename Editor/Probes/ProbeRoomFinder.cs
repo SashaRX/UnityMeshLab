@@ -289,18 +289,26 @@ namespace SashaRX.UnityMeshLab
             var covers = new Dictionary<int, int>();
             foreach (int i in room)
             {
-                for (int s = 0; s < 4; s++)
-                {
-                    if (sides[i][s] >= 0) continue;
-                    edge++;
-                    if ((cells[i].open & Side[s]) != 0) open++;
-                }
-                if (cells[i].cover >= 0)
-                    covers[cells[i].cover] = covers.TryGetValue(cells[i].cover, out int n) ? n + 1 : 1;
+                CountEdge(cells[i], sides[i], ref edge, ref open);
+                int cover = cells[i].cover;
+                if (cover < 0) continue;
+                covers.TryGetValue(cover, out int n);
+                covers[cover] = n + 1;
             }
             if (edge > 0 && open > settings.MaxOpenEdge * edge)
                 return false;
             return covers.Count == 0 || covers.Values.Max() < settings.OneObjectShare * room.Count;
+        }
+
+        // A place's sides with no place of a room next to them, and those of them open to the street.
+        static void CountEdge(ProbeRoomCell cell, int[] sides, ref int edge, ref int open)
+        {
+            for (int s = 0; s < 4; s++)
+            {
+                if (sides[s] >= 0) continue;
+                edge++;
+                if ((cell.open & Side[s]) != 0) open++;
+            }
         }
 
         // A place's neighbours by side (+x, -x, +z, -z; -1: none): the place of the column beside it whose floor is nearest its

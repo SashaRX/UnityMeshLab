@@ -477,7 +477,10 @@ namespace SashaRX.UnityMeshLab
             if (Mathf.Abs(local.x) > extents.x || Mathf.Abs(local.z) > extents.z || Mathf.Abs(local.y) > extents.y)
                 return -1;
             if (!objects.TryGetValue(source.group, out int number))
-                objects.Add(source.group, number = objects.Count);
+            {
+                number = objects.Count;
+                objects.Add(source.group, number);
+            }
             return number;
         }
 

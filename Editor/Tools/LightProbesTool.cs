@@ -548,8 +548,9 @@ namespace SashaRX.UnityMeshLab
                 outside.RoomBoxes.AddRange(found.Select(shape => shape.box));
                 openSpaceRules = openSpaceRules.WithAreas(outside);
             }
-            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes),
-                    Rules.Areas != null && Rules.Areas.HasVolume ? Rules.Areas.InVolume : (Func<Vector3, bool>)null)
+            Func<Vector3, bool> volume = null;
+            if (Rules.Areas != null && Rules.Areas.HasVolume) volume = Rules.Areas.InVolume;
+            var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes), volume)
                 : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
                     new Dictionary<string, List<Vector3>>());
             SetResult(null);
