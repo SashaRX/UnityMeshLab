@@ -110,10 +110,23 @@ namespace SashaRX.UnityMeshLab
                 baked = BakedCount,
                 darkLooked = dark != null,
                 interpolationMeasured = prediction != null,
-                findings = (dark != null ? dark.Count : 0) + (gaps != null ? gaps.Count : 0) + (prediction != null ? predictionTakeOut.Count : 0),
+                findings = (dark != null ? dark.Count : 0) + (gaps != null ? gaps.Count : 0) + RedundantFound(),
             };
             next = LightProbesNext.Of(facts);
             nextWords = LightProbesNext.Words(next, facts);
+        }
+
+        // The probes the measurement found redundant, in every room and with the results folded: what a refinement takes out
+        // is of them. A plain count, cheap enough for every Layout.
+        int RedundantFound()
+        {
+            if (prediction == null)
+                return 0;
+            int found = 0;
+            foreach (var probe in prediction.probes)
+                if (probe.verdict == ProbeBakedPrediction.Verdict.Redundant)
+                    found++;
+            return found;
         }
 
         Step StepOf(LightProbesNext.Kind kind)
