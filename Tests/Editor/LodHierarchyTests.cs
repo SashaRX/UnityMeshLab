@@ -404,6 +404,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CreateByNameKeepsTheOwnerOfTheSelectedRootsRendererInsideTheSelection()
+        {
+            var yard = Node("Yard", null);
+            var root = Node("Body", yard.transform, Tris(2));
+            var body0 = root.GetComponent<Renderer>();
+            yard.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { body0 }) });
+            var body1 = Node("Body_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+            for (int i = 0; i < 3; i++) Node("Frame_LOD" + i, root.transform, Tris(1));
+
+            LodHierarchy.CreateByName(root, false, out _, out _, out _, out int shortChains, out int off);
+            Assert.AreEqual(1, shortChains, "Body and its child Body_LOD1 are one chain, not the parent group's");
+            Assert.AreEqual(1, off);
+            Assert.IsTrue(body0.enabled && !body1.enabled);
+        }
+
+        [Test]
         public void CreateByNameMatchesAnUnsuffixedLod0WhateverItsCase()
         {
             var root = Node("Bin", null);

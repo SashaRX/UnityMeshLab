@@ -297,7 +297,8 @@ namespace SashaRX.UnityMeshLab
         // object up to, not including, the root (a model of its own under the root), else the root.
         static Transform OwnerOf(Transform t, Transform root)
         {
-            if (t != root && IsOwner(t)) return t;
+            if (t == root) return root;
+            if (IsOwner(t)) return t;
             for (var p = t.parent; p != null && p != root; p = p.parent)
                 if (IsOwner(p)) return p;
             return root;
