@@ -994,7 +994,9 @@ namespace SashaRX.UnityMeshLab
             {
                 using var check = CheckScene(scene, false);
                 while (check.MoveNext())
-                    continue;
+                {
+                    // Unsliced: each step reads on until the walk is over; only its end result is wanted here.
+                }
                 return scenes.TryGetValue(scene.handle, out bool held) ? held : SceneWalk.Holds(scene, modelPath);
             }
 
@@ -1236,8 +1238,8 @@ namespace SashaRX.UnityMeshLab
             internal Transform witness;
             Transform visiting;
             Component reading;
-            // The component whose properties changed while it was read: its iterator is not resumed.
-            Component retired;
+            // The objects whose properties changed while one of their components was read: that iterator is not resumed.
+            readonly HashSet<int> changedWhileRead = new HashSet<int>();
             IEnumerator<bool> scan;
 
             internal SceneWalk(Scene scene, string modelPath)
@@ -1286,7 +1288,7 @@ namespace SashaRX.UnityMeshLab
             internal void PropertyChanged(int instanceId)
             {
                 if (reading != null && (reading.GetInstanceID() == instanceId || reading.gameObject.GetInstanceID() == instanceId))
-                    retired = reading;
+                    changedWhileRead.Add(instanceId);
             }
 
             // A single GameObject can have a large hierarchy or a serialized array of references. Yield within it,
@@ -1310,7 +1312,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (var component in components)
                     {
                         reading = component;
-                        retired = null;
+                        changedWhileRead.Clear();
                         try
                         {
                             using var references = Refers(component);
@@ -1318,7 +1320,7 @@ namespace SashaRX.UnityMeshLab
                             {
                                 yield return references.Current;
                                 // Before MoveNext resumes Refers (including its saved SerializedProperty).
-                                if (ReferenceEquals(retired, component)) break;
+                                if (changedWhileRead.Count > 0) break;
                             }
                         }
                         finally { reading = null; }
