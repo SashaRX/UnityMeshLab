@@ -110,6 +110,110 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SourceClosureAcceptsSplitVerticesAndSeparateClosedComponents()
+        {
+            var geometry = new ProbeTestGeometry(Matrix4x4.TRS(new Vector3(101f, 202f, 303f), Quaternion.Euler(17f, 29f, 43f), Vector3.one));
+            int closed = geometry.Source("Test", false, "Closed boxes", 2f, 1f);
+            geometry.Box(-Vector3.one, Vector3.one, closed);
+            geometry.Box(new Vector3(3f, -1f, -1f), new Vector3(4f, 1f, 1f), closed);
+            int open = geometry.Source("Test", true, "Open wall", 2f, 0f);
+            geometry.Quad(new Vector3(6f, -1f, -1f), new Vector3(6f, 1f, -1f), new Vector3(6f, 1f, 1f), new Vector3(6f, -1f, 1f), open);
+            var index = geometry.Build();
+            // ProbeGeometryIndex stores separate vertices per triangle. Closure must match positions, remain source-local,
+            // and cache safely when worker queries ask about the same immutable source concurrently.
+            System.Threading.Tasks.Parallel.For(0, 30, query =>
+            {
+                int source = query % 3 == 0 ? closed : query % 3 == 1 ? open : 99;
+                Assert.AreEqual(source == closed, index.IsClosedSource(source));
+            });
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void SourceClosureRejectsHolesInconsistentWindingAndDuplicateFaces(int defect)
+        {
+            var geometry = new ProbeTestGeometry(Matrix4x4.identity);
+            int source = geometry.Source("Test", false, "Closed box", 2f, 1f);
+            geometry.Box(-Vector3.one, Vector3.one, source);
+            Assert.IsTrue(geometry.Build().IsClosedSource(source), "the unmodified control must be closed");
+            var triangles = geometry.Triangles.ToList();
+            var first = triangles[0];
+            if (defect == 0)
+                triangles.RemoveAt(0);
+            else if (defect == 1)
+                triangles[0] = new ProbeTriangle(first.a, first.c, first.b, -first.normal, first.source, first.architecture);
+            else
+                triangles.Add(first);
+            Assert.IsFalse(new ProbeGeometryIndex(triangles.ToArray(), CancellationToken.None).IsClosedSource(source));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SourceClosureRejectsOpenSlabsRegardlessOfTheirRotation(bool rotated)
+        {
+            var matrix = rotated ? Matrix4x4.Rotate(Quaternion.Euler(37f, 23f, 11f)) : Matrix4x4.identity;
+            var geometry = new ProbeTestGeometry(matrix);
+            int source = geometry.Source("Test", true, "Open slab", 20f, .26f);
+            // Large parallel faces can catch every ray in a finite containment sample. Their boundary edges still prove
+            // that the source is open, so they cannot grant permission to cross a wall as an initial-solid exit.
+            geometry.Quad(new Vector3(.13f, -10f, -10f), new Vector3(.13f, 10f, -10f), new Vector3(.13f, 10f, 10f), new Vector3(.13f, -10f, 10f), source);
+            geometry.Quad(new Vector3(-.13f, -10f, 10f), new Vector3(-.13f, 10f, 10f), new Vector3(-.13f, 10f, -10f), new Vector3(-.13f, -10f, -10f), source);
+            Assert.IsFalse(geometry.Build().IsClosedSource(source));
+        }
+
+        [Test]
+        public void AClosedEdgePairingWithoutVolumeIsRejected()
+        {
+            var triangles = FlatSource();
+            var edges = triangles.SelectMany(face => new[] { (face.a, face.b), (face.b, face.c), (face.c, face.a) }).ToArray();
+            Assert.AreEqual(edges.Length, edges.Distinct().Count());
+            Assert.IsTrue(edges.All(edge => edges.Contains((edge.Item2, edge.Item1))));
+            Assert.IsFalse(new ProbeGeometryIndex(triangles, CancellationToken.None).IsClosedSource(0));
+        }
+
+        [Test]
+        public void ASeparateClosedSolidDoesNotGiveAFlatComponentVolume()
+        {
+            var geometry = new ProbeTestGeometry(Matrix4x4.identity);
+            int source = geometry.Source("Test", false, "Mixed components", 2f, 1f);
+            geometry.Box(new Vector3(5f, -1f, -1f), new Vector3(6f, 1f, 1f), source);
+            Assert.IsTrue(geometry.Build().IsClosedSource(source), "the separate box is a closed, nonzero-volume control");
+            var index = new ProbeGeometryIndex(geometry.Triangles.Concat(FlatSource()).ToArray(), CancellationToken.None);
+            Assert.IsFalse(index.IsClosedSource(source), "the closed box cannot authorize crossing a flat wall in the same source");
+        }
+
+        private static ProbeTriangle[] FlatSource()
+        {
+            var a = new Vector3(-1f, -1f, 0f);
+            var b = new Vector3(1f, -1f, 0f);
+            var c = new Vector3(1f, 1f, 0f);
+            var d = new Vector3(-1f, 1f, 0f);
+            // Two sides of a flat quad use different diagonals. Every directed edge has exactly one reverse, just as a
+            // tetrahedron does, but these four coplanar faces enclose no volume.
+            return new[]
+            {
+                new ProbeTriangle(a, b, c, Vector3.forward, 0, true), new ProbeTriangle(a, c, d, Vector3.forward, 0, true),
+                new ProbeTriangle(a, d, b, Vector3.back, 0, true), new ProbeTriangle(b, d, c, Vector3.back, 0, true),
+            };
+        }
+
+        [Test]
+        public void SourceClosureDoesNotWeldASubToleranceCrack()
+        {
+            var geometry = new ProbeTestGeometry(Matrix4x4.identity);
+            int source = geometry.Source("Test", false, "Cracked box", 2f, 1f);
+            geometry.Box(-Vector3.one, Vector3.one, source);
+            var triangles = geometry.Triangles;
+            var face = triangles[0];
+            var cracked = face.a + Vector3.forward * .000001f;
+            Assert.IsTrue(cracked == face.a, "the crack is below Vector3.operator=='s approximate comparison");
+            Assert.IsFalse(cracked.Equals(face.a), "the endpoints are still different positions");
+            triangles[0] = new ProbeTriangle(cracked, face.b, face.c, face.normal, face.source, face.architecture);
+            Assert.IsFalse(new ProbeGeometryIndex(triangles, CancellationToken.None).IsClosedSource(source));
+        }
+
+        [Test]
         public void ColliderShapesHaveTheirExtents()
         {
             var capsule = new System.Collections.Generic.List<ProbeTriangle>();
