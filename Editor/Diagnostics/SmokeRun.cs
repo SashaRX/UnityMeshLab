@@ -784,7 +784,7 @@ namespace SashaRX.UnityMeshLab
                 var root = (GameObject)PrefabUtility.InstantiatePrefab(asset, scene);
                 var groups = root.GetComponentsInChildren<LODGroup>(true);
                 if (groups.Length > 1) return $"the model has {groups.Length} LOD groups; the run takes a model with one or none";
-                var group = groups.Length == 1 ? groups[0] : LodHierarchy.CreateByName(root, out _, out _, out _);
+                var group = groups.Length == 1 ? groups[0] : LodHierarchy.CreateByName(root, false, out _, out _, out _);
                 if (group == null) return "the model has no mesh";
                 ctx = new UvToolContext();
                 ctx.Refresh(group);

@@ -141,17 +141,18 @@ namespace SashaRX.UnityMeshLab
         /// LOD index goes to that level; one without a suffix goes to the levels a LODGroup
         /// below had it in, or to LOD0 when it is the root's own or a sibling of the same
         /// name carries a LOD suffix (Body beside Body_LOD1). Any other renderer has no LOD
-        /// levels of its own: with more than one level it is left out of the group, as it
-        /// stands, so it is never drawn at LOD0 only (<paramref name="leftOut"/> counts them);
-        /// with one level it goes in. One slot per index found (gaps close up) with halving
+        /// levels of its own: with more than one level it is never drawn at LOD0 only, but
+        /// put in every level when <paramref name="noLodsInEveryLevel"/>, else left out of the
+        /// group as it stands (<paramref name="withoutLods"/> counts them); with one level it goes in. One slot per index found (gaps close up) with halving
         /// transitions; a single level gets 0.01 so it never culls. LODGroups further down
         /// are removed, one on the root is reused, and the renderers that go in are enabled
         /// with their objects activated. One Undo step. Null, and nothing changed, when there
         /// is no renderer.
         /// </summary>
-        internal static LODGroup CreateByName(GameObject root, out int levels, out int removedGroups, out int leftOut)
+        internal static LODGroup CreateByName(GameObject root, bool noLodsInEveryLevel, out int levels, out int removedGroups,
+            out int withoutLods)
         {
-            levels = removedGroups = leftOut = 0;
+            levels = removedGroups = withoutLods = 0;
             if (root == null) return null;
             var colSet = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(root.transform));
             var renderers = new List<Renderer>();
@@ -191,7 +192,16 @@ namespace SashaRX.UnityMeshLab
                 else
                     noLods.Add(r);
             }
-            if (byIndex.Count > 1) leftOut = noLods.Count;
+            if (byIndex.Count > 1)
+            {
+                withoutLods = noLods.Count;
+                if (noLodsInEveryLevel)
+                {
+                    var indices = new List<int>(byIndex.Keys);
+                    foreach (var r in noLods)
+                        foreach (int i in indices) Add(byIndex, i, r);
+                }
+            }
             else foreach (var r in noLods) Add(byIndex, 0, r);
             if (byIndex.Count == 0) return null;
 

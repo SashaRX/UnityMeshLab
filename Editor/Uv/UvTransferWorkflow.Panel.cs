@@ -148,7 +148,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UiStatus.Message(UiState.Warning, "No LOD siblings detected, but child renderers found. Add LOD Group gathers " +
                     "them into one LODGroup: names ending _LOD{N} go to LOD N, the rest of a chain to LOD0, a mesh without LODs stays " +
-                    "out when there are several levels; LODGroups below are replaced, their levels kept.");
+                    "out of several levels or goes into each, by the switch below; LODGroups below are replaced, their levels kept.");
                 DrawAddLodGroupByNameButton(selected);
                 return;
             }
@@ -164,9 +164,10 @@ namespace SashaRX.UnityMeshLab
 
         void DrawAddLodGroupByNameButton(GameObject selected)
         {
+            AddLodGroupOptions.DrawCheck();
             if (!UiActions.Button("Add LOD Group",
                     "Gather the renderers into one LODGroup on '" + selected.name + "': names ending _LOD{N} go to LOD N, " +
-                    "the rest of a chain to LOD0, a mesh without LODs stays out when there are several levels; LODGroups below are " +
+                    "the rest of a chain to LOD0, a mesh without LODs stays out of several levels or goes into each (the switch); LODGroups below are " +
                     "replaced, their levels kept. With Undo.", UiRole.Apply, PipelineBusy)) return;
             AddLodGroupByName(selected);
             GUIUtility.ExitGUI();
@@ -283,11 +284,12 @@ namespace SashaRX.UnityMeshLab
 
         void AddLodGroupByName(GameObject selected)
         {
-            var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed, out int leftOut);
+            bool everyLevel = AddLodGroupOptions.NoLodsInEveryLevel;
+            var lodGroup = LodHierarchy.CreateByName(selected, everyLevel, out int levels, out int removed, out int withoutLods);
             if (lodGroup == null) return;
             UvtLog.Info($"[Setup] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
                 (removed > 0 ? $", {removed} LODGroup(s) below replaced" : "") +
-                (leftOut > 0 ? $", {leftOut} renderer(s) without LODs left out." : "."));
+                AddLodGroupOptions.Words(withoutLods, everyLevel) + ".");
             ctx.Refresh(lodGroup);
             OnRefresh();
             RequestRepaint?.Invoke();

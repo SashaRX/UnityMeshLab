@@ -148,11 +148,11 @@ namespace SashaRX.UnityMeshLab.Tests
             drawer.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { drawerNear }), new LOD(.2f, new[] { drawerFar }) });
             var collision = Node("Cabinet_COL", root.transform, Tris(1)).GetComponent<Renderer>();
 
-            var lg = LodHierarchy.CreateByName(root, out int levels, out int removed, out int leftOut);
+            var lg = LodHierarchy.CreateByName(root, false, out int levels, out int removed, out int withoutLods);
             Assert.AreSame(root.GetComponent<LODGroup>(), lg);
             Assert.AreEqual(3, levels, "LOD0, LOD1 and LOD3: gaps close up");
             Assert.AreEqual(2, removed);
-            Assert.AreEqual(1, leftOut);
+            Assert.AreEqual(1, withoutLods);
             Assert.IsTrue(door.GetComponent<LODGroup>() == null, "the nested group is replaced");
             var lods = lg.GetLODs();
             CollectionAssert.AreEquivalent(new[] { body0, door0, shelf0, drawerNear }, lods[0].renderers,
@@ -168,13 +168,31 @@ namespace SashaRX.UnityMeshLab.Tests
             var table = Node("Table", null);
             Node("Top", table.transform, Tris(2));
             Node("Leg", table.transform, Tris(1));
-            var single = LodHierarchy.CreateByName(table, out levels, out removed, out leftOut);
+            var single = LodHierarchy.CreateByName(table, false, out levels, out removed, out withoutLods);
             Assert.AreEqual(1, levels);
-            Assert.AreEqual(0, leftOut, "with one level every mesh goes in");
+            Assert.AreEqual(0, withoutLods, "with one level every mesh goes in");
             Assert.AreEqual(2, single.GetLODs()[0].renderers.Length);
             Assert.AreEqual(.01f, single.GetLODs()[0].screenRelativeTransitionHeight, "a single level never culls");
 
-            Assert.IsNull(LodHierarchy.CreateByName(Node("Empty", null), out _, out _, out _));
+            Assert.IsNull(LodHierarchy.CreateByName(Node("Empty", null), false, out _, out _, out _));
+        }
+
+        [Test]
+        public void CreateByNamePutsAMeshWithoutLodsInEveryLevelWhenAsked()
+        {
+            var root = Node("Cabinet", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            var body2 = Node("Body_LOD2", root.transform, Tris(1)).GetComponent<Renderer>();
+            var handle = Node("Handle", root.transform, Tris(1)).GetComponent<Renderer>();
+
+            var lg = LodHierarchy.CreateByName(root, true, out int levels, out _, out int withoutLods);
+            Assert.AreEqual(3, levels);
+            Assert.AreEqual(1, withoutLods);
+            var lods = lg.GetLODs();
+            CollectionAssert.AreEquivalent(new[] { body0, handle }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { body1, handle }, lods[1].renderers);
+            CollectionAssert.AreEquivalent(new[] { body2, handle }, lods[2].renderers, "a mesh without LODs is in every level");
         }
 
         [Test]
@@ -195,7 +213,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Node("Ground_LOD0", root.transform, Tris(1));
                 Node("Ground_LOD1", root.transform, Tris(1));
 
-                var lg = LodHierarchy.CreateByName(root, out int levels, out int removed, out _);
+                var lg = LodHierarchy.CreateByName(root, false, out int levels, out int removed, out _);
                 Assert.IsNotNull(lg, "a root holding nested prefabs with LODGroups is gathered, not refused");
                 Assert.AreEqual(2, levels);
                 Assert.AreEqual(2, removed, "the instances' own groups are replaced");
