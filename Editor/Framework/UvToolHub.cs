@@ -2505,10 +2505,15 @@ namespace SashaRX.UnityMeshLab
             // preview gives back what it found.
             PreviewMeshSwaps.RestoreAll(false);
             canvas.CheckerEnabled = false;
-            if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
-            if (ShellColorModelPreview.IsActive)
-                ShellColorModelPreview.Restore();
-            RestoreLightmapPreview();
+            // Every preview's renderers are released together: once per prefab instance, not per renderer,
+            // which is what a LOD switch with a preview on spent its time on.
+            using (CheckerTexturePreview.BatchReleases())
+            {
+                if (CheckerTexturePreview.IsActive) CheckerTexturePreview.Restore();
+                if (ShellColorModelPreview.IsActive)
+                    ShellColorModelPreview.Restore();
+                RestoreLightmapPreview();
+            }
         }
 
         void ApplyPreviewMode(UvCanvasView.PreviewMode newMode)
@@ -2691,20 +2696,24 @@ namespace SashaRX.UnityMeshLab
         /// </remarks>
         void RestoreLightmapPreview()
         {
-            for (int i = lightmapBackups.Count - 1; i >= 0; i--)
+            using (CheckerTexturePreview.BatchReleases())
             {
-                var b = lightmapBackups[i];
-                PreviewSafetyGuard.RemoveLightmapPreviewLayer();
-                if (b.renderer != null)
+                for (int i = lightmapBackups.Count - 1; i >= 0; i--)
                 {
-                    b.renderer.sharedMaterials = b.origMaterials;
-                    CheckerTexturePreview.ReleasePreviewOverrides(b.renderer, b.tempMat);
+                    var b = lightmapBackups[i];
+                    PreviewSafetyGuard.RemoveLightmapPreviewLayer();
+                    if (b.renderer != null)
+                    {
+                        b.renderer.sharedMaterials = b.origMaterials;
+                        CheckerTexturePreview.ReleasePreviewOverrides(b.renderer, b.tempMat);
+                    }
+                    if (b.meshFilter != null && b.origMesh != null && b.meshFilter.sharedMesh == b.tempMesh)
+                        b.meshFilter.sharedMesh = b.origMesh;
+                    CheckerTexturePreview.ReleasePreviewMeshOverride(b.meshFilter, b.tempMesh);
+                    // Destroyed once the batch's releases ran, so a leaked override still names them.
+                    CheckerTexturePreview.DestroyAfterRelease(b.tempMesh);
+                    CheckerTexturePreview.DestroyAfterRelease(b.tempMat);
                 }
-                if (b.meshFilter != null && b.origMesh != null && b.meshFilter.sharedMesh == b.tempMesh)
-                    b.meshFilter.sharedMesh = b.origMesh;
-                CheckerTexturePreview.ReleasePreviewMeshOverride(b.meshFilter, b.tempMesh);
-                if (b.tempMesh != null) DestroyImmediate(b.tempMesh);
-                if (b.tempMat != null) DestroyImmediate(b.tempMat);
             }
             lightmapBackups.Clear();
         }

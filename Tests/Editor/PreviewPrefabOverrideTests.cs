@@ -138,6 +138,88 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RestoreOfManyRenderersInOneBatchLeavesNoPreviewOverride()
+        {
+            var shader = Shader.Find("Standard");
+            var root = new GameObject("Level");
+            for (int i = 0; i < 3; i++)
+            {
+                var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Object.DestroyImmediate(part.GetComponent<Collider>());
+                part.name = "Part" + i;
+                part.transform.SetParent(root.transform);
+                part.GetComponent<MeshRenderer>().sharedMaterial = authored;
+            }
+            var levelPrefab = PrefabUtility.SaveAsPrefabAsset(root, Folder + "/Level.prefab");
+            Object.DestroyImmediate(root);
+            var level = (GameObject)PrefabUtility.InstantiatePrefab(levelPrefab);
+            try
+            {
+                var renderers = level.GetComponentsInChildren<MeshRenderer>();
+                CheckerTexturePreview.Apply(renderers.Select(r => ((Renderer)r, (Mesh)null)).ToList());
+                foreach (var renderer in renderers)
+                {
+                    Undo.RecordObject(renderer, "Edit while previewed");
+                    renderer.enabled = false;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+                }
+
+                // As a LOD switch restores: every preview of the hub inside one batch.
+                using (CheckerTexturePreview.BatchReleases())
+                {
+                    CheckerTexturePreview.Restore();
+                    ShellColorModelPreview.Restore();
+                }
+
+                foreach (var renderer in renderers)
+                {
+                    var source = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
+                    Assert.AreSame(authored, renderer.sharedMaterial);
+                    Assert.IsEmpty(PrefabUtility.GetPropertyModifications(level)
+                        .Where(m => m.target == source && m.propertyPath.StartsWith("m_Materials.Array.data[")),
+                        $"'{renderer.name}' keeps no override of the checker.");
+                    Assert.IsTrue(PrefabUtility.GetPropertyModifications(level)
+                        .Any(m => m.target == source && m.propertyPath == "m_Enabled"), "The tool's own change stays an override.");
+                }
+            }
+            finally { Object.DestroyImmediate(level); }
+        }
+
+        [Test]
+        public void ShellCloneLivesUntilTheBatchReleasedItsOverride()
+        {
+            var filter = instance.GetComponent<MeshFilter>();
+            var authoredMesh = filter.sharedMesh;
+            ShellColorModelPreview.Apply(new System.Collections.Generic.List<(Renderer, Mesh, int[])>
+                { (Renderer, authoredMesh, new int[authoredMesh.triangles.Length / 3]) }, new[] { new Color32(200, 40, 40, 255) });
+            if (!ShellColorModelPreview.IsActive) Assert.Inconclusive("The shell preview did not apply to the cube.");
+            var clone = filter.sharedMesh;
+            Assert.AreNotSame(authoredMesh, clone, "The shell preview shows its own coloured copy.");
+            Undo.RecordObject(filter, "Edit while previewed");
+            PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(filter);
+
+            using (CheckerTexturePreview.BatchReleases())
+            {
+                ShellColorModelPreview.Restore();
+                Assert.IsTrue(clone != null, "The copy is kept until the batch's releases ran.");
+            }
+
+            Assert.IsTrue(clone == null, "The copy is destroyed once its override is released.");
+            Assert.AreEqual(authoredMesh, filter.sharedMesh);
+            Assert.IsFalse(PrefabUtility.GetPropertyModifications(instance).Any(m => m.target == source && m.propertyPath == "m_Mesh"),
+                "No override is left on the mesh, pointing at the copy or at nothing.");
+        }
+
+        [Test]
+        public void DestroyAfterReleaseOutsideABatchDestroysAtOnce()
+        {
+            var mesh = new Mesh();
+            CheckerTexturePreview.DestroyAfterRelease(mesh);
+            Assert.IsTrue(mesh == null);
+        }
+
+        [Test]
         public void RestoreWithoutALeakChangesNoModification()
         {
             CheckerTexturePreview.Apply(new System.Collections.Generic.List<(Renderer, Mesh)> { (Renderer, null) });
