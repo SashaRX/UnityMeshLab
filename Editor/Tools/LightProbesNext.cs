@@ -83,10 +83,12 @@ namespace SashaRX.UnityMeshLab
         LightProbesNext.Kind next;
         string nextWords;
 
-        // A scene saved under a new path takes its draft along, and what is known of that draft with it.
+        // A scene saved under a new path takes its draft along, and what is known of that draft with it. The scene left at
+        // the old path keeps its own draft file and group: what is known of it stays; only an unsaved scene's key moves.
         static void UnwrittenFollows(string from, string to)
         {
-            if (UnwrittenDrafts.Remove(from ?? ""))
+            bool unsaved = string.IsNullOrEmpty(from);
+            if (unsaved ? UnwrittenDrafts.Remove("") : UnwrittenDrafts.Contains(from))
                 UnwrittenDrafts.Add(to ?? "");
         }
 
