@@ -726,7 +726,12 @@ were gone.
   places leaves: a lower **Open space: places allowed to fail** puts probes on
   both sides of more of them before the bake.
 * **Redundant under** (0.05 by default): a probe predicted better than this
-  gives no light the others do not give already. It is marked grey.
+  gives no light the others do not give already. It is marked grey. The light's
+  colour counts as well as its brightness: a probe by a warm lamp among probes
+  in white light of the same brightness holds what they do not (the shares of
+  red, green and blue of its mean light differ from the predicted ones by more
+  than 0.03) and is not redundant; neither is one whose probe occlusion the
+  others miss. A dark place has no colour to tell.
 * A probe on the hull of the others has nothing to predict it and is never
   redundant; a dark probe (see above) is not a change of light, and the probes
   it weighs on by more than a quarter are not called short of a probe.
@@ -739,7 +744,9 @@ and another room may follow; a probe or a gap is never taken twice from one
 measurement, and a probe next to one taken out stays for the next:
 
 * **Take Redundant Out of the Draft** deletes the redundant probes no two of
-  which share a tetrahedron. Each was measured with the probes around it in
+  which share a tetrahedron, the one that holds the least first (its value:
+  the light, the probe occlusion and the colour the others do not predict,
+  each against its threshold, the largest of the three). Each was measured with the probes around it in
   place, so they can go together; a neighbour of one taken out waits for the
   next measurement. A pinned probe stays, and so does a baked probe the draft
   does not hold (further than 0.1 m from every probe of it). A recalculation

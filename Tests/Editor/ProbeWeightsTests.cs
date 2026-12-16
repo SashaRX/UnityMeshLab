@@ -63,6 +63,8 @@ namespace SashaRX.UnityMeshLab.Tests
             float edge = ProbeWeights.Weight(ProbeCandidatePurpose.Coverage, place, ProbeWeights.Baked(.02f, 1f, .5f, .5f));
             Assert.Greater(edge, flat * ProbeWeights.Dominates, "the probe that holds the shadow's edge stays where it is");
             Assert.AreEqual(0f, ProbeWeights.Baked(float.PositiveInfinity, 1f, 0f, .5f), "a probe on the hull has no prediction: nothing added");
+            float tinted = ProbeWeights.Weight(ProbeCandidatePurpose.Coverage, place, ProbeWeights.Baked(.02f, 1f, 0f, .5f, .15f, .15f));
+            Assert.Greater(tinted, flat * ProbeWeights.Dominates, "so does the probe that holds another light's colour");
         }
 
         // A floor at y = 0 and a wall 2 m high along x = 0, the sun low over it from -x: its shadow ends 1 m from the wall

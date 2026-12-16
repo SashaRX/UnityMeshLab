@@ -108,6 +108,44 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(interior.Select(probe => probe.verdict), Has.All.EqualTo(ProbeBakedPrediction.Verdict.Redundant));
         }
 
+        private static SphericalHarmonicsL2 Tinted(float red, float green, float blue)
+        {
+            var sh = new SphericalHarmonicsL2();
+            sh[0, 0] = red;
+            sh[1, 0] = green;
+            sh[2, 0] = blue;
+            return sh;
+        }
+
+        // Two lights of one brightness (.2126 r + .7152 g + .0722 b) and unlike colours: white, and a warm lamp's.
+        private static SphericalHarmonicsL2 Warm() => Tinted(1.9f, .76f, .72f);
+
+        [Test]
+        public void AProbeThatHoldsAnotherLightsColourIsNotRedundantThoughItsBrightnessIsPredicted()
+        {
+            var positions = Lattice();
+            int lamp = Enumerable.Range(0, positions.Length).First(index => (positions[index] - new Vector3(2f, 2f, 2f)).magnitude < .2f);
+            var measurement = Measure(positions, positions.Select((position, index) => index == lamp ? Warm() : Lit(1f)).ToArray());
+
+            var probe = measurement.probes[lamp];
+            Assert.That(probe.error, Is.LessThan(ProbeBakedPrediction.RedundantError), "the same brightness as the probes around it");
+            Assert.That(probe.colourError, Is.GreaterThan(ProbeBakedPrediction.RedundantColour));
+            Assert.That(probe.verdict, Is.Not.EqualTo(ProbeBakedPrediction.Verdict.Redundant));
+            Assert.That(ProbeBakedPrediction.TakeOut(measurement), Has.No.Member(lamp));
+            Assert.That(probe.Value, Is.GreaterThan(measurement.probes.Where(other => Interior(other.position) && other.index != lamp
+                && !measurement.neighbours[lamp].Contains(other.index)).Max(other => other.Value)), "it holds more than a probe in even white light");
+        }
+
+        [Test]
+        public void ADarkPlaceHasNoColourToTell()
+        {
+            Assert.AreEqual(0f, ProbeBakedPrediction.ColourDifference(new Vector3(.004f, 0f, 0f), new Vector3(0f, 0f, .004f)));
+            Assert.AreEqual(0f, ProbeBakedPrediction.ColourDifference(new Vector3(.03f, 0f, 0f), new Vector3(0f, .03f, 0f)),
+                "dark by its luminance, though the channels sum to more than the floor");
+            Assert.That(ProbeBakedPrediction.ColourDifference(new Vector3(1f, 1f, 1f), new Vector3(3f, 3f, 3f)), Is.EqualTo(0f).Within(1e-6f), "brighter, the same colour");
+            Assert.That(ProbeBakedPrediction.ColourDifference(new Vector3(1f, 1f, 1f), new Vector3(1.9f, .76f, .72f)), Is.GreaterThan(ProbeBakedPrediction.ColourLimit));
+        }
+
         [Test]
         public void AProbeOnTheHullIsNeverRedundant()
         {
