@@ -87,8 +87,11 @@ namespace SashaRX.UnityMeshLab
                     if (matrix.determinant < 0f)
                         for (int i = 0; i < triangles.Count; i++)
                         {
+                            // Mirrored: the second and third corners change places and the normal turns with them.
                             var face = triangles[i];
-                            triangles[i] = new ProbeTriangle(face.a, face.c, face.b, -face.normal, face.source, face.architecture);
+                            (face.b, face.c) = (face.c, face.b);
+                            face.normal = -face.normal;
+                            triangles[i] = face;
                         }
                     shape = new ProbeGeometryIndex(triangles.ToArray(), CancellationToken.None);
                     meshes.Add(mesh, shape);

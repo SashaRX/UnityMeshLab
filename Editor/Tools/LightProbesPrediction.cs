@@ -198,7 +198,7 @@ namespace SashaRX.UnityMeshLab
         {
             var positions = probes.positions;
             var baked = probes.bakedProbes;
-            var run = new PredictionRun { generation = predictionGeneration };
+            var predictionRun = new PredictionRun { generation = predictionGeneration };
             Vector4[] occlusion = null;
             int sunChannel = -1;
             int[] indices = null;
@@ -215,11 +215,11 @@ namespace SashaRX.UnityMeshLab
                 .InSlices("Interpolation: tetrahedralizing the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
                 .OnWorker("Interpolation: finding the dark probes", worker =>
                 {
-                    run.dark = BakedProbeCheck.Run(positions, baked, BakedProbeCheck.Given(indices, output)).ToDictionary(finding => finding.index, finding => finding.kind);
-                    run.measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, new HashSet<int>(run.dark.Keys), Lightmapping.Tetrahedralize, sunChannel);
+                    predictionRun.dark = BakedProbeCheck.Run(positions, baked, BakedProbeCheck.Given(indices, output)).ToDictionary(finding => finding.index, finding => finding.kind);
+                    predictionRun.measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, new HashSet<int>(predictionRun.dark.Keys), Lightmapping.Tetrahedralize, sunChannel);
                 })
-                .InSlices("Interpolation: probes taken out and told by the others", () => run.measuring.Steps());
-            return run;
+                .InSlices("Interpolation: probes taken out and told by the others", () => predictionRun.measuring.Steps());
+            return predictionRun;
         }
 
         void PredictionMeasured(PredictionRun run, UiJobOutcome outcome, System.Exception error)
