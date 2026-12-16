@@ -65,7 +65,12 @@ namespace SashaRX.UnityMeshLab
             {
                 var chain = chains[c];
                 if (FirstIndex(chain) == int.MaxValue) continue;
-                if (!isShort[c]) { foreach (var kv in chain) AddAll(plan.levels, kv.Key, kv.Value); continue; }
+                if (!isShort[c])
+                {
+                    foreach (var kv in chain)
+                        AddAll(plan.levels, kv.Key, kv.Value);
+                    continue;
+                }
                 plan.shortChains++;
                 if (leaveOut)
                 {
@@ -77,7 +82,12 @@ namespace SashaRX.UnityMeshLab
                             if (!kept.Contains(item) && !plan.turnedOff.Contains(item)) plan.turnedOff.Add(item);
                     continue;
                 }
-                if (!fillMissing) { foreach (var kv in chain) AddAll(plan.levels, kv.Key, kv.Value); continue; }
+                if (!fillMissing)
+                {
+                    foreach (var kv in chain)
+                        AddAll(plan.levels, kv.Key, kv.Value);
+                    continue;
+                }
                 List<T> carried = null;
                 foreach (int i in indices)
                 {

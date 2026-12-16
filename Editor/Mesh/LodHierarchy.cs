@@ -201,16 +201,27 @@ namespace SashaRX.UnityMeshLab
                 chains.Add(c);
                 return c;
             }
-            SortedDictionary<int, List<Renderer>> Chain(string name) =>
-                chainByName.TryGetValue(name ?? "", out var c) ? c : chainByName[name ?? ""] = NewChain();
+            SortedDictionary<int, List<Renderer>> Chain(string name)
+            {
+                string chainName = name ?? "";
+                if (chainByName.TryGetValue(chainName, out var c)) return c;
+                c = NewChain();
+                chainByName[chainName] = c;
+                return c;
+            }
             // A replaced group whose renderers are not all named _LOD{N} (Door_LOD0 beside DoorFar) is one chain:
             // its names cannot say which renderers stand for one another.
             var groupIsChain = new HashSet<LODGroup>();
             foreach (var kv in nestedGroup)
                 if (kv.Key.transform != root.transform && !MeshNaming.TryParseLod(kv.Key.gameObject.name, out _, out _))
                     groupIsChain.Add(kv.Value);
-            SortedDictionary<int, List<Renderer>> GroupChain(LODGroup g) =>
-                chainByGroup.TryGetValue(g, out var c) ? c : chainByGroup[g] = NewChain();
+            SortedDictionary<int, List<Renderer>> GroupChain(LODGroup g)
+            {
+                if (chainByGroup.TryGetValue(g, out var c)) return c;
+                c = NewChain();
+                chainByGroup[g] = c;
+                return c;
+            }
             var noLods = new List<Renderer>();
             foreach (var r in renderers)
             {
