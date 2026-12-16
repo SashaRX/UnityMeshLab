@@ -1,8 +1,10 @@
 // VisibilityTool.cs — the Visibility tab: which objects of the open scenes the player never sees from anywhere they can
-// stand. The places come from the baked NavMesh, the eyes over them; each object (a LODGroup, or a renderer) is judged as a
-// whole by points on its surface and straight lines to the eyes (VisibilityAnalysis), on a worker so the editor stays
+// stand. The places come from the baked NavMesh, the eyes over them; each object (a LODGroup, a part of one whose first LOD
+// holds meshes of several names, or a renderer) is judged as a whole by points on its surface and straight lines to the eyes (VisibilityAnalysis), on a worker so the editor stays
 // usable. The list, filtered by state, name, seen share, triangles, size and distance, selects, frames and turns off the
 // hidden ones (their renderers, with Undo; colliders stay); the Scene view paints them in their state's colour and boxes them. Nothing in the scene changes until a renderer is turned off by hand.
+// Remove Never Seen takes the never seen meshes out for good: a Prefab Variant of each prefab without them, its LODGroups
+// listing what is left, saved beside the prefab and given to the scene's instances (HiddenMeshVariants).
 
 using System;
 using System.Collections.Generic;
@@ -116,8 +118,9 @@ namespace SashaRX.UnityMeshLab
         VisibilitySettings resultSettings;
         Vector3[] eyeLines;
         // Every result by its object, to find the selection's; built when first asked for after a run. A LODGroup and a
-        // renderer on its root that is in no LOD are two results of one object: the first listed counts, and the row clicked
-        // (picked) wins while it is listed. listedSet: the listed ones, rebuilt with the list.
+        // renderer on its root that is in no LOD are two results of one object, and a LODGroup's parts are each its root's as
+        // well as their own mesh's: the first listed counts, and the row clicked (picked) wins while it is listed.
+        // listedSet: the listed ones, rebuilt with the list.
         Dictionary<GameObject, List<VisibilityResult>> byObject;
         readonly HashSet<VisibilityResult> listedSet = new HashSet<VisibilityResult>();
         VisibilityResult picked;
@@ -129,6 +132,10 @@ namespace SashaRX.UnityMeshLab
         readonly List<VisibilityResult> listed = new List<VisibilityResult>();
         bool listDirty = true;
         int hiddenCount, mostlyCount, visibleCount, underCount;
+        // The listed objects no place saw, counted with the list: what Remove Never Seen takes.
+        int listedHidden;
+        // The tab's job is Remove Never Seen, not a read of the open scenes.
+        bool removing;
         string status = "";
         bool statusIsError;
         Vector2 scroll;
@@ -465,7 +472,7 @@ namespace SashaRX.UnityMeshLab
 
         const string CalculateTooltip = "Reads the open scenes, then judges every object on a worker: the editor stays usable while it runs.";
         static readonly GUIContent AboutLabel = new GUIContent("Finds the objects the player never sees.  (?)",
-            "Eyes stand over the places the player walks (the NavMesh), and each object (a LODGroup or a renderer) is seen when a straight " +
+            "Eyes stand over the places the player walks (the NavMesh), and each object (a LODGroup, a part of one, or a renderer) is seen when a straight " +
             "line from a point on its surface reaches an eye. Glass, transparent materials and open doors do not block the view, and cutout " +
             "ones (foliage, fences) let it through their holes, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off in the result (with Undo).");
         Vector2 settingsScroll;
@@ -605,6 +612,9 @@ namespace SashaRX.UnityMeshLab
         {
             s.layers = UiFields.Layers("Layers", "Objects on these layers are judged and block the view.", s.layers);
             s.staticOnly = UiFields.Check("Static only", "Only objects with a static flag are judged; the others still block the view.", s.staticOnly);
+            s.lodParts = UiFields.Check("Parts of a LOD Group", "A LOD Group whose first LOD holds meshes of several names (Fence_LOD0, " +
+                "Fence_Front_LOD0, Fence_Back_LOD0) is judged a part per name: a back panel nobody sees gets its own row, with its meshes " +
+                "of the same name in the later LODs. Off: a LOD Group is one object, seen when any of its meshes is.", s.lodParts);
             s.mostlyHiddenShare = UiFields.Slider("Mostly hidden under, %",
                 "An object seen at fewer of its points than this is listed as mostly hidden.", s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
         }
@@ -636,7 +646,8 @@ namespace SashaRX.UnityMeshLab
         static string ObjectsSummary(VisibilitySettings s)
         {
             string text = $"{LayerNames(s.layers)}; mostly hidden under {s.mostlyHiddenShare * 100f:0.#}%";
-            return s.staticOnly ? text + "; static only" : text;
+            if (s.staticOnly) text += "; static only";
+            return s.lodParts ? text : text + "; LOD Groups whole";
         }
 
         static string LayerNames(int mask)
@@ -725,7 +736,8 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
             else
-                UiStatus.Line(UiState.Running, "Calculating: the progress and Cancel are in the strip at the bottom of the window.");
+                UiStatus.Line(UiState.Running, (removing ? "Saving prefab variants" : "Calculating") +
+                    ": the progress and Cancel are in the strip at the bottom of the window.");
             UiStatus.Message(statusIsError ? UiState.Error : UiState.Ok, status);
             if (Running) return;
             if (resultScene != null)
@@ -763,6 +775,7 @@ namespace SashaRX.UnityMeshLab
             if (listDirty) RebuildList();
 
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawSceneLayers, DrawListActions);
+            DrawRemoveHidden();
             DrawList();
             if (state.showSeenFrom) DrawSeenFromLine();
         }
@@ -794,6 +807,69 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Button("Turn Off Listed Renderers…", "Turns off the renderers of the listed objects, after a question and with Undo. " +
                     "Their GameObjects and colliders stay on.", UiRole.Apply, none ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
                 TurnOffListed();
+        }
+
+        // Under the list's actions, at the right: the one that changes assets.
+        void DrawRemoveHidden()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                string blocked = listedHidden == 0 ? "No listed object is Never seen." : TurnOffBlockedBy() ?? JobBlockedBy;
+                if (UiActions.Button($"Remove Never Seen ({listedHidden}), Save Prefab Variants…",
+                        "Takes the meshes of the listed Never seen objects out of their prefabs' instances for good, after a question. " +
+                        "For each prefab a Prefab Variant named <Prefab>" + HiddenMeshVariants.Suffix + " is saved beside it, without those meshes and " +
+                        "with its LOD Groups listing what is left, and the scene's instances that hide the same meshes become instances of it " +
+                        "(Undo swaps them back). The prefab itself does not change. Mostly hidden and Visible objects are left, and so are " +
+                        "meshes that are in no prefab.", UiRole.Apply, blocked, GUILayout.ExpandWidth(false)))
+                    Later(RemoveHidden);
+            }
+        }
+
+        // The listed Never seen objects' meshes removed in Prefab Variants of their prefabs (HiddenMeshVariants), as the
+        // tab's job: a variant a step, the editor live meanwhile.
+        void RemoveHidden()
+        {
+            if (!IsActive || stale || Running) return;
+            if (listDirty) RebuildList();
+            var never = listed.FindAll(r => r.state == VisibilityState.Hidden);
+            var hidden = new List<Renderer>();
+            // What the parts of a LODGroup share goes only with every part of it, and a part turned off by hand is not one
+            // nobody sees.
+            foreach (var (_, own) in RenderersOf(never, false, renderer => true, offCounts: false)) hidden.AddRange(own);
+            if (hidden.Count == 0) { SetStatus("No listed object is Never seen.", false); return; }
+            if (!UiDialogs.Ask("Remove never seen meshes",
+                    $"Remove {hidden.Count} mesh(es) of {never.Count} Never seen object(s)?\n\n" +
+                    "Each prefab gets a Prefab Variant named <Prefab>" + HiddenMeshVariants.Suffix + " beside it, without these meshes and with its " +
+                    "LOD Groups updated, and the scene's instances become instances of it. The prefabs themselves do not change; " +
+                    "Undo swaps the instances back, and the saved variants stay in the project.\n\n" +
+                    "Never seen means no surface sample was visible from any sampled eye.",
+                    "Remove and Save", "Cancel"))
+                return;
+            var report = new HiddenMeshVariants.Report();
+            var job = new UiJob(ToolName).InSlices("Saving prefab variants", () => HiddenMeshVariants.Run(hidden, report))
+                .Then((outcome, error) => Removed(report, outcome, error));
+            removing = true;
+            if (Run(job)) SetStatus("Saving prefab variants…", false);
+            else
+            {
+                removing = false;
+                SetStatus(JobBlockedBy ?? "The removal could not start.", true);
+            }
+        }
+
+        void Removed(HiddenMeshVariants.Report report, UiJobOutcome outcome, Exception error)
+        {
+            removing = false;
+            // The instances swapped lost their hidden objects: the rows of those are gone with them.
+            byObject = null;
+            listDirty = true;
+            string words = report.Words();
+            if (outcome == UiJobOutcome.Cancelled) words = "Cancelled. " + words;
+            else if (outcome == UiJobOutcome.Failed) words = (error?.Message ?? "The removal failed.") + " " + words;
+            UvtLog.Info("[Visibility] " + words + (report.paths.Count > 0 ? " " + string.Join(", ", report.paths) : ""));
+            SetStatus(words, outcome == UiJobOutcome.Failed || report.problems.Count > 0);
+            SceneView.RepaintAll();
         }
 
         // Why renderers cannot be turned off now; null when they can. Turning back on is always allowed.
@@ -873,6 +949,7 @@ namespace SashaRX.UnityMeshLab
             listDirty = false;
             listed.Clear();
             listedSet.Clear();
+            listedHidden = 0;
             if (results == null) return;
             string filter = state.filter?.Trim() ?? "";
             foreach (var r in results)
@@ -881,6 +958,7 @@ namespace SashaRX.UnityMeshLab
                 if (!Shown(r.state) || !Passes(r)) continue;
                 if (filter.Length > 0 && r.target.path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 listed.Add(r);
+                if (r.state == VisibilityState.Hidden) listedHidden++;
             }
             UiSort sort = state.sort;
             listed.Sort((a, b) => Compare(a, b, sort));
@@ -1033,9 +1111,8 @@ namespace SashaRX.UnityMeshLab
                 if (r.state == VisibilityState.Hidden) never++;
                 else if (r.state == VisibilityState.MostlyHidden) mostly++;
                 else visible++;
-                foreach (var renderer in r.target.renderers)
-                    if (renderer != null && renderer.enabled) renderers++;
             }
+            foreach (var (_, own) in RenderersOf(listed, false, renderer => renderer.enabled)) renderers += own.Count;
             if (renderers == 0) { SetStatus("The listed objects' renderers are already off.", false); return; }
             if (!UiDialogs.Ask("Turn off renderers",
                     $"Turn off {renderers} renderer(s) of {listed.Count} listed object(s)?\n\n" +
@@ -1053,15 +1130,8 @@ namespace SashaRX.UnityMeshLab
             if (!on && (stale || Running)) return;
             var renderers = new List<Renderer>();
             // Each object's renderers this toggle changes: what the record of the turned off keeps.
-            var changed = new List<(VisibilityResult result, List<Renderer> renderers)>();
-            var taken = new HashSet<Renderer>();
-            foreach (var r in which)
-            {
-                var own = new List<Renderer>();
-                foreach (var renderer in r.target.renderers)
-                    if (renderer != null && renderer.enabled != on && taken.Add(renderer)) { renderers.Add(renderer); own.Add(renderer); }
-                changed.Add((r, own));
-            }
+            var changed = RenderersOf(which, on, renderer => renderer.enabled != on);
+            foreach (var (_, own) in changed) renderers.AddRange(own);
             if (renderers.Count == 0) return;
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
@@ -1080,10 +1150,69 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
+        /// <summary>
+        /// Each object's renderers that <paramref name="take"/> chooses, a renderer once. A LODGroup's parts share the later
+        /// LODs' renderers that are no part's (VisibilityTarget.groupRest: a mesh merged from the parts): they go with the
+        /// first of the LODGroup's parts in <paramref name="which"/>, and only once every part of the LODGroup goes (each is
+        /// in <paramref name="which"/> or, when <paramref name="offCounts"/>, has its renderers off already); with
+        /// <paramref name="anyPart"/>, with any part (turning back on: a part shown shows the merged mesh too).
+        /// </summary>
+        List<(VisibilityResult result, List<Renderer> renderers)> RenderersOf(IReadOnlyList<VisibilityResult> which, bool anyPart,
+            Predicate<Renderer> take, bool offCounts = true)
+        {
+            var chosen = new List<(VisibilityResult result, List<Renderer> renderers)>(which.Count);
+            var taken = new HashSet<Renderer>();
+            HashSet<VisibilityTarget> going = null;
+            foreach (var r in which)
+            {
+                var own = new List<Renderer>();
+                TakeInto(own, r.target.renderers, take, taken);
+                var rest = r.target.groupRest;
+                if (rest != null && rest.Length > 0)
+                {
+                    if (!anyPart && going == null) going = TargetsOf(which);
+                    if (anyPart || EveryPartGoes(r.target, going, offCounts)) TakeInto(own, rest, take, taken);
+                }
+                chosen.Add((r, own));
+            }
+            return chosen;
+        }
+
+        // The renderers take chooses that no object took before, added to own.
+        static void TakeInto(List<Renderer> own, Renderer[] from, Predicate<Renderer> take, HashSet<Renderer> taken)
+        {
+            foreach (var renderer in from)
+                if (renderer != null && take(renderer) && taken.Add(renderer)) own.Add(renderer);
+        }
+
+        static HashSet<VisibilityTarget> TargetsOf(IReadOnlyList<VisibilityResult> which)
+        {
+            var targets = new HashSet<VisibilityTarget>();
+            foreach (var r in which) targets.Add(r.target);
+            return targets;
+        }
+
+        // Whether every part of the part's LODGroup is among going or, when offCounts, has its renderers off already. A
+        // LODGroup with a part the run did not judge (its mesh could not be read) keeps what its parts share.
+        bool EveryPartGoes(VisibilityTarget part, HashSet<VisibilityTarget> going, bool offCounts)
+        {
+            if (results == null || part.group == null) return false;
+            if (byObject == null) byObject = ByObject(results);
+            if (!byObject.TryGetValue(part.group, out var parts)) return false;
+            int judged = 0;
+            foreach (var other in parts)
+            {
+                if (other.target.group != part.group) continue;
+                judged++;
+                if (!going.Contains(other.target) && !(offCounts && !AnyRendererOn(other.target))) return false;
+            }
+            return judged >= part.groupParts;
+        }
+
         void OnSelectionChanged() => Repaint();
 
         // The result of the selected object, or of the nearest parent that is one and holds a renderer at or under the
-        // selection (a LOD of a LODGroup), while it is listed; null otherwise. A parent's result does not stand for a child
+        // selection (a LOD of a LODGroup, a later LOD's mesh of a part), while it is listed; null otherwise. A parent's result does not stand for a child
         // the list leaves out, nor for one the run did not judge.
         VisibilityResult SelectedResult()
         {
@@ -1117,6 +1246,14 @@ namespace SashaRX.UnityMeshLab
             {
                 var go = r.target.gameObject;
                 if (go == null) continue;
+                Add(go, r);
+                // A part of a LODGroup is its root's result too: the root selected, or a later LOD's mesh under it, finds it.
+                if (r.target.group != null && r.target.group != go) Add(r.target.group, r);
+            }
+            return map;
+
+            void Add(GameObject go, VisibilityResult r)
+            {
                 if (!map.TryGetValue(go, out var list))
                 {
                     list = new List<VisibilityResult>(1);
@@ -1124,7 +1261,6 @@ namespace SashaRX.UnityMeshLab
                 }
                 list.Add(r);
             }
-            return map;
         }
 
         // Of one object's results, the row clicked if it is listed, else the first listed in the run's order; null when none is.
