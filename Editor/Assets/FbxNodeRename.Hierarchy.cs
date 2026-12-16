@@ -161,7 +161,7 @@ namespace SashaRX.UnityMeshLab
             if (moves == null) return refusal;
             // Asked to go on (dropUses): the overrides stay, kept by the rebind on the same objects, and are named, since
             // under the new parent an overridden local place may put the node elsewhere in those files.
-            if (plan.dropUses)
+            if (plan.dropUses && refusal == null)
             {
                 warnings.Add(moves.Replace("; revert those overrides first", "; they were kept: check where those nodes stand"));
                 return refusal;

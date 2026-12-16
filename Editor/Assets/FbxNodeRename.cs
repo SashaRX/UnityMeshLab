@@ -571,7 +571,9 @@ namespace SashaRX.UnityMeshLab
                 .Where(f => !gone.Contains(f.transform) && f.sharedMesh != null).Select(f => f.sharedMesh)
                 .Concat(plan.model.GetComponentsInChildren<SkinnedMeshRenderer>(true)
                     .Where(r => !gone.Contains(r.transform) && r.sharedMesh != null).Select(r => r.sharedMesh)));
-            var meshes = new HashSet<string>(removed.Select(t => t.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh != null && !kept.Contains(f.sharedMesh) ? f.sharedMesh.name : null)
+            Mesh MeshOf(Transform t) => t.TryGetComponent<MeshFilter>(out var f) ? f.sharedMesh
+                : t.TryGetComponent<SkinnedMeshRenderer>(out var r) ? r.sharedMesh : null;
+            var meshes = new HashSet<string>(removed.Select(t => MeshOf(t) is Mesh m && !kept.Contains(m) ? m.name : null)
                 .Where(n => n != null), StringComparer.Ordinal);
             var data = SidecarStore.Load(plan.modelPath);
             if (data != null && (data.entries.Any(e => meshes.Contains(e.meshName)) || data.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName))))
@@ -909,10 +911,15 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < stream.length; i++)
                 {
                     // A property of an object changed: a script run in the editor ([ExecuteAlways], a light or terrain
-                    // tool) does it every frame. It adds no instance of the model to the scene and destroys nothing the
-                    // walk holds, so the walk and its answer stand; a reference set to the model meanwhile is a user's
-                    // edit made during the write, which the scenes' own checks do not watch for either.
-                    if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties) continue;
+                    // tool) does it every frame. It adds no instance of the model and destroys nothing the walk holds,
+                    // so the walk goes on; the object is noted, and looked at again before the scene's answer is taken
+                    // (a reference to the model may have been set on it).
+                    if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties)
+                    {
+                        stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
+                        Touched(properties.scene, properties.instanceId);
+                        continue;
+                    }
                     var scene = SceneOf(ref stream, i, out var other);
                     if (!scene.HasValue)
                     {
@@ -920,6 +927,7 @@ namespace SashaRX.UnityMeshLab
                         // started before this one sees it (ChangesIn adds the two).
                         changes++;
                         scenes.Clear();
+                        touched.Clear();
                         return;
                     }
                     Touch(scene.Value);
@@ -927,10 +935,45 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            // The objects whose properties changed in each scene since its walk began, by the scene's handle; past
+            // MaxTouched the scene's answer is dropped and it is walked again instead.
+            readonly Dictionary<int, HashSet<int>> touched = new Dictionary<int, HashSet<int>>();
+            const int MaxTouched = 256;
+
+            void Touched(Scene scene, int instanceId)
+            {
+                if (!touched.TryGetValue(scene.handle, out var ids)) touched[scene.handle] = ids = new HashSet<int>();
+                ids.Add(instanceId);
+                if (ids.Count > MaxTouched) Touch(scene);
+            }
+
+            /// <summary>Whether the scene held the model at its walk, or holds it through an object changed since.
+            /// Null when the scene has no answer.</summary>
+            internal bool? Answer(Scene scene)
+            {
+                if (!scenes.TryGetValue(scene.handle, out bool held)) return null;
+                if (held || !touched.TryGetValue(scene.handle, out var ids) || ids.Count == 0) return held;
+                var objects = new List<Transform>();
+                foreach (int id in ids)
+                {
+                    var obj = EditorUtility.InstanceIDToObject(id);
+                    var t = obj is Component c ? c.transform : obj is GameObject go ? go.transform : null;
+                    if (t != null && t.gameObject.scene.handle == scene.handle) objects.Add(t);
+                }
+                ids.Clear();
+                using (var walk = new SceneWalk(objects.Distinct(), modelPath))
+                {
+                    walk.Step(null, 0);
+                    if (walk.holds) scenes[scene.handle] = true;
+                    return walk.holds;
+                }
+            }
+
             void Touch(Scene scene)
             {
                 int handle = scene.handle;
                 scenes.Remove(handle);
+                touched.Remove(handle);
                 changedIn.TryGetValue(handle, out int count);
                 changedIn[handle] = count + 1;
             }
@@ -1026,6 +1069,8 @@ namespace SashaRX.UnityMeshLab
             IEnumerator<float> CheckScene(Scene scene)
             {
                 int before = ChangesIn(scene);
+                // What changed before the walk the walk itself sees.
+                touched.Remove(scene.handle);
                 using var walk = new SceneWalk(scene, modelPath);
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 while (true)
@@ -1085,6 +1130,17 @@ namespace SashaRX.UnityMeshLab
                     if (root != null) pending.Push(root.transform);
             }
 
+            // These objects alone, without what is below them: the ones whose properties changed after a scene's walk.
+            internal SceneWalk(IEnumerable<Transform> objects, string modelPath)
+            {
+                this.modelPath = modelPath;
+                below = false;
+                foreach (var t in objects)
+                    if (t != null) pending.Push(t);
+            }
+
+            readonly bool below = true;
+
             internal float Progress => seen == 0 ? 0f : Math.Min(0.99f, seen / (float)(seen + pending.Count + 1));
 
             // Walks until the scene is known to hold the model, the walk is over (false), or clock passed seconds (true:
@@ -1115,7 +1171,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var t = pending.Pop();
                     if (t == null) continue;
-                    for (int c = t.childCount - 1; c >= 0; c--)
+                    for (int c = below ? t.childCount - 1 : -1; c >= 0; c--)
                     {
                         pending.Push(t.GetChild(c));
                         yield return false;
@@ -1626,7 +1682,7 @@ namespace SashaRX.UnityMeshLab
         {
             var project = current;
             if (project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase)
-                && project.scenes.TryGetValue(scene.handle, out bool held))
+                && project.Answer(scene) is bool held)
                 return held;
             return SceneWalk.Holds(scene, modelPath);
         }
