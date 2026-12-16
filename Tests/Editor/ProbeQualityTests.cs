@@ -117,6 +117,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, report.OpeningPairs);
             StringAssert.Contains("(1 more on the two sides of one opening", ProbeResultSummary.Quality(report));
             StringAssert.DoesNotContain("one opening", ProbeResultSummary.Quality(new ProbeQualityReport { ClosePairs = 2 }));
+            StringAssert.Contains("(1 and 0 more on the two sides of one opening", ProbeResultSummary.QualityChange(report, new ProbeQualityReport()));
+            StringAssert.DoesNotContain("one opening", ProbeResultSummary.QualityChange(new ProbeQualityReport(), new ProbeQualityReport()));
         }
 
         [Test]

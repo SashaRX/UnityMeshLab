@@ -369,11 +369,15 @@ namespace SashaRX.UnityMeshLab
                         {
                             if (!cells.TryGetValue(cell + new Vector3Int(x, y, z), out var list))
                                 continue;
-                            foreach (int j in list.Where(j => j > i && (probes[j] - probes[i]).sqrMagnitude < squared))
+                            foreach (int j in list)
+                            {
+                                if (j <= i || (probes[j] - probes[i]).sqrMagnitude >= squared)
+                                    continue;
                                 if (opening[i] && opening[j])
                                     openingPairs++;
                                 else
                                     pairs++;
+                            }
                         }
             }
             return pairs;
