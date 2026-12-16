@@ -2,7 +2,8 @@
 // baked probe is taken out and its light interpolated from the others; where the error is large the light changes faster than
 // the probes follow, and the edges from such a probe to a neighbour lit very differently, not through a wall, are gaps where a
 // probe is missing. Where the error is small the probe is redundant. The scene is not changed; the draft is, by the two
-// buttons alone: the redundant probes that can go at once taken out, a probe added at each gap, for the user to write and bake.
+// buttons here (the redundant probes that can go at once taken out, a probe added at each gap) or by the refinement that does
+// both with the dark probes in one step (LightProbesRefine.cs), for the user to write and bake.
 
 using System.Collections.Generic;
 using System.Linq;
@@ -20,6 +21,8 @@ namespace SashaRX.UnityMeshLab
 
         ProbeBakedPrediction.Measurement prediction;
         HashSet<int> predictionDark;
+        // The same probes with their kind: the refinement moves the black ones and leaves the ones in a shadow.
+        Dictionary<int, BakedProbeCheck.Darkness> predictionDarkKinds;
         List<ProbeBakedPrediction.Gap> gaps;
         float predictionJudgedUndersampled = -1f, predictionJudgedRedundant = -1f, predictionJudgedLength = -1f;
         BakedProbeCheck.Room? gapRoom;
@@ -27,6 +30,10 @@ namespace SashaRX.UnityMeshLab
         int[] predictionDraft;
         ProbeDraft predictionDraftOf;
         int predictionDraftVersion = -1;
+        // Clear and a new bake invalidate work already in flight, including its later completion callback.
+        int predictionGeneration;
+        // The measurement going by its own button, if any: Clear stops it.
+        UiJob predictionJob;
 
         // What the draft can take from the measurement, read once per layout: the redundant probes that can go at once and
         // the gaps shown that have no probe yet.
@@ -58,12 +65,28 @@ namespace SashaRX.UnityMeshLab
                     Later(MeasurePrediction);
                 if (UiActions.Button("Clear", "Forget the measurement and take its marks off the Scene view", UiRole.Neutral,
                         prediction == null ? "Nothing was measured yet." : null, GUILayout.ExpandWidth(false)))
-                {
-                    prediction = null;
-                    gaps = null;
-                    SceneView.RepaintAll();
-                }
+                    ClearPrediction();
             }
+        }
+
+        void ClearPrediction()
+        {
+            predictionGeneration++;
+            // A measurement still going would be dropped when it ends: it is asked to stop now. Only the measurement: a
+            // refinement that changed the draft ends by its own checks.
+            if (predictionJob != null && predictionJob.IsRunning)
+                predictionJob.Cancel();
+            predictionJob = null;
+            prediction = null;
+            predictionDark = null;
+            predictionDarkKinds = null;
+            gaps = null;
+            gapRoom = null;
+            predictionDraft = null;
+            predictionDraftOf = null;
+            predictionDraftVersion = -1;
+            ForgetRefinement();
+            SceneView.RepaintAll();
         }
 
         // ── The pane ──
@@ -154,6 +177,14 @@ namespace SashaRX.UnityMeshLab
 
         // ── The measurement ──
 
+        // What a measurement of the baked probes gives as its job goes: the dark probes with their kind, then the measurement.
+        sealed class PredictionRun
+        {
+            public int generation;
+            public Dictionary<int, BakedProbeCheck.Darkness> dark;
+            public ProbeBakedPrediction.Measuring measuring;
+        }
+
         // The baked probes are read in one call (an indivisible editor call), tetrahedralized in a step, their dark ones found on a
         // worker, then a colour of probes is taken out per step of the tab's job: the window
         // stays live, and a bake that ends meanwhile stops it (OnBaked).
@@ -162,17 +193,26 @@ namespace SashaRX.UnityMeshLab
             var probes = LightmapSettings.lightProbes;
             if (probes == null || probes.count == 0)
                 return;
+            bakedError = null;
+            var job = new UiJob(ToolName);
+            var predictionRun = AddPredictionPhases(job, probes);
+            job.Then((outcome, error) => PredictionMeasured(predictionRun, outcome, error));
+            StartBakeCheck(job, "The measurement could not start.");
+            if (job.IsRunning)
+                predictionJob = job;
+        }
+
+        // The measurement's phases at the end of a job: the measurement alone, or the refinement of the draft that starts with it.
+        PredictionRun AddPredictionPhases(UiJob job, LightProbes probes)
+        {
             var positions = probes.positions;
             var baked = probes.bakedProbes;
-            HashSet<int> darkOnes = null;
-            ProbeBakedPrediction.Measuring measuring = null;
+            var predictionRun = new PredictionRun { generation = predictionGeneration };
             Vector4[] occlusion = null;
             int sunChannel = -1;
             int[] indices = null;
             Vector3[] output = null;
-            bakedError = null;
-            var job = new UiJob(ToolName)
-                .AtOnce("Interpolation: reading the baked probes", () =>
+            job.AtOnce("Interpolation: reading the baked probes", () =>
                 {
                     var light = new SphericalHarmonicsL2[positions.Length];
                     occlusion = new Vector4[positions.Length];
@@ -184,23 +224,32 @@ namespace SashaRX.UnityMeshLab
                 .InSlices("Interpolation: tetrahedralizing the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
                 .OnWorker("Interpolation: finding the dark probes", worker =>
                 {
-                    darkOnes = new HashSet<int>(BakedProbeCheck.Run(positions, baked, BakedProbeCheck.Given(indices, output)).Select(finding => finding.index));
-                    measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, darkOnes, Lightmapping.Tetrahedralize, sunChannel);
+                    predictionRun.dark = BakedProbeCheck.Run(positions, baked, BakedProbeCheck.Given(indices, output)).ToDictionary(finding => finding.index, finding => finding.kind);
+                    predictionRun.measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, new HashSet<int>(predictionRun.dark.Keys), Lightmapping.Tetrahedralize, sunChannel);
                 })
-                .InSlices("Interpolation: probes taken out and told by the others", () => measuring.Steps())
-                .Then((outcome, error) => PredictionMeasured(measuring, darkOnes, outcome, error));
-            StartBakeCheck(job, "The measurement could not start.");
+                .InSlices("Interpolation: probes taken out and told by the others", () => predictionRun.measuring.Steps());
+            return predictionRun;
         }
 
-        void PredictionMeasured(ProbeBakedPrediction.Measuring measuring, HashSet<int> darkOnes, UiJobOutcome outcome, System.Exception error)
+        void PredictionMeasured(PredictionRun run, UiJobOutcome outcome, System.Exception error)
         {
+            if (run.generation != predictionGeneration)
+                return;
             if (outcome == UiJobOutcome.Failed)
                 bakedError = "Interpolation: " + error.Message;
             // Shown or behind another tab, a measurement that ran through gives its findings: a bake since would have stopped it.
-            if (outcome != UiJobOutcome.Done || measuring?.Result == null)
+            if (outcome != UiJobOutcome.Done || run.measuring?.Result == null)
                 return;
-            prediction = measuring.Result;
-            predictionDark = darkOnes;
+            TakePrediction(run);
+        }
+
+        void TakePrediction(PredictionRun run)
+        {
+            if (run.generation != predictionGeneration || run.measuring?.Result == null)
+                return;
+            prediction = run.measuring.Result;
+            predictionDarkKinds = run.dark;
+            predictionDark = new HashSet<int>(run.dark.Keys);
             var zoneBoxes = DarkZoneBoxes();
             foreach (var probe in prediction.probes)
                 probe.room = BakedProbeCheck.RoomAt(probe.position, zoneBoxes);
@@ -345,7 +394,7 @@ namespace SashaRX.UnityMeshLab
             SetDraftMessage($"{MeshValidation.Plural(toAdd.Count, "probe", "probes")} added at the gaps. Write the draft and bake to see the light.", false);
         }
 
-        long GapKey(ProbeBakedPrediction.Gap gap) => (long)gap.from * prediction.probes.Count + gap.to;
+        long GapKey(ProbeBakedPrediction.Gap gap) => ProbeBakedRefine.GapKey(prediction, gap);
 
         // The draft's record of what it took from the measurement, started afresh for a new one (inside the caller's Undo step).
         ProbeDraft PredictionDone()

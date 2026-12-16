@@ -547,11 +547,13 @@ namespace SashaRX.UnityMeshLab
                 sourcePlacements.Clear();
                 for (int i = 0; i < sourceEntries.Count; ++i) {
                     var renderer = sourceRenderers[i];
-                    if (renderer) items.Add(new MeshViewport3D.Item(sourceEntries[i].originalMesh,
+                    // Only the level the hub's LOD row shows, as the Scene view does.
+                    if (renderer && (ctx == null || !ctx.OutsidePreviewLod(renderer))) items.Add(new MeshViewport3D.Item(sourceEntries[i].originalMesh,
                         PreviewSpace.LocalToRoot(renderer.transform, previewRoot, sourcePlacements), renderer.sharedMaterials));
                 }
                 sourcePlacements.Clear();
-                return true;
+                // A level the source does not take (LOD0 only) shows the model's own meshes of it.
+                return items.Count > 0 || sourceEntries.Count == 0;
             }
             return previews.Fill3D(previewData, items);
         }

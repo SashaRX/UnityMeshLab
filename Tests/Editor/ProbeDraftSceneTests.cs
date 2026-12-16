@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
@@ -314,6 +315,377 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.DraftChanged();
             updateIssues.Invoke(tool, null);
             Assert.IsNull(measured.GetValue(tool));
+        }
+
+        // After a bake: the draft refined in one job of the tab from the bake's measurement the tab holds (here one written by
+        // hand: no bake in a test). A dark probe moves toward the lit one next to it, the redundant one goes; asked again of
+        // the same bake, nothing is taken twice.
+        [Test]
+        public void TheDraftIsRefinedFromTheBakesMeasurementInOneJob()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            const System.Reflection.BindingFlags own = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var prediction = typeof(LightProbesTool).GetField("prediction", own);
+            var darkOnes = typeof(LightProbesTool).GetField("predictionDark", own);
+            var darkKinds = typeof(LightProbesTool).GetField("predictionDarkKinds", own);
+            var refined = typeof(LightProbesTool).GetField("refined", own);
+            var refine = typeof(LightProbesTool).GetMethod("RefineFromBake", own);
+            Assert.IsNotNull(prediction);
+            Assert.IsNotNull(darkOnes);
+            Assert.IsNotNull(darkKinds);
+            Assert.IsNotNull(refined);
+            Assert.IsNotNull(refine);
+
+            var draft = Select(b);
+            var positions = new[] { new Vector3(0f, 1f, 0f), new Vector3(2f, 1f, 0f), new Vector3(0f, 1f, 3f), new Vector3(6f, 1f, 0f), new Vector3(8f, 1f, 0f) };
+            var measurement = new ProbeBakedPrediction.Measurement
+            {
+                neighbours = positions.Select(_ => new System.Collections.Generic.List<int>()).ToArray(),
+            };
+            for (int i = 0; i < positions.Length; i++)
+            {
+                draft.probes.Add(new ProbeDraftEntry { position = positions[i], generatedAt = positions[i], origin = ProbeDraftOrigin.Generated, zone = "Room" });
+                // Told by the others with an error of a half: neither redundant nor missing a probe. The fourth is redundant.
+                measurement.probes.Add(new ProbeBakedPrediction.Probe { index = i, position = positions[i], light = 1f, error = i == 3 ? .01f : .5f });
+            }
+            foreach (var (from, to) in new[] { (0, 1), (0, 2), (1, 2), (1, 3), (3, 4) })
+            {
+                measurement.neighbours[from].Add(to);
+                measurement.neighbours[to].Add(from);
+            }
+            tool.DraftChanged();
+            prediction.SetValue(tool, measurement);
+            darkOnes.SetValue(tool, new System.Collections.Generic.HashSet<int> { 0 });
+            darkKinds.SetValue(tool, new System.Collections.Generic.Dictionary<int, BakedProbeCheck.Darkness> { [0] = BakedProbeCheck.Darkness.Black });
+
+            refine.Invoke(tool, null);
+            var job = UiJob.Current;
+            Assert.IsNotNull(job, "the refinement is a job of the tab");
+            CollisionGenerateJobTests.Pump(job);
+
+            Assert.AreEqual(4, draft.probes.Count, "the redundant probe is out");
+            Assert.IsFalse(draft.probes.Any(probe => probe.position == positions[3]));
+            var moved = draft.probes.Single(probe => probe.origin == ProbeDraftOrigin.Moved);
+            // No geometry in the scene: the first place on the way to the nearer lit probe is free.
+            Assert.That((moved.position - new Vector3(.25f, 1f, 0f)).magnitude, Is.LessThan(1e-4f));
+            Assert.AreEqual(ProbeBakedRefine.MovedReason, moved.reason);
+            Assert.AreEqual(measurement.id, draft.predictionId);
+            StringAssert.Contains("1 dark probe moved toward the light", (string)refined.GetValue(tool));
+            StringAssert.Contains("1 redundant probe taken out", (string)refined.GetValue(tool));
+
+            refine.Invoke(tool, null);
+            job = UiJob.Current;
+            Assert.IsNotNull(job);
+            CollisionGenerateJobTests.Pump(job);
+            Assert.AreEqual(4, draft.probes.Count);
+            Assert.AreEqual("The bake asks for no change of the draft.", (string)refined.GetValue(tool));
+        }
+
+        // Each yield is advanced explicitly so these edits occur in the exact window under review, independently of the
+        // editor's frame budget. The real planning iterator and draft mutations are used throughout.
+        [TestCase(1)]
+        [TestCase(2)]
+        public void AnEditInEitherInitialRefinementSliceDropsTheOldBeforeMeasure(int slice)
+        {
+            PrepareRefinement(out var draft);
+            bool edited = false;
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => edited = true, value => done = value))
+            {
+                for (int i = 0; i < slice; i++)
+                    Assert.IsTrue(steps.MoveNext());
+                var manual = new Vector3(20f, 1f, 0f);
+                draft.Add(manual, "Room");
+                tool.DraftChanged();
+                Drain(steps);
+                Assert.IsTrue(edited, "the before report belonged to the earlier version of the draft");
+                Assert.IsTrue(done.HasValue && done.Value.Changed);
+                Assert.IsTrue(draft.probes.Single(probe => probe.position == manual).pinned, "the new plan must keep the user's edit");
+            }
+        }
+
+        [TestCase(1, false)]
+        [TestCase(2, false)]
+        [TestCase(1, true)]
+        [TestCase(2, true)]
+        public void ClearingOrReplacingTheDraftInAnInitialSliceStopsRefinement(int slice, bool replaceDraft)
+        {
+            PrepareRefinement(out var draft);
+            string unchanged = EditorJsonUtility.ToJson(draft);
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => Assert.Fail("no before comparison should be used"), value => done = value))
+            {
+                for (int i = 0; i < slice; i++)
+                    Assert.IsTrue(steps.MoveNext());
+                if (replaceDraft)
+                    Select(a);
+                else
+                    CallTool("ClearPrediction");
+                Assert.DoesNotThrow(() => Drain(steps), "cleared findings and a replaced draft must not be dereferenced after a yield");
+            }
+            Assert.IsFalse(done.HasValue);
+            Assert.AreEqual(unchanged, EditorJsonUtility.ToJson(draft));
+            Assert.IsFalse(tool.HasBakedFindings);
+            if (replaceDraft)
+                Assert.IsEmpty(Select(a).probes);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ADraftEditIsCheckedBeforeTheNextPlanningSliceReadsItsIndices(bool pin)
+        {
+            PrepareRefinement(out var draft, 0, 4);
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => { }, value => done = value))
+            {
+                Assert.IsTrue(steps.MoveNext()); // before judging
+                Assert.IsTrue(steps.MoveNext()); // before capturing draft indices
+                Assert.IsTrue(steps.MoveNext()); // the first dark probe was planned
+                Assert.That(steps.Current, Is.GreaterThan(.1f).And.LessThan(.9f));
+                if (pin)
+                    draft.TogglePin(new[] { 4 });
+                else
+                    draft.Remove(new[] { 1 }); // the cached draftAt[4] is now out of range
+                tool.DraftChanged();
+                string edited = EditorJsonUtility.ToJson(draft);
+                Assert.DoesNotThrow(() => Drain(steps));
+                Assert.IsFalse(done.HasValue, "a partial plan made for another draft version must not be applied");
+                Assert.AreEqual(edited, EditorJsonUtility.ToJson(draft));
+                StringAssert.Contains("changed while its refinement was planned", ReadToolField<string>("draftMessage"));
+            }
+        }
+
+        [Test]
+        public void ReplacingTheMeasurementBetweenPlanningSlicesDiscardsThePlan()
+        {
+            PrepareRefinement(out var draft, 0, 4);
+            string unchanged = EditorJsonUtility.ToJson(draft);
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => { }, value => done = value))
+            {
+                for (int i = 0; i < 3; i++)
+                    Assert.IsTrue(steps.MoveNext());
+                SetToolField("prediction", new ProbeBakedPrediction.Measurement());
+                Assert.DoesNotThrow(() => Drain(steps));
+            }
+            Assert.IsFalse(done.HasValue);
+            Assert.AreEqual(unchanged, EditorJsonUtility.ToJson(draft));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ClearRejectsTheOldMeasurementsCompletionButAcceptsANewRun(bool failed)
+        {
+            PrepareRefinement(out _);
+            var old = FinishedPredictionRun();
+            CallTool("ClearPrediction");
+            CallTool("PredictionMeasured", old, failed ? UiJobOutcome.Failed : UiJobOutcome.Done,
+                failed ? new System.InvalidOperationException("the discarded run failed") : null);
+            // The same guarded entry is used by RefineSteps when it measured the bake as its first phase.
+            CallTool("TakePrediction", old);
+            Assert.IsFalse(tool.HasBakedFindings, "the completed run restored the cleared prediction");
+            Assert.IsNull(ReadToolField<object>("predictionDarkKinds"));
+            Assert.IsNull(ReadToolField<string>("bakedError"), "a cleared run must not publish its late error either");
+
+            var fresh = FinishedPredictionRun();
+            CallTool("PredictionMeasured", fresh, UiJobOutcome.Done, null);
+            Assert.IsTrue(tool.HasBakedFindings, "Clear must not prevent a later measurement from being accepted");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ResetAfterApplyingRefinementDoesNotRepublishItOrUndoTheAppliedChange(bool newBake)
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out var draft);
+            CallTool("RefineFromBake");
+            var job = UiJob.Current;
+            Assert.IsNotNull(job);
+            bool reset = false;
+            string applied = null;
+            var field = typeof(UiJob).GetField("steps", Private);
+            var steps = (IEnumerator<float>)field.GetValue(job);
+            field.SetValue(job, Interleave(steps, progress =>
+            {
+                if (progress < 1f || reset)
+                    return;
+                reset = true;
+                applied = EditorJsonUtility.ToJson(draft);
+                if (newBake)
+                    tool.OnBaked();
+                else
+                    CallTool("ClearPrediction");
+            }));
+            CollisionGenerateJobTests.Pump(job);
+            Assert.IsTrue(reset, "the context must be dropped after Apply, while the job is still running");
+            Assert.AreEqual(4, draft.probes.Count);
+            Assert.AreEqual(1, draft.probes.Count(probe => probe.origin == ProbeDraftOrigin.Moved));
+            Assert.AreEqual(applied, EditorJsonUtility.ToJson(draft), "a completed draft change remains available to Undo");
+            Assert.IsNull(ReadToolField<string>("refined"));
+            Assert.IsNull(ReadToolField<object>("refinedBefore"));
+            Assert.IsNull(ReadToolField<object>("refinedAfter"));
+            Assert.IsFalse(tool.HasBakedFindings);
+        }
+
+        [TestCase(-1)]
+        [TestCase(0)]
+        [TestCase(1)]
+        public void RefinementComparesOnlyTheDraftVersionsItChanged(int editStage)
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out var draft);
+            var geometry = new ProbeTestGeometry(Matrix4x4.identity);
+            var settings = new ProbeLayoutSettings();
+            var result = Calculation();
+            result.QualityCheck = new ProbeQualityCheck
+            {
+                Receivers = System.Array.Empty<ProbeReceiver>(), Geometry = geometry.Build(), Sources = geometry.Sources,
+                Settings = settings, Barrier = ProbeQuality.Barrier(geometry.Sources, settings),
+            };
+            tool.SetRunOutcome(b, result, 1, false, null);
+            CallTool("RefineFromBake");
+            var job = UiJob.Current;
+            Assert.IsNotNull(job);
+            bool edited = false;
+            if (editStage >= 0)
+            {
+                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity's tetrahedra";
+                InsertBeforePhase(job, phase, () =>
+                {
+                    edited = true;
+                    draft.Add(new Vector3(20f, 1f, 0f), "Room");
+                    tool.DraftChanged();
+                });
+            }
+            CollisionGenerateJobTests.Pump(job);
+            Assert.AreEqual(editStage >= 0, edited);
+            Assert.AreEqual(edited ? 5 : 4, draft.probes.Count, "four probes after refinement, then the user's addition when requested");
+            StringAssert.Contains("1 redundant probe taken out", ReadToolField<string>("refined"));
+            var before = ReadToolField<ProbeQualityReport>("refinedBefore");
+            var after = ReadToolField<ProbeQualityReport>("refinedAfter");
+            if (edited)
+            {
+                Assert.IsNull(before, "the comparison must not mix the refinement with a later edit");
+                Assert.IsNull(after);
+            }
+            else
+            {
+                Assert.IsNotNull(before, "the unchanged job must still publish its quality comparison");
+                Assert.IsNotNull(after);
+                Assert.AreEqual(5, before.Probes);
+                Assert.AreEqual(4, after.Probes);
+            }
+        }
+
+        [Test]
+        public void RefinementKeepsPinnedProbesAndOneUndoRestoresMovesDeletionsGapsAndHistory()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            var measurement = PrepareRefinement(out var draft, 0, 2);
+            draft.probes[2].pinned = true; // a pinned dark probe
+            draft.probes[4].pinned = true;
+            measurement.probes[4].error = .01f; // a pinned redundant probe
+            CallTool("JudgePrediction");
+            var gap = new ProbeBakedPrediction.Gap { from = 1, to = 4, at = new Vector3(12f, 1f, 0f), length = 6f };
+            SetToolField("gaps", new List<ProbeBakedPrediction.Gap> { gap });
+            string before = EditorJsonUtility.ToJson(draft);
+            Undo.IncrementCurrentGroup();
+            CallTool("RefineFromBake");
+            CollisionGenerateJobTests.Pump(UiJob.Current);
+            Undo.FlushUndoRecordObjects();
+            string after = EditorJsonUtility.ToJson(draft);
+            Assert.AreNotEqual(before, after);
+            Assert.AreEqual(5, draft.probes.Count, "one redundant probe out, one pinned gap probe in");
+            Assert.IsTrue(draft.probes.Single(probe => probe.position == measurement.probes[2].position).pinned);
+            Assert.IsTrue(draft.probes.Single(probe => probe.position == measurement.probes[4].position).pinned);
+            Assert.IsTrue(draft.probes.Single(probe => probe.position == gap.at).pinned);
+            Assert.AreEqual(1, draft.probes.Count(probe => probe.origin == ProbeDraftOrigin.Moved));
+            Assert.AreEqual(measurement.id, draft.predictionId);
+            CollectionAssert.Contains(draft.predictionTakenOut, 0);
+            CollectionAssert.Contains(draft.predictionTakenOut, 3);
+            CollectionAssert.Contains(draft.predictionAddedGaps, ProbeBakedRefine.GapKey(measurement, gap));
+            Undo.PerformUndo();
+            Assert.AreEqual(before, EditorJsonUtility.ToJson(draft), "one Undo restores the entire serialized draft, including its measurement history");
+            Undo.PerformRedo();
+            Assert.AreEqual(after, EditorJsonUtility.ToJson(draft));
+        }
+
+        const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+
+        T ReadToolField<T>(string name) => (T)typeof(LightProbesTool).GetField(name, Private).GetValue(tool);
+        void SetToolField(string name, object value) => typeof(LightProbesTool).GetField(name, Private).SetValue(tool, value);
+        object CallTool(string name, params object[] args) => typeof(LightProbesTool).GetMethod(name, Private).Invoke(tool, args);
+
+        ProbeBakedPrediction.Measurement PrepareRefinement(out ProbeDraft draft, params int[] darkIndices)
+        {
+            draft = Select(b);
+            var positions = new[] { new Vector3(0f, 1f, 0f), new Vector3(2f, 1f, 0f), new Vector3(0f, 2f, 3f), new Vector3(6f, 1f, 0f), new Vector3(8f, 0f, 0f) };
+            var measurement = new ProbeBakedPrediction.Measurement { neighbours = positions.Select(_ => new List<int>()).ToArray() };
+            for (int i = 0; i < positions.Length; i++)
+            {
+                draft.probes.Add(new ProbeDraftEntry { position = positions[i], generatedAt = positions[i], origin = ProbeDraftOrigin.Generated, zone = "Room" });
+                measurement.probes.Add(new ProbeBakedPrediction.Probe { index = i, position = positions[i], light = 1f, error = i == 3 ? .01f : .5f });
+            }
+            foreach (var (from, to) in new[] { (0, 1), (0, 2), (1, 2), (1, 3), (3, 4) })
+            {
+                measurement.neighbours[from].Add(to);
+                measurement.neighbours[to].Add(from);
+            }
+            if (darkIndices.Length == 0)
+                darkIndices = new[] { 0 };
+            SetToolField("prediction", measurement);
+            SetToolField("predictionDark", new HashSet<int>(darkIndices));
+            SetToolField("predictionDarkKinds", darkIndices.ToDictionary(index => index, _ => BakedProbeCheck.Darkness.Black));
+            var state = ReadToolField<object>("state");
+            state.GetType().GetField("predictRedundant").SetValue(state, ProbeBakedPrediction.RedundantError);
+            state.GetType().GetField("predictUndersampled").SetValue(state, ProbeBakedPrediction.UndersampledError);
+            state.GetType().GetField("predictGapLength").SetValue(state, ProbeBakedPrediction.GapLength);
+            tool.DraftChanged();
+            return measurement;
+        }
+
+        IEnumerator<float> RefinementSteps(ProbeDraft draft, System.Action edited, System.Action<ProbeBakedRefine.Outcome> take) =>
+            (IEnumerator<float>)CallTool("RefineSteps", draft, draft.version, ReadToolField<int>("predictionGeneration"), null, null, edited, take);
+
+        static void Drain(IEnumerator<float> steps)
+        {
+            int count = 0;
+            while (steps.MoveNext())
+                Assert.That(++count, Is.LessThan(100), "the small refinement must finish");
+        }
+
+        object FinishedPredictionRun()
+        {
+            var measuring = new ProbeBakedPrediction.Measuring(System.Array.Empty<Vector3>(), System.Array.Empty<UnityEngine.Rendering.SphericalHarmonicsL2>(), null,
+                new HashSet<int>(), Lightmapping.Tetrahedralize);
+            using (var steps = measuring.Steps())
+                Drain(steps);
+            var type = typeof(LightProbesTool).GetNestedType("PredictionRun", System.Reflection.BindingFlags.NonPublic);
+            var run = System.Activator.CreateInstance(type, true);
+            type.GetField("generation").SetValue(run, ReadToolField<int>("predictionGeneration"));
+            type.GetField("dark").SetValue(run, new Dictionary<int, BakedProbeCheck.Darkness>());
+            type.GetField("measuring").SetValue(run, measuring);
+            return run;
+        }
+
+        static IEnumerator<float> Interleave(IEnumerator<float> steps, System.Action<float> afterSlice)
+        {
+            using (steps)
+                while (steps.MoveNext())
+                {
+                    afterSlice(steps.Current);
+                    yield return steps.Current;
+                }
+        }
+
+        // A real main-thread job phase at the boundary under test, without timing a worker or changing production hooks.
+        static void InsertBeforePhase(UiJob job, string phase, System.Action action)
+        {
+            var field = typeof(UiJob).GetField("stages", Private);
+            var stages = (IList)field.GetValue(job);
+            int index = Enumerable.Range(0, stages.Count).Single(i => (string)stages[i].GetType().GetField("phase", Private).GetValue(stages[i]) == phase);
+            var interleave = new UiJob("A draft edit between the refinement's phases").AtOnce("Edit the draft", action);
+            stages.Insert(index, ((IList)field.GetValue(interleave))[0]);
         }
 
         static System.Collections.Generic.IEnumerator<float> Forever()

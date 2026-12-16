@@ -715,6 +715,65 @@ is told already to where it changes, a round per bake. The measurement is
 refused while the bake is older than a write from this tab, and warns when the
 groups that are on hold another number of probes than the bake.
 
+### Refine the draft
+
+**Refine the Draft from the Bake** does both checks' work on the draft in one
+step and one Undo step. It measures the bake first when **Measure
+Interpolation** was not run on it, then reads what the baked probes hold:
+
+* A **dark probe** (all zero or black; one only darker than its neighbours
+  counts when it stands inside geometry, otherwise it is a lit probe in a
+  shadow and stays) is moved toward the nearest lit probe Unity blends it
+  with (a probe in a shadow is one too): to the first place on the way that is outside geometry, 0.25 m a step
+  and 1.5 m at most, when the lit probe is seen from there, the place is in the
+  same room's box and no other current draft probe is within 0.5 m. Both
+  spacing and the movement limit use the draft's current positions, including
+  small edits still matched to baked probes; planned moves and deletions update
+  occupied positions. A probe inside geometry may leave its starting solid,
+  but the entire path to the candidate must cross no further wall, even when
+  the wall is thinner than a sampling step or belongs to the same mesh collider.
+  A nearby surface touching the clearance sphere is not permission to cross it.
+  Open or ambiguously enclosed rendered geometry is handled conservatively;
+  permitting an exit requires a closed source and a clear path after its first
+  outward face. A probe in the open crosses no geometry. If that neighbour gives
+  no place the next nearest is tried. With no place at all, a probe inside
+  geometry is deleted from the draft and a probe in the open stays where it is
+  and is counted in the message.
+* The **redundant probes** that can go at once are deleted, as **Take
+  Redundant Out of the Draft** does, except the neighbours of a dark probe
+  that was moved or deleted: their error was measured with that probe in
+  place, so they wait for the next bake.
+* A pinned probe is added at each **gap**, as **Add at the Gaps to the Draft**
+  does, unless the draft has a probe at that place already or a dark probe of
+  the same step is moved to within 0.5 m of it.
+
+Inside geometry means a collider at the place (a sphere of 0.05 m) and, where
+the last Calculate measured its whole set, the rendered geometry it read as
+well: a model with no collider holds a probe too. The thresholds are the ones
+set in **Interpolation**, and a room chosen there narrows the refinement to
+that room. Pinned probes and baked probes the draft does not hold are left
+alone, and what was taken from a measurement is kept with the draft, so a
+second press on the same bake changes nothing, also for a dark probe put back
+by hand where the bake had it (pin it, or bake again).
+
+Where the last Calculate measured its whole set by the common measure, the
+draft is measured the same way before and after the change and both are shown
+in a line, as a warning when more receivers have a problem or more probes are
+in colliders than before.
+
+The draft's identity and version are checked before each resumed planning
+step. An edit during planning discards the partial plan before it can read old
+indices or apply changes. An edit during the initial preparation is included
+in the new plan and drops the earlier quality comparison. Editing after the
+change also suppresses the before/after comparison. **Clear**, a new bake, or
+a different draft invalidates the old job's eventual result; it cannot bring
+cleared marks back. A change already applied remains available as one Undo step.
+
+The baked data tells where a probe is wrong, not what the light is a step
+away: a moved probe's new place is free and in sight of a lit probe, and only
+the next bake shows its light. Write the draft, bake and refine again for
+what is left, a round per bake.
+
 ## Debug view
 
 With **Project Settings → Mesh Lab → Developer → Show Debug UI** on, the result

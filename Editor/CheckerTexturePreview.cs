@@ -5,6 +5,7 @@
 // restoring everything on disable.
 
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -267,34 +268,140 @@ namespace SashaRX.UnityMeshLab
                 (component, path) => component is MeshFilter filter ? filter.sharedMesh : ((SkinnedMeshRenderer)component).sharedMesh);
         }
 
+        // One release asked for: the component, what of its overrides a preview left, and its value now.
+        sealed class PendingRelease
+        {
+            public Component component;
+            public System.Func<string, Object, bool> leaked;
+            public System.Func<Component, string, Object> valueAt;
+        }
+
+        // A release reads and writes the modifications of the component's whole outermost instance, and on an
+        // instance of a level one such PrefabUtility call can take ~100 ms. A restore of every renderer read
+        // them for each renderer and again for its mesh, so a LOD switch with a preview on held the editor for
+        // seconds there. Inside a batch the releases are gathered and run once per outermost root when the last
+        // batch ends; the objects a restore frees are destroyed after that, so a leaked override still finds
+        // the preview's own object.
+        static int releaseBatchDepth;
+        static readonly List<PendingRelease> pendingReleases = new List<PendingRelease>();
+        static readonly List<Object> destroyAfterRelease = new List<Object>();
+
+        internal struct ReleaseBatch : System.IDisposable
+        {
+            // The last batch to end runs the releases gathered, then destroys what the restores freed.
+            public void Dispose() => End();
+
+            static void End()
+            {
+                if (releaseBatchDepth == 0) return;
+                releaseBatchDepth--;
+                if (releaseBatchDepth > 0) return;
+                var releases = pendingReleases.ToArray();
+                var freed = destroyAfterRelease.ToArray();
+                pendingReleases.Clear();
+                destroyAfterRelease.Clear();
+                try
+                {
+                    ReleaseByRoot(releases);
+                }
+                finally
+                {
+                    foreach (var obj in freed.Where(o => o != null)) Object.DestroyImmediate(obj);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gathers the preview releases asked for until the returned batch is disposed (the last of nested
+        /// batches), then reads and writes each outermost prefab instance's modifications once.
+        /// </summary>
+        internal static ReleaseBatch BatchReleases()
+        {
+            releaseBatchDepth++;
+            return new ReleaseBatch();
+        }
+
+        /// <summary>Destroys a preview's temporary object once the releases of the open batch ran, at once outside one.</summary>
+        internal static void DestroyAfterRelease(Object obj)
+        {
+            if (obj == null) return;
+            if (releaseBatchDepth > 0) destroyAfterRelease.Add(obj);
+            else Object.DestroyImmediate(obj);
+        }
+
         // Rewrites the instance's overrides of one component that point at a preview object:
         // each takes the component's current value again, or is dropped where that is the source's.
         static void ReleaseOverrides(Component component, System.Func<string, Object, bool> leaked,
             System.Func<Component, string, Object> valueAt)
         {
             if (component == null || !PrefabUtility.IsPartOfPrefabInstance(component)) return;
+            var release = new PendingRelease { component = component, leaked = leaked, valueAt = valueAt };
+            if (releaseBatchDepth > 0) pendingReleases.Add(release);
+            else ReleaseByRoot(new[] { release });
+        }
+
+        static void ReleaseByRoot(PendingRelease[] releases)
+        {
+            var byRoot = new Dictionary<GameObject, List<PendingRelease>>();
+            var roots = new List<GameObject>();
+            foreach (var release in releases)
+            {
+                // A component destroyed since its release was asked for has no override left to release.
+                if (release.component == null) continue;
+                GameObject root;
+                try
+                {
+                    root = PrefabUtility.GetOutermostPrefabInstanceRoot(release.component);
+                }
+                catch (System.Exception ex)
+                {
+                    UvtLog.Warn($"[Preview] '{release.component.name}': its prefab overrides could not be checked for a preview object ({ex.Message}).");
+                    continue;
+                }
+                if (root == null) continue;
+                if (!byRoot.TryGetValue(root, out var list))
+                {
+                    list = new List<PendingRelease>();
+                    byRoot.Add(root, list);
+                    roots.Add(root);
+                }
+                list.Add(release);
+            }
+            foreach (var root in roots) ReleaseOnRoot(root, byRoot[root]);
+        }
+
+        // One read and at most one write of the root's modifications for every release under it.
+        static void ReleaseOnRoot(GameObject root, List<PendingRelease> releases)
+        {
             // A restore finishes whatever this finds: the caller still has meshes to put back.
             try
             {
+                var owners = new Dictionary<Object, List<PendingRelease>>();
+                foreach (var release in releases)
+                {
+                    var source = PrefabUtility.GetCorrespondingObjectFromSource(release.component);
+                    if (source == null) continue;
+                    if (!owners.TryGetValue(source, out var list))
+                    {
+                        list = new List<PendingRelease>();
+                        owners.Add(source, list);
+                    }
+                    list.Add(release);
+                }
+                if (owners.Count == 0) return;
                 // Read and written on the same instance, so every other modification is kept as read.
-                var root = PrefabUtility.GetOutermostPrefabInstanceRoot(component);
-                var source = PrefabUtility.GetCorrespondingObjectFromSource(component);
-                var modifications = root == null ? null : PrefabUtility.GetPropertyModifications(root);
-                if (source == null || modifications == null) return;
+                var modifications = PrefabUtility.GetPropertyModifications(root);
+                if (modifications == null) return;
                 var kept = new List<PropertyModification>(modifications.Length);
                 bool changed = false;
                 foreach (var modification in modifications)
                 {
                     // A destroyed object is never taken for the preview's own.
-                    if (modification.target == source && modification.objectReference != null
-                        && leaked(modification.propertyPath, modification.objectReference))
+                    if (modification.target != null && modification.objectReference != null
+                        && owners.TryGetValue(modification.target, out var list)
+                        && ReleaseModification(modification, list, ref changed))
                     {
-                        var restored = valueAt(component, modification.propertyPath);
-                        // Still showing the preview: its own restore did not put a value back.
-                        if (restored != null && leaked(modification.propertyPath, restored)) { kept.Add(modification); continue; }
-                        changed = true;
-                        if (restored == valueAt(source, modification.propertyPath)) continue;
-                        modification.objectReference = restored;
+                        continue;
                     }
                     kept.Add(modification);
                 }
@@ -302,8 +409,25 @@ namespace SashaRX.UnityMeshLab
             }
             catch (System.Exception ex)
             {
-                UvtLog.Warn($"[Preview] '{component.name}': its prefab overrides could not be checked for a preview object ({ex.Message}).");
+                UvtLog.Warn($"[Preview] '{root.name}': its prefab overrides could not be checked for a preview object ({ex.Message}).");
             }
+        }
+
+        // True when the modification is dropped: the component's value is its source's again.
+        static bool ReleaseModification(PropertyModification modification, List<PendingRelease> releases, ref bool changed)
+        {
+            foreach (var release in releases)
+            {
+                if (release.component == null || !release.leaked(modification.propertyPath, modification.objectReference)) continue;
+                var restored = release.valueAt(release.component, modification.propertyPath);
+                // Still showing the preview: its own restore did not put a value back.
+                if (restored != null && release.leaked(modification.propertyPath, restored)) return false;
+                changed = true;
+                if (restored == release.valueAt((Component)modification.target, modification.propertyPath)) return true;
+                modification.objectReference = restored;
+                return false;
+            }
+            return false;
         }
 
         static bool TryMaterialSlot(string propertyPath, out int slot)
@@ -440,16 +564,19 @@ namespace SashaRX.UnityMeshLab
 
         public static void Restore()
         {
-            foreach (var b in backups)
+            using (BatchReleases())
             {
-                if (b.renderer != null)
+                foreach (var b in backups)
                 {
-                    b.renderer.sharedMaterials = b.origMaterials;
-                    ReleasePreviewOverrides(b.renderer, checkerMat);
+                    if (b.renderer != null)
+                    {
+                        b.renderer.sharedMaterials = b.origMaterials;
+                        ReleasePreviewOverrides(b.renderer, checkerMat);
+                    }
+                    if (b.meshFilter != null && b.origMesh != null && b.meshFilter.sharedMesh == b.previewMesh)
+                        b.meshFilter.sharedMesh = b.origMesh;
+                    if (b.meshFilter != null) ReleasePreviewMeshOverride(b.meshFilter, b.previewMesh);
                 }
-                if (b.meshFilter != null && b.origMesh != null && b.meshFilter.sharedMesh == b.previewMesh)
-                    b.meshFilter.sharedMesh = b.origMesh;
-                if (b.meshFilter != null) ReleasePreviewMeshOverride(b.meshFilter, b.previewMesh);
             }
             backups.Clear();
             isActive = false;
