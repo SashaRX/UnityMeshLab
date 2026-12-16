@@ -328,6 +328,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AGapADarkProbeOfThePlanIsMovedBesideGetsNoProbe()
+        {
+            // The dark probe goes half a metre toward the first lit probe: a gap 0.3 m from that place is filled by it.
+            var measurement = Level(out var far);
+            var near = new ProbeBakedPrediction.Gap { from = 0, to = 1, at = new Vector3(.8f, 1f, 0f), length = 2f, difference = 1.2f };
+            var draft = Draft(measurement);
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { near, far }, null, Model, Open);
+
+            Assert.That((plan.dark.Single().to - new Vector3(.5f, 1f, 0f)).magnitude, Is.LessThan(1e-4f));
+            CollectionAssert.AreEqual(new[] { far }, plan.gaps, "the gap beside the moved probe gets none; the one far from it does");
+        }
+
+        [Test]
         public void ADarkProbeInsideGeometryWithNoPlaceIsDeletedFromTheDraft()
         {
             var measurement = Level(out _);

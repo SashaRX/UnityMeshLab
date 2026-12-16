@@ -221,7 +221,8 @@ namespace SashaRX.UnityMeshLab
         /// it. `gaps`: the gaps of the measurement to fill (already narrowed to a room if one is chosen). `inRoom`: whether a
         /// baked probe is in the room chosen (null: every room). What the draft already took from this measurement (its record)
         /// is not taken again: a dark probe moved once and put back by hand stays, and so does a gap with its probe. A gap where
-        /// the draft has a probe already (added by hand, or from a measurement of the same bake made anew) gets no second one.
+        /// the draft has a probe already (added by hand, or from a measurement of the same bake made anew) gets no second one,
+        /// and neither does a gap a dark probe of this plan is moved to within the spacing of.
         /// </summary>
         public static Plan Make(ProbeBakedPrediction.Measurement measurement, IReadOnlyDictionary<int, BakedProbeCheck.Darkness> dark, ProbeDraft draft,
             int[] draftAt, IEnumerable<ProbeBakedPrediction.Gap> gaps, Func<int, bool> inRoom, Func<Vector3, bool> solid, Func<Vector3, Vector3, bool> blocked,
@@ -258,7 +259,10 @@ namespace SashaRX.UnityMeshLab
             var given = same ? new HashSet<long>(draft.predictionAddedGaps) : new HashSet<long>();
             var open = (gaps ?? Enumerable.Empty<ProbeBakedPrediction.Gap>()).Where(gap => !given.Contains(GapKey(measurement, gap))).ToList();
             var filled = draft.IndicesAt(open.Select(gap => gap.at).ToList());
-            plan.gaps = open.Where((gap, index) => filled[index] < 0).ToList();
+            // A dark probe this plan moves to within the spacing of a gap's place fills that gap: no probe is added beside it.
+            float spacing = (settings ?? new Settings()).Spacing;
+            var movedTo = plan.dark.Where(step => step.act == DarkAct.Moved).Select(step => step.to).ToList();
+            plan.gaps = open.Where((gap, index) => filled[index] < 0 && !movedTo.Any(to => (to - gap.at).sqrMagnitude < spacing * spacing)).ToList();
             take(plan);
             yield return 1f;
         }

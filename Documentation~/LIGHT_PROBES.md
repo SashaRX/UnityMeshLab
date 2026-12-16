@@ -736,7 +736,8 @@ Interpolation** was not run on it, then reads what the baked probes hold:
   that was moved or deleted: their error was measured with that probe in
   place, so they wait for the next bake.
 * A pinned probe is added at each **gap**, as **Add at the Gaps to the Draft**
-  does, unless the draft has a probe at that place already.
+  does, unless the draft has a probe at that place already or a dark probe of
+  the same step is moved to within 0.5 m of it.
 
 Inside geometry means a collider at the place (a sphere of 0.05 m) and, where
 the last Calculate measured its whole set, the rendered geometry it read as
