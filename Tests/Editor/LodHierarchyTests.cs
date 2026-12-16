@@ -196,6 +196,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CreateByNamePutsAMeshWithoutLodsInTheOneLevelThereIs()
+        {
+            var root = Node("Crate", null);
+            var body2 = Node("Body_LOD2", root.transform, Tris(1)).GetComponent<Renderer>();
+            var handle = Node("Handle", root.transform, Tris(1)).GetComponent<Renderer>();
+
+            var lg = LodHierarchy.CreateByName(root, false, out int levels, out _, out int withoutLods);
+            Assert.AreEqual(1, levels, "a mesh without LODs joins the one level, it makes no level of its own");
+            Assert.AreEqual(0, withoutLods);
+            var lods = lg.GetLODs();
+            CollectionAssert.AreEquivalent(new[] { body2, handle }, lods[0].renderers);
+            Assert.AreEqual(0.01f, lods[0].screenRelativeTransitionHeight, 1e-6f, "a single level never culls");
+        }
+
+        [Test]
         public void CreateByNameWrapsARootHoldingPrefabInstancesWithGroupsOfTheirOwn()
         {
             // A folder of this run's own: the cleanup deletes nothing that was there before.
