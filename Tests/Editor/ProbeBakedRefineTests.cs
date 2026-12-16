@@ -1,0 +1,311 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The draft refined from a bake (ProbeBakedRefine): a measurement written by hand (places, who neighbours whom, verdicts),
+    // geometry as two functions. No bake, no scene.
+    public sealed class ProbeBakedRefineTests
+    {
+        private readonly List<ProbeDraft> drafts = new List<ProbeDraft>();
+
+        [TearDown]
+        public void DestroyDrafts()
+        {
+            foreach (var draft in drafts)
+                UnityEngine.Object.DestroyImmediate(draft);
+            drafts.Clear();
+        }
+
+        private static readonly Func<Vector3, bool> Nothing = _ => false;
+        private static readonly Func<Vector3, Vector3, bool> Open = (from, to) => false;
+
+        // Every probe kept, told with an error of a half; the pairs are neighbours both ways.
+        private static ProbeBakedPrediction.Measurement Measurement(Vector3[] positions, params (int a, int b)[] pairs)
+        {
+            var measurement = new ProbeBakedPrediction.Measurement { neighbours = positions.Select(_ => new List<int>()).ToArray() };
+            for (int i = 0; i < positions.Length; i++)
+                measurement.probes.Add(new ProbeBakedPrediction.Probe
+                {
+                    index = i, position = positions[i], light = 1f, error = .5f, verdict = ProbeBakedPrediction.Verdict.Kept,
+                });
+            foreach (var (a, b) in pairs)
+            {
+                measurement.neighbours[a].Add(b);
+                measurement.neighbours[b].Add(a);
+            }
+            return measurement;
+        }
+
+        private static Dictionary<int, BakedProbeCheck.Darkness> Dark(int index, BakedProbeCheck.Darkness kind = BakedProbeCheck.Darkness.Black) =>
+            new Dictionary<int, BakedProbeCheck.Darkness> { [index] = kind };
+
+        // A dark probe at the origin's side, a lit one two metres along x and a lit one three metres along z.
+        private static ProbeBakedPrediction.Measurement Corner(params Vector3[] more) =>
+            Measurement(new[] { new Vector3(0f, 1f, 0f), new Vector3(2f, 1f, 0f), new Vector3(0f, 1f, 3f) }.Concat(more).ToArray(), (0, 1), (0, 2), (1, 2));
+
+        private ProbeDraft Draft(ProbeBakedPrediction.Measurement measurement)
+        {
+            var draft = ProbeDraft.Create("Assets/ProbeBakedRefineTests.unity");
+            drafts.Add(draft);
+            foreach (var probe in measurement.probes)
+                draft.probes.Add(new ProbeDraftEntry
+                {
+                    position = probe.position, generatedAt = probe.position, origin = ProbeDraftOrigin.Generated, zone = "Room " + probe.index,
+                });
+            return draft;
+        }
+
+        private static int[] At(ProbeDraft draft, ProbeBakedPrediction.Measurement measurement) =>
+            draft.IndicesAt(measurement.probes.Select(probe => probe.position).ToList());
+
+        [Test]
+        public void ADarkProbeInsideGeometryMovesToTheFirstFreePlaceTowardTheNearestLitProbe()
+        {
+            var measurement = Corner();
+            // A model of 0.3 m around the probe.
+            var steps = ProbeBakedRefine.PlanDark(measurement, Dark(0), null, place => (place - new Vector3(0f, 1f, 0f)).magnitude < .3f, Open);
+
+            var step = steps.Single();
+            Assert.AreEqual(0, step.index);
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, step.act);
+            Assert.AreEqual(1, step.toward, "the nearer of the two lit probes");
+            Assert.That((step.to - new Vector3(.5f, 1f, 0f)).magnitude, Is.LessThan(1e-4f), "a quarter of a metre on it is still inside the model");
+            Assert.AreEqual(BakedProbeCheck.Darkness.Black, step.kind);
+        }
+
+        [Test]
+        public void TheFirstFreePlaceIsNotTakenWhenTheLitProbeIsNotSeenFromItAndTheNextLitProbeIsTried()
+        {
+            var measurement = Corner();
+            // A wall across x = 1: every place on the way to the first lit probe has it between.
+            Func<Vector3, Vector3, bool> wall = (from, to) => (from.x - 1f) * (to.x - 1f) < 0f;
+
+            var step = ProbeBakedRefine.PlanDark(measurement, Dark(0), null, Nothing, wall).Single();
+
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, step.act);
+            Assert.AreEqual(2, step.toward);
+            Assert.That((step.to - new Vector3(0f, 1f, .25f)).magnitude, Is.LessThan(1e-4f));
+        }
+
+        [Test]
+        public void ADarkProbeWithNoPlaceIsTakenOutInsideGeometryAndLeftOutsideIt()
+        {
+            var measurement = Corner();
+            Func<Vector3, Vector3, bool> closed = (from, to) => true;
+
+            var inside = ProbeBakedRefine.PlanDark(measurement, Dark(0), null, place => place.x < .1f && place.z < .1f, closed).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.TakenOut, inside.act);
+
+            var outside = ProbeBakedRefine.PlanDark(measurement, Dark(0), null, Nothing, closed).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Left, outside.act);
+        }
+
+        [Test]
+        public void AProbeOnlyDarkerThanItsNeighboursIsAShadowUnlessItStandsInsideGeometry()
+        {
+            var measurement = Corner();
+
+            Assert.IsEmpty(ProbeBakedRefine.PlanDark(measurement, Dark(0, BakedProbeCheck.Darkness.Darker), null, Nothing, Open));
+
+            var inside = ProbeBakedRefine.PlanDark(measurement, Dark(0, BakedProbeCheck.Darkness.Darker), null,
+                place => (place - new Vector3(0f, 1f, 0f)).magnitude < .1f, Open).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, inside.act);
+        }
+
+        [Test]
+        public void AMovedProbeKeepsItsDistanceFromTheOthersAndStaysInItsRoom()
+        {
+            // Another probe 0.3 m from the first free place toward the first lit probe, and far enough from the one toward the second.
+            var crowded = Corner(new Vector3(.25f, 1f, -.3f));
+            var step = ProbeBakedRefine.PlanDark(crowded, Dark(0), null, Nothing, Open).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, step.act);
+            Assert.AreEqual(2, step.toward, "the place toward the first lit probe is too near another probe");
+
+            // The room ends a tenth of a metre from the probe on every side: every place on the way is another room's.
+            var roomed = ProbeBakedRefine.PlanDark(Corner(), Dark(0), null, Nothing, Open, place => place.x < .1f && place.z < .1f ? 1 : 2).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Left, roomed.act);
+        }
+
+        [Test]
+        public void AProbeToKeepAndADarkNeighbourAreLeftAlone()
+        {
+            var measurement = Corner();
+            Assert.IsEmpty(ProbeBakedRefine.PlanDark(measurement, Dark(0), index => index == 0, Nothing, Open), "pinned, or not in the draft");
+
+            // Both neighbours dark too: there is no lit probe to go toward.
+            var dark = new Dictionary<int, BakedProbeCheck.Darkness>
+            {
+                [0] = BakedProbeCheck.Darkness.Black, [1] = BakedProbeCheck.Darkness.Zero, [2] = BakedProbeCheck.Darkness.Black,
+            };
+            var steps = ProbeBakedRefine.PlanDark(measurement, dark, null, Nothing, Open);
+            Assert.AreEqual(3, steps.Count);
+            Assert.IsTrue(steps.All(step => step.act == ProbeBakedRefine.DarkAct.Left));
+        }
+
+        [Test]
+        public void TwoDarkProbesAreNotMovedIntoOnePlace()
+        {
+            // Two dark probes 0.6 m apart and one lit probe four metres from both: a metre toward it their places are 0.45 m apart.
+            var measurement = Measurement(new[] { new Vector3(-.3f, 1f, 0f), new Vector3(.3f, 1f, 0f), new Vector3(0f, 1f, 4f) }, (0, 2), (1, 2));
+            var dark = new Dictionary<int, BakedProbeCheck.Darkness> { [0] = BakedProbeCheck.Darkness.Black, [1] = BakedProbeCheck.Darkness.Black };
+
+            var steps = ProbeBakedRefine.PlanDark(measurement, dark, null, Nothing, Open, null, new ProbeBakedRefine.Settings { Step = 1f });
+
+            Assert.AreEqual(2, steps.Count);
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, steps[0].act);
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Left, steps[1].act, "the place it would take is nearer than the spacing to where the first went");
+        }
+
+        // A dark probe inside a model, two redundant probes that neighbour each other, a redundant one beside the dark probe, a gap.
+        private static ProbeBakedPrediction.Measurement Level(out ProbeBakedPrediction.Gap gap)
+        {
+            var measurement = Measurement(new[]
+            {
+                new Vector3(0f, 1f, 0f), new Vector3(2f, 1f, 0f), new Vector3(0f, 1f, 3f), new Vector3(6f, 1f, 0f), new Vector3(8f, 1f, 0f),
+                new Vector3(-2f, 1f, 0f),
+            }, (0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (0, 5));
+            measurement.probes[0].verdict = ProbeBakedPrediction.Verdict.Dark;
+            foreach (int redundant in new[] { 3, 4, 5 })
+                measurement.probes[redundant].verdict = ProbeBakedPrediction.Verdict.Redundant;
+            measurement.probes[3].error = .01f;
+            measurement.probes[4].error = .02f;
+            measurement.probes[5].error = .005f;
+            gap = new ProbeBakedPrediction.Gap { from = 1, to = 2, at = new Vector3(1f, 1f, 1.5f), length = 3.6f, difference = 1.2f };
+            return measurement;
+        }
+
+        private static readonly Func<Vector3, bool> Model = place => (place - new Vector3(0f, 1f, 0f)).magnitude < .3f;
+
+        [Test]
+        public void ThePlanMovesTheDarkTakesTheRedundantThatCanGoAndFillsTheGaps()
+        {
+            var measurement = Level(out var gap);
+            var draft = Draft(measurement);
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { gap }, null, Model, Open);
+
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, plan.dark.Single().act);
+            // 5 is beside the dark probe that moves: it was measured with that probe in place. 4 is beside 3, which goes first.
+            CollectionAssert.AreEqual(new[] { 3 }, plan.redundant);
+            CollectionAssert.AreEqual(new[] { gap }, plan.gaps);
+            Assert.IsFalse(plan.Empty);
+        }
+
+        [Test]
+        public void ThePlanIsAppliedToTheDraftAndNothingIsTakenTwiceFromOneBake()
+        {
+            var measurement = Level(out var gap);
+            var draft = Draft(measurement);
+            var at = At(draft, measurement);
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, at, new[] { gap }, null, Model, Open);
+
+            var outcome = ProbeBakedRefine.Apply(draft, measurement, at, plan);
+
+            Assert.AreEqual(1, outcome.moved);
+            Assert.AreEqual(0, outcome.darkTakenOut);
+            Assert.AreEqual(1, outcome.redundant);
+            Assert.AreEqual(1, outcome.added);
+            Assert.IsTrue(outcome.Changed);
+            StringAssert.Contains("1 dark probe moved toward the light", outcome.Summary());
+            StringAssert.Contains("1 redundant probe taken out", outcome.Summary());
+            StringAssert.Contains("1 probe added at the gaps", outcome.Summary());
+
+            Assert.AreEqual(6, draft.probes.Count, "one taken out, one added");
+            var moved = draft.probes.Single(probe => probe.origin == ProbeDraftOrigin.Moved);
+            Assert.That((moved.position - new Vector3(.5f, 1f, 0f)).magnitude, Is.LessThan(1e-4f));
+            Assert.AreEqual(ProbeBakedRefine.MovedReason, moved.reason);
+            Assert.IsFalse(draft.probes.Any(probe => probe.position == new Vector3(6f, 1f, 0f)), "the redundant probe is gone");
+            CollectionAssert.Contains(draft.deleted, new Vector3(6f, 1f, 0f), "and a recalculation leaves its place empty");
+            var added = draft.probes.Single(probe => probe.origin == ProbeDraftOrigin.Added);
+            Assert.AreEqual(gap.at, added.position);
+            Assert.IsTrue(added.pinned);
+            Assert.AreEqual("Room 1", added.zone, "the room of the probe the gap starts at");
+            Assert.AreEqual(gap.AdditionReason, added.reason);
+
+            Assert.AreEqual(measurement.id, draft.predictionId);
+            CollectionAssert.AreEquivalent(new[] { 0, 3 }, draft.predictionTakenOut);
+            CollectionAssert.AreEqual(new[] { ProbeBakedRefine.GapKey(measurement, gap) }, draft.predictionAddedGaps);
+
+            // Asked again of the same bake: the dark probe is not where the bake had it, the neighbours of what went stay, the gap has its probe.
+            var again = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { gap }, null, Model, Open);
+            Assert.IsTrue(again.Empty);
+            Assert.IsEmpty(again.dark);
+        }
+
+        [Test]
+        public void ADarkProbeInsideGeometryWithNoPlaceIsDeletedFromTheDraft()
+        {
+            var measurement = Level(out _);
+            var draft = Draft(measurement);
+            var at = At(draft, measurement);
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, at, null, null, Model, (from, to) => true);
+
+            var outcome = ProbeBakedRefine.Apply(draft, measurement, at, plan);
+
+            Assert.AreEqual(1, outcome.darkTakenOut);
+            Assert.AreEqual(1, outcome.redundant);
+            Assert.AreEqual(4, draft.probes.Count);
+            Assert.IsFalse(draft.probes.Any(probe => probe.position == new Vector3(0f, 1f, 0f)));
+            StringAssert.Contains("1 dark probe inside geometry taken out", outcome.Summary());
+        }
+
+        [Test]
+        public void PinnedProbesAndProbesOfAnotherRoomStay()
+        {
+            var measurement = Level(out var gap);
+            var draft = Draft(measurement);
+            draft.probes[0].pinned = true;
+            draft.probes[3].pinned = true;
+
+            var pinned = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), null, null, Model, Open);
+            Assert.IsEmpty(pinned.dark);
+            // With the dark probe and 3 staying, the least error first: 5, then 4 (no neighbour of 5).
+            CollectionAssert.AreEqual(new[] { 5, 4 }, pinned.redundant);
+
+            draft.probes[0].pinned = false;
+            draft.probes[3].pinned = false;
+            // The room chosen holds probe 4 alone.
+            var roomed = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { gap }, index => index == 4, Model, Open);
+            Assert.IsEmpty(roomed.dark);
+            CollectionAssert.AreEqual(new[] { 4 }, roomed.redundant);
+        }
+
+        [Test]
+        public void NothingToDoSaysSoAndCountsTheDarkProbesLeft()
+        {
+            var none = new ProbeBakedRefine.Outcome(0, 0, 0, 0, 0);
+            Assert.IsFalse(none.Changed);
+            Assert.AreEqual("The bake asks for no change of the draft.", none.Summary());
+
+            var left = new ProbeBakedRefine.Outcome(0, 0, 2, 0, 0);
+            Assert.IsFalse(left.Changed);
+            StringAssert.Contains("2 dark probes have no better place near and stayed", left.Summary());
+        }
+
+        [Test]
+        public void ThePlanInStepsIsThePlanAtOnce()
+        {
+            var measurement = Level(out var gap);
+            var draft = Draft(measurement);
+            var at = At(draft, measurement);
+            ProbeBakedRefine.Plan stepped = null;
+            var planning = ProbeBakedRefine.MakeSteps(measurement, Dark(0), draft, at, new[] { gap }, null, Model, Open, null, null, made => stepped = made);
+            float last = 0f;
+            while (planning.MoveNext())
+            {
+                Assert.That(planning.Current, Is.GreaterThanOrEqualTo(last));
+                last = planning.Current;
+            }
+
+            Assert.AreEqual(1f, last);
+            var atOnce = ProbeBakedRefine.Make(measurement, Dark(0), draft, at, new[] { gap }, null, Model, Open);
+            Assert.AreEqual(atOnce.dark.Single().to, stepped.dark.Single().to);
+            CollectionAssert.AreEqual(atOnce.redundant, stepped.redundant);
+            CollectionAssert.AreEqual(atOnce.gaps, stepped.gaps);
+        }
+    }
+}

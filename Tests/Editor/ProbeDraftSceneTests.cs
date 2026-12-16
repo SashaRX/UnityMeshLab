@@ -316,6 +316,70 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(measured.GetValue(tool));
         }
 
+        // After a bake: the draft refined in one job of the tab from the bake's measurement the tab holds (here one written by
+        // hand: no bake in a test). A dark probe moves toward the lit one next to it, the redundant one goes; asked again of
+        // the same bake, nothing is taken twice.
+        [Test]
+        public void TheDraftIsRefinedFromTheBakesMeasurementInOneJob()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            const System.Reflection.BindingFlags own = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var prediction = typeof(LightProbesTool).GetField("prediction", own);
+            var darkOnes = typeof(LightProbesTool).GetField("predictionDark", own);
+            var darkKinds = typeof(LightProbesTool).GetField("predictionDarkKinds", own);
+            var refined = typeof(LightProbesTool).GetField("refined", own);
+            var refine = typeof(LightProbesTool).GetMethod("RefineFromBake", own);
+            Assert.IsNotNull(prediction);
+            Assert.IsNotNull(darkOnes);
+            Assert.IsNotNull(darkKinds);
+            Assert.IsNotNull(refined);
+            Assert.IsNotNull(refine);
+
+            var draft = Select(b);
+            var positions = new[] { new Vector3(0f, 1f, 0f), new Vector3(2f, 1f, 0f), new Vector3(0f, 1f, 3f), new Vector3(6f, 1f, 0f), new Vector3(8f, 1f, 0f) };
+            var measurement = new ProbeBakedPrediction.Measurement
+            {
+                neighbours = positions.Select(_ => new System.Collections.Generic.List<int>()).ToArray(),
+            };
+            for (int i = 0; i < positions.Length; i++)
+            {
+                draft.probes.Add(new ProbeDraftEntry { position = positions[i], generatedAt = positions[i], origin = ProbeDraftOrigin.Generated, zone = "Room" });
+                // Told by the others with an error of a half: neither redundant nor missing a probe. The fourth is redundant.
+                measurement.probes.Add(new ProbeBakedPrediction.Probe { index = i, position = positions[i], light = 1f, error = i == 3 ? .01f : .5f });
+            }
+            foreach (var (from, to) in new[] { (0, 1), (0, 2), (1, 2), (1, 3), (3, 4) })
+            {
+                measurement.neighbours[from].Add(to);
+                measurement.neighbours[to].Add(from);
+            }
+            tool.DraftChanged();
+            prediction.SetValue(tool, measurement);
+            darkOnes.SetValue(tool, new System.Collections.Generic.HashSet<int> { 0 });
+            darkKinds.SetValue(tool, new System.Collections.Generic.Dictionary<int, BakedProbeCheck.Darkness> { [0] = BakedProbeCheck.Darkness.Black });
+
+            refine.Invoke(tool, null);
+            var job = UiJob.Current;
+            Assert.IsNotNull(job, "the refinement is a job of the tab");
+            CollisionGenerateJobTests.Pump(job);
+
+            Assert.AreEqual(4, draft.probes.Count, "the redundant probe is out");
+            Assert.IsFalse(draft.probes.Any(probe => probe.position == positions[3]));
+            var moved = draft.probes.Single(probe => probe.origin == ProbeDraftOrigin.Moved);
+            // No geometry in the scene: the first place on the way to the nearer lit probe is free.
+            Assert.That((moved.position - new Vector3(.25f, 1f, 0f)).magnitude, Is.LessThan(1e-4f));
+            Assert.AreEqual(ProbeBakedRefine.MovedReason, moved.reason);
+            Assert.AreEqual(measurement.id, draft.predictionId);
+            StringAssert.Contains("1 dark probe moved toward the light", (string)refined.GetValue(tool));
+            StringAssert.Contains("1 redundant probe taken out", (string)refined.GetValue(tool));
+
+            refine.Invoke(tool, null);
+            job = UiJob.Current;
+            Assert.IsNotNull(job);
+            CollisionGenerateJobTests.Pump(job);
+            Assert.AreEqual(4, draft.probes.Count);
+            Assert.AreEqual("The bake asks for no change of the draft.", (string)refined.GetValue(tool));
+        }
+
         static System.Collections.Generic.IEnumerator<float> Forever()
         {
             while (true)

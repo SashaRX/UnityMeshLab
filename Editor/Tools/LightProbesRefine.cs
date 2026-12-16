@@ -1,0 +1,183 @@
+// LightProbesRefine.cs — After a Bake: the draft refined from what the baked probes hold, in one step (ProbeBakedRefine). One
+// button and one job of the tab: the bake is measured if it was not yet (LightProbesPrediction.cs), dark probes of the draft
+// are moved toward the light or taken out, the redundant probes that can go at once are taken out, a probe is added at each
+// gap. One Undo step. Where the last Calculate measured its whole set by the common measure (ProbeQuality), the draft is
+// measured the same way before and after, and both are shown. The scene is not changed until the draft is written.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed partial class LightProbesTool
+    {
+        const string NoDraftReason = "Take a result into the draft or open a group in it first.";
+
+        // What the last refinement did, and the draft by the common measure before and after it (null: not measured).
+        string refined;
+        ProbeQualityReport refinedBefore, refinedAfter;
+
+        // ── The settings column ──
+
+        void DrawRefineSettings(string noBake)
+        {
+            string blockedBy = noBake ?? RefineBlockedBy;
+            if (UiActions.Button("Refine the Draft from the Bake", "Measures the bake if it was not measured yet, then changes the draft in one Undo step: a dark probe "
+                    + "(black, or darker than its neighbours and inside geometry) is moved to the first free place in sight of a lit probe next to it, or taken out "
+                    + "where it stands inside geometry with no such place; the redundant probes that can go at once are taken out; a probe is added at each gap. "
+                    + "Pinned probes stay. Write the draft and bake, then refine again for what is left.", UiRole.Apply, blockedBy))
+                Later(RefineFromBake);
+            UiStatus.Note(refined);
+            if (refinedBefore != null && refinedAfter != null)
+                UiStatus.Line(ProbeResultSummary.QualityNotWorse(refinedBefore, refinedAfter) ? UiState.Ok : UiState.Warning,
+                    ProbeResultSummary.QualityChange(refinedBefore, refinedAfter),
+                    "The draft against the places of the player, the objects and the walls of the last Calculate, with the probes tetrahedralized as Unity will.");
+        }
+
+        string RefineBlockedBy
+        {
+            get
+            {
+                if (WrittenAfterBake)
+                    return WrittenAfterBakeReason;
+                return draft == null ? NoDraftReason : JobBlockedBy;
+            }
+        }
+
+        void ForgetRefinement()
+        {
+            refined = null;
+            refinedBefore = null;
+            refinedAfter = null;
+        }
+
+        // ── The job ──
+
+        // The bake's measurement when there is none yet, the draft by the common measure before, the change of the draft (in
+        // slices), the draft by the common measure after. A bake that ends meanwhile stops it, as it stops the checks.
+        void RefineFromBake()
+        {
+            var probes = LightmapSettings.lightProbes;
+            if (draft == null || prediction == null && (probes == null || probes.count == 0))
+                return;
+            bakedError = null;
+            ForgetRefinement();
+            var of = draft;
+            int version = draft.version;
+            var check = QualityHasRun ? result.QualityCheck : null;
+            var scene = draftScene;
+            ProbeQualityReport before = null, after = null;
+            ProbeBakedRefine.Outcome? done = null;
+            var job = new UiJob(ToolName);
+            var run = prediction == null ? AddPredictionPhases(job, probes) : null;
+            if (check != null)
+                AddDraftQualityPhases(job, "before", of, check, scene, () => true, value => before = value);
+            job.InSlices("Refining the draft from the bake", () => RefineSteps(of, version, run, check?.Geometry, () => before = null, value => done = value));
+            if (check != null)
+                AddDraftQualityPhases(job, "after", of, check, scene, () => before != null && done.HasValue && done.Value.Changed, value => after = value);
+            job.Then((outcome, error) =>
+            {
+                if (outcome == UiJobOutcome.Failed)
+                    bakedError = "Refinement: " + error?.Message;
+                if (!done.HasValue)
+                    return;
+                refined = done.Value.Summary();
+                refinedBefore = after != null ? before : null;
+                refinedAfter = after;
+                Repaint();
+            });
+            StartBakeCheck(job, "The refinement could not start.");
+        }
+
+        // A measure of the draft by the common measure as two phases of a job: Unity's tetrahedra and the colliders in a step on
+        // the main thread, the places and the objects on a worker. The draft's probes are read when the phase starts.
+        static void AddDraftQualityPhases(UiJob job, string when, ProbeDraft of, ProbeQualityCheck check, Scene scene, Func<bool> wanted, Action<ProbeQualityReport> take)
+        {
+            ProbeQuality.Prepared prepared = null;
+            job.InSlices($"The draft {when} the refinement: Unity's tetrahedra", () =>
+                {
+                    prepared = null;
+                    return wanted() ? PrepareDraftQuality(of.probes.Select(probe => probe.position).Distinct().ToArray(), check, scene, value => prepared = value)
+                        : Enumerable.Repeat(1f, 1).GetEnumerator();
+                })
+                .OnWorker($"The draft {when} the refinement: the places and the objects", worker =>
+                {
+                    if (prepared != null)
+                        take(ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
+                });
+        }
+
+        // ── The change of the draft ──
+
+        // In slices on the main thread (the colliders are Unity's), the draft changed in the last of them, in one Undo step.
+        // Geometry inside which a probe stands: a collider at its place, and the rendered geometry of the last Calculate where
+        // there is one (a model with no collider holds a probe as well). The gaps are the ones at the thresholds set now, of the
+        // room chosen if one is. `edited`: the draft changed since the job started, so the measure before is of other probes.
+        IEnumerator<float> RefineSteps(ProbeDraft of, int version, PredictionRun run, ProbeGeometryIndex geometry, Action edited,
+            Action<ProbeBakedRefine.Outcome> take)
+        {
+            if (run != null && run.measuring?.Result != null)
+                TakePrediction(run);
+            // Another draft loaded meanwhile: the refinement was asked for the one that was there.
+            if (!ReferenceEquals(of, draft) || prediction == null || predictionDarkKinds == null)
+                yield break;
+            if (draft.version != version)
+                edited();
+            yield return 0f;
+            if (gaps == null || PredictionThresholdsChanged)
+                JudgePrediction();
+            yield return .1f;
+            var measurement = prediction;
+            int planned = draft.version;
+            var at = draft.IndicesAt(measurement.probes.Select(probe => probe.position).ToList());
+            var inCollider = ProbeRun.ColliderTest(draftScene);
+            var zoneBoxes = DarkZoneBoxes();
+            Func<int, bool> inRoom = null;
+            if (gapRoom != null)
+            {
+                int room = gapRoom.Value.id;
+                inRoom = index => measurement.probes[index].room.id == room;
+            }
+            ProbeBakedRefine.Plan plan = null;
+            var planning = ProbeBakedRefine.MakeSteps(measurement, predictionDarkKinds, draft, at, ShownGaps().ToList(), inRoom,
+                place => inCollider(place) || geometry != null && !geometry.IsFree(place, ProbeRun.ClearanceRadius),
+                (from, to) => Walled(from, to) || geometry != null && !geometry.Visible(from, to),
+                place => BakedProbeCheck.RoomAt(place, zoneBoxes).id, null, made => plan = made);
+            while (planning.MoveNext())
+                yield return .1f + planning.Current * .8f;
+            // The window stays live between the slices: a draft edited or a bake's findings dropped meanwhile takes no plan made
+            // for what was there.
+            if (!ReferenceEquals(of, draft) || draft.version != planned || !ReferenceEquals(measurement, prediction))
+            {
+                SetDraftMessage("The draft changed while its refinement was planned: nothing was changed. Refine it again.", true);
+                yield break;
+            }
+            take(ApplyRefinement(measurement, at, plan));
+            yield return 1f;
+        }
+
+        ProbeBakedRefine.Outcome ApplyRefinement(ProbeBakedPrediction.Measurement measurement, int[] at, ProbeBakedRefine.Plan plan)
+        {
+            if (plan.Empty)
+            {
+                var none = new ProbeBakedRefine.Outcome(0, 0, plan.Count(ProbeBakedRefine.DarkAct.Left), 0, 0);
+                SetDraftMessage(none.Summary(), false);
+                return none;
+            }
+            Undo.RecordObject(draft, "Refine the draft from the bake");
+            var outcome = ProbeBakedRefine.Apply(draft, measurement, at, plan);
+            DraftChanged();
+            SetDraftMessage(outcome.Summary() + " Write the draft and bake to see the light.", false);
+            SceneView.RepaintAll();
+            return outcome;
+        }
+
+        // A collider between two places, looked for both ways: a mesh collider stops a line from its front side only.
+        static bool Walled(Vector3 from, Vector3 to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+            || Physics.Linecast(to, from, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+    }
+}
