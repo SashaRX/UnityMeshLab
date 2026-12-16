@@ -353,7 +353,9 @@ namespace SashaRX.UnityMeshLab
         private const string CentreReason = "The centre of ";
 
         // Whether a draft's probe is a moving object's centre (not a side of a leaf): it stands in the object's model on purpose.
+        // One moved by hand no longer does: where it stands now is checked as any probe's place.
         public static bool IsCentre(ProbeDraftEntry probe) => probe.purpose == ProbeCandidatePurpose.MovingCentre
+            && probe.origin == ProbeDraftOrigin.Generated
             && probe.reason != null && probe.reason.StartsWith(CentreReason, System.StringComparison.Ordinal);
     }
 }

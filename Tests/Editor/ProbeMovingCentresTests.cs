@@ -24,6 +24,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACentreMovedByHandIsNoLongerInItsObjectOnPurpose()
+        {
+            var candidate = ProbeMovingCentres.Candidate(new ProbeMovingCentre { position = Origin, name = "Door_Test" }, null);
+            var probe = new ProbeDraftEntry
+            {
+                position = candidate.position, generatedAt = candidate.position, purpose = candidate.purpose,
+                origin = ProbeDraftOrigin.Generated, reason = candidate.reason,
+            };
+            Assert.IsTrue(ProbeMovingCentres.IsCentre(probe));
+            probe.position += Vector3.right;
+            probe.origin = ProbeDraftOrigin.Moved;
+            Assert.IsFalse(ProbeMovingCentres.IsCentre(probe), "where it stands now is checked as any probe's place");
+        }
+
+        [Test]
         public void AMarkedObjectGetsOneProbeAtTheCentreOfItsMovingRenderers()
         {
             // A door: its leaf moves, its frame is baked into the lightmaps; a pane in the leaf is a moving object of its own.
