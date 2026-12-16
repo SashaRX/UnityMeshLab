@@ -1364,6 +1364,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             source = DraftFollowing(source, pendingSource, previous);
+            UnwrittenFollows(scene, previous, path);
             source.scenePath = path;
             firstWrites.Add(source);
             SetViewedDraft(views, source);
@@ -1459,6 +1460,8 @@ namespace SashaRX.UnityMeshLab
         internal void DraftChanged()
         {
             draftSelection.RemoveAll(index => index < 0 || index >= draft.probes.Count);
+            // A change of the draft is not in a group until Write (or Load Group, which calls this first) says so.
+            DraftIsNotWritten();
             // One write per editor tick, not one per drag frame.
             if (!saveScheduled)
             {
@@ -1762,6 +1765,7 @@ namespace SashaRX.UnityMeshLab
             {
                 SetDraftMessage(draft.Write(newGroupName, out var written), false);
                 DraftChanged();
+                DraftIsWritten();
                 overlapVersion = -1;
                 // The group holds the draft now: its loss is counted again.
                 writeLossVersion = -1;
@@ -1950,6 +1954,7 @@ namespace SashaRX.UnityMeshLab
             string selection = findingIndex >= 0 ? ", the dark one selected" : "";
             SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {group.name}{selection}; Write puts them back into it.", false);
             DraftChanged();
+            DraftIsWritten();
         }
 
         void DrawBakedScene(SceneView sv)
