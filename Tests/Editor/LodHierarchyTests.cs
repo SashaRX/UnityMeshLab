@@ -139,7 +139,6 @@ namespace SashaRX.UnityMeshLab.Tests
             door1.enabled = false;
             door1Node.SetActive(false);
             var handle = Node("Handle", door.transform, Tris(1)).GetComponent<Renderer>();
-            var lamp = Node("Lamp_LOD3", root.transform, Tris(1)).GetComponent<Renderer>();
             var shelf0 = Node("Shelf", root.transform, Tris(2)).GetComponent<Renderer>();
             var shelf1 = Node("Shelf_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
             var drawer = Node("Drawer", root.transform);
@@ -150,7 +149,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var lg = LodHierarchy.CreateByName(root, false, out int levels, out int removed, out int withoutLods);
             Assert.AreSame(root.GetComponent<LODGroup>(), lg);
-            Assert.AreEqual(3, levels, "LOD0, LOD1 and LOD3: gaps close up");
+            Assert.AreEqual(2, levels);
             Assert.AreEqual(2, removed);
             Assert.AreEqual(1, withoutLods);
             Assert.IsTrue(door.GetComponent<LODGroup>() == null, "the nested group is replaced");
@@ -159,9 +158,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 "a chain's unsuffixed LOD0 and a replaced group's level keep their place");
             CollectionAssert.AreEquivalent(new[] { body1, door1, shelf1, drawerFar }, lods[1].renderers);
             foreach (var lod in lods) CollectionAssert.DoesNotContain(lod.renderers, handle, "a mesh without LODs stays out");
-            CollectionAssert.AreEquivalent(new[] { lamp }, lods[2].renderers);
             CollectionAssert.DoesNotContain(lods[0].renderers, collision);
-            Assert.AreEqual(new[] { .5f, .25f, .125f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight, lods[2].screenRelativeTransitionHeight });
+            Assert.AreEqual(new[] { .5f, .25f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
             Assert.IsTrue(door1.enabled && door1Node.activeSelf, "a renderer that goes in is drawn");
             Assert.AreEqual(LODFadeMode.CrossFade, lg.fadeMode);
 
@@ -193,6 +191,263 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { body0, handle }, lods[0].renderers);
             CollectionAssert.AreEquivalent(new[] { body1, handle }, lods[1].renderers);
             CollectionAssert.AreEquivalent(new[] { body2, handle }, lods[2].renderers, "a mesh without LODs is in every level");
+        }
+
+        // Park_Bench_A as Sasha has it: a frame of three levels, two slats of two.
+        (GameObject root, Renderer[] frame, Renderer[] slat0, Renderer[] slat1) Bench()
+        {
+            var root = Node("Park_Bench_A", null);
+            var frame = new[]
+            {
+                Node("SM_PB_Frame_LOD0", root.transform, Tris(4)).GetComponent<Renderer>(),
+                Node("SM_PB_Frame_LOD1", root.transform, Tris(2)).GetComponent<Renderer>(),
+                Node("SM_PB_Frame_LOD2", root.transform, Tris(1)).GetComponent<Renderer>(),
+            };
+            var slat0 = new Renderer[2];
+            var slat1 = new Renderer[2];
+            for (int i = 0; i < 2; i++)
+            {
+                slat0[i] = Node("SM_PB_Slat_LOD0", root.transform, Tris(2)).GetComponent<Renderer>();
+                slat1[i] = Node("SM_PB_Slat_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+            }
+            return (root, frame, slat0, slat1);
+        }
+
+        [Test]
+        public void CreateByNameCarriesTheLastLodOfAShortChainIntoTheLevelsItMissesWhenAsked()
+        {
+            var (root, frame, slat0, slat1) = Bench();
+            var lg = LodHierarchy.CreateByName(root, true, out int levels, out _, out int withoutLods, out int shortChains, out int off);
+            Assert.AreEqual(3, levels);
+            Assert.AreEqual(0, withoutLods);
+            Assert.AreEqual(1, shortChains, "both slats are one chain, Slat");
+            Assert.AreEqual(0, off);
+            var lods = lg.GetLODs();
+            CollectionAssert.AreEquivalent(new[] { frame[0], slat0[0], slat0[1] }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { frame[1], slat1[0], slat1[1] }, lods[1].renderers);
+            CollectionAssert.AreEquivalent(new[] { frame[2], slat1[0], slat1[1] }, lods[2].renderers,
+                "the slats' LOD1 stays drawn at LOD2: the bench keeps its seat");
+        }
+
+        [Test]
+        public void CreateByNameLeavesAShortChainOutOfTheGroupOtherwise()
+        {
+            var (root, frame, slat0, slat1) = Bench();
+            slat0[0].enabled = false;
+            slat0[1].gameObject.SetActive(false);
+            Undo.IncrementCurrentGroup();
+            var lg = LodHierarchy.CreateByName(root, false, out int levels, out _, out int withoutLods, out int shortChains, out int off);
+            Assert.AreEqual(3, levels, "the frame keeps its three levels");
+            Assert.AreEqual(0, withoutLods);
+            Assert.AreEqual(1, shortChains);
+            Assert.AreEqual(2, off);
+            var lods = lg.GetLODs();
+            CollectionAssert.AreEquivalent(new[] { frame[0] }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { frame[1] }, lods[1].renderers);
+            CollectionAssert.AreEquivalent(new[] { frame[2] }, lods[2].renderers);
+            foreach (var r in slat0)
+                Assert.IsTrue(r.enabled && r.gameObject.activeSelf, "a short chain's first level is drawn at every distance");
+            foreach (var r in slat1) Assert.IsFalse(r.enabled, "its other levels are turned off: never drawn twice");
+
+            Undo.PerformUndo();
+            foreach (var r in slat1) Assert.IsTrue(r.enabled, "one Undo brings them back");
+        }
+
+        [Test]
+        public void CreateByNameFillsAGapInAChainFromTheLevelAboveIt()
+        {
+            var root = Node("Crate", null);
+            var frame = new[]
+            {
+                Node("Frame_LOD0", root.transform, Tris(4)).GetComponent<Renderer>(),
+                Node("Frame_LOD1", root.transform, Tris(2)).GetComponent<Renderer>(),
+                Node("Frame_LOD2", root.transform, Tris(1)).GetComponent<Renderer>(),
+            };
+            var lid0 = Node("Lid_LOD0", root.transform, Tris(2)).GetComponent<Renderer>();
+            var lid2 = Node("Lid_LOD2", root.transform, Tris(1)).GetComponent<Renderer>();
+
+            var lods = LodHierarchy.CreateByName(root, true, out _, out _, out _, out int shortChains, out _).GetLODs();
+            Assert.AreEqual(1, shortChains);
+            CollectionAssert.AreEquivalent(new[] { frame[1], lid0 }, lods[1].renderers, "the lid's LOD0 stands in for its missing LOD1");
+            CollectionAssert.AreEquivalent(new[] { frame[2], lid2 }, lods[2].renderers);
+        }
+
+        [Test]
+        public void CreateByNameKeepsEveryChainAsNamedWhenNoneIsWhole()
+        {
+            var root = Node("Shed", null);
+            var a = new[] { Node("A_LOD0", root.transform, Tris(2)).GetComponent<Renderer>(), Node("A_LOD1", root.transform, Tris(1)).GetComponent<Renderer>() };
+            var b = new[] { Node("B_LOD0", root.transform, Tris(2)).GetComponent<Renderer>(), Node("B_LOD2", root.transform, Tris(1)).GetComponent<Renderer>() };
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out _, out _, out int off).GetLODs();
+            Assert.AreEqual(3, levels, "nothing left out: there would be no group");
+            Assert.AreEqual(0, off);
+            CollectionAssert.AreEquivalent(new[] { a[0], b[0] }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { a[1] }, lods[1].renderers);
+            CollectionAssert.AreEquivalent(new[] { b[1] }, lods[2].renderers);
+        }
+
+        [Test]
+        public void CreateByNameTakesAReplacedGroupAsOneChain()
+        {
+            var root = Node("Desk", null);
+            var top0 = Node("Top_LOD0", root.transform, Tris(2)).GetComponent<Renderer>();
+            var top1 = Node("Top_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+            var drawer = Node("Drawer", root.transform);
+            var near = Node("Near", drawer.transform, Tris(2)).GetComponent<Renderer>();
+            var far = Node("Far", drawer.transform, Tris(1)).GetComponent<Renderer>();
+            drawer.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { near }), new LOD(.2f, new[] { far }) });
+
+            var lg = LodHierarchy.CreateByName(root, false, out int levels, out _, out _, out int shortChains, out int off);
+            Assert.AreEqual(2, levels);
+            Assert.AreEqual(0, shortChains, "Near and Far are the drawer group's two levels, one whole chain");
+            Assert.AreEqual(0, off);
+            var lods = lg.GetLODs();
+            CollectionAssert.AreEquivalent(new[] { top0, near }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { top1, far }, lods[1].renderers);
+        }
+
+        [Test]
+        public void CreateByNameKeepsAReplacedGroupOfMixedNamesAsOneChain()
+        {
+            var root = Node("Cabinet", null);
+            var body = new[]
+            {
+                Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>(),
+                Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>(),
+            };
+            var door = Node("Door", root.transform);
+            var door0 = Node("Door_LOD0", door.transform, Tris(2)).GetComponent<Renderer>();
+            var doorFar = Node("DoorFar", door.transform, Tris(1)).GetComponent<Renderer>();
+            door.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { door0 }), new LOD(.2f, new[] { doorFar }) });
+
+            foreach (bool everyLevel in new[] { false, true })
+            {
+                var lods = LodHierarchy.CreateByName(root, everyLevel, out _, out _, out _, out int shortChains, out int off).GetLODs();
+                Assert.AreEqual(0, shortChains, "Door_LOD0 and DoorFar are the door group's two levels");
+                Assert.AreEqual(0, off);
+                CollectionAssert.AreEquivalent(new[] { body[0], door0 }, lods[0].renderers);
+                CollectionAssert.AreEquivalent(new[] { body[1], doorFar }, lods[1].renderers);
+                door.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { door0 }), new LOD(.2f, new[] { doorFar }) });
+            }
+        }
+
+        [Test]
+        public void CreateByNameKeepsChainsOfTheSameNameInTwoReplacedGroupsApart()
+        {
+            var root = Node("Yard", null);
+            for (int i = 0; i < 4; i++) Node("Frame_LOD" + i, root.transform, Tris(1));
+            var a = Node("A", root.transform);
+            var a0 = Node("Body_LOD0", a.transform, Tris(2)).GetComponent<Renderer>();
+            var a1 = Node("Body_LOD1", a.transform, Tris(1)).GetComponent<Renderer>();
+            a.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { a0 }), new LOD(.2f, new[] { a1 }) });
+            var b = Node("B", root.transform);
+            var b1 = Node("Body_LOD1", b.transform, Tris(2)).GetComponent<Renderer>();
+            var b2 = Node("Body_LOD2", b.transform, Tris(1)).GetComponent<Renderer>();
+            b.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { b1 }), new LOD(.2f, new[] { b2 }) });
+
+            LodHierarchy.CreateByName(root, false, out _, out _, out _, out int shortChains, out int off);
+            Assert.AreEqual(2, shortChains, "A's Body and B's Body are two chains");
+            Assert.AreEqual(2, off);
+            Assert.IsTrue(a0.enabled && !a1.enabled, "A keeps its LOD0");
+            Assert.IsTrue(b1.enabled && !b2.enabled, "B keeps its own first level, LOD1");
+        }
+
+        [Test]
+        public void CreateByNameJoinsAChainAcrossLevelContainers()
+        {
+            var root = Node("Bench", null);
+            var near = Node("LOD0", root.transform);
+            var far = Node("LOD1", root.transform);
+            var frame0 = Node("Frame_LOD0", near.transform, Tris(2)).GetComponent<Renderer>();
+            var frame1 = Node("Frame_LOD1", far.transform, Tris(1)).GetComponent<Renderer>();
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out _, out int shortChains, out _).GetLODs();
+            Assert.AreEqual(2, levels);
+            Assert.AreEqual(0, shortChains, "Frame under LOD0 and under LOD1 is one chain");
+            CollectionAssert.AreEqual(new[] { frame0 }, lods[0].renderers);
+            CollectionAssert.AreEqual(new[] { frame1 }, lods[1].renderers);
+        }
+
+        [Test]
+        public void CreateByNameKeepsAMixedGroupsOwnLevelsOverItsNames()
+        {
+            var root = Node("Hut", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(2)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+            var door = Node("Door", root.transform);
+            var near = Node("Door_LOD2", door.transform, Tris(2)).GetComponent<Renderer>();
+            var far = Node("DoorFar", door.transform, Tris(1)).GetComponent<Renderer>();
+            door.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { near }), new LOD(.2f, new[] { far }) });
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out _).GetLODs();
+            Assert.AreEqual(2, levels, "the door group's levels, not Door_LOD2's name");
+            CollectionAssert.AreEquivalent(new[] { body0, near }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { body1, far }, lods[1].renderers);
+        }
+
+        [Test]
+        public void CreateByNameTakesARenderersOwnGroupAsItsOwner()
+        {
+            var root = Node("Gate", null);
+            var frame = new Renderer[3];
+            for (int i = 0; i < 3; i++) frame[i] = Node("Frame_LOD" + i, root.transform, Tris(1)).GetComponent<Renderer>();
+            var body0Node = Node("Body_LOD0", root.transform, Tris(2));
+            var body0 = body0Node.GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", body0Node.transform, Tris(1)).GetComponent<Renderer>();
+            body0Node.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.2f, new[] { body1 }) });
+
+            LodHierarchy.CreateByName(root, false, out _, out _, out _, out int shortChains, out int off);
+            Assert.AreEqual(1, shortChains, "Body_LOD0 and its child Body_LOD1 are one chain");
+            Assert.AreEqual(1, off);
+            Assert.IsTrue(body0.enabled && !body1.enabled);
+        }
+
+        [Test]
+        public void CreateByNameKeepsTheOwnerOfTheSelectedRootsRendererInsideTheSelection()
+        {
+            var yard = Node("Yard", null);
+            var root = Node("Body", yard.transform, Tris(2));
+            var body0 = root.GetComponent<Renderer>();
+            yard.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { body0 }) });
+            var body1 = Node("Body_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+            for (int i = 0; i < 3; i++) Node("Frame_LOD" + i, root.transform, Tris(1));
+
+            LodHierarchy.CreateByName(root, false, out _, out _, out _, out int shortChains, out int off);
+            Assert.AreEqual(1, shortChains, "Body and its child Body_LOD1 are one chain, not the parent group's");
+            Assert.AreEqual(1, off);
+            Assert.IsTrue(body0.enabled && !body1.enabled);
+        }
+
+        [Test]
+        public void CreateByNameMatchesAnUnsuffixedLod0WhateverItsCase()
+        {
+            var root = Node("Bin", null);
+            var body0 = Node("body", root.transform, Tris(2)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out int withoutLods).GetLODs();
+            Assert.AreEqual(2, levels);
+            Assert.AreEqual(0, withoutLods, "body is Body_LOD1's LOD0");
+            CollectionAssert.AreEqual(new[] { body0 }, lods[0].renderers);
+            CollectionAssert.AreEqual(new[] { body1 }, lods[1].renderers);
+        }
+
+        [Test]
+        public void CreateByNameClosesGapsEveryChainShares()
+        {
+            var root = Node("Lamp", null);
+            var shade0 = Node("Shade_LOD0", root.transform, Tris(2)).GetComponent<Renderer>();
+            var shade3 = Node("Shade_LOD3", root.transform, Tris(1)).GetComponent<Renderer>();
+            var post0 = Node("Post_LOD0", root.transform, Tris(2)).GetComponent<Renderer>();
+            var post3 = Node("Post_LOD3", root.transform, Tris(1)).GetComponent<Renderer>();
+
+            var lg = LodHierarchy.CreateByName(root, false, out int levels, out _, out _, out int shortChains, out _);
+            Assert.AreEqual(2, levels, "LOD0 and LOD3: gaps close up");
+            Assert.AreEqual(0, shortChains, "no chain misses a level the group has");
+            var lods = lg.GetLODs();
+            CollectionAssert.AreEquivalent(new[] { shade0, post0 }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { shade3, post3 }, lods[1].renderers);
         }
 
         [Test]
