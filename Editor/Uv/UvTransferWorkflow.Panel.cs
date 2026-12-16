@@ -286,11 +286,11 @@ namespace SashaRX.UnityMeshLab
         {
             bool everyLevel = AddLodGroupOptions.NoLodsInEveryLevel;
             var lodGroup = LodHierarchy.CreateByName(selected, everyLevel, out int levels, out int removed, out int withoutLods,
-                out int shortChains, out int turnedOff);
+                out int shortChains, out int chainsLeftOut, out int turnedOff);
             if (lodGroup == null) return;
             UvtLog.Info($"[Setup] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
                 (removed > 0 ? $", {removed} LODGroup(s) below replaced" : "") +
-                AddLodGroupOptions.Words(withoutLods, shortChains, turnedOff, everyLevel) + ".");
+                AddLodGroupOptions.Words(withoutLods, shortChains, chainsLeftOut, turnedOff, everyLevel) + ".");
             ctx.Refresh(lodGroup);
             OnRefresh();
             RequestRepaint?.Invoke();

@@ -50,6 +50,7 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var level in plan.levels.Values) CollectionAssert.DoesNotContain(level, "Bolt");
             CollectionAssert.AreEquivalent(new[] { "SlatA1", "SlatB1" }, plan.turnedOff);
             Assert.AreEqual(2, plan.shortChains);
+            Assert.AreEqual(1, plan.chainsLeftOut);
         }
 
         [Test]
@@ -110,6 +111,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "B2" }, plan.levels[2]);
             Assert.IsEmpty(plan.leftOut);
             Assert.IsEmpty(plan.turnedOff);
+            Assert.AreEqual(2, plan.shortChains);
+            Assert.AreEqual(0, plan.chainsLeftOut, "the log must not say they were left out");
         }
 
         [Test]

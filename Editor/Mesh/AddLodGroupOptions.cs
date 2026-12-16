@@ -40,14 +40,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The log's words for the meshes with fewer LODs than a new group: "" for none.</summary>
-        internal static string Words(int withoutLods, int shortChains, int turnedOff, bool inEveryLevel)
+        internal static string Words(int withoutLods, int shortChains, int chainsLeftOut, int turnedOff, bool inEveryLevel)
         {
             string words = "";
             if (withoutLods > 0)
                 words += $", {withoutLods} mesh(es) without LODs " + (inEveryLevel ? "put in every level" : "left out");
             if (shortChains == 0) return words;
             string off = turnedOff > 0 ? $" ({turnedOff} lower LOD renderer(s) turned off)" : "";
-            string fate = inEveryLevel ? "carried into the levels they miss" : "left out" + off;
+            string fate = "carried into the levels they miss";
+            if (!inEveryLevel) fate = chainsLeftOut > 0 ? "left out" + off : "kept at their own levels (no chain is whole)";
             return words + $", {shortChains} LOD chain(s) shorter than the group " + fate;
         }
     }

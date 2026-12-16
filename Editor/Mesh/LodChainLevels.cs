@@ -17,6 +17,8 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<T> leftOut = new List<T>();
             /// <summary>Items of a short chain left out past its first level: turned off, so the chain is not drawn twice.</summary>
             internal readonly List<T> turnedOff = new List<T>();
+            /// <summary>Short chains left out of the group (0 when none is whole and all keep their levels).</summary>
+            internal int chainsLeftOut;
             /// <summary>Chains shorter than the group, meshes without LODs included.</summary>
             internal int shortChains;
             /// <summary>Of those, meshes without LODs of their own.</summary>
@@ -94,6 +96,7 @@ namespace SashaRX.UnityMeshLab
         static void LeaveOut<T>(Plan<T> plan, SortedDictionary<int, List<T>> chain)
         {
             var kept = chain[FirstIndex(chain)];
+            plan.chainsLeftOut++;
             plan.leftOut.AddRange(kept);
             var off = chain.Values.SelectMany(items => items).Where(item => !kept.Contains(item) && !plan.turnedOff.Contains(item));
             plan.turnedOff.AddRange(off.Distinct());

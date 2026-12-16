@@ -156,15 +156,21 @@ namespace SashaRX.UnityMeshLab
         /// nothing changed, when there is no renderer.
         /// </summary>
         internal static LODGroup CreateByName(GameObject root, bool noLodsInEveryLevel, out int levels, out int removedGroups,
-            out int withoutLods) => CreateByName(root, noLodsInEveryLevel, out levels, out removedGroups, out withoutLods, out _, out _);
+            out int withoutLods) => CreateByName(root, noLodsInEveryLevel, out levels, out removedGroups, out withoutLods, out _, out _, out _);
+
+        /// <inheritdoc cref="CreateByName(GameObject, bool, out int, out int, out int)"/>
+        internal static LODGroup CreateByName(GameObject root, bool noLodsInEveryLevel, out int levels, out int removedGroups,
+            out int withoutLods, out int shortChains, out int turnedOff) =>
+            CreateByName(root, noLodsInEveryLevel, out levels, out removedGroups, out withoutLods, out shortChains, out _, out turnedOff);
 
         /// <inheritdoc cref="CreateByName(GameObject, bool, out int, out int, out int)"/>
         /// <param name="shortChains">LOD chains shorter than the group (meshes without LODs not counted).</param>
+        /// <param name="chainsLeftOut">Of those, the ones left out of the group (0 when they kept their levels).</param>
         /// <param name="turnedOff">Renderers of short chains left out that were turned off.</param>
         internal static LODGroup CreateByName(GameObject root, bool noLodsInEveryLevel, out int levels, out int removedGroups,
-            out int withoutLods, out int shortChains, out int turnedOff)
+            out int withoutLods, out int shortChains, out int chainsLeftOut, out int turnedOff)
         {
-            levels = removedGroups = withoutLods = shortChains = turnedOff = 0;
+            levels = removedGroups = withoutLods = shortChains = chainsLeftOut = turnedOff = 0;
             if (root == null) return null;
             var colSet = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(root.transform));
             var renderers = new List<Renderer>();
@@ -176,6 +182,7 @@ namespace SashaRX.UnityMeshLab
             var byIndex = plan.levels;
             withoutLods = plan.withoutLods;
             shortChains = plan.shortChains - plan.withoutLods;
+            chainsLeftOut = plan.chainsLeftOut;
             turnedOff = plan.turnedOff.Count;
             if (byIndex.Count == 0) return null;
 
@@ -237,7 +244,7 @@ namespace SashaRX.UnityMeshLab
             var nestedLevels = NestedLevels(root, nestedGroup);
             // Names of LOD chains by parent: an unsuffixed Body beside Body_LOD1 is its LOD0.
             var named = new HashSet<(Transform, string)>(renderers.Where(r => IsLodNamed(r, root))
-                .Select(r => (r.transform.parent, MeshNaming.GroupKey(r.gameObject.name))));
+                .Select(r => (r.transform.parent, MeshNaming.GroupKey(r.gameObject.name))), new OwnerNameComparer());
             // A replaced group whose renderers are not all named _LOD{N} (Door_LOD0 beside DoorFar) is one chain:
             // its names cannot say which renderers stand for one another.
             var groupIsChain = new HashSet<LODGroup>(nestedGroup.Where(kv => !IsLodNamed(kv.Key, root)).Select(kv => kv.Value));
@@ -253,10 +260,12 @@ namespace SashaRX.UnityMeshLab
                 string key = MeshNaming.GroupKey(r.gameObject.name);
                 nestedGroup.TryGetValue(r, out var g);
                 var byName = (OwnerOf(r.transform, root.transform), key);
-                if (IsLodNamed(r, root))
+                if (groupIsChain.Contains(g))
+                    AddAt(ChainOf(chains, chainByGroup, g), nestedLevels[r], r); // the replaced group's own levels
+                else if (IsLodNamed(r, root))
                 {
                     MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod);
-                    Add(groupIsChain.Contains(g) ? ChainOf(chains, chainByGroup, g) : ChainOf(chains, chainByName, byName), lod, r);
+                    Add(ChainOf(chains, chainByName, byName), lod, r);
                 }
                 else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
                     AddAt(ChainOf(chains, chainByGroup, g), at, r);
@@ -284,12 +293,13 @@ namespace SashaRX.UnityMeshLab
             foreach (int i in levels) Add(chain, i, r);
         }
 
-        // The object a renderer's LOD chain belongs to: the nearest prefab instance or LODGroup between it and
-        // the root (a model of its own put under the root), else the root.
+        // The object a renderer's LOD chain belongs to: its own object when that holds a LODGroup, else the
+        // nearest prefab instance or LODGroup between it and the root (a model of its own under the root), else the root.
         static Transform OwnerOf(Transform t, Transform root)
         {
+            if (t != root && t.GetComponent<LODGroup>() != null) return t;
             for (var p = t.parent; p != null && p != root; p = p.parent)
-                if (PrefabUtility.IsOutermostPrefabInstanceRoot(p.gameObject) || p.GetComponent<LODGroup>() != null) return p;
+                if (PrefabUtility.IsAnyPrefabInstanceRoot(p.gameObject) || p.GetComponent<LODGroup>() != null) return p;
             return root;
         }
 

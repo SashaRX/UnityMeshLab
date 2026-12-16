@@ -370,6 +370,54 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CreateByNameKeepsAMixedGroupsOwnLevelsOverItsNames()
+        {
+            var root = Node("Hut", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(2)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+            var door = Node("Door", root.transform);
+            var near = Node("Door_LOD2", door.transform, Tris(2)).GetComponent<Renderer>();
+            var far = Node("DoorFar", door.transform, Tris(1)).GetComponent<Renderer>();
+            door.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { near }), new LOD(.2f, new[] { far }) });
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out _).GetLODs();
+            Assert.AreEqual(2, levels, "the door group's levels, not Door_LOD2's name");
+            CollectionAssert.AreEquivalent(new[] { body0, near }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { body1, far }, lods[1].renderers);
+        }
+
+        [Test]
+        public void CreateByNameTakesARenderersOwnGroupAsItsOwner()
+        {
+            var root = Node("Gate", null);
+            var frame = new Renderer[3];
+            for (int i = 0; i < 3; i++) frame[i] = Node("Frame_LOD" + i, root.transform, Tris(1)).GetComponent<Renderer>();
+            var body0Node = Node("Body_LOD0", root.transform, Tris(2));
+            var body0 = body0Node.GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", body0Node.transform, Tris(1)).GetComponent<Renderer>();
+            body0Node.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.2f, new[] { body1 }) });
+
+            LodHierarchy.CreateByName(root, false, out _, out _, out _, out int shortChains, out int off);
+            Assert.AreEqual(1, shortChains, "Body_LOD0 and its child Body_LOD1 are one chain");
+            Assert.AreEqual(1, off);
+            Assert.IsTrue(body0.enabled && !body1.enabled);
+        }
+
+        [Test]
+        public void CreateByNameMatchesAnUnsuffixedLod0WhateverItsCase()
+        {
+            var root = Node("Bin", null);
+            var body0 = Node("body", root.transform, Tris(2)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out int withoutLods).GetLODs();
+            Assert.AreEqual(2, levels);
+            Assert.AreEqual(0, withoutLods, "body is Body_LOD1's LOD0");
+            CollectionAssert.AreEqual(new[] { body0 }, lods[0].renderers);
+            CollectionAssert.AreEqual(new[] { body1 }, lods[1].renderers);
+        }
+
+        [Test]
         public void CreateByNameClosesGapsEveryChainShares()
         {
             var root = Node("Lamp", null);
