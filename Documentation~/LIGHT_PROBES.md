@@ -488,7 +488,9 @@ merges a probe into another closer than 0.6 m with nothing between the two (an
 open-space probe beside a room's, two probes of rooms calculated one after
 another), and moves a probe that stands in a collider to the nearest free place,
 up to half a metre away. Of a close pair the probe that fills space goes before
-one at a corner or a prop. Probes at openings, probes the draft keeps, the sides
+one at a corner or a prop, and a probe another was merged into stays, so no
+probe ends up standing for a place further away than a merge goes. Probes at
+openings, probes the draft keeps, the sides
 of moving leaves and probes placed by hand are never touched, and two probes of
 the open space are left to its own optimizer. The set is then measured again: a
 place of the player or an object that passed before and fails after takes back

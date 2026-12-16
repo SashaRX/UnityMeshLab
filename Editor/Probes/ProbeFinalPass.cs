@@ -120,30 +120,54 @@ namespace SashaRX.UnityMeshLab
         public static List<Change> Plan(IReadOnlyList<Probe> probes, Func<Vector3, bool> solid, Func<Probe, Vector3, bool> free,
             Func<Vector3, Vector3, bool> separated, Settings settings = null, CancellationToken cancel = default, Func<Vector3, float[]> surroundings = null)
         {
-            var rules = settings ?? new Settings();
             var changes = new List<Change>();
+            using (var planning = PlanSteps(probes, solid, free, separated, settings, cancel, changes, surroundings))
+            {
+                while (planning.MoveNext())
+                {
+                    // Run to its end: the changes are in the list.
+                }
+            }
+            return changes;
+        }
+
+        // The same in steps, for a caller that must not hold the editor (the questions of geometry are the caller's and may be
+        // slow): a probe looked at or a close pair a step, the changes added to `changes` as they are found. Yields their count.
+        internal static IEnumerator<int> PlanSteps(IReadOnlyList<Probe> probes, Func<Vector3, bool> solid, Func<Probe, Vector3, bool> free,
+            Func<Vector3, Vector3, bool> separated, Settings settings, CancellationToken cancel, List<Change> changes, Func<Vector3, float[]> surroundings = null)
+        {
+            var rules = settings ?? new Settings();
             var at = probes.Select(probe => probe.position).ToArray();
             var cells = new Cells(rules.MergeDistance, at);
             var moved = new HashSet<int>();
             if (solid != null && free != null)
-                PlanMoves(probes, at, cells, moved, solid, free, rules, changes, cancel);
-            PlanMerges(probes, at, cells, moved, separated, rules, changes, cancel, free, surroundings);
-            return changes;
-        }
-
-        private static void PlanMoves(IReadOnlyList<Probe> probes, Vector3[] at, Cells cells, HashSet<int> moved, Func<Vector3, bool> solid,
-            Func<Probe, Vector3, bool> free, Settings rules, List<Change> changes, CancellationToken cancel)
-        {
-            for (int i = 0; i < probes.Count; i++)
+                for (int i = 0; i < probes.Count; i++)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if (probes[i].candidate != null && solid(at[i]) && PlanMove(probes[i], i, at, cells, free, rules, changes))
+                        moved.Add(i);
+                    yield return changes.Count;
+                }
+            var merges = new Merges(probes, at, cells, free, separated, surroundings, rules);
+            foreach (var (_, first, second) in ClosePairs(probes, at, cells, moved, rules, cancel))
             {
                 cancel.ThrowIfCancellationRequested();
-                if (probes[i].candidate == null || !solid(at[i]) || !TryPlace(probes[i], i, at, cells, free, rules, out var to))
-                    continue;
-                changes.Add(new Change { candidate = probes[i].candidate, from = at[i], to = to });
-                cells.Move(i, at[i], to);
-                at[i] = to;
-                moved.Add(i);
+                var merge = merges.Plan(first, second);
+                if (merge != null)
+                    changes.Add(merge);
+                yield return changes.Count;
             }
+        }
+
+        // A probe in a collider that may move, to the nearest free place around it.
+        private static bool PlanMove(Probe probe, int index, Vector3[] at, Cells cells, Func<Probe, Vector3, bool> free, Settings rules, List<Change> changes)
+        {
+            if (!TryPlace(probe, index, at, cells, free, rules, out var to))
+                return false;
+            changes.Add(new Change { candidate = probe.candidate, from = at[index], to = to });
+            cells.Move(index, at[index], to);
+            at[index] = to;
+            return true;
         }
 
         // The nearest free place around a probe in a collider that crowds no other probe.
@@ -160,81 +184,109 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        private static void PlanMerges(IReadOnlyList<Probe> probes, Vector3[] at, Cells cells, HashSet<int> moved, Func<Vector3, Vector3, bool> separated,
-            Settings rules, List<Change> changes, CancellationToken cancel, Func<Probe, Vector3, bool> free = null, Func<Vector3, float[]> surroundings = null)
+        // The merges of a plan as its close pairs are looked at, the closest first: which probes went, which took one, which moved
+        // towards the one it took.
+        private sealed class Merges
         {
-            // A place is read once, and only of a probe in a close pair.
-            var read = new Dictionary<int, float[]>();
-            float[] Around(int index)
-            {
-                if (surroundings == null)
-                    return null;
-                if (!read.TryGetValue(index, out var around))
-                    read[index] = around = surroundings(at[index]);
-                return around;
-            }
-            float WeightOf(int index) => probes[index].candidate == null ? ProbeWeights.Fixed
-                : ProbeWeights.Weight(probes[index].candidate.purpose, Around(index));
+            private readonly IReadOnlyList<Probe> _probes;
+            private readonly Vector3[] _at;
+            private readonly Cells _cells;
+            private readonly Func<Probe, Vector3, bool> _free;
+            private readonly Func<Vector3, Vector3, bool> _separated;
+            private readonly Func<Vector3, float[]> _surroundings;
+            private readonly Settings _rules;
             // A probe goes once, and a probe another was merged into stays: no chain of merges takes a probe's light further
             // than the merge distance.
-            var gone = new HashSet<int>();
-            var kept = new HashSet<int>();
+            private readonly HashSet<int> _gone = new HashSet<int>();
+            private readonly HashSet<int> _kept = new HashSet<int>();
             // A probe moves towards one it took at most once, only while it has taken no other, and takes none after: each
             // change is then taken back on its own, to where its probe stood.
-            var shifted = new HashSet<int>();
-            foreach (var (_, first, second) in ClosePairs(probes, at, cells, moved, rules, cancel))
+            private readonly HashSet<int> _shifted = new HashSet<int>();
+            // A place is read once, and only of a probe in a close pair.
+            private readonly Dictionary<int, float[]> _read = new Dictionary<int, float[]>();
+
+            public Merges(IReadOnlyList<Probe> probes, Vector3[] at, Cells cells, Func<Probe, Vector3, bool> free, Func<Vector3, Vector3, bool> separated,
+                Func<Vector3, float[]> surroundings, Settings rules)
             {
-                if (gone.Contains(first) || gone.Contains(second) || shifted.Contains(first) || shifted.Contains(second) || (separated != null && separated(at[first], at[second])))
-                    continue;
-                int goes = Goes(probes, first, second);
+                _probes = probes;
+                _at = at;
+                _cells = cells;
+                _free = free;
+                _separated = separated;
+                _surroundings = surroundings;
+                _rules = rules;
+            }
+
+            private float[] Around(int index)
+            {
+                if (!_read.TryGetValue(index, out var around))
+                    _read[index] = around = _surroundings(_at[index]);
+                return around;
+            }
+
+            // A close pair: one of the two goes into the other, the merge returned; null when one is gone or moved towards one
+            // it took already, the one to go may not or something stands between them. With the places read (two probes that
+            // may go) the lighter goes (ProbeWeights), and of two of a like weight on a straight run the one that stays stands
+            // between them; else the ranks decide (Goes) and none moves.
+            public Change Plan(int first, int second)
+            {
+                if (_gone.Contains(first) || _gone.Contains(second) || _shifted.Contains(first) || _shifted.Contains(second))
+                    return null;
+                bool weighed = _surroundings != null && _probes[first].candidate != null && _probes[second].candidate != null;
+                int goes = Goes(_probes, first, second, _kept);
+                // By the ranks alone a pair whose probe may not go is asked nothing more; a weight may still pick the other.
+                if ((goes < 0 && !weighed) || (_separated != null && _separated(_at[first], _at[second])))
+                    return null;
                 float firstWeight = 1f, secondWeight = 1f;
-                if (surroundings != null && probes[first].candidate != null && probes[second].candidate != null)
+                if (weighed)
                 {
-                    firstWeight = WeightOf(first);
-                    secondWeight = WeightOf(second);
-                    // The lighter goes; a probe that never goes (at a place of its purpose) is not given up for any weight.
+                    firstWeight = ProbeWeights.Weight(_probes[first].candidate.purpose, Around(first));
+                    secondWeight = ProbeWeights.Weight(_probes[second].candidate.purpose, Around(second));
+                    // A probe that never goes (at a place of its purpose) is not given up for any weight.
                     if (float.IsInfinity(firstWeight) && float.IsInfinity(secondWeight))
-                        continue;
+                        return null;
+                    // The lighter goes, unless another was merged into it: it stays then, and so does the heavier.
                     if (firstWeight < secondWeight || secondWeight < firstWeight)
+                    {
                         goes = ProbeWeights.FirstGoes(firstWeight, secondWeight) ? first : second;
+                        if (_kept.Contains(goes))
+                            goes = -1;
+                    }
+                    if (goes < 0)
+                        return null;
                 }
                 int stays = goes == first ? second : first;
-                if (kept.Contains(goes))
-                    continue;
-                gone.Add(goes);
-                bool tookAnother = !kept.Add(stays);
-                var merge = new Change { candidate = probes[goes].candidate, from = at[goes], to = at[stays], merged = true };
-                changes.Add(merge);
-                if (surroundings == null || free == null || probes[stays].candidate == null || tookAnother)
-                    continue;
+                _gone.Add(goes);
+                bool tookAnother = !_kept.Add(stays);
+                var merge = new Change { candidate = _probes[goes].candidate, from = _at[goes], to = _at[stays], merged = true };
+                if (!weighed || _free == null || tookAnother)
+                    return merge;
                 float change = ProbeWeights.Change(Around(first), Around(second));
-                var place = ProbeWeights.Place(at[stays], stays == first ? firstWeight : secondWeight, at[goes], goes == first ? firstWeight : secondWeight, change);
-                if (MayStand(probes, at, cells, gone, stays, goes, place, free, separated, rules))
-                {
-                    Shift(merge, probes[stays].candidate, stays, place, at, cells);
-                    shifted.Add(stays);
-                }
+                var place = ProbeWeights.Place(_at[stays], stays == first ? firstWeight : secondWeight, _at[goes], goes == first ? firstWeight : secondWeight, change);
+                if (MayStand(stays, goes, place))
+                    Shift(merge, stays, place);
+                return merge;
             }
-        }
 
-        // Whether the probe that stays may stand at a place between the two: free, in sight of where it stands, crowding no third.
-        private static bool MayStand(IReadOnlyList<Probe> probes, Vector3[] at, Cells cells, HashSet<int> gone, int stays, int goes, Vector3 place,
-            Func<Probe, Vector3, bool> free, Func<Vector3, Vector3, bool> separated, Settings rules)
-        {
-            if ((place - at[stays]).sqrMagnitude < 1e-6f || !free(probes[stays], place) || (separated != null && separated(at[stays], place)))
-                return false;
-            float reach = rules.MergeDistance * rules.MergeDistance;
-            return !cells.Near(place).Any(other => other != stays && other != goes && !gone.Contains(other) && (at[other] - place).sqrMagnitude < reach);
-        }
+            // Whether the probe that stays may stand at a place between the two: free, in sight of where it stands, crowding no third.
+            private bool MayStand(int stays, int goes, Vector3 place)
+            {
+                if ((place - _at[stays]).sqrMagnitude < 1e-6f || !_free(_probes[stays], place) || (_separated != null && _separated(_at[stays], place)))
+                    return false;
+                float reach = _rules.MergeDistance * _rules.MergeDistance;
+                return !_cells.Near(place).Any(other => other != stays && other != goes && !_gone.Contains(other) && (_at[other] - place).sqrMagnitude < reach);
+            }
 
-        // Two of a like weight on a straight run: the one that stays stands between them, nearer the heavier (ProbeWeights.Place).
-        private static void Shift(Change merge, ProbeCandidate kept, int stays, Vector3 place, Vector3[] at, Cells cells)
-        {
-            merge.kept = kept;
-            merge.keptFrom = at[stays];
-            merge.keptTo = place;
-            cells.Move(stays, at[stays], place);
-            at[stays] = place;
+            // Two of a like weight on a straight run: the one that stays stands between them, nearer the heavier (ProbeWeights.Place).
+            private void Shift(Change merge, int stays, Vector3 place)
+            {
+                merge.kept = _probes[stays].candidate;
+                merge.keptFrom = _at[stays];
+                merge.keptTo = place;
+                _cells.Move(stays, _at[stays], place);
+                _at[stays] = place;
+                _shifted.Add(stays);
+            }
         }
 
         // The pairs that may be merged, the closest first.
@@ -259,19 +311,27 @@ namespace SashaRX.UnityMeshLab
         private static bool MayMerge(Probe one, Probe other) =>
             (one.candidate != null || other.candidate != null) && !(one.street && other.street);
 
-        // Of a close pair: the one that may go; of two that may, the higher rank; of two equal, the later.
-        private static int Goes(IReadOnlyList<Probe> probes, int first, int second)
+        // Of a close pair: the one that goes, -1 when it may not. A probe that stays whatever it is does not go; of two that
+        // may, the higher rank goes; of two equal, the one no other was merged into (`kept`), else the later. The one chosen
+        // does not go when another was merged into it: a probe of a lower rank is not given up for it.
+        private static int Goes(IReadOnlyList<Probe> probes, int first, int second, HashSet<int> kept)
         {
+            int goes;
             if (probes[first].candidate == null)
-                return second;
-            if (probes[second].candidate == null)
-                return first;
-            return probes[first].rank > probes[second].rank ? first : second;
+                goes = second;
+            else if (probes[second].candidate == null)
+                goes = first;
+            else if (probes[first].rank != probes[second].rank)
+                goes = probes[first].rank > probes[second].rank ? first : second;
+            else
+                goes = kept.Contains(second) && !kept.Contains(first) ? first : second;
+            return kept.Contains(goes) ? -1 : goes;
         }
 
         /// <summary>
         /// The changes the places that passed before and fail now lean on: a merge whose probe was a corner of the place's
-        /// tetrahedron before, a move whose probe was one before or is one now; for a place with none, the nearest change.
+        /// tetrahedron before, a move whose probe was one before or is one now; for a place with none, the nearest change (a
+        /// move by where its probe stood or stands now, whichever is nearer).
         /// </summary>
         public static List<Change> Blamed(IReadOnlyList<Change> applied, IEnumerable<(Vector3 place, IReadOnlyList<Vector3> before, IReadOnlyList<Vector3> after)> harmed)
         {
@@ -281,13 +341,20 @@ namespace SashaRX.UnityMeshLab
                 var own = applied.Where(change => before.Any(corner => Same(corner, change.from)) || (!change.merged && after.Any(corner => Same(corner, change.to)))
                     || (change.kept != null && (before.Any(corner => Same(corner, change.keptFrom)) || after.Any(corner => Same(corner, change.keptTo))))).ToList();
                 if (own.Count == 0 && applied.Count > 0)
-                    own.Add(applied.OrderBy(change => (change.from - place).sqrMagnitude).First());
+                    own.Add(applied.OrderBy(change => Away(change, place)).First());
                 back.UnionWith(own);
             }
             return applied.Where(back.Contains).ToList();
         }
 
         private static bool Same(Vector3 one, Vector3 other) => (one - other).sqrMagnitude < 1e-8f;
+
+        // How far a change is from a place, squared: a merge is where its probe stood, a move there or where the probe is now.
+        private static float Away(Change change, Vector3 place)
+        {
+            float from = (change.from - place).sqrMagnitude;
+            return change.merged ? from : Mathf.Min(from, (change.to - place).sqrMagnitude);
+        }
 
         // The pass between its measures: made with the plan (applied at once) and the measure before; the caller measures
         // Positions of the set and hands it to Take until Done.
