@@ -139,6 +139,27 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { new Vector3(21f, 1f, 1f) }, neighbours["B"]);
         }
 
+        // Two rooms wall to wall and only the first calculated: the margin around its box (for the probes at its openings)
+        // reaches half a metre into the second, where nothing was calculated. A group's probe there is the second room's and
+        // stays; one in the wall between them, in no room's own box, gives way.
+        [Test]
+        public void AProbeOpenedFromAGroupInTheRoomNextDoorStaysWhenOnlyTheOtherRoomIsCalculated()
+        {
+            var boxA = (room: "A", box: (ProbeTurnedBox)new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(4f, 3f, 4f)));
+            ProbeTurnedBox boxB = new Bounds(new Vector3(6.1f, 1.5f, 2f), new Vector3(4f, 3f, 4f));
+            var every = new[] { boxA.box, boxB };
+            var inA = new Vector3(1f, 1f, 1f);
+            var inWall = new Vector3(4.05f, 1f, 1f);
+            var justInB = new Vector3(4.35f, 1f, 1f);
+            var draft = Draft();
+            draft.Import(Group("Group_NextDoorTest", Vector3.zero, new[] { inA, inWall, justInB }));
+            var result = new[] { new ProbeCandidate { position = new Vector3(1f, 1f, 1.02f), zone = "A", purpose = ProbeCandidatePurpose.Corner } };
+
+            CollectionAssert.AreEquivalent(new[] { justInB }, draft.BesideRooms(new[] { boxA }, everyRoom: every).kept.Select(probe => probe.position));
+            Assert.AreEqual(1, draft.TakeResult(result, rooms: new[] { boxA }, everyRoom: every));
+            CollectionAssert.AreEquivalent(new[] { justInB, result[0].position }, draft.probes.Select(probe => probe.position));
+        }
+
         // A group opened in the draft carries no room and no purpose. A calculation replaces its probes where it works (in the
         // rooms it took, and for the open space outside every room's box), not laid over them: on Level_Plan a written group of
         // 7 542 probes under a calculation gave 11 197 probes with 2 648 pairs closer than 0.6 m. Those in a room left out stay,

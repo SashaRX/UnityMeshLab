@@ -160,6 +160,9 @@ namespace SashaRX.UnityMeshLab
 
             // The boxes of every room of the scene (null: not given).
             private readonly List<ProbeTurnedBox> _everyRoom;
+            // The same boxes and the taken rooms' as they are, with no margin: a place in a room's own box is that room's.
+            private readonly List<ProbeTurnedBox> _everyRoomOwn;
+            private readonly List<ProbeTurnedBox> _takenOwn;
             // Where this half was calculated beyond the rooms' boxes: the open space's region, the rooms' volume (null: no limit).
             private readonly Func<Vector3, bool> _scope;
 
@@ -172,7 +175,10 @@ namespace SashaRX.UnityMeshLab
                     ? rooms.Select(room => (room.room, box: room.box.Grown(RoomBoxMargin))).ToList()
                     : null;
                 takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
-                _everyRoom = everyRoom?.Select(box => box.Grown(RoomBoxMargin)).ToList();
+                var every = everyRoom?.ToList();
+                _everyRoom = every?.Select(box => box.Grown(RoomBoxMargin)).ToList();
+                _everyRoomOwn = every;
+                _takenOwn = rooms != null && !openSpace ? rooms.Select(room => room.box).ToList() : null;
             }
 
             // Whether this half's calculation works where a probe with no room of its own stands (one opened from a group): in
@@ -186,8 +192,14 @@ namespace SashaRX.UnityMeshLab
                     return _scope != null ? _scope(point) : !_everyRoom.Any(box => box.Contains(point));
                 if (_scope != null && !_scope(point))
                     return false;
-                return taken != null ? taken.Any(calculated => calculated.box.Contains(point)) : _everyRoom.Any(box => box.Contains(point));
+                return taken != null ? InTaken(point) : _everyRoom.Any(box => box.Contains(point));
             }
+
+            // In a room taken: in its own box, or within the margin around it and in no room's own box (a wall's thickness, an
+            // opening). A place half a metre into the room next door is that room's: nothing was calculated there.
+            private bool InTaken(Vector3 point) =>
+                _takenOwn.Any(box => box.Contains(point))
+                || taken.Any(calculated => calculated.box.Contains(point)) && !_everyRoomOwn.Any(box => box.Contains(point));
 
             public bool InCalculatedRoom(string room, Vector3 point) => room != null && taken.Any(calculated => calculated.room == room && calculated.box.Contains(point));
 
