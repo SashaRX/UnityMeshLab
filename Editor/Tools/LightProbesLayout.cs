@@ -259,12 +259,34 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Open ground density", DrawDensity, "Sparse: fewer probes, small shadows (a car, a skip) blur on whoever walks by. Dense: "
                 + "more probes, sharper small shadows. Sets the places allowed to fail and how close new pairs may stand (Fine-tuning)");
             UiSection.Gap();
+            int fromGroup = DraftFromGroup();
+            if (fromGroup > 0)
+                UiStatus.Line(UiState.Warning, $"The draft holds {MeshValidation.Plural(fromGroup, Probe, Probes)} opened from a group.",
+                    "Take Result replaces them where the calculation works: in the rooms it calculates and on the open ground outside every room. "
+                    + "Those in the rooms left unticked stay, and so does a pinned probe.");
             int ticked = TickedRooms();
             if (UiActions.Primary(ticked == 0 ? "Calculate Open Space" : $"Calculate {MeshValidation.Plural(ticked, "Room", "Rooms")} + Open Space",
                     CalculateTooltip(), running ? RunningReason : null))
                 Later(StartCalculation);
             UiSection.Gap();
             DrawTuning();
+        }
+
+        // The draft's probes opened from a group and not pinned, counted once a change of the draft.
+        int draftFromGroup, draftFromGroupVersion = -1;
+        ProbeDraft draftFromGroupOf;
+
+        int DraftFromGroup()
+        {
+            if (draft == null)
+                return 0;
+            if (!ReferenceEquals(draftFromGroupOf, draft) || draftFromGroupVersion != draft.version)
+            {
+                draftFromGroupOf = draft;
+                draftFromGroupVersion = draft.version;
+                draftFromGroup = draft.probes.Count(probe => probe.origin == ProbeDraftOrigin.Imported && !probe.pinned);
+            }
+            return draftFromGroup;
         }
 
         // What the step works on and gives: the result of the last calculation over the rooms themselves.

@@ -91,16 +91,27 @@ namespace SashaRX.UnityMeshLab
         // every room's generated probes are replaced. resolveZone: the key of a room an earlier draft filed a probe under by
         // name (or by an old key), resolved against every room in the scene before deciding ownership: two neighbours may share
         // both an old key and the space at a door. An outside probe of an opening belongs to the room it was made for.
+        // everyRoom: the boxes of every room of the scene, calculated or not. With them a probe opened from a group (Imported,
+        // which carries no room and no purpose) is replaced where the calculation works: in the boxes of the rooms it took, and
+        // for the open space outside every room's box and where openSpaceScope says the open space was calculated (its region,
+        // less its volume's outside and the excluded areas; null: everywhere). A pinned one stays, one moved by hand is the
+        // user's (Move), and every one stays while the boxes are not given. roomsScope: where the rooms were calculated
+        // (the calculation's volume; null: all of each room).
         public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null,
-            IEnumerable<(string room, ProbeTurnedBox box)> rooms = null, Func<string, Vector3, string> resolveZone = null) =>
-            Take(resultId, resolveZone, (result, new Half(openSpace, rooms)));
+            IEnumerable<(string room, ProbeTurnedBox box)> rooms = null, Func<string, Vector3, string> resolveZone = null,
+            IEnumerable<ProbeTurnedBox> everyRoom = null, Func<Vector3, bool> openSpaceScope = null, Func<Vector3, bool> roomsScope = null) =>
+            Take(resultId, resolveZone, (result, new Half(openSpace, rooms, everyRoom, openSpace ? openSpaceScope : roomsScope)));
 
         // A calculation of rooms and the open space after them (ProbeRunResult.WithOpenSpace): both halves' own generated probes
         // go before either half's new ones come in, so an old probe of one half does not keep out a new one of the other at the
         // same spot and then leave with its half.
         public int TakeResults(IEnumerable<ProbeCandidate> roomsResult, IEnumerable<(string room, ProbeTurnedBox box)> rooms,
-            IEnumerable<ProbeCandidate> openSpaceResult, string resultId = null, Func<string, Vector3, string> resolveZone = null) =>
-            Take(resultId, resolveZone, (roomsResult, new Half(false, rooms)), (openSpaceResult, new Half(true, null)));
+            IEnumerable<ProbeCandidate> openSpaceResult, string resultId = null, Func<string, Vector3, string> resolveZone = null,
+            IEnumerable<ProbeTurnedBox> everyRoom = null, Func<Vector3, bool> openSpaceScope = null, Func<Vector3, bool> roomsScope = null)
+        {
+            var every = everyRoom?.ToList();
+            return Take(resultId, resolveZone, (roomsResult, new Half(false, rooms, every, roomsScope)), (openSpaceResult, new Half(true, null, every, openSpaceScope)));
+        }
 
         // What the open space calculated after these rooms stands beside once the result is taken: the room probes a Take keeps
         // (of the rooms not calculated, and the user's edits in those calculated), and the places where a new room probe will not
@@ -111,19 +122,25 @@ namespace SashaRX.UnityMeshLab
         // not calculated against (one within NeighbourReach of them is not taken).
         public (List<ProbeDraftEntry> kept, List<Vector3> refused, Dictionary<string, List<(Vector3 position, bool opening)>> replaced,
             Dictionary<string, List<Vector3>> neighbours) BesideRooms(
-            IEnumerable<(string room, ProbeTurnedBox box)> rooms, Func<string, Vector3, string> resolveZone = null)
+            IEnumerable<(string room, ProbeTurnedBox box)> rooms, Func<string, Vector3, string> resolveZone = null,
+            IEnumerable<ProbeTurnedBox> everyRoom = null, Func<Vector3, bool> volume = null)
         {
             var list = rooms.ToList();
-            var halves = new[] { new Half(false, list), new Half(true, null) };
+            var every = everyRoom?.ToList();
+            // volume: the calculation's volume, known before the run: a group's probe outside it stays, as Take will leave it.
+            var boxes = every?.Select(box => box.Grown(RoomBoxMargin)).ToList();
+            Func<Vector3, bool> outside = volume == null || boxes == null ? (Func<Vector3, bool>)null
+                : point => volume(point) && !boxes.Any(box => box.Contains(point));
+            var halves = new[] { new Half(false, list, every, volume), new Half(true, null, every, outside) };
             var stays = probes.Where(probe => halves.All(half => half.Keeps(probe, resolveZone))).ToList();
             var refused = stays.Select(probe => probe.position)
                 .Concat(stays.Where(probe => probe.origin == ProbeDraftOrigin.Moved).Select(probe => probe.generatedAt))
                 .Concat(deleted).ToList();
-            var others = new Half(true, null);
+            var others = new Half(true, null, every, outside);
             var replaced = new Dictionary<string, List<(Vector3 position, bool opening)>>();
             foreach (var room in list.Select(room => room.room).Distinct())
             {
-                var alone = new Half(false, list.Where(other => other.room == room));
+                var alone = new Half(false, list.Where(other => other.room == room), every, volume);
                 replaced[room] = probes.Where(probe => others.Keeps(probe, resolveZone) && !alone.Keeps(probe, resolveZone)
                     && !OfOpenSpace(probe.purpose, probe.zone)).Select(probe => (probe.position, ProbeRun.OpeningPurpose(probe.purpose))).ToList();
             }
@@ -134,6 +151,26 @@ namespace SashaRX.UnityMeshLab
             return (stays.Where(probe => !OfOpenSpace(probe.purpose, probe.zone)).ToList(), refused, replaced, neighbours);
         }
 
+        // The probes an open space calculated alone is checked with, as Unity will join them: the rooms' and the user's, without
+        // the ones opened from a group that give way to its result outside every room's box (Take Result takes them out: a
+        // result measured with them is not the set the draft holds after). `everyRoom` as Take Result is given it.
+        public List<Vector3> BesideOpenSpace(IEnumerable<ProbeTurnedBox> everyRoom = null)
+        {
+            var half = new Half(true, null, everyRoom);
+            return probes.Where(probe => !OfOpenSpace(probe.purpose, probe.zone) && half.Keeps(probe, null)).Select(probe => probe.position).ToList();
+        }
+
+        // Where an open space calculated alone will have no new probe taken: beside a probe its Take keeps, where a moved one was
+        // generated, where one was deleted (as BesideRooms' `refused`).
+        public List<Vector3> RefusedBesideOpenSpace(IEnumerable<ProbeTurnedBox> everyRoom = null)
+        {
+            var half = new Half(true, null, everyRoom);
+            var stays = probes.Where(probe => half.Keeps(probe, null)).ToList();
+            return stays.Select(probe => probe.position)
+                .Concat(stays.Where(probe => probe.origin == ProbeDraftOrigin.Moved).Select(probe => probe.generatedAt))
+                .Concat(deleted).ToList();
+        }
+
         // One half of a result: the open space's, or the rooms' with the boxes they were calculated in (null: every room).
         private sealed class Half
         {
@@ -141,19 +178,59 @@ namespace SashaRX.UnityMeshLab
             public readonly List<(string room, ProbeTurnedBox box)> taken;
             public readonly HashSet<string> takenNames;
 
-            public Half(bool openSpace, IEnumerable<(string room, ProbeTurnedBox box)> rooms)
+            // The boxes of every room of the scene (null: not given).
+            private readonly List<ProbeTurnedBox> _everyRoom;
+            // The same boxes and the taken rooms' as they are, with no margin: a place in a room's own box is that room's.
+            private readonly List<ProbeTurnedBox> _everyRoomOwn;
+            private readonly List<ProbeTurnedBox> _takenOwn;
+            // Where this half was calculated beyond the rooms' boxes: the open space's region, the rooms' volume (null: no limit).
+            private readonly Func<Vector3, bool> _scope;
+
+            public Half(bool openSpace, IEnumerable<(string room, ProbeTurnedBox box)> rooms, IEnumerable<ProbeTurnedBox> everyRoom = null,
+                Func<Vector3, bool> scope = null)
             {
+                _scope = scope;
                 this.openSpace = openSpace;
                 taken = rooms != null && !openSpace
                     ? rooms.Select(room => (room.room, box: room.box.Grown(RoomBoxMargin))).ToList()
                     : null;
                 takenNames = taken != null ? new HashSet<string>(taken.Select(room => room.room)) : null;
+                var every = everyRoom?.ToList();
+                _everyRoom = every?.Select(box => box.Grown(RoomBoxMargin)).ToList();
+                _everyRoomOwn = every;
+                _takenOwn = rooms != null && !openSpace ? rooms.Select(room => room.box).ToList() : null;
             }
+
+            // Whether this half's calculation works where a probe with no room of its own stands (one opened from a group): in
+            // a box of the rooms taken, or for the open space outside every room's box. False while the boxes are not given.
+            private bool WorksAt(Vector3 point)
+            {
+                if (_everyRoom == null)
+                    return false;
+                if (openSpace)
+                    // The open space's own scope knows the rooms it left out (a room it was opened into by selection is its own).
+                    return _scope != null ? _scope(point) : !_everyRoom.Any(box => box.Contains(point));
+                if (_scope != null && !_scope(point))
+                    return false;
+                return taken != null ? InTaken(point) : _everyRoom.Any(box => box.Contains(point));
+            }
+
+            // In a room taken: in its own box, or within the margin around it and in no room's own box (a wall's thickness, an
+            // opening). A place half a metre into the room next door is that room's: nothing was calculated there.
+            private bool InTaken(Vector3 point) =>
+                _takenOwn.Any(box => box.Contains(point))
+                || taken.Any(calculated => calculated.box.Contains(point)) && !_everyRoomOwn.Any(box => box.Contains(point));
 
             public bool InCalculatedRoom(string room, Vector3 point) => room != null && taken.Any(calculated => calculated.room == room && calculated.box.Contains(point));
 
             // Whether a Take of this half leaves the probe: the user's, pinned, the other half's, or outside the rooms calculated.
+            // A probe opened from a group stays only where no calculation works: left with the new probes it doubled them (on
+            // Level_Plan a written group opened in the draft, 7 542 probes, and a calculation over it: 11 197 probes, 2 648 pairs
+            // closer than 0.6 m).
             public bool Keeps(ProbeDraftEntry probe, Func<string, Vector3, string> resolveZone) =>
+                probe.origin == ProbeDraftOrigin.Imported && !probe.pinned && _everyRoom != null ? !WorksAt(probe.position) : KeepsOwn(probe, resolveZone);
+
+            private bool KeepsOwn(ProbeDraftEntry probe, Func<string, Vector3, string> resolveZone) =>
                 probe.origin != ProbeDraftOrigin.Generated || probe.pinned
                 || OfOpenSpace(probe.purpose, probe.zone) != openSpace
                 || taken != null && !(ProbeCandidateGenerator.IsOutside(probe.purpose)
@@ -227,6 +304,9 @@ namespace SashaRX.UnityMeshLab
                 probe.position += delta;
                 if (probe.origin == ProbeDraftOrigin.Generated)
                     probe.origin = ProbeDraftOrigin.Moved;
+                // One opened from a group and moved by hand is the user's own from here: a calculation no longer replaces it.
+                else if (probe.origin == ProbeDraftOrigin.Imported)
+                    probe.origin = ProbeDraftOrigin.Added;
             }
             version++;
         }

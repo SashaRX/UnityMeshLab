@@ -325,10 +325,16 @@ namespace SashaRX.UnityMeshLab
                     EditorStyles.miniLabel);
                 if (UiActions.Row("Show", "Frame the probe in the Scene view", UiTheme.RowButtonWidth))
                     Frame(finding.position);
-                if (UiActions.Row("To Draft", "Replace the draft with this probe's group and select the probe, to move or delete it and write the group back.",
+                if (UiActions.Row("To Draft", "Select the probe in the draft, to move or delete it and write the group back. A draft that does not hold the probe "
+                        + "is replaced by the probe's group (asked first).",
                         UiTheme.RowWideButtonWidth, UiRole.Neutral, CanTakeFinding(finding) ? null : "The probe's group cannot be opened in the draft: it is gone, "
                         + "in another scene than the draft's, or the probe is no longer in it."))
-                    TakeFinding(finding);
+                    Later(() =>
+                    {
+                        // The scene or the group may have changed before this runs.
+                        if (CanTakeFinding(finding))
+                            TakeFinding(finding);
+                    });
             }
         }
     }
