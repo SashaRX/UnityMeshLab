@@ -1,6 +1,7 @@
 // UiFields.cs — a tab's settings at fixed widths: a 150 px label, then a 64 px number
 // or a 180 px slider, popup, text or object field, and free space after it. A field
-// never stretches to the window, so a row reads the same at 800 and at 1900 px.
+// never stretches to the window, so a row reads the same at 800 and at 1900 px. A
+// check box whose label is longer than the label column moves right of its words.
 //
 // Every field takes its tooltip: the explanation of a setting lives there, not in a
 // box under it.
@@ -98,11 +99,29 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Label(label, tooltip);
+                // A box's label longer than the label column takes its own width: the box follows it, never cuts
+                // its words ("Meshes without LODs in e…"); a short one keeps the column, its box in line with the fields.
+                // In a column too narrow for the words on one line they wrap, the box still inside the column.
+                GUIContent content = UiContent.Temp(label, tooltip);
+                float text = GUI.skin.label.CalcSize(content).x;
+                float width = CheckLabelWidthIn(column, text);
+                GUILayout.Label(content, width < text ? EditorStyles.wordWrappedLabel : GUI.skin.label, GUILayout.Width(width));
                 value = Box(value);
                 GUILayout.FlexibleSpace();
             }
             return value;
+        }
+
+        /// <summary>
+        /// The width of a check box's label of words this wide in a settings column this wide (0: no column): the label
+        /// column, more for longer words, and never so much that the box after it leaves the column (the words then wrap).
+        /// </summary>
+        internal static float CheckLabelWidthIn(float columnWidth, float textWidth)
+        {
+            float width = Mathf.Max(UiTheme.LabelWidth, textWidth);
+            if (columnWidth <= 0f) return width;
+            float room = columnWidth - UiTheme.CheckWidth - UiTheme.SettingsChrome;
+            return Mathf.Min(width, Mathf.Max(UiTheme.LabelWidth, room));
         }
 
         /// <summary>
