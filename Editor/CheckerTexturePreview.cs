@@ -5,6 +5,7 @@
 // restoring everything on disable.
 
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -287,7 +288,25 @@ namespace SashaRX.UnityMeshLab
 
         internal struct ReleaseBatch : System.IDisposable
         {
-            public void Dispose() => EndReleaseBatch();
+            // The last batch to end runs the releases gathered, then destroys what the restores freed.
+            public void Dispose()
+            {
+                if (releaseBatchDepth == 0) return;
+                releaseBatchDepth--;
+                if (releaseBatchDepth > 0) return;
+                var releases = pendingReleases.ToArray();
+                var freed = destroyAfterRelease.ToArray();
+                pendingReleases.Clear();
+                destroyAfterRelease.Clear();
+                try
+                {
+                    ReleaseByRoot(releases);
+                }
+                finally
+                {
+                    foreach (var obj in freed.Where(o => o != null)) Object.DestroyImmediate(obj);
+                }
+            }
         }
 
         /// <summary>
@@ -306,28 +325,6 @@ namespace SashaRX.UnityMeshLab
             if (obj == null) return;
             if (releaseBatchDepth > 0) destroyAfterRelease.Add(obj);
             else Object.DestroyImmediate(obj);
-        }
-
-        static void EndReleaseBatch()
-        {
-            if (releaseBatchDepth == 0) return;
-            releaseBatchDepth--;
-            if (releaseBatchDepth > 0) return;
-            var releases = pendingReleases.ToArray();
-            var freed = destroyAfterRelease.ToArray();
-            pendingReleases.Clear();
-            destroyAfterRelease.Clear();
-            try
-            {
-                ReleaseByRoot(releases);
-            }
-            finally
-            {
-                foreach (var obj in freed)
-                {
-                    if (obj != null) Object.DestroyImmediate(obj);
-                }
-            }
         }
 
         // Rewrites the instance's overrides of one component that point at a preview object:
