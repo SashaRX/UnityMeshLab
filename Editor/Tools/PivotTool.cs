@@ -126,14 +126,11 @@ namespace SashaRX.UnityMeshLab
         // ── The last write ──
         string resultLine;
         UiState resultState;
-        // A hierarchy write refused for something the user can let go of here, and the draft's steps it was refused for; the
-        // offer stands while the draft holds the same steps. dropOffer: the files that set something on the removed nodes
-        // (Apply, Dropping Their Uses). saveOffer: the open scenes holding the model with unsaved changes (Save Scenes & Apply),
-        // and whether that write was already dropping the uses.
-        List<string> dropOffer, saveOffer;
-        bool saveOfferDrops;
-        // The model and the steps the offer was made for: another model, or other steps, drop it.
-        string offerSteps, offerModel;
+        // Grows when the window closes: a save queued by a refused write before that does nothing after it.
+        int lifetime;
+
+        // The hierarchy write goes on past what it can settle itself: what scenes and prefabs set on the removed nodes leaves
+        // them, and the open scenes holding the model with unsaved changes are saved, then the write runs again once.
 
         // ── Lifecycle ──
 
@@ -162,8 +159,8 @@ namespace SashaRX.UnityMeshLab
 
         protected override void OnClosing()
         {
+            lifetime++;
             UpdateHook(Settled, false);
-            ClearHierarchyOffers();
             DropElements();
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkStale;
@@ -370,7 +367,6 @@ namespace SashaRX.UnityMeshLab
             if (instance == null)
             {
                 target = null;
-                ClearHierarchyOffers();
                 boundsPoints = nodePivots = Array.Empty<Vector3>();
                 boundsEdges.Clear();
                 nodeLinks.Clear();
@@ -565,7 +561,6 @@ namespace SashaRX.UnityMeshLab
         {
             string signature = target.fbxPath + "|" + string.Join("|", target.nodes.Select(n => $"{n.parent}:{n.name}"));
             if (draft != null && draftFor == signature) return;
-            ClearHierarchyOffers();
             draft = new PivotHierarchyDraft(target.nodes.Select(n => (n.name, n.parent, n.hasMesh)).ToList());
             draftFor = signature;
             folded.Clear();
@@ -983,18 +978,6 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Button(count > 0 ? $"Apply Names & Hierarchy ({count})" : "Apply Names & Hierarchy",
                     HierarchyTooltip, UiRole.Overwrite, HierarchyBlockedBy()))
                     Later(StartHierarchyWrite);
-                if (OfferStands() && saveOffer != null && UiActions.Button(saveOffer.Count == 1 ? "Save Scene & Apply" : $"Save {saveOffer.Count} Scenes & Apply",
-                    SaveScenesTooltip(), UiRole.Overwrite, HierarchyBlockedBy()))
-                {
-                    var scenes = saveOffer;
-                    bool drops = saveOfferDrops;
-                    Later(() => SaveScenesAndWrite(scenes, drops));
-                }
-                if (OfferStands() && dropOffer != null && UiActions.Button("Apply, Dropping Their Uses", DropUsesTooltip(), UiRole.Danger, HierarchyBlockedBy()))
-                {
-                    var files = dropOffer;
-                    Later(() => DropUsesAndWrite(files));
-                }
                 if (UiActions.Button("Revert", "Drops every edit of the hierarchy not yet applied.", UiRole.Danger,
                     draft.Changed ? null : "Nothing edited"))
                 {
@@ -1274,7 +1257,9 @@ namespace SashaRX.UnityMeshLab
             "Writes the complete edited hierarchy into the FBX as one transaction: new empty nodes, moves, removals and renames. A moved node keeps its " +
             "place in the scene (its translation, rotation and scaling are set for its new parent), a renamed node's mesh takes its name where " +
             "it is the node's own, and the scenes and prefabs that use the model are rebound to the final objects. The model is imported once after " +
-            "all edits succeed; preserving a renamed mesh's ID may need one additional final import. A step refused before writing leaves the whole " +
+            "all edits succeed; preserving a renamed mesh's ID may need one additional final import. What scenes and prefabs set on a removed node " +
+            "(overrides, components and children added to it, references to it) leaves them with it, and the sidecar's UV2 and collision of its " +
+            "mesh too; the result names each file. Open scenes with unsaved changes that hold the model are saved first. A step refused before writing leaves the whole " +
             "FBX unchanged; an error after the write (in the import or the rebind) is reported as such, the FBX already changed. The file cannot be undone.";
 
         // A change not read yet: every write takes the model's space of the last read, so each waits for the next read.
@@ -1299,33 +1284,12 @@ namespace SashaRX.UnityMeshLab
         static string StepsKey(IReadOnlyList<PivotHierarchyDraft.Step> steps)
             => steps == null ? null : string.Join("\n", steps.Select(s => s.ToString()));
 
-        bool OfferStands()
+        // The scenes named, if still open with unsaved changes, saved as Ctrl+S saves them; then the same write again, if
+        // the draft still holds the steps that were refused for them. False when a scene could not be saved.
+        bool SaveScenesAndWriteAgain(List<string> paths, string stepsKey, string modelPath)
         {
-            if (dropOffer == null && saveOffer == null) return false;
-            if (draft != null && target != null && string.Equals(target.fbxPath, offerModel, StringComparison.Ordinal)
-                && StepsKey(draft.Steps(out _)) == offerSteps) return true;
-            ClearHierarchyOffers();
-            return false;
-        }
-
-        void ClearHierarchyOffers()
-        {
-            dropOffer = saveOffer = null;
-            offerSteps = offerModel = null;
-            saveOfferDrops = false;
-        }
-
-        string SaveScenesTooltip()
-            => "Saves the open scenes that hold the model and have unsaved changes, then applies the hierarchy: the rebind rewrites " +
-               "their files, so what is open must be what is saved. " + (saveOffer == null ? "" : $"The scenes: {string.Join(", ", saveOffer)}.");
-
-        // The scenes named, if still open with unsaved changes, saved as Ctrl+S saves them; then the same write again. A scene
-        // that could not be saved keeps the offer, so the button is there to try again.
-        void SaveScenesAndWrite(List<string> paths, bool dropUses)
-        {
-            // The button runs after the GUI event. A different target, edited/reset draft, or newer offer must not
-            // save the old scenes or carry permission to drop uses into a different write.
-            if (!ReferenceEquals(paths, saveOffer) || dropUses != saveOfferDrops || !OfferStands()) return;
+            if (draft == null || target == null || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)
+                || StepsKey(draft.Steps(out _)) != stepsKey) return false;
             foreach (string path in paths)
             {
                 var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
@@ -1333,60 +1297,37 @@ namespace SashaRX.UnityMeshLab
                 if (!UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene))
                 {
                     resultState = UiState.Error;
-                    resultLine = $"Nothing written: the scene '{scene.name}' could not be saved";
+                    resultLine = $"Nothing written: the scene '{scene.name}' holds the model, has unsaved changes and could not be saved";
+                    UvtLog.Warn("[reStruct] " + resultLine);
                     Repaint();
-                    return;
+                    return false;
                 }
+                UvtLog.Info($"[reStruct] Saved the scene '{scene.name}' (it holds the model) before writing the hierarchy");
             }
-            bool started = StartHierarchyWrite(dropUses);
-            if (ReferenceEquals(saveOffer, paths)) saveOffer = null;
-            if (started) return;
-            // Something changed between the click and this call (another job, an edited draft): say so, the scenes stay saved.
-            resultState = UiState.Warning;
-            resultLine = "Scenes saved, but the hierarchy was not written: " + (HierarchyBlockedBy() ?? "the draft changed") + "; apply again";
-            Repaint();
-        }
-
-        void DropUsesAndWrite(List<string> files)
-        {
-            if (!ReferenceEquals(files, dropOffer) || !OfferStands()) return;
-            StartHierarchyWrite(true);
-        }
-
-        string DropUsesTooltip()
-            => "Writes the hierarchy and takes out of the scene/prefab files that use the removed nodes what they set on them: their " +
-               "overrides, the components and child objects added to them (with everything below those children), and references to them, " +
-               "which then point at nothing. Files built on a prefab that loses something lose it too. The files are changed on disk: " +
-               "Undo does not bring them back. " + FileList(dropOffer);
-
-        static string FileList(List<string> files)
-        {
-            if (files == null) return "";
-            string more = files.Count > 6 ? $" and {files.Count - 6} more" : "";
-            return $"The files: {string.Join(", ", files.Take(6))}{more}.";
+            return StartHierarchyWrite(true);
         }
 
         void StartHierarchyWrite() => StartHierarchyWrite(false);
 
-        // Whether the write was started.
-        bool StartHierarchyWrite(bool dropUses)
+        // Whether the write was started. scenesSaved: this is the write again after the scenes that refused it were saved.
+        bool StartHierarchyWrite(bool scenesSaved)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (dropUses && (!OfferStands() || (dropOffer == null && !saveOfferDrops))) return false;
             if (target == null || draft == null || HierarchyBlockedBy() != null) return false;
             var steps = draft.Steps(out _);
             if (steps == null || steps.Count == 0) return false;
             string stepsKey = StepsKey(steps);
             var submittedDraft = draft;
-            ClearHierarchyOffers();
             string modelPath = target.fbxPath, file = System.IO.Path.GetFileName(modelPath);
             var expected = target.nodes.Select(n => FbxNodeRename.HierarchyStamp(n.parent < 0 ? "." :
                 CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model), n.model)).ToList();
             FbxNodeRename.Outcome outcome = null;
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
                 $"Applying {steps.Count} hierarchy step(s) in {file}",
-                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses), took => outcome = took);
-            Run(job.Then((_, error) => TookHierarchy(outcome, error, dropUses, stepsKey, modelPath, submittedDraft)));
+                // What scenes and prefabs set on the removed nodes is taken out of them with the write (named in the
+                // result), never a reason to write nothing.
+                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses: true), took => outcome = took);
+            Run(job.Then((_, error) => TookHierarchy(outcome, error, scenesSaved, stepsKey, modelPath, submittedDraft)));
             return true;
 #else
             return false;
@@ -1394,8 +1335,8 @@ namespace SashaRX.UnityMeshLab
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        // The hierarchy write's end: its result in words, and an offer where the refusal is one the tab can get past.
-        void TookHierarchy(FbxNodeRename.Outcome outcome, Exception error, bool dropUses, string stepsKey, string modelPath,
+        // The hierarchy write's end: its result in words; refused for unsaved scenes alone, those saved and the write run again.
+        void TookHierarchy(FbxNodeRename.Outcome outcome, Exception error, bool scenesSaved, string stepsKey, string modelPath,
             PivotHierarchyDraft submittedDraft)
         {
             if (error is OperationCanceledException || (error == null && outcome == null))
@@ -1411,7 +1352,28 @@ namespace SashaRX.UnityMeshLab
                     : $"Hierarchy save failed: {error.Message}; the FBX is unchanged";
                 UvtLog.Error("[reStruct] " + error);
             }
-            else if (!outcome.Done) RefusedHierarchy(outcome, dropUses, stepsKey, modelPath, submittedDraft);
+            else if (!outcome.Done)
+            {
+                // Refused only for open scenes with unsaved changes that hold the model: they are saved and the write runs
+                // again, once (a scene that changes again meanwhile is said, not saved in a loop).
+                if (!scenesSaved && outcome.unsavedScenes.Count > 0 && ReferenceEquals(draft, submittedDraft))
+                {
+                    var scenes = outcome.unsavedScenes.ToList();
+                    int queuedIn = lifetime;
+                    resultState = UiState.NotRun;
+                    resultLine = "Saving the scenes that hold the model, then writing the hierarchy";
+                    Later(() =>
+                    {
+                        // The window closed meanwhile: its work was stopped, nothing is saved or written after it.
+                        if (queuedIn != lifetime) return;
+                        if (!SaveScenesAndWriteAgain(scenes, stepsKey, modelPath) && resultState == UiState.NotRun)
+                            RefusedHierarchy(outcome);
+                    });
+                    Repaint();
+                    return;
+                }
+                RefusedHierarchy(outcome);
+            }
             else
             {
                 resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
@@ -1428,36 +1390,11 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        void RefusedHierarchy(FbxNodeRename.Outcome outcome, bool dropUses, string stepsKey, string modelPath,
-            PivotHierarchyDraft submittedDraft)
+        void RefusedHierarchy(FbxNodeRename.Outcome outcome)
         {
             resultState = UiState.Error;
             resultLine = "Nothing written: " + outcome.refusal;
-            ClearHierarchyOffers();
-            // Logged with the offer the tab makes, so the Console line says how to go on.
-            try { OfferAfterRefusal(outcome, dropUses, stepsKey, modelPath, submittedDraft); }
-            finally { UvtLog.Warn("[reStruct] " + resultLine); }
-        }
-
-        void OfferAfterRefusal(FbxNodeRename.Outcome outcome, bool dropUses, string stepsKey, string modelPath,
-            PivotHierarchyDraft submittedDraft)
-        {
-            if (!ReferenceEquals(draft, submittedDraft) || draft == null || target == null
-                || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)
-                || StepsKey(draft.Steps(out _)) != stepsKey) return;
-            offerSteps = stepsKey;
-            offerModel = modelPath;
-            if (outcome.unsavedScenes.Count > 0)
-            {
-                saveOffer = outcome.unsavedScenes.ToList();
-                saveOfferDrops = dropUses;
-                resultLine += saveOffer.Count == 1 ? ". Save Scene & Apply does both" : $". Save {saveOffer.Count} Scenes & Apply does both";
-            }
-            else if (outcome.droppable.Count > 0 && !dropUses)
-            {
-                dropOffer = outcome.droppable.ToList();
-                resultLine += ". Or Apply, Dropping Their Uses: what they set on the removed nodes leaves them";
-            }
+            UvtLog.Warn("[reStruct] " + resultLine);
         }
 #endif
 

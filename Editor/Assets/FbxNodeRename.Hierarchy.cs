@@ -86,7 +86,16 @@ namespace SashaRX.UnityMeshLab
         {
             var outcome = new Outcome();
             if (steps == null || steps.Count == 0) { outcome.refusal = "no hierarchy edit"; return outcome; }
+            var timings = new PlanTimings($"Applying {steps.Count} hierarchy step(s)");
+            try { return PlanHierarchy(modelPath, steps, expectedPaths, dropUses, outcome, timings); }
+            finally { timings.Report(modelPath); }
+        }
+
+        static Outcome PlanHierarchy(string modelPath, IReadOnlyList<PivotHierarchyDraft.Step> steps,
+            IReadOnlyList<string> expectedPaths, bool dropUses, Outcome outcome, PlanTimings timings)
+        {
             outcome.refusal = ModelRefusal(modelPath, null);
+            timings.Lap("the model's file and its binary users");
             if (!outcome.Done) return outcome;
             var plan = new Plan { modelPath = modelPath, model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath), hierarchySteps = steps, dropUses = dropUses };
             var paths = IndexHierarchy(HierarchyNode.Read(plan.model.transform));
@@ -104,14 +113,16 @@ namespace SashaRX.UnityMeshLab
                 if (!outcome.Done) return outcome;
                 paths = IndexHierarchy(paths.Root);
             }
+            timings.Lap("the draft's steps");
 
-            outcome.refusal = HierarchyReferenceRefusal(plan, removed, placed, outcome.unsavedScenes, out bool forUses);
+            outcome.refusal = HierarchyReferenceRefusal(plan, removed, placed, outcome.unsavedScenes, outcome.warnings, timings, out bool forUses);
             if (forUses) outcome.droppable.AddRange(plan.usersOfRemoved);
             if (!outcome.Done) return outcome;
             PlanHierarchyNodes(plan, paths, originalPaths);
             plan.inputs = string.Join("\n", steps.Select(s => s.ToString())) + "\n" +
                 string.Join("\n", plan.nodes.Select(n => n.oldPath + " -> " + n.newPath));
             plan.removedWords = $"hierarchy changed ({steps.Count} step(s))";
+            timings.Lap("the plan");
             return Run(plan, outcome);
         }
 
@@ -127,10 +138,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string HierarchyReferenceRefusal(Plan plan, HashSet<Transform> removed, HashSet<Transform> placed,
-            List<string> unsaved, out bool forUses)
+            List<string> unsaved, List<string> warnings, PlanTimings timings, out bool forUses)
         {
             forUses = false;
             string refusal = OpenWorkRefusal(plan.modelPath, unsaved);
+            timings.Lap("open scenes and Prefab Mode");
             if (refusal != null) return refusal;
             // A single saved-project read for all of the draft's delete and move checks. A mesh shared
             // by two deleted nodes is not retained just because the other delete comes later.
@@ -138,13 +150,22 @@ namespace SashaRX.UnityMeshLab
             {
                 refusal = RemovalRefusal(plan, removed.ToArray(), "the removed nodes");
                 forUses = refusal != null && plan.usersOfRemoved.Count > 0;
+                timings.Lap("what scenes and prefabs set on the removed nodes");
             }
             else if (placed.Count > 0) SaveAssets();
             // A removed node's own placement is no move: it leaves, with what was set on it.
             placed.ExceptWith(removed);
             if ((refusal != null && !forUses) || placed.Count == 0) return refusal;
             string moves = PlacementRefusal(plan, placed);
+            timings.Lap("placement overrides of the moved nodes");
             if (moves == null) return refusal;
+            // Asked to go on (dropUses): the overrides stay, kept by the rebind on the same objects, and are named, since
+            // under the new parent an overridden local place may put the node elsewhere in those files.
+            if (plan.dropUses && refusal == null)
+            {
+                warnings.Add(moves.Replace("; revert those overrides first", "; they were kept: check where those nodes stand"));
+                return refusal;
+            }
             // Dropping the uses would not be enough while the moves are refused too: no offer, both said.
             forUses = false;
             return refusal == null ? moves : refusal + "; and " + moves;

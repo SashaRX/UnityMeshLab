@@ -98,6 +98,9 @@ namespace SashaRX.UnityMeshLab
             internal readonly HashSet<long> dropped = new HashSet<long>();
             /// <summary>The files that set something on the removed objects (filled by the removal check).</summary>
             internal readonly List<string> usersOfRemoved = new List<string>();
+            /// <summary>The meshes of the removed nodes whose UV2 or collision the sidecar keeps: taken out of it with the
+            /// write (with <see cref="dropUses"/>) instead of refusing it.</summary>
+            internal readonly HashSet<string> sidecarDropped = new HashSet<string>(StringComparer.Ordinal);
             internal IReadOnlyList<PivotHierarchyDraft.Step> hierarchySteps;
             /// <summary>The node turned onto its mesh's least box (AlignToBox), and whether it turns to the model's axes; null otherwise.</summary>
             internal Transform aligned;
@@ -568,11 +571,17 @@ namespace SashaRX.UnityMeshLab
                 .Where(f => !gone.Contains(f.transform) && f.sharedMesh != null).Select(f => f.sharedMesh)
                 .Concat(plan.model.GetComponentsInChildren<SkinnedMeshRenderer>(true)
                     .Where(r => !gone.Contains(r.transform) && r.sharedMesh != null).Select(r => r.sharedMesh)));
-            var meshes = new HashSet<string>(removed.Select(t => t.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh != null && !kept.Contains(f.sharedMesh) ? f.sharedMesh.name : null)
+            Mesh MeshOf(Transform t) => t.TryGetComponent<MeshFilter>(out var f) ? f.sharedMesh
+                : t.TryGetComponent<SkinnedMeshRenderer>(out var r) ? r.sharedMesh : null;
+            var meshes = new HashSet<string>(removed.Select(t => MeshOf(t) is Mesh m && !kept.Contains(m) ? m.name : null)
                 .Where(n => n != null), StringComparer.Ordinal);
             var data = SidecarStore.Load(plan.modelPath);
             if (data != null && (data.entries.Any(e => meshes.Contains(e.meshName)) || data.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName))))
-                return $"the sidecar keeps UV2 or collision of a mesh of {what}; it would be left behind";
+            {
+                // Asked for: the sidecar's data of those meshes leaves with them (DropFromSidecar, at the write).
+                if (!plan.dropUses) return $"the sidecar keeps UV2 or collision of a mesh of {what}; it would be left behind";
+                plan.sidecarDropped.UnionWith(meshes);
+            }
             // The files are read as saved: unsaved references would be written by Run's save after this check.
             SaveAssets();
             var ids = new List<long>();
@@ -784,6 +793,12 @@ namespace SashaRX.UnityMeshLab
             internal IEnumerator<float> Reading()
             {
                 if (skipped) yield break;
+                // A scene changed since it was walked (its answer dropped) is walked again here, a few ms a step, so that
+                // the plan below finds every answer instead of walking a level whole in one step. A scene that keeps
+                // changing under the walk is tried a few times; then the plan asks it itself.
+                for (int attempt = 0; attempt < 4 && project.ScenesUnanswered(); attempt++)
+                    using (var again = project.CheckScenes())
+                        while (again.MoveNext()) yield return 0.25f * again.Current;
                 var at = new Running(null, null);
                 planning = at;
                 Outcome outcome;
@@ -849,7 +864,12 @@ namespace SashaRX.UnityMeshLab
                 else if (again.plan == null || again.plan.Signature() != running.signature)
                     running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
                 // What scenes and prefabs set on the removed nodes as they are now (one saved meanwhile): the rebind drops that.
-                else running.plan.dropped.UnionWith(again.plan.dropped);
+                else
+                {
+                    running.plan.dropped.UnionWith(again.plan.dropped);
+                    // The sidecar's data of a removed mesh saved meanwhile leaves with it too.
+                    running.plan.sidecarDropped.UnionWith(again.plan.sidecarDropped);
+                }
                 running.Commit();
                 took(running.outcome);
             }
@@ -877,6 +897,8 @@ namespace SashaRX.UnityMeshLab
             bool watching;
             // Counts the object changes seen: a scene's check that saw one while it ran keeps no answer.
             internal int changes;
+            // The changes seen in each scene, by its handle, besides those counted for all of them.
+            readonly Dictionary<int, int> changedIn = new Dictionary<int, int>();
             // Set for the commit: its saves bring the whole reference index up to date, not only the users read.
             internal bool whole;
             // What the change read ahead of its plan (BakeModelScale's holder and the files that use the model), or null.
@@ -884,11 +906,122 @@ namespace SashaRX.UnityMeshLab
 
             // An object changed in a scene after its check (a mesh of the model put on a MeshFilter meanwhile): the checks
             // ahead no longer hold, and every scene's references are read again where the plan asks.
+            // A change of the objects of one scene (one created, destroyed, moved, a component added) drops that scene's
+            // answer alone: while any change dropped them all, a level whose objects kept changing never kept one, and
+            // the plan then walked it whole in one main-thread step. A change of an asset, or of a kind not known here,
+            // drops them all.
             void Changed(ref ObjectChangeEventStream stream)
             {
                 if (stream.length == 0) return;
-                changes++;
-                scenes.Clear();
+                for (int i = 0; i < stream.length; i++)
+                {
+                    // A property of an object changed: a script run in the editor ([ExecuteAlways], a light or terrain
+                    // tool) does it every frame. It adds no instance of the model and destroys nothing the walk holds,
+                    // so the walk goes on; the object is noted, and looked at again before the scene's answer is taken
+                    // (a reference to the model may have been set on it).
+                    if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties)
+                    {
+                        stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
+                        Touched(properties.scene, properties.instanceId);
+                        continue;
+                    }
+                    var scene = SceneOf(ref stream, i, out var other);
+                    if (!scene.HasValue)
+                    {
+                        // The per-scene counts stay: each scene's count of changes only ever grows, so a walk that
+                        // started before this one sees it (ChangesIn adds the two).
+                        changes++;
+                        scenes.Clear();
+                        touched.Clear();
+                        return;
+                    }
+                    Touch(scene.Value);
+                    if (other.HasValue) Touch(other.Value);
+                }
+            }
+
+            // The objects whose properties changed in each scene since its walk began, by the scene's handle; past
+            // MaxTouched the scene's answer is dropped and it is walked again instead.
+            readonly Dictionary<int, HashSet<int>> touched = new Dictionary<int, HashSet<int>>();
+            const int MaxTouched = 256;
+
+            void Touched(Scene scene, int instanceId)
+            {
+                if (!touched.TryGetValue(scene.handle, out var ids)) touched[scene.handle] = ids = new HashSet<int>();
+                ids.Add(instanceId);
+                if (ids.Count > MaxTouched) Touch(scene);
+            }
+
+            /// <summary>Whether the scene held the model at its walk, or holds it through an object changed since.
+            /// Null when the scene has no answer.</summary>
+            internal bool? Answer(Scene scene)
+            {
+                if (!scenes.TryGetValue(scene.handle, out bool held)) return null;
+                if (held || !touched.TryGetValue(scene.handle, out var ids) || ids.Count == 0) return held;
+                var objects = new List<Transform>();
+                foreach (int id in ids)
+                {
+                    var obj = EditorUtility.InstanceIDToObject(id);
+                    var t = obj is Component c ? c.transform : obj is GameObject go ? go.transform : null;
+                    if (t != null && t.gameObject.scene.handle == scene.handle) objects.Add(t);
+                }
+                ids.Clear();
+                using (var walk = new SceneWalk(objects.Distinct(), modelPath))
+                {
+                    walk.Step(null, 0);
+                    if (walk.holds) scenes[scene.handle] = true;
+                    return walk.holds;
+                }
+            }
+
+            void Touch(Scene scene)
+            {
+                int handle = scene.handle;
+                scenes.Remove(handle);
+                touched.Remove(handle);
+                changedIn.TryGetValue(handle, out int count);
+                changedIn[handle] = count + 1;
+            }
+
+            // The scene an object change happened in (and, for a move between scenes, the other one); null for a change
+            // of an asset or of a kind not known here.
+            static Scene? SceneOf(ref ObjectChangeEventStream stream, int i, out Scene? other)
+            {
+                other = null;
+                switch (stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.ChangeScene:
+                        stream.GetChangeSceneEvent(i, out var changeScene); return changeScene.scene;
+                    case ObjectChangeKind.CreateGameObjectHierarchy:
+                        stream.GetCreateGameObjectHierarchyEvent(i, out var created); return created.scene;
+                    case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
+                        stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy); return hierarchy.scene;
+                    case ObjectChangeKind.ChangeGameObjectStructure:
+                        stream.GetChangeGameObjectStructureEvent(i, out var structure); return structure.scene;
+                    case ObjectChangeKind.ChangeGameObjectParent:
+                        stream.GetChangeGameObjectParentEvent(i, out var parent);
+                        if (parent.previousScene != parent.newScene) other = parent.previousScene;
+                        return parent.newScene;
+                    case ObjectChangeKind.DestroyGameObjectHierarchy:
+                        stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed); return destroyed.scene;
+                    case ObjectChangeKind.UpdatePrefabInstances:
+                        stream.GetUpdatePrefabInstancesEvent(i, out var instances); return instances.scene;
+                    default: return null;
+                }
+            }
+
+            // The changes seen in the scene: every change of all scenes and those of this one.
+            int ChangesIn(Scene scene) => changes + (changedIn.TryGetValue(scene.handle, out int count) ? count : 0);
+
+            // Whether an open scene with unsaved changes has no answer from a walk: the plan would walk it in one step.
+            internal bool ScenesUnanswered()
+            {
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    var scene = SceneManager.GetSceneAt(i);
+                    if (scene.isLoaded && (scene.isDirty || string.IsNullOrEmpty(scene.path)) && !scenes.ContainsKey(scene.handle)) return true;
+                }
+                return false;
             }
 
             public void Dispose()
@@ -929,7 +1062,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < count && i < SceneManager.sceneCount; i++)
                 {
                     var scene = SceneManager.GetSceneAt(i);
-                    if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path))) continue;
+                    if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path)) || scenes.ContainsKey(scene.handle)) continue;
                     using var check = CheckScene(scene);
                     while (check.MoveNext()) yield return (i + check.Current) / count;
                 }
@@ -940,20 +1073,22 @@ namespace SashaRX.UnityMeshLab
             // an asset using it, or a component referring to one.
             IEnumerator<float> CheckScene(Scene scene)
             {
-                int before = changes;
+                int before = ChangesIn(scene);
+                // What changed before the walk the walk itself sees.
+                touched.Remove(scene.handle);
                 using var walk = new SceneWalk(scene, modelPath);
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 while (true)
                 {
                     // The iterator can hold a SerializedObject between slices. Do not resume it after an edit.
-                    if (!scene.IsValid() || changes != before) yield break;
+                    if (!scene.IsValid() || ChangesIn(scene) != before) yield break;
                     bool more;
                     using (Use()) more = walk.Step(clock, WalkStepSeconds);
                     if (!more) break;
                     yield return walk.Progress;
                     clock.Restart();
                 }
-                if (scene.IsValid() && changes == before) scenes[scene.handle] = walk.holds;
+                if (scene.IsValid() && ChangesIn(scene) == before) scenes[scene.handle] = walk.holds;
             }
         }
 
@@ -1000,6 +1135,17 @@ namespace SashaRX.UnityMeshLab
                     if (root != null) pending.Push(root.transform);
             }
 
+            // These objects alone, without what is below them: the ones whose properties changed after a scene's walk.
+            internal SceneWalk(IEnumerable<Transform> objects, string modelPath)
+            {
+                this.modelPath = modelPath;
+                below = false;
+                foreach (var t in objects)
+                    if (t != null) pending.Push(t);
+            }
+
+            readonly bool below = true;
+
             internal float Progress => seen == 0 ? 0f : Math.Min(0.99f, seen / (float)(seen + pending.Count + 1));
 
             // Walks until the scene is known to hold the model, the walk is over (false), or clock passed seconds (true:
@@ -1030,7 +1176,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var t = pending.Pop();
                     if (t == null) continue;
-                    for (int c = t.childCount - 1; c >= 0; c--)
+                    for (int c = below ? t.childCount - 1 : -1; c >= 0; c--)
                     {
                         pending.Push(t.GetChild(c));
                         yield return false;
@@ -1281,6 +1427,7 @@ namespace SashaRX.UnityMeshLab
                 outcome.renamed = plan.hierarchySteps?.Count ?? (plan.changed.Count + (!(plan.moved is null) || !(plan.addedUnder is null) || !(plan.removed is null) || !(plan.mergeInto is null)
                     || !(plan.aligned is null) || !(plan.scaled is null) || plan.modelScale > 0 ? 1 : 0) + plan.splitParts.Count);
                 // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
+                DropFromSidecar(plan, outcome.warnings);
                 RenameInSidecar(plan, null);
                 var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
                 importer.SaveAndReimport();
@@ -1540,7 +1687,7 @@ namespace SashaRX.UnityMeshLab
         {
             var project = current;
             if (project != null && string.Equals(project.modelPath, modelPath, StringComparison.OrdinalIgnoreCase)
-                && project.scenes.TryGetValue(scene.handle, out bool held))
+                && project.Answer(scene) is bool held)
                 return held;
             return SceneWalk.Holds(scene, modelPath);
         }
@@ -2231,6 +2378,19 @@ namespace SashaRX.UnityMeshLab
 
         // The sidecar names meshes by name and nodes by path: both follow, before the import reads them.
         // With meshNames, the mesh names follow (after the import told them); without, the node paths.
+        // The UV2 and collision the sidecar keeps for the meshes that left with the removed nodes, taken out of it.
+        static void DropFromSidecar(Plan plan, List<string> warnings)
+        {
+            if (plan.sidecarDropped.Count == 0) return;
+            var data = SidecarStore.Load(plan.modelPath);
+            if (data == null) return;
+            int uv2 = data.entries.RemoveAll(e => plan.sidecarDropped.Contains(e.meshName));
+            int collision = data.collisionEntries.RemoveAll(e => plan.sidecarDropped.Contains(e.sourceMeshName));
+            if (uv2 + collision == 0) return;
+            SidecarStore.Save(data);
+            warnings.Add($"the sidecar lost the data of the removed meshes: {uv2} UV2 entr{(uv2 == 1 ? "y" : "ies")}, {collision} collision entr{(collision == 1 ? "y" : "ies")}");
+        }
+
         static bool RenameInSidecar(Plan plan, Dictionary<string, string> meshNames)
         {
             var data = SidecarStore.Load(plan.modelPath);
