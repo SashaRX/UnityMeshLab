@@ -357,10 +357,16 @@ namespace SashaRX.UnityMeshLab
         // ── Helpers ──
         public List<MeshEntry> ForLod(int li) => MeshEntries.Where(e => e.lodIndex == li && e.include).ToList();
 
-        // The LOD Group's renderers the preview LOD does not show, as last read (GetLODs copies every level).
-        readonly HashSet<Renderer> renderersOutsidePreviewLod = new HashSet<Renderer>();
-        LODGroup outsideGroup;
-        int outsideLod = -1, outsideVersion = -1;
+        /// <summary>The LOD Group's renderers the preview LOD does not show, as last read (GetLODs copies every level).</summary>
+        sealed class PreviewLodOutsiders
+        {
+            internal readonly HashSet<Renderer> renderers = new HashSet<Renderer>();
+            internal LODGroup group;
+            internal int lod = -1, version = -1;
+        }
+
+        // A holder, not fields of the context: view state that no run reads, so no settings key takes it.
+        readonly PreviewLodOutsiders outsidePreviewLod = new PreviewLodOutsiders();
 
         /// <summary>
         /// Whether the renderer belongs to a level of the LOD Group other than the preview LOD (and not to it): a tab
@@ -370,18 +376,19 @@ namespace SashaRX.UnityMeshLab
         internal bool OutsidePreviewLod(Renderer renderer)
         {
             if (renderer == null || LodGroup == null) return false;
-            if (outsideGroup != LodGroup || outsideLod != PreviewLod || outsideVersion != PreviewCacheVersion) {
-                outsideGroup = LodGroup; outsideLod = PreviewLod; outsideVersion = PreviewCacheVersion;
-                renderersOutsidePreviewLod.Clear();
+            var cache = outsidePreviewLod;
+            if (cache.group != LodGroup || cache.lod != PreviewLod || cache.version != PreviewCacheVersion) {
+                cache.group = LodGroup; cache.lod = PreviewLod; cache.version = PreviewCacheVersion;
+                cache.renderers.Clear();
                 var lods = LodGroup.GetLODs();
                 for (int i = 0; i < lods.Length; i++) {
                     if (i == PreviewLod || lods[i].renderers == null) continue;
-                    renderersOutsidePreviewLod.UnionWith(lods[i].renderers.Where(r => r != null));
+                    cache.renderers.UnionWith(lods[i].renderers.Where(r => r != null));
                 }
                 if (PreviewLod >= 0 && PreviewLod < lods.Length && lods[PreviewLod].renderers != null)
-                    renderersOutsidePreviewLod.ExceptWith(lods[PreviewLod].renderers.Where(r => r != null));
+                    cache.renderers.ExceptWith(lods[PreviewLod].renderers.Where(r => r != null));
             }
-            return renderersOutsidePreviewLod.Contains(renderer);
+            return cache.renderers.Contains(renderer);
         }
         public int LodCount => LodGroup != null ? LodGroup.GetLODs().Length : StandaloneMesh ? 1 : 0;
 
