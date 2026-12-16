@@ -15,7 +15,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    public class FbxNodeRenameTests
+    public partial class FbxNodeRenameTests
     {
         string folder;
         string model;
