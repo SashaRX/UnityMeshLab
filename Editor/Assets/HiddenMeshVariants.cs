@@ -1,0 +1,307 @@
+// HiddenMeshVariants.cs — the meshes no place sees taken out of their prefabs without touching the prefabs: for each
+// prefab a Prefab Variant named <Prefab>_removeInvisible is saved beside it, without those renderers (their objects, where
+// nothing else is on them) and with its LODGroups listing what is left, and the scene's instances of the prefab that hide
+// the same meshes are swapped to it. One variant serves every instance with the same meshes hidden; another set of them
+// gets a variant of its own (_removeInvisible_2). The Visibility tab's "Remove Never Seen" runs it as a job, a variant a step.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class HiddenMeshVariants
+    {
+        internal const string Suffix = "_removeInvisible";
+        // A name that already ends with the suffix (and its number) keeps one.
+        static readonly Regex Suffixed = new Regex(Regex.Escape(Suffix) + @"(?:_\d+)?$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        // Names tried for one prefab's variants before giving up: Fence_removeInvisible, Fence_removeInvisible_2, …
+        const int MostNames = 200;
+
+        /// <summary>One variant to save: a prefab, its renderers to take out, the scene's instances that hide exactly those.</summary>
+        internal sealed class Item
+        {
+            // The prefab asset's root and its path (a model's .fbx too: a variant of a model is a prefab).
+            public GameObject source;
+            public string sourcePath;
+            // The asset's own renderers to remove.
+            public readonly HashSet<Renderer> remove = new HashSet<Renderer>();
+            // The scene's outermost instances of the prefab that hide exactly those.
+            public readonly List<GameObject> instances = new List<GameObject>();
+        }
+
+        /// <summary>What a run did, for the tab's status and the log.</summary>
+        internal sealed class Report
+        {
+            // Variants saved, and existing ones of the same prefab without the same meshes that were used as they are.
+            public int saved, reused;
+            // Scene instances swapped to a variant, and the renderers that are gone from them.
+            public int instances, renderers;
+            // Hidden renderers left alone: in no prefab (a scene's own object, an object added to an instance).
+            public int notInPrefab;
+            // Renderers another component needs: left in the variant, turned off.
+            public int turnedOff;
+            public readonly List<string> paths = new List<string>();
+            public readonly List<string> problems = new List<string>();
+
+            public string Words()
+            {
+                var words = new List<string>();
+                if (saved + reused == 0) words.Add("No prefab variant was saved.");
+                else
+                {
+                    string made = saved > 0 ? $"Saved {saved} prefab variant(s)" : "Saved no new variant";
+                    if (reused > 0) made += $", used {reused} saved before";
+                    words.Add($"{made}: {renderers} hidden mesh(es) gone from {instances} instance(s), now instances of the variants (Undo swaps them back).");
+                }
+                if (turnedOff > 0) words.Add($"{turnedOff} renderer(s) another component needs stay in their variants, turned off.");
+                if (notInPrefab > 0) words.Add($"{notInPrefab} hidden mesh(es) are in no prefab and stay: turn them off instead.");
+                if (problems.Count > 0) words.Add($"{problems.Count} prefab(s) failed, see the Console.");
+                if (saved + reused > 0) words.Add("Press Calculate to judge the level as it is now.");
+                return string.Join(" ", words);
+            }
+        }
+
+        /// <summary>
+        /// The whole run in steps: the hidden renderers sorted by prefab (a few a step), then a variant saved and its
+        /// instances swapped per step. Each value yielded is the progress, 0 to 1. Main thread.
+        /// </summary>
+        internal static IEnumerator<float> Run(IReadOnlyList<Renderer> hidden, Report report)
+        {
+            var perInstance = new Dictionary<GameObject, HashSet<Renderer>>();
+            for (int i = 0; i < hidden.Count; i++)
+            {
+                Sort(hidden[i], perInstance, report);
+                if ((i & 31) == 31) yield return .2f * i / hidden.Count;
+            }
+            var items = Items(perInstance);
+            for (int i = 0; i < items.Count; i++)
+            {
+                // A step of its own for each variant: a prefab's save is one call Unity cannot split.
+                yield return .2f + .8f * i / items.Count;
+                try
+                {
+                    Make(items[i], report);
+                }
+                catch (Exception e)
+                {
+                    report.problems.Add($"'{items[i].sourcePath}': {e.Message}");
+                    UvtLog.Error($"[Visibility] No variant of '{items[i].sourcePath}' without its hidden meshes: {e.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// A hidden renderer of the scene under its outermost prefab instance, as the prefab asset's own renderer. One in no
+        /// prefab (or added to an instance, or of a prefab whose asset is missing) is counted and left.
+        /// </summary>
+        internal static void Sort(Renderer renderer, Dictionary<GameObject, HashSet<Renderer>> perInstance, Report report)
+        {
+            if (renderer == null) return;
+            var root = PrefabUtility.GetOutermostPrefabInstanceRoot(renderer.gameObject);
+            var inAsset = root != null && PrefabUtility.GetPrefabInstanceStatus(root) == PrefabInstanceStatus.Connected
+                ? PrefabUtility.GetCorrespondingObjectFromSource(renderer) : null;
+            string path = inAsset != null ? AssetDatabase.GetAssetPath(inAsset) : null;
+            if (string.IsNullOrEmpty(path) || path != PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root))
+            {
+                report.notInPrefab++;
+                return;
+            }
+            if (!perInstance.TryGetValue(root, out var own)) perInstance.Add(root, own = new HashSet<Renderer>());
+            own.Add(inAsset);
+        }
+
+        /// <summary>The instances joined where they are of one prefab and hide the same renderers of it: a variant each.</summary>
+        internal static List<Item> Items(Dictionary<GameObject, HashSet<Renderer>> perInstance)
+        {
+            var items = new List<Item>();
+            var byKey = new Dictionary<string, Item>();
+            foreach (var pair in perInstance)
+            {
+                var root = pair.Key;
+                if (root == null) continue;
+                var source = PrefabUtility.GetCorrespondingObjectFromSource(root);
+                if (source == null) continue;
+                string sourcePath = AssetDatabase.GetAssetPath(source);
+                string key = sourcePath + "|" + string.Join(",", pair.Value.Select(Identity).OrderBy(id => id, StringComparer.Ordinal));
+                if (!byKey.TryGetValue(key, out var item))
+                {
+                    item = new Item { source = source.transform.root.gameObject, sourcePath = sourcePath };
+                    item.remove.UnionWith(pair.Value);
+                    byKey.Add(key, item);
+                    items.Add(item);
+                }
+                item.instances.Add(root);
+            }
+            return items;
+        }
+
+        // An asset object's id inside its file.
+        static string Identity(UnityEngine.Object inAsset) =>
+            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(inAsset, out string _, out long id) ? id.ToString() : inAsset.GetInstanceID().ToString();
+
+        // One item: its variant found or saved, its instances swapped.
+        static void Make(Item item, Report report)
+        {
+            if (!item.sourcePath.StartsWith("Assets/", StringComparison.Ordinal))
+                throw new InvalidOperationException("the prefab is in a package, where no variant can be saved beside it.");
+            string path = PathFor(item, out var variant);
+            if (variant != null) report.reused++;
+            else
+            {
+                variant = Build(item, path, out int turnedOff);
+                report.saved++;
+                report.turnedOff += turnedOff;
+                UvtLog.Info($"[Visibility] Saved '{path}': '{item.sourcePath}' without {item.remove.Count} hidden mesh(es).");
+            }
+            report.paths.Add(path);
+            int swapped = VariantExportPipeline.UseVariant(item.instances, variant);
+            report.instances += swapped;
+            report.renderers += swapped * item.remove.Count;
+        }
+
+        /// <summary>
+        /// Where the item's variant is saved: beside its prefab, under the prefab's name with the suffix. A file of that name
+        /// is never overwritten: one that is this prefab's variant without exactly these renderers is the variant
+        /// (<paramref name="existing"/>), any other moves the name on to _removeInvisible_2, _3, …
+        /// </summary>
+        internal static string PathFor(Item item, out GameObject existing)
+        {
+            string folder = Path.GetDirectoryName(item.sourcePath).Replace('\\', '/');
+            string stem = Stem(Path.GetFileNameWithoutExtension(item.sourcePath));
+            for (int n = 1; n <= MostNames; n++)
+            {
+                string path = $"{folder}/{stem}{(n == 1 ? "" : "_" + n)}.prefab";
+                var at = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (at == null)
+                {
+                    // A file the asset database does not know as a prefab is not this run's to replace either.
+                    if (File.Exists(path)) continue;
+                    existing = null;
+                    return path;
+                }
+                if (Without(at, item)) { existing = at; return path; }
+            }
+            throw new InvalidOperationException($"'{folder}' already holds {MostNames} files named '{stem}'.");
+        }
+
+        /// <summary>A prefab's name with the suffix, once: "Fence" and "Fence_removeInvisible_2" both give "Fence_removeInvisible".</summary>
+        internal static string Stem(string prefabName) => Suffixed.Replace(prefabName ?? "", "") + Suffix;
+
+        // Whether a prefab asset is the item's prefab's variant with exactly the item's renderers gone.
+        static bool Without(GameObject asset, Item item)
+        {
+            if (PrefabUtility.GetCorrespondingObjectFromSource(asset) != item.source) return false;
+            var present = new HashSet<Renderer>();
+            foreach (var renderer in asset.GetComponentsInChildren<Renderer>(true))
+            {
+                var from = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
+                if (from != null) present.Add(from);
+            }
+            foreach (var renderer in item.source.GetComponentsInChildren<Renderer>(true))
+                if (present.Contains(renderer) == item.remove.Contains(renderer)) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Saves the item's variant at <paramref name="path"/>: an instance of the prefab, its hidden renderers taken out
+        /// (Strip), saved as a new asset, which makes it a Prefab Variant of the prefab. The prefab does not change.
+        /// </summary>
+        /// <param name="turnedOff">The renderers that could not be removed and were turned off instead.</param>
+        internal static GameObject Build(Item item, string path, out int turnedOff)
+        {
+            var instance = PrefabUtility.InstantiatePrefab(item.source) as GameObject;
+            if (instance == null) throw new InvalidOperationException("PrefabUtility.InstantiatePrefab returned null.");
+            try
+            {
+                var hidden = new List<Renderer>();
+                foreach (var renderer in instance.GetComponentsInChildren<Renderer>(true))
+                    if (item.remove.Contains(PrefabUtility.GetCorrespondingObjectFromSource(renderer))) hidden.Add(renderer);
+                if (hidden.Count == 0) throw new InvalidOperationException("none of the hidden meshes was found in the prefab.");
+                turnedOff = Strip(instance, hidden);
+                var saved = PrefabUtility.SaveAsPrefabAsset(instance, path, out bool success);
+                if (!success || saved == null) throw new InvalidOperationException($"'{path}' could not be saved.");
+                return saved;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(instance);
+            }
+        }
+
+        /// <summary>
+        /// Takes the renderers out of the hierarchy under <paramref name="root"/>: first out of every LODGroup that lists
+        /// them, so none is left pointing at a missing renderer (a level left empty goes, and the last level kept takes the
+        /// height the model was culled at: LodGroupUtility.TransitionsAfterRemoval; a LODGroup left with nothing loses its
+        /// component), then the renderer and its MeshFilter, and its GameObject when nothing else is on or under it.
+        /// Colliders, scripts and children stay. Returns the renderers another component needs: those are turned off instead.
+        /// </summary>
+        internal static int Strip(GameObject root, IReadOnlyCollection<Renderer> hidden)
+        {
+            var gone = new HashSet<Renderer>(hidden);
+            foreach (var group in root.GetComponentsInChildren<LODGroup>(true)) Relist(group, gone);
+            int turnedOff = 0;
+            foreach (var renderer in hidden)
+                if (renderer != null && !Remove(root, renderer)) turnedOff++;
+            return turnedOff;
+        }
+
+        // A LODGroup's levels without the renderers that go. A LODGroup that lists none of them is left as it is, and so is
+        // its size: the levels that stay switch at the distances they did.
+        static void Relist(LODGroup group, HashSet<Renderer> gone)
+        {
+            var lods = group.GetLODs();
+            var heights = new float[lods.Length];
+            var kept = new bool[lods.Length];
+            var remaining = new Renderer[lods.Length][];
+            bool touched = false, anyLeft = false;
+            for (int i = 0; i < lods.Length; i++)
+            {
+                heights[i] = lods[i].screenRelativeTransitionHeight;
+                var listed = lods[i].renderers ?? Array.Empty<Renderer>();
+                bool lost = listed.Any(gone.Contains);
+                // A level that loses a renderer drops its missing ones with it; one that loses none stays as written.
+                remaining[i] = lost ? listed.Where(r => r != null && !gone.Contains(r)).ToArray() : listed;
+                kept[i] = !lost || remaining[i].Length > 0;
+                touched |= lost;
+                anyLeft |= remaining[i].Any(r => r != null);
+            }
+            if (!touched) return;
+            if (!anyLeft)
+            {
+                UnityEngine.Object.DestroyImmediate(group);
+                return;
+            }
+            var keptHeights = LodGroupUtility.TransitionsAfterRemoval(heights, kept);
+            var relisted = new List<LOD>(keptHeights.Length);
+            for (int i = 0; i < lods.Length; i++)
+                if (kept[i])
+                    relisted.Add(new LOD(keptHeights[relisted.Count], remaining[i]) { fadeTransitionWidth = lods[i].fadeTransitionWidth });
+            group.SetLODs(relisted.ToArray());
+            if (PrefabUtility.IsPartOfPrefabInstance(group)) PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+        }
+
+        // False when the renderer could not be removed (a component that needs it) and was turned off instead.
+        static bool Remove(GameObject root, Renderer renderer)
+        {
+            var go = renderer.gameObject;
+            var filter = renderer is MeshRenderer ? go.GetComponent<MeshFilter>() : null;
+            UnityEngine.Object.DestroyImmediate(renderer);
+            if (renderer != null)
+            {
+                renderer.enabled = false;
+                if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+                return false;
+            }
+            if (filter != null) UnityEngine.Object.DestroyImmediate(filter);
+            // Nothing but its Transform, and nothing under it: the object was the mesh.
+            if (go != root && go.transform.childCount == 0 && go.GetComponents<Component>().Length == 1)
+                UnityEngine.Object.DestroyImmediate(go);
+            return true;
+        }
+    }
+}
