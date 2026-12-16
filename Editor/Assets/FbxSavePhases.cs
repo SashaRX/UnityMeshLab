@@ -30,6 +30,7 @@ namespace SashaRX.UnityMeshLab
 
         // The job step running now (StepStarts .. StepEnds): the save timed when it began and its marks then.
         static readonly Stopwatch stepClock = new Stopwatch();
+        static long stepAnswered;
         static FbxSavePhases stepOwner;
         static int stepFrom;
         // A save that ended inside a step: its line waits for the step's end, which may have held the editor.
@@ -92,6 +93,7 @@ namespace SashaRX.UnityMeshLab
             stepOwner = current;
             stepFrom = current?.marks.Count ?? 0;
             stepClock.Restart();
+            stepAnswered = UiHoldMeter.AnsweringNow();
         }
 
         /// <summary>
@@ -101,7 +103,8 @@ namespace SashaRX.UnityMeshLab
         internal static void StepEnds()
         {
             if (!stepClock.IsRunning) return;
-            double seconds = stepClock.Elapsed.TotalSeconds;
+            // A dialog's wait in the step (Rebuild FBX?) is the user's time, not a hold.
+            double seconds = stepClock.Elapsed.TotalSeconds - (UiHoldMeter.AnsweringNow() - stepAnswered) / (double)Stopwatch.Frequency;
             stepClock.Reset();
             var phases = current ?? finished;
             if (phases != null && seconds > UiJob.StepBudgetSeconds)

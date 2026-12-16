@@ -53,6 +53,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(before, UiHoldMeter.LastReport);
         }
 
+        // A dialog still open counts as the user's time already (a job's watch thread reads it while the dialog waits).
+        [Test]
+        public void AnsweringNowCountsTheDialogStillOpen()
+        {
+            long before = UiHoldMeter.AnsweringNow();
+            long inside = 0;
+            UiHoldMeter.WhileUserAnswers(() => { Hold(0.05); inside = UiHoldMeter.AnsweringNow(); return true; });
+            long after = UiHoldMeter.AnsweringNow();
+            Assert.Greater(inside - before, (long)(0.04 * Stopwatch.Frequency));
+            Assert.GreaterOrEqual(after, inside);
+            Hold(0.02);
+            Assert.AreEqual(after, UiHoldMeter.AnsweringNow(), "Nothing counts once the dialog is closed");
+        }
+
         // A hold names its longest parts, the longest first; a short part and a part outside a span are not named.
         [Test]
         public void AHoldNamesItsLongestParts()
