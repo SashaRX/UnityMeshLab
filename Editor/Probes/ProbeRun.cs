@@ -794,7 +794,10 @@ namespace SashaRX.UnityMeshLab
             // A moving object with a probe at its centre takes that probe's light where it is sampled: no repair of the layout is
             // spent on it (the probe joins the result after the layout, AddRoomCentres).
             // Only the object's own points: one of another object near the centre, behind a thin wall, keeps its checks.
-            var own = FiledCentres().Where(filed => !filed.centre.side).Select(filed => filed.centre).ToList();
+            // Not a centre the draft refuses (the user deleted the probe there): it never reaches the draft, so its object keeps
+            // its checks.
+            var refused = new ProbeOutdoorOptimizer.SpatialSet(_refusedRoomSpots, ProbeDraft.SameSpot);
+            var own = FiledCentres().Where(filed => !filed.centre.side && !refused.Near(filed.centre.position)).Select(filed => filed.centre).ToList();
             if (own.Count == 0)
                 return receivers;
             return receivers.Where(receiver => !own.Any(centre => ProbeMovingCentres.Serves(centre, receiver.position))).ToList();
