@@ -484,6 +484,7 @@ namespace SashaRX.UnityMeshLab
                 if (edit(held, held.gameObject.scene.GetRootGameObjects()))
                 {
                     EditorSceneManager.MarkSceneDirty(held.gameObject.scene);
+                    FileBackup.Keep(held.gameObject.scene.path);
                     if (!EditorSceneManager.SaveScene(held.gameObject.scene))
                         throw new InvalidOperationException($"the scene '{holder.file}' could not be saved");
                 }
@@ -496,6 +497,7 @@ namespace SashaRX.UnityMeshLab
                 if (root == null) throw new InvalidOperationException($"'{holder.path}' was not found in '{holder.file}'");
                 if (edit(root, new[] { contents }))
                 {
+                    FileBackup.Keep(holder.file);
                     var asset = PrefabUtility.SaveAsPrefabAsset(contents, holder.file, out bool saved);
                     if (asset == null || !saved) throw new InvalidOperationException($"the prefab '{holder.file}' could not be saved");
                 }
@@ -537,6 +539,7 @@ namespace SashaRX.UnityMeshLab
                 // A scene clean before the bake and changed by it alone (its instances updated by the holder's save) is saved too.
                 if (!changed && !(scene.isDirty && clean.Contains(scene.handle))) continue;
                 EditorSceneManager.MarkSceneDirty(scene);
+                FileBackup.Keep(scene.path);
                 if (!EditorSceneManager.SaveScene(scene))
                     warnings.Add($"the scene '{scene.path}' could not be saved: save it, or its instances show the model grown by {holder.factor:0.####}");
                 else if (changed) written.Add(scene.path);

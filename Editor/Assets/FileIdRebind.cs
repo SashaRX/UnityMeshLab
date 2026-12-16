@@ -113,6 +113,8 @@ namespace SashaRX.UnityMeshLab
             foreach (string file in changed.OrderBy(f => f, StringComparer.Ordinal))
             {
                 // One file that cannot be written (locked, read-only) leaves it as it was; the rest still follow.
+                // The file as it was goes to the write's backup first (Undo cannot bring a rewritten file back).
+                FileBackup.Keep(file);
                 try { WholeFile.WriteAllText(file, texts[file]); written.Add(file); }
                 catch (Exception ex) when (failed != null && (ex is IOException || ex is UnauthorizedAccessException))
                 {
@@ -464,6 +466,8 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (string file in changed)
             {
+                // The file as it was goes to the write's backup first (Undo cannot bring a rewritten file back).
+                FileBackup.Keep(file);
                 try { WholeFile.WriteAllText(file, texts[file]); written.Add(file); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
