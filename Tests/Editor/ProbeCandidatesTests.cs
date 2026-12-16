@@ -184,6 +184,24 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertNear(scene, candidates, new Vector3(2f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
         }
 
+        // The user's decision of 2026-12-16: a window whose glass never breaks or opens is a wall and gets no probes; a pane
+        // that opens in play keeps the probes on its jambs.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AGlazedWindowGetsProbesOnlyWhenItsPaneOpens(bool opens)
+        {
+            var scene = ProbeTestGeometry.Rooms(Matrix4x4.identity, window: true);
+            scene.Sources.Add(new ProbeGeometrySource { path = "Pane", area = "Area_A", group = "Pane", groupSize = 1f, groupThickness = .02f, kind = ProbeGeometryClass.Glass, opens = opens });
+            scene.Box(new Vector3(1f, 1f, -.06f), new Vector3(2f, 2f, -.02f), scene.Sources.Count - 1);
+            var space = Space(scene, false);
+            Assert.AreEqual(1, space.Glazed.Count, "The pane in the wall's hole is a glazed window");
+            Assert.AreEqual(opens, ProbeCandidateGenerator.PaneOpens(space.Glazed[0], scene.Build(), scene.Sources));
+
+            var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            bool atWindow = candidates.Any(candidate => candidate.purpose == ProbeCandidatePurpose.WindowLow || candidate.purpose == ProbeCandidatePurpose.WindowHigh);
+            Assert.AreEqual(opens, atWindow);
+        }
+
         // A through window: the light on its outer face is the street's, so the room's jamb probes get partners outside the wall.
         [TestCaseSource(nameof(Worlds))]
         public void WindowWithoutGlassGetsProbesOnItsOuterFaceToo(Matrix4x4 world)

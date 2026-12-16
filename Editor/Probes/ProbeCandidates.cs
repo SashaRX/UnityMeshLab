@@ -1146,6 +1146,9 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var leak in space.Leaks.Where(leak => leak.opening).Concat(space.Glazed))
             {
+                // Glass that never opens or breaks is a wall, as a door's leaf that never opens: no probes at it.
+                if (leak.glazed && !PaneOpens(leak, geometry, sources))
+                    continue;
                 var heights = new[]
                 {
                     (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset),
@@ -1180,6 +1183,30 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+        }
+
+        // Whether a glazed opening's pane opens in play (ProbeGeometrySource.opens: a breakable pane, a window on its network):
+        // lines across the opening at its middle and its quarters, the glass they meet. With no glass met the opening is taken
+        // to open, so a pane the lines miss keeps its probes.
+        internal static bool PaneOpens(ProbeSpaceLeak leak, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            const float reach = .6f;
+            bool met = false;
+            float middle = (leak.bottom + leak.top) * .5f;
+            foreach (float along in new[] { 0f, -.25f, .25f })
+            {
+                foreach (float up in new[] { 0f, -.25f, .25f })
+                {
+                    var from = leak.center + leak.along * (along * leak.width) + leak.inward * reach;
+                    from.y = middle + up * (leak.top - leak.bottom);
+                    if (!geometry.Ray(from, -leak.inward, reach * 2f, out var hit, source => sources[source].kind == ProbeGeometryClass.Glass))
+                        continue;
+                    if (sources[hit.source].opens)
+                        return true;
+                    met = true;
+                }
+            }
+            return !met;
         }
 
         // The outer face of an opening: from its plane outwards (through a reveal as deep as OutsideReach) to the first point

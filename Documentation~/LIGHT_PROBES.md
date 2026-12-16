@@ -240,7 +240,10 @@ detail.
   where the player can get; prone gets into the most places.
 * **Glass separates light**: on, a glazed opening is a wall to the layout and
   gets no probes on its outer side. Off, for clear windows the light goes
-  through: probes on both sides are blended across it.
+  through: probes on both sides are blended across it. Either way a window
+  whose glass never breaks or opens (no moving object of the rules) is a wall
+  like a door that never opens, and gets no probes on its jambs; a pane that
+  opens in play keeps them.
 
 **Rooms (Calculate)**
 
