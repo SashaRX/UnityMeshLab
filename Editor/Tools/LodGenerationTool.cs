@@ -64,10 +64,9 @@ namespace SashaRX.UnityMeshLab
         float baselineLastRatio = 1;
         bool groupStale = true;
 
-        enum Found { Nothing, Siblings, Models, Chains, Renderers }
+        enum Found { Nothing, Siblings, Chains, Renderers }
         Found found;
         GameObject foundFor;
-        string foundModels; // why the selection holds other models (Found.Models)
         List<(GameObject go, int lodIndex)> foundSiblings;
         readonly List<string> foundLines = new List<string>();
         bool selectionStale = true;
@@ -309,9 +308,6 @@ namespace SashaRX.UnityMeshLab
                             "Add LOD Group", AddByNameTooltip))
                         Later(CreateByName);
                     break;
-                case Found.Models:
-                    UiEmptyState.Draw("Several models", foundModels + ".");
-                    break;
                 case Found.Renderers:
                     if (UiEmptyState.Draw("No LODGroup",
                             "The selection has renderers but no LOD siblings. Add LOD Group gathers them into one LODGroup.",
@@ -334,7 +330,6 @@ namespace SashaRX.UnityMeshLab
             foundFor = Selection.activeGameObject;
             foundSiblings = null;
             foundLines.Clear();
-            foundModels = null;
             found = Found.Nothing;
             if (foundFor == null) return;
             var siblings = LodGroupUtility.FindLodSiblings(foundFor);
@@ -354,7 +349,6 @@ namespace SashaRX.UnityMeshLab
                     foundLines.Add($"LOD{lodIndex}: {go.name} ({renderers.Length} renderer{(renderers.Length != 1 ? "s" : "")}, {tris:N0} tris)");
                 }
             }
-            else if ((foundModels = LodHierarchy.OtherModelsBelow(foundFor)) != null) found = Found.Models;
             else if (LodGroupUtility.HasAmbiguousLodChains(foundFor)) found = Found.Chains;
             else if (foundFor.GetComponentInChildren<Renderer>() != null) found = Found.Renderers;
         }
@@ -373,8 +367,6 @@ namespace SashaRX.UnityMeshLab
         {
             var selected = foundFor;
             if (selected == null) return;
-            string models = LodHierarchy.OtherModelsBelow(selected);
-            if (models != null) { UvtLog.Warn("[LOD Gen] No LODGroup made: " + models + "."); MarkAllStale(); return; }
             var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed);
             if (lodGroup == null) return;
             Context.Refresh(lodGroup);
