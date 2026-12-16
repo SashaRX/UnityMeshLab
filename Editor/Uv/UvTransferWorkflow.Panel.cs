@@ -108,7 +108,7 @@ namespace SashaRX.UnityMeshLab
             else if (LodGroupUtility.HasAmbiguousLodChains(selected))
             {
                 UiStatus.Message(UiState.Warning, "Multiple LOD chains detected. Select a mesh from the chain to create its " +
-                    "LODGroup" + (SetupOtherModels(selected) == null ? ", or gather every chain into one LODGroup here by the _LOD{N} names." : "."));
+                    "LODGroup, or gather every chain into one LODGroup here by the _LOD{N} names.");
                 DrawAddLodGroupByNameButton(selected);
             }
             else if (selected != null && SetupSelectionHasRenderers(selected))
@@ -146,12 +146,6 @@ namespace SashaRX.UnityMeshLab
             }
             if (meshes == 0)
             {
-                if (SetupOtherModels(selected) != null)
-                {
-                    // Every mesh below is inside a model's own LODGroup: a level or a set of models, never wrapped.
-                    DrawAddLodGroupByNameButton(selected);
-                    return;
-                }
                 UiStatus.Message(UiState.Warning, "No LOD siblings detected, but child renderers found. Add LOD Group gathers " +
                     "them into one LODGroup: names ending _LOD{N} go to LOD N, the rest to LOD0; LODGroups below are replaced.");
                 DrawAddLodGroupByNameButton(selected);
@@ -169,12 +163,6 @@ namespace SashaRX.UnityMeshLab
 
         void DrawAddLodGroupByNameButton(GameObject selected)
         {
-            string models = SetupOtherModels(selected);
-            if (models != null)
-            {
-                UiStatus.Message(UiState.Warning, models + ".");
-                return;
-            }
             if (!UiActions.Button("Add LOD Group",
                     "Gather the renderers into one LODGroup on '" + selected.name + "': names ending _LOD{N} go to LOD N, " +
                     "the rest to LOD0; LODGroups below are replaced. With Undo.", UiRole.Apply, PipelineBusy)) return;
@@ -253,33 +241,6 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // Read again for another selection or after the hierarchy changed (an instance dragged in, a group removed).
-        string SetupOtherModels(GameObject selected)
-        {
-            WatchHierarchy();
-            int selectionId = selected != null ? selected.GetInstanceID() : -1;
-            if (selectionId != setupOtherModelsSelectionId || hierarchyStamp != setupOtherModelsStamp)
-            {
-                setupOtherModelsSelectionId = selectionId;
-                setupOtherModelsStamp = hierarchyStamp;
-                setupOtherModels = LodHierarchy.OtherModelsBelow(selected);
-            }
-            return setupOtherModels;
-        }
-
-        // Hierarchy changes since the domain loaded: one hook for every instance of the tab.
-        static bool watchingHierarchy;
-        static int hierarchyStamp;
-
-        static void WatchHierarchy()
-        {
-            if (watchingHierarchy) return;
-            EditorApplication.hierarchyChanged += OnHierarchyChangedForSetup;
-            watchingHierarchy = true;
-        }
-
-        static void OnHierarchyChangedForSetup() => hierarchyStamp++;
-
         static GameObject ParentOf(GameObject go) => go.transform.parent ? go.transform.parent.gameObject : null;
 
         static string MeshCount(int meshes) => meshes + " mesh" + (meshes == 1 ? "" : "es");
@@ -320,12 +281,6 @@ namespace SashaRX.UnityMeshLab
 
         void AddLodGroupByName(GameObject selected)
         {
-            string models = LodHierarchy.OtherModelsBelow(selected);
-            if (models != null)
-            {
-                UvtLog.Warn("[Setup] No LODGroup made: " + models + ".");
-                return;
-            }
             var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed);
             if (lodGroup == null) return;
             UvtLog.Info($"[Setup] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
