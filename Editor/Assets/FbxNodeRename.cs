@@ -1805,10 +1805,14 @@ namespace SashaRX.UnityMeshLab
             // callback observes these pending records now, before any cached scene answer is trusted.
             Undo.FlushUndoRecordObjects();
             string refusal = null;
+            var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
-                if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path)) || !Holds(scene, modelPath)) continue;
+                if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path))) continue;
+                // What is open no longer holding the model is not enough: while its saved file still names the model, the
+                // rebind may rewrite that file and the reload after it would drop the unsaved edits. Saved first, then.
+                if (!Holds(scene, modelPath) && (string.IsNullOrEmpty(scene.path) || !Uses(scene.path, modelPath, known))) continue;
                 if (string.IsNullOrEmpty(scene.path))
                 {
                     unsaved?.Clear();

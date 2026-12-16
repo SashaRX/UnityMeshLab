@@ -141,6 +141,40 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator AReferenceRemovedOnlyInMemoryStillAsksToSaveTheSceneWhoseFileNamesTheModel()
+        {
+            var scene = ReferenceScene(ReferenceKind.Filter, out var component, out string property);
+            AssignReference(component, property, MeshNamed("Pin"));
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene), "The saved scene names Pin.");
+            var moved = new GameObject("Unsaved work");
+            Undo.RegisterCreatedObjectUndo(moved, "Create unsaved work");
+            Assert.IsTrue(scene.isDirty);
+            yield return ReferenceFrames(2);
+            var before = SavedFiles();
+            FbxNodeRename.Outcome outcome = null;
+            using (var run = FbxNodeRename.Steps(model, "Saved reference regression",
+                () => FbxNodeRename.ApplyHierarchy(model, RemoveHolder(), null, true), value => outcome = value, true))
+            {
+                yield return ReachReferenceBoundary(run, .3f);
+                using (var changes = new PublishedPropertyChanges(scene))
+                {
+                    AssignReference(component, property, null);
+                    yield return changes.WaitFor(component);
+                }
+                Assert.IsFalse(FbxNodeRename.SceneUses(scene, model), "What is open no longer names Pin.");
+                yield return FinishReferenceRun(run);
+            }
+            Assert.IsNotNull(outcome);
+            Assert.IsFalse(outcome.Done, "Rewriting the saved file and reloading it would drop the unsaved work.");
+            CollectionAssert.AreEqual(new[] { scene.path }, outcome.unsavedScenes,
+                "The scene is named so that the tab saves it and runs the change again.");
+            AssertFilesUnchanged(before);
+            Assert.IsTrue(scene.isDirty);
+            Assert.IsNotNull(moved, "The unsaved object is still in the open scene.");
+            Assert.IsNotNull(Deep(Model.transform, "Pin"));
+        }
+
+        [UnityTest]
         public IEnumerator RemovingOneReferenceDoesNotHideAnotherReference()
         {
             var scene = ReferenceScene(ReferenceKind.Filter, out var first, out string property);
