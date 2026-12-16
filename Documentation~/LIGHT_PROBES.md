@@ -200,6 +200,14 @@ on what it does, its big action button, a few plain settings and the rest under
 narrower than 760 px shows the steps as a row of tabs instead. While a
 calculation runs, its bar and **Cancel** stand over the steps.
 
+Under the header a line beginning **Next:** says what to do now, by what the
+tab holds: Calculate (again when the scene changed), take the result into the
+draft, write the draft to a LightProbeGroup, bake the lighting in Unity, check
+the bake, refine the draft from it. The button beside it opens the step that is
+done in; for a result not yet taken it takes it at once. Whether the draft is
+written is known for the session only: a draft of a session before counts as
+written until it changes.
+
 ## Calculate
 
 One calculation with two engines inside: the ticked rooms first, then the open

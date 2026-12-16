@@ -28,6 +28,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesDraftPanel.cs",
             "Editor/Tools/LightProbesBaked.cs",
             "Editor/Tools/LightProbesPrediction.cs",
+            "Editor/Tools/LightProbesNext.cs",
             "Editor/Tools/LightProbesGroups.cs",
             "Editor/Tools/LightProbesAreas.cs",
             "Editor/Tools/LightProbesHeader.cs",

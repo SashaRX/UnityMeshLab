@@ -1,0 +1,141 @@
+// LightProbesNext.cs — what to do next in the Light Probes tab, as one line under the header: the tab's work goes Areas,
+// Calculate, the result into the Draft, the draft written to a group, a bake in Unity, the bake checked and the draft refined
+// from it. LightProbesNext decides the line from a few facts (pure, tested); the tab reads the facts and draws it.
+
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    // The next thing to do, from what the tab holds now.
+    internal static class LightProbesNext
+    {
+        internal enum Kind { None, Calculate, Take, Write, Bake, Check, Refine }
+
+        internal struct Facts
+        {
+            // A calculation is going on.
+            public bool running;
+            // A result stands, of the scene as it was before a change, and whether the draft can take it and took it.
+            public bool hasResult, stale, canTake, taken;
+            public int draftProbes;
+            // The draft changed since it was last written or loaded, as far as this session saw.
+            public bool unwritten;
+            // A group was written with no bake since; the baked probes of the scene; the bake looked at, with what it found.
+            public bool writtenAfterBake;
+            public int baked;
+            public bool checkedBake;
+            public int findings;
+        }
+
+        internal static Kind Of(Facts facts)
+        {
+            if (facts.running)
+                return Kind.None;
+            if (facts.canTake && !facts.taken)
+                return Kind.Take;
+            if (facts.draftProbes == 0)
+                return !facts.hasResult || facts.stale ? Kind.Calculate : Kind.None;
+            if (facts.unwritten)
+                return Kind.Write;
+            if (facts.writtenAfterBake || facts.baked == 0)
+                return Kind.Bake;
+            if (!facts.checkedBake)
+                return Kind.Check;
+            return facts.findings > 0 ? Kind.Refine : Kind.None;
+        }
+
+        internal static string Words(Kind kind, bool stale)
+        {
+            switch (kind)
+            {
+                case Kind.Calculate:
+                    return stale ? "Next: Calculate again, the scene changed since the result."
+                        : "Next: Calculate. The areas of step 1 are optional: without them the whole scene is taken.";
+                case Kind.Take: return "Next: take the result into the draft.";
+                case Kind.Write: return "Next: write the draft to a LightProbeGroup (step 3).";
+                case Kind.Bake: return "Next: bake the lighting in Unity (Window > Rendering > Lighting), then check it in After a Bake.";
+                case Kind.Check: return "Next: check the bake (step 4): Find Dark Probes, Measure Interpolation.";
+                case Kind.Refine: return "Next: Refine the Draft from the Bake (step 4), then write it and bake again.";
+                default: return null;
+            }
+        }
+    }
+
+    internal sealed partial class LightProbesTool
+    {
+        // The draft as it was last written to a group or loaded from one: a change after it is not in the group yet. Known
+        // for this session only; a draft of a session before is taken as written.
+        ProbeDraft writtenDraft;
+        int writtenVersion;
+
+        // Read once a frame on Layout, as the header's line is.
+        LightProbesNext.Kind next;
+        string nextWords;
+
+        void DraftIsWritten()
+        {
+            writtenDraft = draft;
+            writtenVersion = draft != null ? draft.version : 0;
+        }
+
+        // A result taken into the draft is not in a group, also in a session that saw no write of this draft.
+        void DraftIsNotWritten()
+        {
+            writtenDraft = draft;
+            writtenVersion = -1;
+        }
+
+        void ReadNext()
+        {
+            bool stale = result != null && sceneChanged;
+            next = LightProbesNext.Of(new LightProbesNext.Facts
+            {
+                running = run != null,
+                hasResult = result != null,
+                stale = stale,
+                canTake = CanTakeResult,
+                taken = result != null && draft != null && draft.takenResultId == result.Id,
+                draftProbes = draft != null ? draft.probes.Count : 0,
+                unwritten = draft != null && ReferenceEquals(writtenDraft, draft) && writtenVersion != draft.version,
+                writtenAfterBake = WrittenAfterBake,
+                baked = BakedCount,
+                checkedBake = dark != null || prediction != null,
+                findings = (dark != null ? dark.Count : 0) + (gaps != null ? gaps.Count : 0),
+            });
+            nextWords = LightProbesNext.Words(next, stale);
+        }
+
+        Step StepOf(LightProbesNext.Kind kind)
+        {
+            switch (kind)
+            {
+                case LightProbesNext.Kind.Calculate: return Step.Calculate;
+                case LightProbesNext.Kind.Take:
+                case LightProbesNext.Kind.Write: return Step.Draft;
+                default: return Step.Bake;
+            }
+        }
+
+        // The line and, where the step it names is not the one shown, the button that opens it; Take Result acts at once.
+        void DrawNext()
+        {
+            if (string.IsNullOrEmpty(nextWords))
+                return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Line(UiState.NotRun, nextWords);
+                if (next == LightProbesNext.Kind.Take)
+                {
+                    if (UiActions.Row("Take", "Take Result: the calculated probes go into the draft and the Draft step opens.", UiTheme.RowButtonWidth))
+                        Later(TakeResultIntoDraft);
+                }
+                else if (StepOf(next) != (Step)state.step
+                    && UiActions.Row("Open", "Open the step this is done in.", UiTheme.RowButtonWidth))
+                    SelectStep(StepOf(next));
+                GUILayout.FlexibleSpace();
+            }
+            GUILayout.Space(UiTheme.RowGap);
+        }
+    }
+}
