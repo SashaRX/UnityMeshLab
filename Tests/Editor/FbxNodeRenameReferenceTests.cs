@@ -278,6 +278,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("unsaved changes", outcome.refusal);
                 CollectionAssert.AreEqual(new[] { scene.path }, outcome.unsavedScenes,
                     "The final guard must retain the scene path so the UI can save it and retry automatically.");
+                // The marker's own change is the save it marks; every other file is as it was.
+                string markerFile = before.Keys.Single(path => path.EndsWith("FinalSaveMarker.asset", StringComparison.Ordinal));
+                before[markerFile] = File.ReadAllBytes(markerFile);
                 AssertFilesUnchanged(before);
                 Assert.IsTrue(scene.isDirty);
                 Assert.AreEqual(meshId, Identity(((MeshFilter)component).sharedMesh));
