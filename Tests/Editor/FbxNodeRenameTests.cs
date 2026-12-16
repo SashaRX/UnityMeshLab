@@ -1319,6 +1319,23 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertFilesUnchanged(before);
         }
 
+        [Test]
+        public void AHierarchyGoingOnPastUsesKeepsAMovedNodesPlacementOverrideAndSaysSo()
+        {
+            // The tab applies with dropUses: Pin's uses leave the variant, Crate's scale override stays and is named.
+            string variantPath = SaveHierarchyVariant("PlacementKept", true, true);
+            var steps = RemoveHolder().Concat(new[] { AddHierarchyNode(".", "Group"), MoveHierarchyNode("Crate[0]", "Group[0]") }).ToArray();
+
+            var outcome = FbxNodeRename.ApplyHierarchy(model, steps, null, true);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsTrue(outcome.warnings.Exists(w => w.Contains("override the place") && w.Contains(variantPath)),
+                "the kept placement override is named: " + string.Join(" | ", outcome.warnings));
+            AssetDatabase.ImportAsset(variantPath);
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform;
+            Assert.IsNull(Deep(variant, "Pin"), "the removed node leaves the variant");
+            Assert.AreEqual(new Vector3(2, 3, 4), Deep(variant, "Crate").localScale, "the moved node keeps the variant's override");
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void AHierarchySecondPlanFindsNewUsesOfARemovedNode(bool dropUses)
