@@ -178,19 +178,22 @@ namespace SashaRX.UnityMeshLab
 
         public static void Restore()
         {
-            for (int i = 0; i < backups.Count; i++)
+            using (CheckerTexturePreview.BatchReleases())
             {
-                var b = backups[i];
-                if (b.renderer != null)
+                for (int i = 0; i < backups.Count; i++)
                 {
-                    b.renderer.sharedMaterials = b.origMaterials;
-                    CheckerTexturePreview.ReleasePreviewOverrides(b.renderer);
+                    var b = backups[i];
+                    if (b.renderer != null)
+                    {
+                        b.renderer.sharedMaterials = b.origMaterials;
+                        CheckerTexturePreview.ReleasePreviewOverrides(b.renderer);
+                    }
+                    if (b.meshFilter != null && b.meshFilter.sharedMesh == b.tempMesh) b.meshFilter.sharedMesh = b.origMeshFilterMesh;
+                    if (b.skinnedRenderer != null && b.skinnedRenderer.sharedMesh == b.tempMesh) b.skinnedRenderer.sharedMesh = b.origSkinnedMesh;
+                    CheckerTexturePreview.ReleasePreviewMeshOverride(b.meshFilter, b.tempMesh);
+                    CheckerTexturePreview.ReleasePreviewMeshOverride(b.skinnedRenderer, b.tempMesh);
+                    CheckerTexturePreview.DestroyAfterRelease(b.tempMesh);
                 }
-                if (b.meshFilter != null && b.meshFilter.sharedMesh == b.tempMesh) b.meshFilter.sharedMesh = b.origMeshFilterMesh;
-                if (b.skinnedRenderer != null && b.skinnedRenderer.sharedMesh == b.tempMesh) b.skinnedRenderer.sharedMesh = b.origSkinnedMesh;
-                CheckerTexturePreview.ReleasePreviewMeshOverride(b.meshFilter, b.tempMesh);
-                CheckerTexturePreview.ReleasePreviewMeshOverride(b.skinnedRenderer, b.tempMesh);
-                if (b.tempMesh != null) Object.DestroyImmediate(b.tempMesh);
             }
 
             backups.Clear();

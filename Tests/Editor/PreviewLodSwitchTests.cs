@@ -3515,5 +3515,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(ShowsChecker(lod0), Is.True);
             Assert.That(ShowsChecker(lod1), Is.False);
         }
+
+        [Test]
+        public void OutsidePreviewLodFollowsTheLodRow()
+        {
+            var root = new GameObject("OutsidePreviewLod");
+            try {
+                var lod0 = GameObject.CreatePrimitive(PrimitiveType.Cube).GetComponent<Renderer>();
+                var lod1 = GameObject.CreatePrimitive(PrimitiveType.Cube).GetComponent<Renderer>();
+                var shared = GameObject.CreatePrimitive(PrimitiveType.Cube).GetComponent<Renderer>();
+                var loose = GameObject.CreatePrimitive(PrimitiveType.Cube).GetComponent<Renderer>();
+                foreach (var r in new[] { lod0, lod1, shared, loose }) r.transform.SetParent(root.transform);
+                var group = root.AddComponent<LODGroup>();
+                group.SetLODs(new[] {
+                    new LOD(0.5f, new[] { lod0, shared }),
+                    new LOD(0.1f, new[] { lod1, shared }),
+                });
+                var ctx = new UvToolContext { LodGroup = group, PreviewLod = 0 };
+
+                Assert.IsFalse(ctx.OutsidePreviewLod(lod0));
+                Assert.IsTrue(ctx.OutsidePreviewLod(lod1), "A renderer of another level is left out.");
+                Assert.IsFalse(ctx.OutsidePreviewLod(shared), "A renderer the shown level also holds stays.");
+                Assert.IsFalse(ctx.OutsidePreviewLod(loose), "A renderer outside the LOD Group stays.");
+
+                ctx.PreviewLod = 1;
+                Assert.IsTrue(ctx.OutsidePreviewLod(lod0), "The answer follows the LOD row.");
+                Assert.IsFalse(ctx.OutsidePreviewLod(lod1));
+                Assert.IsFalse(ctx.OutsidePreviewLod(null));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
     }
 }

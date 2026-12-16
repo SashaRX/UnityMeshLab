@@ -17,7 +17,7 @@ using UnityEditor;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("lod_generation", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
-    internal sealed partial class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences
+    internal sealed partial class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences, IUvToolPreviewLod
     {
         public override string ToolName  => "LOD Gen";
         public override string ToolId    => "lod_generation";
