@@ -276,29 +276,40 @@ namespace SashaRX.UnityMeshLab
             if (modification == null) yield break;
             var watch = System.Diagnostics.Stopwatch.StartNew();
 
-            // A nested instance shares its outermost instance's record: only what lies under it counts.
+            // A nested instance shares its outermost instance's record: only what lies under it counts. The record names
+            // the objects of the outermost instance's prefab, so the scope is read from that prefab, under the object
+            // the nested root stands for: an object or component removed from the instance is still there.
             HashSet<int> scope = null;
             if (PrefabUtility.GetOutermostPrefabInstanceRoot(instanceRoot) != instanceRoot)
             {
                 scope = new HashSet<int>();
+                var sourceRoot = PrefabUtility.GetCorrespondingObjectFromSource(instanceRoot);
                 var open = new Stack<Transform>();
-                open.Push(instanceRoot.transform);
+                if (sourceRoot != null) open.Push(sourceRoot.transform);
                 while (open.Count > 0)
                 {
                     var transform = open.Pop();
-                    AddSource(scope, transform.gameObject);
-                    foreach (var component in transform.GetComponents<Component>()) AddSource(scope, component);
+                    scope.Add(transform.gameObject.GetInstanceID());
+                    foreach (var component in transform.GetComponents<Component>())
+                        if (component != null) scope.Add(component.GetInstanceID());
                     for (int i = 0; i < transform.childCount; i++) open.Push(transform.GetChild(i));
                     if (watch.Elapsed.TotalSeconds > UiJob.SliceSeconds) { yield return 0; watch.Restart(); }
                 }
             }
 
-            int changes = 0;
-            changes += CountIn(modification.FindPropertyRelative("m_RemovedComponents"), null, scope, instanceRoot);
-            changes += CountIn(modification.FindPropertyRelative("m_RemovedGameObjects"), null, scope, instanceRoot);
-            changes += CountIn(modification.FindPropertyRelative("m_AddedComponents"), "addedObject", null, instanceRoot);
-            changes += CountIn(modification.FindPropertyRelative("m_AddedGameObjects"), "addedObject", null, instanceRoot);
-            yield return changes;
+            foreach (var (list, added) in new[] { ("m_RemovedComponents", false), ("m_RemovedGameObjects", false), ("m_AddedComponents", true), ("m_AddedGameObjects", true) })
+            {
+                var entries = modification.FindPropertyRelative(list);
+                if (entries == null || !entries.isArray) continue;
+                if (scope == null && !added) { yield return entries.arraySize; continue; }
+                int counted = 0;
+                for (int i = 0; i < entries.arraySize; i++)
+                {
+                    if (Counts(entries.GetArrayElementAtIndex(i), added, scope, instanceRoot)) counted++;
+                    if (watch.Elapsed.TotalSeconds > UiJob.SliceSeconds) { yield return counted; counted = 0; watch.Restart(); }
+                }
+                yield return counted;
+            }
             watch.Restart();
 
             var modifications = modification.FindPropertyRelative("m_Modifications");
@@ -330,37 +341,20 @@ namespace SashaRX.UnityMeshLab
             yield return found;
         }
 
-        /// <summary>The object of the prefab that <paramref name="instanceObject"/> stands for, as a change's target names it.</summary>
-        static void AddSource(HashSet<int> scope, UnityEngine.Object instanceObject)
-        {
-            if (instanceObject == null) return;
-            var source = PrefabUtility.GetCorrespondingObjectFromSource(instanceObject);
-            if (source != null) scope.Add(source.GetInstanceID());
-        }
-
         /// <summary>
-        /// The entries of one list of an instance's record: an added object counts when it lies under
-        /// <paramref name="instanceRoot"/> (<paramref name="objectField"/> names it), a removed one when the prefab's
-        /// object it was is in <paramref name="scope"/> (every entry when there is no scope).
+        /// Whether an entry of one list of an instance's record counts: an added object (<paramref name="added"/>) when
+        /// it lies under <paramref name="instanceRoot"/>, a removed one when the prefab's object it was is in
+        /// <paramref name="scope"/> (every one when there is no scope).
         /// </summary>
-        static int CountIn(SerializedProperty list, string objectField, HashSet<int> scope, GameObject instanceRoot)
+        static bool Counts(SerializedProperty entry, bool added, HashSet<int> scope, GameObject instanceRoot)
         {
-            if (list == null || !list.isArray) return 0;
-            if (objectField == null && scope == null) return list.arraySize;
-            int count = 0;
-            for (int i = 0; i < list.arraySize; i++)
+            if (added)
             {
-                var element = list.GetArrayElementAtIndex(i);
-                if (objectField != null)
-                {
-                    var added = element.FindPropertyRelative(objectField)?.objectReferenceValue;
-                    var transform = added is Component component ? component.transform : added is GameObject go ? go.transform : null;
-                    if (transform != null && transform.IsChildOf(instanceRoot.transform)) count++;
-                }
-                else if (element.propertyType == SerializedPropertyType.ObjectReference && scope.Contains(element.objectReferenceInstanceIDValue))
-                    count++;
+                var addedObject = entry.FindPropertyRelative("addedObject")?.objectReferenceValue;
+                var transform = addedObject is Component component ? component.transform : addedObject is GameObject go ? go.transform : null;
+                return transform != null && transform.IsChildOf(instanceRoot.transform);
             }
-            return count;
+            return scope == null || (entry.propertyType == SerializedPropertyType.ObjectReference && scope.Contains(entry.objectReferenceInstanceIDValue));
         }
 
         /// <summary>The model files whose meshes <paramref name="root"/> renders, in name order; none for meshes saved as assets of their own.</summary>
