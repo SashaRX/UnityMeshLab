@@ -138,25 +138,61 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Gathers every renderer below <paramref name="root"/> (its own included, collision
         /// objects left out) into one LODGroup on it: a renderer whose node name carries a
-        /// LOD index goes to that level, any other to LOD0. One slot per index found (gaps
-        /// close up) with halving transitions; a single level gets 0.01 so it never culls.
-        /// LODGroups further down are removed, one on the root is reused, and the renderers
-        /// that go in are enabled with their objects activated. One Undo step. Null, and
-        /// nothing changed, when there is no renderer.
+        /// LOD index goes to that level; one without a suffix goes to the levels a LODGroup
+        /// below had it in, or to LOD0 when it is the root's own or a sibling of the same
+        /// name carries a LOD suffix (Body beside Body_LOD1). Any other renderer has no LOD
+        /// levels of its own: with more than one level it is left out of the group, as it
+        /// stands, so it is never drawn at LOD0 only (<paramref name="leftOut"/> counts them);
+        /// with one level it goes in. One slot per index found (gaps close up) with halving
+        /// transitions; a single level gets 0.01 so it never culls. LODGroups further down
+        /// are removed, one on the root is reused, and the renderers that go in are enabled
+        /// with their objects activated. One Undo step. Null, and nothing changed, when there
+        /// is no renderer.
         /// </summary>
-        internal static LODGroup CreateByName(GameObject root, out int levels, out int removedGroups)
+        internal static LODGroup CreateByName(GameObject root, out int levels, out int removedGroups, out int leftOut)
         {
-            levels = removedGroups = 0;
+            levels = removedGroups = leftOut = 0;
             if (root == null) return null;
             var colSet = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(root.transform));
-            var byIndex = new SortedDictionary<int, List<Renderer>>();
+            var renderers = new List<Renderer>();
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                if (!colSet.Contains(r.gameObject) && !MeshNaming.IsCollision(r.gameObject.name)) renderers.Add(r);
+
+            // The levels a LODGroup below gives a renderer (one it is replaced by keeps them).
+            var nestedLevels = new Dictionary<Renderer, List<int>>();
+            foreach (var nested in root.GetComponentsInChildren<LODGroup>(true))
             {
-                if (colSet.Contains(r.gameObject) || MeshNaming.IsCollision(r.gameObject.name)) continue;
-                int index = r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod) ? lod : 0;
-                if (!byIndex.TryGetValue(index, out var list)) byIndex[index] = list = new List<Renderer>();
-                list.Add(r);
+                if (nested.gameObject == root) continue;
+                var nestedLods = nested.GetLODs();
+                for (int i = 0; i < nestedLods.Length; i++)
+                    foreach (var r in nestedLods[i].renderers)
+                    {
+                        if (r == null) continue;
+                        if (!nestedLevels.TryGetValue(r, out var at)) nestedLevels[r] = at = new List<int>();
+                        if (!at.Contains(i)) at.Add(i);
+                    }
             }
+            // Names of LOD chains by parent: an unsuffixed Body beside Body_LOD1 is its LOD0.
+            var chains = new HashSet<(Transform, string)>();
+            foreach (var r in renderers)
+                if (r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out _))
+                    chains.Add((r.transform.parent, MeshNaming.GroupKey(r.gameObject.name)));
+
+            var byIndex = new SortedDictionary<int, List<Renderer>>();
+            var noLods = new List<Renderer>();
+            foreach (var r in renderers)
+            {
+                if (r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod))
+                    Add(byIndex, lod, r);
+                else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
+                    foreach (int i in at) Add(byIndex, i, r);
+                else if (r.transform == root.transform || chains.Contains((r.transform.parent, MeshNaming.GroupKey(r.gameObject.name))))
+                    Add(byIndex, 0, r);
+                else
+                    noLods.Add(r);
+            }
+            if (byIndex.Count > 1) leftOut = noLods.Count;
+            else foreach (var r in noLods) Add(byIndex, 0, r);
             if (byIndex.Count == 0) return null;
 
             int undoGroup = Undo.GetCurrentGroup();
@@ -176,6 +212,12 @@ namespace SashaRX.UnityMeshLab
             Undo.CollapseUndoOperations(undoGroup);
             levels = lods.Length;
             return lodGroup;
+        }
+
+        static void Add(SortedDictionary<int, List<Renderer>> byIndex, int index, Renderer r)
+        {
+            if (!byIndex.TryGetValue(index, out var list)) byIndex[index] = list = new List<Renderer>();
+            list.Add(r);
         }
 
         // A renderer going into the group is drawn: enabled, with its object and every

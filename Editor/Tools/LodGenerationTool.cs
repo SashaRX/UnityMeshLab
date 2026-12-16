@@ -321,7 +321,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        const string AddByNameTooltip = "Names ending _LOD{N} go to LOD N, the rest to LOD0; LODGroups below are replaced. With Undo.";
+        const string AddByNameTooltip = "Names ending _LOD{N} go to LOD N, the rest of a chain to LOD0; a mesh without LODs stays out " +
+            "when there are several levels; LODGroups below are replaced, their levels kept. With Undo.";
 
         // Read once after the selection or the hierarchy changed, never on a repaint.
         void ReadSelection()
@@ -367,11 +368,12 @@ namespace SashaRX.UnityMeshLab
         {
             var selected = foundFor;
             if (selected == null) return;
-            var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed);
+            var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed, out int leftOut);
             if (lodGroup == null) return;
             Context.Refresh(lodGroup);
             UvtLog.Info($"[LOD Gen] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
-                (removed > 0 ? $", {removed} LODGroup(s) below replaced." : "."));
+                (removed > 0 ? $", {removed} LODGroup(s) below replaced" : "") +
+                (leftOut > 0 ? $", {leftOut} renderer(s) without LODs left out." : "."));
             MarkAllStale();
         }
 
