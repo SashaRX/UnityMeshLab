@@ -111,10 +111,14 @@ namespace SashaRX.UnityMeshLab
         bool RefinementInputsMatch(RefinementInputs inputs) => draft != null && ReferenceEquals(inputs.draft, draft)
             && inputs.draftVersion == draft.version && ReferenceEquals(inputs.measurement, prediction)
             && inputs.generation == predictionGeneration && inputs.inputsVersion == refinementInputsVersion
-            && !PredictionThresholdsChanged
+            && ReferenceEquals(inputs.geometry, QualityHasRun ? result.QualityCheck.Geometry : null)
+            && RefinementFiltersMatch(inputs);
+
+        // What picks the findings a plan acts on: the room, the thresholds and the findings judged by them. A plan made under
+        // other filters (changed between its slices) is applied to nothing, empty or not.
+        bool RefinementFiltersMatch(RefinementInputs inputs) => !PredictionThresholdsChanged
             && ReferenceEquals(inputs.dark, dark) && ReferenceEquals(inputs.darkKinds, predictionDarkKinds)
-            && ReferenceEquals(inputs.gaps, gaps) && ReferenceEquals(inputs.geometry, QualityHasRun ? result.QualityCheck.Geometry : null)
-            && inputs.room == gapRoom?.id
+            && ReferenceEquals(inputs.gaps, gaps) && inputs.room == gapRoom?.id
             && inputs.thresholds.Equals((state.darkTimes, state.predictRedundant, state.predictUndersampled, state.predictGapLength));
 
         // A draft notification or a scene/area edit can change applicability without replacing the measurement. The version

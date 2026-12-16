@@ -188,6 +188,13 @@ namespace SashaRX.UnityMeshLab
                 SetDraftMessage("The draft changed while its refinement was planned: nothing was changed. Refine it again.", true);
                 yield break;
             }
+            // The room, the thresholds or the findings changed between the slices: the plan acts on findings no longer
+            // shown. An empty one is still told (and not remembered, ApplyRefinement); one that would change the draft is not applied.
+            if (!plan.Empty && !RefinementFiltersMatch(inputs))
+            {
+                SetDraftMessage("The room, the thresholds or the bake's findings changed while the refinement was planned: nothing was changed. Refine it again.", true);
+                yield break;
+            }
             take(ApplyRefinement(measurement, at, plan, inputs));
             yield return 1f;
         }

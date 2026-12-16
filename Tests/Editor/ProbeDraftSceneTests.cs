@@ -835,6 +835,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(LightProbesNext.Kind.Refine, NextForCheckedBake(draft));
         }
 
+        [TestCase("threshold")]
+        [TestCase("room")]
+        public void AFilterChangeWhilePlanningAppliesNoNonEmptyPlan(string change)
+        {
+            PrepareNextRefinement(out var draft);
+            int version = draft.version;
+            ProbeBakedRefine.Outcome? done = null;
+            using (var steps = RefinementSteps(draft, () => { }, value => done = value))
+            {
+                Assert.IsTrue(steps.MoveNext()); // before judging
+                Assert.IsTrue(steps.MoveNext()); // before planning
+                Assert.IsTrue(steps.MoveNext()); // the plan, which would take out the redundant probe, is ready
+                if (change == "threshold")
+                    SetNextThreshold("predictRedundant", .1f);
+                else
+                    SetToolField("gapRoom", new BakedProbeCheck.Room(7, "A different room"));
+                Drain(steps);
+            }
+
+            Assert.IsFalse(done.HasValue, "a plan made under other filters must not be applied");
+            Assert.AreEqual(version, draft.version);
+            Assert.IsNull(ReadToolField<object>("emptyRefinement"));
+        }
+
         [Test]
         public void AThresholdAwaitingJudgementCannotBeRememberedAsAnEmptyRefinement()
         {
