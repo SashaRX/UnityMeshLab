@@ -102,8 +102,8 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AClosePairOfTwoProbesAtOpeningsIsCountedApart()
         {
-            // A door's jambs on its two sides, 0.3 m apart; a room's probe 0.4 m from one of them; two fillers 0.2 m apart.
-            Vector3 inner = new Vector3(0f, 1f, 0f), outer = new Vector3(0f, 1f, .3f), beside = new Vector3(.4f, 1.2f, 0f);
+            // A door's jambs on its two sides, 0.3 m apart; a room's probe close to one of them only; two fillers 0.2 m apart.
+            Vector3 inner = new Vector3(0f, 1f, 0f), outer = new Vector3(0f, 1f, .3f), beside = new Vector3(.4f, 1.2f, -.2f);
             var probes = new[] { inner, outer, beside, new Vector3(5f, 2f, 5f), new Vector3(5.2f, 2f, 5f) };
             var openings = new HashSet<Vector3>(new[] { inner, outer });
             Assert.AreEqual(2, ProbeQuality.ClosePairs(probes, .6f, openings, out int atOpenings), "an opening's probe and another kind are a pair as any");
