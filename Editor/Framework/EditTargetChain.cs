@@ -262,7 +262,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The overrides an instance holds, in parts whose sum is the count: the objects with changed values (a
         /// default override such as the root's place left out), the added and removed components and objects. Read
-        /// from the instance's own record of what it changes (its PrefabInstance), never by Unity's override calls:
+        /// from the instance's own record of what it changes (its PrefabInstance) and a walk of its objects, never by Unity's override calls:
         /// those compare every object of the instance with its prefab, one call that cannot be split and held the
         /// editor for seconds on a large instance (Unity's Hold on over EditTargetOverrideCount.Step). Each part
         /// reads for at most about <see cref="UiJob.SliceSeconds"/>, so a tick of the editor that asks for one stays short.
@@ -297,19 +297,40 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            foreach (var (list, added) in new[] { ("m_RemovedComponents", false), ("m_RemovedGameObjects", false), ("m_AddedComponents", true), ("m_AddedGameObjects", true) })
+            foreach (string list in new[] { "m_RemovedComponents", "m_RemovedGameObjects" })
             {
                 var entries = modification.FindPropertyRelative(list);
                 if (entries == null || !entries.isArray) continue;
-                if (scope == null && !added) { yield return entries.arraySize; continue; }
+                if (scope == null) { yield return entries.arraySize; continue; }
                 int counted = 0;
                 for (int i = 0; i < entries.arraySize; i++)
                 {
-                    if (Counts(entries.GetArrayElementAtIndex(i), added, scope, instanceRoot)) counted++;
+                    var entry = entries.GetArrayElementAtIndex(i);
+                    if (entry.propertyType == SerializedPropertyType.ObjectReference && scope.Contains(entry.objectReferenceInstanceIDValue)) counted++;
                     if (watch.Elapsed.TotalSeconds > UiJob.SliceSeconds) { yield return counted; counted = 0; watch.Restart(); }
                 }
                 yield return counted;
             }
+
+            // Added objects and components are not all in the record (an added component leaves no entry there):
+            // they are found under the instance, one cheap test an object, an added object counted once with
+            // everything under it, as Unity's override list shows it.
+            var under = new Stack<Transform>();
+            under.Push(instanceRoot.transform);
+            int adds = 0;
+            while (under.Count > 0)
+            {
+                var transform = under.Pop();
+                if (transform != instanceRoot.transform && PrefabUtility.IsAddedGameObjectOverride(transform.gameObject)) adds++;
+                else
+                {
+                    foreach (var component in transform.GetComponents<Component>())
+                        if (component != null && PrefabUtility.IsAddedComponentOverride(component)) adds++;
+                    for (int i = 0; i < transform.childCount; i++) under.Push(transform.GetChild(i));
+                }
+                if (watch.Elapsed.TotalSeconds > UiJob.SliceSeconds) { yield return adds; adds = 0; watch.Restart(); }
+            }
+            yield return adds;
             watch.Restart();
 
             var modifications = modification.FindPropertyRelative("m_Modifications");
@@ -339,22 +360,6 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             yield return found;
-        }
-
-        /// <summary>
-        /// Whether an entry of one list of an instance's record counts: an added object (<paramref name="added"/>) when
-        /// it lies under <paramref name="instanceRoot"/>, a removed one when the prefab's object it was is in
-        /// <paramref name="scope"/> (every one when there is no scope).
-        /// </summary>
-        static bool Counts(SerializedProperty entry, bool added, HashSet<int> scope, GameObject instanceRoot)
-        {
-            if (added)
-            {
-                var addedObject = entry.FindPropertyRelative("addedObject")?.objectReferenceValue;
-                var transform = addedObject is Component component ? component.transform : addedObject is GameObject go ? go.transform : null;
-                return transform != null && transform.IsChildOf(instanceRoot.transform);
-            }
-            return scope == null || (entry.propertyType == SerializedPropertyType.ObjectReference && scope.Contains(entry.objectReferenceInstanceIDValue));
         }
 
         /// <summary>The model files whose meshes <paramref name="root"/> renders, in name order; none for meshes saved as assets of their own.</summary>
