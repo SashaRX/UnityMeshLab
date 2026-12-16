@@ -274,9 +274,13 @@ namespace SashaRX.UnityMeshLab
             var open = (gaps ?? Enumerable.Empty<ProbeBakedPrediction.Gap>()).Where(gap => !given.Contains(GapKey(measurement, gap))).ToList();
             var filled = draft.IndicesAt(open.Select(gap => gap.at).ToList());
             // A dark probe this plan moves to within the spacing of a gap's place fills that gap: no probe is added beside it.
+            // So does a probe the draft has and the bake did not (added or moved since). The bake's own probes do not: the
+            // gap was measured with them in place, and a short gap's ends are that near its middle.
             float spacing = (settings ?? new Settings()).Spacing;
-            var movedTo = plan.dark.Where(step => step.act == DarkAct.Moved).Select(step => step.to).ToList();
-            plan.gaps = open.Where((gap, index) => filled[index] < 0 && !movedTo.Any(to => (to - gap.at).sqrMagnitude < spacing * spacing)).ToList();
+            var baked = new HashSet<int>(draftAt.Where(index => index >= 0));
+            var beside = plan.dark.Where(step => step.act == DarkAct.Moved).Select(step => step.to)
+                .Concat(draft.probes.Where((probe, index) => !baked.Contains(index)).Select(probe => probe.position)).ToList();
+            plan.gaps = open.Where((gap, index) => filled[index] < 0 && !beside.Any(place => (place - gap.at).sqrMagnitude < spacing * spacing)).ToList();
             take(plan);
             yield return 1f;
         }

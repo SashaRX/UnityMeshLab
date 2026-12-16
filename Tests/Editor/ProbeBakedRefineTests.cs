@@ -490,6 +490,34 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AGapWithAProbeAddedSinceTheBakeBesideItsPlaceGetsNoSecondOne()
+        {
+            // 0.3 m from the gap's place: not at it, and nearer than the probes are spaced.
+            var measurement = Level(out var gap);
+            var draft = Draft(measurement);
+            draft.Add(gap.at + new Vector3(.3f, 0f, 0f), "Room 1");
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, At(draft, measurement), new[] { gap }, null, Model, Open);
+
+            Assert.IsEmpty(plan.gaps, "a second probe 0.3 m from the first would be a close pair");
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, plan.dark.Single().act, "the rest of the plan is as it was");
+        }
+
+        [Test]
+        public void AShortGapKeepsItsProbeThoughTheBakesOwnProbesAreWithinTheSpacing()
+        {
+            // The gap's ends are 0.4 m from its middle: they are the probes it was measured between, not probes that fill it.
+            var measurement = Measurement(new[] { new Vector3(0f, 1f, 0f), new Vector3(.8f, 1f, 0f), new Vector3(4f, 1f, 0f) }, (0, 1), (1, 2));
+            var gap = new ProbeBakedPrediction.Gap { from = 0, to = 1, at = new Vector3(.4f, 1f, 0f), length = .8f, difference = 1.2f };
+            var draft = Draft(measurement);
+
+            var plan = ProbeBakedRefine.Make(measurement, new Dictionary<int, BakedProbeCheck.Darkness>(), draft, At(draft, measurement), new[] { gap }, null,
+                Nothing, Open);
+
+            CollectionAssert.AreEqual(new[] { gap }, plan.gaps);
+        }
+
+        [Test]
         public void AGapADarkProbeOfThePlanIsMovedBesideGetsNoProbe()
         {
             // The dark probe goes half a metre toward the first lit probe: a gap 0.3 m from that place is filled by it.

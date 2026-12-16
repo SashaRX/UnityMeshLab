@@ -22,6 +22,22 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeClass.Moving, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.MovingCentre));
         }
 
+        // The mark beside a change of a set: the same number of receivers with a problem is not the same problems.
+        [Test]
+        public void AChangeThatTradesOneKindOfProblemForAnotherIsNotCalledNoWorse()
+        {
+            var before = new ProbeQualityReport { PlayersOutside = 2, ObjectsLeaking = 1, ProbesInColliders = 1 };
+            Assert.IsTrue(ProbeResultSummary.QualityNotWorse(before, new ProbeQualityReport { PlayersOutside = 2, ObjectsLeaking = 1, ProbesInColliders = 1 }));
+            Assert.IsTrue(ProbeResultSummary.QualityNotWorse(before, new ProbeQualityReport { PlayersOutside = 1 }), "fewer of every kind");
+
+            var traded = new ProbeQualityReport { PlayersOutside = 1, PlayersLeaking = 1, ObjectsLeaking = 1, ProbesInColliders = 1 };
+            Assert.AreEqual(before.Problematic, traded.Problematic, "as many receivers with a problem as before");
+            Assert.IsFalse(ProbeResultSummary.QualityNotWorse(before, traded), "a place that leaks now did not before");
+            Assert.IsFalse(ProbeResultSummary.QualityNotWorse(before, new ProbeQualityReport { PlayersOutside = 1, ObjectsOutside = 1, ObjectsLeaking = 1 }),
+                "an object outside the probes now was not before");
+            Assert.IsFalse(ProbeResultSummary.QualityNotWorse(before, new ProbeQualityReport { ProbesInColliders = 2 }), "one more probe in a collider");
+        }
+
         // The open space gives its probes two purposes only, a low and a high one: what a probe of it is for is read from the
         // words its reason starts with, whatever follows them (the support's mark, a length, a place).
         [Test]
