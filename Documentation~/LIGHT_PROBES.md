@@ -60,7 +60,9 @@ draft's checks leave it be. A flat one (a mark on the floor) gets it 0.5 m over
 it; one wider than 6 m holds many objects and gets none. One in a room's box is
 the room's calculation's; one outside every room is Open Space's, fixed as the
 rooms' probes are and outside its probe budget. Probes closer than the minimum
-spacing are one.
+spacing are one. The object takes its light at that probe, so it is no use point
+of its room's repairs, and the measure of the whole set counts such a probe
+apart from the probes in colliders.
 
 A leaf that takes part in the bake (Contribute GI with Receive GI from the
 probes, casting shadows: the door leaves of Level_Plan) shades a probe inside it,
@@ -238,7 +240,10 @@ detail.
   where the player can get; prone gets into the most places.
 * **Glass separates light**: on, a glazed opening is a wall to the layout and
   gets no probes on its outer side. Off, for clear windows the light goes
-  through: probes on both sides are blended across it.
+  through: probes on both sides are blended across it. Either way a window
+  whose glass never breaks or opens (no moving object of the rules) is a wall
+  like a door that never opens, and gets no probes on its jambs; a pane that
+  opens in play keeps them.
 
 **Rooms (Calculate)**
 
@@ -494,6 +499,27 @@ result's line is the measure of the set the pass left, and the layout's notes
 say how many probes were merged, moved and taken back, with the counts before
 and after. A probe the pass took out or moved says so in its reason.
 
+No two probes are merged without their weights (`ProbeWeights`). A probe's
+weight is what it was put for (a corner or a ledge three times a probe put to
+fill, a prop's twice) times how closed its place is: the walls, the floor and
+the ceiling within 1.5 m along 26 directions, a near surface counting by the
+square of how near it is. So a probe in a corner weighs more than one by a
+straight wall, and that more than one in the open. Of two merged probes the
+lighter goes. The one that stays keeps its place when it is the heavier by a
+quarter, or when the two places differ (one in a corner and one on the wall
+beside it, one by a wall and one away from it). Only two probes of a like weight
+on a straight run, places that see the same surfaces at the same distances,
+become one probe between them, nearer the heavier by the weights. The same holds
+for the merge inside the open space, which until now put the kept probe halfway
+whatever stood around the two. A place in the open can still stand where the
+light changes, so each place is also read towards the sun, itself and half a
+metre to each side: a place at the edge of the sun's shadow weighs twice as
+much, and a lit place and a shaded one are never taken as alike, so no probe is
+put between them. Before a bake only the sun's shadow is known this way; the
+light of lamps and the bounced light are not. After a bake a probe's weight also grows with the
+light and the probe occlusion it holds that its neighbours do not predict, so
+the probe at the edge of a shadow is the one that stays.
+
 Click a probe to read why it is there and how it was checked. **Links** draws the
 lines between the probes Unity blends light between, as a `LightProbeGroup` shows
 them. **Hand-placed** compares with the probes under the reference root: a circle
@@ -513,6 +539,11 @@ calculation, a warning says the result is out of date and **Take Result** is
 disabled, including when the change happens between cleanup batches. Editing a
 light probe group or a light does not count. Press Calculate again to bring the
 result up to date before taking it into the draft.
+
+The key of the probes' kinds (corners, props, fill, light, by hand, moving) is a
+row of switches, under the result and in the Draft step: a kind switched off is
+left out of the Scene view, so one kind is looked at alone; **All** brings every
+kind back. The filter only shows and hides.
 
 ### Save Report
 
@@ -546,7 +577,12 @@ scene under `Library/` and survives closing the editor.
   moved or pinned stay, and a place you deleted a probe from stays empty. Two
   probes of the result closer than 0.1 m come in once.
 * **Load** brings in the probes of the `LightProbeGroup` selected in the
-  Hierarchy, to edit them and write them back.
+  Hierarchy, to edit them and write them back (asked first when the draft holds
+  probes). A group carries no rooms and no purposes, so its probes stand as
+  placed by hand. The next **Take Result** replaces them where the calculation
+  worked, in the rooms it calculated and on the open ground outside every room,
+  and leaves those in the rooms left unticked and every pinned one; the
+  Calculate step says so while the draft holds such probes.
 * **Clear** empties the draft (Undo brings it back).
 
 With **Editing in Scene** on: click selects a probe, Shift+click adds to the
@@ -600,8 +636,9 @@ times darker than the probes around it).
 **Room** narrows the list and the marks to the dark probes inside one room's box
 (the smallest box when rooms nest), or to those outside every room. **Mark**
 turns the black spheres in the Scene view off and on; **Clear** forgets the
-findings. **Show** frames one, **To Draft** loads its group into the draft with
-the probe selected, to move or delete it and write the group back.
+findings. **Show** frames one. **To Draft** selects the probe in the draft, to
+move or delete it and write the group back; a draft that does not hold the probe
+is replaced by the probe's group, asked first.
 
 After a group is written, the tab warns that the baked probes are the ones from
 before the write, until the next bake. The mark is kept only while the editor
@@ -645,7 +682,7 @@ box is past the snapshot's limit, both lengths are halved (down to 50 m) and
 without Contribute GI and glass. The sun's and the lamps' rays also pass what
 casts no shadows.
 - `lights.tsv`, `scene_probes.tsv` (the probes in the scene's groups), and
-  `moving.tsv` (the Probe at Centre probes, which are leaf sides, and why an
+  `moving.tsv` (the Probe at Centre probes, centres and leaf sides, and why an
   object got none).
 
 ### Interpolation

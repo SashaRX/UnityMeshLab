@@ -20,6 +20,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMovingObjectsProbeStaysInTheFinalPass()
+        {
+            ProbeCandidate Candidate(float x, ProbeCandidatePurpose purpose) =>
+                new ProbeCandidate { position = new Vector3(x, 1f, 0f), purpose = purpose, status = ProbeCandidateStatus.Accepted, reason = "" };
+            var roomCentre = Candidate(0f, ProbeCandidatePurpose.MovingCentre);
+            var streetCentre = Candidate(5f, ProbeCandidatePurpose.MovingCentre);
+            var set = ProbeRun.FinalProbes(new[] { roomCentre }, new HashSet<Vector3>(), new[] { streetCentre }, new Vector3[0]);
+            Assert.AreEqual(2, set.Count);
+            Assert.IsTrue(set.All(probe => probe.candidate == null), "neither is merged or moved out of its object");
+        }
+
+        [Test]
         public void AProbeThatMayGoIsMergedIntoACloseOneInSight()
         {
             var stays = Fixed(0f, 1f, 0f);

@@ -35,6 +35,9 @@ namespace SashaRX.UnityMeshLab
         public int Objects, ObjectsOutside, ObjectsLeaking;
         // Probes inside a collider: in the bake their light is the inside of a model.
         public int ProbesInColliders;
+        // Probes at the centres of moving objects (ProbeMovingCentres): inside their models on purpose, where the object takes
+        // its light, and no part of the bake. Not counted among the probes in colliders.
+        public int ProbesInMovingObjects;
         // Pairs of probes closer than PairDistance.
         public int ClosePairs;
         public const float PairDistance = .6f;
@@ -191,8 +194,8 @@ namespace SashaRX.UnityMeshLab
         // In one call, on the caller's thread: a set of a level's size goes by Prepare and Evaluate instead.
         public static ProbeQualityReport Measure(IReadOnlyList<Vector3> probes, IReadOnlyList<ProbeReceiver> receivers, ProbeGeometryIndex geometry,
             ProbeSourceFilter barrier, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, Func<Vector3, bool> solid,
-            bool ownPassThrough = true) =>
-            Evaluate(Prepare(probes, settings, tetrahedralize, solid), receivers, geometry, barrier, settings, default, ownPassThrough);
+            bool ownPassThrough = true, ISet<Vector3> insideOnPurpose = null) =>
+            Evaluate(Prepare(probes, settings, tetrahedralize, solid, insideOnPurpose), receivers, geometry, barrier, settings, default, ownPassThrough);
 
         // The measure's main-thread half: Unity's tetrahedra of the set (an editor call) and its probes in colliders (physics).
         internal sealed class Prepared
@@ -201,16 +204,22 @@ namespace SashaRX.UnityMeshLab
             // Null with fewer than four probes: every receiver is outside them.
             public ProbeLayout.Hull Hull;
             public int ProbesInColliders;
+            public int ProbesInMovingObjects;
         }
 
-        public static Prepared Prepare(IReadOnlyList<Vector3> probes, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, Func<Vector3, bool> solid)
+        // insideOnPurpose: where a moving object's probe stands at its centre, inside its model (ProbeMovingCentres): those of
+        // the probes are counted apart, not as probes in colliders.
+        public static Prepared Prepare(IReadOnlyList<Vector3> probes, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, Func<Vector3, bool> solid,
+            IEnumerable<Vector3> insideOnPurpose = null)
         {
             var candidates = probes.Select(position => new ProbeCandidate { position = position, status = ProbeCandidateStatus.Accepted }).ToList();
+            var onPurpose = new HashSet<Vector3>(insideOnPurpose ?? Enumerable.Empty<Vector3>(), ExactVector3Comparer.Instance);
             return new Prepared
             {
                 Probes = probes,
                 Hull = candidates.Count < 4 ? null : ProbeLayout.Hull.Build(candidates, tetrahedralize, settings.HullBucket),
-                ProbesInColliders = solid != null ? probes.Count(solid) : 0,
+                ProbesInColliders = solid != null ? probes.Count(probe => !onPurpose.Contains(probe) && solid(probe)) : 0,
+                ProbesInMovingObjects = probes.Count(onPurpose.Contains),
             };
         }
 
@@ -221,7 +230,7 @@ namespace SashaRX.UnityMeshLab
         {
             var probes = prepared.Probes;
             var hull = prepared.Hull;
-            var report = new ProbeQualityReport { Probes = probes.Count, ProbesInColliders = prepared.ProbesInColliders };
+            var report = new ProbeQualityReport { Probes = probes.Count, ProbesInColliders = prepared.ProbesInColliders, ProbesInMovingObjects = prepared.ProbesInMovingObjects };
             for (int i = 0; i < receivers.Count; i++)
             {
                 if ((i & 0xFF) == 0)

@@ -20,7 +20,14 @@ namespace SashaRX.UnityMeshLab
         // column is measured from the floor's own slope, as ProbeOutdoorSurface measures it.
         public float riseX, riseZ;
 
-        public ProbeRoomCell(int x, int z, float floor, float ceiling, byte walled = 0, float riseX = 0f, float riseZ = 0f)
+        // The sides (the Wall bits) where the player steps out to a place that is no room's: the street, a covered street
+        // (ProbeOutdoorSurface.MarkRoomWalls). A room is closed on most of its edge; what stands open along it is none.
+        public byte open;
+        // The object the place is under when that object is no wider than a vehicle and no part of the shell (a bus, a
+        // trailer, a container: ProbeOutdoorSurface.Classify), as a number of its own; -1: none.
+        public int cover;
+
+        public ProbeRoomCell(int x, int z, float floor, float ceiling, byte walled = 0, float riseX = 0f, float riseZ = 0f, byte open = 0, int cover = -1)
         {
             this.x = x;
             this.z = z;
@@ -29,6 +36,8 @@ namespace SashaRX.UnityMeshLab
             this.walled = walled;
             this.riseX = riseX;
             this.riseZ = riseZ;
+            this.open = open;
+            this.cover = cover;
         }
     }
 
@@ -81,6 +90,12 @@ namespace SashaRX.UnityMeshLab
         public float WallMargin = .3f;
         // The box's top over the highest floor when a ceiling is not found under this (an atrium's sky light).
         public float MaxHeight = 8f;
+        // A room is closed along its edge: with more than this share of its edge open to places of no room (the strip under
+        // a facade's balconies, the shade of a bush, the ground beside a truck) it is none and stays the open space's.
+        public float MaxOpenEdge = .3f;
+        // With this share of its places under one object no wider than a vehicle (ProbeRoomCell.cover: a bus, a trailer, a
+        // container) it is the inside of that object, not a room: the open space's.
+        public float OneObjectShare = .9f;
     }
 
     // Rooms from the places the geometry reads as inside one, with no names, prefixes or areas: the places are joined where a
@@ -227,6 +242,9 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < count; i++)
                 (found[label[i]] ??= new ProbeFoundRoom()).Cells.Add(i);
             float cellArea = columnSize * columnSize;
+            for (int r = 0; r < found.Length; r++)
+                if (!IsRoom(found[r].Cells, cells, sides, settings))
+                    found[r].Cells.Clear();
             // The rooms' places by column: a room's box never takes a column where another room's place stands at a height
             // the room's own places reach (from its lowest floor to its highest ceiling); a room on the storey over or under
             // it does not keep its boxes apart. Places too few to be a room (MinArea: a table's or a counter's top, a step)
@@ -234,7 +252,7 @@ namespace SashaRX.UnityMeshLab
             var byColumn = new Dictionary<(int x, int z), List<int>>();
             for (int i = 0; i < count; i++)
             {
-                if (found[label[i]].Cells.Count * cellArea < settings.MinArea)
+                if (found[label[i]].Cells.Count == 0 || found[label[i]].Cells.Count * cellArea < settings.MinArea)
                     continue;
                 var key = (cells[i].x, cells[i].z);
                 if (!byColumn.TryGetValue(key, out var here))
@@ -248,7 +266,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var room = found[r];
                 room.Area = room.Cells.Count * cellArea;
-                if (room.Area < settings.MinArea) continue;
+                if (room.Cells.Count == 0 || room.Area < settings.MinArea) continue;
                 int self = r;
                 float low = room.Cells.Min(i => cells[i].floor), high = room.Cells.Max(i => Top(cells[i], settings));
                 room.Boxes = ShapeOf(room.Cells, cells, columnSize, origin, settings,
@@ -261,6 +279,36 @@ namespace SashaRX.UnityMeshLab
                 rooms.Add(room);
             }
             return rooms;
+        }
+
+        // Whether the places joined as one are a room: closed along most of their edge (MaxOpenEdge) and not the inside of one
+        // object no wider than a vehicle (OneObjectShare). An edge is a side with no place of a room next to it.
+        internal static bool IsRoom(List<int> room, IReadOnlyList<ProbeRoomCell> cells, int[][] sides, ProbeRoomFinderSettings settings)
+        {
+            int edge = 0, open = 0;
+            var covers = new Dictionary<int, int>();
+            foreach (int i in room)
+            {
+                CountEdge(cells[i], sides[i], ref edge, ref open);
+                int cover = cells[i].cover;
+                if (cover < 0) continue;
+                covers.TryGetValue(cover, out int n);
+                covers[cover] = n + 1;
+            }
+            if (edge > 0 && open > settings.MaxOpenEdge * edge)
+                return false;
+            return covers.Count == 0 || covers.Values.Max() < settings.OneObjectShare * room.Count;
+        }
+
+        // A place's sides with no place of a room next to them, and those of them open to the street.
+        static void CountEdge(ProbeRoomCell cell, int[] sides, ref int edge, ref int open)
+        {
+            for (int s = 0; s < 4; s++)
+            {
+                if (sides[s] >= 0) continue;
+                edge++;
+                if ((cell.open & Side[s]) != 0) open++;
+            }
         }
 
         // A place's neighbours by side (+x, -x, +z, -z; -1: none): the place of the column beside it whose floor is nearest its

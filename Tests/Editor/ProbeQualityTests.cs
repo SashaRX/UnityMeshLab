@@ -168,6 +168,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(whole.ClosePairs, halves.ClosePairs);
             Assert.AreEqual(whole.Problems.Count, halves.Problems.Count);
 
+            // A moving object's centre stands in its model on purpose: counted apart, never as a probe in a collider.
+            var onPurpose = ProbeQuality.Prepare(probes, settings, UnityEditor.Lightmapping.Tetrahedralize, solid, new[] { probes[4], new Vector3(99f, 0f, 0f) });
+            Assert.AreEqual(0, onPurpose.ProbesInColliders);
+            Assert.AreEqual(1, onPurpose.ProbesInMovingObjects, "only those among the probes");
+            var apart = ProbeQuality.Evaluate(onPurpose, receivers, geometry, barrier, settings);
+            Assert.AreEqual(1, apart.ProbesInMovingObjects);
+            StringAssert.Contains("0 probes in colliders (1 more at the centres of moving objects", ProbeResultSummary.Quality(apart));
+            StringAssert.DoesNotContain("moving objects", ProbeResultSummary.Quality(halves));
+
             // Fewer than four probes are no tetrahedron: every receiver is outside them.
             var few = ProbeQuality.Prepare(probes.Take(3).ToList(), settings, UnityEditor.Lightmapping.Tetrahedralize, null);
             Assert.IsNull(few.Hull);

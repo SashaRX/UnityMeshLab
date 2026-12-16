@@ -180,7 +180,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 group.probePositions = new[] { Vector3.forward };
                 Undo.IncrementCurrentGroup();
                 if (fromFinding)
-                    tool.TakeFinding(new BakedProbeCheck.Finding { group = group, position = Vector3.forward });
+                    tool.TakeFinding(new BakedProbeCheck.Finding { group = group, position = Vector3.forward }, (title, message, ok, cancel) => true);
                 else
                     tool.LoadGroup(group);
                 Undo.FlushUndoRecordObjects();
@@ -193,6 +193,38 @@ namespace SashaRX.UnityMeshLab.Tests
                 Undo.PerformRedo();
                 Assert.AreEqual(Vector3.forward, draft.probes.Single().position);
                 CheckWarning(true);
+            }
+            finally { Object.DestroyImmediate(group.gameObject); }
+        }
+
+        // A dark probe the draft holds already is selected in it: the draft keeps what it knows of every probe. One it does not
+        // hold replaces the draft by its group only when the user says so.
+        [Test]
+        public void ADarkProbeTheDraftHoldsIsSelectedInItAndAnotherAsksBeforeReplacingTheDraft()
+        {
+            var draft = Select(b);
+            var result = Calculation(Vector3.right);
+            tool.SetRunOutcome(b, result, 1, false, null);
+            tool.TakeResultIntoDraft();
+            var group = new GameObject("Source").AddComponent<LightProbeGroup>();
+            try
+            {
+                group.probePositions = new[] { Vector3.right, Vector3.forward };
+                bool asked = false;
+                tool.TakeFinding(new BakedProbeCheck.Finding { group = group, position = Vector3.right }, (title, message, ok, cancel) => { asked = true; return true; });
+                Assert.IsFalse(asked, "The draft holds the probe: nothing to replace");
+                Assert.AreEqual(ProbeDraftOrigin.Generated, draft.probes.Single().origin);
+                Assert.AreEqual(result.Id, draft.takenResultId);
+
+                tool.TakeFinding(new BakedProbeCheck.Finding { group = group, position = Vector3.forward }, (title, message, ok, cancel) => { asked = true; return false; });
+                Assert.IsTrue(asked);
+                Assert.AreEqual(ProbeDraftOrigin.Generated, draft.probes.Single().origin, "Declined: the draft stays");
+
+                tool.LoadGroupAsked(group, (title, message, ok, cancel) => false);
+                Assert.AreEqual(1, draft.probes.Count, "Declined: the draft stays");
+                tool.LoadGroupAsked(group, (title, message, ok, cancel) => true);
+                Assert.AreEqual(2, draft.probes.Count);
+                Assert.IsTrue(draft.probes.All(probe => probe.origin == ProbeDraftOrigin.Imported));
             }
             finally { Object.DestroyImmediate(group.gameObject); }
         }
