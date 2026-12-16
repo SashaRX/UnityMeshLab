@@ -77,6 +77,7 @@ namespace SashaRX.UnityMeshLab
 
         void ClearPrediction()
         {
+            RefinementInputsChanged();
             predictionGeneration++;
             // A measurement still going would be dropped when it ends: it is asked to stop now. Only the measurement: a
             // refinement that changed the draft ends by its own checks.
@@ -313,6 +314,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (run.generation != predictionGeneration || run.measuring?.Result == null)
                 return;
+            RefinementInputsChanged();
             prediction = run.measuring.Result;
             predictionDarkKinds = run.dark;
             predictionDark = new HashSet<int>(run.dark.Keys);

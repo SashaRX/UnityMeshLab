@@ -84,6 +84,59 @@ namespace SashaRX.UnityMeshLab
         LightProbesNext.Kind next;
         string nextWords;
 
+        // A completed empty plan is authoritative for these inputs only. Layout must not plan again to discover that a
+        // finding is pinned, missing from the draft, a moving centre, already applied, or has no safe place to go.
+        RefinementInputs emptyRefinement;
+        int refinementInputsVersion;
+
+        sealed class RefinementInputs
+        {
+            public ProbeDraft draft;
+            public int draftVersion, generation, inputsVersion;
+            public ProbeBakedPrediction.Measurement measurement;
+            public object dark, darkKinds, gaps;
+            public ProbeGeometryIndex geometry;
+            public int? room;
+            public (float dark, float redundant, float undersampled, float length) thresholds;
+        }
+
+        RefinementInputs ReadRefinementInputs(ProbeGeometryIndex geometry) => new RefinementInputs
+        {
+            draft = draft, draftVersion = draft.version, measurement = prediction,
+            generation = predictionGeneration, inputsVersion = refinementInputsVersion,
+            dark = dark, darkKinds = predictionDarkKinds, gaps = gaps, geometry = geometry, room = gapRoom?.id,
+            thresholds = (state.darkTimes, state.predictRedundant, state.predictUndersampled, state.predictGapLength),
+        };
+
+        bool RefinementInputsMatch(RefinementInputs inputs) => draft != null && ReferenceEquals(inputs.draft, draft)
+            && inputs.draftVersion == draft.version && ReferenceEquals(inputs.measurement, prediction)
+            && inputs.generation == predictionGeneration && inputs.inputsVersion == refinementInputsVersion
+            && ReferenceEquals(inputs.geometry, QualityHasRun ? result.QualityCheck.Geometry : null)
+            && RefinementFiltersMatch(inputs);
+
+        // What picks the findings a plan acts on: the room, the thresholds and the findings judged by them. A plan made under
+        // other filters (changed between its slices) is applied to nothing, empty or not.
+        bool RefinementFiltersMatch(RefinementInputs inputs) => !PredictionThresholdsChanged
+            && ReferenceEquals(inputs.dark, dark) && ReferenceEquals(inputs.darkKinds, predictionDarkKinds)
+            && ReferenceEquals(inputs.gaps, gaps) && inputs.room == gapRoom?.id
+            && inputs.thresholds.Equals((state.darkTimes, state.predictRedundant, state.predictUndersampled, state.predictGapLength));
+
+        // A draft notification or a scene/area edit can change applicability without replacing the measurement. The version
+        // also prevents a plan made across such an edit from suppressing the hint for the new inputs.
+        void RefinementInputsChanged()
+        {
+            refinementInputsVersion++;
+            emptyRefinement = null;
+        }
+
+        int RefinementFindings()
+        {
+            if (emptyRefinement != null && RefinementInputsMatch(emptyRefinement))
+                return 0;
+            emptyRefinement = null;
+            return (dark != null ? dark.Count : 0) + (gaps != null ? gaps.Count : 0) + RedundantFound();
+        }
+
         // A draft's key: its scene's path, or for a scene never saved the scene itself (two untitled scenes are two drafts).
         static string UnwrittenKey(Scene scene, string path) => string.IsNullOrEmpty(path) ? "untitled:" + scene.handle : path;
 
@@ -125,14 +178,14 @@ namespace SashaRX.UnityMeshLab
                 baked = BakedCount,
                 darkLooked = dark != null,
                 interpolationMeasured = prediction != null,
-                findings = (dark != null ? dark.Count : 0) + (gaps != null ? gaps.Count : 0) + RedundantFound(),
+                findings = RefinementFindings(),
             };
             next = LightProbesNext.Of(facts);
             nextWords = LightProbesNext.Words(next, facts);
         }
 
-        // The probes the measurement found redundant, in every room and with the results folded: what a refinement takes out
-        // is of them. A plain count, cheap enough for every Layout.
+        // A conservative count until Refine has checked applicability. The empty-plan check above is constant time and skips
+        // even this scan; no matching, geometry queries or planning are done for the hint on Layout.
         int RedundantFound()
         {
             if (prediction == null)

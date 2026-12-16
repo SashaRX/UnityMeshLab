@@ -161,6 +161,7 @@ namespace SashaRX.UnityMeshLab
             int planned = of.version;
             if (planned != version)
                 edited();
+            var inputs = ReadRefinementInputs(geometry);
             var at = of.IndicesAt(measurement.probes.Select(probe => probe.position).ToList());
             var inCollider = ProbeRun.ColliderTest(draftScene);
             var path = new ProbeRefinePath(draftScene, geometry);
@@ -187,14 +188,24 @@ namespace SashaRX.UnityMeshLab
                 SetDraftMessage("The draft changed while its refinement was planned: nothing was changed. Refine it again.", true);
                 yield break;
             }
-            take(ApplyRefinement(measurement, at, plan));
+            // The room, the thresholds or the findings changed between the slices: the plan acts on findings no longer
+            // shown. An empty one is still told (and not remembered, ApplyRefinement); one that would change the draft is not applied.
+            if (!plan.Empty && !RefinementFiltersMatch(inputs))
+            {
+                SetDraftMessage("The room, the thresholds or the bake's findings changed while the refinement was planned: nothing was changed. Refine it again.", true);
+                yield break;
+            }
+            take(ApplyRefinement(measurement, at, plan, inputs));
             yield return 1f;
         }
 
-        ProbeBakedRefine.Outcome ApplyRefinement(ProbeBakedPrediction.Measurement measurement, int[] at, ProbeBakedRefine.Plan plan)
+        ProbeBakedRefine.Outcome ApplyRefinement(ProbeBakedPrediction.Measurement measurement, int[] at, ProbeBakedRefine.Plan plan, RefinementInputs inputs)
         {
             if (plan.Empty)
             {
+                // The filters or scene may have changed between planning slices. An empty plan for the old inputs says
+                // nothing about the new ones; cancellation and stale plans never reach this point.
+                emptyRefinement = RefinementInputsMatch(inputs) ? inputs : null;
                 var none = new ProbeBakedRefine.Outcome(0, 0, plan.Count(ProbeBakedRefine.DarkAct.Left), 0, 0);
                 SetDraftMessage(none.Summary(), false);
                 return none;
