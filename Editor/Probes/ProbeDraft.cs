@@ -93,21 +93,23 @@ namespace SashaRX.UnityMeshLab
         // both an old key and the space at a door. An outside probe of an opening belongs to the room it was made for.
         // everyRoom: the boxes of every room of the scene, calculated or not. With them a probe opened from a group (Imported,
         // which carries no room and no purpose) is replaced where the calculation works: in the boxes of the rooms it took, and
-        // for the open space outside every room's box. A pinned one stays, and so does every one while the boxes are not given.
+        // for the open space outside every room's box and where openSpaceScope says the open space was calculated (its region,
+        // less its volume's outside and the excluded areas; null: everywhere). A pinned one stays, one moved by hand is the
+        // user's (Move), and every one stays while the boxes are not given.
         public int TakeResult(IEnumerable<ProbeCandidate> result, bool openSpace = false, string resultId = null,
             IEnumerable<(string room, ProbeTurnedBox box)> rooms = null, Func<string, Vector3, string> resolveZone = null,
-            IEnumerable<ProbeTurnedBox> everyRoom = null) =>
-            Take(resultId, resolveZone, (result, new Half(openSpace, rooms, everyRoom)));
+            IEnumerable<ProbeTurnedBox> everyRoom = null, Func<Vector3, bool> openSpaceScope = null) =>
+            Take(resultId, resolveZone, (result, new Half(openSpace, rooms, everyRoom, openSpaceScope)));
 
         // A calculation of rooms and the open space after them (ProbeRunResult.WithOpenSpace): both halves' own generated probes
         // go before either half's new ones come in, so an old probe of one half does not keep out a new one of the other at the
         // same spot and then leave with its half.
         public int TakeResults(IEnumerable<ProbeCandidate> roomsResult, IEnumerable<(string room, ProbeTurnedBox box)> rooms,
             IEnumerable<ProbeCandidate> openSpaceResult, string resultId = null, Func<string, Vector3, string> resolveZone = null,
-            IEnumerable<ProbeTurnedBox> everyRoom = null)
+            IEnumerable<ProbeTurnedBox> everyRoom = null, Func<Vector3, bool> openSpaceScope = null)
         {
             var every = everyRoom?.ToList();
-            return Take(resultId, resolveZone, (roomsResult, new Half(false, rooms, every)), (openSpaceResult, new Half(true, null, every)));
+            return Take(resultId, resolveZone, (roomsResult, new Half(false, rooms, every)), (openSpaceResult, new Half(true, null, every, openSpaceScope)));
         }
 
         // What the open space calculated after these rooms stands beside once the result is taken: the room probes a Take keeps
@@ -153,9 +155,13 @@ namespace SashaRX.UnityMeshLab
 
             // The boxes of every room of the scene (null: not given).
             private readonly List<ProbeTurnedBox> _everyRoom;
+            // Where the open space was calculated (null: everywhere outside the rooms).
+            private readonly Func<Vector3, bool> _openSpaceScope;
 
-            public Half(bool openSpace, IEnumerable<(string room, ProbeTurnedBox box)> rooms, IEnumerable<ProbeTurnedBox> everyRoom = null)
+            public Half(bool openSpace, IEnumerable<(string room, ProbeTurnedBox box)> rooms, IEnumerable<ProbeTurnedBox> everyRoom = null,
+                Func<Vector3, bool> openSpaceScope = null)
             {
+                _openSpaceScope = openSpaceScope;
                 this.openSpace = openSpace;
                 taken = rooms != null && !openSpace
                     ? rooms.Select(room => (room.room, box: room.box.Grown(RoomBoxMargin))).ToList()
@@ -171,7 +177,7 @@ namespace SashaRX.UnityMeshLab
                 if (_everyRoom == null)
                     return false;
                 if (openSpace)
-                    return !_everyRoom.Any(box => box.Contains(point));
+                    return !_everyRoom.Any(box => box.Contains(point)) && (_openSpaceScope == null || _openSpaceScope(point));
                 return taken != null ? taken.Any(calculated => calculated.box.Contains(point)) : _everyRoom.Any(box => box.Contains(point));
             }
 
@@ -258,6 +264,9 @@ namespace SashaRX.UnityMeshLab
                 probe.position += delta;
                 if (probe.origin == ProbeDraftOrigin.Generated)
                     probe.origin = ProbeDraftOrigin.Moved;
+                // One opened from a group and moved by hand is the user's own from here: a calculation no longer replaces it.
+                else if (probe.origin == ProbeDraftOrigin.Imported)
+                    probe.origin = ProbeDraftOrigin.Added;
             }
             version++;
         }

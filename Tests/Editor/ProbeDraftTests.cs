@@ -182,6 +182,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, open.TakeResult(streetResult, true, everyRoom: every));
             CollectionAssert.AreEquivalent(new[] { inA, pinnedInA, inB, streetResult[0].position }, open.probes.Select(probe => probe.position));
 
+            // An open space calculated over a part of the level only: outside that part the group's probes stay.
+            var far = new[] { new ProbeCandidate { position = new Vector3(1f, 1f, 80f), purpose = ProbeCandidatePurpose.OutdoorLow } };
+            var part = Opened();
+            Assert.AreEqual(1, part.TakeResult(far, true, everyRoom: every, openSpaceScope: point => point.z > 50f));
+            CollectionAssert.AreEquivalent(new[] { inA, pinnedInA, inB, street, far[0].position }, part.probes.Select(probe => probe.position));
+
+            // One moved by hand is the user's own: no calculation replaces it.
+            var moved = Opened();
+            moved.Move(new[] { 0 }, Vector3.up * .5f);
+            Assert.AreEqual(ProbeDraftOrigin.Added, moved.probes[0].origin);
+            moved.TakeResults(roomResult, new[] { boxA }, streetResult, everyRoom: every);
+            CollectionAssert.Contains(moved.probes.Select(probe => probe.position), inA + Vector3.up * .5f);
+
             // The rooms' boxes not given: where such a probe stands is not known, every one stays and keeps a new one off its spot.
             var unknown = Opened();
             Assert.AreEqual(0, unknown.TakeResults(roomResult, new[] { boxA }, streetResult));

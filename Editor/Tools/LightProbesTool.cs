@@ -1564,6 +1564,17 @@ namespace SashaRX.UnityMeshLab
         // The boxes of every room of the scene and of the rooms a calculation takes by a box (the found rooms): where a probe the
         // draft opened from a group stands in a room or in the open space (ProbeDraft.TakeResult). Null while the scene's rooms
         // are not read: such probes all stay then.
+        // Where an open space's calculation worked: over its region, inside its volume and outside the excluded areas. A probe
+        // opened from a group gives way to the result only there (ProbeDraft.TakeResult). Null: no open space in the result.
+        static Func<Vector3, bool> OpenSpaceScope(ProbeRunResult openSpace)
+        {
+            var surface = openSpace?.Outdoor?.Surface;
+            if (surface == null)
+                return null;
+            var region = surface.Region;
+            return point => point.x >= region.min.x && point.x <= region.max.x && point.z >= region.min.z && point.z <= region.max.z && !surface.InExcluded(point);
+        }
+
         List<ProbeTurnedBox> EveryRoomBox(IEnumerable<(string room, ProbeTurnedBox box)> calculated)
         {
             Zones();
@@ -1627,8 +1638,9 @@ namespace SashaRX.UnityMeshLab
             var every = EveryRoomBox(result.RoomBoxes ?? calculated);
             int fromGroup = draft.Count(ProbeDraftOrigin.Imported);
             int taken = result.OpenSpace != null
-                ? draft.TakeResults(result.RoomsHalf.Accepted, calculated, result.OpenSpace.Accepted, result.Id, ResolveWithBoxRooms(result), every)
-                : draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, calculated, ResolveWithBoxRooms(result), every);
+                ? draft.TakeResults(result.RoomsHalf.Accepted, calculated, result.OpenSpace.Accepted, result.Id, ResolveWithBoxRooms(result), every,
+                    OpenSpaceScope(result.OpenSpace))
+                : draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, calculated, ResolveWithBoxRooms(result), every, OpenSpaceScope(result));
             draftSelection.Clear();
             state.showDraft = true;
             int replaced = fromGroup - draft.Count(ProbeDraftOrigin.Imported);

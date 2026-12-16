@@ -641,6 +641,8 @@ namespace SashaRX.UnityMeshLab
                 return;
             Finished = true;
             _watch.Stop();
+            // The stage the run ended in, a worker's wait included, is counted before it is forgotten.
+            CountStage();
             _stage = null;
             Room = null;
             if (_steps != null)
@@ -676,11 +678,12 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             // The rooms are done: the open space around them, checked with their probes as Unity will join them. In its phase from
             // here, so a Cancel at this point leaves the rooms' result marked as cut short too.
-            _openSpacePhase = true;
-            _cancel.Token.ThrowIfCancellationRequested();
+            // The rooms' time is said before the phase changes: a Cancel right here must not call it the open space's.
             var rooms = Result;
             rooms.Seconds = _watch.Elapsed.TotalSeconds;
             rooms.Layout?.Notes.AddRange(TakeTimeNotes("the rooms"));
+            _openSpacePhase = true;
+            _cancel.Token.ThrowIfCancellationRequested();
             // As the draft will take them: a new probe where it takes none is not beside the open space.
             var refused = new ProbeOutdoorOptimizer.SpatialSet(_refusedRoomSpots, ProbeDraft.SameSpot);
             var accepted = rooms.Accepted.Where(candidate => !refused.Near(candidate.position) && !NeighbourKeeps(candidate)).ToList();
@@ -889,7 +892,7 @@ namespace SashaRX.UnityMeshLab
             navMesh.AddRange(unwalkable.Where(triangle => triangle.Bounds.Intersects(regionBox)));
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
             // The moving objects over the region and in no room's box: theirs are the open space's; fixed, as the rooms' probes.
-            var centres = (_spaceOnly ? new List<ProbeMovingCentre>() : ProbeMovingCentres.Find(_scene, _rules, new ProbeCandidateSettings().MinSpacing))
+            var centres = (_spaceOnly ? new List<ProbeMovingCentre>() : ProbeMovingCentres.Find(_scene, _rules, _settings?.MinSpacing ?? new ProbeCandidateSettings().MinSpacing))
                 .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
             _insideOnPurpose.UnionWith(centres.Where(centre => !centre.side).Select(centre => centre.position));
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();
