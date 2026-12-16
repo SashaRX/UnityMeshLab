@@ -172,6 +172,59 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void InstanceWithMoreObjectsThanTheLimitIsNotCounted()
+        {
+            var instance = Instantiate(basePrefab);
+            var chain = EditTargetChain.Resolve(instance, false);
+            int limit = EditTargetOverrideCount.ObjectLimit;
+            try
+            {
+                EditTargetOverrideCount.ObjectLimit = 1; // the root and its Part: two objects
+                EditTargetOverrideCount.Start(chain.Instance, null);
+                Assert.IsNull(EditTargetOverrideCount.Counting, "Never queued: no editor tick holds on it");
+                Assert.AreEqual(EditTargetLink.TooLarge, chain.Instance.Overrides);
+                StringAssert.DoesNotContain("override", chain.Summary);
+            }
+            finally { EditTargetOverrideCount.ObjectLimit = limit; }
+        }
+
+        [Test]
+        public void InstanceWhoseCountTookTooLongIsNotCountedAgain()
+        {
+            var instance = Instantiate(basePrefab);
+            var chain = EditTargetChain.Resolve(instance, false);
+            double stepLimit = EditTargetOverrideCount.StepLimitSeconds;
+            try
+            {
+                EditTargetOverrideCount.StepLimitSeconds = -1; // every PrefabUtility call is too long
+                bool told = false;
+                EditTargetOverrideCount.Start(chain.Instance, () => told = true);
+                EditTargetOverrideCount.RunToEnd();
+                Assert.IsTrue(told, "The window repaints once the count is given up");
+                Assert.AreEqual(EditTargetLink.TooLarge, chain.Instance.Overrides);
+
+                EditTargetOverrideCount.StepLimitSeconds = stepLimit;
+                var again = EditTargetChain.Resolve(instance, false);
+                EditTargetOverrideCount.Start(again.Instance, null);
+                Assert.IsNull(EditTargetOverrideCount.Counting, "A read of the chain after an edit does not count it again");
+                Assert.AreEqual(EditTargetLink.TooLarge, again.Instance.Overrides);
+            }
+            finally
+            {
+                EditTargetOverrideCount.StepLimitSeconds = stepLimit;
+                EditTargetOverrideCount.ForgetTooSlow();
+            }
+        }
+
+        [Test]
+        public void ObjectCountStopsAtTheLimit()
+        {
+            var instance = Instantiate(basePrefab);
+            Assert.IsTrue(EditTargetOverrideCount.MoreObjectsThan(instance.transform, 1));
+            Assert.IsFalse(EditTargetOverrideCount.MoreObjectsThan(instance.transform, 2));
+        }
+
+        [Test]
         public void RemovedChildCountsAsAnOverride()
         {
             var instance = Instantiate(basePrefab);

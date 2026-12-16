@@ -271,6 +271,9 @@ namespace SashaRX.UnityMeshLab
         // A step on the main thread in flight: since when (Stopwatch ticks, 0 when none), which stage, how often the
         // watch thread has named it. Read by the watch thread.
         long holdStarted;
+        // The user's time in dialogs (UiHoldMeter.AnsweringNow) when the step began and when its progress last moved:
+        // a dialog's wait is the user's, not a hold, and is taken out of both.
+        long holdAnsweredFrom, holdQuietAnswered;
         volatile string holdPhase;
         int holdWarnings;
         int mainThread;
@@ -724,9 +727,10 @@ namespace SashaRX.UnityMeshLab
                 holdFraction = progress;
                 holdDetail = detail;
                 holdQuietFrom = now;
+                holdQuietAnswered = UiHoldMeter.AnsweringNow();
                 return;
             }
-            double quiet = Ticks(now - holdQuietFrom);
+            double quiet = Ticks(now - holdQuietFrom - (UiHoldMeter.AnsweringNow() - holdQuietAnswered));
             if (quiet < MainStallLimit) return;
             stall = new UiJobStalledException(Title, holdPhase,
                 "held the editor with no progress for " + Seconds(quiet) + " s (its limit is " + Seconds(MainStallLimit) + " s)");
@@ -743,15 +747,20 @@ namespace SashaRX.UnityMeshLab
             Volatile.Write(ref holdWarnings, 0);
             long now = Stopwatch.GetTimestamp();
             holdQuietFrom = now;
+            holdQuietAnswered = holdAnsweredFrom = UiHoldMeter.AnsweringNow();
             Interlocked.Exchange(ref holdStarted, now);
         }
+
+        // The seconds the step begun at started has held the editor: its time without the user's in dialogs (any thread).
+        double Held(long started)
+            => Ticks(Stopwatch.GetTimestamp() - started - (UiHoldMeter.AnsweringNow() - Interlocked.Read(ref holdAnsweredFrom)));
 
         // The step is over. One the watch thread named is named once more, with its whole time.
         void Release()
         {
             long started = Interlocked.Exchange(ref holdStarted, 0);
             if (started == 0) return;
-            double held = Ticks(Stopwatch.GetTimestamp() - started);
+            double held = Held(started);
             if (held > StepBudgetSeconds)
             {
                 stepsOver++;
@@ -759,7 +768,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (Volatile.Read(ref holdWarnings) == 0) return;
             UvtLog.Info("[" + Title + "] The step of \"" + holdPhase + "\" that held the editor ended after "
-                + Seconds(Ticks(Stopwatch.GetTimestamp() - started)) + " s.");
+                + Seconds(held) + " s.");
         }
 
         // The watch thread: four times a second it looks at the main-thread step in flight, and names one that has held the
@@ -784,7 +793,7 @@ namespace SashaRX.UnityMeshLab
             long started = Interlocked.Read(ref job.holdStarted);
             if (started == 0) return;
             int named = Volatile.Read(ref job.holdWarnings);
-            double held = Ticks(Stopwatch.GetTimestamp() - started);
+            double held = job.Held(started);
             if (held < job.HoldWarnAfter * NamedAgainAfter(named)) return;
             if (Interlocked.CompareExchange(ref job.holdWarnings, named + 1, named) != named) return;
             // The step may have ended between the two reads: then nothing holds the editor.
