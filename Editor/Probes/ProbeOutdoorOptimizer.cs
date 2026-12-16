@@ -2471,6 +2471,7 @@ namespace SashaRX.UnityMeshLab
         internal static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking + quality.StreetCapsulesLeaking;
 
         private const string MergedNote = "; merged with a probe {0:0.##} m away, now between them";
+        private const string MergedInPlaceNote = "; merged with a probe {0:0.##} m away, kept where it stands: the heavier place of the two";
 
         // Two units that stand close (MergeDistance across, on one level) were put for different places; one between them
         // serves both when no place fails for it. The unit kept moves to their middle (its probes keep their heights over it),
@@ -2543,7 +2544,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var merge in applied)
                 {
                     foreach (var probe in merge.kept)
-                        probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, MergedNote, merge.Distance);
+                        probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, merge.InPlace ? MergedInPlaceNote : MergedNote, merge.Distance);
                     foreach (var probe in merge.dropped)
                         probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, "; merged into a probe {0:0.##} m away", merge.Distance);
                     Merged += merge.dropped.Count;
@@ -2552,6 +2553,10 @@ namespace SashaRX.UnityMeshLab
                     yield break;
             }
         }
+
+        // A place as ProbeWeights reads it; with no geometry every place is alike.
+        private float[] Around(Vector3 place) => _geometry == null ? null
+            : ProbeWeights.Surroundings((from, direction, length) => _geometry.Ray(from, direction, length, out var hit) ? hit.distance : -1f, place);
 
         private bool Separated(Vector3 from, Vector3 to)
         {
@@ -2567,6 +2572,8 @@ namespace SashaRX.UnityMeshLab
             public Vector3[] from, to;
             public Vector3 Middle;
             public float Distance;
+            // The unit kept did not move: it is the heavier of the two, or the two places differ (ProbeWeights).
+            public bool InPlace;
 
             public void Apply()
             {
@@ -2631,12 +2638,21 @@ namespace SashaRX.UnityMeshLab
                 if (used.Contains(a) || used.Contains(b))
                     continue;
                 // The unit with more probes stays (a pair over a probe alone); of two alike, the one tried less.
-                bool keepA = units[a].Count != units[b].Count ? units[a].Count > units[b].Count : !tried.Contains(units[a][0]) || tried.Contains(units[b][0]);
+                // Each place by its weight (ProbeWeights): of two units alike the heavier is kept, and it moves towards the other
+                // only on a straight run of two places of a like weight, by the weights; never to the middle taken blindly.
+                var aroundA = Around(pair.Value.at);
+                var aroundB = Around(pair.Value.other);
+                float weightA = ProbeWeights.Weight(ProbeCandidatePurpose.OutdoorLow, aroundA), weightB = ProbeWeights.Weight(ProbeCandidatePurpose.OutdoorLow, aroundB);
+                bool alike = Mathf.Abs(weightA - weightB) <= .05f * Mathf.Max(weightA, weightB);
+                bool keepA = units[a].Count != units[b].Count ? units[a].Count > units[b].Count
+                    : !alike ? weightA > weightB
+                    : !tried.Contains(units[a][0]) || tried.Contains(units[b][0]);
+                float share = ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, ProbeWeights.Change(aroundA, aroundB));
                 var kept = keepA ? units[a] : units[b];
                 var dropped = keepA ? units[b] : units[a];
                 if (tried.Contains(kept[0]) && tried.Contains(dropped[0]))
                     continue;
-                var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * .5f;
+                var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * share;
                 var to = kept.Select(probe => probe.position + shift).ToArray();
                 if (to.Any(point => (_surface != null && _surface.InExcluded(point)) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     || Occupied(point)))
@@ -2671,6 +2687,7 @@ namespace SashaRX.UnityMeshLab
                     to = to,
                     Middle = (pair.Value.at + pair.Value.other) * .5f,
                     Distance = pair.Value.distance,
+                    InPlace = share <= 0f,
                 });
             }
             return merges;

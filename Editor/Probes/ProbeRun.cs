@@ -1219,7 +1219,9 @@ namespace SashaRX.UnityMeshLab
             var plan = ProbeFinalPass.Plan(set, solid,
                 (probe, place) => !solid(place) && geometry.IsFree(place, settings.MinClearance) && !(probe.street && surface != null && surface.InExcluded(place)),
                 (one, other) => ProbeQuality.Wall(geometry, check.Barrier, one, other, null, out _) || ProbeQuality.Wall(geometry, check.Barrier, other, one, null, out _),
-                null, _cancel.Token);
+                null, _cancel.Token,
+                // A probe's place for its weight (ProbeWeights): read only of the probes in a close pair.
+                place => ProbeWeights.Surroundings((from, direction, length) => geometry.Ray(from, direction, length, out var hit) ? hit.distance : -1f, place));
             if (plan.Count == 0)
                 yield break;
             var session = new ProbeFinalPass.Session(plan, prepared, quality, check.Receivers);

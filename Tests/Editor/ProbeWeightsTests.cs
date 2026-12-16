@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // A probe's weight by its purpose and its place, and where the probe left of two merged ones stands.
+    public sealed class ProbeWeightsTests
+    {
+        // A floor at y = 0 and the walls x = 0 and z = 0 of a room in the corner x > 0, z > 0: the distance along a ray to
+        // the first of them within a length, or -1.
+        internal static float CornerRoom(Vector3 from, Vector3 direction, float length)
+        {
+            float best = float.MaxValue;
+            for (int axis = 0; axis < 3; axis++)
+                if (direction[axis] < -1e-6f)
+                    best = Mathf.Min(best, -from[axis] / direction[axis]);
+            return best <= length ? best : -1f;
+        }
+
+        static float[] Around(float x, float z) => ProbeWeights.Surroundings(CornerRoom, new Vector3(x, 1f, z));
+
+        [Test]
+        public void AProbeInACornerWeighsMoreThanOneByAWallAndThatMoreThanOneInTheOpen()
+        {
+            const ProbeCandidatePurpose fill = ProbeCandidatePurpose.Coverage;
+            float corner = ProbeWeights.Weight(fill, Around(.4f, .4f));
+            float wall = ProbeWeights.Weight(fill, Around(.4f, 6f));
+            float open = ProbeWeights.Weight(fill, Around(6f, 6f));
+            Assert.Greater(corner, wall);
+            Assert.Greater(wall, open);
+            Assert.Greater(ProbeWeights.Weight(ProbeCandidatePurpose.CornerLow, Around(6f, 6f)), open, "a support of the room's shape over a filler at the same place");
+            Assert.IsTrue(float.IsInfinity(ProbeWeights.Weight(ProbeCandidatePurpose.WindowLow, Around(6f, 6f))), "a probe at an opening is never the one to go");
+        }
+
+        [Test]
+        public void TwoPlacesAlongAStraightWallAreAlikeAndACornerIsNot()
+        {
+            Assert.Less(ProbeWeights.Change(Around(.4f, 6f), Around(.4f, 6.5f)), ProbeWeights.StraightChange);
+            Assert.Greater(ProbeWeights.Change(Around(.4f, .4f), Around(.4f, 6f)), ProbeWeights.StraightChange);
+            Assert.Greater(ProbeWeights.Change(Around(.4f, 6f), Around(.8f, 6f)), ProbeWeights.StraightChange, "away from a wall is no run along it");
+        }
+
+        [Test]
+        public void TheHeavierStaysWhereItIsAndOnlyTwoAlikeOnAStraightRunMeetBetweenThem()
+        {
+            var a = new Vector3(0f, 1f, 0f);
+            var b = new Vector3(.4f, 1f, 0f);
+            Assert.AreEqual(a, ProbeWeights.Place(a, 3f, b, 1f, 0f), "the heavier by Dominates does not move");
+            Assert.AreEqual(a, ProbeWeights.Place(a, 1f, b, 1f, ProbeWeights.StraightChange * 2f), "two places that differ: no place between them");
+            Assert.AreEqual(a, ProbeWeights.Place(a, ProbeWeights.Fixed, b, 1f, 0f));
+            Assert.That(ProbeWeights.Place(a, 1f, b, 1f, 0f).x, Is.EqualTo(.2f).Within(1e-5f), "two alike on a straight run: between them");
+            Assert.That(ProbeWeights.Place(a, 1.2f, b, 1f, 0f).x, Is.EqualTo(.4f / 2.2f).Within(1e-5f), "nearer the heavier");
+        }
+
+        [Test]
+        public void AfterABakeAProbeAtAShadowsEdgeWeighsMore()
+        {
+            var place = Around(6f, 6f);
+            float flat = ProbeWeights.Weight(ProbeCandidatePurpose.Coverage, place, ProbeWeights.Baked(.02f, 1f, 0f, .5f));
+            float edge = ProbeWeights.Weight(ProbeCandidatePurpose.Coverage, place, ProbeWeights.Baked(.02f, 1f, .5f, .5f));
+            Assert.Greater(edge, flat * ProbeWeights.Dominates, "the probe that holds the shadow's edge stays where it is");
+            Assert.AreEqual(0f, ProbeWeights.Baked(float.PositiveInfinity, 1f, 0f, .5f), "a probe on the hull has no prediction: nothing added");
+        }
+
+        [Test]
+        public void TheFinalPassKeepsTheProbeInTheCornerAndMovesNeitherOfTwoThatDiffer()
+        {
+            var corner = Filler(.4f, .4f);
+            var beside = Filler(.4f, .8f);
+            var plan = ProbeFinalPass.Plan(new[] { beside, corner }, null, (probe, place) => true, null, null, default,
+                place => ProbeWeights.Surroundings(CornerRoom, place));
+            Assert.AreEqual(1, plan.Count);
+            Assert.AreSame(beside.candidate, plan[0].candidate, "the lighter goes, also when it is the first of the two");
+            Assert.IsNull(plan[0].kept, "the corner's probe stays where it is");
+            Assert.Greater(ProbeWeights.Change(Around(.4f, .4f), Around(.4f, .8f)), ProbeWeights.StraightChange, "a corner and the wall beside it differ");
+        }
+
+        [Test]
+        public void TheFinalPassPutsTwoAlikeOnAStraightRunBetweenThemAndTakesItBack()
+        {
+            var one = Filler(.4f, 6f);
+            var other = Filler(.4f, 6.4f);
+            var plan = ProbeFinalPass.Plan(new[] { one, other }, null, (probe, place) => true, null, null, default,
+                place => ProbeWeights.Surroundings(CornerRoom, place));
+            Assert.AreEqual(1, plan.Count);
+            var change = plan[0];
+            Assert.IsNotNull(change.kept);
+            change.Apply();
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, change.candidate.status);
+            Assert.That(change.kept.position.z, Is.EqualTo(6.2f).Within(1e-3f));
+            Assert.That(change.kept.reason, Does.Contain("towards it"));
+            change.Undo();
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, change.candidate.status);
+            Assert.That(change.kept.position.z, Is.EqualTo(change.keptFrom.z).Within(1e-6f));
+            Assert.AreEqual("placed", change.kept.reason);
+        }
+
+        [Test]
+        public void WithNoPlacesReadTheFinalPassMergesByRankAndMovesNone()
+        {
+            var one = Filler(.4f, 6f);
+            var other = Filler(.4f, 6.4f);
+            var plan = ProbeFinalPass.Plan(new[] { one, other }, null, (probe, place) => true, null);
+            Assert.AreEqual(1, plan.Count);
+            Assert.IsNull(plan[0].kept);
+        }
+
+        static ProbeFinalPass.Probe Filler(float x, float z)
+        {
+            var position = new Vector3(x, 1f, z);
+            var candidate = new ProbeCandidate { position = position, purpose = ProbeCandidatePurpose.Coverage, status = ProbeCandidateStatus.Accepted, reason = "placed" };
+            return new ProbeFinalPass.Probe { position = position, candidate = candidate };
+        }
+    }
+}

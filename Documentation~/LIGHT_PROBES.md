@@ -497,6 +497,22 @@ result's line is the measure of the set the pass left, and the layout's notes
 say how many probes were merged, moved and taken back, with the counts before
 and after. A probe the pass took out or moved says so in its reason.
 
+No two probes are merged without their weights (`ProbeWeights`). A probe's
+weight is what it was put for (a corner or a ledge three times a probe put to
+fill, a prop's twice) times how closed its place is: the walls, the floor and
+the ceiling within 1.5 m along 26 directions, a near surface counting by the
+square of how near it is. So a probe in a corner weighs more than one by a
+straight wall, and that more than one in the open. Of two merged probes the
+lighter goes. The one that stays keeps its place when it is the heavier by a
+quarter, or when the two places differ (one in a corner and one on the wall
+beside it, one by a wall and one away from it). Only two probes of a like weight
+on a straight run, places that see the same surfaces at the same distances,
+become one probe between them, nearer the heavier by the weights. The same holds
+for the merge inside the open space, which until now put the kept probe halfway
+whatever stood around the two. After a bake a probe's weight also grows with the
+light and the probe occlusion it holds that its neighbours do not predict, so
+the probe at the edge of a shadow is the one that stays.
+
 Click a probe to read why it is there and how it was checked. **Links** draws the
 lines between the probes Unity blends light between, as a `LightProbeGroup` shows
 them. **Hand-placed** compares with the probes under the reference root: a circle
