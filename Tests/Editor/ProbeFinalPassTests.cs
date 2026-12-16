@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -87,6 +88,69 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AProbeCloseToOneAnotherWasMergedIntoGoesIntoItToo()
+        {
+            // The two closest first: the last goes into the middle one, which stays from then on. The first is 0.3 m from it
+            // and of the same rank: it is the one to go, though the earlier of the two.
+            var first = Movable(-.3f, 1f, 0f);
+            var middle = Movable(0f, 1f, 0f);
+            var last = Movable(.2f, 1f, 0f);
+            var plan = ProbeFinalPass.Plan(new[] { first, middle, last }, null, null, null);
+
+            Assert.AreEqual(2, plan.Count);
+            Assert.AreSame(last.candidate, plan[0].candidate);
+            Assert.AreSame(first.candidate, plan[1].candidate, "the middle one took a probe: of the pair it is the one that stays");
+            Assert.AreEqual(middle.position, plan[1].to);
+            Assert.IsTrue(plan.All(change => change.Distance < ProbeQualityReport.PairDistance), "no probe stands for a place further than a merge goes");
+
+            // A probe of a lower rank is not given up for a filler, even one that took a probe: the pair is left.
+            var support = Movable(-.3f, 1f, 0f, ProbeFinalPass.Support);
+            var kept = ProbeFinalPass.Plan(new[] { support, middle, last }, null, null, null);
+            Assert.AreEqual(1, kept.Count);
+            Assert.AreSame(last.candidate, kept[0].candidate);
+        }
+
+        [Test]
+        public void ThePlanInStepsIsThePlanAtOnceAndStopsBetweenSteps()
+        {
+            System.Func<Vector3, bool> solid = place => place.y < 0f;
+            System.Func<ProbeFinalPass.Probe, Vector3, bool> free = (probe, place) => place.y > .2f;
+            var set = new[] { Movable(0f, -.05f, 0f), Fixed(5f, 1f, 0f), Movable(5.4f, 1f, 0f), Movable(10f, 1f, 0f), Movable(10.2f, 1f, 0f) };
+            var whole = ProbeFinalPass.Plan(set, solid, free, null);
+            Assert.AreEqual(3, whole.Count, "one moved out of the floor, two merged");
+
+            var stepped = new List<ProbeFinalPass.Change>();
+            int steps = 0;
+            using (var planning = ProbeFinalPass.PlanSteps(set, solid, free, null, null, default, stepped))
+            {
+                while (planning.MoveNext())
+                {
+                    steps++;
+                    Assert.AreEqual(stepped.Count, planning.Current, "a step tells how many changes there are so far");
+                }
+            }
+            Assert.AreEqual(set.Length + 2, steps, "a probe looked at for a move is a step, and so is a close pair");
+            Assert.AreEqual(whole.Count, stepped.Count);
+            for (int i = 0; i < whole.Count; i++)
+            {
+                Assert.AreSame(whole[i].candidate, stepped[i].candidate);
+                Assert.AreEqual(whole[i].to, stepped[i].to);
+                Assert.AreEqual(whole[i].merged, stepped[i].merged);
+            }
+
+            // Cancelled between two steps: the next one throws, with what was found so far left in the list.
+            var found = new List<ProbeFinalPass.Change>();
+            using (var cancel = new CancellationTokenSource())
+            using (var planning = ProbeFinalPass.PlanSteps(set, solid, free, null, null, cancel.Token, found))
+            {
+                Assert.IsTrue(planning.MoveNext());
+                cancel.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() => planning.MoveNext());
+            }
+            Assert.AreEqual(1, found.Count);
+        }
+
+        [Test]
         public void AProbeInAColliderIsMovedToTheNearestFreePlace()
         {
             System.Func<Vector3, bool> solid = place => place.y < 0f;
@@ -170,6 +234,12 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var nearest = ProbeFinalPass.Blamed(applied, new[] { (new Vector3(19f, 1f, 1f), (IReadOnlyList<Vector3>)none, (IReadOnlyList<Vector3>)none) });
             CollectionAssert.AreEqual(new[] { other }, nearest, "no corner of it changed: the nearest change");
+
+            // A move is where its probe stood and where it stands now: the nearer of the two counts.
+            var far = new ProbeFinalPass.Change { candidate = b.candidate, from = new Vector3(10f, 0f, 0f), to = new Vector3(10.5f, 0f, 0f) };
+            var beside = new ProbeFinalPass.Change { candidate = c.candidate, from = new Vector3(11.3f, 0f, 0f), to = new Vector3(11.6f, 0f, 0f), merged = true };
+            var moved = ProbeFinalPass.Blamed(new[] { far, beside }, new[] { (new Vector3(10.8f, 0f, 0f), (IReadOnlyList<Vector3>)none, (IReadOnlyList<Vector3>)none) });
+            CollectionAssert.AreEqual(new[] { far }, moved, "0.3 m from where the moved probe stands now, 0.5 m from the merged one");
 
             Assert.IsEmpty(ProbeFinalPass.Blamed(applied, new (Vector3, IReadOnlyList<Vector3>, IReadOnlyList<Vector3>)[0]));
         }
