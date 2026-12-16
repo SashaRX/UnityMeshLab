@@ -676,6 +676,7 @@ namespace SashaRX.UnityMeshLab
                 // One FBX SDK edit gives no sign of life while it runs (a split of a large mesh takes minutes): no stall
                 // limit. Cancel ends the job at once; the edit is left behind, its document disposed and nothing written.
                 .OnWorker(what + ": editing the FBX", worker => staged.Edit(worker.Token), stallSeconds: 0)
+                .InSlices(what + ": checking the open scenes again", staged.Rechecking)
                 .AtOnce(what + ": writing the FBX and importing it", staged.Commit)
                 .Then((_, __) => staged.Dispose());
         }
@@ -707,6 +708,9 @@ namespace SashaRX.UnityMeshLab
                         if (sliced) yield return .3f + .2f * reading.Current;
                 using (var edit = OnWorkerIf(sliced, what + ": editing the FBX", staged.Edit, .5f))
                     while (edit.MoveNext()) yield return edit.Current;
+                using (var again = staged.Rechecking())
+                    while (again.MoveNext())
+                        if (sliced) yield return .5f + .3f * again.Current;
                 if (sliced) yield return .9f;
                 staged.Commit();
             }
@@ -828,6 +832,16 @@ namespace SashaRX.UnityMeshLab
             }
 
             internal void Edit(CancellationToken token) => running?.Edit(token);
+
+            // What changed in the open scenes while the worker edited, read in slices before the write: the commit plans
+            // the change again and asks the scenes once more, and must find their answers, not walk a scene in its step.
+            internal IEnumerator<float> Rechecking()
+            {
+                if (skipped || running == null || !running.outcome.Done) yield break;
+                for (int attempt = 0; attempt < 4 && project.ScenesUnanswered(); attempt++)
+                    using (var again = project.CheckScenes())
+                        while (again.MoveNext()) yield return again.Current;
+            }
 
             internal void Commit()
             {
@@ -990,14 +1004,17 @@ namespace SashaRX.UnityMeshLab
                 return ReadNow(scene);
             }
 
+            // In one call: only the objects changed since the scene's answer and its witness are read, never the whole
+            // scene (the stages before read that in slices). A scene that would need a whole walk now counts as holding
+            // the model: its unsaved changes are then saved before the write, which reads it no more.
             internal bool ReadNow(Scene scene)
             {
-                using var check = CheckScene(scene, false);
+                using var check = CheckScene(scene, false, false);
                 while (check.MoveNext())
                 {
-                    // Unsliced: each step reads on until the walk is over; only its end result is wanted here.
+                    // Unsliced: each step reads on until the changed objects are read; only the end result is wanted here.
                 }
-                return scenes.TryGetValue(scene.handle, out bool held) ? held : SceneWalk.Holds(scene, modelPath);
+                return !scenes.TryGetValue(scene.handle, out bool held) || held;
             }
 
             static Transform TransformOf(UnityEngine.Object obj)
@@ -1142,7 +1159,7 @@ namespace SashaRX.UnityMeshLab
 
             // A negative baseline needs only its changed objects. A positive baseline must still have a live witness;
             // only when that last known use disappears do we need to finish the previously short-circuited scene.
-            IEnumerator<float> CheckScene(Scene scene, bool sliced = true)
+            IEnumerator<float> CheckScene(Scene scene, bool sliced = true, bool walkWhole = true)
             {
                 int before = ChangesIn(scene);
                 if (scenes.TryGetValue(scene.handle, out bool held))
@@ -1159,10 +1176,13 @@ namespace SashaRX.UnityMeshLab
                     // An edit can retire the witness's serialized iterator mid-slice. That is an unfinished recheck,
                     // not proof that its reference was removed: retry the queued objects before considering a full walk.
                     if (sliced && touched.ContainsKey(scene.handle)) yield break;
+                    // The witness is gone: what is left needs a whole walk, which is never made in one call.
+                    if (!walkWhole) yield break;
                     scenes.Remove(scene.handle);
                     witnesses.Remove(scene.handle);
                 }
                 // A first walk, structural change, or the loss of the only known use. No repeat walk for property noise.
+                if (!walkWhole) yield break;
                 touched.Remove(scene.handle);
                 SceneWalks++;
                 using var walk = new SceneWalk(scene, modelPath);

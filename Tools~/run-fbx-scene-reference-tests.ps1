@@ -93,6 +93,7 @@ $referenceRequiredCases = [ordered]@{
     "$referenceFixture.RemovingTheLastReferenceDoesNotRefuseApply" = 1
     "$referenceFixture.AReferenceRemovedOnlyInMemoryStillAsksToSaveTheSceneWhoseFileNamesTheModel" = 1
     "$referenceFixture.RemovingOneReferenceDoesNotHideAnotherReference" = 1
+    "$referenceFixture.AnAnswerAskedInOneCallNeverWalksTheWholeScene" = 1
     "$referenceFixture.ARecordedReferenceAssignedImmediatelyBeforeCommitIsFoundWithoutAnEditorUpdate" = 1
     "$referenceFixture.AReferenceAddedByTheFinalAssetSaveKeepsTheSceneSaveContinuationAndFiles" = 1
     "$referenceFixture.UndoAndRedoRefreshTheSceneAnswerBeforeTheNextEditorUpdate" = 1

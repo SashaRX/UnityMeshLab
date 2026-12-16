@@ -324,6 +324,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator AnAnswerAskedInOneCallNeverWalksTheWholeScene()
+        {
+            var scene = ReferenceScene(ReferenceKind.Filter, out var component, out string property);
+            AssignReference(component, property, MeshNamed("Pin"));
+            yield return ReferenceFrames(2);
+            using var cache = new ReferenceSceneCache(model);
+            yield return cache.Walk();
+            Assert.That(cache.Answer(scene), Is.True);
+            int fullWalks = cache.FullWalks;
+            using (var changes = new PublishedPropertyChanges(scene))
+            {
+                AssignReference(component, property, null);
+                yield return changes.WaitFor(component);
+            }
+            // The witness is gone: only a whole walk could say the scene no longer uses the model. Asked in one call
+            // (the plan's checks), the scene counts as using it rather than being walked there.
+            Assert.That(cache.Answer(scene), Is.True);
+            Assert.AreEqual(fullWalks, cache.FullWalks, "No whole-scene walk in one call.");
+            // The stages read it in slices and then know.
+            yield return cache.Walk();
+            Assert.That(cache.Answer(scene), Is.False);
+            Assert.AreEqual(fullWalks + 1, cache.FullWalks);
+        }
+
+        [UnityTest]
         public IEnumerator MoreThan256UnrelatedPropertyChangesDoNotRestartSceneWalks()
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
