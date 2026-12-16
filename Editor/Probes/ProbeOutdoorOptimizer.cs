@@ -2486,7 +2486,11 @@ namespace SashaRX.UnityMeshLab
             {
                 string stage = $"merging probes that stand close, round {round + 1}";
                 var before = Checked.ToDictionary(place => place, place => (score: place.score, corners: (Vector3[])place.corners.Clone()));
-                var merges = PlanMerges(candidates, tried);
+                // A pair a step, each with rays through the geometry (its places' weights, what stands between): the editor gets
+                // its frame back when they have taken a slice of it.
+                var merges = new List<MergeMove>();
+                foreach (bool _ in PlanMerges(candidates, tried, merges))
+                    yield return stage;
                 if (merges.Count == 0)
                     yield break;
                 var mergeOf = new Dictionary<Vector3, MergeMove>(ExactVector3Comparer.Instance);
@@ -2597,7 +2601,7 @@ namespace SashaRX.UnityMeshLab
         // MergeDistance across and half a LevelGap up or down of a probe of the other (a pair by a high probe alone is close by its
         // high probe). The unit with more probes is the one kept; it moves by half the way between those two probes, where it is
         // free; where it is not, the merge is left out.
-        private List<MergeMove> PlanMerges(List<ProbeCandidate> candidates, HashSet<ProbeCandidate> tried)
+        private IEnumerable<bool> PlanMerges(List<ProbeCandidate> candidates, HashSet<ProbeCandidate> tried, List<MergeMove> merges)
         {
             var units = Units(candidates);
             float reach = _settings.MergeDistance, level = _settings.LevelGap * .5f;
@@ -2631,10 +2635,16 @@ namespace SashaRX.UnityMeshLab
                                     closest[(i, j)] = (across, at, other);
                             }
                         }
-            var merges = new List<MergeMove>();
             var used = new HashSet<int>();
+            var slice = System.Diagnostics.Stopwatch.StartNew();
             foreach (var pair in closest.OrderBy(pair => pair.Value.distance).ThenBy(pair => Hash(pair.Value.at)))
             {
+                _cancel.ThrowIfCancellationRequested();
+                if (slice.Elapsed.TotalSeconds >= UiJob.SliceSeconds)
+                {
+                    yield return true;
+                    slice.Restart();
+                }
                 int a = pair.Key.a, b = pair.Key.b;
                 if (used.Contains(a) || used.Contains(b))
                     continue;
@@ -2691,7 +2701,6 @@ namespace SashaRX.UnityMeshLab
                     InPlace = share <= 0f,
                 });
             }
-            return merges;
         }
 
         // The open space's own probes as units: the pair of one place (a low probe and the high one over it within the pair's

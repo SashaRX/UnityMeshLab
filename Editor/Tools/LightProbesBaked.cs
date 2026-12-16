@@ -327,7 +327,12 @@ namespace SashaRX.UnityMeshLab
                         + "is replaced by the probe's group (asked first).",
                         UiTheme.RowWideButtonWidth, UiRole.Neutral, CanTakeFinding(finding) ? null : "The probe's group cannot be opened in the draft: it is gone, "
                         + "in another scene than the draft's, or the probe is no longer in it."))
-                    Later(() => TakeFinding(finding));
+                    Later(() =>
+                    {
+                        // The scene or the group may have changed before this runs.
+                        if (CanTakeFinding(finding))
+                            TakeFinding(finding);
+                    });
             }
         }
     }

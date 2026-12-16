@@ -742,7 +742,8 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
-            var rooms = draft != null ? draft.probes.Where(probe => !ProbeDraft.OfOpenSpace(probe.purpose, probe.zone)).Select(probe => probe.position) : null;
+            // Not the ones opened from a group that Take Result replaces outside the rooms: the result is measured as the draft will stand.
+            var rooms = draft?.BesideOpenSpace(EveryRoomBox(null));
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
             run = ProbeRun.Outdoor(scene, ProjectRules.WithAreas(streetScope), outdoor, Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize, rooms, true, openings);
             Updates(Tick, true);
@@ -1874,8 +1875,8 @@ namespace SashaRX.UnityMeshLab
                 Repaint();
                 return;
             }
-            if (draft.probes.Count > 0 && !(confirm ?? UiDialogs.Ask)("Open the group in the draft",
-                    $"The draft does not hold this probe. Its {MeshValidation.Plural(draft.probes.Count, Probe, Probes)} are replaced by those of "
+            if (DraftHoldsWork && !(confirm ?? UiDialogs.Ask)("Open the group in the draft",
+                    $"The draft does not hold this probe. Its {DraftHolds()} are replaced by those of "
                     + $"{finding.group.name}, which then stand as placed by hand. Undo brings the draft back.", "Open", "Cancel"))
                 return;
             LoadGroup(finding.group, index);
@@ -1899,12 +1900,25 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Load Group over a draft that holds probes: asked first, as opening a group from the Groups step is.
+        // What a group loaded into the draft replaces: its probes, and the places the user deleted probes from (kept empty on
+        // a recalculation; a load forgets them).
+        bool DraftHoldsWork => draft.probes.Count > 0 || draft.deleted.Count > 0;
+
+        string DraftHolds()
+        {
+            string deleted = MeshValidation.Plural(draft.deleted.Count, "deleted place", "deleted places");
+            if (draft.probes.Count == 0)
+                return deleted;
+            string held = MeshValidation.Plural(draft.probes.Count, Probe, Probes);
+            return draft.deleted.Count > 0 ? $"{held} and {deleted}" : held;
+        }
+
         internal void LoadGroupAsked(LightProbeGroup group, Func<string, string, string, string, bool> confirm)
         {
             if (group == null)
                 return;
-            if (draft.probes.Count > 0 && !confirm("Load the group into the draft",
-                    $"The draft's {MeshValidation.Plural(draft.probes.Count, Probe, Probes)} are replaced by those of {group.name}, which then stand as "
+            if (DraftHoldsWork && !confirm("Load the group into the draft",
+                    $"The draft's {DraftHolds()} are replaced by those of {group.name}, which then stand as "
                     + "placed by hand. Undo brings the draft back.", "Load", "Cancel"))
                 return;
             LoadGroup(group);

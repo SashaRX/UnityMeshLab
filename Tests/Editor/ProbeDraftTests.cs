@@ -139,6 +139,28 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { new Vector3(21f, 1f, 1f) }, neighbours["B"]);
         }
 
+        // An open space calculated alone is checked with the probes the draft will hold beside its result: not with a group's
+        // probe out in the open, which Take Result takes out (a result measured with it is not the set left after).
+        [Test]
+        public void AnOpenSpaceAloneIsNotCheckedWithTheGroupsProbesItsResultReplaces()
+        {
+            ProbeTurnedBox boxA = new Bounds(new Vector3(2f, 1.5f, 2f), new Vector3(4f, 3f, 4f));
+            var every = new[] { boxA };
+            var inA = new Vector3(1f, 1f, 1f);
+            var street = new Vector3(1f, 1f, 30f);
+            var pinnedStreet = new Vector3(5f, 1f, 30f);
+            var draft = Draft();
+            draft.Import(Group("Group_BesideOpenSpaceTest", Vector3.zero, new[] { inA, street, pinnedStreet }));
+            draft.TogglePin(new[] { 2 });
+
+            CollectionAssert.AreEquivalent(new[] { inA, pinnedStreet }, draft.BesideOpenSpace(every));
+            // The rooms' boxes not known: where a group's probe stands is not known either, and Take Result leaves them all.
+            CollectionAssert.AreEquivalent(new[] { inA, street, pinnedStreet }, draft.BesideOpenSpace());
+            var result = new[] { new ProbeCandidate { position = new Vector3(1f, 1f, 30.02f), purpose = ProbeCandidatePurpose.OutdoorLow } };
+            draft.TakeResult(result, true, everyRoom: every);
+            CollectionAssert.AreEquivalent(new[] { inA, pinnedStreet, result[0].position }, draft.probes.Select(probe => probe.position));
+        }
+
         // Two rooms wall to wall and only the first calculated: the margin around its box (for the probes at its openings)
         // reaches half a metre into the second, where nothing was calculated. A group's probe there is the second room's and
         // stays; one in the wall between them, in no room's own box, gives way.

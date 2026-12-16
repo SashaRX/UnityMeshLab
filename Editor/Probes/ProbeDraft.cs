@@ -151,6 +151,15 @@ namespace SashaRX.UnityMeshLab
             return (stays.Where(probe => !OfOpenSpace(probe.purpose, probe.zone)).ToList(), refused, replaced, neighbours);
         }
 
+        // The probes an open space calculated alone is checked with, as Unity will join them: the rooms' and the user's, without
+        // the ones opened from a group that give way to its result outside every room's box (Take Result takes them out: a
+        // result measured with them is not the set the draft holds after). `everyRoom` as Take Result is given it.
+        public List<Vector3> BesideOpenSpace(IEnumerable<ProbeTurnedBox> everyRoom = null)
+        {
+            var half = new Half(true, null, everyRoom);
+            return probes.Where(probe => !OfOpenSpace(probe.purpose, probe.zone) && half.Keeps(probe, null)).Select(probe => probe.position).ToList();
+        }
+
         // One half of a result: the open space's, or the rooms' with the boxes they were calculated in (null: every room).
         private sealed class Half
         {

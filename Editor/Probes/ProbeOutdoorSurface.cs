@@ -439,7 +439,7 @@ namespace SashaRX.UnityMeshLab
             for (int k = 0; k < 8; k++)
                 around[k] = new Vector3(Mathf.Cos(k * Mathf.PI / 4f), 0f, Mathf.Sin(k * Mathf.PI / 4f));
             int[] cover = null;
-            var objects = new Dictionary<string, int>(StringComparer.Ordinal);
+            var objects = new Dictionary<(string group, int x, int y, int z), int>();
             for (int i = 0; i < Spans.Length; i++)
             {
                 if ((i & 0xFFF) == 0)
@@ -462,9 +462,10 @@ namespace SashaRX.UnityMeshLab
 
         // The object a room's place is under, when it stands in that object's own box and the object is no part of the shell,
         // at least ObjectHeight tall and no wider than ObjectWidth across its shorter side (a bus, a trailer, a container, by
-        // its box in its own axes, however it is turned): its number in `objects`, by its group. -1: under the shell, under
+        // its box in its own axes, however it is turned): its number in `objects`, by its group and its box's centre. -1: under the shell, under
         // something wider (a hall's roof, a tent), or under a thin slab (a ceiling's module).
-        private int CoverObject(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, Dictionary<string, int> objects,
+        private int CoverObject(int span, int column, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
+            Dictionary<(string group, int x, int y, int z), int> objects,
             ProbeOutdoorSettings settings)
         {
             var place = Spans[span];
@@ -481,10 +482,13 @@ namespace SashaRX.UnityMeshLab
             var local = Quaternion.Inverse(source.groupRotation) * (eye - source.groupCenter);
             if (Mathf.Abs(local.x) > extents.x || Mathf.Abs(local.z) > extents.z || Mathf.Abs(local.y) > extents.y)
                 return -1;
-            if (!objects.TryGetValue(source.group, out int number))
+            // By the group and where its box stands: two objects of one name (two buses of one prefab) are two.
+            var key = (source.group, BitConverter.SingleToInt32Bits(source.groupCenter.x), BitConverter.SingleToInt32Bits(source.groupCenter.y),
+                BitConverter.SingleToInt32Bits(source.groupCenter.z));
+            if (!objects.TryGetValue(key, out int number))
             {
                 number = objects.Count;
-                objects.Add(source.group, number);
+                objects.Add(key, number);
             }
             return number;
         }
