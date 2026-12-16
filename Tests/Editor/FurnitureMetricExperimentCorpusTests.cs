@@ -17,8 +17,10 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             string root = Environment.GetEnvironmentVariable("MESHLAB_FURNITURE_CORPUS");
             if (string.IsNullOrEmpty(root)) Assert.Ignore("Optional furniture corpus is not configured.");
+            if (!FurnitureMetricExperiment.InventoryRequested)
+                Assert.Ignore("The furniture inventory was not asked for: " + FurnitureMetricExperiment.InventoryOutput + " is not set.");
             FurnitureMetricExperiment.RequireRuntime();
-            string output = FurnitureMetricExperiment.OutputPath("MESHLAB_METRIC_INVENTORY_OUTPUT");
+            string output = FurnitureMetricExperiment.OutputPath(FurnitureMetricExperiment.InventoryOutput);
             Assert.IsFalse(File.Exists(output), "Inventory output must be a fresh file.");
             var models = new List<FurnitureMetricExperiment.Model>();
             string folder = "Assets/FurnitureMetricInventory_" + Guid.NewGuid().ToString("N");

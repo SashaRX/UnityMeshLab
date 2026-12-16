@@ -299,8 +299,10 @@ namespace SashaRX.UnityMeshLab.Tests
                     result.truth[f] = Truth.SplitReference; ++result.splitReference; continue;
                 }
                 double area = SignedArea(target.reference[a], target.reference[b], target.reference[c]);
+                // A reviewed manual atlas is held to its own charts' direction: a face turned
+                // over inside its chart lies over its neighbour, and is no reference either.
                 if (area == 0 || double.IsNaN(area) || double.IsInfinity(area)
-                    || (!target.independentReference && (winding[chart] == 0 || (area > 0) != (winding[chart] > 0)))) {
+                    || winding[chart] == 0 || (area > 0) != (winding[chart] > 0)) {
                     result.truth[f] = Truth.FoldedReference; ++result.foldedReference; continue;
                 }
                 float worst = Math.Max(Texels(uv[a], target.reference[a], width, height),
@@ -324,6 +326,8 @@ namespace SashaRX.UnityMeshLab.Tests
         /// Chart ids at target vertices. Generated levels use exact source provenance; a
         /// reviewed manual atlas uses its own frozen chart topology. It never assigns a
         /// source triangle by the nearest/facing metric being evaluated.
+        /// <paramref name="winding"/> is each chart's UV2 direction: LOD0's for a generated
+        /// level, the manual atlas's own otherwise.
         /// </summary>
         internal static int[] ReferenceCharts(Case target, out sbyte[] winding)
         {
