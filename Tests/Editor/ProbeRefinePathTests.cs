@@ -8,7 +8,8 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab.Tests
 {
     // Real Physics queries and the production geometry index; every object lives in a temporary, unsaved scene.
-    [NonParallelizable]
+    // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute (the
+    // assembly would not compile in the editor), and runs EditMode tests one after another anyway.
     public sealed class ProbeRefinePathTests
     {
         private static readonly Vector3 From = new Vector3(20f, 30f, 40f);
