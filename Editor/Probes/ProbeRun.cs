@@ -326,7 +326,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         public static ProbeRun Outdoor(Scene scene, ProbeSceneRules rules, ProbeOutdoorSettings settings, IEnumerable<Transform> within,
-            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false, IEnumerable<Vector3> openings = null) =>
+            ProbeLayout.Tetrahedralizer tetrahedralize, IEnumerable<Vector3> rooms = null, bool oneStreet = false, IEnumerable<Vector3> openings = null,
+            IEnumerable<Vector3> refused = null) =>
             new ProbeRun(scene, rules, new ProbeRunSettings(), Array.Empty<string>(), tetrahedralize)
             {
                 _oneStreet = oneStreet,
@@ -334,6 +335,7 @@ namespace SashaRX.UnityMeshLab
                 _within = within != null ? within.ToArray() : Array.Empty<Transform>(),
                 _roomProbes = rooms != null ? rooms.Distinct().ToArray() : Array.Empty<Vector3>(),
                 _openingProbes = openings != null ? openings.Distinct().ToArray() : Array.Empty<Vector3>(),
+                _refusedRoomSpots = refused != null ? refused.ToArray() : Array.Empty<Vector3>(),
             };
 
         // The probes of rooms, then of the open space around them, as one run with one progress and one result
@@ -352,7 +354,10 @@ namespace SashaRX.UnityMeshLab
         {
             var names = zones.ToArray();
             if (names.Length == 0)
-                return Outdoor(scene, openSpaceRules, openSpace, within, tetrahedralize, keptRooms, false, keptOpenings);
+            {
+                // The open space alone refuses as it does after rooms: a centre where the draft will take none holds nothing up.
+                return Outdoor(scene, openSpaceRules, openSpace, within, tetrahedralize, keptRooms, false, keptOpenings, refused);
+            }
             return new ProbeRun(scene, rules, settings, names, tetrahedralize, boxRooms)
             {
                 _openSpaceRules = openSpaceRules,

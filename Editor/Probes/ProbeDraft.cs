@@ -160,6 +160,17 @@ namespace SashaRX.UnityMeshLab
             return probes.Where(probe => !OfOpenSpace(probe.purpose, probe.zone) && half.Keeps(probe, null)).Select(probe => probe.position).ToList();
         }
 
+        // Where an open space calculated alone will have no new probe taken: beside a probe its Take keeps, where a moved one was
+        // generated, where one was deleted (as BesideRooms' `refused`).
+        public List<Vector3> RefusedBesideOpenSpace(IEnumerable<ProbeTurnedBox> everyRoom = null)
+        {
+            var half = new Half(true, null, everyRoom);
+            var stays = probes.Where(probe => half.Keeps(probe, null)).ToList();
+            return stays.Select(probe => probe.position)
+                .Concat(stays.Where(probe => probe.origin == ProbeDraftOrigin.Moved).Select(probe => probe.generatedAt))
+                .Concat(deleted).ToList();
+        }
+
         // One half of a result: the open space's, or the rooms' with the boxes they were calculated in (null: every room).
         private sealed class Half
         {

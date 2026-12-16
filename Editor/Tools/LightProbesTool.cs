@@ -745,7 +745,8 @@ namespace SashaRX.UnityMeshLab
             // Not the ones opened from a group that Take Result replaces outside the rooms: the result is measured as the draft will stand.
             var rooms = draft?.BesideOpenSpace(EveryRoomBox(null));
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
-            run = ProbeRun.Outdoor(scene, ProjectRules.WithAreas(streetScope), outdoor, Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize, rooms, true, openings);
+            run = ProbeRun.Outdoor(scene, ProjectRules.WithAreas(streetScope), outdoor, Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize, rooms, true, openings,
+                draft?.RefusedBesideOpenSpace(EveryRoomBox(null)));
             Updates(Tick, true);
         }
 
