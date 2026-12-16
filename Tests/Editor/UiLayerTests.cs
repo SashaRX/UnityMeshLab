@@ -391,6 +391,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACheckLabelKeepsItsWordsAndItsBoxInTheColumn()
+        {
+            Assert.AreEqual(UiTheme.LabelWidth, UiFields.CheckLabelWidthIn(0f, 40f), "A short label keeps the label column");
+            Assert.AreEqual(260f, UiFields.CheckLabelWidthIn(0f, 260f), "Outside a column a long label takes its words' width");
+            Assert.AreEqual(260f, UiFields.CheckLabelWidthIn(UiTheme.SettingsWidth + 200f, 260f), "A column with room: the words on one line");
+            // A narrow sidebar: the label gives way so the box stays inside, the words wrapping.
+            for (float sidebar = 220f; sidebar < 600f; sidebar += 10f)
+            {
+                float width = UiFields.CheckLabelWidthIn(sidebar, 400f);
+                Assert.That(width, Is.GreaterThanOrEqualTo(UiTheme.LabelWidth), $"sidebar {sidebar}: never under the label column");
+                if (sidebar >= UiTheme.LabelWidth + UiTheme.CheckWidth + UiTheme.SettingsChrome)
+                    Assert.That(width + UiTheme.CheckWidth + UiTheme.SettingsChrome, Is.LessThanOrEqualTo(sidebar + 0.01f), $"sidebar {sidebar}: the box inside");
+            }
+        }
+
+        [Test]
         public void AWideFieldFollowsItsColumnUpToALimit()
         {
             Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(0f), "Outside a settings column: the theme's width");

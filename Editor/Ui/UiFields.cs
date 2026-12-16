@@ -101,13 +101,27 @@ namespace SashaRX.UnityMeshLab
             {
                 // A box's label longer than the label column takes its own width: the box follows it, never cuts
                 // its words ("Meshes without LODs in e…"); a short one keeps the column, its box in line with the fields.
+                // In a column too narrow for the words on one line they wrap, the box still inside the column.
                 GUIContent content = UiContent.Temp(label, tooltip);
-                float width = Mathf.Max(UiTheme.LabelWidth, GUI.skin.label.CalcSize(content).x);
-                GUILayout.Label(content, GUILayout.Width(width));
+                float text = GUI.skin.label.CalcSize(content).x;
+                float width = CheckLabelWidthIn(column, text);
+                GUILayout.Label(content, width < text ? EditorStyles.wordWrappedLabel : GUI.skin.label, GUILayout.Width(width));
                 value = Box(value);
                 GUILayout.FlexibleSpace();
             }
             return value;
+        }
+
+        /// <summary>
+        /// The width of a check box's label of words this wide in a settings column this wide (0: no column): the label
+        /// column, more for longer words, and never so much that the box after it leaves the column (the words then wrap).
+        /// </summary>
+        internal static float CheckLabelWidthIn(float columnWidth, float textWidth)
+        {
+            float width = Mathf.Max(UiTheme.LabelWidth, textWidth);
+            if (columnWidth <= 0f) return width;
+            float room = columnWidth - UiTheme.CheckWidth - UiTheme.SettingsChrome;
+            return Mathf.Min(width, Mathf.Max(UiTheme.LabelWidth, room));
         }
 
         /// <summary>
