@@ -39,7 +39,7 @@ namespace SashaRX.UnityMeshLab
         {
             // Variants saved, and existing ones of the same prefab without the same meshes that were used as they are.
             public int saved, reused;
-            // Scene instances swapped to a variant, and the renderers that are gone from them.
+            // Scene instances swapped to a variant, and the renderers that are gone from them (not the ones only turned off).
             public int instances, renderers;
             // Hidden renderers left alone: in no prefab (a scene's own object, an object added to an instance).
             public int notInPrefab;
@@ -47,6 +47,13 @@ namespace SashaRX.UnityMeshLab
             public int turnedOff;
             public readonly List<string> paths = new List<string>();
             public readonly List<string> problems = new List<string>();
+
+            /// <summary>Instances swapped to one variant that lost <paramref name="removed"/> renderers, <paramref name="turnedOff"/> of them only turned off.</summary>
+            public void Swapped(int swapped, int removed, int turnedOff)
+            {
+                instances += swapped;
+                renderers += swapped * Math.Max(0, removed - turnedOff);
+            }
 
             public string Words()
             {
@@ -153,28 +160,29 @@ namespace SashaRX.UnityMeshLab
         {
             if (!item.sourcePath.StartsWith("Assets/", StringComparison.Ordinal))
                 throw new InvalidOperationException("the prefab is in a package, where no variant can be saved beside it.");
-            string path = PathFor(item, out var variant);
+            // A variant used again may hold some of these renderers turned off, as the one saved here may: counted either way.
+            string path = PathFor(item, out var variant, out int turnedOff);
             if (variant != null) report.reused++;
             else
             {
-                variant = Build(item, path, out int turnedOff);
+                variant = Build(item, path, out turnedOff);
                 report.saved++;
-                report.turnedOff += turnedOff;
-                UvtLog.Info($"[Visibility] Saved '{path}': '{item.sourcePath}' without {item.remove.Count} hidden mesh(es).");
+                UvtLog.Info($"[Visibility] Saved '{path}': '{item.sourcePath}' without {item.remove.Count - turnedOff} hidden mesh(es).");
             }
+            report.turnedOff += turnedOff;
             report.paths.Add(path);
-            int swapped = VariantExportPipeline.UseVariant(item.instances, variant);
-            report.instances += swapped;
-            report.renderers += swapped * item.remove.Count;
+            report.Swapped(VariantExportPipeline.UseVariant(item.instances, variant), item.remove.Count, turnedOff);
         }
 
         /// <summary>
         /// Where the item's variant is saved: beside its prefab, under the prefab's name with the suffix. A file of that name
         /// is never overwritten: one that is this prefab's variant without exactly these renderers is the variant
-        /// (<paramref name="existing"/>), any other moves the name on to _removeInvisible_2, _3, …
+        /// (<paramref name="existing"/>, with <paramref name="turnedOff"/> of them kept in it turned off), any other moves
+        /// the name on to _removeInvisible_2, _3, …
         /// </summary>
-        internal static string PathFor(Item item, out GameObject existing)
+        internal static string PathFor(Item item, out GameObject existing, out int turnedOff)
         {
+            turnedOff = 0;
             string folder = Path.GetDirectoryName(item.sourcePath).Replace('\\', '/');
             string stem = Stem(Path.GetFileNameWithoutExtension(item.sourcePath));
             for (int n = 1; n <= MostNames; n++)
@@ -188,7 +196,7 @@ namespace SashaRX.UnityMeshLab
                     existing = null;
                     return path;
                 }
-                if (Without(at, item)) { existing = at; return path; }
+                if (Without(at, item, out turnedOff)) { existing = at; return path; }
             }
             throw new InvalidOperationException($"'{folder}' already holds {MostNames} files named '{stem}'.");
         }
@@ -196,16 +204,41 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A prefab's name with the suffix, once: "Fence" and "Fence_removeInvisible_2" both give "Fence_removeInvisible".</summary>
         internal static string Stem(string prefabName) => Suffixed.Replace(prefabName ?? "", "") + Suffix;
 
-        // Whether a prefab asset is the item's prefab's variant with exactly the item's renderers gone.
-        static bool Without(GameObject asset, Item item)
+        // Whether a prefab asset is the item's prefab's variant with exactly the item's renderers gone: taken out, or kept
+        // and turned off (one another component needs: Remove), which turnedOff counts; one turned off that a LODGroup of
+        // the asset still lists is not gone (Strip takes it out of the levels first). A renderer that stays is on or off as
+        // the prefab has it, so a variant that turned it off is not this item's.
+        static bool Without(GameObject asset, Item item, out int turnedOff)
         {
+            turnedOff = 0;
             if (PrefabUtility.GetCorrespondingObjectFromSource(asset) != item.source) return false;
-            // The prefab's own renderers the asset still holds: each has to be one that stays.
-            var present = new HashSet<Renderer>(asset.GetComponentsInChildren<Renderer>(true)
-                .Select(renderer => PrefabUtility.GetCorrespondingObjectFromSource(renderer))
-                .Where(from => from != null));
-            return item.source.GetComponentsInChildren<Renderer>(true)
-                .All(renderer => present.Contains(renderer) != item.remove.Contains(renderer));
+            // The prefab's own renderers the asset still holds, each with the asset's one.
+            var present = new Dictionary<Renderer, Renderer>();
+            foreach (var renderer in asset.GetComponentsInChildren<Renderer>(true))
+            {
+                var from = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
+                if (from != null) present[from] = renderer;
+            }
+            var listed = new HashSet<Renderer>(asset.GetComponentsInChildren<LODGroup>(true)
+                .SelectMany(group => group.GetLODs())
+                .SelectMany(lod => lod.renderers ?? Array.Empty<Renderer>())
+                .Where(renderer => renderer != null));
+            int off = 0;
+            foreach (var renderer in item.source.GetComponentsInChildren<Renderer>(true))
+            {
+                bool held = present.TryGetValue(renderer, out var kept);
+                if (!item.remove.Contains(renderer))
+                {
+                    if (!held || kept.enabled != renderer.enabled) return false;
+                }
+                else if (held)
+                {
+                    if (kept.enabled || listed.Contains(kept)) return false;
+                    off++;
+                }
+            }
+            turnedOff = off;
+            return true;
         }
 
         /// <summary>
@@ -291,18 +324,36 @@ namespace SashaRX.UnityMeshLab
         {
             var go = renderer.gameObject;
             var filter = renderer is MeshRenderer ? go.GetComponent<MeshFilter>() : null;
-            UnityEngine.Object.DestroyImmediate(renderer);
+            // Asked first, so Unity does not log an error for a renderer it refuses to destroy; one it still refuses (a
+            // built-in component's need, which no attribute tells) is turned off the same way.
+            if (!NeededByAnother(renderer)) UnityEngine.Object.DestroyImmediate(renderer);
             if (renderer != null)
             {
                 renderer.enabled = false;
                 if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
                 return false;
             }
-            if (filter != null) UnityEngine.Object.DestroyImmediate(filter);
+            // Its filter goes with it, unless a component beside it needs one: Unity would refuse and log an error.
+            if (filter != null && !NeededByAnother(filter)) UnityEngine.Object.DestroyImmediate(filter);
             // Nothing but its Transform, and nothing under it: the object was the mesh.
             if (go != root && go.transform.childCount == 0 && go.GetComponents<Component>().Length == 1)
                 UnityEngine.Object.DestroyImmediate(go);
             return true;
         }
+
+        // Whether a component beside this one declares it needs one of its kind ([RequireComponent]).
+        static bool NeededByAnother(Component component)
+        {
+            var kind = component.GetType();
+            foreach (var other in component.GetComponents<Component>())
+            {
+                if (other == null || other == component) continue;
+                foreach (RequireComponent need in other.GetType().GetCustomAttributes(typeof(RequireComponent), true))
+                    if (Needs(need.m_Type0, kind) || Needs(need.m_Type1, kind) || Needs(need.m_Type2, kind)) return true;
+            }
+            return false;
+        }
+
+        static bool Needs(Type required, Type kind) => required != null && required.IsAssignableFrom(kind);
     }
 }
