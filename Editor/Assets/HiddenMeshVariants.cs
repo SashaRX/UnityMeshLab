@@ -205,8 +205,9 @@ namespace SashaRX.UnityMeshLab
         internal static string Stem(string prefabName) => Suffixed.Replace(prefabName ?? "", "") + Suffix;
 
         // Whether a prefab asset is the item's prefab's variant with exactly the item's renderers gone: taken out, or kept
-        // and turned off (one another component needs: Remove), which turnedOff counts. A renderer that stays is on or off
-        // as the prefab has it, so a variant that turned it off is not this item's.
+        // and turned off (one another component needs: Remove), which turnedOff counts; one turned off that a LODGroup of
+        // the asset still lists is not gone (Strip takes it out of the levels first). A renderer that stays is on or off as
+        // the prefab has it, so a variant that turned it off is not this item's.
         static bool Without(GameObject asset, Item item, out int turnedOff)
         {
             turnedOff = 0;
@@ -218,6 +219,10 @@ namespace SashaRX.UnityMeshLab
                 var from = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
                 if (from != null) present[from] = renderer;
             }
+            var listed = new HashSet<Renderer>(asset.GetComponentsInChildren<LODGroup>(true)
+                .SelectMany(group => group.GetLODs())
+                .SelectMany(lod => lod.renderers ?? Array.Empty<Renderer>())
+                .Where(renderer => renderer != null));
             int off = 0;
             foreach (var renderer in item.source.GetComponentsInChildren<Renderer>(true))
             {
@@ -228,7 +233,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 else if (held)
                 {
-                    if (kept.enabled) return false;
+                    if (kept.enabled || listed.Contains(kept)) return false;
                     off++;
                 }
             }
