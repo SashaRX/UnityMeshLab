@@ -56,13 +56,17 @@ namespace SashaRX.UnityMeshLab
                 else Carry(plan, chain, indices);
             }
 
+            WithoutLods(plan, withoutLods, indices, fillMissing);
+            return plan;
+        }
+
+        // Meshes without LODs: in every level when asked, else out of the group as they stand.
+        static void WithoutLods<T>(Plan<T> plan, IReadOnlyList<T> withoutLods, SortedSet<int> indices, bool fillMissing)
+        {
             plan.withoutLods = withoutLods.Count;
             plan.shortChains += withoutLods.Count;
-            if (fillMissing)
-            {
-                foreach (int i in indices) AddAll(plan.levels, i, withoutLods);
-            }
-            return plan;
+            if (!fillMissing) return;
+            foreach (int i in indices) AddAll(plan.levels, i, withoutLods);
         }
 
         // One level, or none: everything joins it (Body_LOD2 alone stays one level).
@@ -108,8 +112,7 @@ namespace SashaRX.UnityMeshLab
 
         static int FirstIndex<T>(SortedDictionary<int, List<T>> chain)
         {
-            foreach (var kv in chain.Where(kv => kv.Value.Count > 0)) return kv.Key;
-            return int.MaxValue;
+            return chain.Where(kv => kv.Value.Count > 0).Select(kv => kv.Key).DefaultIfEmpty(int.MaxValue).First();
         }
 
         static void AddAll<T>(SortedDictionary<int, List<T>> levels, int index, IEnumerable<T> items)

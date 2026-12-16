@@ -16,6 +16,8 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class LodHierarchy
     {
+        const string CreateByNameUndo = "Create LODGroup by name";
+
         /// <summary>How the transition heights of a rebuilt LOD array are laid out.</summary>
         internal enum Transitions
         {
@@ -178,7 +180,7 @@ namespace SashaRX.UnityMeshLab
             if (byIndex.Count == 0) return null;
 
             int undoGroup = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Create LODGroup by name");
+            Undo.SetCurrentGroupName(CreateByNameUndo);
             foreach (var nested in root.GetComponentsInChildren<LODGroup>(true))
                 if (nested.gameObject != root) { Undo.DestroyObjectImmediate(nested); removedGroups++; }
             foreach (var list in byIndex.Values)
@@ -209,19 +211,22 @@ namespace SashaRX.UnityMeshLab
                 var nestedLods = nested.GetLODs();
                 for (int i = 0; i < nestedLods.Length; i++)
                 {
-                    foreach (var r in nestedLods[i].renderers.Where(r => r != null))
-                    {
-                        if (!nestedLevels.TryGetValue(r, out var at))
-                        {
-                            at = new List<int>();
-                            nestedLevels[r] = at;
-                            nestedGroup[r] = nested;
-                        }
-                        if (!at.Contains(i)) at.Add(i);
-                    }
+                    foreach (var r in nestedLods[i].renderers.Where(r => r != null)) NoteLevel(nestedLevels, nestedGroup, r, nested, i);
                 }
             }
             return nestedLevels;
+        }
+
+        static void NoteLevel(Dictionary<Renderer, List<int>> nestedLevels, Dictionary<Renderer, LODGroup> nestedGroup,
+            Renderer r, LODGroup nested, int level)
+        {
+            if (!nestedLevels.TryGetValue(r, out var at))
+            {
+                at = new List<int>();
+                nestedLevels[r] = at;
+                nestedGroup[r] = nested;
+            }
+            if (!at.Contains(level)) at.Add(level);
         }
 
         // Each renderer's chain, by LOD index: its name without the LOD suffix (Slat_LOD0 and both Slat_LOD1 one
@@ -242,40 +247,41 @@ namespace SashaRX.UnityMeshLab
             // level containers (LOD0/Body_LOD0, LOD1/Body_LOD1) still make one.
             var chainByName = new Dictionary<(Transform, string), SortedDictionary<int, List<Renderer>>>(new OwnerNameComparer());
             var chainByGroup = new Dictionary<LODGroup, SortedDictionary<int, List<Renderer>>>();
-            SortedDictionary<int, List<Renderer>> Of<TKey>(Dictionary<TKey, SortedDictionary<int, List<Renderer>>> by, TKey key)
-            {
-                if (by.TryGetValue(key, out var c)) return c;
-                c = new SortedDictionary<int, List<Renderer>>();
-                by[key] = c;
-                chains.Add(c);
-                return c;
-            }
-
             noLods = new List<Renderer>();
             foreach (var r in renderers)
             {
                 string key = MeshNaming.GroupKey(r.gameObject.name);
                 nestedGroup.TryGetValue(r, out var g);
+                var byName = (OwnerOf(r.transform, root.transform), key);
                 if (IsLodNamed(r, root))
                 {
                     MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod);
-                    Add(groupIsChain.Contains(g) ? Of(chainByGroup, g) : Of(chainByName, (OwnerOf(r.transform, root.transform), key)), lod, r);
+                    Add(groupIsChain.Contains(g) ? ChainOf(chains, chainByGroup, g) : ChainOf(chains, chainByName, byName), lod, r);
                 }
                 else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
-                {
-                    var chain = Of(chainByGroup, g);
-                    foreach (int i in at) Add(chain, i, r);
-                }
+                    AddAt(ChainOf(chains, chainByGroup, g), at, r);
                 else if (r.transform == root.transform || named.Contains((r.transform.parent, key)))
-                {
-                    Add(Of(chainByName, (OwnerOf(r.transform, root.transform), key)), 0, r);
-                }
+                    Add(ChainOf(chains, chainByName, byName), 0, r);
                 else
-                {
                     noLods.Add(r);
-                }
             }
             return chains;
+        }
+
+        // The chain under a key, a new one (added to chains) when there is none.
+        static SortedDictionary<int, List<Renderer>> ChainOf<TKey>(List<SortedDictionary<int, List<Renderer>>> chains,
+            Dictionary<TKey, SortedDictionary<int, List<Renderer>>> by, TKey key)
+        {
+            if (by.TryGetValue(key, out var c)) return c;
+            c = new SortedDictionary<int, List<Renderer>>();
+            by[key] = c;
+            chains.Add(c);
+            return c;
+        }
+
+        static void AddAt(SortedDictionary<int, List<Renderer>> chain, List<int> levels, Renderer r)
+        {
+            foreach (int i in levels) Add(chain, i, r);
         }
 
         // The object a renderer's LOD chain belongs to: the nearest prefab instance or LODGroup between it and
@@ -304,7 +310,7 @@ namespace SashaRX.UnityMeshLab
         static void Hide(Renderer renderer)
         {
             if (!renderer.enabled) return;
-            Undo.RecordObject(renderer, "Create LODGroup by name");
+            Undo.RecordObject(renderer, CreateByNameUndo);
             renderer.enabled = false;
             RecordInstanceOverride(renderer);
         }
@@ -321,14 +327,14 @@ namespace SashaRX.UnityMeshLab
         {
             if (!renderer.enabled)
             {
-                Undo.RecordObject(renderer, "Create LODGroup by name");
+                Undo.RecordObject(renderer, CreateByNameUndo);
                 renderer.enabled = true;
                 RecordInstanceOverride(renderer);
             }
             for (var t = renderer.transform; t != null && t != root; t = t.parent)
                 if (!t.gameObject.activeSelf)
                 {
-                    Undo.RecordObject(t.gameObject, "Create LODGroup by name");
+                    Undo.RecordObject(t.gameObject, CreateByNameUndo);
                     t.gameObject.SetActive(true);
                     RecordInstanceOverride(t.gameObject);
                 }
