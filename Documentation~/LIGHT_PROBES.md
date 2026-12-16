@@ -708,7 +708,10 @@ Interpolation** was not run on it, then reads what the baked probes hold:
   shadow and stays) is moved toward the nearest lit probe Unity blends it
   with: to the first place on the way that is outside geometry, 0.25 m a step
   and 1.5 m at most, when the lit probe is seen from there, the place is in the
-  same room's box and no other probe is within 0.5 m. If that neighbour gives
+  same room's box and no other probe is within 0.5 m (the bake's probes and
+  the ones the draft got or moved since). A probe inside geometry goes through
+  it to that place; a probe in the open goes through nothing, so geometry on
+  its way or between it and the place ends that way. If that neighbour gives
   no place the next nearest is tried. With no place at all, a probe inside
   geometry is deleted from the draft and a probe in the open stays where it is
   and is counted in the message.

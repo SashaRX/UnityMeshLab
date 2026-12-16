@@ -131,6 +131,54 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ADarkProbeOutsideGeometryDoesNotGoThroughIt()
+        {
+            // A wall across x = 0.1, thinner than a step: no place of the way is inside it, and the first one is behind it, in
+            // sight of the lit probe there.
+            Func<Vector3, Vector3, bool> thin = (one, other) => (one.x - .1f) * (other.x - .1f) < 0f;
+            var behind = ProbeBakedRefine.PlanDark(Corner(), Dark(0), null, Nothing, thin).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, behind.act);
+            Assert.AreEqual(2, behind.toward, "the wall stands between the probe and the place toward the first lit probe");
+            Assert.That((behind.to - new Vector3(0f, 1f, .25f)).magnitude, Is.LessThan(1e-4f));
+
+            // A wall of 0.4 m on the way: the probe stands outside it, and the first free place is on its far side.
+            var through = ProbeBakedRefine.PlanDark(Corner(), Dark(0), null, place => place.x > .2f && place.x < .6f, Open).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, through.act);
+            Assert.AreEqual(2, through.toward, "geometry on the way of a probe outside geometry ends the way");
+
+            // With that wall on every way the probe stays: it is not inside geometry.
+            var closed = ProbeBakedRefine.PlanDark(Corner(), Dark(0), null, place => (place - new Vector3(0f, 1f, 0f)).magnitude > .2f
+                && (place - new Vector3(0f, 1f, 0f)).magnitude < .6f, Open).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Left, closed.act);
+        }
+
+        [Test]
+        public void AMovedProbeKeepsItsDistanceFromProbesTheBakeDoesNotHold()
+        {
+            // A probe the bake does not hold 0.3 m from the first free place toward the first lit probe.
+            var step = ProbeBakedRefine.PlanDark(Corner(), Dark(0), null, Nothing, Open, null, null, new[] { new Vector3(.25f, 1f, -.3f) }).Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, step.act);
+            Assert.AreEqual(2, step.toward, "the place toward the first lit probe is too near a probe added since the bake");
+
+            // The same of a draft: a probe added to it since the bake stands 0.3 m from where the dark probe would go, half a
+            // metre toward the first lit probe. The next nearest lit probe is the one two metres the other way.
+            var measurement = Level(out _);
+            var added = Draft(measurement);
+            added.probes.Add(new ProbeDraftEntry { position = new Vector3(.5f, 1f, .3f), generatedAt = new Vector3(.5f, 1f, .3f), origin = ProbeDraftOrigin.Added });
+            var beside = ProbeBakedRefine.Make(measurement, Dark(0), added, At(added, measurement), null, null, Model, Open).dark.Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, beside.act);
+            Assert.AreEqual(5, beside.toward);
+            Assert.That((beside.to - new Vector3(-.5f, 1f, 0f)).magnitude, Is.LessThan(1e-4f));
+
+            // And a probe of the bake moved in the draft since: it is where the draft has it, not where the bake had it.
+            var moved = Draft(measurement);
+            moved.probes[5].position = new Vector3(.5f, 1f, -.3f);
+            var past = ProbeBakedRefine.Make(measurement, Dark(0), moved, At(moved, measurement), null, null, Model, Open).dark.Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, past.act);
+            Assert.AreEqual(5, past.toward, "the place toward the first lit probe is too near where that probe stands now");
+        }
+
+        [Test]
         public void AProbeToKeepAndADarkNeighbourAreLeftAlone()
         {
             var measurement = Corner();

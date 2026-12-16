@@ -125,14 +125,15 @@ namespace SashaRX.UnityMeshLab
             // Another draft loaded meanwhile: the refinement was asked for the one that was there.
             if (!ReferenceEquals(of, draft) || prediction == null || predictionDarkKinds == null)
                 yield break;
-            if (draft.version != version)
-                edited();
             yield return 0f;
             if (gaps == null || PredictionThresholdsChanged)
                 JudgePrediction();
             yield return .1f;
             var measurement = prediction;
+            // Read after the slices above: the window stays live between them, and an edit there is an edit since the job started.
             int planned = draft.version;
+            if (planned != version)
+                edited();
             var at = draft.IndicesAt(measurement.probes.Select(probe => probe.position).ToList());
             var inCollider = ProbeRun.ColliderTest(draftScene);
             var zoneBoxes = DarkZoneBoxes();

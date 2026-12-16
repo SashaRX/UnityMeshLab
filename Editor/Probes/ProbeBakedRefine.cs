@@ -95,13 +95,15 @@ namespace SashaRX.UnityMeshLab
         /// What to do with each dark probe of the bake. `dark`: the dark probes with their kind. `keep`: a probe that stays
         /// whatever it is (pinned, not in the draft). `solid`: a place inside geometry. `blocked`: something stands between two
         /// places. `roomAt`: the room a place is in (null: rooms are not told apart). A probe only darker than its neighbours and
-        /// not inside geometry is lit, in a shadow: it gets no step.
+        /// not inside geometry is lit, in a shadow: it gets no step. `others`: probes the bake does not hold (the draft's, added
+        /// or moved since it); a moved probe keeps its distance from them as from the bake's.
         /// </summary>
         public static List<DarkStep> PlanDark(ProbeBakedPrediction.Measurement measurement, IReadOnlyDictionary<int, BakedProbeCheck.Darkness> dark,
-            Func<int, bool> keep, Func<Vector3, bool> solid, Func<Vector3, Vector3, bool> blocked, Func<Vector3, int> roomAt = null, Settings settings = null)
+            Func<int, bool> keep, Func<Vector3, bool> solid, Func<Vector3, Vector3, bool> blocked, Func<Vector3, int> roomAt = null, Settings settings = null,
+            IEnumerable<Vector3> others = null)
         {
             var steps = new List<DarkStep>();
-            var planning = PlanDarkSteps(measurement, dark, keep, solid, blocked, roomAt, settings, steps);
+            var planning = PlanDarkSteps(measurement, dark, keep, solid, blocked, roomAt, settings, steps, others);
             while (planning.MoveNext())
             {
                 // Run to its end: the steps are in the list.
@@ -112,13 +114,17 @@ namespace SashaRX.UnityMeshLab
         // The same a dark probe a step, for a job's slices (the queries of geometry are the caller's and may be slow): yields
         // the share of the dark probes looked at.
         internal static IEnumerator<float> PlanDarkSteps(ProbeBakedPrediction.Measurement measurement, IReadOnlyDictionary<int, BakedProbeCheck.Darkness> dark,
-            Func<int, bool> keep, Func<Vector3, bool> solid, Func<Vector3, Vector3, bool> blocked, Func<Vector3, int> roomAt, Settings settings, List<DarkStep> steps)
+            Func<int, bool> keep, Func<Vector3, bool> solid, Func<Vector3, Vector3, bool> blocked, Func<Vector3, int> roomAt, Settings settings, List<DarkStep> steps,
+            IEnumerable<Vector3> others = null)
         {
             var moves = settings ?? new Settings();
             if (dark == null)
                 yield break;
-            // Where probes stand as the plan goes: a probe moved frees its place and takes another.
+            // Where probes stand as the plan goes: a probe moved frees its place and takes another. After the bake's probes come
+            // the ones it does not hold; no dark probe is one of them, so none of their places changes.
             var places = measurement.probes.Select(probe => probe.position).ToList();
+            if (others != null)
+                places.AddRange(others);
             var indices = dark.Keys.Where(index => index >= 0 && index < measurement.probes.Count).OrderBy(index => index).ToList();
             for (int i = 0; i < indices.Count; i++)
             {
@@ -156,7 +162,8 @@ namespace SashaRX.UnityMeshLab
 
         // The first place on the way from a dark probe to a lit one that is outside geometry: taken when the lit probe is seen
         // from it, it is in the dark probe's room and no other probe stands within the spacing. The first free place and no
-        // further: beyond it the way may go through another wall.
+        // further: beyond it the way may go through another wall. A probe inside geometry goes through it to that place; a
+        // probe that stands outside geometry goes through none, so geometry on its way ends the way.
         private static bool Place(Vector3 from, Vector3 lit, int index, List<Vector3> places, Func<Vector3, bool> solid, Func<Vector3, Vector3, bool> blocked,
             Func<Vector3, int> roomAt, Settings settings, out Vector3 to)
         {
@@ -166,19 +173,32 @@ namespace SashaRX.UnityMeshLab
             if (settings.Step <= 0f || reach < settings.Step)
                 return false;
             var direction = (lit - from) / length;
+            bool inside = solid(from);
             for (float moved = settings.Step; moved <= reach + 1e-4f; moved += settings.Step)
             {
                 var place = from + direction * moved;
                 if (solid(place))
-                    continue;
-                if ((blocked != null && blocked(place, lit)) || (roomAt != null && roomAt(place) != roomAt(from)))
+                {
+                    if (inside)
+                        continue;
                     return false;
-                if (Crowded(place, index, places, settings.Spacing))
+                }
+                if (!Reached(from, inside, place, lit, blocked, roomAt) || Crowded(place, index, places, settings.Spacing))
                     return false;
                 to = place;
                 return true;
             }
             return false;
+        }
+
+        // A free place a dark probe may go to: the lit probe is seen from it, it is in the probe's room, and nothing stands
+        // between it and a probe outside geometry (a wall thinner than a step has no place of the way inside it). The way of a
+        // probe inside geometry starts in that geometry and is not asked about.
+        private static bool Reached(Vector3 from, bool inside, Vector3 place, Vector3 lit, Func<Vector3, Vector3, bool> blocked, Func<Vector3, int> roomAt)
+        {
+            if (blocked != null && (blocked(place, lit) || (!inside && blocked(from, place))))
+                return false;
+            return roomAt == null || roomAt(place) == roomAt(from);
         }
 
         // Another probe than this one within the spacing of a place.
@@ -217,7 +237,10 @@ namespace SashaRX.UnityMeshLab
             bool same = draft.predictionId == measurement.id;
             bool Stays(int index) => draftAt[index] < 0 || draft.probes[draftAt[index]].pinned || inRoom != null && !inRoom(index);
             var plan = new Plan();
-            var planning = PlanDarkSteps(measurement, dark, Stays, solid, blocked, roomAt, settings, plan.dark);
+            // The draft's probes the bake does not hold, added or moved since it: a moved probe keeps its distance from them too.
+            var held = new HashSet<int>(draftAt.Where(index => index >= 0));
+            var others = draft.probes.Where((probe, index) => !held.Contains(index)).Select(probe => probe.position).ToList();
+            var planning = PlanDarkSteps(measurement, dark, Stays, solid, blocked, roomAt, settings, plan.dark, others);
             while (planning.MoveNext())
                 yield return planning.Current * .9f;
             // A probe beside a dark one that moves or goes was measured with it in place: it stays for the next bake's measurement.
