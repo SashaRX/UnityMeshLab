@@ -93,6 +93,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 name = baseline.name + " / " + scenario, profile = baseline.profile, scenario = scenario, geometry = baseline.geometry,
                 source = baseline.source, sourceTriangles = (int[])baseline.sourceTriangles.Clone(),
                 allowedError = baseline.allowedError, reachedError = baseline.reachedError, level = baseline.level,
+                independentReference = baseline.independentReference,
                 positions = new Vector3[count], normals = baseline.normals == null ? null : new Vector3[count],
                 uv0 = new Vector2[count], reference = new Vector2[count], vertexSource = new int[count],
                 triangles = (int[])baseline.triangles.Clone()

@@ -1,5 +1,137 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Real furniture run of PR 906: the remainder with a slide limit — 2026-12-15
+
+Measurement only. `Tools~/run-pr906-furniture-metrics.ps1` at b106d08, Unity
+6000.2.6f2, 37 furniture FBX of the game (35 measured: chairs, stools, tables,
+cabinets, shelves, sofas, beds, benches), generated kept/moved levels only (the
+83 artist-made levels were skipped: no reviewed truth, no thin-panel marks). 12 935
+cases, 52 minutes. The source preparation asked for 512 and packed at 2024 to 4460,
+so a "texel" below is a texel of that atlas. Rates are recall / false-positive rate
+over faces; positive = reference error over 1 texel, negative = at most 0.25.
+
+| Population | O (nearest) | F (facing) | R (remainder) |
+|---|---|---|---|
+| actual transfer, no UV0 stress | 47.2 / 7.8 | 42.8 / 6.5 | 41.2 / 2.8 |
+| actual transfer, every scenario | | 92.3 / 4.9 | 83.6 / 3.1 |
+| transfer, UV0 mirrored shells (kept) | | 99.7 / 4.9 | 44.5 / 3.6 |
+| injected lightmap that followed the UV0 slide | 100 | 100 | 58.9 |
+| unchanged right UV2, moved levels | 16.2 % raised | 14.6 % | 4.3 % |
+
+`R ⊆ F` held on every face, so `F|R = F`, `F&R = R`; O added a few points of recall
+on moved levels for 13 to 16 % false positives. R kept F's recall on plain transfers
+at a third of its false positives, and missed the two faults that are all slide.
+Their slides are large: on right faces of reduced levels the slide (in texels of a
+512 atlas) is 0 at the median and 0.66 at p90; on the misses it is 61 to 274 at the
+median. A fixed grid of limits on what the slide may explain (`max(R, F − limit)`,
+0.25 to 8 texels at 512, computed from the per-face capture):
+
+| Limit at 512 | transfer, every scenario | mirrored shells kept / moved | followed slide | right UV2, moved |
+|---|---|---|---|---|
+| none (R) | 83.6 / 3.1 | 44.5 / 37.3 | 58.9 | 4.3 % |
+| 1 | 92.1 / 3.8 | 98.7 / 88.1 | 100 | 8.7 % |
+| 2 | 91.8 / 3.4 | 96.4 / 86.3 | 100 | 6.7 % |
+| 4 | 91.4 / 3.2 | 93.3 / 84.0 | 100 | 5.2 % |
+| 8 | 90.6 / 3.1 | 87.2 / 79.4 | 100 | 4.5 % |
+| F | 92.3 / 4.9 | 99.7 / 89.1 | 100 | 14.6 % |
+
+`SlideExplainsAtMost` = 1/128 of the lightmap's side (4 texels at 512) is now part
+of the remainder: nearly all of F's recall at about R's false positives. The limit
+was picked on this same corpus from a fixed grid, so it is not a held-out result.
+On the synthetic chair of the entry below (atlas 512) the limit gives some faces
+back: the remainder raises 157 of 2002 faces of kept levels (plain match 429) and
+215 of 2000 of moved ones (plain 887), against under a quarter of the plain match
+before; its texture slides further than the furniture's.
+
+What none of the rules fixes: on moved levels without UV0 stress every rule catches
+only 33 to 40 % of the wrong faces (the misses are not slides: the limit does not
+move them), and a 1-texel injected offset is caught on about half the faces. The
+artist-made LODs and thin panels are still unmeasured (they need a reviewed
+`review-manifest.json`).
+
+## Synthetic reference: facing LOD0 match, texture slide and remainder — 2026-12-14
+
+Measurement only, PR #906: two more candidates and four per-face values in
+`Tests/Editor/SyntheticLodReference.cs`, furniture-like test shapes in
+`Tests/Editor/LodFurnitureShapes.cs`, no production transfer/validator/reducer code
+changes.
+
+Why. `candidate:lod0-match-1-texel-gap` (below) was said not to cover thin close
+surfaces. On furniture-like shapes it raises faces that are right, for two reasons:
+
+- Parts that touch. A board's end lies on another board's side, so the nearest LOD0
+  point of a face may be on the neighbour, in another chart. The UV2 is right and
+  the match reads far off.
+- A level whose texture has slid. On a curved part a reduced level's UV0 at a point
+  is not LOD0's UV0 at the nearest LOD0 point: the texture slides along the surface.
+  A UV2 that follows the level's vertices (the harness's reference) slides with it,
+  and the match reads the slide. The same explains most of what was raised on
+  `moved` levels in the entry below.
+
+What is measured. `LodMatchSplit` takes, for each of the three interior points of a
+face, the nearest LOD0 point whose face normal has a dot of at least 0.25
+(`FacingNormalDot`) with the level face's normal; the plain nearest point when no
+such face is in reach. Normals are taken in doubles: `Vector3.normalized` returns
+zero under 1e-5, which leaves small faces without one. At that point:
+
+- facing match: the distance from LOD0's UV2 there, in texels, and the gap as before;
+- slide: the level's UV0 minus LOD0's UV0 there, taken through the hit LOD0
+  triangle's own UV0 to UV2 map, in texels of the lightmap; 0 without UV0 or on a
+  LOD0 triangle without area in UV0;
+- remainder: the match with the slide taken off, never more than the match.
+
+`candidate:lod0-match-facing-gap` and `candidate:lod0-remainder-gap` raise a face
+when the facing match or the remainder is over `1 + 2 * gap`. Rows with per-face
+output carry `faceFacingTexels`, `faceFacingGapTexels`, `faceSlideTexels` and
+`faceRemainderTexels`.
+
+Numbers from this code outside Unity (the tests built against patched Unity
+reference assemblies, Linux), atlas 1024, the wardrobe and the chair of
+`LodFurnitureShapes` at their default size and the five shapes of `LodTestShapes`,
+LOD0 plus levels at 0.2 / 0.5 / 1 / 2 % error. Each level with the UV2 the harness
+holds to be right; share of those faces raised, pooled by faces:
+
+| Shapes | Profile | Gap candidate | Facing | Remainder |
+|---|---|---|---|---|
+| wardrobe | LOD0 | 3.3 % | 0 | 0 |
+| wardrobe | kept / moved | 14.2 % / 14.2 % | 0 / 0 | 0 / 0 |
+| chair | LOD0 | 1.6 % | 0.8 % | 0 |
+| chair | kept / moved | 26.9 % / 44.2 % | 24.6 % / 41.8 % | 1.4 % / 1.0 % |
+| barrier, box, cylinder, sphere, sphere with pieces | LOD0 | 0 | 0 | 0 |
+| the same five | kept / moved | 2.6 % / 14.7 % | 2.4 % / 14.4 % | 0.7 % / 0.1 % |
+
+The transfer's own results on these levels give the same shares within 0.2; they
+have 15 wrong-region faces in all, and each of the three candidates catches 10.
+
+- Facing alone settles touching boards (the wardrobe) and does nothing for a slide.
+- What is left on the chair's LOD0 for the facing match is 44 sliver faces at a pole
+  of the cushion, where one chart's UV2 fans out from a point.
+- Among what the remainder still raises: faces with no LOD0 in reach (a level at
+  2 % error can lie farther off than the 1 % reach) and faces whose facing point
+  lies on another part, where the slide is read across two charts. Not counted apart.
+
+The cost. The remainder is blind to a transfer that followed a displaced UV0 on the
+level: the fault is then all slide. The transfers of `MeasureStressMatrix` (atlas
+512; the wrong-region faces are all on targets whose UV0 was offset, scaled,
+mirrored or re-seamed): of 4144 wrong-region faces the match candidates catch
+94.4 %, the remainder 58.2 %; on aligned faces they raise 14.8 % against 3.3 %.
+Injected faults (468 wrong-region faces): 100 % against 98.7 %. So the remainder does not replace the
+match. The match is the alarm; slide and remainder say what it is made of: a level
+whose own texture moved (the level's error, a layer for a LOD error map) or a
+lightmap that moved apart from the texture (the transfer's).
+
+Limits.
+
+- On the test shapes UV0 maps to UV2 by one straight map per chart, the best case
+  for reading a slide through one triangle. An earlier offline check (outside the
+  repo, three furniture-like shapes, UV0 bent inside charts by a sine of 0.01 and
+  ±25 % local scale) left 8.6 % (kept) and 11.7 % (moved) of right faces raised by
+  the remainder.
+- Whether a lightmap that slid together with the texture is right is taken from the
+  harness (its reference is LOD0's UV2 at the vertex). Not decided here.
+- Not run in Unity, not run on the furniture corpus, no artist-made LODs. The dot
+  of 0.25 and the factor 2 are not tuned on real models.
+
 ## Synthetic reference: LOD0-match candidate with a gap allowance — 2026-12-12
 
 Measurement only, PR #868: one more candidate in `Tests/Editor/SyntheticLodReference.cs`,
