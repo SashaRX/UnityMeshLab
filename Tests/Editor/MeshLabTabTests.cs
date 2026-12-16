@@ -128,6 +128,19 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "activated", "deactivating" }, tab.Calls);
         }
 
+        // A hold in the log names the action that held: the method, or for a lambda the method it stands in.
+        [Test]
+        public void AnActionIsNamedByItsMethod()
+        {
+            int captured = 3;
+            Assert.AreEqual("MeshLabTabTests.Named", MeshLabTab.ActionName((EditorApplication.CallbackFunction)Named));
+            Assert.AreEqual("MeshLabTabTests.AnActionIsNamedByItsMethod", MeshLabTab.ActionName((EditorApplication.CallbackFunction)(() => captured++)));
+            Assert.AreEqual("MeshLabTabTests.AnActionIsNamedByItsMethod", MeshLabTab.ActionName((EditorApplication.CallbackFunction)(() => { })));
+            Assert.AreEqual("?", MeshLabTab.ActionName(null));
+        }
+
+        static void Named() { }
+
         [Test]
         public void RepaintGoesToTheHub()
         {
