@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var (_, first, second) in ClosePairs(probes, at, cells, moved, rules, cancel))
             {
                 cancel.ThrowIfCancellationRequested();
-                var merge = merges.Plan(first, second);
+                var merge = merges.Try(first, second);
                 if (merge != null)
                     changes.Add(merge);
                 yield return changes.Count;
@@ -228,7 +228,7 @@ namespace SashaRX.UnityMeshLab
             // it took already, the one to go may not or something stands between them. With the places read (two probes that
             // may go) the lighter goes (ProbeWeights), and of two of a like weight on a straight run the one that stays stands
             // between them; else the ranks decide (Goes) and none moves.
-            public Change Plan(int first, int second)
+            public Change Try(int first, int second)
             {
                 if (_gone.Contains(first) || _gone.Contains(second) || _shifted.Contains(first) || _shifted.Contains(second))
                     return null;
@@ -239,22 +239,9 @@ namespace SashaRX.UnityMeshLab
                     return null;
                 float firstWeight = 1f, secondWeight = 1f;
                 if (weighed)
-                {
-                    firstWeight = ProbeWeights.Weight(_probes[first].candidate.purpose, Around(first));
-                    secondWeight = ProbeWeights.Weight(_probes[second].candidate.purpose, Around(second));
-                    // A probe that never goes (at a place of its purpose) is not given up for any weight.
-                    if (float.IsInfinity(firstWeight) && float.IsInfinity(secondWeight))
-                        return null;
-                    // The lighter goes, unless another was merged into it: it stays then, and so does the heavier.
-                    if (firstWeight < secondWeight || secondWeight < firstWeight)
-                    {
-                        goes = ProbeWeights.FirstGoes(firstWeight, secondWeight) ? first : second;
-                        if (_kept.Contains(goes))
-                            goes = -1;
-                    }
-                    if (goes < 0)
-                        return null;
-                }
+                    goes = ByWeight(first, second, goes, out firstWeight, out secondWeight);
+                if (goes < 0)
+                    return null;
                 int stays = goes == first ? second : first;
                 _gone.Add(goes);
                 bool tookAnother = !_kept.Add(stays);
@@ -266,6 +253,21 @@ namespace SashaRX.UnityMeshLab
                 if (MayStand(stays, goes, place))
                     Shift(merge, stays, place);
                 return merge;
+            }
+
+            // Of two probes that may go, their places read: the one that goes, -1 when neither does. The lighter goes, unless
+            // another was merged into it (it stays then, and so does the heavier); of two alike the one the ranks gave.
+            private int ByWeight(int first, int second, int byRank, out float firstWeight, out float secondWeight)
+            {
+                firstWeight = ProbeWeights.Weight(_probes[first].candidate.purpose, Around(first));
+                secondWeight = ProbeWeights.Weight(_probes[second].candidate.purpose, Around(second));
+                // A probe that never goes (at a place of its purpose) is not given up for any weight.
+                if (float.IsInfinity(firstWeight) && float.IsInfinity(secondWeight))
+                    return -1;
+                if (!(firstWeight < secondWeight || secondWeight < firstWeight))
+                    return byRank;
+                int goes = ProbeWeights.FirstGoes(firstWeight, secondWeight) ? first : second;
+                return _kept.Contains(goes) ? -1 : goes;
             }
 
             // Whether the probe that stays may stand at a place between the two: free, in sight of where it stands, crowding no third.
