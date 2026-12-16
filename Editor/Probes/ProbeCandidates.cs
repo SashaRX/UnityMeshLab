@@ -1188,14 +1188,17 @@ namespace SashaRX.UnityMeshLab
         // Whether a glazed opening's pane opens in play (ProbeGeometrySource.opens: a breakable pane, a window on its network):
         // lines across the opening at its middle and its quarters, the glass they meet. With no glass met the opening is taken
         // to open, so a pane the lines miss keeps its probes.
+        private static readonly float[] PaneSamples = { 0f, -.2f, .2f, -.4f, .4f };
+
         internal static bool PaneOpens(ProbeSpaceLeak leak, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources)
         {
             const float reach = .6f;
             bool met = false;
             float middle = (leak.bottom + leak.top) * .5f;
-            foreach (float along in new[] { 0f, -.25f, .25f })
+            // Five lines each way: a sash a fifth of the opening wide is met by one of them.
+            foreach (float along in PaneSamples)
             {
-                foreach (float up in new[] { 0f, -.25f, .25f })
+                foreach (float up in PaneSamples)
                 {
                     var from = leak.center + leak.along * (along * leak.width) + leak.inward * reach;
                     from.y = middle + up * (leak.top - leak.bottom);

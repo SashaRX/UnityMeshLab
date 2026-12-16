@@ -194,8 +194,8 @@ namespace SashaRX.UnityMeshLab
         // In one call, on the caller's thread: a set of a level's size goes by Prepare and Evaluate instead.
         public static ProbeQualityReport Measure(IReadOnlyList<Vector3> probes, IReadOnlyList<ProbeReceiver> receivers, ProbeGeometryIndex geometry,
             ProbeSourceFilter barrier, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, Func<Vector3, bool> solid,
-            bool ownPassThrough = true) =>
-            Evaluate(Prepare(probes, settings, tetrahedralize, solid), receivers, geometry, barrier, settings, default, ownPassThrough);
+            bool ownPassThrough = true, ISet<Vector3> insideOnPurpose = null) =>
+            Evaluate(Prepare(probes, settings, tetrahedralize, solid, insideOnPurpose), receivers, geometry, barrier, settings, default, ownPassThrough);
 
         // The measure's main-thread half: Unity's tetrahedra of the set (an editor call) and its probes in colliders (physics).
         internal sealed class Prepared

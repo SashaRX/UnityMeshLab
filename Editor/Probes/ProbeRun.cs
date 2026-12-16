@@ -904,9 +904,8 @@ namespace SashaRX.UnityMeshLab
             // The centres among the rooms' probes kept from the draft (rooms not calculated now) stand in their objects on
             // purpose as well: the whole set's measure counts them as the draft's own measure does.
             // (A probe is the centre by its place, to a centimetre: the draft's file rounds a position.)
-            foreach (var probe in _roomProbes)
-                if (everyCentre.Any(centre => !centre.side && (centre.position - probe).sqrMagnitude < KeptCentreNear * KeptCentreNear))
-                    _insideOnPurpose.Add(probe);
+            var atCentres = new ProbeOutdoorOptimizer.SpatialSet(everyCentre.Where(centre => !centre.side).Select(centre => centre.position), KeptCentreNear);
+            _insideOnPurpose.UnionWith(_roomProbes.Where(atCentres.Near));
             var centres = everyCentre
                 .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
             _insideOnPurpose.UnionWith(centres.Where(centre => !centre.side).Select(centre => centre.position));
