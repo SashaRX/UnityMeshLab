@@ -169,65 +169,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                 if (!colSet.Contains(r.gameObject) && !MeshNaming.IsCollision(r.gameObject.name)) renderers.Add(r);
 
-            // The levels a LODGroup below gives a renderer (one it is replaced by keeps them).
-            var nestedLevels = new Dictionary<Renderer, List<int>>();
-            var nestedGroup = new Dictionary<Renderer, LODGroup>();
-            foreach (var nested in root.GetComponentsInChildren<LODGroup>(true))
-            {
-                if (nested.gameObject == root) continue;
-                var nestedLods = nested.GetLODs();
-                for (int i = 0; i < nestedLods.Length; i++)
-                    foreach (var r in nestedLods[i].renderers)
-                    {
-                        if (r == null) continue;
-                        if (!nestedLevels.TryGetValue(r, out var at)) { nestedLevels[r] = at = new List<int>(); nestedGroup[r] = nested; }
-                        if (!at.Contains(i)) at.Add(i);
-                    }
-            }
-            // Names of LOD chains by parent: an unsuffixed Body beside Body_LOD1 is its LOD0.
-            var named = new HashSet<(Transform, string)>();
-            foreach (var r in renderers)
-                if (r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out _))
-                    named.Add((r.transform.parent, MeshNaming.GroupKey(r.gameObject.name)));
-
-            // Each renderer's chain: its name without the LOD suffix (Slat_LOD0 and both Slat_LOD1 one chain),
-            // or the LODGroup below that placed it; the rest have no LODs.
-            var chains = new List<SortedDictionary<int, List<Renderer>>>();
-            var chainByName = new Dictionary<string, SortedDictionary<int, List<Renderer>>>(StringComparer.OrdinalIgnoreCase);
-            var chainByGroup = new Dictionary<LODGroup, SortedDictionary<int, List<Renderer>>>();
-            SortedDictionary<int, List<Renderer>> NewChain()
-            {
-                var c = new SortedDictionary<int, List<Renderer>>();
-                chains.Add(c);
-                return c;
-            }
-            SortedDictionary<int, List<Renderer>> Chain(string name) =>
-                chainByName.TryGetValue(name ?? "", out var c) ? c : chainByName[name ?? ""] = NewChain();
-            // A replaced group whose renderers are not all named _LOD{N} (Door_LOD0 beside DoorFar) is one chain:
-            // its names cannot say which renderers stand for one another.
-            var groupIsChain = new HashSet<LODGroup>();
-            foreach (var kv in nestedGroup)
-                if (kv.Key.transform != root.transform && !MeshNaming.TryParseLod(kv.Key.gameObject.name, out _, out _))
-                    groupIsChain.Add(kv.Value);
-            SortedDictionary<int, List<Renderer>> GroupChain(LODGroup g) =>
-                chainByGroup.TryGetValue(g, out var c) ? c : chainByGroup[g] = NewChain();
-            var noLods = new List<Renderer>();
-            foreach (var r in renderers)
-            {
-                string key = MeshNaming.GroupKey(r.gameObject.name);
-                bool inGroupChain = nestedGroup.TryGetValue(r, out var g) && groupIsChain.Contains(g);
-                if (r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod))
-                    Add(inGroupChain ? GroupChain(g) : Chain(key), lod, r);
-                else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
-                {
-                    var own = GroupChain(nestedGroup[r]);
-                    foreach (int i in at) Add(own, i, r);
-                }
-                else if (r.transform == root.transform || named.Contains((r.transform.parent, key)))
-                    Add(Chain(key), 0, r);
-                else
-                    noLods.Add(r);
-            }
+            var chains = ChainsOf(root, renderers, out var noLods);
             var plan = LodChainLevels.Fill(chains, noLods, noLodsInEveryLevel);
             var byIndex = plan.levels;
             withoutLods = plan.withoutLods;
@@ -243,13 +185,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var r in list) Show(r, root.transform);
             // A short chain left out is drawn as its first level alone, at every distance, never twice.
             foreach (var r in plan.leftOut) Show(r, root.transform);
-            foreach (var r in plan.turnedOff)
-                if (r.enabled)
-                {
-                    Undo.RecordObject(r, "Create LODGroup by name");
-                    r.enabled = false;
-                    RecordInstanceOverride(r);
-                }
+            foreach (var r in plan.turnedOff) Hide(r);
 
             var lods = LodsFromNames(byIndex, keepEmptySlots: false, Transitions.Halving);
             if (lods.Length == 1) lods[0].screenRelativeTransitionHeight = 0.01f;
@@ -261,6 +197,96 @@ namespace SashaRX.UnityMeshLab
             Undo.CollapseUndoOperations(undoGroup);
             levels = lods.Length;
             return lodGroup;
+        }
+
+        // The levels a LODGroup below gives a renderer (one it is replaced by keeps them), and that group.
+        static Dictionary<Renderer, List<int>> NestedLevels(GameObject root, Dictionary<Renderer, LODGroup> nestedGroup)
+        {
+            var nestedLevels = new Dictionary<Renderer, List<int>>();
+            foreach (var nested in root.GetComponentsInChildren<LODGroup>(true))
+            {
+                if (nested.gameObject == root) continue;
+                var nestedLods = nested.GetLODs();
+                for (int i = 0; i < nestedLods.Length; i++)
+                {
+                    foreach (var r in nestedLods[i].renderers.Where(r => r != null))
+                    {
+                        if (!nestedLevels.TryGetValue(r, out var at))
+                        {
+                            at = new List<int>();
+                            nestedLevels[r] = at;
+                            nestedGroup[r] = nested;
+                        }
+                        if (!at.Contains(i)) at.Add(i);
+                    }
+                }
+            }
+            return nestedLevels;
+        }
+
+        // Each renderer's chain, by LOD index: its name without the LOD suffix (Slat_LOD0 and both Slat_LOD1 one
+        // chain), or the LODGroup below that placed it; the rest have no LODs (noLods).
+        static List<SortedDictionary<int, List<Renderer>>> ChainsOf(GameObject root, List<Renderer> renderers, out List<Renderer> noLods)
+        {
+            var nestedGroup = new Dictionary<Renderer, LODGroup>();
+            var nestedLevels = NestedLevels(root, nestedGroup);
+            // Names of LOD chains by parent: an unsuffixed Body beside Body_LOD1 is its LOD0.
+            var named = new HashSet<(Transform, string)>(renderers.Where(r => IsLodNamed(r, root))
+                .Select(r => (r.transform.parent, MeshNaming.GroupKey(r.gameObject.name))));
+            // A replaced group whose renderers are not all named _LOD{N} (Door_LOD0 beside DoorFar) is one chain:
+            // its names cannot say which renderers stand for one another.
+            var groupIsChain = new HashSet<LODGroup>(nestedGroup.Where(kv => !IsLodNamed(kv.Key, root)).Select(kv => kv.Value));
+
+            var chains = new List<SortedDictionary<int, List<Renderer>>>();
+            var chainByName = new Dictionary<string, SortedDictionary<int, List<Renderer>>>(StringComparer.OrdinalIgnoreCase);
+            var chainByGroup = new Dictionary<LODGroup, SortedDictionary<int, List<Renderer>>>();
+            SortedDictionary<int, List<Renderer>> Of<TKey>(Dictionary<TKey, SortedDictionary<int, List<Renderer>>> by, TKey key)
+            {
+                if (by.TryGetValue(key, out var c)) return c;
+                c = new SortedDictionary<int, List<Renderer>>();
+                by[key] = c;
+                chains.Add(c);
+                return c;
+            }
+
+            noLods = new List<Renderer>();
+            foreach (var r in renderers)
+            {
+                string key = MeshNaming.GroupKey(r.gameObject.name);
+                nestedGroup.TryGetValue(r, out var g);
+                if (IsLodNamed(r, root))
+                {
+                    MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod);
+                    Add(groupIsChain.Contains(g) ? Of(chainByGroup, g) : Of(chainByName, key), lod, r);
+                }
+                else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
+                {
+                    var chain = Of(chainByGroup, g);
+                    foreach (int i in at) Add(chain, i, r);
+                }
+                else if (r.transform == root.transform || named.Contains((r.transform.parent, key)))
+                {
+                    Add(Of(chainByName, key), 0, r);
+                }
+                else
+                {
+                    noLods.Add(r);
+                }
+            }
+            return chains;
+        }
+
+        // A renderer below the root whose node name carries a LOD index.
+        static bool IsLodNamed(Renderer r, GameObject root) =>
+            r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out _);
+
+        // A renderer of a short chain left out, past its first level: off, so the chain is never drawn twice.
+        static void Hide(Renderer renderer)
+        {
+            if (!renderer.enabled) return;
+            Undo.RecordObject(renderer, "Create LODGroup by name");
+            renderer.enabled = false;
+            RecordInstanceOverride(renderer);
         }
 
         static void Add(SortedDictionary<int, List<Renderer>> byIndex, int index, Renderer r)

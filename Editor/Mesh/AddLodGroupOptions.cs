@@ -45,11 +45,10 @@ namespace SashaRX.UnityMeshLab
             string words = "";
             if (withoutLods > 0)
                 words += $", {withoutLods} mesh(es) without LODs " + (inEveryLevel ? "put in every level" : "left out");
-            if (shortChains > 0)
-                words += $", {shortChains} LOD chain(s) shorter than the group " + (inEveryLevel
-                    ? "carried into the levels they miss"
-                    : "left out" + (turnedOff > 0 ? $" ({turnedOff} lower LOD renderer(s) turned off)" : ""));
-            return words;
+            if (shortChains == 0) return words;
+            string off = turnedOff > 0 ? $" ({turnedOff} lower LOD renderer(s) turned off)" : "";
+            string fate = inEveryLevel ? "carried into the levels they miss" : "left out" + off;
+            return words + $", {shortChains} LOD chain(s) shorter than the group " + fate;
         }
     }
 }

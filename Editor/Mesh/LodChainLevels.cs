@@ -37,65 +37,78 @@ namespace SashaRX.UnityMeshLab
             bool fillMissing)
         {
             var plan = new Plan<T>();
-            var indices = new SortedSet<int>();
-            foreach (var chain in chains)
-                foreach (var kv in chain) if (kv.Value.Count > 0) indices.Add(kv.Key);
-
+            var indices = new SortedSet<int>(chains.SelectMany(chain => chain.Where(kv => kv.Value.Count > 0).Select(kv => kv.Key)));
             if (indices.Count <= 1)
             {
-                // One level, or none: everything joins it (Body_LOD2 alone stays one level).
-                int only = indices.Count == 1 ? indices.Min : 0;
-                foreach (var chain in chains)
-                    foreach (var kv in chain) AddAll(plan.levels, kv.Key, kv.Value);
-                if (indices.Count == 1 || withoutLods.Count > 0) AddAll(plan.levels, only, withoutLods);
+                OneLevel(plan, chains, withoutLods, indices);
                 return plan;
             }
 
-            bool IsShort(SortedDictionary<int, List<T>> chain)
-            {
-                int first = FirstIndex(chain);
-                foreach (int i in indices)
-                    if (i >= first && (!chain.TryGetValue(i, out var at) || at.Count == 0)) return true;
-                return false;
-            }
-
-            var isShort = chains.Select(IsShort).ToList();
+            var isShort = chains.Select(chain => IsShort(chain, indices)).ToList();
             bool leaveOut = !fillMissing && isShort.Contains(false);
             for (int c = 0; c < chains.Count; c++)
             {
                 var chain = chains[c];
                 if (FirstIndex(chain) == int.MaxValue) continue;
-                if (!isShort[c]) { foreach (var kv in chain) AddAll(plan.levels, kv.Key, kv.Value); continue; }
-                plan.shortChains++;
-                if (leaveOut)
-                {
-                    var kept = chain[FirstIndex(chain)];
-                    plan.leftOut.AddRange(kept);
-                    // A renderer a replaced group had in its first level and a later one stays drawn.
-                    foreach (var kv in chain)
-                        foreach (var item in kv.Value)
-                            if (!kept.Contains(item) && !plan.turnedOff.Contains(item)) plan.turnedOff.Add(item);
-                    continue;
-                }
-                if (!fillMissing) { foreach (var kv in chain) AddAll(plan.levels, kv.Key, kv.Value); continue; }
-                List<T> carried = null;
-                foreach (int i in indices)
-                {
-                    if (chain.TryGetValue(i, out var at) && at.Count > 0) carried = at;
-                    if (carried != null) AddAll(plan.levels, i, carried);
-                }
+                if (isShort[c]) plan.shortChains++;
+                if (!isShort[c] || (!leaveOut && !fillMissing)) AsNamed(plan, chain);
+                else if (leaveOut) LeaveOut(plan, chain);
+                else Carry(plan, chain, indices);
             }
 
             plan.withoutLods = withoutLods.Count;
             plan.shortChains += withoutLods.Count;
             if (fillMissing)
+            {
                 foreach (int i in indices) AddAll(plan.levels, i, withoutLods);
+            }
             return plan;
+        }
+
+        // One level, or none: everything joins it (Body_LOD2 alone stays one level).
+        static void OneLevel<T>(Plan<T> plan, IReadOnlyList<SortedDictionary<int, List<T>>> chains, IReadOnlyList<T> withoutLods,
+            SortedSet<int> indices)
+        {
+            foreach (var chain in chains) AsNamed(plan, chain);
+            if (indices.Count == 1 || withoutLods.Count > 0) AddAll(plan.levels, indices.Count == 1 ? indices.Min : 0, withoutLods);
+        }
+
+        // Short: it misses a level of the group from its first one on.
+        static bool IsShort<T>(SortedDictionary<int, List<T>> chain, SortedSet<int> indices)
+        {
+            int first = FirstIndex(chain);
+            return indices.Any(i => i >= first && (!chain.TryGetValue(i, out var at) || at.Count == 0));
+        }
+
+        static void AsNamed<T>(Plan<T> plan, SortedDictionary<int, List<T>> chain)
+        {
+            foreach (var kv in chain) AddAll(plan.levels, kv.Key, kv.Value);
+        }
+
+        // Out of the group: its first level drawn, the rest turned off; a renderer a replaced group had in its
+        // first level and a later one stays drawn.
+        static void LeaveOut<T>(Plan<T> plan, SortedDictionary<int, List<T>> chain)
+        {
+            var kept = chain[FirstIndex(chain)];
+            plan.leftOut.AddRange(kept);
+            var off = chain.Values.SelectMany(items => items).Where(item => !kept.Contains(item) && !plan.turnedOff.Contains(item));
+            plan.turnedOff.AddRange(off.Distinct());
+        }
+
+        // Every level from its first on: its own where it has one, else the nearest above.
+        static void Carry<T>(Plan<T> plan, SortedDictionary<int, List<T>> chain, SortedSet<int> indices)
+        {
+            List<T> carried = null;
+            foreach (int i in indices)
+            {
+                if (chain.TryGetValue(i, out var at) && at.Count > 0) carried = at;
+                if (carried != null) AddAll(plan.levels, i, carried);
+            }
         }
 
         static int FirstIndex<T>(SortedDictionary<int, List<T>> chain)
         {
-            foreach (var kv in chain) if (kv.Value.Count > 0) return kv.Key;
+            foreach (var kv in chain.Where(kv => kv.Value.Count > 0)) return kv.Key;
             return int.MaxValue;
         }
 
