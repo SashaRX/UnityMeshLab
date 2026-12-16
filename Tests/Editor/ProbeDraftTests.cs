@@ -188,6 +188,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, part.TakeResult(far, true, everyRoom: every, openSpaceScope: point => point.z > 50f));
             CollectionAssert.AreEquivalent(new[] { inA, pinnedInA, inB, street, far[0].position }, part.probes.Select(probe => probe.position));
 
+            // The rooms calculated inside a volume that leaves a part of room A out: the group's probe there stays.
+            var cut = Opened();
+            cut.TakeResult(roomResult, rooms: new[] { boxA }, everyRoom: every, roomsScope: point => point.x > 2f);
+            CollectionAssert.Contains(cut.probes.Select(probe => probe.position), inA);
+
             // One moved by hand is the user's own: no calculation replaces it.
             var moved = Opened();
             moved.Move(new[] { 0 }, Vector3.up * .5f);

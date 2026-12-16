@@ -1575,6 +1575,15 @@ namespace SashaRX.UnityMeshLab
             return point => point.x >= region.min.x && point.x <= region.max.x && point.z >= region.min.z && point.z <= region.max.z && !surface.InExcluded(point);
         }
 
+        // Where the rooms were calculated: inside the calculation's volume (null: no volume, all of each room).
+        static Func<Vector3, bool> InVolume(ProbeRunResult result)
+        {
+            var volume = result.VolumeBoxes;
+            if (volume == null || volume.Length == 0)
+                return null;
+            return point => volume.Any(box => box.Contains(point));
+        }
+
         List<ProbeTurnedBox> EveryRoomBox(IEnumerable<(string room, ProbeTurnedBox box)> calculated)
         {
             Zones();
@@ -1639,8 +1648,8 @@ namespace SashaRX.UnityMeshLab
             int fromGroup = draft.Count(ProbeDraftOrigin.Imported);
             int taken = result.OpenSpace != null
                 ? draft.TakeResults(result.RoomsHalf.Accepted, calculated, result.OpenSpace.Accepted, result.Id, ResolveWithBoxRooms(result), every,
-                    OpenSpaceScope(result.OpenSpace))
-                : draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, calculated, ResolveWithBoxRooms(result), every, OpenSpaceScope(result));
+                    OpenSpaceScope(result.OpenSpace), InVolume(result))
+                : draft.TakeResult(result.Accepted, result.Outdoor != null, result.Id, calculated, ResolveWithBoxRooms(result), every, OpenSpaceScope(result), InVolume(result));
             draftSelection.Clear();
             state.showDraft = true;
             int replaced = fromGroup - draft.Count(ProbeDraftOrigin.Imported);
