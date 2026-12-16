@@ -200,23 +200,35 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 gone.Add(goes);
                 kept.Add(stays);
-                var change = new Change { candidate = probes[goes].candidate, from = at[goes], to = at[stays], merged = true };
-                changes.Add(change);
+                var merge = new Change { candidate = probes[goes].candidate, from = at[goes], to = at[stays], merged = true };
+                changes.Add(merge);
                 if (surroundings == null || free == null || probes[stays].candidate == null)
                     continue;
-                // Two of a like weight on a straight run: the one that stays stands between them, nearer the heavier.
-                var place = ProbeWeights.Place(at[stays], stays == first ? firstWeight : secondWeight, at[goes], goes == first ? firstWeight : secondWeight,
-                    ProbeWeights.Change(Around(first), Around(second)));
-                if ((place - at[stays]).sqrMagnitude < 1e-6f || !free(probes[stays], place) || (separated != null && separated(at[stays], place))
-                    || cells.Near(place).Any(other => other != stays && other != goes && !gone.Contains(other)
-                        && (at[other] - place).sqrMagnitude < rules.MergeDistance * rules.MergeDistance))
-                    continue;
-                change.kept = probes[stays].candidate;
-                change.keptFrom = at[stays];
-                change.keptTo = place;
-                cells.Move(stays, at[stays], place);
-                at[stays] = place;
+                float change = ProbeWeights.Change(Around(first), Around(second));
+                var place = ProbeWeights.Place(at[stays], stays == first ? firstWeight : secondWeight, at[goes], goes == first ? firstWeight : secondWeight, change);
+                if (MayStand(probes, at, cells, gone, stays, goes, place, free, separated, rules))
+                    Shift(merge, probes[stays].candidate, stays, place, at, cells);
             }
+        }
+
+        // Whether the probe that stays may stand at a place between the two: free, in sight of where it stands, crowding no third.
+        private static bool MayStand(IReadOnlyList<Probe> probes, Vector3[] at, Cells cells, HashSet<int> gone, int stays, int goes, Vector3 place,
+            Func<Probe, Vector3, bool> free, Func<Vector3, Vector3, bool> separated, Settings rules)
+        {
+            if ((place - at[stays]).sqrMagnitude < 1e-6f || !free(probes[stays], place) || (separated != null && separated(at[stays], place)))
+                return false;
+            float reach = rules.MergeDistance * rules.MergeDistance;
+            return !cells.Near(place).Any(other => other != stays && other != goes && !gone.Contains(other) && (at[other] - place).sqrMagnitude < reach);
+        }
+
+        // Two of a like weight on a straight run: the one that stays stands between them, nearer the heavier (ProbeWeights.Place).
+        private static void Shift(Change merge, ProbeCandidate kept, int stays, Vector3 place, Vector3[] at, Cells cells)
+        {
+            merge.kept = kept;
+            merge.keptFrom = at[stays];
+            merge.keptTo = place;
+            cells.Move(stays, at[stays], place);
+            at[stays] = place;
         }
 
         // The pairs that may be merged, the closest first.
