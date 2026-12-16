@@ -143,7 +143,8 @@ namespace SashaRX.UnityMeshLab
         /// name carries a LOD suffix (Body beside Body_LOD1). Any other renderer has no LOD
         /// levels of its own: with more than one level it is never drawn at LOD0 only, but
         /// put in every level when <paramref name="noLodsInEveryLevel"/>, else left out of the
-        /// group as it stands (<paramref name="withoutLods"/> counts them); with one level it goes in. One slot per index found (gaps close up) with halving
+        /// group as it stands (<paramref name="withoutLods"/> counts them); with one level it goes in
+        /// that level, whatever its index. One slot per index found (gaps close up) with halving
         /// transitions; a single level gets 0.01 so it never culls. LODGroups further down
         /// are removed, one on the root is reused, and the renderers that go in are enabled
         /// with their objects activated. One Undo step. Null, and nothing changed, when there
@@ -202,7 +203,13 @@ namespace SashaRX.UnityMeshLab
                         foreach (int i in indices) Add(byIndex, i, r);
                 }
             }
-            else foreach (var r in noLods) Add(byIndex, 0, r);
+            else
+            {
+                // One level: they join it, whatever its index (Body_LOD2 alone stays one level).
+                int only = 0;
+                foreach (int i in byIndex.Keys) only = i;
+                foreach (var r in noLods) Add(byIndex, only, r);
+            }
             if (byIndex.Count == 0) return null;
 
             int undoGroup = Undo.GetCurrentGroup();
