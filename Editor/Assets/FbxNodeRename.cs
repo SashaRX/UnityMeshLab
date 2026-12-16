@@ -49,6 +49,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Refused only because scenes or prefabs set something on the removed nodes: those files. The same
             /// change with what they set dropped (<c>dropUses</c>) goes through.</summary>
             internal readonly List<string> droppable = new List<string>();
+            /// <summary>The folder of the backup of the files the write changed, as they were before it; null when nothing was written.</summary>
+            internal string backup;
             internal bool Done => refusal == null;
         }
 
@@ -1406,10 +1408,18 @@ namespace SashaRX.UnityMeshLab
                 }
                 // And assets edited meanwhile go to their files before the rebind rewrites them.
                 SaveAssets();
+                // Every file the write changes is copied as it was the moment before it is written: the FBX with its .meta
+                // (the mesh IDs) and the sidecar here, each scene and prefab the rebind rewrites as it writes it. Undo
+                // cannot bring files back; the backup can (Library/MeshLab/Backups, its README says how).
+                using var backup = FileBackup.Begin($"reStruct write of '{plan.modelPath}'", plan.modelPath);
+                backup.Add(plan.physicalPath);
+                backup.Add(SidecarStore.PathFor(plan.modelPath));
                 try { document.SaveAtomic(plan.physicalPath); }
                 catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
                 {
                     outcome.refusal = ex.Message;
+                    // Nothing was written: no backup to keep.
+                    backup.Discard();
                     return;
                 }
                 finally { Dispose(); }
@@ -1417,8 +1427,14 @@ namespace SashaRX.UnityMeshLab
                 try { Imported(); }
                 catch (Exception ex) when (!(ex is OperationCanceledException) && !(ex is OutOfMemoryException))
                 {
+                    backup.AddNote("The write failed after the FBX was replaced: " + ex.Message);
+                    outcome.backup = backup.Folder;
                     throw new FbxExport.PostCommitException(ex.Message, ex);
                 }
+                foreach (string file in outcome.rebound) backup.AddNote($"'{file}' rewritten (references to the model's objects rebound)");
+                foreach (string warning in outcome.warnings) backup.AddNote(warning);
+                outcome.backup = backup.Folder;
+                foreach (string failure in backup.Failures) outcome.warnings.Add($"backup: {failure}");
             }
 
             void Imported()

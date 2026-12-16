@@ -1,0 +1,236 @@
+// FileBackup.cs — the files a write of the model's FBX changes on disk, copied as they were just before it.
+//
+// A write of reStruct (names and hierarchy, a removed node, a merge, a split, a baked scale) changes files Unity's Undo
+// cannot bring back: the FBX and its .meta, the sidecar, and the scenes and prefabs the rebind rewrites (what they set on
+// a removed node taken out of them), and a scene saved so that the rebind can rewrite it. Nothing of that is refused:
+// each of those files is copied here, once, the moment before it is first written, so the write can be undone by hand.
+//
+// A backup is a folder under Library/MeshLab/Backups/ named by its time and model: files/ mirrors the project's paths,
+// README.txt lists each file, what the write changed and how to put the files back. The newest KeepCount are kept.
+//
+// Begin opens a backup and makes it the current one of the thread that opened it (the main thread's write): Keep, called
+// by the code that writes a file, copies into the current backup and does nothing when there is none. Add copies into a
+// given backup from any thread (a worker copies a large scene before the main thread saves it).
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class FileBackup : IDisposable
+    {
+        internal const string FolderName = "Library/MeshLab/Backups";
+        internal const int KeepCount = 30;
+
+        [ThreadStatic] static FileBackup current;
+
+        /// <summary>The folder of the last backup that kept a file, for the tab's Show Backup; null before any.</summary>
+        internal static string Last { get; private set; }
+
+        readonly string projectRoot, folder, what, model;
+        readonly DateTime started;
+        readonly FileBackup outer;
+        readonly bool ambient;
+        // Each file kept, by its full path: the project-relative path it was at and the copy, or null when it did not exist.
+        readonly Dictionary<string, (string path, string copy)> kept = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
+        readonly List<string> notes = new List<string>();
+        readonly List<string> failures = new List<string>();
+        bool disposed;
+
+        FileBackup(string what, string model, string projectRoot, bool ambient)
+        {
+            this.what = what;
+            this.model = model;
+            this.ambient = ambient;
+            this.projectRoot = Path.GetFullPath(projectRoot ?? Path.Combine(Application.dataPath, ".."));
+            started = DateTime.Now;
+            string name = Safe(Path.GetFileNameWithoutExtension(model ?? "") ?? "");
+            string stamp = started.ToString("yyyyMMdd-HHmmss-fff");
+            string root = Path.Combine(this.projectRoot, FolderName);
+            folder = Path.Combine(root, string.IsNullOrEmpty(name) ? stamp : stamp + "-" + name);
+            for (int n = 2; Directory.Exists(folder); n++)
+                folder = Path.Combine(root, (string.IsNullOrEmpty(name) ? stamp : stamp + "-" + name) + "-" + n);
+            if (!ambient) return;
+            outer = current;
+            current = this;
+        }
+
+        /// <summary>
+        /// A backup for one write, current on this thread until disposed (an outer one is current again after it). What it
+        /// kept is described in its README when it is disposed; a backup that kept nothing leaves no folder.
+        /// </summary>
+        internal static FileBackup Begin(string what, string modelPath, string projectRoot = null)
+            => new FileBackup(what, modelPath, projectRoot, true);
+
+        /// <summary>A backup filled through <see cref="Add"/> alone, from any thread: never the current one.</summary>
+        internal static FileBackup Detached(string what, string modelPath, string projectRoot = null)
+            => new FileBackup(what, modelPath, projectRoot, false);
+
+        /// <summary>The current backup of this thread, or null.</summary>
+        internal static FileBackup Current => current;
+
+        /// <summary>Copies <paramref name="path"/> (and its .meta) into the current backup before it is written; nothing without one.</summary>
+        internal static void Keep(string path) => current?.Add(path);
+
+        /// <summary>Notes a line of what the write changed into the current backup's README; nothing without one.</summary>
+        internal static void Note(string line) => current?.AddNote(line);
+
+        /// <summary>The backup's folder (made when the first file is kept).</summary>
+        internal string Folder => folder;
+
+        /// <summary>The project-relative paths of the files kept, in the order they were kept.</summary>
+        internal IReadOnlyList<string> Files { get { lock (kept) return kept.Values.Select(k => k.path).ToList(); } }
+
+        /// <summary>The files that could not be copied, with the reason: they are written all the same.</summary>
+        internal IReadOnlyList<string> Failures { get { lock (kept) return failures.ToList(); } }
+
+        internal bool Any { get { lock (kept) return kept.Count > 0; } }
+
+        /// <summary>
+        /// Copies the file as it is now, once: a second call for the same file keeps the first copy, the file as it was
+        /// before the write. Its .meta goes with it. A file that does not exist yet is noted (a restore deletes it). A copy
+        /// that fails is noted and the write goes on.
+        /// </summary>
+        internal void Add(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            string full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(projectRoot, path));
+            AddOne(full);
+            if (!full.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) AddOne(full + ".meta");
+        }
+
+        void AddOne(string full)
+        {
+            string relative = Relative(full);
+            lock (kept)
+            {
+                if (disposed || kept.ContainsKey(full)) return;
+                if (!File.Exists(full))
+                {
+                    // A .meta that is not there is no file of the write's.
+                    if (!full.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) kept[full] = (relative, null);
+                    return;
+                }
+                string copy = Path.Combine(folder, "files", relative.Replace('/', Path.DirectorySeparatorChar));
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(copy));
+                    File.Copy(full, copy, true);
+                    kept[full] = (relative, copy);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    failures.Add($"'{relative}' could not be copied ({ex.Message})");
+                }
+            }
+        }
+
+        internal void AddNote(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            lock (kept) notes.Add(line);
+        }
+
+        // The path under the project as the project names it; a file outside it under outside/ by its full path.
+        string Relative(string full)
+        {
+            string root = projectRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                return full.Substring(root.Length).Replace('\\', '/');
+            return "outside/" + Safe(full.Replace(':', '_')).Replace('\\', '/');
+        }
+
+        static string Safe(string name)
+        {
+            var invalid = new HashSet<char>(Path.GetInvalidFileNameChars().Where(c => c != '/' && c != '\\'));
+            var text = new StringBuilder(name.Length);
+            foreach (char c in name) text.Append(invalid.Contains(c) ? '_' : c);
+            return text.ToString();
+        }
+
+        /// <summary>The README of the backup: when, what, each file and how to put it back.</summary>
+        internal string Readme()
+        {
+            lock (kept)
+            {
+                var text = new StringBuilder();
+                text.AppendLine($"Mesh Lab backup, {started:yyyy-MM-dd HH:mm:ss}: {what}");
+                if (!string.IsNullOrEmpty(model)) text.AppendLine($"Model: {model}");
+                text.AppendLine();
+                text.AppendLine("The files as they were just before the write (under files/, by their paths in the project):");
+                foreach (var (path, copy) in kept.Values.OrderBy(k => k.path, StringComparer.Ordinal))
+                    text.AppendLine(copy != null ? "  " + path : $"  {path}  (did not exist before the write: delete it to restore)");
+                if (failures.Count > 0)
+                {
+                    text.AppendLine();
+                    text.AppendLine("Not copied (written all the same):");
+                    foreach (string failure in failures) text.AppendLine("  " + failure);
+                }
+                if (notes.Count > 0)
+                {
+                    text.AppendLine();
+                    text.AppendLine("What the write did:");
+                    foreach (string note in notes) text.AppendLine("  " + note);
+                }
+                text.AppendLine();
+                text.AppendLine("To undo the write: close the scenes listed above in Unity (or Unity itself), copy every file under files/ over");
+                text.AppendLine("the project, keeping its path (the .meta files too: they hold the model's mesh IDs), delete the files marked");
+                text.AppendLine("as new, then go back to Unity, which imports them. Scenes and prefabs then hold the model as before the write.");
+                return text.ToString();
+            }
+        }
+
+        /// <summary>Writes the README of a backup that kept anything, drops the oldest backups past <see cref="KeepCount"/>.</summary>
+        public void Dispose()
+        {
+            lock (kept)
+            {
+                if (disposed) return;
+                disposed = true;
+            }
+            if (ambient && ReferenceEquals(current, this)) current = outer;
+            if (!Any && failures.Count == 0) return;
+            try
+            {
+                Directory.CreateDirectory(folder);
+                WholeFile.WriteAllText(Path.Combine(folder, "README.txt"), Readme());
+                Last = folder;
+                UvtLog.Info($"[Backup] {what}: {kept.Count} file(s) as they were before the write kept in '{folder}' (README.txt says how to put them back)");
+                foreach (string failure in failures) UvtLog.Warn($"[Backup] {what}: {failure}; the write went on without its copy");
+                Prune(Path.Combine(projectRoot, FolderName), KeepCount);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"[Backup] {what}: the backup's README could not be written in '{folder}' ({ex.Message})");
+            }
+        }
+
+        /// <summary>Drops the backup of a write that wrote nothing after all: no folder, no README.</summary>
+        internal void Discard()
+        {
+            lock (kept)
+            {
+                if (disposed) return;
+                disposed = true;
+            }
+            if (ambient && ReferenceEquals(current, this)) current = outer;
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+        }
+
+        // The newest backups kept, by their names (which begin with their time).
+        internal static void Prune(string root, int keep)
+        {
+            if (!Directory.Exists(root)) return;
+            foreach (string old in Directory.GetDirectories(root).OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal).Skip(keep))
+            {
+                try { Directory.Delete(old, true); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            }
+        }
+    }
+}
