@@ -307,12 +307,14 @@ namespace SashaRX.UnityMeshLab
                             "Select a mesh of one chain to make its LODGroup, or gather every chain into one LODGroup by the _LOD{N} names.",
                             "Add LOD Group", AddByNameTooltip))
                         Later(CreateByName);
+                    AddLodGroupOptions.DrawCheck();
                     break;
                 case Found.Renderers:
                     if (UiEmptyState.Draw("No LODGroup",
                             "The selection has renderers but no LOD siblings. Add LOD Group gathers them into one LODGroup.",
                             "Add LOD Group", AddByNameTooltip))
                         Later(CreateByName);
+                    AddLodGroupOptions.DrawCheck();
                     break;
                 default:
                     UiEmptyState.Draw("No model selected",
@@ -321,7 +323,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        const string AddByNameTooltip = "Names ending _LOD{N} go to LOD N, the rest to LOD0; LODGroups below are replaced. With Undo.";
+        const string AddByNameTooltip = "Names ending _LOD{N} go to LOD N, the rest of a chain to LOD0; a mesh without LODs stays out of " +
+            "several levels or goes into each (the switch); LODGroups below are replaced, their levels kept. With Undo.";
 
         // Read once after the selection or the hierarchy changed, never on a repaint.
         void ReadSelection()
@@ -367,11 +370,13 @@ namespace SashaRX.UnityMeshLab
         {
             var selected = foundFor;
             if (selected == null) return;
-            var lodGroup = LodHierarchy.CreateByName(selected, out int levels, out int removed);
+            bool everyLevel = AddLodGroupOptions.NoLodsInEveryLevel;
+            var lodGroup = LodHierarchy.CreateByName(selected, everyLevel, out int levels, out int removed, out int withoutLods);
             if (lodGroup == null) return;
             Context.Refresh(lodGroup);
             UvtLog.Info($"[LOD Gen] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
-                (removed > 0 ? $", {removed} LODGroup(s) below replaced." : "."));
+                (removed > 0 ? $", {removed} LODGroup(s) below replaced" : "") +
+                AddLodGroupOptions.Words(withoutLods, everyLevel) + ".");
             MarkAllStale();
         }
 

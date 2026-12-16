@@ -375,6 +375,10 @@ namespace SashaRX.UnityMeshLab
         private Vector3[] _refusedRoomSpots = Array.Empty<Vector3>();
         private IReadOnlyDictionary<string, List<(Vector3 position, bool opening)>> _keptIfFailed;
         private IReadOnlyDictionary<string, List<Vector3>> _neighbours;
+        // The rooms' new probes the open space stands beside, and the places among them the draft keeps a probe of its own at:
+        // the final pass over the whole set may merge or move the first, never a probe at one of the second.
+        private List<ProbeCandidate> _roomCandidates = new List<ProbeCandidate>();
+        private HashSet<Vector3> _roomStays = new HashSet<Vector3>();
         // Of a calculation of rooms and the open space, the rooms' share of the progress (on Level_Plan about 380 s of 440).
         internal const float RoomsShare = .85f;
         private float _phaseBase, _phaseSpan = 1f;
@@ -630,6 +634,8 @@ namespace SashaRX.UnityMeshLab
                 : rooms.Rooms.Where(room => room.Error != null && _keptIfFailed.ContainsKey(room.Zone)).SelectMany(room => _keptIfFailed[room.Zone]).ToList();
             _roomProbes = _keptRoomProbes.Concat(failed.Select(probe => probe.position)).Concat(accepted.Select(candidate => candidate.position))
                 .Distinct().ToArray();
+            _roomCandidates = accepted;
+            _roomStays = new HashSet<Vector3>(_keptRoomProbes.Concat(failed.Select(probe => probe.position)));
             _openingProbes = _keptOpenings.Concat(failed.Where(probe => probe.opening).Select(probe => probe.position))
                 .Concat(accepted.Where(candidate => OpeningPurpose(candidate.purpose)).Select(candidate => candidate.position)).Distinct().ToArray();
             (_roomUsePoints, _roomDoorLeaves) = RoomGuards(rooms);
@@ -1042,19 +1048,21 @@ namespace SashaRX.UnityMeshLab
             string kinds = KindsNote(optimizer);
             if (kinds != null)
                 report.Notes.Add(kinds);
-            foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report, whole))
+            foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report, whole, surface))
                 yield return step;
         }
 
         internal const string WholeSetStage = "the whole set by the common measure";
+        internal const string FinalPassStage = "the final pass over the whole set";
 
         // The whole set by the common measure (ProbeQuality): the open space's probes with the fixed ones beside them (the
         // rooms', the sides of the moving leaves), as Unity will tetrahedralize them, against the rooms' player places, the open
         // ground's and the objects lit by the probes. One measure for every way of placing the probes, whatever each optimizer
         // counted for itself on the way. Unity's tetrahedra and the colliders on the main thread, the receivers on a worker.
+        // Then the final pass over the whole set (ProbeFinalPass), held to the same measure: what it leaves is what is reported.
         private IEnumerable<string> MeasureWhole(ProbeOutdoorOptimizer optimizer, List<ProbeReceiver> objects, ProbeGeometryIndex geometry,
             IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, Vector3[] fixedProbes,
-            Func<Vector3, bool> solid, ProbeLayoutReport report, Action<ProbeQualityReport, ProbeQualityCheck> whole)
+            Func<Vector3, bool> solid, ProbeLayoutReport report, Action<ProbeQualityReport, ProbeQualityCheck> whole, ProbeOutdoorSurface surface)
         {
             yield return WholeSetStage;
             var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
@@ -1065,16 +1073,94 @@ namespace SashaRX.UnityMeshLab
             };
             var probes = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position)
                 .Concat(fixedProbes).Distinct().ToArray();
-            var prepared = ProbeQuality.Prepare(probes, layout, _tetrahedralize, solid);
+            ProbeQuality.Prepared prepared = null;
+            ProbeQualityReport quality = null;
+            foreach (string step in Measured(probes, check, solid, (tetrahedra, measure) => (prepared, quality) = (tetrahedra, measure)))
+                yield return step;
+            if (settings.FinalPass)
+                foreach (string step in FinalPass(candidates, fixedProbes, check, solid, surface, settings, prepared, quality, report, measure => quality = measure))
+                    yield return step;
+            report.Notes.Add(ProbeResultSummary.Quality(quality));
+            whole(quality, check);
+        }
+
+        // One measure of a set by the common measure: Unity's tetrahedra and the colliders here, the receivers on a worker.
+        private IEnumerable<string> Measured(Vector3[] probes, ProbeQualityCheck check, Func<Vector3, bool> solid,
+            Action<ProbeQuality.Prepared, ProbeQualityReport> take)
+        {
+            var prepared = ProbeQuality.Prepare(probes, check.Settings, _tetrahedralize, solid);
             var token = _cancel.Token;
             var work = Task.Run(() => ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, token), token);
             _work = work;
             while (!work.IsCompleted)
                 yield return null;
-            var quality = work.GetAwaiter().GetResult();
-            report.Notes.Add(ProbeResultSummary.Quality(quality));
-            whole(quality, check);
+            take(prepared, work.GetAwaiter().GetResult());
         }
+
+        // The final pass over the whole set (ProbeFinalPass): the rooms' new probes and the open space's against each other and
+        // the probes that stay. The set is measured again after its changes, and after each taking back; `take` gets the measure
+        // of the set it leaves when it left a change.
+        private IEnumerable<string> FinalPass(List<ProbeCandidate> candidates, Vector3[] fixedProbes, ProbeQualityCheck check, Func<Vector3, bool> solid,
+            ProbeOutdoorSurface surface, ProbeOutdoorSettings settings, ProbeQuality.Prepared prepared, ProbeQualityReport quality, ProbeLayoutReport report,
+            Action<ProbeQualityReport> take)
+        {
+            var set = FinalProbes(_roomCandidates, _roomStays, candidates, fixedProbes);
+            if (set.All(probe => probe.candidate == null))
+                yield break;
+            yield return FinalPassStage;
+            _cancel.Token.ThrowIfCancellationRequested();
+            var geometry = check.Geometry;
+            var plan = new List<ProbeFinalPass.Change>();
+            // A probe or a close pair a step, each with questions to the colliders and the geometry: the editor gets its frame
+            // back when they have taken a slice of it.
+            using (var planning = ProbeFinalPass.PlanSteps(set, solid,
+                (probe, place) => !solid(place) && geometry.IsFree(place, settings.MinClearance) && !(probe.street && surface != null && surface.InExcluded(place)),
+                (one, other) => ProbeQuality.Wall(geometry, check.Barrier, one, other, null, out _) || ProbeQuality.Wall(geometry, check.Barrier, other, one, null, out _),
+                null, _cancel.Token, plan))
+            {
+                var slice = System.Diagnostics.Stopwatch.StartNew();
+                while (planning.MoveNext())
+                {
+                    if (slice.Elapsed.TotalSeconds < UiJob.SliceSeconds)
+                        continue;
+                    yield return null;
+                    slice.Restart();
+                }
+            }
+            if (plan.Count == 0)
+                yield break;
+            var session = new ProbeFinalPass.Session(plan, prepared, quality, check.Receivers);
+            while (!session.Done)
+                foreach (string step in Measured(ProbeFinalPass.Positions(set), check, solid, session.Take))
+                    yield return step;
+            report.Notes.Add(session.Note());
+            if (session.After != null)
+                take(session.After);
+        }
+
+        // The whole set as the final pass sees it: the rooms' new probes that may go or move (not at an opening, not where the
+        // draft keeps a probe of its own, not two at one place), the open space's, and every other probe as one that stays.
+        internal static List<ProbeFinalPass.Probe> FinalProbes(IReadOnlyList<ProbeCandidate> rooms, ISet<Vector3> stays, IEnumerable<ProbeCandidate> openSpace,
+            IEnumerable<Vector3> fixedProbes)
+        {
+            var accepted = rooms.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            var twice = new HashSet<Vector3>(accepted.GroupBy(candidate => candidate.position).Where(group => group.Count() > 1).Select(group => group.Key));
+            var own = accepted.Where(candidate => !OpeningPurpose(candidate.purpose) && !stays.Contains(candidate.position) && !twice.Contains(candidate.position)).ToList();
+            var set = own.Select(candidate => new ProbeFinalPass.Probe
+            {
+                position = candidate.position, candidate = candidate, rank = FillerPurpose(candidate.purpose) ? ProbeFinalPass.Filler : ProbeFinalPass.Support,
+            }).ToList();
+            set.AddRange(openSpace.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted)
+                .Select(candidate => new ProbeFinalPass.Probe { position = candidate.position, candidate = candidate, street = true }));
+            var taken = new HashSet<Vector3>(set.Select(probe => probe.position));
+            set.AddRange(fixedProbes.Where(taken.Add).Select(position => new ProbeFinalPass.Probe { position = position }));
+            return set;
+        }
+
+        // A room's probe put by a check to fill or to keep light apart, not a support of the room's shape: of a close pair it goes
+        // before a corner's or a prop's.
+        internal static bool FillerPurpose(ProbeCandidatePurpose purpose) =>
+            purpose == ProbeCandidatePurpose.Coverage || purpose == ProbeCandidatePurpose.Isolation || purpose == ProbeCandidatePurpose.FurnitureEdge;
 
         // The receivers of the whole set's measure: the rooms' player capsule centres, the open ground's places (those walked
         // round the walls' corners with them) and the objects lit by the probes, less the objects far under or over every place

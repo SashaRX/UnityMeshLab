@@ -476,6 +476,24 @@ many probes stand in colliders and how many pairs are closer than 0.6 m. Compare
 two calculations by this line, not by the numbers each step counted for itself.
 Rooms calculated alone, without the open space, have no such line.
 
+After that measure comes the final pass over the whole set, the one step that
+looks at the rooms' new probes, the open space's and the probes that stay
+together. Each calculation before it looked only at its own probes. The pass
+merges a probe into another closer than 0.6 m with nothing between the two (an
+open-space probe beside a room's, two probes of rooms calculated one after
+another), and moves a probe that stands in a collider to the nearest free place,
+up to half a metre away. Of a close pair the probe that fills space goes before
+one at a corner or a prop, and a probe another was merged into stays, so no
+probe ends up standing for a place further away than a merge goes. Probes at
+openings, probes the draft keeps, the sides
+of moving leaves and probes placed by hand are never touched, and two probes of
+the open space are left to its own optimizer. The set is then measured again: a
+place of the player or an object that passed before and fails after takes back
+the changes it leans on, so the pass leaves no place worse than it found it. The
+result's line is the measure of the set the pass left, and the layout's notes
+say how many probes were merged, moved and taken back, with the counts before
+and after. A probe the pass took out or moved says so in its reason.
+
 Click a probe to read why it is there and how it was checked. **Links** draws the
 lines between the probes Unity blends light between, as a `LightProbeGroup` shows
 them. **Hand-placed** compares with the probes under the reference root: a circle
