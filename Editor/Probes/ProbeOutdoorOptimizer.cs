@@ -77,6 +77,11 @@ namespace SashaRX.UnityMeshLab
             // The corner (0..3) of the heaviest probe behind a wall, -1 with none.
             public int leakCorner = -1;
             public readonly Vector3[] corners = new Vector3[4];
+            // The line to each probe it has been measured with: whether a wall stands on it and where (Wall). It depends on the
+            // place and the probe alone (the geometry and the barriers are the optimizer's for its whole run), so a probe met
+            // again in another tetrahedron, or in the same one with its corners in another order, costs no ray. Not part of a
+            // measure: Snapshot and Restore leave it.
+            internal Dictionary<Vector3, (bool wall, ProbeSurfaceHit hit)> walls;
 
             // Over the tolerances. A little slack: a blend at a tolerance exactly (a place a quarter of the way between a
             // pair's probes) passes, whatever the float's last bit says.
@@ -576,8 +581,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Use the same first containing tetrahedron as a full measure, including ties on shared faces. A set of co-spherical
-        // probes can split differently even when no position changed. Reuse only its light/ray work, and only when the actual
-        // ordered corners match; an explicit selection still forces a fresh measure.
+        // probes can split differently even when no position changed. Reuse the whole measure only when the actual ordered
+        // corners match; an explicit selection still forces a fresh measure. Otherwise the tetrahedron is measured again in
+        // its own order, the lines to the probes it has met already taken from the place (Place.walls), not cast again.
         private void MeasureCapsule(Place point, int[] indices, Vector3[] positions, Dictionary<Vector3Int, List<int>> lookup,
             Func<Place, bool> only, Vector3[] corners) =>
             MeasurePlace(point, indices, positions, lookup, reuse: only == null || !only(point), corners: corners);
@@ -768,8 +774,22 @@ namespace SashaRX.UnityMeshLab
 
         // The first separating surface between a place and a probe. An object's own surfaces are passed through: its point is
         // inside it, and every line to a probe leaves through them (a car's glass, a crate's lid, a pane's own faces).
-        private bool Wall(Place place, Vector3 probe, out ProbeSurfaceHit hit) =>
-            ProbeQuality.Wall(_geometry, place.leakOnly ? _roomBarrier : _barrier, place.position, probe, place.own, out hit);
+        private bool Wall(Place place, Vector3 probe, out ProbeSurfaceHit hit)
+        {
+            place.walls ??= new Dictionary<Vector3, (bool wall, ProbeSurfaceHit hit)>(ExactVector3Comparer.Instance);
+            if (place.walls.TryGetValue(probe, out var known))
+            {
+                hit = known.hit;
+                return known.wall;
+            }
+            bool wall = ProbeQuality.Wall(_geometry, place.leakOnly ? _roomBarrier : _barrier, place.position, probe, place.own, out hit);
+            place.walls.Add(probe, (wall, hit));
+            WallRays++;
+            return wall;
+        }
+
+        // Lines from a place to a probe actually cast (Wall): a line met again is not.
+        internal long WallRays { get; private set; }
 
         // The whole choice: rounds of pairs added at the worst places, then the probes no place needs taken out, then the
         // duplicates. candidates: the start (accepted ones are probes), probes added and removed in it. Steps named for progress.
