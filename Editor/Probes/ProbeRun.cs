@@ -1112,7 +1112,7 @@ namespace SashaRX.UnityMeshLab
             var geometry = check.Geometry;
             var plan = ProbeFinalPass.Plan(set, solid,
                 (probe, place) => !solid(place) && geometry.IsFree(place, settings.MinClearance) && !(probe.street && surface != null && surface.InExcluded(place)),
-                (from, to) => ProbeQuality.Wall(geometry, check.Barrier, from, to, null, out _) || ProbeQuality.Wall(geometry, check.Barrier, to, from, null, out _),
+                (one, other) => ProbeQuality.Wall(geometry, check.Barrier, one, other, null, out _) || ProbeQuality.Wall(geometry, check.Barrier, other, one, null, out _),
                 null, _cancel.Token);
             if (plan.Count == 0)
                 yield break;
