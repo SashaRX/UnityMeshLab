@@ -342,12 +342,13 @@ namespace SashaRX.UnityMeshLab
             entries.Add(results[Mathf.Clamp(resultIndex, 0, results.Count - 1)].entry);
             return true;
         }
-        internal bool Get3DContent(List<MeshViewport3D.Item> items, int previewLod)
+        /// <param name="previewLod">The level the hub's LOD row shows; below 0 the result picked is shown whatever its level.</param>
+        internal bool Get3DContent(List<MeshViewport3D.Item> items, int previewLod = -1)
         {
             if (results.Count == 0) return false;
             var r = results[Mathf.Clamp(resultIndex, 0, results.Count - 1)];
             // The hub's LOD row shows that level's result, or the model's own meshes where none was baked on it.
-            if (r.entry != null && r.entry.lodIndex != previewLod) {
+            if (previewLod >= 0 && r.entry != null && r.entry.lodIndex != previewLod) {
                 int atLod = results.FindIndex(result => result.entry != null && result.entry.lodIndex == previewLod);
                 if (atLod < 0) return false;
                 resultIndex = atLod;
