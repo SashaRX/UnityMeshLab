@@ -80,11 +80,29 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         protected void Later(EditorApplication.CallbackFunction call)
         {
-            string where = ToolName + ": an action";
+            // Named by the method the action is (a lambda by the method it stands in): a hold in the log says which action held.
+            string where = ToolName + ": an action (" + ActionName(call) + ")";
             EditorApplication.delayCall += () =>
             {
                 using (UiHoldMeter.Measure(where)) call();
             };
+        }
+
+        /// <summary>"Type.Method" of an action; a lambda's compiler name "&lt;Method&gt;b__0" as the method it stands in.</summary>
+        internal static string ActionName(Delegate call)
+        {
+            var method = call?.Method;
+            if (method == null)
+                return "?";
+            string name = method.Name;
+            int from = name.IndexOf('<'), to = name.IndexOf('>');
+            if (from >= 0 && to > from + 1)
+                name = name.Substring(from + 1, to - from - 1);
+            // A lambda that captures stands in a class the compiler made inside the tab's.
+            var type = method.DeclaringType;
+            while (type != null && type.DeclaringType != null && type.Name.StartsWith("<", StringComparison.Ordinal))
+                type = type.DeclaringType;
+            return type == null ? name : type.Name + "." + name;
         }
 
         // ── Window preferences ──
