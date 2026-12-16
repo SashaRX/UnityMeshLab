@@ -324,6 +324,7 @@ namespace SashaRX.UnityMeshLab
 
         void ForgetZones()
         {
+            RefinementInputsChanged();
             // A read in flight was asked for under what is forgotten now: the next frame asks for one again.
             CancelAreaScopeRefresh();
             DropGroupsRead();
@@ -404,6 +405,13 @@ namespace SashaRX.UnityMeshLab
         // A change to the run's scene while it is calculated or after: the result no longer describes the scene.
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
+            // A dark probe that had no safe destination may get one after a geometry edit, even if the Calculate result was
+            // already stale. Listen to every relevant edit rather than using the sticky sceneChanged flag as a cache key.
+            if (prediction != null && draft != null && ProbeSceneChanges.Affects(ref stream, draftScene))
+            {
+                RefinementInputsChanged();
+                RequestRepaint?.Invoke();
+            }
             // A player space read describes the geometry it was read from: a change of that scene during the read discards
             // it at its end (SpaceOutcome), after it drops it and the rooms found in it.
             if (run != null && runIsSpace && !spaceChangedInRead && ProbeSceneChanges.Affects(ref stream, spaceRunScene))
@@ -1459,6 +1467,7 @@ namespace SashaRX.UnityMeshLab
 
         internal void DraftChanged()
         {
+            RefinementInputsChanged();
             draftSelection.RemoveAll(index => index < 0 || index >= draft.probes.Count);
             // A change of the draft is not in a group until Write (or Load Group, which calls this first) says so.
             DraftIsNotWritten();
