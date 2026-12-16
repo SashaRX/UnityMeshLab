@@ -173,13 +173,20 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if ((blocked != null && blocked(place, lit)) || (roomAt != null && roomAt(place) != roomAt(from)))
                     return false;
-                float spacing = settings.Spacing * settings.Spacing;
-                for (int other = 0; other < places.Count; other++)
-                    if (other != index && (places[other] - place).sqrMagnitude < spacing)
-                        return false;
+                if (Crowded(place, index, places, settings.Spacing))
+                    return false;
                 to = place;
                 return true;
             }
+            return false;
+        }
+
+        // Another probe than this one within the spacing of a place.
+        private static bool Crowded(Vector3 place, int index, List<Vector3> places, float spacing)
+        {
+            for (int other = 0; other < places.Count; other++)
+                if (other != index && (places[other] - place).sqrMagnitude < spacing * spacing)
+                    return true;
             return false;
         }
 
