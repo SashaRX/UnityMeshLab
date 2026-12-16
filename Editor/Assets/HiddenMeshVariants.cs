@@ -111,7 +111,11 @@ namespace SashaRX.UnityMeshLab
                 report.notInPrefab++;
                 return;
             }
-            if (!perInstance.TryGetValue(root, out var own)) perInstance.Add(root, own = new HashSet<Renderer>());
+            if (!perInstance.TryGetValue(root, out var own))
+            {
+                own = new HashSet<Renderer>();
+                perInstance.Add(root, own);
+            }
             own.Add(inAsset);
         }
 
@@ -196,15 +200,12 @@ namespace SashaRX.UnityMeshLab
         static bool Without(GameObject asset, Item item)
         {
             if (PrefabUtility.GetCorrespondingObjectFromSource(asset) != item.source) return false;
-            var present = new HashSet<Renderer>();
-            foreach (var renderer in asset.GetComponentsInChildren<Renderer>(true))
-            {
-                var from = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
-                if (from != null) present.Add(from);
-            }
-            foreach (var renderer in item.source.GetComponentsInChildren<Renderer>(true))
-                if (present.Contains(renderer) == item.remove.Contains(renderer)) return false;
-            return true;
+            // The prefab's own renderers the asset still holds: each has to be one that stays.
+            var present = new HashSet<Renderer>(asset.GetComponentsInChildren<Renderer>(true)
+                .Select(renderer => PrefabUtility.GetCorrespondingObjectFromSource(renderer))
+                .Where(from => from != null));
+            return item.source.GetComponentsInChildren<Renderer>(true)
+                .All(renderer => present.Contains(renderer) != item.remove.Contains(renderer));
         }
 
         /// <summary>
@@ -218,9 +219,9 @@ namespace SashaRX.UnityMeshLab
             if (instance == null) throw new InvalidOperationException("PrefabUtility.InstantiatePrefab returned null.");
             try
             {
-                var hidden = new List<Renderer>();
-                foreach (var renderer in instance.GetComponentsInChildren<Renderer>(true))
-                    if (item.remove.Contains(PrefabUtility.GetCorrespondingObjectFromSource(renderer))) hidden.Add(renderer);
+                var hidden = instance.GetComponentsInChildren<Renderer>(true)
+                    .Where(renderer => item.remove.Contains(PrefabUtility.GetCorrespondingObjectFromSource(renderer)))
+                    .ToList();
                 if (hidden.Count == 0) throw new InvalidOperationException("none of the hidden meshes was found in the prefab.");
                 turnedOff = Strip(instance, hidden);
                 var saved = PrefabUtility.SaveAsPrefabAsset(instance, path, out bool success);
@@ -245,8 +246,8 @@ namespace SashaRX.UnityMeshLab
             var gone = new HashSet<Renderer>(hidden);
             foreach (var group in root.GetComponentsInChildren<LODGroup>(true)) Relist(group, gone);
             int turnedOff = 0;
-            foreach (var renderer in hidden)
-                if (renderer != null && !Remove(root, renderer)) turnedOff++;
+            foreach (var renderer in hidden.Where(renderer => renderer != null))
+                if (!Remove(root, renderer)) turnedOff++;
             return turnedOff;
         }
 

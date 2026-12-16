@@ -1166,23 +1166,30 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in which)
             {
                 var own = new List<Renderer>();
-                foreach (var renderer in r.target.renderers)
-                    if (renderer != null && take(renderer) && taken.Add(renderer)) own.Add(renderer);
+                TakeInto(own, r.target.renderers, take, taken);
                 var rest = r.target.groupRest;
                 if (rest != null && rest.Length > 0)
                 {
-                    if (!anyPart && going == null)
-                    {
-                        going = new HashSet<VisibilityTarget>();
-                        foreach (var w in which) going.Add(w.target);
-                    }
-                    if (anyPart || EveryPartGoes(r.target, going, offCounts))
-                        foreach (var renderer in rest)
-                            if (renderer != null && take(renderer) && taken.Add(renderer)) own.Add(renderer);
+                    if (!anyPart && going == null) going = TargetsOf(which);
+                    if (anyPart || EveryPartGoes(r.target, going, offCounts)) TakeInto(own, rest, take, taken);
                 }
                 chosen.Add((r, own));
             }
             return chosen;
+        }
+
+        // The renderers take chooses that no object took before, added to own.
+        static void TakeInto(List<Renderer> own, Renderer[] from, Predicate<Renderer> take, HashSet<Renderer> taken)
+        {
+            foreach (var renderer in from)
+                if (renderer != null && take(renderer) && taken.Add(renderer)) own.Add(renderer);
+        }
+
+        static HashSet<VisibilityTarget> TargetsOf(IReadOnlyList<VisibilityResult> which)
+        {
+            var targets = new HashSet<VisibilityTarget>();
+            foreach (var r in which) targets.Add(r.target);
+            return targets;
         }
 
         // Whether every part of the part's LODGroup is among going or, when offCounts, has its renderers off already. A
