@@ -1510,7 +1510,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(outcome, "The edit has not committed or refused yet");
             CollectionAssert.AreEqual(original, File.ReadAllBytes(model), "The worker stages its edit without writing the FBX");
             beforeCommit();
-            Assert.IsFalse(run.MoveNext(), "The next step replans and commits or refuses the complete transaction");
+            // The steps after it read what changed in the open scenes a few ms a step, then replan and commit or refuse.
+            int after = 0;
+            while (run.MoveNext()) Assert.Less(++after, 10000, "The write did not finish");
             Assert.AreEqual(2, plans, "Both plans ran against their respective project state");
             Assert.IsNotNull(outcome);
             return outcome;
