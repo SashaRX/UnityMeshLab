@@ -1,7 +1,8 @@
 // LightProbesBaked.cs — the Light Probes tab's After a Bake step: in the settings column the two checks of the baked probes,
-// each with its thresholds and its button (dark probes here, the interpolation in LightProbesPrediction.cs), in the pane
-// beside it what they found. Both read the baked data as a job of the tab (UiJob): the window stays live, progress and Cancel
-// are in the strip at its bottom, and a bake that ends meanwhile stops them. The scene is not changed.
+// each with its thresholds and its button (dark probes here, the interpolation in LightProbesPrediction.cs) and the refinement
+// of the draft from both (LightProbesRefine.cs), in the pane beside it what they found. The checks read the baked data as a
+// job of the tab (UiJob): the window stays live, progress and Cancel are in the strip at its bottom, and a bake that ends
+// meanwhile stops them. The scene is not changed.
 
 using System;
 using System.Collections.Generic;
@@ -56,6 +57,8 @@ namespace SashaRX.UnityMeshLab
                 + "blends it with usually sits inside a model, under the floor or behind a wall, and darkens characters near it.");
             UiSection.Draw("Interpolation", () => DrawPredictionSettings(noBake), "Each baked probe is taken out and its light interpolated from the others, as Unity "
                 + "does for a moving object there. A large error: a probe is missing next to it. A small one: the probe is redundant.");
+            UiSection.Draw("Refine the draft", () => DrawRefineSettings(noBake), "Both checks into the draft in one step: dark probes moved toward the light or taken "
+                + "out, redundant probes taken out, a probe added at each gap. The draft changes (one Undo step); the scene does not until the draft is written.");
         }
 
         // Why the bake may not be of the probes the groups hold now; null when nothing says so.
@@ -158,8 +161,7 @@ namespace SashaRX.UnityMeshLab
         {
             dark = null;
             measured = null;
-            prediction = null;
-            gaps = null;
+            ClearPrediction();
             StopBakeCheck();
         }
 
