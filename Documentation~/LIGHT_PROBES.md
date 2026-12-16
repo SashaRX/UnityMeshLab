@@ -724,10 +724,16 @@ Interpolation** was not run on it, then reads what the baked probes hold:
   shadow and stays) is moved toward the nearest lit probe Unity blends it
   with (a probe in a shadow is one too): to the first place on the way that is outside geometry, 0.25 m a step
   and 1.5 m at most, when the lit probe is seen from there, the place is in the
-  same room's box and no other probe is within 0.5 m (the bake's probes and
-  the ones the draft got or moved since). A probe inside geometry goes through
-  it to that place; a probe in the open goes through nothing, so geometry on
-  its way or between it and the place ends that way. If that neighbour gives
+  same room's box and no other current draft probe is within 0.5 m. Both
+  spacing and the movement limit use the draft's current positions, including
+  small edits still matched to baked probes; planned moves and deletions update
+  occupied positions. A probe inside geometry may leave its starting solid,
+  but the entire path to the candidate must cross no further wall, even when
+  the wall is thinner than a sampling step or belongs to the same mesh collider.
+  A nearby surface touching the clearance sphere is not permission to cross it.
+  Open or ambiguously enclosed rendered geometry is handled conservatively;
+  permitting an exit requires a closed source and a clear path after its first
+  outward face. A probe in the open crosses no geometry. If that neighbour gives
   no place the next nearest is tried. With no place at all, a probe inside
   geometry is deleted from the draft and a probe in the open stays where it is
   and is counted in the message.
@@ -752,6 +758,14 @@ Where the last Calculate measured its whole set by the common measure, the
 draft is measured the same way before and after the change and both are shown
 in a line, as a warning when more receivers have a problem or more probes are
 in colliders than before.
+
+The draft's identity and version are checked before each resumed planning
+step. An edit during planning discards the partial plan before it can read old
+indices or apply changes. An edit during the initial preparation is included
+in the new plan and drops the earlier quality comparison. Editing after the
+change also suppresses the before/after comparison. **Clear**, a new bake, or
+a different draft invalidates the old job's eventual result; it cannot bring
+cleared marks back. A change already applied remains available as one Undo step.
 
 The baked data tells where a probe is wrong, not what the light is a step
 away: a moved probe's new place is free and in sight of a lit probe, and only

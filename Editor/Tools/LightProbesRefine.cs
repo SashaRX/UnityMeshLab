@@ -73,6 +73,7 @@ namespace SashaRX.UnityMeshLab
             int forgotten = refinementsForgotten;
             var of = draft;
             int version = draft.version;
+            int generation = predictionGeneration;
             int applied = -1;
             var check = QualityHasRun ? result.QualityCheck : null;
             var scene = draftScene;
@@ -80,29 +81,32 @@ namespace SashaRX.UnityMeshLab
             ProbeBakedRefine.Outcome? done = null;
             var job = new UiJob(ToolName);
             var predictionRun = prediction == null ? AddPredictionPhases(job, probes) : null;
+            bool Current() => of != null && ReferenceEquals(of, draft) && generation == predictionGeneration && forgotten == refinementsForgotten;
             if (check != null)
-                AddDraftQualityPhases(job, "before", of, check, scene, () => true, value => before = value);
-            job.InSlices("Refining the draft from the bake", () => RefineSteps(of, version, predictionRun, check?.Geometry, () => before = null, value =>
+                AddDraftQualityPhases(job, "before", of, check, scene, Current, value => before = value);
+            job.InSlices("Refining the draft from the bake", () => RefineSteps(of, version, generation, predictionRun, check?.Geometry, () => before = null, value =>
             {
                 done = value;
                 applied = of.version;
             }));
             // The measure after is of the draft as the refinement left it: a draft edited since then is measured by Measure.
             if (check != null)
-                AddDraftQualityPhases(job, "after", of, check, scene, () => before != null && done.HasValue && done.Value.Changed && of.version == applied,
-                    value => after = value);
+                AddDraftQualityPhases(job, "after", of, check, scene,
+                    () => Current() && of.version == applied && before != null && done.HasValue && done.Value.Changed, value => after = value);
             job.Then((outcome, error) =>
             {
                 // A bake that ended meanwhile, or another scene, dropped what was shown: nothing of this job is shown over it.
-                if (forgotten != refinementsForgotten)
+                if (!Current())
                     return;
                 if (outcome == UiJobOutcome.Failed)
                     bakedError = "Refinement: " + error?.Message;
                 if (!done.HasValue)
                     return;
                 refined = done.Value.Summary();
-                refinedBefore = after != null ? before : null;
-                refinedAfter = after;
+                // An edit after applying the plan, even while quality ran, makes the comparison one of other probes.
+                bool compared = after != null && of.version == applied;
+                refinedBefore = compared ? before : null;
+                refinedAfter = compared ? after : null;
                 Repaint();
             });
             StartBakeCheck(job, "The refinement could not start.");
@@ -132,25 +136,33 @@ namespace SashaRX.UnityMeshLab
         // Geometry inside which a probe stands: a collider at its place, and the rendered geometry of the last Calculate where
         // there is one (a model with no collider holds a probe as well). The gaps are the ones at the thresholds set now, of the
         // room chosen if one is. `edited`: the draft changed since the job started, so the measure before is of other probes.
-        IEnumerator<float> RefineSteps(ProbeDraft of, int version, PredictionRun run, ProbeGeometryIndex geometry, Action edited,
+        IEnumerator<float> RefineSteps(ProbeDraft of, int version, int generation, PredictionRun run, ProbeGeometryIndex geometry, Action edited,
             Action<ProbeBakedRefine.Outcome> take)
         {
+            if (of == null || !ReferenceEquals(of, draft) || generation != predictionGeneration)
+                yield break;
             if (run != null && run.measuring?.Result != null)
                 TakePrediction(run);
             // Another draft loaded meanwhile: the refinement was asked for the one that was there.
-            if (!ReferenceEquals(of, draft) || prediction == null || predictionDarkKinds == null)
+            if (prediction == null || predictionDarkKinds == null)
                 yield break;
+            var measurement = prediction;
+            bool Current() => of != null && ReferenceEquals(of, draft) && generation == predictionGeneration && ReferenceEquals(measurement, prediction);
             yield return 0f;
+            if (!Current())
+                yield break;
             if (gaps == null || PredictionThresholdsChanged)
                 JudgePrediction();
             yield return .1f;
-            var measurement = prediction;
+            if (!Current())
+                yield break;
             // Read after the slices above: the window stays live between them, and an edit there is an edit since the job started.
-            int planned = draft.version;
+            int planned = of.version;
             if (planned != version)
                 edited();
-            var at = draft.IndicesAt(measurement.probes.Select(probe => probe.position).ToList());
+            var at = of.IndicesAt(measurement.probes.Select(probe => probe.position).ToList());
             var inCollider = ProbeRun.ColliderTest(draftScene);
+            var path = new ProbeRefinePath(draftScene, geometry);
             var zoneBoxes = DarkZoneBoxes();
             Func<int, bool> inRoom = null;
             if (gapRoom != null)
@@ -159,16 +171,17 @@ namespace SashaRX.UnityMeshLab
                 inRoom = index => measurement.probes[index].room.id == room;
             }
             ProbeBakedRefine.Plan plan = null;
-            var planning = ProbeBakedRefine.MakeSteps(measurement, predictionDarkKinds, draft, at, ShownGaps().ToList(), inRoom,
+            using (var planning = ProbeBakedRefine.MakeSteps(measurement, predictionDarkKinds, of, at, ShownGaps().ToList(), inRoom,
                 place => inCollider(place) || geometry != null && !geometry.IsFree(place, ProbeRun.ClearanceRadius),
-                (from, to) => Walled(from, to) || geometry != null && !geometry.Visible(from, to),
-                place => BakedProbeCheck.RoomAt(place, zoneBoxes).id, null, made => plan = made);
+                path.Blocked, place => BakedProbeCheck.RoomAt(place, zoneBoxes).id, null, made => plan = made, path.ExitBlocked))
+                // MakeSteps holds draft indices across yields: validate before it reads one, not only before applying the plan.
+                while (Current() && of.version == planned && planning.MoveNext())
+                    yield return .1f + planning.Current * .8f;
             // The window stays live between the slices: a draft edited or a bake's findings dropped meanwhile takes no plan made
-            // for what was there, and the plan is not gone on with (it reads the draft by the indices found above).
-            bool Same() => ReferenceEquals(of, draft) && draft.version == planned && ReferenceEquals(measurement, prediction);
-            while (Same() && planning.MoveNext())
-                yield return .1f + planning.Current * .8f;
-            if (!Same())
+            // for what was there.
+            if (!Current())
+                yield break;
+            if (of.version != planned)
             {
                 SetDraftMessage("The draft changed while its refinement was planned: nothing was changed. Refine it again.", true);
                 yield break;
@@ -193,8 +206,5 @@ namespace SashaRX.UnityMeshLab
             return outcome;
         }
 
-        // A collider between two places, looked for both ways: a mesh collider stops a line from its front side only.
-        static bool Walled(Vector3 from, Vector3 to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
-            || Physics.Linecast(to, from, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
     }
 }

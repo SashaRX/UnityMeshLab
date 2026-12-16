@@ -30,6 +30,8 @@ namespace SashaRX.UnityMeshLab
         int[] predictionDraft;
         ProbeDraft predictionDraftOf;
         int predictionDraftVersion = -1;
+        // Clear and a new bake invalidate work already in flight, including its later completion callback.
+        int predictionGeneration;
 
         // What the draft can take from the measurement, read once per layout: the redundant probes that can go at once and
         // the gaps shown that have no probe yet.
@@ -61,12 +63,23 @@ namespace SashaRX.UnityMeshLab
                     Later(MeasurePrediction);
                 if (UiActions.Button("Clear", "Forget the measurement and take its marks off the Scene view", UiRole.Neutral,
                         prediction == null ? "Nothing was measured yet." : null, GUILayout.ExpandWidth(false)))
-                {
-                    prediction = null;
-                    gaps = null;
-                    SceneView.RepaintAll();
-                }
+                    ClearPrediction();
             }
+        }
+
+        void ClearPrediction()
+        {
+            predictionGeneration++;
+            prediction = null;
+            predictionDark = null;
+            predictionDarkKinds = null;
+            gaps = null;
+            gapRoom = null;
+            predictionDraft = null;
+            predictionDraftOf = null;
+            predictionDraftVersion = -1;
+            ForgetRefinement();
+            SceneView.RepaintAll();
         }
 
         // ── The pane ──
@@ -160,6 +173,7 @@ namespace SashaRX.UnityMeshLab
         // What a measurement of the baked probes gives as its job goes: the dark probes with their kind, then the measurement.
         sealed class PredictionRun
         {
+            public int generation;
             public Dictionary<int, BakedProbeCheck.Darkness> dark;
             public ProbeBakedPrediction.Measuring measuring;
         }
@@ -180,11 +194,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The measurement's phases at the end of a job: the measurement alone, or the refinement of the draft that starts with it.
-        static PredictionRun AddPredictionPhases(UiJob job, LightProbes probes)
+        PredictionRun AddPredictionPhases(UiJob job, LightProbes probes)
         {
             var positions = probes.positions;
             var baked = probes.bakedProbes;
-            var run = new PredictionRun();
+            var run = new PredictionRun { generation = predictionGeneration };
             Vector4[] occlusion = null;
             int sunChannel = -1;
             int[] indices = null;
@@ -210,6 +224,8 @@ namespace SashaRX.UnityMeshLab
 
         void PredictionMeasured(PredictionRun run, UiJobOutcome outcome, System.Exception error)
         {
+            if (run.generation != predictionGeneration)
+                return;
             if (outcome == UiJobOutcome.Failed)
                 bakedError = "Interpolation: " + error.Message;
             // Shown or behind another tab, a measurement that ran through gives its findings: a bake since would have stopped it.
@@ -220,6 +236,8 @@ namespace SashaRX.UnityMeshLab
 
         void TakePrediction(PredictionRun run)
         {
+            if (run.generation != predictionGeneration || run.measuring?.Result == null)
+                return;
             prediction = run.measuring.Result;
             predictionDarkKinds = run.dark;
             predictionDark = new HashSet<int>(run.dark.Keys);

@@ -170,6 +170,50 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AProbeInsideGeometryDoesNotCrossAnotherWallBeforeItsFirstFreeSample()
+        {
+            var measurement = Measurement(new[] { new Vector3(0f, 1f, 0f), new Vector3(2f, 1f, 0f) }, (0, 1));
+            // The starting solid ends at x = .02 and a separate thin wall lies at x = .12. Both fit before the first sample.
+            bool Solid(Vector3 place) => Mathf.Abs(place.x) < .02f || place.x > .11f && place.x < .13f;
+            bool Wall(Vector3 from, Vector3 to) => (from.x - .12f) * (to.x - .12f) < 0f;
+            int exitsChecked = 0;
+            bool ExitBlocked(Vector3 from, Vector3 to)
+            {
+                exitsChecked++;
+                return Wall(from, to);
+            }
+
+            var step = ProbeBakedRefine.PlanDark(measurement, Dark(0), null, Solid, Wall, exitBlocked: ExitBlocked).Single();
+
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.TakenOut, step.act, "being inside the first solid cannot excuse crossing the second");
+            Assert.AreEqual(1, exitsChecked, "check the whole escape segment, even when no sample touched the other wall");
+        }
+
+        [TestCase(.02f, .25f)]
+        [TestCase(.3f, .5f)]
+        [TestCase(1.1f, 1.25f)]
+        public void TheEscapeCheckStillAllowsLeavingTheStartingSolid(float radius, float expectedMove)
+        {
+            var from = new Vector3(0f, 1f, 0f);
+            var measurement = Measurement(new[] { from, new Vector3(3f, 1f, 0f) }, (0, 1));
+            int exitsChecked = 0;
+            bool ExitBlocked(Vector3 start, Vector3 destination)
+            {
+                Assert.AreEqual(from, start);
+                Assert.GreaterOrEqual(destination.x, radius);
+                exitsChecked++;
+                return false;
+            }
+
+            var step = ProbeBakedRefine.PlanDark(measurement, Dark(0), null, place => (place - from).magnitude < radius, Open,
+                exitBlocked: ExitBlocked).Single();
+
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, step.act);
+            Assert.AreEqual(expectedMove, step.to.x, 1e-4f);
+            Assert.AreEqual(1, exitsChecked);
+        }
+
+        [Test]
         public void AMovedProbeKeepsItsDistanceFromProbesTheBakeDoesNotHold()
         {
             // A probe the bake does not hold 0.3 m from the first free place toward the first lit probe.
@@ -193,6 +237,102 @@ namespace SashaRX.UnityMeshLab.Tests
             var past = ProbeBakedRefine.Make(measurement, Dark(0), moved, At(moved, measurement), null, null, Model, Open).dark.Single();
             Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, past.act);
             Assert.AreEqual(5, past.toward, "the place toward the first lit probe is too near where that probe stands now");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AProbeStillMatchedToTheBakeReservesItsCurrentDraftPosition(bool pinned)
+        {
+            var measurement = Measurement(new[] { new Vector3(0f, 1f, 0f), new Vector3(2f, 1f, 0f), new Vector3(.25f, 1f, .51f) }, (0, 1));
+            var draft = Draft(measurement);
+            draft.Move(new[] { 2 }, Vector3.back * .08f);
+            draft.probes[2].pinned = pinned;
+            var at = At(draft, measurement);
+            Assert.AreEqual(2, at[2], "a move smaller than SameSpot remains matched to its baked probe");
+            int version = draft.version;
+            var positions = draft.probes.Select(probe => probe.position).ToArray();
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, at, null, null, Nothing, Open);
+
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Left, plan.dark.Single().act,
+                "the first candidate is .43 m from the current probe, although it was .51 m from its baked position");
+            Assert.IsTrue(plan.Empty);
+            CollectionAssert.AreEqual(positions, draft.probes.Select(probe => probe.position), "planning does not change the draft");
+            Assert.AreEqual(version, draft.version);
+            Assert.AreEqual(pinned, draft.probes[2].pinned);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ADeletedOrMovedAwayBakePositionNoLongerReservesSpace(bool deleted)
+        {
+            var measurement = Measurement(new[] { new Vector3(0f, 1f, 0f), new Vector3(2f, 1f, 0f), new Vector3(.25f, 1f, .1f) }, (0, 1));
+            var draft = Draft(measurement);
+            if (deleted)
+                draft.Delete(new[] { 2 });
+            else
+                draft.Move(new[] { 2 }, new Vector3(5f, 0f, 5f));
+            var at = At(draft, measurement);
+            Assert.AreEqual(-1, at[2]);
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, at, null, null, Nothing, Open);
+
+            var step = plan.dark.Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, step.act, "no live probe occupies the old baked location");
+            Assert.That((step.to - new Vector3(.25f, 1f, 0f)).magnitude, Is.LessThan(1e-4f));
+            var outcome = ProbeBakedRefine.Apply(draft, measurement, at, plan);
+            Assert.AreEqual(1, outcome.moved);
+            AssertSpacing(draft, .5f);
+        }
+
+        [Test]
+        public void APlannedDeletionFreesItsPlaceForTheNextDarkProbe()
+        {
+            var inside = new Vector3(0f, 1f, .2f);
+            var measurement = Measurement(new[] { inside, new Vector3(-.25f, 1f, 0f), new Vector3(2f, 1f, 0f) }, (1, 2));
+            var draft = Draft(measurement);
+            var at = At(draft, measurement);
+            var dark = new Dictionary<int, BakedProbeCheck.Darkness> { [0] = BakedProbeCheck.Darkness.Black, [1] = BakedProbeCheck.Darkness.Black };
+
+            var plan = ProbeBakedRefine.Make(measurement, dark, draft, at, null, null, place => (place - inside).sqrMagnitude < .0025f, Open);
+
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.TakenOut, plan.dark[0].act, "the first dark probe is inside geometry with no lit neighbour");
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, plan.dark[1].act, "the removed probe's position must be freed before planning the second");
+            Assert.That((plan.dark[1].to - new Vector3(0f, 1f, 0f)).magnitude, Is.LessThan(1e-4f));
+            var outcome = ProbeBakedRefine.Apply(draft, measurement, at, plan);
+            Assert.AreEqual(1, outcome.darkTakenOut);
+            Assert.AreEqual(1, outcome.moved);
+            CollectionAssert.Contains(draft.deleted, inside);
+            AssertSpacing(draft, .5f);
+        }
+
+        [Test]
+        public void AMappedDarkProbeMovesAtMostMaxMoveFromItsCurrentDraftPosition()
+        {
+            var measurement = Measurement(new[] { new Vector3(0f, 1f, 0f), new Vector3(4f, 1f, 0f) }, (0, 1));
+            var draft = Draft(measurement);
+            draft.Move(new[] { 0 }, Vector3.left * .09f);
+            var start = draft.probes[0].position;
+            var at = At(draft, measurement);
+            Assert.AreEqual(0, at[0]);
+            var settings = new ProbeBakedRefine.Settings { Step = 1.5f, MaxMove = 1.5f };
+
+            var plan = ProbeBakedRefine.Make(measurement, Dark(0), draft, at, null, null, Nothing, Open, settings: settings);
+
+            var step = plan.dark.Single();
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, step.act);
+            Assert.AreEqual(settings.MaxMove, (step.to - start).magnitude, 1e-4f, "reach is measured from the current draft, not the old bake");
+            ProbeBakedRefine.Apply(draft, measurement, at, plan);
+            Assert.That((draft.probes[0].position - start).magnitude, Is.LessThanOrEqualTo(settings.MaxMove + 1e-4f));
+            AssertSpacing(draft, settings.Spacing);
+        }
+
+        private static void AssertSpacing(ProbeDraft draft, float spacing)
+        {
+            for (int i = 0; i < draft.probes.Count; i++)
+                for (int j = i + 1; j < draft.probes.Count; j++)
+                    Assert.That(Vector3.Distance(draft.probes[i].position, draft.probes[j].position), Is.GreaterThanOrEqualTo(spacing - 1e-4f),
+                        $"draft probes {i} and {j}");
         }
 
         [Test]
@@ -223,6 +363,28 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, steps.Count);
             Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, steps[0].act);
             Assert.AreEqual(ProbeBakedRefine.DarkAct.Left, steps[1].act, "the place it would take is nearer than the spacing to where the first went");
+        }
+
+        [Test]
+        public void TwoMovesReserveTheirDestinationsWhenDraftAndBakeIndicesDiffer()
+        {
+            var measurement = Measurement(new[]
+            {
+                new Vector3(50f, 1f, 0f), new Vector3(-.3f, 1f, 0f), new Vector3(.3f, 1f, 0f), new Vector3(0f, 1f, 4f),
+            }, (1, 3), (2, 3));
+            var draft = Draft(measurement);
+            draft.Delete(new[] { 0 });
+            var at = At(draft, measurement);
+            CollectionAssert.AreEqual(new[] { -1, 0, 1, 2 }, at);
+            var dark = new Dictionary<int, BakedProbeCheck.Darkness> { [1] = BakedProbeCheck.Darkness.Black, [2] = BakedProbeCheck.Darkness.Black };
+
+            var plan = ProbeBakedRefine.Make(measurement, dark, draft, at, null, null, Nothing, Open,
+                settings: new ProbeBakedRefine.Settings { Step = 1f });
+
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Moved, plan.dark[0].act);
+            Assert.AreEqual(ProbeBakedRefine.DarkAct.Left, plan.dark[1].act, "the second move is too close to the first destination");
+            ProbeBakedRefine.Apply(draft, measurement, at, plan);
+            AssertSpacing(draft, .5f);
         }
 
         // A dark probe inside a model, two redundant probes that neighbour each other, a redundant one beside the dark probe, a gap.

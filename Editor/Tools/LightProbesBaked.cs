@@ -161,9 +161,7 @@ namespace SashaRX.UnityMeshLab
         {
             dark = null;
             measured = null;
-            prediction = null;
-            gaps = null;
-            ForgetRefinement();
+            ClearPrediction();
             StopBakeCheck();
         }
 
