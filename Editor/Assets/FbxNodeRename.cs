@@ -896,7 +896,7 @@ namespace SashaRX.UnityMeshLab
             // A positive walk stops at its first use. Keep that object so a removed reference cannot leave a sticky true.
             readonly Dictionary<int, Transform> witnesses = new Dictionary<int, Transform>();
             // Counts whole-scene walks, not incremental checks (also used by the regression tests).
-            internal int sceneWalks;
+            internal int SceneWalks { get; private set; }
             SceneWalk checking;
 
             internal Project(string modelPath) { this.modelPath = modelPath; }
@@ -993,7 +993,10 @@ namespace SashaRX.UnityMeshLab
             internal bool ReadNow(Scene scene)
             {
                 using var check = CheckScene(scene, false);
-                while (check.MoveNext()) { }
+                while (check.MoveNext())
+                {
+                    // Unsliced: each step reads on until the walk is over; only its end result is wanted here.
+                }
                 return scenes.TryGetValue(scene.handle, out bool held) ? held : SceneWalk.Holds(scene, modelPath);
             }
 
@@ -1143,7 +1146,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 // A first walk, structural change, or the loss of the only known use. No repeat walk for property noise.
                 touched.Remove(scene.handle);
-                sceneWalks++;
+                SceneWalks++;
                 using var walk = new SceneWalk(scene, modelPath);
                 using (var read = Read(scene, walk, before, sliced))
                     while (read.MoveNext()) yield return read.Current;

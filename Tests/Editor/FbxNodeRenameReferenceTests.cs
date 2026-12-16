@@ -211,7 +211,7 @@ namespace SashaRX.UnityMeshLab.Tests
             filter.sharedMesh = removedMesh;
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(group);
-            Assert.AreEqual(true, cache.Answer(scene),
+            Assert.That(cache.Answer(scene), Is.True,
                 "The flushed recorded edit must be visible before ObjectChangeEvents publishes on the next update.");
 
             Undo.PerformUndo();
@@ -570,7 +570,7 @@ namespace SashaRX.UnityMeshLab.Tests
             object Call(string name, params object[] args) => type.GetMethod(name, Methods).Invoke(cache, args);
             internal bool? Answer(Scene scene) => (bool?)Call("Answer", scene);
             internal IDisposable Use() => (IDisposable)Call("Use");
-            internal int FullWalks => (int)type.GetField("sceneWalks", Methods).GetValue(cache);
+            internal int FullWalks => (int)type.GetProperty("SceneWalks", Methods).GetValue(cache);
             internal IEnumerator Walk()
             {
                 using var walk = (IEnumerator<float>)Call("CheckScenes");
