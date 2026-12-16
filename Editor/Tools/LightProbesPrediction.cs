@@ -41,7 +41,13 @@ namespace SashaRX.UnityMeshLab
         List<ProbeBakedPrediction.Gap> predictionToAdd = new List<ProbeBakedPrediction.Gap>();
         int predictionMissing;
         // The measurement in the tab's words, made when it is judged.
-        string predictionErrors, predictionVerdicts;
+        string predictionErrors, predictionVerdicts, predictionValues;
+        // The probes by what they hold, for the room and the order chosen: made when either changes, not per event.
+        List<ProbeBakedPrediction.Probe> valueList;
+        object valueListFor;
+        bool valueListMostFirst;
+        int valueListRoom;
+        const int ValuesShown = 8;
         int predictionUndersampled, predictionRedundant;
 
         bool PredictionThresholdsChanged => !Mathf.Approximately(predictionJudgedUndersampled, state.predictUndersampled)
@@ -82,6 +88,8 @@ namespace SashaRX.UnityMeshLab
             predictionDarkKinds = null;
             gaps = null;
             gapRoom = null;
+            valueList = null;
+            valueListFor = null;
             predictionDraft = null;
             predictionDraftOf = null;
             predictionDraftVersion = -1;
@@ -98,6 +106,7 @@ namespace SashaRX.UnityMeshLab
         {
             UiStatus.Note(predictionErrors);
             UiStatus.Note(predictionVerdicts);
+            UiStatus.Note(predictionValues);
             UiStatus.Note(prediction.hasOcclusion ? "Probe occlusion (Shadowmask from Mixed lights) is measured too."
                 : "No varying probe occlusion was found: only the light in the probes is measured.");
             UiStatus.Line(gaps.Count > 0 ? UiState.Warning : UiState.Ok, GapsLine(),
@@ -110,6 +119,53 @@ namespace SashaRX.UnityMeshLab
                 DrawGapRow(gap);
             if (shown.Count > GapsShown)
                 UiStatus.Note($"and {shown.Count - GapsShown} more{(state.showPrediction ? ", all marked in the Scene view" : "")}");
+            DrawProbeValues();
+        }
+
+        // The probes by what they hold: the least first (what a budget takes out first) or the most (what the light of the
+        // place hangs on), a few rows of the room chosen.
+        void DrawProbeValues()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(new GUIContent("Probes by value", "What a probe holds that the others do not predict, 0 to 1: its light, its probe "
+                    + "occlusion and its light's colour, each against its threshold, the largest of the three. A probe on the hull or a dark one has none."),
+                    EditorStyles.miniBoldLabel);
+                UiActions.Chip(ref state.valueMostFirst, "Most first", "Off: the probes that hold the least first. On: the ones that hold the most.");
+                GUILayout.FlexibleSpace();
+            }
+            var list = ValueList();
+            foreach (var probe in list.Take(ValuesShown))
+                DrawValueRow(probe);
+            if (list.Count > ValuesShown)
+                UiStatus.Note($"and {list.Count - ValuesShown} more{(state.showPrediction && state.showProbeValue ? ", all coloured in the Scene view" : "")}");
+        }
+
+        List<ProbeBakedPrediction.Probe> ValueList()
+        {
+            int room = gapRoom?.id ?? -1;
+            if (valueList == null || !ReferenceEquals(valueListFor, gaps) || valueListMostFirst != state.valueMostFirst || valueListRoom != room)
+            {
+                valueList = ProbeBakedPrediction.ByValue(prediction, state.valueMostFirst, probe => gapRoom == null || probe.room.id == gapRoom.Value.id);
+                valueListFor = gaps;
+                valueListMostFirst = state.valueMostFirst;
+                valueListRoom = room;
+            }
+            return valueList;
+        }
+
+        void DrawValueRow(ProbeBakedPrediction.Probe probe)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                string room = gapRoom == null ? probe.room.label + ", " : "";
+                EditorGUILayout.LabelField(new GUIContent($"{room}probe #{probe.index}: value {probe.Value:0.00}",
+                    $"Light the others miss {probe.error:0.000} (of {ProbeBakedPrediction.UndersampledError:0.##}), probe occlusion {probe.occlusionError:0.00} "
+                    + $"(of {ProbeBakedPrediction.UndersampledOcclusion:0.##}), colour {probe.colourError:0.000} (of {ProbeBakedPrediction.ColourLimit:0.##})."),
+                    EditorStyles.miniLabel);
+                if (UiActions.Row("Show", "Frame the probe in the Scene view", UiTheme.RowButtonWidth))
+                    Frame(probe.position);
+            }
         }
 
         // The marks of the measurement in the Scene view: the switch, and while it is on what each colour stands for.
@@ -121,6 +177,16 @@ namespace SashaRX.UnityMeshLab
                     SceneView.RepaintAll();
                 if (!state.showPrediction)
                 {
+                    GUILayout.FlexibleSpace();
+                    return;
+                }
+                if (UiActions.Chip(ref state.showProbeValue, "By value", "Colour every probe by what it holds that the others do not predict, in place of the verdicts"))
+                    SceneView.RepaintAll();
+                if (state.showProbeValue)
+                {
+                    UiStatus.Swatch(ProbePalette.ValueLow, "holds little", "A probe the others predict: its light, probe occlusion and colour are theirs");
+                    UiStatus.Swatch(ProbePalette.ValueHigh, "holds much", "A probe that holds light, a shadow's edge or a colour the others do not give");
+                    UiStatus.Swatch(ProbePalette.Gap, $"a gap {gaps.Count}", "Where a probe is missing: the middle of an edge between probes lit very differently");
                     GUILayout.FlexibleSpace();
                     return;
                 }
@@ -290,6 +356,9 @@ namespace SashaRX.UnityMeshLab
             predictionErrors = $"Prediction error of {MeshValidation.Plural(prediction.probes.Count, Probe, Probes)}: half under "
                 + $"{ProbeBakedPrediction.Percentile(prediction, .5f):0.000}, 90% under {ProbeBakedPrediction.Percentile(prediction, .9f):0.000}, "
                 + $"99% under {ProbeBakedPrediction.Percentile(prediction, .99f):0.000}.";
+            predictionValues = $"Value of the probes (what each holds that the others do not predict, 0 to 1): half under "
+                + $"{ProbeBakedPrediction.ValuePercentile(prediction, .5f):0.00}, 90% under {ProbeBakedPrediction.ValuePercentile(prediction, .9f):0.00}.";
+            valueList = null;
             predictionVerdicts = $"Missing a probe next to {predictionUndersampled}, redundant {predictionRedundant}, kept {Count(ProbeBakedPrediction.Verdict.Kept)}, "
                 + $"on the hull {Count(ProbeBakedPrediction.Verdict.Edge)}, dark {Count(ProbeBakedPrediction.Verdict.Dark)}.";
         }
@@ -436,6 +505,16 @@ namespace SashaRX.UnityMeshLab
             return shownGapList;
         }
 
+        // A probe by what it holds: the colour and the size grow with its value; one with no value (on the hull, dark) is not drawn.
+        static void DrawValueMark(ProbeBakedPrediction.Probe probe)
+        {
+            if (!ProbeBakedPrediction.HasValue(probe))
+                return;
+            float value = probe.Value;
+            Handles.color = ProbePalette.Value(value);
+            Handles.SphereHandleCap(0, probe.position, Quaternion.identity, HandleUtility.GetHandleSize(probe.position) * Mathf.Lerp(.06f, .12f, value), EventType.Repaint);
+        }
+
         IEnumerable<ProbeBakedPrediction.Gap> ShownGaps() => gaps.Where(gap => gapRoom == null || gap.room.id == gapRoom.Value.id);
 
         void DrawPredictionScene()
@@ -446,7 +525,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (gapRoom != null && probe.room.id != gapRoom.Value.id)
                     continue;
-                if (probe.verdict == ProbeBakedPrediction.Verdict.Undersampled)
+                if (state.showProbeValue)
+                    DrawValueMark(probe);
+                else if (probe.verdict == ProbeBakedPrediction.Verdict.Undersampled)
                 {
                     Handles.color = ProbePalette.Undersampled;
                     Handles.SphereHandleCap(0, probe.position, Quaternion.identity, HandleUtility.GetHandleSize(probe.position) * .1f, EventType.Repaint);

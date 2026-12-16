@@ -110,6 +110,8 @@ namespace SashaRX.UnityMeshLab
             public float predictUndersampled = ProbeBakedPrediction.UndersampledError, predictRedundant = ProbeBakedPrediction.RedundantError;
             public float predictGapLength = ProbeBakedPrediction.GapLength;
             public bool showPrediction = true;
+            // The Scene view's marks by what each probe holds (its value) in place of the verdicts; the list's order.
+            public bool showProbeValue, valueMostFirst;
             // The step the tab shows: areas, calculation, draft, after a bake.
             public int step = (int)Step.Calculate;
             // The Scene view's panel: the legend, what is drawn, the next problem place.
