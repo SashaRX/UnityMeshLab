@@ -208,6 +208,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, report.renderers, "Of the two hidden meshes only one is gone from each of the three instances.");
         }
 
+        [Test]
+        public void AMeshFilterAnotherComponentNeedsStaysWhenItsRendererIsRemoved()
+        {
+            var fence = Fence();
+            sceneObjects.Add(fence);
+            var back = Of(fence, "Fence_Back_LOD0");
+            var panel = back.gameObject;
+            var needs = panel.AddComponent<HiddenMeshVariantsNeedsFilter>();
+
+            // Unity logs an error for a filter it refuses to destroy, and an error logged fails the test.
+            int turnedOff = HiddenMeshVariants.Strip(fence, new[] { back });
+
+            Assert.AreEqual(0, turnedOff, "The renderer nothing needs is removed, not turned off.");
+            Assert.IsTrue(panel != null, "The object still holds the script and its filter.");
+            Assert.IsFalse(panel.TryGetComponent<Renderer>(out _), "The renderer is gone.");
+            Assert.IsTrue(needs != null, "The script that needs the filter stays.");
+            Assert.IsTrue(panel.TryGetComponent<MeshFilter>(out _), "A filter a script needs is not destroyed.");
+            CollectionAssert.AreEqual(new[] { "Fence_LOD0", "Fence_Front_LOD0" }, Names(fence.GetComponent<LODGroup>().GetLODs()[0]),
+                "The LODGroup no longer lists the removed renderer.");
+        }
+
         // A fence prefab whose first LOD's back panel carries a script that needs its renderer (HiddenMeshVariantsNeedsRenderer,
         // in the fixtures' assembly: a script of the editor tests' one is not saved with a prefab).
         static GameObject PrefabWithANeededBack(string path)

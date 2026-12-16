@@ -333,20 +333,21 @@ namespace SashaRX.UnityMeshLab
                 if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
                 return false;
             }
-            if (filter != null) UnityEngine.Object.DestroyImmediate(filter);
+            // Its filter goes with it, unless a component beside it needs one: Unity would refuse and log an error.
+            if (filter != null && !NeededByAnother(filter)) UnityEngine.Object.DestroyImmediate(filter);
             // Nothing but its Transform, and nothing under it: the object was the mesh.
             if (go != root && go.transform.childCount == 0 && go.GetComponents<Component>().Length == 1)
                 UnityEngine.Object.DestroyImmediate(go);
             return true;
         }
 
-        // Whether a component beside the renderer declares it needs one of its kind ([RequireComponent]).
-        static bool NeededByAnother(Renderer renderer)
+        // Whether a component beside this one declares it needs one of its kind ([RequireComponent]).
+        static bool NeededByAnother(Component component)
         {
-            var kind = renderer.GetType();
-            foreach (var other in renderer.GetComponents<Component>())
+            var kind = component.GetType();
+            foreach (var other in component.GetComponents<Component>())
             {
-                if (other == null || other == renderer) continue;
+                if (other == null || other == component) continue;
                 foreach (RequireComponent need in other.GetType().GetCustomAttributes(typeof(RequireComponent), true))
                     if (Needs(need.m_Type0, kind) || Needs(need.m_Type1, kind) || Needs(need.m_Type2, kind)) return true;
             }
