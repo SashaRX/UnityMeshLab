@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab
         public string name;
         // A side of a leaf that takes part in the bake (ProbeMovingCentres.Sides), not a centre.
         public bool side;
+        // A centre's object: the box of the renderers it is the centre of (ProbeMovingCentres.Serves).
+        public Bounds box;
     }
 
     // The moving objects of a scene (ProbeSceneRules.centreComponents: a network door, a breakable pane) and the probes each
@@ -93,12 +95,12 @@ namespace SashaRX.UnityMeshLab
             }
             var solid = inBake.Count > 0 ? ProbeRun.ColliderTest(scene) : null;
             var kept = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), spacing);
-            void Add(Vector3 position, string name, bool side)
+            void Add(Vector3 position, string name, bool side, Bounds box = default)
             {
                 if (rules.Areas != null && rules.Areas.InExcludedBox(position) || kept.Near(position))
                     return;
                 kept.Add(position);
-                centres.Add(new ProbeMovingCentre { position = position, name = name, side = side });
+                centres.Add(new ProbeMovingCentre { position = position, name = name, side = side, box = box });
             }
             var parts = new List<(Transform owner, Bounds rest, List<Leaf> leaves)>();
             foreach (var owner in all.Where(whole.ContainsKey))
@@ -137,7 +139,7 @@ namespace SashaRX.UnityMeshLab
                     skipped?.Add($"{name}: the centre of its other renderers is in a leaf that takes part in the bake; the leaf's sides have its probes");
                     continue;
                 }
-                Add(centre, name, false);
+                Add(centre, name, false, rest);
             }
             return centres;
         }
@@ -349,6 +351,19 @@ namespace SashaRX.UnityMeshLab
                 ? $"A side of a leaf of {centre.name}, a moving object lit by the probes: the leaf takes part in the bake and shades a probe inside it"
                 : CentreReason + $"{centre.name}, a moving object lit by the probes",
         };
+
+        // Whether a centre's probe is the light of an object's point: the point is in the box of the centre's own renderers.
+        // A point near the centre is not enough: another object behind a thin wall is near it too.
+        public static bool Serves(ProbeMovingCentre centre, Vector3 point)
+        {
+            if (centre.side)
+                return false;
+            var box = centre.box;
+            box.Expand(ServedMargin * 2f);
+            return box.Contains(point);
+        }
+
+        public const float ServedMargin = .05f;
 
         private const string CentreReason = "The centre of ";
 

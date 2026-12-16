@@ -787,11 +787,11 @@ namespace SashaRX.UnityMeshLab
             var receivers = ProbeQuality.ObjectReceivers(ObjectPoints(), new ProbeBox(box.min, box.max), sources);
             // A moving object with a probe at its centre takes that probe's light where it is sampled: no repair of the layout is
             // spent on it (the probe joins the result after the layout, AddRoomCentres).
-            var own = FiledCentres().Where(filed => !filed.centre.side).Select(filed => filed.centre.position).ToList();
+            // Only the object's own points: one of another object near the centre, behind a thin wall, keeps its checks.
+            var own = FiledCentres().Where(filed => !filed.centre.side).Select(filed => filed.centre).ToList();
             if (own.Count == 0)
                 return receivers;
-            var served = new ProbeOutdoorOptimizer.SpatialSet(own, _settings.MinSpacing);
-            return receivers.Where(receiver => !served.Near(receiver.position)).ToList();
+            return receivers.Where(receiver => !own.Any(centre => ProbeMovingCentres.Serves(centre, receiver.position))).ToList();
         }
 
         // The moving objects' probes of the rooms calculated (ProbeMovingCentres), each under the first of the rooms whose box
@@ -826,6 +826,7 @@ namespace SashaRX.UnityMeshLab
 
         // Where a moving object's probe stands inside its model on purpose (its centre): the whole set's measure does not count
         // these as probes in colliders.
+        private const float KeptCentreNear = .01f;
         private readonly HashSet<Vector3> _insideOnPurpose = new HashSet<Vector3>(ExactVector3Comparer.Instance);
 
         // The moving objects' probes of the rooms calculated (ProbeMovingCentres): the centre of an object that is not baked (a
@@ -892,7 +893,15 @@ namespace SashaRX.UnityMeshLab
             navMesh.AddRange(unwalkable.Where(triangle => triangle.Bounds.Intersects(regionBox)));
             var region = new ProbeBox(scope.Region.min, scope.Region.max);
             // The moving objects over the region and in no room's box: theirs are the open space's; fixed, as the rooms' probes.
-            var centres = (_spaceOnly ? new List<ProbeMovingCentre>() : ProbeMovingCentres.Find(_scene, _rules, _settings?.MinSpacing ?? new ProbeCandidateSettings().MinSpacing))
+            var everyCentre = _spaceOnly ? new List<ProbeMovingCentre>()
+                : ProbeMovingCentres.Find(_scene, _rules, _settings?.MinSpacing ?? new ProbeCandidateSettings().MinSpacing);
+            // The centres among the rooms' probes kept from the draft (rooms not calculated now) stand in their objects on
+            // purpose as well: the whole set's measure counts them as the draft's own measure does.
+            // (A probe is the centre by its place, to a centimetre: the draft's file rounds a position.)
+            foreach (var probe in _roomProbes)
+                if (everyCentre.Any(centre => !centre.side && (centre.position - probe).sqrMagnitude < KeptCentreNear * KeptCentreNear))
+                    _insideOnPurpose.Add(probe);
+            var centres = everyCentre
                 .Where(centre => region.ContainsXZ(centre.position) && (_rules.Areas == null || _rules.Areas.InVolume(centre.position)) && !scope.Interiors.Any(box => box.Contains(centre.position))).ToList();
             _insideOnPurpose.UnionWith(centres.Where(centre => !centre.side).Select(centre => centre.position));
             var fixedProbes = _roomProbes.Concat(centres.Select(centre => centre.position)).Distinct().ToArray();

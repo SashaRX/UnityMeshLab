@@ -24,6 +24,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACentreServesOnlyThePointsOfItsOwnObject()
+        {
+            var centre = new ProbeMovingCentre { position = Origin, name = "Door_Test", box = new Bounds(Origin, new Vector3(1f, 2f, .1f)) };
+            Assert.IsTrue(ProbeMovingCentres.Serves(centre, Origin + new Vector3(.4f, .5f, 0f)));
+            Assert.IsFalse(ProbeMovingCentres.Serves(centre, Origin + new Vector3(0f, 0f, .25f)), "a prop behind the wall the door is in, near its centre");
+            centre.side = true;
+            Assert.IsFalse(ProbeMovingCentres.Serves(centre, Origin));
+        }
+
+        [Test]
         public void ACentreMovedByHandIsNoLongerInItsObjectOnPurpose()
         {
             var candidate = ProbeMovingCentres.Candidate(new ProbeMovingCentre { position = Origin, name = "Door_Test" }, null);
