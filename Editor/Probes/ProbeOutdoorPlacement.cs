@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab
         // triangles); null skips the check. A rejected candidate is kept where a place got the low probe of its pair only.
         // walls: the sources a corner's faces may be (walls, not furniture or props); null: every triangle.
         public static List<ProbeCandidate> Place(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            CancellationToken cancel, out Counts counts, Func<int, bool> walls = null)
+            CancellationToken cancel, out Counts counts, Func<int, bool> walls = null, ProbeSourceFilter casts = null)
         {
             counts = default;
             var columnOf = surface.ColumnOfSpans();
@@ -65,6 +65,7 @@ namespace SashaRX.UnityMeshLab
             float bucket = Mathf.Max(settings.MaxSpacing, settings.EdgeSpacing, 1f);
             var candidates = new List<ProbeCandidate>();
             var placed = new List<ProbeCandidate>();
+            counts.SunEdges += AlongShadows(surface, columnOf, geometry, settings, casts, cancel, candidates, sites, bucket);
             for (int n = 0; n < order.Count; n++)
             {
                 if ((n & 0x3FF) == 0)
@@ -91,6 +92,29 @@ namespace SashaRX.UnityMeshLab
                 Add(ref counts, kind, accepted);
             }
             return candidates;
+        }
+
+        // The probes along the sun's shadow (ProbeShadowEdges), before every other kind: their places are taken for the kinds
+        // after them. casts: what throws the baked sun's shadow (null: every triangle). The number accepted.
+        private static int AlongShadows(ProbeOutdoorSurface surface, int[] columnOf, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
+            ProbeSourceFilter casts, CancellationToken cancel, List<ProbeCandidate> candidates, Dictionary<Vector2Int, List<Site>> sites, float bucket)
+        {
+            if (settings.ShadowEdgeSpacing <= 0f || settings.SunDirection.sqrMagnitude < 1e-6f)
+                return 0;
+            var sun = geometry == null ? null
+                : new ProbeShadowEdges.Sun { geometry = geometry, casts = casts, towards = settings.SunDirection.normalized, reach = settings.SunReach };
+            var placed = new List<ProbeCandidate>();
+            var low = new List<int>();
+            foreach (var crossing in ProbeShadowEdges.Chosen(ProbeShadowEdges.Crossings(surface, columnOf, settings, cancel), settings))
+            {
+                cancel.ThrowIfCancellationRequested();
+                ProbeShadowEdges.Place(surface, columnOf, settings, sun, crossing,
+                    (point, purpose, reason) => Make(point, purpose, reason, geometry, settings, surface), placed, low);
+            }
+            foreach (int span in low)
+                Take(sites, bucket, new Site { position = Position(surface, columnOf, span), side = ProbeOutdoorSurface.Side(surface.Spans[span]) });
+            candidates.AddRange(placed);
+            return placed.Count;
         }
 
         // A pair of probes at each failed point of the check (ProbeOutdoorSurface.MeasurePoints), the worst first, none closer
@@ -194,7 +218,8 @@ namespace SashaRX.UnityMeshLab
         // A probe the budget does not take out unchecked: at a corner, by the way into a room, or a support of a repair.
         internal static bool Pinned(ProbeCandidate probe) => probe.reason != null
             && (probe.reason.StartsWith(OuterCornerPrefix, StringComparison.Ordinal) || probe.reason.StartsWith(InnerCornerPrefix, StringComparison.Ordinal)
-                || probe.reason.StartsWith(EntranceReason, StringComparison.Ordinal) || probe.reason.Contains(SupportMark));
+                || probe.reason.StartsWith(EntranceReason, StringComparison.Ordinal) || probe.reason.Contains(SupportMark)
+                || probe.reason.StartsWith(SunEdgePrefix + ProbeShadowEdges.CornerMark, StringComparison.Ordinal));
 
         // The corners of the walls round the reached ground, read from its columns: at an outer corner a column has open
         // columns of its level on two sides and none on the diagonal between them; at an inner corner it has none on two

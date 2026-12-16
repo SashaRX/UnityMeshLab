@@ -972,7 +972,9 @@ namespace SashaRX.UnityMeshLab
                 var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
                 var sources = snapshot.Sources;
                 var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed,
-                    source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout));
+                    source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout),
+                    // What throws the baked sun's shadow, as MarkSun takes it.
+                    new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves));
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
             _work = work;
@@ -1123,6 +1125,8 @@ namespace SashaRX.UnityMeshLab
                 ? $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
                     + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. "
                 : "The light's changes not looked for. ")
+            + (settings.ShadowEdgeSpacing > 0f ? $"Along the sun's shadow, on both sides of its edge at the probes' two heights: corners {settings.ShadowCornerSpacing:0.#} m "
+                + $"apart, straight runs {settings.ShadowEdgeSpacing:0.#} m. " : "")
             + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
             + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
 

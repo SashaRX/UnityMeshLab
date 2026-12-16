@@ -125,6 +125,14 @@ namespace SashaRX.UnityMeshLab
         // 13 % in two passes (a pair at the middle of the edge or a probe on the crossing did less). One by default: on Level_Plan,
         // after the same rooms, one pass came to 3 054 open-ground probes against two passes' 3 359, and the rooms' places
         // leaking light to 328 of 16 893 against 338. 0: none; none with a budget.
+        // Before the rounds, pairs along the edge of the sun's shadow (ProbeShadowEdges): a probe on each side of the edge,
+        // ShadowEdgeSide off it, low and over the player's head, each at the edge as it stands at that height; the corners of
+        // the shadow's outline first, ShadowCornerSpacing apart, the straight runs ShadowEdgeSpacing apart. The error's places
+        // alone leave the edge to chance: on Level_Plan (16.12) no probe stood for the edge, 1 256 stood at failing places
+        // scattered beside it. 0: none (the tab turns it on).
+        public float ShadowEdgeSpacing;
+        public float ShadowCornerSpacing = 3f;
+        public float ShadowEdgeSide = .75f;
         public int SunGapRounds = 1;
         public float SunGapLength = 3f;
         public float SunGapSide = .8f;

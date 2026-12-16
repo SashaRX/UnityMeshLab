@@ -500,10 +500,13 @@ namespace SashaRX.UnityMeshLab
             }, "Each round puts a pair of probes at the worst wrong places");
             UiSection.Draw("Open ground: 5 Shadow edges", () =>
             {
+                state.outdoorShadowEdge = Tune("Along the edge, m",
+                    "Before the rounds, probes on both sides of the shadow's edge, low and over the player's head, each at the edge as it stands at that height: "
+                    + "this far apart on a straight run, closer at the corners of the shadow. 0: none", state.outdoorShadowEdge, 0f, 12f);
                 state.outdoorSunGapPasses = Tune("Passes", "0: none", state.outdoorSunGapPasses, 0, 6);
                 state.outdoorSunGapSpacing = Tune("Crossings at least, m", "A crossing this close to one that got a pair gets none. 0: no limit",
                     state.outdoorSunGapSpacing, 0f, 3f);
-            }, "Passes put a pair where an edge between two probes crosses the sun's shadow");
+            }, "Probes along the shadow's edge, then passes put a pair where an edge between two probes crosses the sun's shadow");
             UiSection.Draw("Open ground: 6 Clean-up", () =>
             {
                 state.outdoorPrune = UiFields.Check("Remove unneeded", "Off: every probe the rounds added stays", state.outdoorPrune);
