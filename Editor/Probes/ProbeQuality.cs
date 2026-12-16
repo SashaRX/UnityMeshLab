@@ -148,7 +148,8 @@ namespace SashaRX.UnityMeshLab
                 int[] levels = null;
                 lodSiblings?.TryGetValue(renderer, out levels);
                 var parts = OwnParts(byRenderer, renderer, levels);
-                string group = parts != null && parts.Count > 0 ? GroupKey(sources[parts[0]]) : null;
+                // The first of the object's parts that stands in a group, in the geometry's order: the same from every level.
+                string group = parts?.OrderBy(part => part).Select(part => GroupKey(sources[part])).FirstOrDefault(named => named != null);
                 // A model none of whose levels the geometry holds is still one object: by its LODGroup, not by a level's name.
                 string key = group != null ? "g:" + group : levels != null ? "l:" + levels.Min() : "n:" + name;
                 if (!kept.TryGetValue(key, out var objectPoints))

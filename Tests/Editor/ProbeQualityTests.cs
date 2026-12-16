@@ -142,6 +142,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheLevelsOfOneLodGroupAreOneObjectWhenOnlySomeOfThemStandInAGroup()
+        {
+            var sources = new List<ProbeGeometrySource>
+            {
+                new ProbeGeometrySource { path = "Cover_LOD1", rendererId = 11 },
+                new ProbeGeometrySource { path = "Radiator/Cover_LOD0", rendererId = 10, group = "Radiator", groupSize = 1.2f },
+            };
+            var siblings = new Dictionary<int, int[]> { { 10, new[] { 10, 11 } }, { 11, new[] { 10, 11 } } };
+            var points = new List<(Vector3, int, string)> { (new Vector3(0f, 1f, 0f), 10, "Cover_LOD0"), (new Vector3(0f, 1.01f, 0f), 11, "Cover_LOD1") };
+
+            var receivers = ProbeQuality.ObjectReceivers(points, new ProbeBox(Vector3.one * -5f, Vector3.one * 5f), sources, siblings);
+            Assert.AreEqual(1, receivers.Count, "one model whichever level names the group");
+            CollectionAssert.AreEquivalent(new[] { 0, 1 }, receivers[0].own);
+        }
+
+        [Test]
         public void AnObjectsOwnGeometryIsFoundAgainInAnotherSnapshot()
         {
             // The check of the assembled set reads the scene again: the same renderers stand at other indices there.
