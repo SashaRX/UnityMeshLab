@@ -7,10 +7,6 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    // A script that cannot be without its renderer: Unity refuses to destroy the renderer beside it.
-    [RequireComponent(typeof(MeshRenderer))]
-    public sealed class HiddenMeshVariantsNeedsRenderer : MonoBehaviour { }
-
     // Remove Never Seen (HiddenMeshVariants): the hidden meshes of a prefab's instances are gone in a Prefab Variant named
     // <Prefab>_removeInvisible, its LODGroup listing what is left, and the instances are the variant's. The prefab stays.
     public sealed class HiddenMeshVariantsTests
@@ -212,29 +208,75 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, report.renderers, "Of the two hidden meshes only one is gone from each of the three instances.");
         }
 
-        // The variant as Remove Never Seen saves it when a component needs the first LOD's back panel: the later LOD's one
-        // is gone, the first LOD's stays, turned off and out of its level (or, written by hand, still listed in it).
-        void SaveVariantWithTheBackTurnedOff(bool listedInItsLod)
+        // A fence prefab whose first LOD's back panel carries a script that needs its renderer (HiddenMeshVariantsNeedsRenderer,
+        // in the fixtures' assembly: a script of the editor tests' one is not saved with a prefab).
+        static GameObject PrefabWithANeededBack(string path)
         {
-            var made = Instance();
-            HiddenMeshVariants.Strip(made, new[] { Of(made, "Fence_Back_LOD1") });
-            var back = Of(made, "Fence_Back_LOD0");
-            back.enabled = false;
-            if (!listedInItsLod)
-            {
-                var group = made.GetComponent<LODGroup>();
-                var lods = group.GetLODs();
-                lods[0].renderers = lods[0].renderers.Where(r => r != back).ToArray();
-                group.SetLODs(lods);
-            }
-            PrefabUtility.SaveAsPrefabAsset(made, VariantPath);
-            Object.DestroyImmediate(made);
+            var fence = Fence();
+            fence.transform.Find("Fence_Back_LOD0").gameObject.AddComponent<HiddenMeshVariantsNeedsRenderer>();
+            var saved = PrefabUtility.SaveAsPrefabAsset(fence, path);
+            Object.DestroyImmediate(fence);
+            return saved;
+        }
+
+        GameObject Instance(GameObject of)
+        {
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(of);
+            sceneObjects.Add(go);
+            return go;
+        }
+
+        [Test]
+        public void ANeededRendererIsTurnedOffInTheSavedVariantCountedSoAndTheVariantIsUsedAgain()
+        {
+            var needed = PrefabWithANeededBack(Folder + "/Concrete_Fence_B.prefab");
+            string variantPath = Folder + "/Concrete_Fence_B_removeInvisible.prefab";
+            string numbered = Folder + "/Concrete_Fence_B_removeInvisible_2.prefab";
+            var first = Instance(needed);
+            var second = Instance(needed);
+
+            var report = Remove(Of(first, "Fence_Back_LOD0"), Of(first, "Fence_Back_LOD1"), Of(second, "Fence_Back_LOD0"), Of(second, "Fence_Back_LOD1"));
+
+            Assert.AreEqual(1, report.saved);
+            Assert.AreEqual(1, report.turnedOff);
+            Assert.AreEqual(2, report.instances);
+            Assert.AreEqual(2, report.renderers, "Of the two hidden meshes one is gone from each of the two instances, the other is turned off.");
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath);
+            Assert.IsNotNull(variant);
+            var back = Of(variant, "Fence_Back_LOD0");
+            Assert.IsTrue(back != null, "A renderer a script needs stays in the variant.");
+            Assert.IsFalse(back.enabled, "It is turned off there.");
+            Assert.IsFalse(variant.transform.Find("Fence_Back_LOD1").TryGetComponent<Renderer>(out _), "The other one is gone.");
+            CollectionAssert.AreEqual(new[] { "Fence_LOD0", "Fence_Front_LOD0" }, Names(variant.GetComponent<LODGroup>().GetLODs()[0]));
+            Assert.IsFalse(Of(first, "Fence_Back_LOD0").enabled, "The instance is the variant's.");
+
+            var third = Instance(needed);
+            var again = Remove(Of(third, "Fence_Back_LOD0"), Of(third, "Fence_Back_LOD1"));
+
+            Assert.AreEqual(0, again.saved, "The same meshes hidden again save no other variant.");
+            Assert.AreEqual(1, again.reused);
+            Assert.AreEqual(1, again.turnedOff);
+            Assert.AreEqual(1, again.renderers);
+            Assert.AreEqual(variantPath, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(third));
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(numbered));
+
+            var fourth = Instance(needed);
+            var other = Remove(Of(fourth, "Fence_Back_LOD1"));
+
+            Assert.AreEqual(1, other.saved, "A variant that turned the first LOD's panel off is not one that keeps it.");
+            Assert.AreEqual(numbered, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(fourth));
+            Assert.IsTrue(Of(fourth, "Fence_Back_LOD0").enabled);
         }
 
         [Test]
         public void AVariantWhoseLodGroupStillListsATurnedOffRendererIsNotUsedAgain()
         {
-            SaveVariantWithTheBackTurnedOff(listedInItsLod: true);
+            // A variant written by hand: the later LOD's back panel gone, the first LOD's turned off but still in its level.
+            var made = Instance();
+            HiddenMeshVariants.Strip(made, new[] { Of(made, "Fence_Back_LOD1") });
+            Of(made, "Fence_Back_LOD0").enabled = false;
+            PrefabUtility.SaveAsPrefabAsset(made, VariantPath);
+            Object.DestroyImmediate(made);
 
             var instance = Instance();
             var report = Remove(Of(instance, "Fence_Back_LOD0"), Of(instance, "Fence_Back_LOD1"));
@@ -242,30 +284,6 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, report.saved, "A level that still lists the panel would show it again: that variant is not this one.");
             Assert.AreEqual(0, report.reused);
             Assert.AreEqual(Folder + "/Concrete_Fence_A_removeInvisible_2.prefab", PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(instance));
-        }
-
-        [Test]
-        public void AVariantThatKeepsARendererTurnedOffIsUsedAgainAndNotForAnotherSet()
-        {
-            SaveVariantWithTheBackTurnedOff(listedInItsLod: false);
-            string numbered = Folder + "/Concrete_Fence_A_removeInvisible_2.prefab";
-
-            var second = Instance();
-            var again = Remove(Of(second, "Fence_Back_LOD0"), Of(second, "Fence_Back_LOD1"));
-
-            Assert.AreEqual(0, again.saved, "The same meshes hidden again save no other variant.");
-            Assert.AreEqual(1, again.reused);
-            Assert.AreEqual(1, again.turnedOff);
-            Assert.AreEqual(1, again.renderers, "Of the two hidden meshes one is gone from the instance, the other is turned off.");
-            Assert.AreEqual(VariantPath, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(second));
-            Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(numbered));
-
-            var third = Instance();
-            var other = Remove(Of(third, "Fence_Back_LOD1"));
-
-            Assert.AreEqual(1, other.saved, "A variant that turned the first LOD's panel off is not one that keeps it.");
-            Assert.AreEqual(numbered, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(third));
-            Assert.IsTrue(Of(third, "Fence_Back_LOD0").enabled);
         }
 
         [TestCase("Fence", "Fence_removeInvisible")]
