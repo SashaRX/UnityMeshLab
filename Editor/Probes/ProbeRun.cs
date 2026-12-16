@@ -1110,10 +1110,23 @@ namespace SashaRX.UnityMeshLab
             yield return FinalPassStage;
             _cancel.Token.ThrowIfCancellationRequested();
             var geometry = check.Geometry;
-            var plan = ProbeFinalPass.Plan(set, solid,
+            var plan = new List<ProbeFinalPass.Change>();
+            // A probe or a close pair a step, each with questions to the colliders and the geometry: the editor gets its frame
+            // back when they have taken a slice of it.
+            using (var planning = ProbeFinalPass.PlanSteps(set, solid,
                 (probe, place) => !solid(place) && geometry.IsFree(place, settings.MinClearance) && !(probe.street && surface != null && surface.InExcluded(place)),
                 (one, other) => ProbeQuality.Wall(geometry, check.Barrier, one, other, null, out _) || ProbeQuality.Wall(geometry, check.Barrier, other, one, null, out _),
-                null, _cancel.Token);
+                null, _cancel.Token, plan))
+            {
+                var slice = System.Diagnostics.Stopwatch.StartNew();
+                while (planning.MoveNext())
+                {
+                    if (slice.Elapsed.TotalSeconds < UiJob.SliceSeconds)
+                        continue;
+                    yield return null;
+                    slice.Restart();
+                }
+            }
             if (plan.Count == 0)
                 yield break;
             var session = new ProbeFinalPass.Session(plan, prepared, quality, check.Receivers);
