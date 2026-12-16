@@ -7,6 +7,10 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
+    // A script that cannot be without its renderer: Unity refuses to destroy the renderer beside it.
+    [RequireComponent(typeof(MeshRenderer))]
+    public sealed class HiddenMeshVariantsNeedsRenderer : MonoBehaviour { }
+
     // Remove Never Seen (HiddenMeshVariants): the hidden meshes of a prefab's instances are gone in a Prefab Variant named
     // <Prefab>_removeInvisible, its LODGroup listing what is left, and the instances are the variant's. The prefab stays.
     public sealed class HiddenMeshVariantsTests
@@ -183,6 +187,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(fence.GetComponent<LODGroup>());
             Assert.AreEqual(0, fence.GetComponentsInChildren<Renderer>(true).Length);
             Assert.IsNotNull(fence.transform.Find("Fence_Back_LOD1/Back collider"), "What is not a mesh stays.");
+        }
+
+        [Test]
+        public void ARendererAnotherComponentNeedsStaysTurnedOffAndIsNotCountedGone()
+        {
+            var fence = Fence();
+            sceneObjects.Add(fence);
+            var back = Of(fence, "Fence_Back_LOD0");
+            back.gameObject.AddComponent<HiddenMeshVariantsNeedsRenderer>();
+
+            int turnedOff = HiddenMeshVariants.Strip(fence, new[] { back, Of(fence, "Fence_Back_LOD1") });
+
+            Assert.AreEqual(1, turnedOff);
+            Assert.IsTrue(back != null, "A renderer a script needs is not destroyed.");
+            Assert.IsFalse(back.enabled, "It is turned off instead.");
+            Assert.IsFalse(fence.transform.Find("Fence_Back_LOD1").TryGetComponent<Renderer>(out _), "The other one is gone.");
+            CollectionAssert.AreEqual(new[] { "Fence_LOD0", "Fence_Front_LOD0" }, Names(fence.GetComponent<LODGroup>().GetLODs()[0]),
+                "Turned off or gone, the LODGroup no longer lists it.");
+
+            var report = new HiddenMeshVariants.Report();
+            report.Swapped(3, 2, turnedOff);
+            Assert.AreEqual(3, report.instances);
+            Assert.AreEqual(3, report.renderers, "Of the two hidden meshes only one is gone from each of the three instances.");
         }
 
         [TestCase("Fence", "Fence_removeInvisible")]
