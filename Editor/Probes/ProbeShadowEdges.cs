@@ -207,11 +207,20 @@ namespace SashaRX.UnityMeshLab
         private static Vector3? At(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, Sun sun, Crossing crossing, bool shaded,
             float floor, float height, out int under)
         {
-            float lean = sun != null ? EdgeAt(sun, crossing, floor + height, Lean(settings, sun, height)) : 0f;
+            // Over each place its own floor: on a slope the edge at a height over the ground is not the edge at one level.
+            float lean = sun != null ? EdgeAt(sun, crossing, Lean(settings, sun, height), at => Over(surface, settings, at, floor, height)) : 0f;
             under = Beside(surface, settings, crossing, shaded, lean);
             var point = surface.ColumnCenter(columnOf[under]);
             point.y = surface.Spans[under].floor + height;
             return sun == null || sun.Shaded(point) == shaded ? point : (Vector3?)null;
+        }
+
+        // A point at a height over the open place under it (over the crossing's floor where there is none).
+        private static Vector3 Over(ProbeOutdoorSurface surface, ProbeOutdoorSettings settings, Vector3 at, float floor, float height)
+        {
+            int column = surface.ColumnAt(at);
+            int span = column < 0 ? -1 : surface.OpenAtLevel(column, floor, settings.LevelGap);
+            return new Vector3(at.x, (span >= 0 ? surface.Spans[span].floor : floor) + height, at.z);
         }
 
         // How far the edge can stand from the marked one at a probe's height: the shadow's side leans as the sun's rays do.
@@ -224,17 +233,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         // How far along the crossing's normal the sun gives way to the shadow at a height, the step nearest to the marked edge
-        // (0: none within reach).
-        private static float EdgeAt(Sun sun, Crossing crossing, float y, float reach)
+        // (0: none within reach). over: a point of the ground at the probe's height over it.
+        private static float EdgeAt(Sun sun, Crossing crossing, float reach, Func<Vector3, Vector3> over)
         {
             float lean = 0f;
             int steps = Mathf.CeilToInt(reach / EdgeStep);
-            var from = new Vector3(crossing.edge.x, y, crossing.edge.z);
             bool found = false;
-            bool before = sun.Shaded(from - crossing.normal * (steps * EdgeStep));
+            bool before = sun.Shaded(over(crossing.edge - crossing.normal * (steps * EdgeStep)));
             for (int i = -steps + 1; i <= steps; i++)
             {
-                bool here = sun.Shaded(from + crossing.normal * (i * EdgeStep));
+                bool here = sun.Shaded(over(crossing.edge + crossing.normal * (i * EdgeStep)));
                 float middle = (i - .5f) * EdgeStep;
                 if (here && !before && (!found || Mathf.Abs(middle) < Mathf.Abs(lean)))
                 {
