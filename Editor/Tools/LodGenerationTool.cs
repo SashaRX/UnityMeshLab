@@ -323,8 +323,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        const string AddByNameTooltip = "Names ending _LOD{N} go to LOD N, the rest of a chain to LOD0; a mesh without LODs stays out of " +
-            "several levels or goes into each (the switch); LODGroups below are replaced, their levels kept. With Undo.";
+        const string AddByNameTooltip = "Names ending _LOD{N} go to LOD N, the rest of a chain to LOD0; a mesh with fewer LODs than the group " +
+            "(none, or a chain that ends early) stays out of it or fills the levels it misses (the switch); LODGroups below are replaced, their levels kept. With Undo.";
 
         // Read once after the selection or the hierarchy changed, never on a repaint.
         void ReadSelection()
@@ -371,12 +371,13 @@ namespace SashaRX.UnityMeshLab
             var selected = foundFor;
             if (selected == null) return;
             bool everyLevel = AddLodGroupOptions.NoLodsInEveryLevel;
-            var lodGroup = LodHierarchy.CreateByName(selected, everyLevel, out int levels, out int removed, out int withoutLods);
+            var lodGroup = LodHierarchy.CreateByName(selected, everyLevel, out int levels, out int removed, out int withoutLods,
+                out int shortChains, out int turnedOff);
             if (lodGroup == null) return;
             Context.Refresh(lodGroup);
             UvtLog.Info($"[LOD Gen] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
                 (removed > 0 ? $", {removed} LODGroup(s) below replaced" : "") +
-                AddLodGroupOptions.Words(withoutLods, everyLevel) + ".");
+                AddLodGroupOptions.Words(withoutLods, shortChains, turnedOff, everyLevel) + ".");
             MarkAllStale();
         }
 

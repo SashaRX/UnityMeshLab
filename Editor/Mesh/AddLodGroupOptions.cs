@@ -1,5 +1,6 @@
-// AddLodGroupOptions.cs — how Add LOD Group (by name) treats a mesh without LOD levels of its own: left out of a group of
-// several levels, or put in every level. One per-user switch (EditorPrefs), shared by UV2 Transfer's Setup and LOD Gen.
+// AddLodGroupOptions.cs — how Add LOD Group (by name) treats a mesh with fewer LOD levels than the group (none at all,
+// or a chain that ends early: Slat_LOD0/1 beside Frame_LOD0/1/2): left out of the group, or its last level carried
+// into every level it misses. One per-user switch (EditorPrefs), shared by UV2 Transfer's Setup and LOD Gen.
 
 using UnityEditor;
 
@@ -10,7 +11,7 @@ namespace SashaRX.UnityMeshLab
         const string PrefKey = "MeshLab.AddLodGroup.NoLodsInEveryLevel";
         static bool read, everyLevel;
 
-        /// <summary>Whether a mesh without LODs goes into every level of a new group (off: it stays out of it).</summary>
+        /// <summary>Whether a mesh with fewer LODs than a new group fills every level it misses (off: it stays out of the group).</summary>
         internal static bool NoLodsInEveryLevel
         {
             get
@@ -26,9 +27,10 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        const string Tooltip = "A mesh without LOD levels of its own (no _LOD{N} suffix, no sibling of its name with one, in no " +
-            "LODGroup below) when the new group has several levels. On: it goes into every level, drawn until the group culls. " +
-            "Off: it stays out of the group, as it is, drawn at every distance.";
+        const string Tooltip = "A mesh with fewer LOD levels than the new group: none of its own (no _LOD{N} suffix, no sibling " +
+            "of its name with one, in no LODGroup below), or a chain that ends early (Slat_LOD0, Slat_LOD1 beside Frame_LOD0…2). " +
+            "On: its last level also goes into every level it misses, drawn until the group culls. Off: it stays out of the " +
+            "group, its first level drawn at every distance and its other levels turned off.";
 
         /// <summary>The switch, drawn beside an Add LOD Group button.</summary>
         internal static void DrawCheck()
@@ -37,8 +39,17 @@ namespace SashaRX.UnityMeshLab
             if (value != NoLodsInEveryLevel) NoLodsInEveryLevel = value;
         }
 
-        /// <summary>The log's words for the meshes without LODs a new group met: "" for none.</summary>
-        internal static string Words(int withoutLods, bool inEveryLevel) => withoutLods == 0 ? ""
-            : $", {withoutLods} mesh(es) without LODs " + (inEveryLevel ? "put in every level" : "left out");
+        /// <summary>The log's words for the meshes with fewer LODs than a new group: "" for none.</summary>
+        internal static string Words(int withoutLods, int shortChains, int turnedOff, bool inEveryLevel)
+        {
+            string words = "";
+            if (withoutLods > 0)
+                words += $", {withoutLods} mesh(es) without LODs " + (inEveryLevel ? "put in every level" : "left out");
+            if (shortChains > 0)
+                words += $", {shortChains} LOD chain(s) shorter than the group " + (inEveryLevel
+                    ? "carried into the levels they miss"
+                    : "left out" + (turnedOff > 0 ? $" ({turnedOff} lower LOD renderer(s) turned off)" : ""));
+            return words;
+        }
     }
 }

@@ -140,20 +140,29 @@ namespace SashaRX.UnityMeshLab
         /// objects left out) into one LODGroup on it: a renderer whose node name carries a
         /// LOD index goes to that level; one without a suffix goes to the levels a LODGroup
         /// below had it in, or to LOD0 when it is the root's own or a sibling of the same
-        /// name carries a LOD suffix (Body beside Body_LOD1). Any other renderer has no LOD
-        /// levels of its own: with more than one level it is never drawn at LOD0 only, but
-        /// put in every level when <paramref name="noLodsInEveryLevel"/>, else left out of the
-        /// group as it stands (<paramref name="withoutLods"/> counts them); with one level it goes in
-        /// that level, whatever its index. One slot per index found (gaps close up) with halving
-        /// transitions; a single level gets 0.01 so it never culls. LODGroups further down
-        /// are removed, one on the root is reused, and the renderers that go in are enabled
-        /// with their objects activated. One Undo step. Null, and nothing changed, when there
-        /// is no renderer.
+        /// name carries a LOD suffix (Body beside Body_LOD1). The renderers of one name without
+        /// its suffix are a chain; any other renderer has no LOD levels of its own. A chain
+        /// shorter than the group (Slat_LOD0/1 beside Frame_LOD0/1/2) and a mesh without LODs
+        /// follow <paramref name="noLodsInEveryLevel"/> alike (<see cref="LodChainLevels.Fill"/>):
+        /// on, its last level goes into every level it misses; off, it stays out of the group,
+        /// its first level drawn at every distance and its other levels turned off
+        /// (<paramref name="withoutLods"/> counts the meshes without LODs). With one level
+        /// everything goes in that level, whatever its index. One slot per index found (gaps
+        /// close up) with halving transitions; a single level gets 0.01 so it never culls.
+        /// LODGroups further down are removed, one on the root is reused, and the renderers
+        /// that go in are enabled with their objects activated. One Undo step. Null, and
+        /// nothing changed, when there is no renderer.
         /// </summary>
         internal static LODGroup CreateByName(GameObject root, bool noLodsInEveryLevel, out int levels, out int removedGroups,
-            out int withoutLods)
+            out int withoutLods) => CreateByName(root, noLodsInEveryLevel, out levels, out removedGroups, out withoutLods, out _, out _);
+
+        /// <inheritdoc cref="CreateByName(GameObject, bool, out int, out int, out int)"/>
+        /// <param name="shortChains">LOD chains shorter than the group (meshes without LODs not counted).</param>
+        /// <param name="turnedOff">Renderers of short chains left out that were turned off.</param>
+        internal static LODGroup CreateByName(GameObject root, bool noLodsInEveryLevel, out int levels, out int removedGroups,
+            out int withoutLods, out int shortChains, out int turnedOff)
         {
-            levels = removedGroups = withoutLods = 0;
+            levels = removedGroups = withoutLods = shortChains = turnedOff = 0;
             if (root == null) return null;
             var colSet = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(root.transform));
             var renderers = new List<Renderer>();
@@ -162,6 +171,7 @@ namespace SashaRX.UnityMeshLab
 
             // The levels a LODGroup below gives a renderer (one it is replaced by keeps them).
             var nestedLevels = new Dictionary<Renderer, List<int>>();
+            var nestedGroup = new Dictionary<Renderer, LODGroup>();
             foreach (var nested in root.GetComponentsInChildren<LODGroup>(true))
             {
                 if (nested.gameObject == root) continue;
@@ -170,46 +180,51 @@ namespace SashaRX.UnityMeshLab
                     foreach (var r in nestedLods[i].renderers)
                     {
                         if (r == null) continue;
-                        if (!nestedLevels.TryGetValue(r, out var at)) nestedLevels[r] = at = new List<int>();
+                        if (!nestedLevels.TryGetValue(r, out var at)) { nestedLevels[r] = at = new List<int>(); nestedGroup[r] = nested; }
                         if (!at.Contains(i)) at.Add(i);
                     }
             }
             // Names of LOD chains by parent: an unsuffixed Body beside Body_LOD1 is its LOD0.
-            var chains = new HashSet<(Transform, string)>();
+            var named = new HashSet<(Transform, string)>();
             foreach (var r in renderers)
                 if (r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out _))
-                    chains.Add((r.transform.parent, MeshNaming.GroupKey(r.gameObject.name)));
+                    named.Add((r.transform.parent, MeshNaming.GroupKey(r.gameObject.name)));
 
-            var byIndex = new SortedDictionary<int, List<Renderer>>();
+            // Each renderer's chain: its name without the LOD suffix (Slat_LOD0 and both Slat_LOD1 one chain),
+            // or the LODGroup below that placed it; the rest have no LODs.
+            var chains = new List<SortedDictionary<int, List<Renderer>>>();
+            var chainByName = new Dictionary<string, SortedDictionary<int, List<Renderer>>>(StringComparer.OrdinalIgnoreCase);
+            var chainByGroup = new Dictionary<LODGroup, SortedDictionary<int, List<Renderer>>>();
+            SortedDictionary<int, List<Renderer>> NewChain()
+            {
+                var c = new SortedDictionary<int, List<Renderer>>();
+                chains.Add(c);
+                return c;
+            }
+            SortedDictionary<int, List<Renderer>> Chain(string name) =>
+                chainByName.TryGetValue(name ?? "", out var c) ? c : chainByName[name ?? ""] = NewChain();
             var noLods = new List<Renderer>();
             foreach (var r in renderers)
             {
+                string key = MeshNaming.GroupKey(r.gameObject.name);
                 if (r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out int lod))
-                    Add(byIndex, lod, r);
+                    Add(Chain(key), lod, r);
                 else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
-                    foreach (int i in at) Add(byIndex, i, r);
-                else if (r.transform == root.transform || chains.Contains((r.transform.parent, MeshNaming.GroupKey(r.gameObject.name))))
-                    Add(byIndex, 0, r);
+                {
+                    var g = nestedGroup[r];
+                    if (!chainByGroup.TryGetValue(g, out var own)) chainByGroup[g] = own = NewChain();
+                    foreach (int i in at) Add(own, i, r);
+                }
+                else if (r.transform == root.transform || named.Contains((r.transform.parent, key)))
+                    Add(Chain(key), 0, r);
                 else
                     noLods.Add(r);
             }
-            if (byIndex.Count > 1)
-            {
-                withoutLods = noLods.Count;
-                if (noLodsInEveryLevel)
-                {
-                    var indices = new List<int>(byIndex.Keys);
-                    foreach (var r in noLods)
-                        foreach (int i in indices) Add(byIndex, i, r);
-                }
-            }
-            else
-            {
-                // One level: they join it, whatever its index (Body_LOD2 alone stays one level).
-                int only = 0;
-                foreach (int i in byIndex.Keys) only = i;
-                foreach (var r in noLods) Add(byIndex, only, r);
-            }
+            var plan = LodChainLevels.Fill(chains, noLods, noLodsInEveryLevel);
+            var byIndex = plan.levels;
+            withoutLods = plan.withoutLods;
+            shortChains = plan.shortChains - plan.withoutLods;
+            turnedOff = plan.turnedOff.Count;
             if (byIndex.Count == 0) return null;
 
             int undoGroup = Undo.GetCurrentGroup();
@@ -218,6 +233,9 @@ namespace SashaRX.UnityMeshLab
                 if (nested.gameObject != root) { Undo.DestroyObjectImmediate(nested); removedGroups++; }
             foreach (var list in byIndex.Values)
                 foreach (var r in list) Show(r, root.transform);
+            // A short chain left out is drawn as its first level alone, never twice.
+            foreach (var r in plan.turnedOff)
+                if (r.enabled) { Undo.RecordObject(r, "Create LODGroup by name"); r.enabled = false; }
 
             var lods = LodsFromNames(byIndex, keepEmptySlots: false, Transitions.Halving);
             if (lods.Length == 1) lods[0].screenRelativeTransitionHeight = 0.01f;
