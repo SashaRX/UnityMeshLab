@@ -864,7 +864,12 @@ namespace SashaRX.UnityMeshLab
                 else if (again.plan == null || again.plan.Signature() != running.signature)
                     running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
                 // What scenes and prefabs set on the removed nodes as they are now (one saved meanwhile): the rebind drops that.
-                else running.plan.dropped.UnionWith(again.plan.dropped);
+                else
+                {
+                    running.plan.dropped.UnionWith(again.plan.dropped);
+                    // The sidecar's data of a removed mesh saved meanwhile leaves with it too.
+                    running.plan.sidecarDropped.UnionWith(again.plan.sidecarDropped);
+                }
                 running.Commit();
                 took(running.outcome);
             }
