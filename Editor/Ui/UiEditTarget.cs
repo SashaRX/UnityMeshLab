@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab
             if (link.Level == EditLevel.Instance)
                 return !link.PrefabInstance ? "Scene object" : link.Overrides switch
                 {
-                    EditTargetLink.NotCounted or EditTargetLink.CountFailed or 0 => "Instance",
+                    EditTargetLink.NotCounted or EditTargetLink.CountFailed or EditTargetLink.TooLarge or 0 => "Instance",
                     1 => "Instance (1 override)",
                     _ => $"Instance ({link.Overrides} overrides)",
                 };
@@ -99,7 +99,7 @@ namespace SashaRX.UnityMeshLab
             if (link.Level != EditLevel.Instance || !link.PrefabInstance) return link.Name;
             return link.Overrides switch
             {
-                EditTargetLink.NotCounted or EditTargetLink.CountFailed or 0 => link.Name,
+                EditTargetLink.NotCounted or EditTargetLink.CountFailed or EditTargetLink.TooLarge or 0 => link.Name,
                 1 => link.Name + "  (1 override)",
                 _ => $"{link.Name}  ({link.Overrides} overrides)",
             };
@@ -110,9 +110,9 @@ namespace SashaRX.UnityMeshLab
             switch (link.Level)
             {
                 case EditLevel.Instance:
-                    return link.PrefabInstance
-                        ? "The object in its scene. A change here is an override of this instance only: other instances and the prefab keep their values."
-                        : "The object in its scene. It is no prefab instance: a change here is saved with the scene.";
+                    if (!link.PrefabInstance) return "The object in its scene. It is no prefab instance: a change here is saved with the scene.";
+                    return "The object in its scene. A change here is an override of this instance only: other instances and the prefab keep their values."
+                        + (link.Overrides == EditTargetLink.TooLarge ? " Its overrides are not counted: on an instance this large counting them holds the editor." : "");
                 case EditLevel.Prefab:
                     string open = link.OpenInPrefabMode ? " It is open in Prefab Mode: the stage saves it." : "";
                     return (link.Variant

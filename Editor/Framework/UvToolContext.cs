@@ -327,12 +327,13 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The shown instance's overrides are counted again, its levels kept: a property of the shown object changed.
-        /// A count that failed is not tried again (it would only fail and warn once more).
+        /// A count that failed is not tried again (it would only fail and warn once more), nor one of an instance too
+        /// large to count without holding the editor.
         /// </summary>
         internal void RecountEditTargetOverrides()
         {
             var link = editTarget?.Instance;
-            if (link == null || !link.PrefabInstance || link.Overrides == EditTargetLink.CountFailed) return;
+            if (link == null || !link.PrefabInstance || link.Overrides == EditTargetLink.CountFailed || link.Overrides == EditTargetLink.TooLarge) return;
             EditTargetOverrideCount.Stop(link);
             link.Overrides = EditTargetLink.NotCounted;
             EditTargetOverrideCount.Start(link, () => OnEditTargetCounted?.Invoke());

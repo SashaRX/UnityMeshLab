@@ -2249,6 +2249,9 @@ namespace SashaRX.UnityMeshLab
                 "'Save channels only' writes the changed UV sets and vertex colours into the existing file and leaves the rest of it untouched.",
                 "Rebuild", CancelButton, "Save channels only");
             if (choice == 1) { done(false); yield break; }
+            // The answer ends the step: the rebuild's import and export begin in steps of their own, not added to the
+            // step that read the file's tags and waited for the dialog.
+            if (sliced) yield return 0f;
             if (choice == 2) { done(ExportFbxIsolatedCore(sourceFbxPath, entries, FbxChannelWrite.ChannelsOnly, outputFbxPath)); yield break; }
             // A save-as rebuild writes to the path chosen before the save began, never asks for another one.
             bool ok = false;

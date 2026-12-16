@@ -131,6 +131,45 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, truth.aligned);
         }
 
+        [Test]
+        public void AManualFaceTurnedOverInsideItsChartIsExcludedRatherThanCalledClean()
+        {
+            var target = ManualTriangle();
+            // The interior vertex is drawn past the far edge: the face on that edge is turned
+            // over and lies over its neighbours, which keep the chart's direction.
+            target.reference[3] = new Vector2(.5f, .5f);
+            var truth = SyntheticLodReference.Measure(target, target.reference, Atlas, Atlas);
+            Assert.AreEqual(SyntheticLodReference.Truth.FoldedReference, truth.truth[1]);
+            Assert.AreEqual(1, truth.foldedReference);
+            Assert.AreEqual(2, truth.measured);
+            Assert.AreEqual(2, truth.aligned);
+        }
+
+        [Test]
+        public void AMirroredManualChartIsStillMeasured()
+        {
+            var target = ManualTriangle();
+            for (int v = 0; v < target.reference.Length; v++) target.reference[v].x = 1 - target.reference[v].x;
+            var truth = SyntheticLodReference.Measure(target, target.reference, Atlas, Atlas);
+            Assert.AreEqual(0, truth.foldedReference + truth.splitReference);
+            Assert.AreEqual(3, truth.aligned);
+        }
+
+        [Test]
+        public void TheInventoryHasItsOwnOptIn()
+        {
+            string previous = Environment.GetEnvironmentVariable(FurnitureMetricExperiment.InventoryOutput);
+            try {
+                Environment.SetEnvironmentVariable(FurnitureMetricExperiment.InventoryOutput, null);
+                Assert.IsFalse(FurnitureMetricExperiment.InventoryRequested);
+                Environment.SetEnvironmentVariable(FurnitureMetricExperiment.InventoryOutput, " ");
+                Assert.IsFalse(FurnitureMetricExperiment.InventoryRequested);
+                Environment.SetEnvironmentVariable(FurnitureMetricExperiment.InventoryOutput, Path.Combine(Path.GetTempPath(), "review-manifest.json"));
+                Assert.IsTrue(FurnitureMetricExperiment.InventoryRequested);
+            }
+            finally { Environment.SetEnvironmentVariable(FurnitureMetricExperiment.InventoryOutput, previous); }
+        }
+
         [TestCase("missing")]
         [TestCase("constant")]
         [TestCase("nonfinite")]

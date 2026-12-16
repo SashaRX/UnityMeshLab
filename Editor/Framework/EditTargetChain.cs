@@ -69,6 +69,10 @@ namespace SashaRX.UnityMeshLab
         /// not counted again (a new read of the chain, after a change of the scene's objects, tries again).</summary>
         internal const int CountFailed = -2;
 
+        /// <summary>The overrides of an instance too large to count without holding the editor (EditTargetOverrideCount):
+        /// its words leave the number out, and it is not counted again.</summary>
+        internal const int TooLarge = -3;
+
         /// <summary>The level in a word or two: "Scene object", "Prefab instance", "Variant", "Prefab", "Model".</summary>
         internal string Kind
         {
@@ -149,7 +153,7 @@ namespace SashaRX.UnityMeshLab
 
         static string InstanceWords(int overrides) => overrides switch
         {
-            EditTargetLink.NotCounted or EditTargetLink.CountFailed or 0 => "Prefab instance",
+            EditTargetLink.NotCounted or EditTargetLink.CountFailed or EditTargetLink.TooLarge or 0 => "Prefab instance",
             1 => "Prefab instance, 1 override",
             _ => $"Prefab instance, {overrides} overrides",
         };

@@ -211,6 +211,11 @@ namespace SashaRX.UnityMeshLab
         public float CornerReach = 2f;
         public float MinCornerFace = 1.5f;
 
+        // After the whole set's measure, the final pass over it (ProbeFinalPass): a probe closer than 0.6 m to another of
+        // another part of the set, in sight, is merged into it, a probe in a collider is moved out, and whatever makes a place
+        // that passed fail is taken back.
+        public bool FinalPass = true;
+
         public ProbeOutdoorSettings Copy() => (ProbeOutdoorSettings)MemberwiseClone();
     }
 
