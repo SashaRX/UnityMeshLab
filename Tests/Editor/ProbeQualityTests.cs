@@ -106,6 +106,57 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, ProbeQuality.ClosePairs(probes, .6f));
         }
     
+        // The levels of one LODGroup are one object. On Level_Plan a radiator cover's LOD1, lit by the probes, took its light
+        // "from behind a wall" past its own baked LOD0, and a crate's three levels were three objects outside the probes.
+        [Test]
+        public void TheLevelsOfOneLodGroupAreOneObjectWithTheGeometryOfEveryLevel()
+        {
+            var sources = new List<ProbeGeometrySource>
+            {
+                new ProbeGeometrySource { path = "Radiator/Cover_LOD0", rendererId = 10, group = "Radiator", groupSize = 1.2f },
+                new ProbeGeometrySource { path = "Room/Wall", rendererId = 3, group = "Room", groupSize = 8f, architecture = true },
+            };
+            var siblings = new Dictionary<int, int[]>
+            {
+                { 10, new[] { 10, 11, 12 } }, { 11, new[] { 10, 11, 12 } }, { 12, new[] { 10, 11, 12 } },
+                { 20, new[] { 20, 21, 22 } }, { 21, new[] { 20, 21, 22 } }, { 22, new[] { 20, 21, 22 } },
+            };
+            // The radiator's lower levels read the probes (its LOD0 is baked); none of the crate's levels is in the geometry.
+            var points = new List<(Vector3, int, string)>
+            {
+                (new Vector3(0f, 1f, 0f), 11, "Cover_LOD1"), (new Vector3(0f, 1.01f, 0f), 12, "Cover_LOD2"),
+                (new Vector3(3f, .3f, 0f), 20, "Crate_LOD0"), (new Vector3(3f, .3f, .01f), 21, "Crate_LOD1"), (new Vector3(3f, .31f, 0f), 22, "Crate_LOD2"),
+            };
+            var box = new ProbeBox(new Vector3(-5f, -1f, -5f), new Vector3(5f, 4f, 5f));
+
+            var receivers = ProbeQuality.ObjectReceivers(points, box, sources, siblings);
+            Assert.AreEqual(2, receivers.Count, "a model, not its levels");
+            CollectionAssert.AreEquivalent(new[] { 0 }, receivers[0].own, "its LOD0 is its own surface, not a wall");
+            CollectionAssert.AreEquivalent(new[] { 10 }, receivers[0].ownRenderers);
+            CollectionAssert.IsEmpty(receivers[1].own);
+
+            // Without the groups, as before: each level by itself, its own LOD0 a wall.
+            var apart = ProbeQuality.ObjectReceivers(points, box, sources);
+            Assert.AreEqual(5, apart.Count);
+            CollectionAssert.IsEmpty(apart[0].own);
+        }
+
+        [Test]
+        public void TheLevelsOfOneLodGroupAreOneObjectWhenOnlySomeOfThemStandInAGroup()
+        {
+            var sources = new List<ProbeGeometrySource>
+            {
+                new ProbeGeometrySource { path = "Cover_LOD1", rendererId = 11 },
+                new ProbeGeometrySource { path = "Radiator/Cover_LOD0", rendererId = 10, group = "Radiator", groupSize = 1.2f },
+            };
+            var siblings = new Dictionary<int, int[]> { { 10, new[] { 10, 11 } }, { 11, new[] { 10, 11 } } };
+            var points = new List<(Vector3, int, string)> { (new Vector3(0f, 1f, 0f), 10, "Cover_LOD0"), (new Vector3(0f, 1.01f, 0f), 11, "Cover_LOD1") };
+
+            var receivers = ProbeQuality.ObjectReceivers(points, new ProbeBox(Vector3.one * -5f, Vector3.one * 5f), sources, siblings);
+            Assert.AreEqual(1, receivers.Count, "one model whichever level names the group");
+            CollectionAssert.AreEquivalent(new[] { 0, 1 }, receivers[0].own);
+        }
+
         [Test]
         public void AnObjectsOwnGeometryIsFoundAgainInAnotherSnapshot()
         {

@@ -97,16 +97,37 @@ namespace SashaRX.UnityMeshLab
             return found;
         }
 
+        // The renderers of each LODGroup of the scene, by each of them (instance ids): the levels of one model are one object.
+        // A level lit by the probes takes its light inside the model, and the level the geometry holds (most often LOD0, baked
+        // while the lower ones read the probes) is no wall between it and them; three levels are not three objects. Read
+        // once a run on the main thread.
+        public static Dictionary<int, int[]> LodSiblings(Scene scene)
+        {
+            var siblings = new Dictionary<int, int[]>();
+            foreach (var group in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LODGroup>(false)))
+            {
+                var ids = group.GetLODs().Where(level => level.renderers != null).SelectMany(level => level.renderers)
+                    .Where(renderer => renderer != null).Select(renderer => renderer.GetInstanceID()).Distinct().ToArray();
+                if (ids.Length < 2)
+                    continue;
+                foreach (int id in ids)
+                    siblings[id] = ids;
+            }
+            return siblings;
+        }
+
         // The largest group of the geometry taken as one object's own (as ProbeMovingCentres.MaxSize).
         public const float OwnGroupSize = ProbeMovingCentres.MaxSize;
 
         public static List<ProbeReceiver> ObjectReceivers(Scene scene, ProbeBox box, ProbeSceneRules rules, IReadOnlyList<ProbeGeometrySource> sources) =>
-            ObjectReceivers(ObjectPoints(scene, rules), box, sources);
+            ObjectReceivers(ObjectPoints(scene, rules), box, sources, LodSiblings(scene));
 
         // The receivers of the points within the box (in plan, 2 m round it), the points closer than ObjectMerge one, each with
         // the geometry sources of its renderers (indices into `sources`, the list the geometry checked against is built of).
+        // lodSiblings: LodSiblings of the scene; with it a renderer's own geometry is that of every level of its LODGroup, and
+        // the levels of one model are one receiver (null: each renderer by itself).
         public static List<ProbeReceiver> ObjectReceivers(IEnumerable<(Vector3 point, int renderer, string name)> points, ProbeBox box,
-            IReadOnlyList<ProbeGeometrySource> sources)
+            IReadOnlyList<ProbeGeometrySource> sources, IReadOnlyDictionary<int, int[]> lodSiblings = null)
         {
             var byRenderer = new Dictionary<int, List<int>>();
             for (int i = 0; i < sources.Count; i++)
@@ -124,9 +145,13 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Within(point))
                     continue;
-                byRenderer.TryGetValue(renderer, out var parts);
-                string group = parts != null && parts.Count > 0 ? GroupKey(sources[parts[0]]) : null;
-                string key = group != null ? "g:" + group : "n:" + name;
+                int[] levels = null;
+                lodSiblings?.TryGetValue(renderer, out levels);
+                var parts = OwnParts(byRenderer, renderer, levels);
+                // The first of the object's parts that stands in a group, in the geometry's order: the same from every level.
+                string group = parts?.OrderBy(part => part).Select(part => GroupKey(sources[part])).FirstOrDefault(named => named != null);
+                // A model none of whose levels the geometry holds is still one object: by its LODGroup, not by a level's name.
+                string key = group != null ? "g:" + group : levels != null ? "l:" + levels.Min() : "n:" + name;
                 if (!kept.TryGetValue(key, out var objectPoints))
                     kept[key] = objectPoints = (new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), ObjectMerge), new List<ProbeReceiver>());
                 ProbeReceiver receiver;
@@ -146,6 +171,19 @@ namespace SashaRX.UnityMeshLab
             foreach (var receiver in receivers)
                 receiver.ownRenderers = new HashSet<int>(receiver.own.Select(source => sources[source].rendererId));
             return receivers;
+        }
+
+        // The geometry sources of a renderer, and of the other levels of its LODGroup (null: none of them is in the geometry).
+        private static List<int> OwnParts(Dictionary<int, List<int>> byRenderer, int renderer, int[] levels)
+        {
+            byRenderer.TryGetValue(renderer, out var parts);
+            if (levels == null)
+                return parts;
+            var all = parts != null ? new List<int>(parts) : new List<int>();
+            foreach (int level in levels.Where(level => level != renderer))
+                if (byRenderer.TryGetValue(level, out var more))
+                    all.AddRange(more);
+            return all.Count > 0 ? all : null;
         }
 
         // One object of the geometry: its group's name and where its box stands (centimetres), so two windows of one name far
