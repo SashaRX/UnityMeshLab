@@ -155,6 +155,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(ProbeBakedPrediction.ByValue(measurement, of: probe => probe.index == lamp).Select(probe => probe.index), Is.EqualTo(new[] { lamp }));
             Assert.That(ProbeBakedPrediction.ValuePercentile(measurement, 1f), Is.EqualTo(most[0].Value));
             Assert.That(ProbeBakedPrediction.ValuePercentile(measurement, 0f), Is.EqualTo(least[0].Value));
+
+            var unlit = Measure(positions, positions.Select((position, index) => Lit(index == lamp ? 0f : 1f)).ToArray(), dark: new HashSet<int> { lamp });
+            Assert.That(unlit.probes[lamp].verdict, Is.EqualTo(ProbeBakedPrediction.Verdict.Dark));
+            Assert.That(ProbeBakedPrediction.ByValue(unlit), Is.Not.Empty);
+            Assert.That(ProbeBakedPrediction.ByValue(unlit).Select(probe => probe.index), Has.No.Member(lamp), "a dark probe holds nothing to order by");
         }
 
         [Test]
