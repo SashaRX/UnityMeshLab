@@ -991,6 +991,18 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        static string ImportedName(Dictionary<string, string> renamed, string name)
+            => renamed != null && renamed.TryGetValue(name, out string now) ? now : name;
+
+        static void RenameSidecarSync(SidecarSync sync, Dictionary<string, string> meshNames)
+        {
+            if (meshNames.Count == 0) return;
+            foreach (var entry in sync.entries)
+                if (entry != null && meshNames.TryGetValue(entry.meshName, out string renamed)) entry.meshName = renamed;
+            for (int i = 0; i < sync.dropped.Count; i++)
+                if (meshNames.TryGetValue(sync.dropped[i], out string renamed)) sync.dropped[i] = renamed;
+        }
+
         static void ApplySidecarSync(SidecarSync sync)
         {
             if (sync == null) return;
@@ -1920,12 +1932,24 @@ namespace SashaRX.UnityMeshLab
             if (InputsGone(sourceFbxPath, kv.Value)) yield break;
             bool isVariant = !string.IsNullOrEmpty(outputFbxPath)
                 && !string.Equals(outputFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
+            // A source node the write renames (its generated levels group with it): the project's files that may use
+            // the model are read on a worker now, for the rebind after the import.
+            if (!isVariant && plan.nodeRenames != null && plan.refusals.Count == 0)
+            {
+                using (var read = plan.nodeRenames.ReadSteps(sliced, 0.02f))
+                    while (read.MoveNext()) yield return read.Current;
+                FbxSavePhases.Mark("project files");
+                if (InputsGone(sourceFbxPath, kv.Value)) yield break;
+            }
             var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
             RestoreAllPreviews();
             // The source's persistent sidecar, or a variant's written into the project that
             // may already have one of its own.
             string sidecarFbx = SidecarFbxPath(sourceFbxPath, outputFbxPath, isVariant);
             var sidecar = sidecarFbx == null ? null : PrepareSidecarSync(sidecarFbx, kv.Value);
+            // The sidecar's entries (the source's, or the variant's own) take the names the renamed nodes give their
+            // meshes in the written file.
+            if (sidecar != null && plan.nodeRenames != null) RenameSidecarSync(sidecar, plan.nodeRenames.MeshNames);
             if (!isVariant) PrepareStandaloneRelink(sourceFbxPath);
             // The objects beyond this model that show meshes a split or a merge takes out of the
             // file (other scenes' objects, prefab assets): read before the write, bound after it.
@@ -1937,6 +1961,9 @@ namespace SashaRX.UnityMeshLab
             var reshaped = new HashSet<MeshEntry>(kv.Value.Select(p => p.entry)
                 .Where(e => e.fbxMesh != null && plan.reshaped.Any(r => r.name == e.fbxMesh.name)));
             var welds = new Dictionary<MeshEntry, (string name, long id, Mesh result)>();
+            // A source node the save renames to _LOD0 gives its mesh the new name on import: the identities
+            // looked up after it take that name.
+            var renamedMeshes = isVariant ? null : plan.nodeRenames?.MeshNames;
             foreach (var (entry, result) in kv.Value)
             {
                 var source = entry.fbxMesh;
@@ -1944,7 +1971,7 @@ namespace SashaRX.UnityMeshLab
                 bool planned = plan.joins.Contains(source.name) && result.vertexCount < source.vertexCount;
                 if (!planned && !(retry?.Contains(source.name) == true && HoldsWorkingCopy(entry))) continue;
                 AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out string _, out long id);
-                welds.Add(entry, (source.name, id, result));
+                welds.Add(entry, (ImportedName(renamedMeshes, source.name), id, result));
             }
             // Only an edit whose mesh the channel step writes: a name the structure step writes
             // whole (a generated LOD may take it) keeps its channels out of the file.
@@ -1958,6 +1985,13 @@ namespace SashaRX.UnityMeshLab
             var editsLosingVertices = (isVariant ? Enumerable.Empty<MeshEntry>() : superseded.Where(EditChangesFileVertices))
                 .ToDictionary(e => e, e => VerticesAgainst(e.sceneEditMesh, kv.Value.First(p => p.entry == e).resultMesh));
             if (!isVariant) MarkSceneEditsSaved(sourceFbxPath, reshaped.Concat(superseded), _ => true);
+            if (renamedMeshes != null && renamedMeshes.Count > 0)
+                for (int i = 0; i < savedSceneEdits.Count; i++)
+                {
+                    var saved = savedSceneEdits[i];
+                    if (string.Equals(saved.fbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase))
+                        savedSceneEdits[i] = (saved.entry, saved.fbxPath, ImportedName(renamedMeshes, saved.meshName), saved.localId);
+                }
 
             var report = !isVariant && welds.Count > 0 ? new FbxChannelWrite.WeldWriteReport { importAsset = DocumentImporter } : null;
             bool retriedImport = false;

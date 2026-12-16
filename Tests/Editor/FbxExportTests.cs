@@ -184,6 +184,44 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(new Vector3(2, 0, 0), far.GetComponent<MeshFilter>().sharedMesh.vertices[1], "with the scale baked in");
         }
 
+        // CafeTable: LOD Gen's levels beside sources whose nodes have no suffix. Each source is its chain's
+        // LOD0; renumbered without it, the first level would take _LOD0 and every level the next one's place.
+        [Test]
+        public void NormalizeExportTakesAnUnsuffixedSourceAsItsChainsLod0()
+        {
+            var root = Node("CafeTable", null);
+            foreach (string name in new[] { "CafeTable_Leg", "CafeTable_Top", "CafeTable_Leg_LOD1", "CafeTable_Leg_LOD2", "CafeTable_Top_LOD1" })
+                Node(name, root.transform, Quad(name));
+            var sink = new List<Mesh>();
+            var renames = FbxExport.NormalizeExportHierarchy(root, sink);
+            scratch.AddRange(sink);
+            Assert.AreEqual("CafeTable_Leg_LOD0", renames["CafeTable_Leg"]);
+            Assert.AreEqual("CafeTable_Top_LOD0", renames["CafeTable_Top"]);
+            Assert.AreEqual(2, renames.Count, "the generated levels keep their numbers");
+            CollectionAssert.AreEquivalent(new[] { "CafeTable_Leg_LOD0", "CafeTable_Leg_LOD1", "CafeTable_Leg_LOD2", "CafeTable_Top_LOD0", "CafeTable_Top_LOD1" },
+                root.transform.Cast<Transform>().Select(t => t.name));
+        }
+
+        [Test]
+        public void StripCollisionKeepsEverySubmeshOfTheCollisionMesh()
+        {
+            var root = Node("Crate", null);
+            var mesh = new Mesh { name = "Crate_COL" };
+            scratch.Add(mesh);
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward };
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            mesh.SetTriangles(new[] { 0, 2, 3 }, 1);
+            var col = Node("Crate_COL", root.transform, mesh);
+            var sink = new List<Mesh>();
+            FbxExport.StripCollisionMeshes(root, null, sink);
+            scratch.AddRange(sink);
+            var stripped = col.GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreNotSame(mesh, stripped);
+            Assert.AreEqual(2, stripped.subMeshCount);
+            CollectionAssert.AreEqual(new[] { 0, 2, 3 }, stripped.GetTriangles(1));
+        }
+
         [Test]
         public void NormalizeExportKeepsNumericInstancesInSeparateContiguousLodChains()
         {

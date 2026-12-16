@@ -35,6 +35,22 @@ namespace SashaRX.UnityMeshLab.Tests
         /// of the offline comparison on the synthetic shapes (EXPERIMENTS.md); not tuned on furniture.
         /// </summary>
         internal const float GapAllowanceFactor = 2f;
+        /// <summary>
+        /// The least dot of a LOD0 face's normal with a level face's for the two to be one side
+        /// of one surface. Where parts touch (a board's end on another board's side) the nearest
+        /// LOD0 point may lie on the neighbour; under this it is passed over for the nearest
+        /// point that faces the same way. 0.25 is what the offline check used (EXPERIMENTS.md).
+        /// </summary>
+        internal const float FacingNormalDot = .25f;
+        /// <summary>
+        /// The most of the LOD0 match the texture's slide may explain, as a share of the
+        /// lightmap's side: 4 texels at 512, 16 at 2048. A slide of a reduced level that is
+        /// right stays under a texel of a 512 lightmap on nine faces of ten on the furniture of
+        /// the game; a lightmap that followed a mirrored UV0 shell, or a UV0 that was itself
+        /// moved, slides hundreds. Without the limit the remainder takes those for slides that
+        /// explain the mismatch and misses them (EXPERIMENTS.md, the real furniture run of PR 906).
+        /// </summary>
+        internal const float SlideExplainsAtMost = 1f / 128;
 
         /// <summary>
         /// The error each level may make, as a share of LOD0's diagonal. The LOD core takes a
@@ -83,6 +99,11 @@ namespace SashaRX.UnityMeshLab.Tests
             public Vector3[] positions, normals;
             public Vector2[] uv0, reference;
             public int[] triangles, vertexSource;
+            /// <summary>
+            /// An independently reviewed, frozen target atlas, with no invented donor map.
+            /// Only the opt-in furniture experiment sets this for manually authored LODs.
+            /// </summary>
+            public bool independentReference;
             /// <summary>What the LOD core says of the level; null for LOD0 itself.</summary>
             public LodLevel level;
             /// <summary>The error the level made, as a share of LOD0's diagonal.</summary>
@@ -107,6 +128,11 @@ namespace SashaRX.UnityMeshLab.Tests
             public string status, model, group, profile, level, error;
             public string scenario = "baseline", sampleKind = "transfer", injection = "none";
             public string geometry = "unspecified";
+            /// <summary>Optional furniture experiment provenance; absent on older captures.</summary>
+            public string modelHash, sourceMeshHash, targetMeshHash, caseHash, referenceHash;
+            public string family, truthSource, sourceAtlasMode, unityVersion, packageHead;
+            public bool thinPanel, independentUv0;
+            public int requestedResolution;
             public bool diagnosticsAvailable, autoTuneAvailable = true;
             public int injectedFaces;
             public bool[] faceInjected;
@@ -123,6 +149,8 @@ namespace SashaRX.UnityMeshLab.Tests
             public double milliseconds;
             /// <summary>Per face, only when asked for: the distance from the reference, the distance from the nearest LOD0 point's UV2, the face's gap to LOD0 in texels, the truth and the checks raised (a bit per entry of <see cref="checks"/>).</summary>
             public float[] faceTexels, faceProjectionTexels, faceGapTexels;
+            /// <summary>Per face, only when asked for, <see cref="LodMatchSplit"/>: the LOD0 match at the nearest LOD0 point that faces the same way, the gap there, how far the texture itself has slid there in lightmap texels, and what of the match the slide does not explain.</summary>
+            public float[] faceFacingTexels, faceFacingGapTexels, faceSlideTexels, faceRemainderTexels;
             public int[] faceTruth, faceChecks;
             public int fileCount, caseCount, errorCount;
         }
@@ -257,19 +285,22 @@ namespace SashaRX.UnityMeshLab.Tests
         internal static FaceTruth Measure(Case target, Vector2[] uv, int width, int height)
         {
             if (uv == null || uv.Length != target.positions.Length) throw new ArgumentException("One UV per vertex of the target is needed.", nameof(uv));
-            var charts = Charts(target.source.positions, target.source.uv2, target.sourceTriangles, out var winding);
+            if (target.reference == null || target.reference.Length != target.positions.Length)
+                throw new ArgumentException("One frozen reference UV per vertex is needed.", nameof(target));
+            var charts = ReferenceCharts(target, out var winding);
             int faces = target.triangles.Length / 3;
             var result = new FaceTruth { texels = new float[faces], truth = new Truth[faces] };
             double squares = 0;
             int finite = 0;
             for (int f = 0; f < faces; f++) {
                 int a = target.triangles[f * 3], b = target.triangles[f * 3 + 1], c = target.triangles[f * 3 + 2];
-                int chart = charts[target.vertexSource[a]];
-                if (chart != charts[target.vertexSource[b]] || chart != charts[target.vertexSource[c]]) {
+                int chart = charts[a];
+                if (chart != charts[b] || chart != charts[c]) {
                     result.truth[f] = Truth.SplitReference; ++result.splitReference; continue;
                 }
                 double area = SignedArea(target.reference[a], target.reference[b], target.reference[c]);
-                if (area == 0 || winding[chart] == 0 || (area > 0) != (winding[chart] > 0)) {
+                if (area == 0 || double.IsNaN(area) || double.IsInfinity(area)
+                    || (!target.independentReference && (winding[chart] == 0 || (area > 0) != (winding[chart] > 0)))) {
                     result.truth[f] = Truth.FoldedReference; ++result.foldedReference; continue;
                 }
                 float worst = Math.Max(Texels(uv[a], target.reference[a], width, height),
@@ -287,6 +318,21 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             result.rmsTexels = finite > 0 ? (float)Math.Sqrt(squares / finite) : 0;
             return result;
+        }
+
+        /// <summary>
+        /// Chart ids at target vertices. Generated levels use exact source provenance; a
+        /// reviewed manual atlas uses its own frozen chart topology. It never assigns a
+        /// source triangle by the nearest/facing metric being evaluated.
+        /// </summary>
+        internal static int[] ReferenceCharts(Case target, out sbyte[] winding)
+        {
+            if (target.independentReference)
+                return Charts(target.positions, target.reference, target.triangles, out winding);
+            var sourceCharts = Charts(target.source.positions, target.source.uv2, target.sourceTriangles, out winding);
+            var charts = new int[target.positions.Length];
+            for (int v = 0; v < charts.Length; v++) charts[v] = sourceCharts[target.vertexSource[v]];
+            return charts;
         }
 
         /// <summary>
@@ -344,6 +390,131 @@ namespace SashaRX.UnityMeshLab.Tests
                 double allowance = gap * density;
                 gapTexels[f] = double.IsNaN(allowance) || double.IsInfinity(allowance) ? 0 : (float)allowance;
             }
+        }
+
+        /// <summary>The LOD0 match of a face taken apart, a value per face; see <see cref="LodMatchSplit"/>.</summary>
+        internal sealed class MatchSplit
+        {
+            /// <summary>The LOD0 match in texels at the nearest LOD0 point that faces the same way; infinite with no LOD0 surface in reach.</summary>
+            public float[] texels;
+            /// <summary>The face's gap to that LOD0 point in texels of LOD0's lightmap there.</summary>
+            public float[] gapTexels;
+            /// <summary>How far the texture (UV0) on the face stands from LOD0's texture at that point, in texels of LOD0's lightmap; 0 without UV0.</summary>
+            public float[] slideTexels;
+            /// <summary>The part of <see cref="texels"/> the slide does not explain; <see cref="texels"/> itself without UV0.</summary>
+            public float[] remainderTexels;
+        }
+
+        /// <summary>
+        /// The LOD0 match read in two parts, for the two things that raise it on a face that is
+        /// right. Parts that touch: the nearest LOD0 point may lie on the neighbouring part, so
+        /// each of the three points takes the nearest LOD0 point whose face normal has a dot of
+        /// at least <see cref="FacingNormalDot"/> with the level face's (the plain nearest point
+        /// when no such face is in reach). A level whose texture has slid: on a reduced level
+        /// the UV0 at a point is not LOD0's UV0 at the nearest LOD0 point, and a UV2 that
+        /// follows the level's vertices slides along with it. The slide is that UV0 difference
+        /// taken through the hit LOD0 triangle's own UV0 to UV2 map, in texels; the remainder is
+        /// the match with the slide taken off, never more than the match itself. A UV2 that
+        /// moved together with the texture has a slide and no remainder; one that moved alone
+        /// has the remainder. A LOD0 triangle without area in UV0 explains nothing, and no
+        /// slide explains more than <see cref="SlideExplainsAtMost"/> of the lightmap's side:
+        /// the remainder is never under the match less that much.
+        /// </summary>
+        internal static MatchSplit LodMatchSplit(Case target, Vector2[] uv, int width, int height)
+        {
+            var source = target.source;
+            int faces = target.triangles.Length / 3, sourceFaces = target.sourceTriangles.Length / 3;
+            var split = new MatchSplit {
+                texels = new float[faces], gapTexels = new float[faces], slideTexels = new float[faces], remainderTexels = new float[faces]
+            };
+            var bvh = new TriangleBvh(source.positions, target.sourceTriangles);
+            var sourceNormals = new Vector3[sourceFaces];
+            for (int t = 0; t < sourceFaces; t++)
+                sourceNormals[t] = UnitNormal(source.positions[target.sourceTriangles[t * 3]], source.positions[target.sourceTriangles[t * 3 + 1]],
+                    source.positions[target.sourceTriangles[t * 3 + 2]]);
+            Vector3 low = source.positions[0], high = low;
+            foreach (var p in source.positions) { low = Vector3.Min(low, p); high = Vector3.Max(high, p); }
+            float reach = Math.Max(1e-7f, (high - low).magnitude * .01f);
+            bool textured = source.uv0 != null && target.uv0 != null;
+            double slideLimit = SlideExplainsAtMost * Math.Max(width, height);
+            for (int f = 0; f < faces; f++) {
+                int a = target.triangles[f * 3], b = target.triangles[f * 3 + 1], c = target.triangles[f * 3 + 2];
+                Vector3 pa = target.positions[a], pb = target.positions[b], pc = target.positions[c];
+                if (!(Vector3.Cross(pb - pa, pc - pa).sqrMagnitude > 0)) continue;
+                var normal = UnitNormal(pa, pb, pc);
+                double gap = 0, density = 0;
+                for (int sample = 0; sample < 3; sample++) {
+                    float wa = sample == 0 ? .6f : .2f, wb = sample == 1 ? .6f : .2f, wc = sample == 2 ? .6f : .2f;
+                    var point = pa * wa + pb * wb + pc * wc;
+                    var hit = bvh.FindNearestNormalFiltered(point, normal, sourceNormals, FacingNormalDot, reach);
+                    if (hit.triangleIndex < 0) hit = bvh.FindNearest(point, reach);
+                    int t = hit.triangleIndex * 3;
+                    var here = uv[a] * wa + uv[b] * wb + uv[c] * wc;
+                    float distance = float.PositiveInfinity;
+                    int sa = 0, sb = 0, sc = 0;
+                    var expected = Vector2.zero;
+                    if (hit.triangleIndex >= 0) {
+                        sa = target.sourceTriangles[t]; sb = target.sourceTriangles[t + 1]; sc = target.sourceTriangles[t + 2];
+                        expected = source.uv2[sa] * hit.barycentric.x + source.uv2[sb] * hit.barycentric.y + source.uv2[sc] * hit.barycentric.z;
+                        distance = Texels(here, expected, width, height);
+                    }
+                    if (float.IsInfinity(distance)) {
+                        split.texels[f] = split.remainderTexels[f] = float.PositiveInfinity; split.slideTexels[f] = 0; gap = 0;
+                        break;
+                    }
+                    double rest = distance;
+                    if (textured) {
+                        var texture = target.uv0[a] * wa + target.uv0[b] * wb + target.uv0[c] * wc;
+                        var lod0Texture = source.uv0[sa] * hit.barycentric.x + source.uv0[sb] * hit.barycentric.y + source.uv0[sc] * hit.barycentric.z;
+                        if (TextureSlide(source.uv0[sa], source.uv0[sb], source.uv0[sc], source.uv2[sa], source.uv2[sb], source.uv2[sc],
+                                texture, lod0Texture, width, height, out double slideX, out double slideY)) {
+                            double x = ((double)here.x - expected.x) * width - slideX, y = ((double)here.y - expected.y) * height - slideY;
+                            rest = Math.Max(Math.Min(rest, Math.Sqrt(x * x + y * y)), distance - slideLimit);
+                            split.slideTexels[f] = Math.Max(split.slideTexels[f], (float)Math.Sqrt(slideX * slideX + slideY * slideY));
+                        }
+                    }
+                    split.texels[f] = Math.Max(split.texels[f], distance);
+                    split.remainderTexels[f] = Math.Max(split.remainderTexels[f], (float)rest);
+                    gap = Math.Max(gap, Math.Sqrt(Math.Max(0f, hit.distSq)));
+                    density += TexelDensity(source.positions[sa], source.positions[sb], source.positions[sc],
+                        source.uv2[sa], source.uv2[sb], source.uv2[sc], width, height) / 3;
+                }
+                double allowance = gap * density;
+                split.gapTexels[f] = double.IsNaN(allowance) || double.IsInfinity(allowance) ? 0 : (float)allowance;
+            }
+            return split;
+        }
+
+        /// <summary>
+        /// A UV0 step on one LOD0 triangle as the UV2 step it makes there, in texels: the
+        /// triangle's own UV0 to UV2 map applied to <paramref name="texture"/> minus
+        /// <paramref name="lod0Texture"/>. False for a triangle without area in UV0, or a step
+        /// that is not a number.
+        /// </summary>
+        internal static bool TextureSlide(Vector2 ta, Vector2 tb, Vector2 tc, Vector2 la, Vector2 lb, Vector2 lc,
+            Vector2 texture, Vector2 lod0Texture, int width, int height, out double x, out double y)
+        {
+            x = y = 0;
+            double e1x = (double)tb.x - ta.x, e1y = (double)tb.y - ta.y, e2x = (double)tc.x - ta.x, e2y = (double)tc.y - ta.y;
+            double det = e1x * e2y - e1y * e2x;
+            double scale = Math.Sqrt((e1x * e1x + e1y * e1y) * (e2x * e2x + e2y * e2y));
+            if (!(Math.Abs(det) > 1e-9 * scale) || !(scale > 0)) return false;
+            double dx = (double)texture.x - lod0Texture.x, dy = (double)texture.y - lod0Texture.y;
+            double s = (dx * e2y - dy * e2x) / det, t = (e1x * dy - e1y * dx) / det;
+            x = (s * ((double)lb.x - la.x) + t * ((double)lc.x - la.x)) * width;
+            y = (s * ((double)lb.y - la.y) + t * ((double)lc.y - la.y)) * height;
+            if (double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(y) || double.IsInfinity(y)) { x = y = 0; return false; }
+            return true;
+        }
+
+        /// <summary>A triangle's unit normal taken in doubles, so a small triangle keeps one; zero for a triangle without area.</summary>
+        static Vector3 UnitNormal(Vector3 a, Vector3 b, Vector3 c)
+        {
+            double ux = (double)b.x - a.x, uy = (double)b.y - a.y, uz = (double)b.z - a.z;
+            double vx = (double)c.x - a.x, vy = (double)c.y - a.y, vz = (double)c.z - a.z;
+            double x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+            double length = Math.Sqrt(x * x + y * y + z * z);
+            return length > 0 ? new Vector3((float)(x / length), (float)(y / length), (float)(z / length)) : Vector3.zero;
         }
 
         /// <summary>Texels per unit of length on one LOD0 triangle: the root of its lightmap area in texels over its area. 0 for a triangle without area.</summary>
@@ -491,6 +662,7 @@ namespace SashaRX.UnityMeshLab.Tests
             TransferValidator.DetectUv2Overlaps(mesh, uv, validation, result, log: false);
             var quality = TransferUvQuality.Measure(target.positions, target.triangles, uv, Vector2.one, Matrix4x4.identity);
             LodMatch(target, uv, atlasWidth, atlasHeight, out var share, out var projection, out var gap);
+            var split = LodMatchSplit(target, uv, atlasWidth, atlasHeight);
             if (result != null) {
                 row.shellsRejected = result.shellsRejected; row.verticesTransferred = result.verticesTransferred; row.verticesTotal = result.verticesTotal;
                 float coverage = result.verticesTotal > 0 ? (float)result.verticesTransferred / result.verticesTotal : 0;
@@ -506,11 +678,19 @@ namespace SashaRX.UnityMeshLab.Tests
             checks.Add(("lod0-match", Raised(faces, f => share[f] > LodMatchTolerance)));
             checks.Add(("candidate:lod0-match-1-texel", Raised(faces, f => projection[f] > WrongRegionTexels)));
             checks.Add(("candidate:lod0-match-1-texel-gap", Raised(faces, f => OverGapAllowance(projection[f], gap[f]))));
+            checks.Add(("candidate:lod0-match-facing-gap", Raised(faces, f => OverGapAllowance(split.texels[f], split.gapTexels[f]))));
+            checks.Add(("candidate:lod0-remainder-gap", Raised(faces, f => OverGapAllowance(split.remainderTexels[f], split.gapTexels[f]))));
             var unavailable = result == null ? new HashSet<string> { "shell-status", "validator:Stretched" } : null;
             Tally(row, truth, checks, perFace, unavailable);
             if (perFace) {
                 row.faceProjectionTexels = projection; row.faceGapTexels = gap;
-                for (int f = 0; f < faces; f++) if (float.IsInfinity(projection[f])) projection[f] = NotFinite;
+                row.faceFacingTexels = split.texels; row.faceFacingGapTexels = split.gapTexels;
+                row.faceSlideTexels = split.slideTexels; row.faceRemainderTexels = split.remainderTexels;
+                for (int f = 0; f < faces; f++) {
+                    if (float.IsInfinity(projection[f])) projection[f] = NotFinite;
+                    if (float.IsInfinity(split.texels[f])) split.texels[f] = NotFinite;
+                    if (float.IsInfinity(split.remainderTexels[f])) split.remainderTexels[f] = NotFinite;
+                }
             }
             return row;
         }

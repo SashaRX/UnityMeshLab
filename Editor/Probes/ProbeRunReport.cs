@@ -34,8 +34,53 @@ namespace SashaRX.UnityMeshLab
 
         // `settings` is what the run was asked for (null: not known); `scene` the run's scene when it is still open, for the
         // renderers around an unenclosed place (default: left out); `stale` when the scene was changed since the run.
-        public static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene = default, bool stale = false) =>
-            Lines(result, settings, scene, stale, true);
+        public static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene = default, bool stale = false)
+        {
+            var lines = Lines(result, settings, scene, stale, true);
+            // The whole set by the common measure, under the first line (the time and the scene): the numbers a run is compared
+            // with another by come before the thousands of lines of its probes.
+            if (result.Quality != null)
+                lines.InsertRange(1, QualityLines(result.Quality, result.QualityCheck?.Sources));
+            return lines;
+        }
+
+        // How many objects with a problem the whole set's measure lists.
+        public const int QualityListed = 30;
+        public const string QualityTitle = "── the whole set, by the common measure ──";
+
+        // The whole set by the common measure (ProbeQuality): its counts, the player's problem places room by room (most
+        // first) and the objects with a problem, each with the surface before the heaviest probe it sees through a wall.
+        internal static List<string> QualityLines(ProbeQualityReport quality, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            var lines = new List<string>
+            {
+                QualityTitle,
+                $"probes: {quality.Probes}; in colliders {quality.ProbesInColliders}; pairs closer than {ProbeQualityReport.PairDistance:0.#} m: {quality.ClosePairs}",
+                $"places of the player: {quality.Players}; outside the probes {quality.PlayersOutside}{Share(quality.PlayersOutside, quality.Players)}, "
+                    + $"light from behind a wall {quality.PlayersLeaking}{Share(quality.PlayersLeaking, quality.Players)}",
+                $"objects lit by the probes: {quality.Objects}; outside the probes {quality.ObjectsOutside}{Share(quality.ObjectsOutside, quality.Objects)}, "
+                    + $"light from behind a wall {quality.ObjectsLeaking}{Share(quality.ObjectsLeaking, quality.Objects)}",
+            };
+            var rooms = quality.Problems.Where(problem => !problem.receiver.IsObject)
+                .GroupBy(problem => string.IsNullOrEmpty(problem.receiver.zone) ? ProbeResultSummary.NoZone : problem.receiver.zone)
+                .OrderByDescending(room => room.Count()).ThenBy(room => room.Key, StringComparer.Ordinal);
+            foreach (var room in rooms)
+                lines.Add($"places of the player, {room.Key}: outside the probes {room.Count(problem => !problem.inside)}, "
+                    + $"light from behind a wall {room.Count(problem => problem.inside)}");
+            var objects = quality.Problems.Where(problem => problem.receiver.IsObject).OrderByDescending(problem => problem.inside ? problem.leak : float.MaxValue).ToList();
+            foreach (var problem in objects.Take(QualityListed))
+            {
+                string past = sources != null && problem.wall >= 0 && problem.wall < sources.Count ? $", most of it past {sources[problem.wall].path}" : "";
+                lines.Add($"object {problem.receiver.name} at {problem.receiver.position:F2}: "
+                    + (problem.inside ? $"light from behind a wall {problem.leak:0.00}{past}" : "outside the probes"));
+            }
+            if (objects.Count > QualityListed)
+                lines.Add($"and {objects.Count - QualityListed} more objects with a problem");
+            lines.Add("");
+            return lines;
+        }
+
+        static string Share(int part, int whole) => whole > 0 ? $" ({100f * part / whole:0.0} %)" : "";
 
         // `header`: the time, the scene and the stale note; the open space after the rooms goes without them, under the rooms'.
         private static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene, bool stale, bool header)

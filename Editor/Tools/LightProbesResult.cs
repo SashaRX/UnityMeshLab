@@ -46,6 +46,7 @@ namespace SashaRX.UnityMeshLab
             if (SurfaceOf(result) != null)
                 UiSection.Draw("Rooms in the geometry", DrawFoundRooms, FoundRoomsHelp);
             UiSection.Gap();
+            DrawQuality();
             DrawProblems();
             DrawNotes();
             if (DebugUi.Enabled)
@@ -123,6 +124,17 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error($"Light Probes: the report was not written. {e.Message}");
                 SetStatus($"The report was not written: {e.Message}", true);
             }
+        }
+
+        // The whole set by the common measure (ProbeQuality): the numbers one calculation is compared with another by.
+        void DrawQuality()
+        {
+            if (result.Quality == null)
+                return;
+            UiStatus.Line(ProbeResultSummary.QualityClean(result.Quality) ? UiState.Ok : UiState.Warning, ProbeResultSummary.Quality(result.Quality),
+                "One measure for every way of placing the probes: the probes of the rooms and of the open space together, tetrahedralized as Unity will, "
+                + "against the places of the player in the calculated rooms and on the open ground and the objects lit by the probes. Save Report "
+                + "lists the places room by room and the objects.");
         }
 
         // Problem places by room: a line per room and one button that walks the camera through its places.

@@ -466,6 +466,16 @@ share the classes.
 A room's probe is classed by what placed it; an open-space probe by the reason
 written on it (click the probe to read it).
 
+A calculation that reached the open space ends with one measure of the whole
+set, the same for every way of placing probes (`ProbeQuality`): the open space's
+probes and the rooms' beside them, as Unity will tetrahedralize them, against
+the rooms' places of the player, the open ground's and the objects lit by the
+probes. The result panel says it in one line: how many places of the player and
+how many objects are outside the probes or take light from behind a wall, how
+many probes stand in colliders and how many pairs are closer than 0.6 m. Compare
+two calculations by this line, not by the numbers each step counted for itself.
+Rooms calculated alone, without the open space, have no such line.
+
 Click a probe to read why it is there and how it was checked. **Links** draws the
 lines between the probes Unity blends light between, as a `LightProbeGroup` shows
 them. **Hand-placed** compares with the probes under the reference root: a circle
@@ -500,6 +510,10 @@ The notes end with the time of each phase of the run (Unity's tetrahedralization
 the lookup of the tetrahedra, the predictor of thinning, the use points, the
 edges through walls, the rooms' space) and the memory it took.
 
+Under its first line the file has the whole set's measure (see The result): the
+counts, the player's problem places room by room, and up to 30 objects with a
+problem, each with the surface most of its wrong light comes past.
+
 Read it when a room gets odd probes: "not enclosed" lines name the hole and what
 is next to it (a renderer that is inactive, disabled or not read by the run is
 the usual cause), and "opening closed to the player" lines name the collider
@@ -530,6 +544,12 @@ panel says that only duplicates are looked for. **Measure the Draft's Coverage**
 needs the same calculation and runs its own check on the draft: is every place
 the player can be at inside the probes, and is light from behind a wall mixed
 in. It goes by the geometry of that Calculate and adds or removes nothing.
+After a Calculate that reached the open space, the button also measures the
+draft by the whole set's measure (see The result), against the same places,
+objects and walls, and shows the draft's line over the calculation's own: this
+is how an edited draft, or one calculated room by room, compares with the
+calculation. That measure runs as the tab's job and is of the probes as they
+were at the press: edit the draft and it is gone.
 
 ### Write
 

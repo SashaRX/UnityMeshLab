@@ -14,7 +14,7 @@ Editor/Core/Ui/UiJob.cs | block-wait | 1 | UiJob.Wait reads the worker's result 
 Editor/Framework/PreviewWork.cs | block-wait | 1 | Read after IsCompleted: the preview task has ended.
 Editor/Framework/UvCanvasView.cs | block-wait | 1 | Read after IsCompleted: the preview task has ended.
 Editor/Probes/ProbeOutdoorOptimizer.cs | block-wait | 4 | Each read after a sliced loop of `while (!task.IsCompleted) yield`.
-Editor/Probes/ProbeRun.cs | block-wait | 4 | Each read after a sliced loop of `while (!work.IsCompleted) yield`.
+Editor/Probes/ProbeRun.cs | block-wait | 5 | Each read after a sliced loop of `while (!work.IsCompleted) yield`.
 Editor/Textures/TextureChannelPackerPanel.cs | block-wait | 2 | Read in TickSave after IsCompleted of the save and import tasks.
 Editor/Textures/TexturePackingLoad.cs | block-wait | 4 | Each read after IsCompleted.
 Editor/Textures/TexturePackingImports.cs | block-wait | 2 | FinishTransaction reads a completed verification; Drain runs on domain reload/quit, already blocking.

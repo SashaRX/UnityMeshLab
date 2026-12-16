@@ -51,6 +51,14 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed,
             ICollection<long> dropped, List<string> droppedWords)
+            => Apply(guid, moved, failed, dropped, droppedWords, null, null);
+
+        /// <summary>
+        /// As above, leaving the files in <paramref name="skip"/> as they are (a loaded scene whose file must not be
+        /// reloaded over its unsaved changes); those that would have changed go to <paramref name="skipped"/>.
+        /// </summary>
+        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed,
+            ICollection<long> dropped, List<string> droppedWords, ICollection<string> skip, List<string> skipped)
         {
             bool dropping = dropped != null && dropped.Count > 0;
             bool moving = moved != null && moved.Count > 0;
@@ -67,6 +75,9 @@ namespace SashaRX.UnityMeshLab
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var lost = dropping ? DropAll(guid, dropped, moved, files, texts, changed, read) : null;
             if (moving) RebindAll(guid, moved, files, texts, changed, read);
+            if (skip != null)
+                foreach (string file in skip)
+                    if (changed.Remove(file)) skipped?.Add(file);
             return WriteChanged(changed, texts, failed, lost, droppedWords);
         }
 

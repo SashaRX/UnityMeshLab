@@ -251,6 +251,37 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The whole set's measure reads the rooms' places of the player, the open ground's and the objects lit by the probes.
+        [Test]
+        public void TheWholeSetIsMeasuredAtTheRoomsPlacesTheOpenGroundsAndTheObjects()
+        {
+            var rooms = new[] { new ProbeOutdoorOptimizer.Place { position = new Vector3(1f, 1f, 1f), zone = "Area_A" } };
+            var places = new[]
+            {
+                new ProbeOutdoorOptimizer.Place { position = new Vector3(10f, 0f, 0f) },
+                new ProbeOutdoorOptimizer.Place { position = new Vector3(12f, 2f, 0f) },
+                // An object the open space's own check read as a place: the measure takes the objects from their own list.
+                new ProbeOutdoorOptimizer.Place { position = new Vector3(11f, 1f, 0f), user = "Crate" },
+            };
+            var objects = new[]
+            {
+                new ProbeReceiver { position = new Vector3(11f, 1f, 0f), name = "Crate" },
+                new ProbeReceiver { position = new Vector3(11f, -30f, 0f), name = "Parked under the ground" },
+                new ProbeReceiver { position = new Vector3(11f, 50f, 0f), name = "Parked over the ground" },
+            };
+            var settings = new ProbeOutdoorSettings { UsersBelow = 10f, UsersAbove = 40f };
+
+            var receivers = ProbeRun.QualityReceivers(rooms, places, objects, settings);
+            CollectionAssert.AreEqual(new[] { "Area_A", "Open space", "Open space", null }, receivers.Select(receiver => receiver.zone).ToArray());
+            CollectionAssert.AreEqual(new[] { false, false, false, true }, receivers.Select(receiver => receiver.IsObject).ToArray());
+            Assert.AreEqual("Crate", receivers[3].name);
+            Assert.AreEqual(new Vector3(1f, 1f, 1f), receivers[0].position);
+
+            // No place of the ground to go by: every object stays. No objects read: the places alone.
+            Assert.AreEqual(4, ProbeRun.QualityReceivers(rooms, new ProbeOutdoorOptimizer.Place[0], objects, settings).Count);
+            Assert.AreEqual(3, ProbeRun.QualityReceivers(rooms, places, null, settings).Count);
+        }
+
         // Calculate: the rooms, then the open space around them, as one run with one progress and one result of both halves.
         [Test]
         public void ACalculationIsTheRoomsThenTheOpenSpaceAroundThem()
@@ -285,6 +316,25 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(report.Any(line => line.Contains("the open space, calculated after the rooms")), string.Join("\n", report));
                 Assert.IsTrue(report.Any(line => line.StartsWith("rooms: Area_A", System.StringComparison.Ordinal)));
                 Assert.IsTrue(report.Any(line => line.StartsWith("open space", System.StringComparison.Ordinal)));
+
+                // The whole set by the common measure: taken once, at the end of the open space, on the probes of both halves
+                // against the rooms' places of the player and the open ground's.
+                Assert.IsNotNull(result.Quality);
+                Assert.IsNotNull(result.QualityCheck);
+                Assert.AreSame(result.OpenSpace.Quality, result.Quality);
+                Assert.AreSame(result.OpenSpace.QualityCheck, result.QualityCheck);
+                Assert.IsNull(result.RoomsHalf.Quality, "the rooms alone are not the whole set");
+                Assert.GreaterOrEqual(result.Quality.Probes, 4);
+                Assert.AreEqual(result.QualityCheck.Receivers.Count, result.Quality.Players + result.Quality.Objects);
+                int roomPlaces = result.RoomsHalf.Layout.Points.Count(point => point.name == null);
+                Assert.Greater(roomPlaces, 0);
+                Assert.AreEqual(roomPlaces, result.QualityCheck.Receivers.Count(receiver => !receiver.IsObject && receiver.zone != "Open space"),
+                    "every place of the player in the room");
+                Assert.GreaterOrEqual(result.Quality.Players, roomPlaces);
+                Assert.IsTrue(result.OpenSpace.Layout.Notes.Any(note => note.StartsWith(ProbeResultSummary.WholeSet, System.StringComparison.Ordinal)),
+                    string.Join("\n", result.OpenSpace.Layout.Notes));
+                Assert.AreEqual(ProbeRunReport.QualityTitle, report[1], "the measure leads the saved report, under its first line");
+                StringAssert.StartsWith($"probes: {result.Quality.Probes};", report[2]);
             }
 
             // No room asked for: the open space alone.
@@ -591,6 +641,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(0, result.Layout.Outside, string.Join("; ", result.Layout.Notes));
                 Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("Checked at")));
                 Assert.IsNotEmpty(result.Layout.Notes);
+                // The open space alone is measured by the common measure too: at the places of its ground.
+                Assert.IsNotNull(result.Quality);
+                Assert.IsNotNull(result.QualityCheck);
+                Assert.Greater(result.QualityCheck.Receivers.Count(receiver => !receiver.IsObject && receiver.zone == "Open space"), 200);
+                Assert.AreEqual(result.QualityCheck.Receivers.Count, result.Quality.Players + result.Quality.Objects);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith(ProbeResultSummary.WholeSet, System.StringComparison.Ordinal)));
+                Assert.AreEqual(ProbeRunReport.QualityTitle, ProbeRunReport.Lines(result, null)[1]);
                 StringAssert.StartsWith("Open space: checked only", ProbeResultSummary.Unchecked(result));
                 // Measured nowhere: said as not checked, not as checked at a height and a step.
                 var unmeasured = new ProbeRunResult { Outdoor = new ProbeOutdoorRun { Settings = new ProbeOutdoorSettings() }, Layout = new ProbeLayoutReport() };

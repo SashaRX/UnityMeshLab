@@ -23,10 +23,10 @@ namespace SashaRX.UnityMeshLab.Tests
             yield return "collapse-chart";
             yield return "out-of-bounds";
             if (target.triangles.Length == 0) yield break;
-            var charts = SyntheticLodReference.Charts(target.source.positions, target.source.uv2, target.sourceTriangles, out _);
-            int first = charts[target.vertexSource[target.triangles[0]]];
+            var charts = SyntheticLodReference.ReferenceCharts(target, out _);
+            int first = charts[target.triangles[0]];
             foreach (int v in target.triangles)
-                if (charts[target.vertexSource[v]] != first) { yield return "chart-overlap"; yield break; }
+                if (charts[v] != first) { yield return "chart-overlap"; yield break; }
         }
 
         internal static Vector2[] Inject(SyntheticLodReference.Case target, string injection, int atlasWidth, int atlasHeight)
@@ -38,8 +38,8 @@ namespace SashaRX.UnityMeshLab.Tests
             if (injection == "single-corner-2-texel") {
                 uv[corner] += new Vector2(2f / atlasWidth, 0); return uv;
             }
-            var charts = SyntheticLodReference.Charts(target.source.positions, target.source.uv2, target.sourceTriangles, out _);
-            int selected = charts[target.vertexSource[corner]];
+            var charts = SyntheticLodReference.ReferenceCharts(target, out _);
+            int selected = charts[corner];
             Bounds(target, charts, selected, out var low, out var high);
             Vector2 offset = Vector2.zero;
             switch (injection) {
@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 case "chart-overlap":
                     int other = -1;
                     foreach (int v in target.triangles)
-                        if (charts[target.vertexSource[v]] != selected) { other = charts[target.vertexSource[v]]; break; }
+                        if (charts[v] != selected) { other = charts[v]; break; }
                     if (other < 0) throw new ArgumentException("Overlap control needs two reference charts.", nameof(target));
                     Bounds(target, charts, other, out var otherLow, out var otherHigh);
                     offset = (otherLow + otherHigh - low - high) * .5f;
@@ -61,7 +61,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 default: throw new ArgumentException("Unknown UV2 injection: " + injection, nameof(injection));
             }
             for (int v = 0; v < uv.Length; v++) {
-                if (charts[target.vertexSource[v]] != selected) continue;
+                if (charts[v] != selected) continue;
                 if (injection == "mirror-chart") uv[v] = new Vector2(low.x + high.x - uv[v].x, uv[v].y);
                 else if (injection == "collapse-chart") uv[v] = (low + high) * .5f;
                 else uv[v] += offset;
@@ -74,7 +74,7 @@ namespace SashaRX.UnityMeshLab.Tests
             low = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
             high = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
             foreach (int v in target.triangles) {
-                if (charts[target.vertexSource[v]] != chart) continue;
+                if (charts[v] != chart) continue;
                 low = Vector2.Min(low, target.reference[v]); high = Vector2.Max(high, target.reference[v]);
             }
         }

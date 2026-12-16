@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -126,6 +127,93 @@ namespace SashaRX.UnityMeshLab.Tests
             var again = ProbeLayout.ForMeasure(new[] { point }, second);
             Assert.AreEqual("Kiosk", again[0].name);
             CollectionAssert.AreEquivalent(new[] { 1 }, again[0].own, "The glass at its index in the second snapshot, the wall not.");
+        }
+
+        // A calculation takes the measure in two halves (Unity's tetrahedra and the colliders on the main thread, the receivers
+        // on a worker): they count as the one call does.
+        [Test]
+        public void TheMeasureInTwoHalvesCountsAsTheOneCall()
+        {
+            var rendered = new ProbeTestGeometry(Matrix4x4.identity);
+            int wall = rendered.Source("", true, "Wall", 6f, .2f);
+            rendered.Box(new Vector3(-.1f, -1f, -5f), new Vector3(.1f, 4f, 5f), wall);
+            var geometry = rendered.Build();
+            var barrier = Barrier(rendered.Sources);
+            var settings = new ProbeLayoutSettings();
+            var probes = new List<Vector3>
+            {
+                new Vector3(-1f, 0f, -2f), new Vector3(-1f, 0f, 2f), new Vector3(-1f, 3f, 0f), new Vector3(-4f, 1f, 0f), new Vector3(3f, 1f, 0f),
+            };
+            var receivers = new[]
+            {
+                new ProbeReceiver { position = new Vector3(.5f, 1f, 0f), zone = "right" },
+                new ProbeReceiver { position = new Vector3(20f, 1f, 0f), zone = "far" },
+            };
+            System.Func<Vector3, bool> solid = position => position.x > 2f;
+
+            var whole = ProbeQuality.Measure(probes, receivers, geometry, barrier, settings, UnityEditor.Lightmapping.Tetrahedralize, solid);
+            var prepared = ProbeQuality.Prepare(probes, settings, UnityEditor.Lightmapping.Tetrahedralize, solid);
+            Assert.IsNotNull(prepared.Hull);
+            Assert.AreEqual(1, prepared.ProbesInColliders, "the one past the wall");
+            var halves = ProbeQuality.Evaluate(prepared, receivers, geometry, barrier, settings);
+
+            Assert.AreEqual(5, halves.Probes);
+            Assert.AreEqual(1, halves.ProbesInColliders);
+            Assert.AreEqual(whole.Players, halves.Players);
+            Assert.AreEqual(1, halves.PlayersOutside, "the far one");
+            Assert.AreEqual(1, halves.PlayersLeaking, "the one past the wall");
+            Assert.AreEqual(whole.PlayersOutside, halves.PlayersOutside);
+            Assert.AreEqual(whole.PlayersLeaking, halves.PlayersLeaking);
+            Assert.AreEqual(whole.ProbesInColliders, halves.ProbesInColliders);
+            Assert.AreEqual(whole.ClosePairs, halves.ClosePairs);
+            Assert.AreEqual(whole.Problems.Count, halves.Problems.Count);
+
+            // Fewer than four probes are no tetrahedron: every receiver is outside them.
+            var few = ProbeQuality.Prepare(probes.Take(3).ToList(), settings, UnityEditor.Lightmapping.Tetrahedralize, null);
+            Assert.IsNull(few.Hull);
+            Assert.AreEqual(0, few.ProbesInColliders);
+            Assert.AreEqual(2, ProbeQuality.Evaluate(few, receivers, geometry, barrier, settings).PlayersOutside);
+        }
+
+        [Test]
+        public void ACancelledMeasureStops()
+        {
+            var settings = new ProbeLayoutSettings();
+            var prepared = ProbeQuality.Prepare(new List<Vector3>(), settings, UnityEditor.Lightmapping.Tetrahedralize, null);
+            using (var cancel = new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() =>
+                    ProbeQuality.Evaluate(prepared, new[] { new ProbeReceiver { position = Vector3.zero } }, null, null, settings, cancel.Token));
+                Assert.Throws<System.OperationCanceledException>(() => ProbeQuality.Evaluate(prepared, new ProbeReceiver[0], null, null, settings, cancel.Token),
+                    "with no receiver left to read, before the pairs of probes");
+            }
+        }
+
+        // What separates light for the measure: the separating surfaces, and the fixed furniture leaves the rooms took as walls.
+        [Test]
+        public void TheMeasuresWallsAreTheSeparatingSurfacesAndTheRoomsFixedLeaves()
+        {
+            var sources = new List<ProbeGeometrySource>
+            {
+                new ProbeGeometrySource { path = "Wall", group = "Wall", architecture = true, kind = ProbeGeometryClass.Architecture },
+                new ProbeGeometrySource { path = "Fixed leaf", group = "Fixed", kind = ProbeGeometryClass.Furniture },
+                new ProbeGeometrySource { path = "Leaf that opens", group = "Swinging", kind = ProbeGeometryClass.Furniture, opens = true },
+                new ProbeGeometrySource { path = "Crate", group = "Crate", kind = ProbeGeometryClass.Furniture },
+            };
+            var settings = new ProbeLayoutSettings();
+
+            var withLeaves = ProbeQuality.Barrier(sources, settings, new[] { "Fixed", "Swinging" });
+            Assert.IsTrue(withLeaves.Accepts(0), "architecture");
+            Assert.IsTrue(withLeaves.Accepts(1), "a fixed leaf a room took as its wall");
+            Assert.IsFalse(withLeaves.Accepts(2), "a leaf that opens stays out");
+            Assert.IsFalse(withLeaves.Accepts(3), "furniture that is no leaf");
+            Assert.IsFalse(withLeaves.Accepts(-1));
+            Assert.IsFalse(withLeaves.Accepts(4));
+
+            var bare = ProbeQuality.Barrier(sources, settings);
+            Assert.IsTrue(bare.Accepts(0));
+            Assert.IsFalse(bare.Accepts(1), "no room's leaf: furniture");
         }
     }
 }
