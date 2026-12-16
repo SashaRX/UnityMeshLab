@@ -736,6 +736,17 @@ were gone.
   redundant; a dark probe (see above) is not a change of light, and the probes
   it weighs on by more than a quarter are not called short of a probe.
 
+Every probe the others predict has a **value**, 0 to 1: what it holds that they
+do not give, the largest of its light's error, its probe occlusion's and its
+colour's, each against its threshold. The panel gives the value's median and
+90th percentile and lists the probes of the room chosen by value, the least
+first (what a budget would take out first) or, with **Most first**, the ones
+the light of the place hangs on; **Show** frames a probe. **By value** beside
+**Mark** colours every such probe in the Scene view from blue-grey (holds
+little) to yellow (holds much), larger as it holds more, in place of the
+verdicts' marks. A probe on the hull or a dark one has no value and is not
+drawn then.
+
 The panel gives the error's median, 90th and 99th percentile, so the thresholds
 can be set by the scene's own numbers, and lists the gaps by room. The scene is
 not changed; two buttons change the draft, for the room chosen or every room.

@@ -431,6 +431,26 @@ namespace SashaRX.UnityMeshLab
             return errors[Mathf.Clamp(Mathf.FloorToInt(share * (errors.Count - 1)), 0, errors.Count - 1)];
         }
 
+        // The probes a value is known of (predicted by the others: not on the hull, not dark) in the order of what they hold
+        // (Probe.Value), the least first or the most; of two alike the lower index. `of`: only these (a room's).
+        public static List<Probe> ByValue(Measurement measurement, bool mostFirst = false, Func<Probe, bool> of = null)
+        {
+            var valued = measurement.probes.Where(probe => HasValue(probe) && (of == null || of(probe)));
+            return (mostFirst ? valued.OrderByDescending(probe => probe.Value) : valued.OrderBy(probe => probe.Value)).ThenBy(probe => probe.index).ToList();
+        }
+
+        /// <summary>Whether the others predict the probe, so that what it holds beyond them is known.</summary>
+        public static bool HasValue(Probe probe) => !float.IsPositiveInfinity(probe.error) && probe.verdict != Verdict.Dark;
+
+        // The value under which a share of the valued probes stands.
+        public static float ValuePercentile(Measurement measurement, float share)
+        {
+            var values = measurement.probes.Where(HasValue).Select(probe => probe.Value).OrderBy(value => value).ToList();
+            if (values.Count == 0)
+                return 0f;
+            return values[Mathf.Clamp(Mathf.FloorToInt(share * (values.Count - 1)), 0, values.Count - 1)];
+        }
+
         // The tetrahedron of `neighbours` (any probes) that holds `point` and its barycentric weights, in indices of `positions`.
         // One tetrahedralization per call: for one point (a test's reference), never for every probe (see Measure).
         internal static bool Predict(Vector3[] positions, List<int> neighbours, Vector3 point, ProbeLayout.Tetrahedralizer tetrahedralize,

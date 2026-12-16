@@ -22,6 +22,12 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Redundant = new Color(.6f, .6f, .6f, .8f);
         internal static readonly Color Gap = new Color(.2f, 1f, .3f);
 
+        /// <summary>After a bake: a probe that holds nothing the others do not give, one that holds much, and what is between.</summary>
+        internal static readonly Color ValueLow = new Color(.35f, .45f, .7f, .8f);
+        internal static readonly Color ValueHigh = new Color(1f, .85f, .2f);
+
+        internal static Color Value(float value) => Color.Lerp(ValueLow, ValueHigh, Mathf.Clamp01(value));
+
         /// <summary>The lines Unity blends light along, between the probes.</summary>
         internal static readonly Color Links = new Color(1f, .92f, .4f, .35f);
 
