@@ -792,6 +792,9 @@ namespace SashaRX.UnityMeshLab
         // The points the renderers lit by the probes read them at (ProbeQuality.ObjectPoints), read once a run on the main thread.
         private List<(Vector3 point, int renderer, string name)> _objectPoints;
         private List<(Vector3 point, int renderer, string name)> ObjectPoints() => _objectPoints ??= ProbeQuality.ObjectPoints(_scene, _rules);
+        // The levels of each LODGroup (ProbeQuality.LodSiblings), read once a run on the main thread as the points are.
+        private Dictionary<int, int[]> _lodSiblings;
+        private Dictionary<int, int[]> LodSiblings() => _lodSiblings ??= ProbeQuality.LodSiblings(_scene);
 
         // The objects lit by the probes over a room calculation's selected zones, with their own sources in that calculation's
         // list: the layout serves them as use points (ProbeLayout.Steps).
@@ -803,7 +806,7 @@ namespace SashaRX.UnityMeshLab
             var box = zones[0].bounds;
             foreach (var zone in zones.Skip(1))
                 box.Encapsulate(zone.bounds);
-            var receivers = ProbeQuality.ObjectReceivers(ObjectPoints(), new ProbeBox(box.min, box.max), sources);
+            var receivers = ProbeQuality.ObjectReceivers(ObjectPoints(), new ProbeBox(box.min, box.max), sources, LodSiblings());
             // A moving object with a probe at its centre takes that probe's light where it is sampled: no repair of the layout is
             // spent on it (the probe joins the result after the layout, AddRoomCentres).
             // Only the object's own points: one of another object near the centre, behind a thin wall, keeps its checks.
@@ -1132,7 +1135,7 @@ namespace SashaRX.UnityMeshLab
             Action<ProbeQualityReport, ProbeQualityCheck> whole)
         {
             // The objects lit by the probes: the optimizer's to check when asked for, the whole set's measure's either way.
-            var objects = geometry != null ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources) : null;
+            var objects = geometry != null ? ProbeQuality.ObjectReceivers(ObjectPoints(), surface.Region, sources, LodSiblings()) : null;
             var solid = ColliderTest(_scene);
             var optimizer = new ProbeOutdoorOptimizer(surface, geometry, sources, settings, _tetrahedralize, fixedProbes, _cancel.Token,
                 settings.CheckProbeUsers ? objects : null, _openingProbes, _roomUsePoints, _roomDoorLeaves, _roomProbes)
