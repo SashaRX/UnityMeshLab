@@ -40,6 +40,12 @@ namespace SashaRX.UnityMeshLab
             public float error = float.PositiveInfinity;
             // The largest difference of a probe occlusion channel against the predicted one: 0 when the bake has no probe occlusion.
             public float occlusionError;
+            // The largest difference of its light's colour (the share of red, green and blue in its mean light) against the
+            // predicted one: 0 where either is darker than Floor, a dark place has no colour to tell.
+            public float colourError;
+            // What the probe holds that the others do not predict, 0 to 1 (ProbeWeights.Baked): light, probe occlusion, colour.
+            // 0 on the hull, where nothing predicts it.
+            public float Value => ProbeWeights.Baked(error, UndersampledError, occlusionError, UndersampledOcclusion, colourError, ColourLimit);
             // A probe that predicts it with a weight over a quarter is dark: its error says nothing of the light.
             public bool besideDark;
             public Verdict verdict;
@@ -74,6 +80,8 @@ namespace SashaRX.UnityMeshLab
             public List<int>[] neighbours;
             // Each probe's luminance in Directions.
             public float[][] radiance;
+            // Each probe's light averaged over the sphere, as red, green and blue.
+            public Vector3[] colour;
             public Vector4[] occlusion;
             public bool hasOcclusion;
             // Trusted source metadata only: -1 is unknown. All channels still contribute to the errors and gap scores.
@@ -91,6 +99,10 @@ namespace SashaRX.UnityMeshLab
         public const float UndersampledOcclusion = .5f;
         public const float RedundantOcclusion = .05f;
         public const float GapLength = 3f;
+        // A colour's shares sum to 1: white light against a warm lamp's (about .45 .35 .2) differs by .13. A probe whose colour the
+        // others miss by RedundantColour is seen on a white wall; by ColourLimit it holds another light's colour whole.
+        public const float RedundantColour = .03f;
+        public const float ColourLimit = .15f;
 
         private static readonly Vector3[] Directions = MeshGeometry.SphereDirections(DirectionCount);
 
@@ -150,11 +162,13 @@ namespace SashaRX.UnityMeshLab
                 };
                 int count = positions.Length;
                 measurement.radiance = new float[count][];
+                measurement.colour = new Vector3[count];
                 var colors = new Color[DirectionCount];
                 for (int i = 0; i < count; i++)
                 {
                     baked[i].Evaluate(Directions, colors);
                     measurement.radiance[i] = colors.Select(Luminance).ToArray();
+                    measurement.colour[i] = MeanColour(colors);
                 }
                 yield return 0f;
                 measurement.neighbours = BakedProbeCheck.Neighbours(positions, tetrahedralize);
@@ -171,6 +185,16 @@ namespace SashaRX.UnityMeshLab
                     yield return (b + 1f) / batches.Count;
                 }
                 Result = measurement;
+            }
+
+            // Light averaged over the sphere, a negative lobe of the harmonics taken as none.
+            private static Vector3 MeanColour(Color[] colors)
+            {
+                var sum = Vector3.zero;
+                foreach (var color in colors)
+                    sum += new Vector3(color.r, color.g, color.b);
+                sum /= colors.Length;
+                return new Vector3(Mathf.Max(sum.x, 0f), Mathf.Max(sum.y, 0f), Mathf.Max(sum.z, 0f));
             }
         }
 
@@ -198,6 +222,8 @@ namespace SashaRX.UnityMeshLab
                     var difference = predicted - occlusion[i];
                     probe.occlusionError = Mathf.Max(Mathf.Max(Mathf.Abs(difference.x), Mathf.Abs(difference.y)), Mathf.Max(Mathf.Abs(difference.z), Mathf.Abs(difference.w)));
                 }
+                if (measurement.colour != null)
+                    probe.colourError = ColourError(measurement, i, vertices, weights);
                 for (int k = 0; k < 4; k++)
                     probe.besideDark |= weights[k] > .25f && dark != null && dark.Contains(vertices[k]);
             }
@@ -290,7 +316,7 @@ namespace SashaRX.UnityMeshLab
 
         // The verdict of every measured probe at these thresholds. `dark` are the probes BakedProbeCheck found.
         public static void Judge(Measurement measurement, ISet<int> dark, float redundant = RedundantError, float undersampled = UndersampledError,
-            float redundantOcclusion = RedundantOcclusion, float undersampledOcclusion = UndersampledOcclusion)
+            float redundantOcclusion = RedundantOcclusion, float undersampledOcclusion = UndersampledOcclusion, float redundantColour = RedundantColour)
         {
             foreach (var probe in measurement.probes)
             {
@@ -300,7 +326,7 @@ namespace SashaRX.UnityMeshLab
                     probe.verdict = Verdict.Edge;
                 else if (!probe.besideDark && (probe.error >= undersampled || probe.occlusionError >= undersampledOcclusion))
                     probe.verdict = Verdict.Undersampled;
-                else if (probe.error <= redundant && probe.occlusionError <= redundantOcclusion)
+                else if (probe.error <= redundant && probe.occlusionError <= redundantOcclusion && probe.colourError <= redundantColour)
                     probe.verdict = Verdict.Redundant;
                 else
                     probe.verdict = Verdict.Kept;
@@ -357,7 +383,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The redundant probes that may go at once: no two of them share a tetrahedron, so each was measured with every probe around
-        // it in place, and the others taken out with it leave its neighbours as they were. The least error first. keep: a probe
+        // it in place, and the others taken out with it leave its neighbours as they were. The one that holds the least first (Probe.Value: light, probe
+        // occlusion and colour together), of two alike the least error. keep: a probe
         // that stays whatever its error (pinned by the user, not in the draft). takenOut: probes this measurement took out before
         // (another room's): they and their neighbours stay, so every probe taken out of it shares no tetrahedron with another.
         // The rest go after the next bake's measurement.
@@ -370,7 +397,7 @@ namespace SashaRX.UnityMeshLab
                 near.UnionWith(measurement.neighbours[index]);
             }
             var chosen = new List<int>();
-            foreach (var probe in measurement.probes.Where(probe => probe.verdict == Verdict.Redundant).OrderBy(probe => probe.error).ThenBy(probe => probe.index))
+            foreach (var probe in measurement.probes.Where(probe => probe.verdict == Verdict.Redundant).OrderBy(probe => probe.Value).ThenBy(probe => probe.error).ThenBy(probe => probe.index))
             {
                 if (near.Contains(probe.index) || (keep != null && keep(probe.index)))
                     continue;
@@ -450,6 +477,26 @@ namespace SashaRX.UnityMeshLab
         }
 
         private static float Luminance(Color color) => .2126f * color.r + .7152f * color.g + .0722f * color.b;
+
+        // A probe's colour against the one its four predict.
+        private static float ColourError(Measurement measurement, int index, int[] vertices, Vector4 weights)
+        {
+            var predicted = Vector3.zero;
+            for (int k = 0; k < 4; k++)
+                predicted += weights[k] * measurement.colour[vertices[k]];
+            return ColourDifference(predicted, measurement.colour[index]);
+        }
+
+        // How unlike two lights' colours are, whatever their brightness: the largest difference of a share of red, green or blue.
+        internal static float ColourDifference(Vector3 one, Vector3 other)
+        {
+            // Dark by its luminance, as everywhere Floor is used: a dim saturated light has a channel sum over it and tells nothing.
+            if (Luminance(new Color(one.x, one.y, one.z)) < Floor || Luminance(new Color(other.x, other.y, other.z)) < Floor)
+                return 0f;
+            float first = one.x + one.y + one.z, second = other.x + other.y + other.z;
+            var difference = one / first - other / second;
+            return Mathf.Max(Mathf.Abs(difference.x), Mathf.Max(Mathf.Abs(difference.y), Mathf.Abs(difference.z)));
+        }
 
         private static float Mean(float[] values) => Mathf.Max(values.Average(), 0f);
 

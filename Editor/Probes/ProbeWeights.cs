@@ -152,13 +152,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// What a bake adds, 0 to 1: the probe's light the others do not predict against `lightLimit`, its probe occlusion against
-        /// `occlusionLimit`, whichever is more (ProbeBakedPrediction's errors and its Undersampled thresholds).
+        /// `occlusionLimit`, its light's colour against `colourLimit`, whichever is most (ProbeBakedPrediction's errors, its
+        /// Undersampled thresholds and ColourLimit).
         /// </summary>
-        public static float Baked(float lightError, float lightLimit, float occlusionError, float occlusionLimit)
+        public static float Baked(float lightError, float lightLimit, float occlusionError, float occlusionLimit, float colourError = 0f, float colourLimit = 0f)
         {
             float light = lightLimit > 0f && !float.IsInfinity(lightError) && !float.IsNaN(lightError) ? lightError / lightLimit : 0f;
             float shadow = occlusionLimit > 0f ? occlusionError / occlusionLimit : 0f;
-            return Mathf.Clamp01(Mathf.Max(light, shadow));
+            float colour = colourLimit > 0f ? colourError / colourLimit : 0f;
+            return Mathf.Clamp01(Mathf.Max(light, Mathf.Max(shadow, colour)));
         }
 
         /// <summary>A probe's weight: its purpose, its place, and after a bake what it holds (Baked, 0 before one).</summary>
