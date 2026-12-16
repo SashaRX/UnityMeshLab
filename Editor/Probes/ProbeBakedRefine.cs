@@ -85,9 +85,9 @@ namespace SashaRX.UnityMeshLab
                 string done = parts.Count > 0 ? "Refined from the bake: " + string.Join(", ", parts) + "." : "The bake asks for no change of the draft.";
                 return left > 0 ? $"{done} {Plural(left, "dark probe has", "dark probes have")} no better place near and stayed." : done;
             }
-        }
 
-        private static string Plural(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
+            private static string Plural(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
+        }
 
         public const string MovedReason = "Moved after a bake: it came out dark, toward a lit probe";
 

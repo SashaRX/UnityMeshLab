@@ -73,10 +73,10 @@ namespace SashaRX.UnityMeshLab
             ProbeQualityReport before = null, after = null;
             ProbeBakedRefine.Outcome? done = null;
             var job = new UiJob(ToolName);
-            var run = prediction == null ? AddPredictionPhases(job, probes) : null;
+            var predictionRun = prediction == null ? AddPredictionPhases(job, probes) : null;
             if (check != null)
                 AddDraftQualityPhases(job, "before", of, check, scene, () => true, value => before = value);
-            job.InSlices("Refining the draft from the bake", () => RefineSteps(of, version, run, check?.Geometry, () => before = null, value => done = value));
+            job.InSlices("Refining the draft from the bake", () => RefineSteps(of, version, predictionRun, check?.Geometry, () => before = null, value => done = value));
             if (check != null)
                 AddDraftQualityPhases(job, "after", of, check, scene, () => before != null && done.HasValue && done.Value.Changed, value => after = value);
             job.Then((outcome, error) =>

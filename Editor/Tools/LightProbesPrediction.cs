@@ -174,8 +174,8 @@ namespace SashaRX.UnityMeshLab
                 return;
             bakedError = null;
             var job = new UiJob(ToolName);
-            var run = AddPredictionPhases(job, probes);
-            job.Then((outcome, error) => PredictionMeasured(run, outcome, error));
+            var predictionRun = AddPredictionPhases(job, probes);
+            job.Then((outcome, error) => PredictionMeasured(predictionRun, outcome, error));
             StartBakeCheck(job, "The measurement could not start.");
         }
 
