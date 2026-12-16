@@ -121,7 +121,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     prepared = null;
                     return wanted() ? PrepareDraftQuality(of.probes.Select(probe => probe.position).Distinct().ToArray(),
-                            of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), check, scene, value => prepared = value)
+                            of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), DraftOpenings(of), check, scene, value => prepared = value)
                         : Enumerable.Repeat(1f, 1).GetEnumerator();
                 })
                 .OnWorker($"The draft {when} the refinement: the places and the objects", worker =>

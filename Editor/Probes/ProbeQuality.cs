@@ -40,6 +40,9 @@ namespace SashaRX.UnityMeshLab
         public int ProbesInMovingObjects;
         // Pairs of probes closer than PairDistance.
         public int ClosePairs;
+        // Pairs closer than PairDistance of two probes at openings (a door's or a window's jambs, on its two sides or faces):
+        // put so on purpose, each for its own side's light, and not counted among ClosePairs.
+        public int OpeningPairs;
         public const float PairDistance = .6f;
         // wall: the geometry source of the surface before the heaviest probe seen through one (-1: none).
         public readonly List<(ProbeReceiver receiver, bool inside, float leak, int wall)> Problems = new List<(ProbeReceiver, bool, float, int)>();
@@ -243,12 +246,14 @@ namespace SashaRX.UnityMeshLab
             public ProbeLayout.Hull Hull;
             public int ProbesInColliders;
             public int ProbesInMovingObjects;
+            // The probes at openings (null: none known): a close pair of two of them is counted apart.
+            public ISet<Vector3> AtOpenings;
         }
 
         // insideOnPurpose: where a moving object's probe stands at its centre, inside its model (ProbeMovingCentres): those of
         // the probes are counted apart, not as probes in colliders.
         public static Prepared Prepare(IReadOnlyList<Vector3> probes, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize, Func<Vector3, bool> solid,
-            IEnumerable<Vector3> insideOnPurpose = null)
+            IEnumerable<Vector3> insideOnPurpose = null, IEnumerable<Vector3> atOpenings = null)
         {
             var candidates = probes.Select(position => new ProbeCandidate { position = position, status = ProbeCandidateStatus.Accepted }).ToList();
             var onPurpose = new HashSet<Vector3>(insideOnPurpose ?? Enumerable.Empty<Vector3>(), ExactVector3Comparer.Instance);
@@ -258,6 +263,7 @@ namespace SashaRX.UnityMeshLab
                 Hull = candidates.Count < 4 ? null : ProbeLayout.Hull.Build(candidates, tetrahedralize, settings.HullBucket),
                 ProbesInColliders = solid != null ? probes.Count(probe => !onPurpose.Contains(probe) && solid(probe)) : 0,
                 ProbesInMovingObjects = probes.Count(onPurpose.Contains),
+                AtOpenings = atOpenings == null ? null : new HashSet<Vector3>(atOpenings, ExactVector3Comparer.Instance),
             };
         }
 
@@ -287,7 +293,7 @@ namespace SashaRX.UnityMeshLab
                 report.Problems.Add((receiver, inside, leak, wall));
             }
             cancel.ThrowIfCancellationRequested();
-            report.ClosePairs = ClosePairs(probes, ProbeQualityReport.PairDistance);
+            report.ClosePairs = ClosePairs(probes, ProbeQualityReport.PairDistance, prepared.AtOpenings, out report.OpeningPairs);
             return report;
         }
 
@@ -334,8 +340,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Pairs of probes closer than the distance, each pair once.
-        public static int ClosePairs(IReadOnlyList<Vector3> probes, float distance)
+        public static int ClosePairs(IReadOnlyList<Vector3> probes, float distance) => ClosePairs(probes, distance, null, out _);
+
+        // atOpenings: the probes at openings (null: none); a pair of two of them goes to `openingPairs`, not to the count.
+        public static int ClosePairs(IReadOnlyList<Vector3> probes, float distance, ISet<Vector3> atOpenings, out int openingPairs)
         {
+            openingPairs = 0;
+            var opening = new bool[probes.Count];
+            for (int i = 0; atOpenings != null && i < probes.Count; i++)
+                opening[i] = atOpenings.Contains(probes[i]);
             var cells = new Dictionary<Vector3Int, List<int>>();
             Vector3Int Cell(Vector3 p) => new Vector3Int(Mathf.FloorToInt(p.x / distance), Mathf.FloorToInt(p.y / distance), Mathf.FloorToInt(p.z / distance));
             for (int i = 0; i < probes.Count; i++)
@@ -357,8 +370,14 @@ namespace SashaRX.UnityMeshLab
                             if (!cells.TryGetValue(cell + new Vector3Int(x, y, z), out var list))
                                 continue;
                             foreach (int j in list)
-                                if (j > i && (probes[j] - probes[i]).sqrMagnitude < squared)
+                            {
+                                if (j <= i || (probes[j] - probes[i]).sqrMagnitude >= squared)
+                                    continue;
+                                if (opening[i] && opening[j])
+                                    openingPairs++;
+                                else
                                     pairs++;
+                            }
                         }
             }
             return pairs;

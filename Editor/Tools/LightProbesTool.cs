@@ -1753,10 +1753,11 @@ namespace SashaRX.UnityMeshLab
             var probes = draft.probes.Select(probe => probe.position).Distinct().ToArray();
             // The centres of moving objects stand in their models on purpose: counted apart from the probes in colliders.
             var inside = draft.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray();
+            var openings = DraftOpenings(draft);
             ProbeQuality.Prepared prepared = null;
             ProbeQualityReport quality = null;
             var job = new UiJob(ToolName)
-                .InSlices("The draft by the common measure: Unity's tetrahedra", () => PrepareDraftQuality(probes, inside, check, scene, value => prepared = value))
+                .InSlices("The draft by the common measure: Unity's tetrahedra", () => PrepareDraftQuality(probes, inside, openings, check, scene, value => prepared = value))
                 .OnWorker("The draft by the common measure: the places and the objects",
                     worker => quality = ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
             job.Then((outcome, error) =>
@@ -1773,9 +1774,14 @@ namespace SashaRX.UnityMeshLab
                 SetDraftMessage(JobBlockedBy ?? "The draft could not be measured now.", true);
         }
 
-        static IEnumerator<float> PrepareDraftQuality(Vector3[] probes, Vector3[] inside, ProbeQualityCheck check, Scene scene, Action<ProbeQuality.Prepared> take)
+        // The draft's probes at openings: a close pair of two of them is counted apart (ProbeQualityReport.OpeningPairs).
+        static Vector3[] DraftOpenings(ProbeDraft draft) =>
+            draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position).ToArray();
+
+        static IEnumerator<float> PrepareDraftQuality(Vector3[] probes, Vector3[] inside, Vector3[] openings, ProbeQualityCheck check, Scene scene,
+            Action<ProbeQuality.Prepared> take)
         {
-            take(ProbeQuality.Prepare(probes, check.Settings, Lightmapping.Tetrahedralize, ProbeRun.ColliderTest(scene), inside));
+            take(ProbeQuality.Prepare(probes, check.Settings, Lightmapping.Tetrahedralize, ProbeRun.ColliderTest(scene), inside, openings));
             yield return 1f;
         }
 

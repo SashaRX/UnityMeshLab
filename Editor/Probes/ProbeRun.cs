@@ -1220,7 +1220,7 @@ namespace SashaRX.UnityMeshLab
         private IEnumerable<string> Measured(Vector3[] probes, ProbeQualityCheck check, Func<Vector3, bool> solid,
             Action<ProbeQuality.Prepared, ProbeQualityReport> take)
         {
-            var prepared = ProbeQuality.Prepare(probes, check.Settings, _tetrahedralize, solid, _insideOnPurpose);
+            var prepared = ProbeQuality.Prepare(probes, check.Settings, _tetrahedralize, solid, _insideOnPurpose, _openingProbes);
             var token = _cancel.Token;
             var work = Task.Run(() => ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, token), token);
             _work = work;
