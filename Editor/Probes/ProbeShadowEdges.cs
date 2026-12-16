@@ -156,9 +156,9 @@ namespace SashaRX.UnityMeshLab
                 float lowY = Mathf.Min(settings.LowHeight, room), highY = Mathf.Min(settings.HighHeight, room);
                 string what = Reason(crossing, shaded);
                 var at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, lowY, out int under);
-                if (!Stands(make, at, ProbeCandidatePurpose.OutdoorLow, what + ", low over the ground", into))
-                    continue;
-                low.Add(under);
+                // Each height by itself: the edge runs elsewhere at each, and one may have a place where the other has none.
+                if (Stands(make, at, ProbeCandidatePurpose.OutdoorLow, what + ", low over the ground", into))
+                    low.Add(under);
                 if (highY - lowY < settings.MinLayerGap)
                     continue;
                 at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, highY, out _);
