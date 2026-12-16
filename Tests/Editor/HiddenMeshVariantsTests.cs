@@ -1,0 +1,196 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // Remove Never Seen (HiddenMeshVariants): the hidden meshes of a prefab's instances are gone in a Prefab Variant named
+    // <Prefab>_removeInvisible, its LODGroup listing what is left, and the instances are the variant's. The prefab stays.
+    public sealed class HiddenMeshVariantsTests
+    {
+        const string Folder = "Assets/__MeshLabHiddenMeshVariantsTests";
+        const string PrefabPath = Folder + "/Concrete_Fence_A.prefab";
+        const string VariantPath = Folder + "/Concrete_Fence_A_removeInvisible.prefab";
+        readonly List<GameObject> sceneObjects = new List<GameObject>();
+        GameObject prefab;
+
+        [SetUp]
+        public void CreatePrefab()
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", Folder.Substring("Assets/".Length));
+            var fence = Fence();
+            prefab = PrefabUtility.SaveAsPrefabAsset(fence, PrefabPath);
+            Object.DestroyImmediate(fence);
+        }
+
+        [TearDown]
+        public void Cleanup()
+        {
+            foreach (var go in sceneObjects)
+                if (go) Object.DestroyImmediate(go);
+            sceneObjects.Clear();
+            AssetDatabase.DeleteAsset(Folder);
+        }
+
+        // A fence as a level has it: a LODGroup over a body, a front and a back panel, the back with a collider child that is
+        // not a mesh, and a second LOD of the body and the back.
+        static GameObject Fence()
+        {
+            var fence = new GameObject("Concrete_Fence_A");
+            var body0 = Part(fence, "Fence_LOD0");
+            var front0 = Part(fence, "Fence_Front_LOD0");
+            var back0 = Part(fence, "Fence_Back_LOD0");
+            var body1 = Part(fence, "Fence_LOD1");
+            var back1 = Part(fence, "Fence_Back_LOD1");
+            new GameObject("Back collider", typeof(BoxCollider)).transform.SetParent(back1.transform, false);
+            fence.AddComponent<LODGroup>().SetLODs(new[]
+            {
+                new LOD(.5f, new[] { body0, front0, back0 }),
+                new LOD(.05f, new[] { body1, back1 }),
+            });
+            return fence;
+        }
+
+        static Renderer Part(GameObject under, string name)
+        {
+            var go = new GameObject(name, typeof(MeshFilter));
+            go.transform.SetParent(under.transform, false);
+            return go.AddComponent<MeshRenderer>();
+        }
+
+        GameObject Instance()
+        {
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            sceneObjects.Add(go);
+            return go;
+        }
+
+        static Renderer Of(GameObject root, string name) => root.transform.Find(name).GetComponent<Renderer>();
+
+        static HiddenMeshVariants.Report Remove(params Renderer[] hidden)
+        {
+            var report = new HiddenMeshVariants.Report();
+            var run = HiddenMeshVariants.Run(hidden, report);
+            while (run.MoveNext()) { }
+            return report;
+        }
+
+        static string[] Names(LOD lod) => lod.renderers.Select(r => r == null ? "(missing)" : r.name).ToArray();
+
+        [Test]
+        public void TheVariantLosesTheHiddenPartAndItsLodGroupListsWhatIsLeft()
+        {
+            var first = Instance();
+            var second = Instance();
+
+            var report = Remove(Of(first, "Fence_Back_LOD0"), Of(first, "Fence_Back_LOD1"), Of(second, "Fence_Back_LOD0"), Of(second, "Fence_Back_LOD1"));
+
+            CollectionAssert.IsEmpty(report.problems);
+            Assert.AreEqual(1, report.saved, "Two instances hiding the same meshes share one variant.");
+            Assert.AreEqual(2, report.instances);
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(VariantPath);
+            Assert.IsNotNull(variant, "Saved beside the prefab as <Prefab>_removeInvisible.");
+            Assert.AreEqual(PrefabAssetType.Variant, PrefabUtility.GetPrefabAssetType(variant));
+            Assert.AreEqual(prefab, PrefabUtility.GetCorrespondingObjectFromSource(variant));
+
+            Assert.IsNull(variant.transform.Find("Fence_Back_LOD0"), "An object that was only the mesh is gone.");
+            var back1 = variant.transform.Find("Fence_Back_LOD1");
+            Assert.IsNotNull(back1, "An object with a child stays.");
+            Assert.IsNull(back1.GetComponent<Renderer>());
+            Assert.IsNull(back1.GetComponent<MeshFilter>());
+            Assert.IsNotNull(back1.Find("Back collider").GetComponent<BoxCollider>(), "Colliders stay.");
+
+            var lods = variant.GetComponent<LODGroup>().GetLODs();
+            Assert.AreEqual(2, lods.Length);
+            CollectionAssert.AreEqual(new[] { "Fence_LOD0", "Fence_Front_LOD0" }, Names(lods[0]));
+            CollectionAssert.AreEqual(new[] { "Fence_LOD1" }, Names(lods[1]));
+            Assert.AreEqual(.5f, lods[0].screenRelativeTransitionHeight, 1e-6f);
+            Assert.AreEqual(.05f, lods[1].screenRelativeTransitionHeight, 1e-6f);
+
+            foreach (var instance in new[] { first, second })
+            {
+                Assert.AreEqual(VariantPath, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(instance), "The instance is the variant's.");
+                Assert.IsNull(instance.transform.Find("Fence_Back_LOD0"));
+                Assert.IsFalse(instance.GetComponent<LODGroup>().GetLODs().Any(lod => lod.renderers.Any(r => r == null)),
+                    "No LOD of the instance points at a missing renderer.");
+            }
+            Assert.AreEqual(3, prefab.GetComponent<LODGroup>().GetLODs()[0].renderers.Length, "The prefab itself is as it was.");
+            Assert.IsNotNull(prefab.transform.Find("Fence_Back_LOD0"));
+        }
+
+        [Test]
+        public void TheSameMeshesHiddenAgainUseTheSavedVariantAndOthersGetANumber()
+        {
+            var first = Instance();
+            Remove(Of(first, "Fence_Back_LOD0"), Of(first, "Fence_Back_LOD1"));
+
+            var second = Instance();
+            var again = Remove(Of(second, "Fence_Back_LOD0"), Of(second, "Fence_Back_LOD1"));
+
+            Assert.AreEqual(0, again.saved);
+            Assert.AreEqual(1, again.reused);
+            Assert.AreEqual(VariantPath, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(second));
+
+            var third = Instance();
+            var other = Remove(Of(third, "Fence_Front_LOD0"));
+
+            Assert.AreEqual(1, other.saved, "Another set of hidden meshes is another variant.");
+            string numbered = Folder + "/Concrete_Fence_A_removeInvisible_2.prefab";
+            Assert.AreEqual(numbered, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(third));
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(numbered);
+            CollectionAssert.AreEqual(new[] { "Fence_LOD0", "Fence_Back_LOD0" }, Names(variant.GetComponent<LODGroup>().GetLODs()[0]));
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(VariantPath).transform.Find("Fence_Front_LOD0"), "The first variant is not written over.");
+        }
+
+        [Test]
+        public void AMeshInNoPrefabIsLeftAndCounted()
+        {
+            var loose = new GameObject("Loose", typeof(MeshFilter), typeof(MeshRenderer));
+            sceneObjects.Add(loose);
+
+            var report = Remove(loose.GetComponent<Renderer>());
+
+            Assert.AreEqual(1, report.notInPrefab);
+            Assert.AreEqual(0, report.saved);
+            Assert.IsNotNull(loose.GetComponent<Renderer>());
+        }
+
+        [Test]
+        public void ALevelLeftEmptyGoesAndTheLastLevelKeptTakesItsCullingHeight()
+        {
+            var fence = Fence();
+            sceneObjects.Add(fence);
+
+            HiddenMeshVariants.Strip(fence, new[] { Of(fence, "Fence_LOD1"), Of(fence, "Fence_Back_LOD1") });
+
+            var lods = fence.GetComponent<LODGroup>().GetLODs();
+            Assert.AreEqual(1, lods.Length);
+            Assert.AreEqual(3, lods[0].renderers.Length);
+            Assert.AreEqual(.05f, lods[0].screenRelativeTransitionHeight, 1e-6f, "The model is culled where it was.");
+        }
+
+        [Test]
+        public void ALodGroupLeftWithNothingLosesItsComponent()
+        {
+            var fence = Fence();
+            sceneObjects.Add(fence);
+
+            HiddenMeshVariants.Strip(fence, fence.GetComponentsInChildren<Renderer>(true));
+
+            Assert.IsNull(fence.GetComponent<LODGroup>());
+            Assert.AreEqual(0, fence.GetComponentsInChildren<Renderer>(true).Length);
+            Assert.IsNotNull(fence.transform.Find("Fence_Back_LOD1/Back collider"), "What is not a mesh stays.");
+        }
+
+        [TestCase("Fence", "Fence_removeInvisible")]
+        [TestCase("Fence_removeInvisible", "Fence_removeInvisible")]
+        [TestCase("Fence_removeInvisible_3", "Fence_removeInvisible")]
+        public void TheVariantNameCarriesTheSuffixOnce(string prefabName, string expected)
+        {
+            Assert.AreEqual(expected, HiddenMeshVariants.Stem(prefabName));
+        }
+    }
+}
