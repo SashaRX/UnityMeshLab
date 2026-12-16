@@ -160,17 +160,16 @@ namespace SashaRX.UnityMeshLab
         {
             if (!item.sourcePath.StartsWith("Assets/", StringComparison.Ordinal))
                 throw new InvalidOperationException("the prefab is in a package, where no variant can be saved beside it.");
-            string path = PathFor(item, out var variant);
-            // A variant used again is one without every one of these renderers (Without): none of them is only turned off.
-            int turnedOff = 0;
+            // A variant used again may hold some of these renderers turned off, as the one saved here may: counted either way.
+            string path = PathFor(item, out var variant, out int turnedOff);
             if (variant != null) report.reused++;
             else
             {
                 variant = Build(item, path, out turnedOff);
                 report.saved++;
-                report.turnedOff += turnedOff;
                 UvtLog.Info($"[Visibility] Saved '{path}': '{item.sourcePath}' without {item.remove.Count - turnedOff} hidden mesh(es).");
             }
+            report.turnedOff += turnedOff;
             report.paths.Add(path);
             report.Swapped(VariantExportPipeline.UseVariant(item.instances, variant), item.remove.Count, turnedOff);
         }
@@ -178,10 +177,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Where the item's variant is saved: beside its prefab, under the prefab's name with the suffix. A file of that name
         /// is never overwritten: one that is this prefab's variant without exactly these renderers is the variant
-        /// (<paramref name="existing"/>), any other moves the name on to _removeInvisible_2, _3, …
+        /// (<paramref name="existing"/>, with <paramref name="turnedOff"/> of them kept in it turned off), any other moves
+        /// the name on to _removeInvisible_2, _3, …
         /// </summary>
-        internal static string PathFor(Item item, out GameObject existing)
+        internal static string PathFor(Item item, out GameObject existing, out int turnedOff)
         {
+            turnedOff = 0;
             string folder = Path.GetDirectoryName(item.sourcePath).Replace('\\', '/');
             string stem = Stem(Path.GetFileNameWithoutExtension(item.sourcePath));
             for (int n = 1; n <= MostNames; n++)
@@ -195,7 +196,7 @@ namespace SashaRX.UnityMeshLab
                     existing = null;
                     return path;
                 }
-                if (Without(at, item)) { existing = at; return path; }
+                if (Without(at, item, out turnedOff)) { existing = at; return path; }
             }
             throw new InvalidOperationException($"'{folder}' already holds {MostNames} files named '{stem}'.");
         }
@@ -203,16 +204,36 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A prefab's name with the suffix, once: "Fence" and "Fence_removeInvisible_2" both give "Fence_removeInvisible".</summary>
         internal static string Stem(string prefabName) => Suffixed.Replace(prefabName ?? "", "") + Suffix;
 
-        // Whether a prefab asset is the item's prefab's variant with exactly the item's renderers gone.
-        static bool Without(GameObject asset, Item item)
+        // Whether a prefab asset is the item's prefab's variant with exactly the item's renderers gone: taken out, or kept
+        // and turned off (one another component needs: Remove), which turnedOff counts. A renderer that stays is on or off
+        // as the prefab has it, so a variant that turned it off is not this item's.
+        static bool Without(GameObject asset, Item item, out int turnedOff)
         {
+            turnedOff = 0;
             if (PrefabUtility.GetCorrespondingObjectFromSource(asset) != item.source) return false;
-            // The prefab's own renderers the asset still holds: each has to be one that stays.
-            var present = new HashSet<Renderer>(asset.GetComponentsInChildren<Renderer>(true)
-                .Select(renderer => PrefabUtility.GetCorrespondingObjectFromSource(renderer))
-                .Where(from => from != null));
-            return item.source.GetComponentsInChildren<Renderer>(true)
-                .All(renderer => present.Contains(renderer) != item.remove.Contains(renderer));
+            // The prefab's own renderers the asset still holds, each with the asset's one.
+            var present = new Dictionary<Renderer, Renderer>();
+            foreach (var renderer in asset.GetComponentsInChildren<Renderer>(true))
+            {
+                var from = PrefabUtility.GetCorrespondingObjectFromSource(renderer);
+                if (from != null) present[from] = renderer;
+            }
+            int off = 0;
+            foreach (var renderer in item.source.GetComponentsInChildren<Renderer>(true))
+            {
+                bool held = present.TryGetValue(renderer, out var kept);
+                if (!item.remove.Contains(renderer))
+                {
+                    if (!held || kept.enabled != renderer.enabled) return false;
+                }
+                else if (held)
+                {
+                    if (kept.enabled) return false;
+                    off++;
+                }
+            }
+            turnedOff = off;
+            return true;
         }
 
         /// <summary>

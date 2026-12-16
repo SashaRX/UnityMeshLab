@@ -212,6 +212,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, report.renderers, "Of the two hidden meshes only one is gone from each of the three instances.");
         }
 
+        [Test]
+        public void AVariantThatKeepsARendererTurnedOffIsUsedAgainAndNotForAnotherSet()
+        {
+            // The variant as Remove Never Seen saves it when a component needs the back panel's renderer: the later LOD's
+            // one is gone, the first LOD's stays, turned off.
+            var made = Instance();
+            HiddenMeshVariants.Strip(made, new[] { Of(made, "Fence_Back_LOD1") });
+            Of(made, "Fence_Back_LOD0").enabled = false;
+            PrefabUtility.SaveAsPrefabAsset(made, VariantPath);
+            Object.DestroyImmediate(made);
+            string numbered = Folder + "/Concrete_Fence_A_removeInvisible_2.prefab";
+
+            var second = Instance();
+            var again = Remove(Of(second, "Fence_Back_LOD0"), Of(second, "Fence_Back_LOD1"));
+
+            Assert.AreEqual(0, again.saved, "The same meshes hidden again save no other variant.");
+            Assert.AreEqual(1, again.reused);
+            Assert.AreEqual(1, again.turnedOff);
+            Assert.AreEqual(1, again.renderers, "Of the two hidden meshes one is gone from the instance, the other is turned off.");
+            Assert.AreEqual(VariantPath, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(second));
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(numbered));
+
+            var third = Instance();
+            var other = Remove(Of(third, "Fence_Back_LOD1"));
+
+            Assert.AreEqual(1, other.saved, "A variant that turned the first LOD's panel off is not one that keeps it.");
+            Assert.AreEqual(numbered, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(third));
+            Assert.IsTrue(Of(third, "Fence_Back_LOD0").enabled);
+        }
+
         [TestCase("Fence", "Fence_removeInvisible")]
         [TestCase("Fence_removeInvisible", "Fence_removeInvisible")]
         [TestCase("Fence_removeInvisible_3", "Fence_removeInvisible")]
