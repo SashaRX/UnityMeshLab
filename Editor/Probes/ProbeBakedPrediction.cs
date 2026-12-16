@@ -186,6 +186,16 @@ namespace SashaRX.UnityMeshLab
                 }
                 Result = measurement;
             }
+
+            // Light averaged over the sphere, a negative lobe of the harmonics taken as none.
+            private static Vector3 MeanColour(Color[] colors)
+            {
+                var sum = Vector3.zero;
+                foreach (var color in colors)
+                    sum += new Vector3(color.r, color.g, color.b);
+                sum /= colors.Length;
+                return new Vector3(Mathf.Max(sum.x, 0f), Mathf.Max(sum.y, 0f), Mathf.Max(sum.z, 0f));
+            }
         }
 
         // A probe's error against the four probes and weights that predict it.
@@ -467,16 +477,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         private static float Luminance(Color color) => .2126f * color.r + .7152f * color.g + .0722f * color.b;
-
-        // Light averaged over the sphere, a negative lobe of the harmonics taken as none.
-        private static Vector3 MeanColour(Color[] colors)
-        {
-            var sum = Vector3.zero;
-            foreach (var color in colors)
-                sum += new Vector3(color.r, color.g, color.b);
-            sum /= colors.Length;
-            return new Vector3(Mathf.Max(sum.x, 0f), Mathf.Max(sum.y, 0f), Mathf.Max(sum.z, 0f));
-        }
 
         // A probe's colour against the one its four predict.
         private static float ColourError(Measurement measurement, int index, int[] vertices, Vector4 weights)
