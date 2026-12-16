@@ -1,6 +1,6 @@
 // VisibilityScene.cs — what the Visibility tab reads from the open scenes on the main thread: the objects to judge (a
-// LODGroup is one object, judged by its first LOD that has renderers; any other renderer is one object), every triangle
-// that blocks the view in world space (opaque renderers, the terrains' heightmaps), and the places the player can stand
+// LODGroup, judged by its first LOD that has renderers, is one object, or a part per mesh name when that LOD holds
+// several: Listing.Parts; any other renderer is one object), every triangle that blocks the view in world space (opaque renderers, the terrains' heightmaps), and the places the player can stand
 // on, read from the NavMesh as the Light Probes tab reads it. The analysis runs on this copy off the main thread.
 
 using System;
@@ -42,6 +42,10 @@ namespace SashaRX.UnityMeshLab
         public bool cutoutOccludes = true;
         public bool terrainOccludes = true;
         public bool staticOnly;
+        // A LODGroup whose judged LOD holds meshes of several names (a fence's "Fence_LOD0", "Fence_Front_LOD0",
+        // "Fence_Back_LOD0") is judged a part per name, each with its own verdict (VisibilityScene.Listing.Parts). Off: every
+        // LODGroup is one object.
+        public bool lodParts = true;
         public int layers = ~0;
         // More places than this and the spacing is widened until they fit.
         public int maxViewpoints = 40000;
@@ -123,13 +127,21 @@ namespace SashaRX.UnityMeshLab
             s.dropHeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    /// <summary>One object judged as a whole: a LODGroup or a renderer.</summary>
+    /// <summary>One object judged as a whole: a LODGroup, a part of one (the meshes of one name) or a renderer.</summary>
     internal sealed class VisibilityTarget
     {
         public string name, path;
+        // A LODGroup's GameObject, a renderer's, or a part's first judged renderer's.
         public GameObject gameObject;
-        // Every renderer the object turns off with (all LODs of a LODGroup).
+        // Every renderer the object turns off with (all LODs of a LODGroup; a part's meshes in every LOD).
         public Renderer[] renderers;
+        // A part of a LODGroup: the LODGroup's GameObject; null for any other object.
+        public GameObject group;
+        // A part of a LODGroup: the later LODs' renderers that are no part's (a mesh merged from the parts, an impostor),
+        // the same array on every part of the group. They show nothing of their own once every part is gone.
+        public Renderer[] groupRest;
+        // A part of a LODGroup: how many parts the LODGroup was listed as (a part whose mesh cannot be read is not judged).
+        public int groupParts;
         // The renderers whose geometry was judged (a LODGroup's first LOD with any renderable, wanted renderer).
         public Renderer[] judged;
         public Bounds bounds;
@@ -288,7 +300,12 @@ namespace SashaRX.UnityMeshLab
             {
                 var go = listed.gameObject;
                 if (go == null) return;
-                var target = new VisibilityTarget { name = go.name, path = PathOf(go.transform), gameObject = go, renderers = listed.all };
+                var target = new VisibilityTarget
+                {
+                    name = listed.group == null ? go.name : listed.group.name + " / " + MeshNaming.StripLod(go.name),
+                    path = PathOf(go.transform), gameObject = go, renderers = listed.all, group = listed.group, groupRest = listed.groupRest,
+                    groupParts = listed.groupParts,
+                };
                 AddTarget(scene, target, listed.judged, listed.isTarget, reader, into, unreadable, ref baked);
             }
 
@@ -392,12 +409,14 @@ namespace SashaRX.UnityMeshLab
                     "that cannot be read, an atlas cell picked per object): " + Sample(cutout.unread));
         }
 
-        // An object of the open scenes as a run takes it: a LODGroup (every LOD's renderers, judged by its first LOD with any)
+        // An object of the open scenes as a run takes it: a LODGroup (every LOD's renderers, judged by its first LOD with any),
+        // a part of one (Listing.Parts: group is the LODGroup's GameObject, groupRest the later LODs' renderers of no part)
         // or a renderer in no LODGroup; isTarget: judged, not only blocking (Static only).
         internal struct Listed
         {
-            public GameObject gameObject;
-            public Renderer[] all, judged;
+            public GameObject gameObject, group;
+            public Renderer[] all, judged, groupRest;
+            public int groupParts;
             public bool isTarget;
         }
 
@@ -454,7 +473,9 @@ namespace SashaRX.UnityMeshLab
                     var judged = Lods(group, settings, all);
                     if (judged == null) continue;
                     foreach (var r in all) handled.Add(r);
-                    Result.Add(new Listed { gameObject = group.gameObject, all = all.ToArray(), judged = judged, isTarget = Judged(group.gameObject, settings) });
+                    bool isTarget = Judged(group.gameObject, settings);
+                    if (!settings.lodParts || !Parts(group.gameObject, all, judged, isTarget, Result))
+                        Result.Add(new Listed { gameObject = group.gameObject, all = all.ToArray(), judged = judged, isTarget = isTarget });
                 }
                 foreach (var r in renderers)
                 {
@@ -463,6 +484,53 @@ namespace SashaRX.UnityMeshLab
                     Result.Add(new Listed { gameObject = r.gameObject, all = new[] { r }, judged = new[] { r }, isTarget = Judged(r.gameObject, settings) });
                 }
                 Terrains.RemoveAll(terrain => terrain == null);
+            }
+
+            /// <summary>
+            /// A LODGroup as its parts, when its judged LOD holds renderers of two names or more (the name without its LOD
+            /// suffix, case ignored: "Fence_LOD0", "Fence_Front_LOD0" and "Fence_Back_LOD0" are three). A part is the judged
+            /// LOD's renderers of one name and the later LODs' of the same name ("Fence_Back_LOD1"), judged and turned off
+            /// alone: a back panel no place sees no longer rides on the front the player walks past. The later LODs' renderers
+            /// of no part's name (a mesh merged from the parts) are every part's groupRest. False, and nothing added, when the
+            /// judged LOD holds one name: the LODGroup is one object.
+            /// </summary>
+            /// <param name="all">The LODGroup's renderers as Lods lists them: the judged LOD's first.</param>
+            internal static bool Parts(GameObject group, List<Renderer> all, Renderer[] judged, bool isTarget, List<Listed> into)
+            {
+                var names = new List<string>();
+                var byName = new Dictionary<string, List<Renderer>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var r in judged)
+                {
+                    string name = MeshNaming.StripLod(r.gameObject.name) ?? "";
+                    if (!byName.TryGetValue(name, out var own))
+                    {
+                        byName[name] = own = new List<Renderer>();
+                        names.Add(name);
+                    }
+                    own.Add(r);
+                }
+                if (names.Count < 2) return false;
+
+                var judgedCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (string name in names) judgedCount[name] = byName[name].Count;
+                var rest = new List<Renderer>();
+                for (int i = judged.Length; i < all.Count; i++)
+                {
+                    if (byName.TryGetValue(MeshNaming.StripLod(all[i].gameObject.name) ?? "", out var own)) own.Add(all[i]);
+                    else rest.Add(all[i]);
+                }
+                var groupRest = rest.ToArray();
+                foreach (string name in names)
+                {
+                    var own = byName[name];
+                    into.Add(new Listed
+                    {
+                        gameObject = own[0].gameObject, group = group, all = own.ToArray(),
+                        judged = own.GetRange(0, judgedCount[name]).ToArray(), groupRest = groupRest, groupParts = names.Count,
+                        isTarget = isTarget,
+                    });
+                }
+                return true;
             }
         }
 

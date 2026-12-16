@@ -73,6 +73,7 @@ Editor/Assets/MeshAssetOperations.cs | import | 7 | Imports of written FBX files
 Editor/Assets/SidecarStore.cs | save-assets | 2 | After writing or clearing sidecar assets.
 Editor/Assets/TextureAssets.cs | import | 1 | The importer settings of a texture a bake wrote, applied once.
 Editor/Assets/VariantExportPipeline.cs | import | 1 | A prefab variant saved once.
+Editor/Assets/HiddenMeshVariants.cs | import | 1 | A prefab variant without its never seen meshes, saved once per prefab, each a step of its own in the Visibility tab's job.
 Editor/Bench/TestSuiteAsset.cs | save-assets | 1 | Debug UI: a test suite asset saved.
 Editor/CheckerTexturePreview.cs | project-scan | 1 | FindObjectsOfTypeAll<UvToolHub>: the open hub windows.
 Editor/Core/Geometry/ComputeShaders.cs | project-scan | 2 | FindAssets by the shader's name, once, cached.

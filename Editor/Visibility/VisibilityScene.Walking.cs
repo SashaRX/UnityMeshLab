@@ -306,7 +306,7 @@ namespace SashaRX.UnityMeshLab
                             if (any) bounds.Encapsulate(r.bounds);
                             else { bounds = r.bounds; any = true; }
                         }
-                        if (any) region.targets.Add(new VisibilityTarget { gameObject = listed.gameObject, bounds = bounds });
+                        if (any) region.targets.Add(new VisibilityTarget { gameObject = listed.gameObject, group = listed.group, bounds = bounds });
                     }
                     if (Due()) yield return progress;
                 }
@@ -666,8 +666,9 @@ namespace SashaRX.UnityMeshLab
                     if (target.gameObject == null || target.gameObject.scene != scene) continue;
                     if (any) bounds.Encapsulate(target.bounds);
                     else { bounds = target.bounds; any = true; }
-                    // An edit of its mesh that moves the bounds moves the region (VisibilityWalkingChanges).
-                    VisibilityWalkingChanges.NoteRegionMeshes(target.gameObject);
+                    // An edit of its mesh that moves the bounds moves the region (VisibilityWalkingChanges); a part's LODGroup
+                    // is noted whole, as it is when it is one object.
+                    VisibilityWalkingChanges.NoteRegionMeshes(target.group != null ? target.group : target.gameObject);
                     if (Due()) yield return progress;
                 }
                 var colliders = new List<Collider>();
