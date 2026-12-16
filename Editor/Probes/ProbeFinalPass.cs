@@ -195,7 +195,7 @@ namespace SashaRX.UnityMeshLab
                     // The lighter goes; a probe that never goes (at a place of its purpose) is not given up for any weight.
                     if (float.IsInfinity(firstWeight) && float.IsInfinity(secondWeight))
                         continue;
-                    if (firstWeight != secondWeight)
+                    if (firstWeight < secondWeight || secondWeight < firstWeight)
                         goes = ProbeWeights.FirstGoes(firstWeight, secondWeight) ? first : second;
                 }
                 int stays = goes == first ? second : first;

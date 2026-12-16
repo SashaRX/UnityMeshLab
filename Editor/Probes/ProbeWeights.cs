@@ -109,7 +109,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (one == null || other == null || one.Length != other.Length || one.Length < DirectionCount)
                 return 0f;
-            if (one.Length > Edge && (one[Lit] != other[Lit] || one[Edge] != other[Edge]))
+            if (one.Length > Edge && (one[Lit] > 0f != other[Lit] > 0f || one[Edge] > 0f != other[Edge] > 0f))
                 return 1f;
             float sum = 0f;
             for (int i = 0; i < DirectionCount; i++)
