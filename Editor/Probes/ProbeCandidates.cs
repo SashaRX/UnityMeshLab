@@ -557,7 +557,7 @@ namespace SashaRX.UnityMeshLab
         // axes, a true corner of two walls leaves a quarter open at most, and those reach the room's far side.
         internal const int SidesAsked = 16;
         internal const int OutsideSides = 5;
-        private const float SideReach = 40f;
+        private const float SideReach = 120f;
 
         // How many of the level directions from a point meet no geometry within SideReach. From a low corner (`up` = 1) a
         // direction is open only when it is open 0.3 and 0.6 m higher too, as ShellWalls reads it: a modular wall mesh

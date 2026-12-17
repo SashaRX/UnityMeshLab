@@ -105,11 +105,13 @@ namespace SashaRX.UnityMeshLab
         // there (open ground with no shadow round it). A side with no open ground (a wall, the level's end) says nothing.
         private static float Turn(ProbeOutdoorSurface surface, ProbeOutdoorSettings settings, Vector3 at, float floor, Vector3 normal, bool low)
         {
-            var along = new Vector3(-normal.z, 0f, normal.x);
+            var along = Vector3.Cross(normal, Vector3.up);
+            // A step that leaves the place's own column, whatever the columns' size.
+            float step = Mathf.Max(TurnStep, surface.ColumnSize);
             float turn = 0f;
             for (int side = -1; side <= 1; side += 2)
             {
-                int column = surface.ColumnAt(at + along * (side * TurnStep));
+                int column = surface.ColumnAt(at + along * (side * step));
                 if (column < 0 || surface.OpenAtLevel(column, floor, settings.LevelGap) < 0)
                     continue;
                 turn = Mathf.Max(turn, Around(surface, column, floor, settings, low, out var there, out _) ? Vector3.Angle(normal, there) / 180f : 1f);
