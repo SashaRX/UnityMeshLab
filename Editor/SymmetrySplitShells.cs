@@ -205,12 +205,12 @@ namespace SashaRX.UnityMeshLab
                     float coverageRatio = UvCoverageRatio(shell, uv0, tris);
                     bool coverageStacked = coverageRatio >= 1.5f;
                     bool votesStrong = voteRatio >= 0.30f;
-                    UvtLog.Info($"[SymSplit] Shell {si}: N-fold candidate N={N} " +
+                    UvtLog.Verbose($"[SymSplit] Shell {si}: N-fold candidate N={N} " +
                         $"voteRatio={voteRatio:P0} coverage={coverageRatio:F2} " +
                         $"(stacked={coverageStacked}, strongVotes={votesStrong})");
                     if (!(coverageStacked && votesStrong))
                     {
-                        UvtLog.Info($"[SymSplit] Shell {si}: gating out N-fold cut " +
+                        UvtLog.Verbose($"[SymSplit] Shell {si}: gating out N-fold cut " +
                             $"— need both coverage>=1.5 AND voteRatio>=0.30");
                         N = 1;
                     }
