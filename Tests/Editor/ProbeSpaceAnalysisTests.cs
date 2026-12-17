@@ -208,16 +208,30 @@ namespace SashaRX.UnityMeshLab.Tests
             scene.Box(new Vector3(0f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), stall);
             scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(4.2f, 2.9f, 3.2f), stall);
 
-            // No collider at all: the player stands nowhere.
-            var closed = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, new ProbeTriangle[0], new[] { "Area_Stall" }, scene.WorldBounds(.3f),
-                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            // Its props' colliders are shelves 30 cm apart from wall to wall, up to 30 cm under the roof: the shell stops the
+            // player too, and the prone pose (50 cm) fits between none of them.
+            var props = new ProbeTestGeometry(world);
+            int shelves = props.Source(null, false, "Shelves", 4f, .02f);
+            for (int k = 1; k <= 8; k++)
+                props.Box(new Vector3(0f, k * .3f, 0f), new Vector3(4f, k * .3f + .02f, 3f), shelves);
+            var closed = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles.Concat(props.Triangles).ToArray(), new[] { "Area_Stall" },
+                scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
             var zone = closed.Zones.First(room => room.name == "Area_Stall");
+            string Seen(ProbeSpaceZone room) => $"free seed {room.hasFreeSeed}, reach seed {room.hasReachSeed}, free {room.freeCells}, leak {room.leakCells}, "
+                + $"reachable {room.reachableCells}, standing {room.standingCells}, closed {room.closedToPlayer}";
 
-            Assert.IsTrue(zone.closedToPlayer, "The room is taken by its air");
-            Assert.IsTrue(State(closed, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Reachable), "Its air is its volume");
-            Assert.Greater(zone.reachableCells, 0);
+            Assert.IsFalse(zone.hasReachSeed, "The player stands nowhere: " + Seen(zone));
+            Assert.IsTrue(zone.closedToPlayer, "The room is taken by its air: " + Seen(zone));
+            Assert.IsTrue(State(closed, scene, new Vector3(2f, 2.6f, 1.5f), ProbeCellStates.Reachable), "Its air free of colliders is its volume: " + Seen(zone));
+            Assert.IsFalse(State(closed, scene, new Vector3(2f, 1.21f, 1.5f), ProbeCellStates.Reachable), "Never inside a collider");
 
-            // With its colliders the room is walked as before and is no closed room.
+            // With no collider at all the room still has a volume, walked or taken by its air.
+            var bare = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, new ProbeTriangle[0], new[] { "Area_Stall" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var bareZone = bare.Zones.First(room => room.name == "Area_Stall");
+            Assert.IsTrue(State(bare, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Reachable), "No collider: " + Seen(bareZone));
+
+            // With its own shell as the colliders the room is walked as before and is no closed room.
             var walked = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stall" }, scene.WorldBounds(.3f),
                 ProbeSpaceSettings.Prone(), CancellationToken.None);
             Assert.IsFalse(walked.Zones.First(room => room.name == "Area_Stall").closedToPlayer);

@@ -1262,7 +1262,8 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var size = max - min + Vector3Int.one;
                 int shellFaces = 2 * (size.x * size.y + size.y * size.z + size.z * size.x);
-                if (openFaces > ClosedRoomMaxOpen * shellFaces)
+                // All of its air inside colliders: nothing to take, and the room is not said to be taken.
+                if (openFaces > ClosedRoomMaxOpen * shellFaces || cells.Count == 0)
                     continue;
                 Zones[zone].closedToPlayer = true;
                 foreach (int index in cells)
