@@ -1311,9 +1311,9 @@ namespace SashaRX.UnityMeshLab
         private static float Lean(Dictionary<Vector3, float> lean, List<ProbeCandidate> unit) =>
             unit.Max(probe => lean.TryGetValue(probe.position, out float worst) ? worst : 0f);
 
-        // Probes the start has over MaxProbes, the lowest priority first (ProbeOutdoorPlacement.Priority): the open ground's,
-        // then the rim's, then what stands for a change of the light, in an order fixed by where they stand.
-        // Never a pinned one (a corner, a way in, a support): what is still over the budget is Trim's, which measures.
+        // Probes the start has over MaxProbes: the open ground's first, then the rim's, in an order fixed by where they stand.
+        // No priority here: the cut leaves Trim, which measures, probes of every kind to choose among; taking every probe that
+        // is no corner first left it only corners to take.
         // The number taken out.
         private int EnforceBudget(List<ProbeCandidate> candidates)
         {
@@ -1322,9 +1322,7 @@ namespace SashaRX.UnityMeshLab
             int over = Positions(candidates).Count - _settings.MaxProbes, removed = 0;
             if (over <= 0)
                 return 0;
-            foreach (var unit in Units(candidates).Where(unit => !unit.Any(ProbeOutdoorPlacement.Pinned))
-                .OrderBy(unit => unit.Max(ProbeOutdoorPlacement.Priority))
-                .ThenBy(unit => unit[0].reason.StartsWith(ProbeOutdoorPlacement.FillPrefix, StringComparison.Ordinal) ? 0 : 1)
+            foreach (var unit in Units(candidates).OrderBy(unit => unit[0].reason.StartsWith(ProbeOutdoorPlacement.FillPrefix, StringComparison.Ordinal) ? 0 : 1)
                 .ThenBy(unit => Hash(unit[0].position)))
             {
                 if (removed >= over)

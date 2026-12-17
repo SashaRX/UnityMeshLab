@@ -673,7 +673,9 @@ namespace SashaRX.UnityMeshLab.Tests
             // Taken out with the harm checked (a place that leant on it failing put it back) a corner's probe may be; unchecked never.
             var lost = candidates.Where(candidate => candidate.reason.Contains(ProbeOutdoorOptimizer.TrimmedOutForced) && ProbeOutdoorPlacement.Pinned(candidate)).ToList();
             Assert.IsTrue(candidates.Any(candidate => candidate.reason.Contains(ProbeOutdoorOptimizer.TrimmedOutForced)), "some probes went unchecked");
-            Assert.IsTrue(turns.All(candidate => candidate.status == ProbeCandidateStatus.Accepted), "the probes at the turn stay");
+            var gone = turns.Where(candidate => candidate.status != ProbeCandidateStatus.Accepted).ToList();
+            Assert.IsEmpty(gone, $"the probes at the turn stay (budget {settings.MaxProbes}, {pinned} pinned):\n"
+                + string.Join("\n", gone.Select(candidate => $"{candidate.position}: {candidate.reason}")));
             Assert.IsEmpty(lost, string.Join("\n", lost.Select(candidate => $"{candidate.position}: {candidate.reason}")));
             Assert.AreEqual(System.Math.Max(0, probes.Count - settings.MaxProbes), optimizer.KeptOverBudget);
             if (optimizer.KeptOverBudget > 0)
