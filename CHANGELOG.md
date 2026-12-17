@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+- Light Probes: the tab's first draw no longer reads the rooms' identities and the hand-placed probes in one frame. On Level_Plan, opening the project logged `[Hold] Mesh Lab window, Light Probes (Layout) held the editor 311 ms`. The room list's frame after the areas' read walked the reference root for the hand-placed probes and read the GlobalObjectId of every room and its parents in one `GetGlobalObjectIdsSlow` call; both are now read in the steps of the same job (`ZoneSteps`, 64 identities a step), and the frame only puts them together. The tab's draw is measured in parts (draft, draft rooms, room list, header, step), so a hold left names its part in the log. Not run in Unity yet.
+
 ### Added
 - Light Probes, the Scene view: a level's thousands of probes read. The overlay in the Scene view's corner has a **Through walls** switch and a distance. With Through walls off (the default) the probes, their links and the problem places are drawn against the scene's depth, so those behind walls and floors are hidden, and a click goes only to a probe no surface stands in front of (tested by a ray for the few probes next to the mouse, never for the whole set). Probes farther from the eye than the distance (40 m by default, 0: any) are left out, a selected one staying; the links within it are gathered again only when the eye moves a tenth of it. The draft and the result alike; the debug view still sees through. Not run in Unity yet.
 

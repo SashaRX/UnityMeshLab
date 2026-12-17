@@ -1009,9 +1009,10 @@ namespace SashaRX.UnityMeshLab
             var found = new Dictionary<string, Bounds>();
             for (int i = 0; i < boxes.Count; i++)
                 found[keys[i]] = boxes[i].bounds;
-            var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
+            // The hand-placed probes and the rooms' identities were read by the job too: no walk and no identity read in a frame.
+            var reference = taken?.reference ?? ProbeSceneCapture.ReferencePoints(scene, rules);
             zoneReference = found.ToDictionary(pair => pair.Key, pair => reference.Count(pair.Value.Contains));
-            var chains = Chains(boxes.Select(box => box.zone));
+            var chains = Chains(boxes.Select(box => box.zone), taken?.identities);
             zoneTree = ProbeZoneTree.Build(chains, keys);
             zonesScene = scene;
             zones = found;
@@ -1028,41 +1029,65 @@ namespace SashaRX.UnityMeshLab
 
         public void OnDrawWindowContent()
         {
-            // Synchronize the result and draft before drawing either of them.
+            // Synchronize the result and draft before drawing either of them. Each part is named in a hold's log line.
             if (IsActive)
             {
-                ReplaceDraft(SceneManager.GetActiveScene());
-                RebindDraftRooms();
+                using (UiHoldMeter.Part("Light Probes draft"))
+                    ReplaceDraft(SceneManager.GetActiveScene());
+                using (UiHoldMeter.Part("Light Probes draft rooms"))
+                    RebindDraftRooms();
             }
             // The Calculate step counts the ticked rooms before it lists them: both go by one reading of the scene.
             if ((Step)state.step == Step.Calculate && Event.current.type == EventType.Layout)
-                Zones();
-            DrawHeader();
-            DrawStepFrame(run != null);
+                using (UiHoldMeter.Part("Light Probes room list"))
+                    Zones();
+            using (UiHoldMeter.Part("Light Probes header"))
+                DrawHeader();
+            using (UiHoldMeter.Part("Light Probes step"))
+                DrawStepFrame(run != null);
         }
 
         // The objects from the scene root down to each zone, each with its name and identity: its GlobalObjectId, which stays
-        // with the object when siblings are reordered and over a restart, read for all of them in one call. An object of a
-        // scene never saved has none yet; its place among its siblings stands in until the scene is saved.
-        static List<IReadOnlyList<(string name, string identity)>> Chains(IEnumerable<Transform> zones)
+        // with the object when siblings are reordered and over a restart (ChainIdentities). An object with no identity read (an
+        // object of a scene never saved has none yet) stands by its place among its siblings until the scene is saved.
+        static List<IReadOnlyList<(string name, string identity)>> Chains(IEnumerable<Transform> zones, Dictionary<Transform, string> identity = null)
         {
-            var chains = zones.Select(zone =>
-            {
-                var chain = new List<Transform>();
-                for (var current = zone; current != null; current = current.parent)
-                    chain.Add(current);
-                chain.Reverse();
-                return chain;
-            }).ToList();
-            var objects = chains.SelectMany(chain => chain).Distinct().ToArray();
-            var ids = new GlobalObjectId[objects.Length];
-            GlobalObjectId.GetGlobalObjectIdsSlow(objects.Select(transform => (UnityEngine.Object)transform.gameObject).ToArray(), ids);
-            var identity = new Dictionary<Transform, string>();
-            for (int i = 0; i < objects.Length; i++)
-                identity[objects[i]] = ids[i].identifierType != 0 && ids[i].targetObjectId != 0
-                    ? ids[i].ToString() : "#" + objects[i].GetSiblingIndex();
+            var chains = zones.Select(ChainOf).ToList();
+            identity ??= ChainIdentities(chains.SelectMany(chain => chain).Distinct().ToArray(), 0, int.MaxValue, null);
             return chains.Select(chain => (IReadOnlyList<(string name, string identity)>)chain
-                .Select(transform => (transform.name, identity[transform])).ToList()).ToList();
+                .Select(transform => (transform.name, identity.TryGetValue(transform, out var id) ? id : "#" + transform.GetSiblingIndex())).ToList()).ToList();
+        }
+
+        // A zone and its parents up to the scene's root, root first.
+        static List<Transform> ChainOf(Transform zone)
+        {
+            var chain = new List<Transform>();
+            for (var current = zone; current != null; current = current.parent)
+                chain.Add(current);
+            chain.Reverse();
+            return chain;
+        }
+
+        // The identities of count objects from first on, added to into (a new dictionary when null): read in one call per batch,
+        // so a job reads a level's rooms a batch a step (GetGlobalObjectIdsSlow is slow on a level's hundreds of objects).
+        static Dictionary<Transform, string> ChainIdentities(Transform[] objects, int first, int count, Dictionary<Transform, string> into)
+        {
+            into ??= new Dictionary<Transform, string>();
+            int end = (int)Math.Min((long)first + count, objects.Length);
+            if (end <= first)
+                return into;
+            var batch = new UnityEngine.Object[end - first];
+            for (int i = first; i < end; i++)
+                batch[i - first] = objects[i] != null ? objects[i].gameObject : null;
+            var ids = new GlobalObjectId[batch.Length];
+            GlobalObjectId.GetGlobalObjectIdsSlow(batch, ids);
+            for (int i = 0; i < batch.Length; i++)
+            {
+                var transform = objects[first + i];
+                if (transform != null)
+                    into[transform] = ids[i].identifierType != 0 && ids[i].targetObjectId != 0 ? ids[i].ToString() : "#" + transform.GetSiblingIndex();
+            }
+            return into;
         }
 
         static void Frame(Vector3 point)

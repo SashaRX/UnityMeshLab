@@ -132,7 +132,13 @@ namespace SashaRX.UnityMeshLab
             public Scene scene;
             public List<(Transform zone, Bounds bounds)> boxes;
             public ProbeSceneRules keyed;
+            // The hand-placed reference probes, and the identity of each room's object and its parents (Chains).
+            public List<Vector3> reference;
+            public Dictionary<Transform, string> identities;
         }
+
+        // Objects whose identities are read in one step: GetGlobalObjectIdsSlow takes a while per object on a level.
+        const int IdentitiesPerStep = 64;
 
         ZoneRead zoneRead;
 
@@ -157,7 +163,19 @@ namespace SashaRX.UnityMeshLab
             objects.RemoveAll(zone => zone == null);
             var rooms = new HashSet<Transform>(objects);
             boxes.RemoveAll(box => box.zone == null || !rooms.Contains(box.zone));
-            take(new ZoneRead { scope = scope, scene = scene, boxes = boxes, keyed = rules.WithZoneKeys(ProbeZoneKeys.Of(objects)) });
+            yield return 1f;
+            var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
+            var chained = boxes.SelectMany(box => ChainOf(box.zone)).Distinct().ToArray();
+            var identities = new Dictionary<Transform, string>();
+            for (int first = 0; first < chained.Length; first += IdentitiesPerStep)
+            {
+                yield return 1f;
+                ChainIdentities(chained, first, IdentitiesPerStep, identities);
+            }
+            // Destroyed during the identities' steps: no room of this read.
+            boxes.RemoveAll(box => box.zone == null);
+            take(new ZoneRead { scope = scope, scene = scene, boxes = boxes, keyed = rules.WithZoneKeys(ProbeZoneKeys.Of(objects)),
+                reference = reference, identities = identities });
         }
 
         // A scope read for the areas at version, its room list read again from it at the next draw (from rooms, when the same
