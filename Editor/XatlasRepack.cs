@@ -491,8 +491,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The fewest lightmap pixels the density correction leaves a chart's side: a shrink stops
         /// there, so a small chart xatlas packed at a few pixels is not taken back to a speck no texel
-        /// lands in (Hatchback: 442 sub-pixel shells after the correction). A side already under it is
-        /// not grown, it only stops limiting.</summary>
+        /// lands in (Hatchback: 442 sub-pixel shells after the correction). A chart with a side already at
+        /// it or under it is left as packed, never grown.</summary>
         internal const float MinCorrectedChartPixels = 2f;
 
         /// <summary>A side of <see cref="MinCorrectedChartPixels"/> in UV of an atlas of the given pixels.</summary>
@@ -639,7 +639,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Shrinks each chart around its own centroid by <paramref name="scale"/>, or by
         /// a quarter or half as much where the full shrink would bring it closer to a neighbour
         /// than <paramref name="margin"/>; a chart no shrink keeps clear stays as packed. No side of a chart
-        /// is taken under <paramref name="minChartUv"/> (zero: no floor); one already under it stays as packed.</summary>
+        /// is taken under <paramref name="minChartUv"/> (zero: no floor); a chart with a side at it or under it stays as packed.</summary>
         static (float minScale, float maxScale, int limited, int blocked, int floored) ShrinkPostPackCharts(
             Vector2[] uv2, Dictionary<uint, List<int>> chartVertices, float scale,
             UvChartClearance clearance, int clearanceLayer, float margin, Vector2 minChartUv = default)
@@ -664,8 +664,8 @@ namespace SashaRX.UnityMeshLab
             return (minScale, Math.Max(minScale, maxScale), limited, blocked, floored);
         }
 
-        /// <summary>The smallest scale that keeps every side of a chart over <paramref name="minUv"/> at it:
-        /// a side already under it does not limit. 0 when nothing limits.</summary>
+        /// <summary>The smallest scale that keeps every side of a chart at <paramref name="minUv"/> or over:
+        /// 1 when a side is at it or under it already (the chart stays as packed). 0 when there is no floor.</summary>
         internal static float ChartScaleFloor(Vector2[] uv2, List<int> vertices, Vector2 minUv)
         {
             if (minUv.x <= 0f && minUv.y <= 0f) return 0f;
@@ -679,8 +679,9 @@ namespace SashaRX.UnityMeshLab
                 if (p.y > maxY) maxY = p.y;
             }
             float floor = 0f, w = maxX - minX, h = maxY - minY;
-            if (minUv.x > 0f && w > minUv.x) floor = Math.Max(floor, minUv.x / w);
-            if (minUv.y > 0f && h > minUv.y) floor = Math.Max(floor, minUv.y / h);
+            // A side at the floor or under it holds the chart as packed: a shrink would only take it further down.
+            if (minUv.x > 0f) floor = Math.Max(floor, w > minUv.x ? minUv.x / w : 1f);
+            if (minUv.y > 0f) floor = Math.Max(floor, h > minUv.y ? minUv.y / h : 1f);
             return floor;
         }
 

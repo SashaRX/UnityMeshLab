@@ -565,14 +565,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ChartScaleFloor_StopsASideAtTheFloor_AndASideUnderItDoesNotLimit()
+        public void ChartScaleFloor_StopsAtTheFloor_AndKeepsAChartAtOrUnderIt()
         {
-            var uv = new[] { new Vector2(0f, 0f), new Vector2(.4f, 0f), new Vector2(0f, .01f) };
+            var uv = new[] { new Vector2(0f, 0f), new Vector2(.4f, 0f), new Vector2(0f, .2f) };
             var vertices = new List<int> { 0, 1, 2 };
-            // 0.4 wide over a floor of 0.1: no smaller than a quarter; the 0.01 side is under it already.
-            Assert.That(XatlasRepack.ChartScaleFloor(uv, vertices, new Vector2(.1f, .1f)), Is.EqualTo(.25f).Within(1e-5f));
+            // 0.4 × 0.2 over a floor of 0.1: the 0.2 side stops the shrink at a half.
+            Assert.That(XatlasRepack.ChartScaleFloor(uv, vertices, new Vector2(.1f, .1f)), Is.EqualTo(.5f).Within(1e-5f));
             Assert.AreEqual(0f, XatlasRepack.ChartScaleFloor(uv, vertices, Vector2.zero));
-            Assert.AreEqual(0f, XatlasRepack.ChartScaleFloor(uv, vertices, new Vector2(.5f, .5f)));
+            // A side under the floor already: the chart stays as packed.
+            Assert.AreEqual(1f, XatlasRepack.ChartScaleFloor(uv, vertices, new Vector2(.3f, .3f)));
+
+            // A chart 2 px a side at 512 px: at the floor already, so no shrink at all.
+            var atFloor = new[] { new Vector2(0f, 0f), new Vector2(2f / 512f, 0f), new Vector2(0f, 2f / 512f) };
+            Assert.That(XatlasRepack.ChartScaleFloor(atFloor, vertices, new Vector2(2f / 512f, 2f / 512f)),
+                Is.GreaterThanOrEqualTo(.999f));
         }
 
         [Test]
