@@ -1075,6 +1075,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(corners.Any(corner => corner.edge.x < 18f && corner.edge.z < 22f), "the far vertex");
         }
 
+        // Two walls' shadows with a strip of sun a metre wide between them (Codex, PR 964): the crossings of the two edges
+        // stand in neighbouring columns and look apart. Each edge is its own chain: the strip's length has no corners.
+        [Test]
+        public void TwoShadowsAcrossANarrowStripOfSunKeepTheirOwnOutlines()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(0f, 1f, 0f), EdgeSpacing = 0f, ShadowEdgeSpacing = 6f, MinCoverArea = 1000f };
+            var scene = Ground(out int ground);
+            // Two slabs 5 m up, 6 m wide and 24 m long, a metre apart: the sun overhead leaves a strip x 19.75..20.75 between their shadows (the columns at 20 and 20.5).
+            scene.Box(new Vector3(13.75f, 5f, 8f), new Vector3(19.75f, 5.2f, 32f), ground);
+            scene.Box(new Vector3(20.75f, 5f, 8f), new Vector3(26.75f, 5.2f, 32f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var strip = ProbeShadowEdges.Crossings(surface, surface.ColumnOfSpans(), settings, CancellationToken.None)
+                .Where(crossing => crossing.edge.x > 19f && crossing.edge.x < 21f && crossing.edge.z > 12f && crossing.edge.z < 28f).ToList();
+            Assert.IsTrue(strip.Any(crossing => crossing.normal.x < 0f) && strip.Any(crossing => crossing.normal.x > 0f), "both shadows' edges along the strip");
+            Assert.IsFalse(strip.Any(crossing => crossing.Corner), "corners along the strip: " + string.Join("; ", strip.Where(crossing => crossing.Corner).Select(crossing => crossing.edge.ToString("F1"))));
+        }
+
         // A tall thing's shadow lower down is the same shadow: its edge gets no second row of probes.
         [Test]
         public void ATallThingsShadowIsNoLowShadowBesides()

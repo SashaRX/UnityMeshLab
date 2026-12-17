@@ -137,7 +137,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The crossings beside one along the edge: those of the eight columns round its own, the four that share a side first.
+        // The crossings beside one along the edge: those of the eight columns round its own, the four that share a side first,
+        // that look into the shadow as it does (the normal is read from the shadow within TurnReach, so along one edge it
+        // turns little from a column to the next, round a corner too).
         private static List<int> Linked(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, List<Crossing> crossings,
             Dictionary<int, int> at, int index)
         {
@@ -152,7 +154,10 @@ namespace SashaRX.UnityMeshLab
                         if ((dx == 0 && dz == 0) || (dx == 0 || dz == 0) != beside || x < 0 || z < 0 || x >= surface.SizeX || z >= surface.SizeZ)
                             continue;
                         int span = surface.OpenAtLevel(z * surface.SizeX + x, floor, settings.LevelGap);
-                        if (span >= 0 && at.TryGetValue(span, out int other) && crossings[other].low == crossings[index].low)
+                        // Of one edge: both look into the shadow the same way. Across a strip of sun two columns wide the
+                        // crossings of two shadows stand side by side, looking apart, and are no neighbours along either.
+                        if (span >= 0 && at.TryGetValue(span, out int other) && crossings[other].low == crossings[index].low
+                            && Vector3.Dot(crossings[other].normal, crossings[index].normal) > 0f)
                             linked.Add(other);
                     }
             return linked;
