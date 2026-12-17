@@ -118,6 +118,10 @@ namespace SashaRX.UnityMeshLab
             public int step = (int)Step.Calculate;
             // The Scene view's panel: the legend, what is drawn, the next problem place.
             public bool showOverlay = true, showProblemPoints = true, showAreas = true;
+            // The Scene view's probes: only within this many metres of the eye (0: at any distance), and drawn through the
+            // scene's surfaces or only where no surface stands in front of them (LightProbesSight).
+            public float probeDistance = 40f;
+            public bool probesThroughWalls;
 
             public bool IsDefault()
             {
@@ -1079,6 +1083,20 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             DrawFoundRoomsScene();
+            var zTest = BeginProbeDepth();
+            try
+            {
+                DrawProbesScene(sv);
+            }
+            finally
+            {
+                Handles.zTest = zTest;
+            }
+        }
+
+        // The probes and what is drawn over them, against the scene's depth unless Through Walls is on.
+        void DrawProbesScene(SceneView sv)
+        {
             DrawBakedScene(sv);
             DrawPredictionScene();
             if (ShowsDraft)
@@ -1090,10 +1108,12 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (DebugInScene)
             {
+                // The grid's slices and the candidates stand inside the geometry: the author's view sees through it.
+                Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
                 DrawDebugScene(sv);
                 return;
             }
-            DrawResultScene();
+            DrawResultScene(sv);
         }
 
         // The links of a result or a draft as one batch of segments: a line drawn at a time set the line material up again
@@ -1118,7 +1138,7 @@ namespace SashaRX.UnityMeshLab
                 linkCount = edges.Count;
             }
             Handles.color = ProbePalette.Links;
-            Handles.DrawLines(linkSegments);
+            Handles.DrawLines(LinksInSight(linkSegments, SceneView.currentDrawingSceneView));
         }
 
         // What the Scene view's camera sees, for leaving out the probes outside it: thousands of spheres to draw and to
@@ -1151,21 +1171,22 @@ namespace SashaRX.UnityMeshLab
 
         // The result of a calculation: the links between the probes, each accepted probe as a button in its role's colour, and on a
         // repaint what stands over them (the hand-placed probes, the problem places, the chosen probe's reason).
-        void DrawResultScene()
+        void DrawResultScene(SceneView sv)
         {
             bool repaint = Event.current.type == EventType.Repaint;
             if (state.showLinks && repaint)
                 DrawLinks(result.Edges);
             var candidates = result.Candidates;
-            var view = InView.Of(SceneView.currentDrawingSceneView);
+            var view = InView.Of(sv);
+            var sight = Sight.Of(this, sv);
             for (int i = 0; i < candidates.Count; i++)
-                DrawResultProbe(candidates[i], i, repaint, view);
+                DrawResultProbe(candidates[i], i, repaint, view, sight);
             if (!repaint)
                 return;
             if (state.compareReference)
                 DrawReference();
             if (state.showProblemPoints)
-                DrawProblemPoints(result.Layout);
+                DrawProblemPoints(result.Layout, sight);
             if (selected >= 0 && selected < candidates.Count)
             {
                 var probe = candidates[selected];
@@ -1176,9 +1197,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One accepted probe of the result: a sphere to click, ringed when its room is the marked one.
-        void DrawResultProbe(ProbeCandidate candidate, int index, bool repaint, InView view)
+        void DrawResultProbe(ProbeCandidate candidate, int index, bool repaint, InView view, Sight sight)
         {
             if (candidate.status != ProbeCandidateStatus.Accepted)
+                return;
+            // Far probes are left out before anything else is asked of them: on a level most of them are.
+            if (index != selected && !sight.Near(candidate.position))
                 return;
             float size = HandleUtility.GetHandleSize(candidate.position) * .12f;
             if (!view.Holds(candidate.position, size * 1.5f) || ProbeHidden(candidate.zone, candidate.position))
@@ -1194,7 +1218,7 @@ namespace SashaRX.UnityMeshLab
                 Handles.DrawWireDisc(candidate.position, drawing != null ? drawing.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
             }
             Handles.color = color;
-            if (Handles.Button(candidate.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
+            if (ProbeButton(candidate.position, size, sight.Clickable(candidate.position, size)))
             {
                 selected = index;
                 RequestRepaint?.Invoke();
@@ -1202,12 +1226,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Only the problem points: outside the probes (orange) and above the behind-the-wall threshold (red).
-        static void DrawProblemPoints(ProbeLayoutReport layout)
+        static void DrawProblemPoints(ProbeLayoutReport layout, Sight sight)
         {
             float threshold = new ProbeLayoutSettings().LeakThreshold;
             foreach (var point in layout.Points)
             {
-                if (!ProbeResultSummary.IsProblem(point, threshold))
+                if (!sight.Near(point.position) || !ProbeResultSummary.IsProblem(point, threshold))
                     continue;
                 Handles.color = point.inside ? ProbePalette.BehindWall : ProbePalette.Outside;
                 Handles.DotHandleCap(0, point.position, Quaternion.identity, HandleUtility.GetHandleSize(point.position) * .05f, EventType.Repaint);
@@ -2070,13 +2094,14 @@ namespace SashaRX.UnityMeshLab
             if (editDraft && e.type == EventType.Layout)
                 HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
             UpdateIssues();
+            var sight = Sight.Of(this, sv);
 
             if (draftReport != null && e.type == EventType.Repaint)
             {
                 if (state.showLinks)
                     DrawLinks(draftReport.Edges);
                 if (state.showProblemPoints)
-                    DrawProblemPoints(draftReport);
+                    DrawProblemPoints(draftReport, sight);
             }
 
             var forward = sv.camera.transform.forward;
@@ -2086,16 +2111,19 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < draft.probes.Count; i++)
             {
                 var probe = draft.probes[i];
+                // A selected probe stays in sight whatever the filter or the distance: it is being edited.
+                bool isPicked = picked != null ? picked.Contains(i) : draftSelection.Contains(i);
+                if (!isPicked && !sight.Near(probe.position))
+                    continue;
                 float size = HandleUtility.GetHandleSize(probe.position) * .12f;
                 if (!view.Holds(probe.position, size * 1.5f) || ProbeHidden(probe.zone, probe.position))
                     continue;
                 var probeClass = ProbeResultSummary.ClassOf(probe.purpose, probe.reason);
-                // A selected probe stays in sight whatever the filter: it is being edited.
-                if (ClassHidden(probeClass) && !(picked != null ? picked.Contains(i) : draftSelection.Contains(i)))
+                if (ClassHidden(probeClass) && !isPicked)
                     continue;
                 Handles.color = ProbePalette.Class(probeClass);
                 bool shift = e.shift;
-                if (Handles.Button(probe.position, Quaternion.identity, size, size, Handles.SphereHandleCap))
+                if (ProbeButton(probe.position, size, sight.Clickable(probe.position, size)))
                 {
                     if (!shift)
                         draftSelection.Clear();

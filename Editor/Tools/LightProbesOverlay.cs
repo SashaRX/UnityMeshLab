@@ -17,10 +17,14 @@ namespace SashaRX.UnityMeshLab
         // The overlay's box in the Scene view's lower left corner: its size, how far it stands from the view's edges, and
         // what is left inside its frame for a row, for one of the two columns of the key and for one of the three layer
         // switches that fill a row between them.
-        const float OverlayWidth = 236f, OverlayHeight = 190f, OverlayInset = 8f, OverlayFromBottom = 32f;
+        const float OverlayWidth = 236f, OverlayHeight = 190f + UiTheme.RowHeight + UiTheme.RowGap, OverlayInset = 8f, OverlayFromBottom = 32f;
         const float OverlayRow = OverlayWidth - 2f * OverlayInset, OverlayKey = OverlayRow * .5f;
         const int KeyColumns = 2, LayerSwitches = 3;
         const float OverlayLayer = (OverlayRow - (LayerSwitches - 1) * UiTheme.RowGap) / LayerSwitches;
+        // The distance's slider: what the row leaves beside the Through Walls switch and the slider's label.
+        const float OverlayDistance = OverlayRow - OverlayLayer - UiTheme.SmallLabelWidth - 2f * UiTheme.RowGap;
+        // The farthest distance the slider sets; 0 shows the probes at any distance.
+        const float MaxProbeDistance = 200f;
 
         // The legend, what is drawn and a walk through the problem places, in the Scene view's corner.
         void DrawOverlay(SceneView sv)
@@ -59,6 +63,29 @@ namespace SashaRX.UnityMeshLab
                 bool changed = UiActions.Chip(ref state.showLinks, "Links", "The lines Unity blends light along", width: OverlayLayer);
                 changed |= UiActions.Chip(ref state.showProblemPoints, "Problems", "Orange: outside the probes; red: light from behind a wall", width: OverlayLayer);
                 changed |= UiActions.Chip(ref state.showDark, "Dark", "The dark probes found after a bake", width: OverlayLayer);
+                if (changed)
+                    SceneView.RepaintAll();
+            }
+            DrawOverlaySight();
+        }
+
+        // Which probes the view shows: through the scene's surfaces or only those in front of them, and how far from the eye.
+        void DrawOverlaySight()
+        {
+            using (new GUILayout.HorizontalScope())
+            {
+                bool changed = UiActions.Chip(ref state.probesThroughWalls, "Through walls",
+                    "On: every probe, also those behind walls and floors. Off: only the probes no surface stands in front of; a click goes only to them",
+                    width: OverlayLayer);
+                const string distanceHelp = "Probes farther from the eye than this many metres are left out (a selected one stays). 0: at any distance";
+                UiFields.Label(state.probeDistance > 0f ? "Within" : "Any", distanceHelp, UiTheme.SmallLabelWidth);
+                EditorGUI.BeginChangeCheck();
+                float distance = EditorGUILayout.Slider(state.probeDistance, 0f, MaxProbeDistance, GUILayout.Width(OverlayDistance));
+                if (EditorGUI.EndChangeCheck())
+                {
+                    state.probeDistance = Mathf.Max(0f, distance);
+                    changed = true;
+                }
                 if (changed)
                     SceneView.RepaintAll();
             }

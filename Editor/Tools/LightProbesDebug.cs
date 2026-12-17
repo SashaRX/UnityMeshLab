@@ -176,7 +176,7 @@ namespace SashaRX.UnityMeshLab
                 if (state.compareReference)
                     DrawReference();
                 if (debugUsePoints)
-                    DrawProblemPoints(result.Layout);
+                    DrawProblemPoints(result.Layout, Sight.Of(this, sv));
             }
             if (debugCandidates)
                 DrawDebugCandidates(sv);
