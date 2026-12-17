@@ -526,15 +526,20 @@ namespace SashaRX.UnityMeshLab
         // A stage's steps in the pipeline: with useAsync the editor gets its frame after each one (a mesh's
         // work), so a run never holds Unity's main thread for the whole stage; else run through in the call.
         // A Cancel asked for (inside the run's cancelable operation) stops the stage before its next mesh.
-        static async Task RunSteps(IEnumerable<object> steps, bool useAsync)
+        // True when every step ran; false when a Cancel stopped the stage part-way.
+        static async Task<bool> RunSteps(IEnumerable<object> steps, bool useAsync)
         {
             foreach (var _ in steps)
             {
                 if (!useAsync) continue;
                 await Task.Yield();
-                if (UvProgress.CancelRequested) return;
+                if (UvProgress.CancelRequested) return false;
             }
+            return true;
         }
+
+        // A stage a Cancel stopped part-way is not shown done: it goes back to not run.
+        static StageStatus Ran(bool completed) => completed ? StageStatus.Success : StageStatus.Idle;
 
         /// <summary>meshopt cache/overdraw triangle ordering with original
         /// vertex identity and every vertex channel preserved. Position/UV0
@@ -1088,6 +1093,16 @@ namespace SashaRX.UnityMeshLab
             if (useAsync) await Task.Yield();
 
             await RunInitialPipelineStages(useAsync);
+            if (UvProgress.CancelRequested)
+            {
+                // Analyze / Weld stopped between meshes: some are welded and some not, so every working
+                // mesh goes back to the file's, as the run found it.
+                ResetWorkingMeshesToFbx();
+                fullPipelineCancelled = true;
+                UvtLog.Warn("[Pipeline] Cancelled by user; the working meshes are the file's again.");
+                RequestRepaint?.Invoke();
+                return false;
+            }
             ctx.DiagnosticCapture?.StageSafe(this, "after-analyze-weld");
 
             // ── Auto-tune: try multiple SymSplit configs, pick best ──
@@ -1144,8 +1159,7 @@ namespace SashaRX.UnityMeshLab
                 stageOutcome[1] = StageStatus.Running;
                 try
                 {
-                    using (ForwardPerformance?.Measure("Forward analyze UV0")) await RunSteps(AnalyzeUv0Steps(), useAsync);
-                    stageOutcome[1] = StageStatus.Success;
+                    using (ForwardPerformance?.Measure("Forward analyze UV0")) stageOutcome[1] = Ran(await RunSteps(AnalyzeUv0Steps(), useAsync));
                 }
                 catch { stageOutcome[1] = StageStatus.Failed; throw; }
             }
@@ -1161,8 +1175,7 @@ namespace SashaRX.UnityMeshLab
                 stageOutcome[2] = StageStatus.Running;
                 try
                 {
-                    using (ForwardPerformance?.Measure("Forward weld UV0")) await RunSteps(WeldUv0Steps(stageWeldRunMeshopt), useAsync);
-                    stageOutcome[2] = StageStatus.Success;
+                    using (ForwardPerformance?.Measure("Forward weld UV0")) stageOutcome[2] = Ran(await RunSteps(WeldUv0Steps(stageWeldRunMeshopt), useAsync));
                 }
                 catch { stageOutcome[2] = StageStatus.Failed; throw; }
             }
@@ -1180,7 +1193,7 @@ namespace SashaRX.UnityMeshLab
             if (!skipSymmetrySplitStep)
             {
                 stageOutcome[3] = StageStatus.Running;
-                try { await RunSteps(SymmetrySplitSteps(splitTargetsInSymmetryStep, sepThresh), useAsync); stageOutcome[3] = StageStatus.Success; }
+                try { stageOutcome[3] = Ran(await RunSteps(SymmetrySplitSteps(splitTargetsInSymmetryStep, sepThresh), useAsync)); }
                 catch { stageOutcome[3] = StageStatus.Failed; throw; }
             }
             else
@@ -1378,6 +1391,8 @@ namespace SashaRX.UnityMeshLab
                 ctx.DiagnosticCapture?.StageSafe(this, $"attempt-{ci}-symmetry-separation-{sepThresh:R}");
                 if (UvProgress.CancelRequested)
                 {
+                    // The split may have stopped between meshes: every mesh goes back to how the stage found it.
+                    using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) RestoreAutoTuneStartingMeshes(savedMeshes);
                     UvtLog.Warn("[Pipeline] Auto-tune cancelled by user.");
                     return true;
                 }
