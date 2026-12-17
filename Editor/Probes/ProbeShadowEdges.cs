@@ -112,7 +112,9 @@ namespace SashaRX.UnityMeshLab
             for (int side = -1; side <= 1; side += 2)
             {
                 int column = surface.ColumnAt(at + along * (side * step));
-                if (column < 0 || surface.OpenAtLevel(column, floor, settings.LevelGap) < 0)
+                int open = column < 0 ? -1 : surface.OpenAtLevel(column, floor, settings.LevelGap);
+                // Under a cover the sun's shadow is not looked at: it says nothing of the edge either.
+                if (open < 0 || surface.Spans[open].covered)
                     continue;
                 turn = Mathf.Max(turn, Around(surface, column, floor, settings, low, out var there, out _) ? Vector3.Angle(normal, there) / 180f : 1f);
             }
