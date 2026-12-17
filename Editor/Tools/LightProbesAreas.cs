@@ -172,8 +172,9 @@ namespace SashaRX.UnityMeshLab
                 yield return 1f;
                 ChainIdentities(chained, first, IdentitiesPerStep, identities);
             }
-            // Destroyed during the identities' steps: no room of this read.
+            // Destroyed during the identities' steps: no room of this read, and no key (a key reads the room's name).
             boxes.RemoveAll(box => box.zone == null);
+            objects.RemoveAll(zone => zone == null);
             take(new ZoneRead { scope = scope, scene = scene, boxes = boxes, keyed = rules.WithZoneKeys(ProbeZoneKeys.Of(objects)),
                 reference = reference, identities = identities });
         }
