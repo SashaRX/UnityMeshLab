@@ -1174,9 +1174,10 @@ namespace SashaRX.UnityMeshLab
                     + $"behind a wall {last.StreetCapsulesLeaking}"
                     + (optimizer.StreetCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes in their tetrahedra: "
                         + string.Join(", ", optimizer.StreetCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
-            if (optimizer.SunGapsAdded > 0)
+            if (optimizer.SunGapsAdded > 0 || optimizer.SunGapsLeftToTheEdge > 0)
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
-                    + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches.");
+                    + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches."
+                    + (optimizer.SunGapsLeftToTheEdge > 0 ? $" Left to the probes at the shadow's edge, within {ProbeOutdoorOptimizer.SunGapByAnEdgeProbe:0.#} m of one: {optimizer.SunGapsLeftToTheEdge} crossings." : ""));
             string kinds = KindsNote(optimizer);
             if (kinds != null)
                 report.Notes.Add(kinds);
