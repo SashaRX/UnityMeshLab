@@ -565,6 +565,60 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ChartScaleFloor_StopsASideAtTheFloor_AndASideUnderItDoesNotLimit()
+        {
+            var uv = new[] { new Vector2(0f, 0f), new Vector2(.4f, 0f), new Vector2(0f, .01f) };
+            var vertices = new List<int> { 0, 1, 2 };
+            // 0.4 wide over a floor of 0.1: no smaller than a quarter; the 0.01 side is under it already.
+            Assert.That(XatlasRepack.ChartScaleFloor(uv, vertices, new Vector2(.1f, .1f)), Is.EqualTo(.25f).Within(1e-5f));
+            Assert.AreEqual(0f, XatlasRepack.ChartScaleFloor(uv, vertices, Vector2.zero));
+            Assert.AreEqual(0f, XatlasRepack.ChartScaleFloor(uv, vertices, new Vector2(.5f, .5f)));
+        }
+
+        [Test]
+        public void PostPackDensityCorrection_LeavesAChartNoSmallerThanTheFloor()
+        {
+            var method = typeof(XatlasRepack).GetMethod(
+                "ApplyPostPackDensityCorrectionToTarget",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.IsNotNull(method);
+
+            float Shrunk(Vector2 floor)
+            {
+                // Two charts at a low density set the median; the third is a hundred times as dense
+                // and would be shrunk to a tenth of its 0.1 side.
+                var uv2 = new[]
+                {
+                    new Vector2(0f, 0f), new Vector2(.01f, 0f), new Vector2(0f, .01f),
+                    new Vector2(.3f, 0f), new Vector2(.31f, 0f), new Vector2(.3f, .01f),
+                    new Vector2(.6f, .6f), new Vector2(.7f, .6f), new Vector2(.6f, .7f),
+                };
+                var positions = new Vector3[uv2.Length];
+                for (int i = 0; i < positions.Length; i += 3)
+                {
+                    positions[i] = Vector3.zero;
+                    positions[i + 1] = Vector3.right;
+                    positions[i + 2] = Vector3.up;
+                }
+                var tris = new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+                var shells = new List<UvShell>
+                {
+                    new UvShell { faceIndices = new List<int> { 0 }, vertexIndices = new HashSet<int> { 0, 1, 2 } },
+                    new UvShell { faceIndices = new List<int> { 1 }, vertexIndices = new HashSet<int> { 3, 4, 5 } },
+                    new UvShell { faceIndices = new List<int> { 2 }, vertexIndices = new HashSet<int> { 6, 7, 8 } },
+                };
+                var chartIds = new uint[] { 1, 1, 1, 2, 2, 2, 3, 3, 3 };
+                int modified = (int)method.Invoke(null, new object[]
+                    { uv2, tris, positions, shells, chartIds, "floor-test", 0d, 0f, null, 0, floor });
+                Assert.AreEqual(1, modified);
+                return uv2[7].x - uv2[6].x;
+            }
+
+            Assert.That(Shrunk(Vector2.zero), Is.EqualTo(.01f).Within(1e-4f));
+            Assert.That(Shrunk(new Vector2(.05f, .05f)), Is.EqualTo(.05f).Within(1e-4f));
+        }
+
+        [Test]
         public void ChartClearance_KeepsAGapAlreadyBelowTheMargin_ButNeverNarrowsIt()
         {
             // 0.01 apart with a margin of 0.02: the packer left less than the margin here.

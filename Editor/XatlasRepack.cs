@@ -489,6 +489,17 @@ namespace SashaRX.UnityMeshLab
             => ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells,
                 vertexChartIds, meshLabel, 0d, 0f);
 
+        /// <summary>The fewest lightmap pixels the density correction leaves a chart's side: a shrink stops
+        /// there, so a small chart xatlas packed at a few pixels is not taken back to a speck no texel
+        /// lands in (Hatchback: 442 sub-pixel shells after the correction). A side already under it is
+        /// not grown, it only stops limiting.</summary>
+        internal const float MinCorrectedChartPixels = 2f;
+
+        /// <summary>A side of <see cref="MinCorrectedChartPixels"/> in UV of an atlas of the given pixels.</summary>
+        static Vector2 MinCorrectedChartUv(uint widthPx, uint heightPx)
+            => new Vector2(widthPx > 0 ? MinCorrectedChartPixels / widthPx : 0f,
+                heightPx > 0 ? MinCorrectedChartPixels / heightPx : 0f);
+
         /// <summary>The pack padding as a UV distance: what a post-pack edit must leave between charts.
         /// The padding and the atlas are the internal (oversampled) ones xatlas packed with; the
         /// output UV is divided by the atlas width in x and its height in y, so a single margin
@@ -530,7 +541,7 @@ namespace SashaRX.UnityMeshLab
 
         static int ApplyPostPackDensityCorrectionToTarget(Vector2[] uv2, int[] tris, Vector3[] positions,
             List<UvShell> shells, uint[] vertexChartIds, string meshLabel, double sharedDensity, float margin,
-            UvChartClearance clearance = null, int clearanceLayer = 0)
+            UvChartClearance clearance = null, int clearanceLayer = 0, Vector2 minChartUv = default)
         {
             if (uv2 == null || tris == null || positions == null || shells == null ||
                 vertexChartIds == null || vertexChartIds.Length < uv2.Length) return 0;
@@ -547,14 +558,15 @@ namespace SashaRX.UnityMeshLab
             double targetDensity = PostPackTargetDensity(densArr, validShells, sharedDensity);
             if (targetDensity < 1e-12) return 0;
 
-            int modified = 0, limited = 0, blocked = 0;
+            int modified = 0, limited = 0, blocked = 0, floored = 0;
             double appliedScaleMin = 1.0, appliedScaleMax = 1.0;
             foreach (int si in validShells)
             {
                 if (!TryPostPackShrinkScale(uv2.Length, shells[si], vertexChartIds, densArr[si], targetDensity,
                         out float scale, out var chartVertices)) continue;
                 clearance ??= new UvChartClearance(uv2, tris);
-                var applied = ShrinkPostPackCharts(uv2, chartVertices, scale, clearance, clearanceLayer, margin);
+                var applied = ShrinkPostPackCharts(uv2, chartVertices, scale, clearance, clearanceLayer, margin, minChartUv);
+                floored += applied.floored;
                 blocked += applied.blocked;
                 limited += applied.limited;
                 if (applied.minScale >= 1f) continue;
@@ -565,7 +577,8 @@ namespace SashaRX.UnityMeshLab
 
             UvtLog.Info(UvtLog.Category.Repack,
                 $"[Density:correction] '{meshLabel}' shrunk {modified}/{validShells.Count} over-dense shells toward median={targetDensity:G3} | applied scale: min={appliedScaleMin:F3} max={appliedScaleMax:F3}" +
-                $" | kept clear of neighbours: {limited} chart(s) shrunk less, {blocked} left as packed");
+                $" | kept clear of neighbours: {limited} chart(s) shrunk less, {blocked} left as packed" +
+                (floored > 0 ? $" | {floored} chart(s) kept at {MinCorrectedChartPixels:0} px a side or more" : ""));
             return modified;
         }
 
@@ -625,26 +638,50 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Shrinks each chart around its own centroid by <paramref name="scale"/>, or by
         /// a quarter or half as much where the full shrink would bring it closer to a neighbour
-        /// than <paramref name="margin"/>; a chart no shrink keeps clear stays as packed.</summary>
-        static (float minScale, float maxScale, int limited, int blocked) ShrinkPostPackCharts(
+        /// than <paramref name="margin"/>; a chart no shrink keeps clear stays as packed. No side of a chart
+        /// is taken under <paramref name="minChartUv"/> (zero: no floor); one already under it stays as packed.</summary>
+        static (float minScale, float maxScale, int limited, int blocked, int floored) ShrinkPostPackCharts(
             Vector2[] uv2, Dictionary<uint, List<int>> chartVertices, float scale,
-            UvChartClearance clearance, int clearanceLayer, float margin)
+            UvChartClearance clearance, int clearanceLayer, float margin, Vector2 minChartUv = default)
         {
             float minScale = 1f, maxScale = 0f;
-            int limited = 0, blocked = 0;
+            int limited = 0, blocked = 0, floored = 0;
             foreach (var pair in chartVertices)
             {
                 var vertices = pair.Value;
                 Vector2 c = Vector2.zero;
                 foreach (int idx in vertices) c += uv2[idx];
                 c /= vertices.Count;
-                float applied = ShrinkChartClear(uv2, vertices, c, scale, clearance, clearanceLayer, margin);
+                float chartScale = Math.Max(scale, ChartScaleFloor(uv2, vertices, minChartUv));
+                if (chartScale > scale) ++floored;
+                if (chartScale >= 0.999f) continue; // at the floor already: stays as packed
+                float applied = ShrinkChartClear(uv2, vertices, c, chartScale, clearance, clearanceLayer, margin);
                 if (applied >= 1f) { ++blocked; continue; }
-                if (applied > scale) ++limited;
+                if (applied > chartScale) ++limited;
                 minScale = Math.Min(minScale, applied);
                 maxScale = Math.Max(maxScale, applied);
             }
-            return (minScale, Math.Max(minScale, maxScale), limited, blocked);
+            return (minScale, Math.Max(minScale, maxScale), limited, blocked, floored);
+        }
+
+        /// <summary>The smallest scale that keeps every side of a chart over <paramref name="minUv"/> at it:
+        /// a side already under it does not limit. 0 when nothing limits.</summary>
+        internal static float ChartScaleFloor(Vector2[] uv2, List<int> vertices, Vector2 minUv)
+        {
+            if (minUv.x <= 0f && minUv.y <= 0f) return 0f;
+            float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+            foreach (int idx in vertices)
+            {
+                var p = uv2[idx];
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+            }
+            float floor = 0f, w = maxX - minX, h = maxY - minY;
+            if (minUv.x > 0f && w > minUv.x) floor = Math.Max(floor, minUv.x / w);
+            if (minUv.y > 0f && h > minUv.y) floor = Math.Max(floor, minUv.y / h);
+            return floor;
         }
 
         // The full shrink, else half of it, else a quarter: the first that keeps the chart clear.
@@ -1985,7 +2022,9 @@ namespace SashaRX.UnityMeshLab
 
             if (opts.postPackDensityCorrection)
             {
-                ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d, packPadding);
+                ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d, packPadding,
+                    minChartUv: MinCorrectedChartUv(result.resolution > 0 ? result.resolution : result.atlasWidth,
+                        result.resolution > 0 ? result.resolution : result.atlasHeight));
                 LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postCorrection]");
             }
 
@@ -2392,7 +2431,8 @@ namespace SashaRX.UnityMeshLab
                         {
                             if (allUv2[m] == null || !results[m].ok) continue;
                             ApplyPostPackDensityCorrectionToTarget(allUv2[m], allTris[m], allPositions[m], allShells[m],
-                                allChartIds[m], names[m], jointDensity, jointMargin, jointClearance, m);
+                                allChartIds[m], names[m], jointDensity, jointMargin, jointClearance, m,
+                                MinCorrectedChartUv(resolutionM > 0 ? resolutionM : atlasW, resolutionM > 0 ? resolutionM : atlasH));
                             LogPostPackDensity(allUv2[m], allTris[m], allPositions[m], allShells[m], names[m] + " [postCorrection]");
                         }
                     }
