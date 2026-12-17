@@ -61,6 +61,11 @@ namespace SashaRX.UnityMeshLab
         // than this, in square metres, or narrower than three columns counts as under the sky, and a piece of sky that small
         // within cover as covered. 0: every speck counts.
         public float MinCoverArea = 6f;
+        // The sun's shadow in specks is no shadow of its own (a pole's, a wire's): a piece smaller than this, in square metres,
+        // or narrower than three columns counts as sun, and a fleck of sun that small within a shadow as shadow. Smaller than
+        // cover's: a low thing's shadow (a barricade's, a car's) is dark all through and a volume of its own, a lamp's head
+        // overhead is not. 0: every speck counts.
+        public float MinShadowArea = 2f;
         // A place in a room's box with nothing over it up to this height is under the open sky, the open space's.
         public float OpenSkyHeight = 50f;
         // The sun: the direction towards it (zero: no sun is looked at) and its size in degrees (a light's Baked Shadow Angle).
@@ -245,6 +250,9 @@ namespace SashaRX.UnityMeshLab
         public bool covered;
         // Out from under cover, in the sun's shadow (MarkSun); false where the sun is not looked at.
         public bool shaded;
+        // In the shadow of a low thing (a barricade, a car, a fence), which at a body's height is no shadow: in the sun's shadow
+        // at the low probes' height, in a piece of it that has no place `shaded` (MarkSun, where probes go along the shadow).
+        public bool shadedLow;
         // What kind of place it is (Classify): the street, under cover, a room by its walls, raised ground, a roof.
         public ProbePlaceKind kind;
     }
@@ -754,14 +762,15 @@ namespace SashaRX.UnityMeshLab
         public static int Side(ProbeOutdoorSpan span) => span.covered ? 1 : span.shaded ? 2 : 0;
 
         // Which mark a speck filter works on.
-        private enum Mark { Cover, Shadow }
+        private enum Mark { Cover, Shadow, LowShadow }
 
-        private bool Get(int span, Mark mark) => mark == Mark.Cover ? Spans[span].covered : Spans[span].shaded;
+        private bool Get(int span, Mark mark) => mark == Mark.Cover ? Spans[span].covered : mark == Mark.Shadow ? Spans[span].shaded : Spans[span].shadedLow;
 
         private void Set(int span, Mark mark, bool value)
         {
             if (mark == Mark.Cover) Spans[span].covered = value;
-            else Spans[span].shaded = value;
+            else if (mark == Mark.Shadow) Spans[span].shaded = value;
+            else Spans[span].shadedLow = value;
         }
 
         // A place the speck filter of a mark takes in: open, and for the sun's shadow not under cover.
@@ -908,7 +917,8 @@ namespace SashaRX.UnityMeshLab
 
         // Marks the places out from under cover that the sun does not reach: from SunHeight over the ground, rays over the sun's
         // disc (one when it has no size); in the shadow when most are stopped. The scene's geometry stops them (null: nothing
-        // is marked); of them only what the baked sun's shadow holds: what casts shadows and is baked into the lighting (sources
+        // is marked; where probes go along the shadow, ShadowEdgeSpacing, also from the low probes' height, `shadedLow`); of
+        // them only what the baked sun's shadow holds: what casts shadows and is baked into the lighting (sources
         // as the geometry's triangles name them; null: every triangle). A shadow in specks (a pole's, a wire's) is taken as sun,
         // and sun in specks within a shadow (through a crown) as shadow, like cover. False when there is no sun to look at.
         public bool MarkSun(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings, CancellationToken cancel)
@@ -919,6 +929,8 @@ namespace SashaRX.UnityMeshLab
             ProbeSourceFilter casts = null;
             if (sources != null)
                 casts = new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
+            // Lower down too where probes go along the shadow: a low thing's shadow does not reach a body's height.
+            bool lowToo = settings.ShadowEdgeSpacing > 0f;
             for (int column = 0; column < ColumnCount; column++)
             {
                 if (column % SizeX == 0)
@@ -928,21 +940,55 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!Open(Spans[i]) || Spans[i].covered)
                         continue;
-                    center.y = Spans[i].floor + Mathf.Min(settings.SunHeight, Mathf.Max(.1f, Spans[i].ceiling - Spans[i].floor - .1f));
-                    int stopped = rays.Count(ray => geometry.Ray(center, ray, settings.SunReach, out _, casts));
-                    Spans[i].shaded = stopped * 2 > rays.Length;
+                    float room = Mathf.Max(.1f, Spans[i].ceiling - Spans[i].floor - .1f);
+                    Spans[i].shaded = InShadow(center, Spans[i].floor + Mathf.Min(settings.SunHeight, room));
+                    // A place in the shadow at a body's height is in it lower down too.
+                    Spans[i].shadedLow = lowToo && (Spans[i].shaded || InShadow(center, Spans[i].floor + Mathf.Min(settings.LowHeight, room)));
                 }
             }
-            int least = Mathf.CeilToInt(settings.MinCoverArea / (ColumnSize * ColumnSize));
+            int least = Mathf.CeilToInt(settings.MinShadowArea / (ColumnSize * ColumnSize));
             if (least > 1)
             {
                 var columnOf = ColumnOfSpans();
                 int specks = FlipSpecks(columnOf, Mark.Shadow, true, least, settings.LevelGap, cancel);
                 int flecks = FlipSpecks(columnOf, Mark.Shadow, false, least, settings.LevelGap, cancel);
+                if (lowToo)
+                {
+                    FlipSpecks(columnOf, Mark.LowShadow, true, least, settings.LevelGap, cancel);
+                    FlipSpecks(columnOf, Mark.LowShadow, false, least, settings.LevelGap, cancel);
+                }
                 if (specks + flecks > 0)
-                    Notes.Add($"The sun's shadow in specks (a pole, a wire): {specks} pieces taken as sun, {flecks} flecks of sun within a shadow taken as shadow.");
+                    Notes.Add($"The sun's shadow in specks (a pole, a wire) smaller than {settings.MinShadowArea:0.#} m² or narrower than {ColumnSize * 3f:0.#} m: {specks} pieces taken as sun, {flecks} flecks of sun within a shadow taken as shadow.");
             }
+            if (lowToo)
+                KeepTheLowShadows(ColumnOfSpans(), settings.LevelGap, cancel);
             return true;
+
+            bool InShadow(Vector3 at, float height)
+            {
+                var center = new Vector3(at.x, height, at.z);
+                return rays.Count(ray => geometry.Ray(center, ray, settings.SunReach, out _, casts)) * 2 > rays.Length;
+            }
+        }
+
+        // Of the shadow at the low probes' height only the low things' own stays marked: a piece that holds a place in the
+        // shadow at a body's height is that shadow lower down (a tower's reaches a little further there), the same edge.
+        private void KeepTheLowShadows(int[] columnOf, float gap, CancellationToken cancel)
+        {
+            var seen = new bool[Spans.Length];
+            var piece = new List<int>();
+            for (int first = 0; first < Spans.Length; first++)
+            {
+                if ((first & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                if (seen[first] || !Counted(first, Mark.LowShadow) || !Spans[first].shadedLow)
+                    continue;
+                Piece(columnOf, first, Mark.LowShadow, true, gap, seen, piece, out _);
+                if (!piece.Exists(span => Spans[span].shaded))
+                    continue;
+                foreach (int span in piece)
+                    Spans[span].shadedLow = false;
+            }
         }
 
         // The rays to the sun: its middle and, for a sun with a size, four points on the rim of its disc.

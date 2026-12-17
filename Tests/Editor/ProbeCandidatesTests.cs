@@ -202,6 +202,41 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(opens, atWindow);
         }
 
+        // Level_Plan, 2026-12-17: a facade's windows stood full of probes, at the corners of each reveal, on the frames and the
+        // trim as if they were furniture, at the edges of the jambs. A window is no corner of the room and no furniture.
+        [Test]
+        public void AWindowsRevealFrameAndJambsGetNoProbesOfTheirOwn()
+        {
+            var scene = ProbeTestGeometry.Rooms(Matrix4x4.identity, window: true);
+            var space = Space(scene, false);
+            ProbeCandidate At(ProbeCandidatePurpose purpose, float x, float y, float z) =>
+                new ProbeCandidate { position = new Vector3(x, y, z), found = new Vector3(x, y, z), zone = "Area_A", purpose = purpose, reason = "test" };
+            var sill = At(ProbeCandidatePurpose.CornerLow, 1.5f, 1.15f, -.05f);
+            var frame = At(ProbeCandidatePurpose.FurnitureTop, 1.5f, 2.3f, .05f);
+            var jamb = At(ProbeCandidatePurpose.ProtrusionLow, 1f, .15f, .15f);
+            var desk = At(ProbeCandidatePurpose.FurnitureTop, 1.5f, .9f, .45f);
+            var corner = At(ProbeCandidatePurpose.CornerLow, .15f, .15f, .15f);
+            var beside = At(ProbeCandidatePurpose.CornerHigh, 3f, 2.55f, .15f);
+            var own = At(ProbeCandidatePurpose.WindowLow, 1f, 1.15f, .15f);
+            var candidates = new List<ProbeCandidate> { sill, frame, jamb, desk, corner, beside, own };
+            ProbeCandidateGenerator.LeaveWindowsToTheirOwnProbes(space, new ProbeCandidateSettings(), candidates);
+
+            foreach (var gone in new[] { sill, frame, jamb })
+            {
+                Assert.AreEqual(ProbeCandidateStatus.Rejected, gone.status, gone.purpose.ToString());
+                Assert.AreEqual(ProbeCandidateGenerator.InWindow, gone.check);
+            }
+            Assert.AreNotEqual(ProbeCandidateStatus.Rejected, desk.status, "a desk under the sill stands in the room");
+            Assert.AreNotEqual(ProbeCandidateStatus.Rejected, corner.status, "the room's own corner");
+            Assert.AreNotEqual(ProbeCandidateStatus.Rejected, beside.status, "the ceiling's corner a metre from the window");
+            Assert.AreNotEqual(ProbeCandidateStatus.Rejected, own.status, "the window's own probe on its jamb");
+
+            // And in the whole run: nothing but the window's own probes stands at it.
+            var all = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
+            Assert.IsFalse(Accepted(all).Any(candidate => (candidate.purpose == ProbeCandidatePurpose.CornerLow || candidate.purpose == ProbeCandidatePurpose.CornerHigh)
+                && candidate.position.x > 1f && candidate.position.x < 2f && candidate.position.y > 1f && candidate.position.y < 2f && candidate.position.z < .1f));
+        }
+
         // A through window: the light on its outer face is the street's, so the room's jamb probes get partners outside the wall.
         [TestCaseSource(nameof(Worlds))]
         public void WindowWithoutGlassGetsProbesOnItsOuterFaceToo(Matrix4x4 world)

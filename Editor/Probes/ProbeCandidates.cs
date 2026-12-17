@@ -217,6 +217,7 @@ namespace SashaRX.UnityMeshLab
             AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
             AddProtrusions(space, settings, candidates, cancel);
             AddFurniture(space, sources, settings, candidates, leaves);
+            LeaveWindowsToTheirOwnProbes(space, settings, candidates);
             // After the supports of the geometry: a corner or a jamb by a lamp's pool stays, the lamp's probe goes.
             AddLamps(geometry, sources, lamps, settings, candidates);
 
@@ -1183,6 +1184,51 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+        }
+
+        // A window is no corner of the room and no piece of furniture: the corners of its reveal (the sill and the lintel between
+        // the jambs), the edges of its jambs and its frame and trim get no probes of their own. The light through it is
+        // what its jamb probes are for, and a window whose glass never opens is a wall. A door or an opening down to the floor
+        // keeps them: its jambs are corners of the room's floor.
+        internal const string InWindow = "In the reveal or on the frame of a window: no corner of the room, no furniture";
+        // Across the wall's plane, to either side: a reveal as deep as a thick wall; a frame standing out of it, and no further,
+        // so a desk under the sill keeps the probes of its corners in the room.
+        private const float RevealDepth = .5f;
+        private const float FrameDepth = .3f;
+
+        internal static void LeaveWindowsToTheirOwnProbes(ProbeSpaceAnalysis space, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
+        {
+            var windows = space.Leaks.Where(leak => leak.opening).Concat(space.Glazed).Where(leak => leak.window).ToList();
+            if (windows.Count == 0)
+                return;
+            // Round the opening: a frame and its trim on the wall, a probe an offset over the frame's top or under its sill.
+            float margin = settings.Offset * 2f + space.Grid.CellSize * 3f;
+            foreach (var candidate in candidates.Where(candidate => candidate.status != ProbeCandidateStatus.Rejected && OfTheGeometry(candidate.purpose)))
+            {
+                // A jamb's edge is found as a convex corner of the wall and its probes stand at the floor and the ceiling.
+                bool anyHeight = candidate.purpose == ProbeCandidatePurpose.ProtrusionLow || candidate.purpose == ProbeCandidatePurpose.ProtrusionHigh;
+                float depth = OfFurniture(candidate.purpose) ? FrameDepth : RevealDepth;
+                if (windows.Any(window => InReveal(window, candidate.found, margin, depth, anyHeight) || InReveal(window, candidate.position, margin, depth, anyHeight)))
+                    Reject(candidate, InWindow);
+            }
+        }
+
+        private static bool OfTheGeometry(ProbeCandidatePurpose purpose) =>
+            purpose == ProbeCandidatePurpose.CornerLow || purpose == ProbeCandidatePurpose.CornerHigh
+            || purpose == ProbeCandidatePurpose.ProtrusionLow || purpose == ProbeCandidatePurpose.ProtrusionHigh
+            || OfFurniture(purpose);
+
+        private static bool OfFurniture(ProbeCandidatePurpose purpose) =>
+            purpose == ProbeCandidatePurpose.FurnitureTop || purpose == ProbeCandidatePurpose.FurnitureLow || purpose == ProbeCandidatePurpose.FurnitureEdge;
+
+        // Within the window's rectangle in its wall plane, the margin round it, and `depth` off the plane; `anyHeight`: under
+        // and over it too.
+        private static bool InReveal(ProbeSpaceLeak window, Vector3 point, float margin, float depth, bool anyHeight)
+        {
+            var off = point - window.center;
+            return (anyHeight || (point.y > window.bottom - margin && point.y < window.top + margin))
+                && Mathf.Abs(Vector3.Dot(off, window.along)) < window.width * .5f + margin
+                && Mathf.Abs(Vector3.Dot(off, window.inward)) < depth;
         }
 
         // Whether a glazed opening's pane opens in play (ProbeGeometrySource.opens: a breakable pane, a window on its network):
