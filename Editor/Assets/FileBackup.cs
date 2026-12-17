@@ -263,7 +263,10 @@ namespace SashaRX.UnityMeshLab
                 Kept(folder);
                 UvtLog.Info($"[Backup] {what}: {kept.Count} file(s) as they were before the write kept in '{folder}' (README.txt says how to put them back)");
                 foreach (string failure in failures) UvtLog.Warn($"[Backup] {what}: {failure}; the write went on without its copy");
-                Prune(Path.Combine(projectRoot, FolderName), KeepCount);
+                // The oldest backups go on a worker: a backup can hold a scene of many megabytes, and deleting folders
+                // is file work alone, which the editor need not wait for. The newest are kept by name, this one among them.
+                string root = Path.Combine(projectRoot, FolderName);
+                System.Threading.Tasks.Task.Run(() => Prune(root, KeepCount));
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
