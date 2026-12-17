@@ -54,6 +54,10 @@ namespace SashaRX.UnityMeshLab
         // Where the light changes (the edge of what is overhead, the ways into the rooms): metres between the probes along
         // it, on each side. 0: the light's changes are not looked for, the open ground gets MaxSpacing alone.
         public float EdgeSpacing = 6f;
+        // With EdgeSpacing 0 (the probes chosen by the error): under what is overhead, along its edge, probes this far apart,
+        // on the covered side alone. A canopy, a gazebo or an arcade is a volume of its own light, and the error's places
+        // under a small one are too few to ask for probes there. 0: none.
+        public float CoverEdgeSpacing;
         // What is overhead within this height shades the place under it: a canopy, an arcade, a balcony, a bridge. Higher
         // things (a tall facade's cornice, a crane) shade softly and are left to the open ground's probes.
         public float CoverHeight = 8f;
@@ -118,6 +122,13 @@ namespace SashaRX.UnityMeshLab
         // still failing beside one (by a car's or a skip's shadow, which no probe at LowHeight and HighHeight sees whole)
         // gets no pile of pairs half a metre apart, one more each round. 0: none.
         public float RoundSpacing = 1.5f;
+        // A support against light from behind a wall stands at least this far (across, on its level, nothing between the two)
+        // from a support there already, while the place takes less than HeavyLeak of its light through the wall: along a
+        // plinth or a fence each place by the wall asked for its own, a row of pairs half a metre apart (Level_Plan,
+        // 2026-12-17). A place that takes most of its light through the wall, or through a slab, gets its support all the
+        // same. 0: none held off.
+        public float SupportSpacing;
+        public float HeavyLeak = .5f;
         // A place failing by the sun's error gets its pairs on both sides of the nearest edge of the sun's shadow within this.
         // 0: at the place itself, which fixed more places per probe on the police station's street (11.6 % failing with 2 852
         // probes against 18 % with 3 012).

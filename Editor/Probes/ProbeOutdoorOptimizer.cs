@@ -1858,12 +1858,19 @@ namespace SashaRX.UnityMeshLab
             var failing = Places.Where(place => (!groundDone || place.corner) && place.Fails && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
             var wanted = new List<(int span, bool outside, float leak)>();
             var cause = new Dictionary<int, string>();
+            var supports = SupportsStanding(candidates);
             foreach (var place in failing)
             {
                 // Light from behind a wall or a slab leads: the support on the place's side goes first, however close an earlier
                 // round's pair stands (that pair did not stop the light through the slab).
                 if (_settings.Corners && place.inside && place.leak / _settings.LeakTolerance >= place.score - 1e-4f && Support(place, out int support))
                 {
+                    // A light leak by a support that stands already is left to it: no row of supports along one wall.
+                    if (LeftToASupport(supports, place))
+                    {
+                        SupportsLeftToANeighbour++;
+                        continue;
+                    }
                     SetCause(cause, support, Cause(place) + ProbeOutdoorPlacement.SupportMark);
                     wanted.Add((support, false, place.score));
                     continue;
@@ -1914,6 +1921,43 @@ namespace SashaRX.UnityMeshLab
                 Keep(_roundPairs, RoundSite(point), _settings.RoundSpacing);
             return added + nearUsers;
         }
+
+        // The supports that stand (accepted, with the support's mark), by cells of SupportSpacing; null with no spacing.
+        internal Dictionary<Vector2Int, List<Vector3>> SupportsStanding(List<ProbeCandidate> candidates)
+        {
+            if (_settings.SupportSpacing <= 0f)
+                return null;
+            var standing = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
+            foreach (var probe in candidates)
+                if (probe.status == ProbeCandidateStatus.Accepted && probe.reason != null && probe.reason.Contains(ProbeOutdoorPlacement.SupportMark))
+                    Keep(standing, probe.position, _settings.SupportSpacing);
+            return standing;
+        }
+
+        // Whether a place's leak is left to a support that stands: a leak through a wall (never a slab) of less than HeavyLeak,
+        // where its own support would stand within SupportSpacing of that one, at its height, with nothing between the two.
+        internal bool LeftToASupport(Dictionary<Vector2Int, List<Vector3>> supports, Place place)
+        {
+            if (supports == null || place.leakSlab || place.leak >= _settings.HeavyLeak)
+                return false;
+            var own = place.leakHit + place.leakFace * _settings.CornerOffset;
+            var cell = Cell(own, _settings.SupportSpacing);
+            float reach = _settings.SupportSpacing * _settings.SupportSpacing;
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++)
+                    if (supports.TryGetValue(new Vector2Int(cell.x + x, cell.y + z), out var points))
+                        foreach (var other in points)
+                        {
+                            float dx = other.x - own.x, dz = other.z - own.z;
+                            if (dx * dx + dz * dz < reach && Mathf.Abs(other.y - place.position.y) < _settings.LevelGap
+                                && !Separated(new Vector3(own.x, other.y, own.z), other))
+                                return true;
+                        }
+            return false;
+        }
+
+        /// <summary>Places whose light leak through a wall was left to a support standing within SupportSpacing.</summary>
+        public int SupportsLeftToANeighbour { get; private set; }
 
         // A span's reason; a support's mark, once given, stays (a later place's own reason does not take its pin away).
         private static void SetCause(Dictionary<int, string> cause, int span, string reason)
@@ -2496,6 +2540,7 @@ namespace SashaRX.UnityMeshLab
         internal static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking + quality.StreetCapsulesLeaking;
 
         private const string MergedNote = "; merged with a probe {0:0.##} m away, now between them";
+        private const string CarriedNote = "; its place merged with a probe {0:0.##} m away that had none at this height, now over that probe";
         private const string MergedInPlaceNote = "; merged with a probe {0:0.##} m away, kept where it stands: the heavier place of the two";
 
         // Two units that stand close (MergeDistance across, on one level) were put for different places; one between them
@@ -2572,8 +2617,12 @@ namespace SashaRX.UnityMeshLab
                 }
                 foreach (var merge in applied)
                 {
-                    foreach (var probe in merge.kept)
-                        probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, merge.InPlace ? MergedInPlaceNote : MergedNote, merge.Distance);
+                    string keptNote = merge.InPlace ? MergedInPlaceNote : MergedNote;
+                    int own = merge.kept.Count - merge.Carried;
+                    foreach (var probe in merge.kept.Take(own))
+                        probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, keptNote, merge.Distance);
+                    foreach (var probe in merge.kept.Skip(own))
+                        probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, CarriedNote, merge.Distance);
                     foreach (var probe in merge.dropped)
                         probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, "; merged into a probe {0:0.##} m away", merge.Distance);
                     Merged += merge.dropped.Count;
@@ -2604,6 +2653,8 @@ namespace SashaRX.UnityMeshLab
             public float Distance;
             // The unit kept did not move: it is the heavier of the two, or the two places differ (ProbeWeights).
             public bool InPlace;
+            // The last probes of `kept` came from the other unit: its probes at a height the unit kept had none at.
+            public int Carried;
 
             public void Apply()
             {
@@ -2691,12 +2742,24 @@ namespace SashaRX.UnityMeshLab
                     : !tried.Contains(units[a][0]) || tried.Contains(units[b][0]);
                 var kept = keepA ? units[a] : units[b];
                 var dropped = keepA ? units[b] : units[a];
+                Vector3[] carriedTo = null;
                 // A corner stays at its corner; any other moves as the weights say, along a straight run only.
                 float share = kept.Any(ProbeOutdoorPlacement.Pinned) ? 0f : ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, change);
                 if (tried.Contains(kept[0]) && tried.Contains(dropped[0]))
                     continue;
                 var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * share;
-                var to = kept.Select(probe => probe.position + shift).ToArray();
+                // A height the unit kept has no probe at is not merged away with the unit that goes: a pair's high probe goes
+                // over a probe kept alone (under a gazebo's roof the pair of the place merged into one low probe of the
+                // shadow's edge, and nothing was left under the roof: Level_Plan, 2026-12-17).
+                var carried = dropped.Where(probe => kept.All(other => Mathf.Abs(other.position.y - probe.position.y) >= level)).ToList();
+                if (carried.Count > 0)
+                {
+                    var over = kept[0].position + shift;
+                    dropped = dropped.Except(carried).ToList();
+                    kept = kept.Concat(carried).ToList();
+                    carriedTo = carried.Select(probe => new Vector3(over.x, probe.position.y, over.z)).ToArray();
+                }
+                var to = kept.Take(kept.Count - carried.Count).Select(probe => probe.position + shift).Concat(carried.Count > 0 ? carriedTo : Array.Empty<Vector3>()).ToArray();
                 if (to.Any(point => (_surface != null && _surface.InExcluded(point)) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     || Occupied(point)))
                     continue;
@@ -2731,6 +2794,7 @@ namespace SashaRX.UnityMeshLab
                     Middle = (pair.Value.at + pair.Value.other) * .5f,
                     Distance = pair.Value.distance,
                     InPlace = share <= 0f,
+                    Carried = carried.Count,
                 });
             }
         }

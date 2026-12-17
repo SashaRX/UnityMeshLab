@@ -495,7 +495,8 @@ namespace SashaRX.UnityMeshLab
             {
                 state.outdoorMaxRounds = Tune("Max rounds", "The rounds stop earlier at the goal", state.outdoorMaxRounds, 1, 60);
                 state.outdoorRoundSpacing = Tune("New pairs at least, m",
-                    "A pair of a round stands at least this far from the pairs of the rounds before, so a small shadow gets no pile of pairs. 0: no limit",
+                    "A pair of a round stands at least this far from the pairs of the rounds before, so a small shadow gets no pile of pairs, "
+                    + "and a support against light through a wall this far from the supports along that wall, unless the place takes most of its light through it. 0: no limit",
                     state.outdoorRoundSpacing, 0f, 4f);
             }, "Each round puts a pair of probes at the worst wrong places");
             UiSection.Draw("Open ground: 5 Shadow edges", () =>
@@ -503,6 +504,9 @@ namespace SashaRX.UnityMeshLab
                 state.outdoorShadowEdge = Tune("Along the edge, m",
                     "Before the rounds, probes on both sides of the shadow's edge, low and over the player's head, each at the edge as it stands at that height: "
                     + "this far apart on a straight run, closer at the corners of the shadow. 0: none", state.outdoorShadowEdge, 0f, 12f);
+                state.outdoorCoverEdge = Tune("Under a cover's edge, m",
+                    "Before the rounds, probes under a canopy, a gazebo or an arcade along its edge, low and under the cover, this far apart. 0: none",
+                    state.outdoorCoverEdge, 0f, 12f);
                 state.outdoorSunGapPasses = Tune("Passes", "0: none", state.outdoorSunGapPasses, 0, 6);
                 state.outdoorSunGapSpacing = Tune("Crossings at least, m", "A crossing this close to one that got a pair gets none. 0: no limit",
                     state.outdoorSunGapSpacing, 0f, 3f);
