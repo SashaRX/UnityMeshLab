@@ -122,11 +122,11 @@ namespace SashaRX.UnityMeshLab
             float withinSquared = within * within;
             int kept = 0;
             for (int i = 0; i + 1 < segments.Length; i += 2)
-                if ((segments[i] - eye).sqrMagnitude <= withinSquared || (segments[i + 1] - eye).sqrMagnitude <= withinSquared)
+                if (SegmentWithin(segments[i], segments[i + 1], eye, withinSquared))
                     kept++;
             var near = new Vector3[kept * 2];
             for (int i = 0, at = 0; i + 1 < segments.Length; i += 2)
-                if ((segments[i] - eye).sqrMagnitude <= withinSquared || (segments[i + 1] - eye).sqrMagnitude <= withinSquared)
+                if (SegmentWithin(segments[i], segments[i + 1], eye, withinSquared))
                 {
                     near[at++] = segments[i];
                     near[at++] = segments[i + 1];
@@ -136,6 +136,15 @@ namespace SashaRX.UnityMeshLab
             nearLinksEye = eye;
             nearLinksReach = reach;
             return near;
+        }
+
+        // Whether any point of a link stands within the distance: a long link may pass by the eye with both ends far.
+        static bool SegmentWithin(Vector3 a, Vector3 b, Vector3 eye, float withinSquared)
+        {
+            var along = b - a;
+            float lengthSquared = along.sqrMagnitude;
+            float t = lengthSquared > 0f ? Mathf.Clamp01(Vector3.Dot(eye - a, along) / lengthSquared) : 0f;
+            return (a + along * t - eye).sqrMagnitude <= withinSquared;
         }
     }
 }
