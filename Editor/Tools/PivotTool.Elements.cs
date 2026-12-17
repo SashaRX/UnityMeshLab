@@ -117,6 +117,7 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (DetachBlockedBy() != null) return;
+            UseModelMeshesOn(elements.lods.Select(l => l.node));
             string modelPath = target.fbxPath;
             var picks = new List<FbxNodeRename.ElementPick>();
             for (int i = 0; i < elements.lods.Count; i++)

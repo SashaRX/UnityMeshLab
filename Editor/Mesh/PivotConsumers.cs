@@ -567,7 +567,9 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 if (filter.sharedMesh != source.sharedMesh)
-                    return $"'{instanceRoot.name}/{filter.name}' shows '{(filter.sharedMesh != null ? filter.sharedMesh.name : "no mesh")}' instead of the model's mesh (a copy left in the scene by an edit not saved into the FBX): the pivot move would part it from the model. Use the Model's Meshes puts the model's back (Undo takes it back)";
+                    return filter.sharedMesh == null
+                        ? $"'{instanceRoot.name}/{filter.name}' shows no mesh where the model has '{source.sharedMesh.name}': Use the Model's Meshes puts it back (Undo takes it back)"
+                        : $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}' instead of the model's mesh (a copy kept in the scene or prefab, not in the FBX): the pivot move would part it from the model. Use the Model's Meshes puts the model's back (Undo takes it back)";
                 // A node moved, turned or scaled against its root otherwise than in the model is kept in
                 // place by KeepNodes (its position takes what the shift made from the model's placement
                 // leaves over); only one scaled to nothing has no way back from its points.
@@ -651,6 +653,8 @@ namespace SashaRX.UnityMeshLab
         internal static int UseModelMeshes(IReadOnlyList<MeshFilter> filters)
         {
             int changed = 0;
+            // A group of its own: one Undo takes back this and nothing done before it.
+            Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("Use the Model's Meshes");
             foreach (var filter in filters)
