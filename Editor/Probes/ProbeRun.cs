@@ -1859,7 +1859,9 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
             // A room the floods could not start in has no probes; say why instead of leaving it empty.
-            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !(zone.hasFreeSeed && zone.hasReachSeed)))
+            // A room taken by its enclosed air (closedToPlayer) did start: its own note follows, and whether it is empty is read
+            // from its candidates below.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !zone.closedToPlayer && !(zone.hasFreeSeed && zone.hasReachSeed)))
             {
                 var missing = new List<string>();
                 if (!zone.hasFreeSeed)
@@ -1876,7 +1878,7 @@ namespace SashaRX.UnityMeshLab
                     + "is taken as its volume, so its interior gets probes" + (zone.floorOnFurniture ? ", its floor read on its props." : "."));
             // A room that could start but still has no probes says why: its air opens to the outside, the player stands
             // nowhere under it, or what its candidates were turned down for.
-            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && zone.hasReachSeed))
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && (zone.hasReachSeed || zone.closedToPlayer)))
             {
                 var own = candidates.Where(candidate => candidate.zone == zone.name).ToList();
                 if (own.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
