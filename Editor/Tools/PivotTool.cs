@@ -569,7 +569,18 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Note($"'{target.instance.name}' — {System.IO.Path.GetFileName(target.fbxPath)}");
                 UiStatus.Note($"{target.meshes.Count} mesh(es), {target.triangles:N0} triangles, size {PivotMove.Format(target.bounds.size)}");
                 foreach (string note in target.notes) UiStatus.Line(UiState.Warning, note);
-                if (target.blockedBy != null) UiStatus.Line(UiState.Error, target.blockedBy);
+                // Only the pivot move is stopped by it: the hierarchy edits, Split, Merge and Bake Scale go on.
+                if (target.blockedBy != null) UiStatus.Line(UiState.Warning, "Pivot move: " + target.blockedBy);
+                target.swapped.RemoveAll(f => f == null);
+                if (target.swapped.Count > 0 && UiActions.Button("Use the Model's Meshes",
+                        "Puts the model's own mesh back on the nodes that show a copy left in the scene (" +
+                        string.Join(", ", target.swapped.Select(f => f.name)) + "), as one Undo step: Undo shows the copies again. " +
+                        "The pivot move needs it; the hierarchy edits do not.", UiRole.Neutral))
+                {
+                    int changed = PivotConsumers.UseModelMeshes(target.swapped);
+                    UvtLog.Info($"[reStruct] The model's own mesh put back on {changed} node(s) of '{target.instance.name}' (Undo takes it back).");
+                    Later(OnRefresh);
+                }
             }, "The model the pivot moves in: the FBX behind the selected instance. Every mesh of the file moves with it.");
         }
 
@@ -1026,7 +1037,7 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (target.blockedBy != null) return target.blockedBy;
+            if (EditBlockedBy is string editBlock) return editBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
 #else
@@ -1095,7 +1106,7 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (target.blockedBy != null) return target.blockedBy;
+            if (EditBlockedBy is string editBlock) return editBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
 #else
@@ -1163,7 +1174,7 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (target.blockedBy != null) return target.blockedBy;
+            if (EditBlockedBy is string editBlock) return editBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
 #else
@@ -1229,7 +1240,7 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (target.blockedBy != null) return target.blockedBy;
+            if (EditBlockedBy is string editBlock) return editBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
 #else
@@ -1288,6 +1299,11 @@ namespace SashaRX.UnityMeshLab
         // A change not read yet: every write takes the model's space of the last read, so each waits for the next read.
         string ReadingBlockedBy => stale || maybeStale || pending ? "The model changed: reading it again" : null;
 
+        // What stops a write of the file other than the pivot move: Prefab Mode, a skinned model, a mesh changed in
+        // memory and not saved. A mesh node showing a copy (PivotTarget.swapped) does not: the hierarchy edits keep
+        // the instance's override as it is, and only the pivot move would part the copy from the model.
+        string EditBlockedBy => PivotMove.StageBlock() ?? target.editBlockedBy ?? PivotMove.UnsavedBlock(target);
+
         string HierarchyBlockedBy()
         {
             if (!draft.Changed) return "Edit the hierarchy first: drag a node, rename one or add an empty node";
@@ -1295,7 +1311,7 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (target.blockedBy != null) return target.blockedBy;
+            if (EditBlockedBy is string editBlock) return editBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             draft.Steps(out string refusal);
             return refusal;
