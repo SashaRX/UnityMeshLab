@@ -52,8 +52,17 @@ namespace SashaRX.UnityMeshLab
         public Vector3[] points = Array.Empty<Vector3>();
         /// <summary>The meshes' bounds as shown.</summary>
         public Bounds bounds;
-        /// <summary>Why the pivot cannot be written into the FBX now; null when it can.</summary>
+        /// <summary>Why the pivot cannot be written into the FBX now; null when it can. Only the pivot move: the
+        /// hierarchy edits, Split, Merge, Bake Scale and Align go by <see cref="editBlockedBy"/> and their own checks.</summary>
         public string blockedBy;
+        /// <summary>What stops every write of the file from this tab (a skinned model); null when nothing does.</summary>
+        public string editBlockedBy;
+        /// <summary>
+        /// The instance's mesh nodes that show another mesh than the model's (a copy left in the scene by an edit
+        /// never saved into the FBX): only the pivot move minds them, and <see cref="PivotConsumers.UseModelMeshes"/>
+        /// puts the model's meshes back with Undo.
+        /// </summary>
+        public readonly List<MeshFilter> swapped = new List<MeshFilter>();
         /// <summary>What the user should know before writing: nodes that do not move with the meshes.</summary>
         public readonly List<string> notes = new List<string>();
         public int triangles;
@@ -145,6 +154,7 @@ namespace SashaRX.UnityMeshLab
                 if (skinned)
                 {
                     target.blockedBy ??= $"'{node.name}' is skinned: its points follow its bones, not its node";
+                    target.editBlockedBy ??= target.blockedBy;
                     continue;
                 }
                 if (mesh == null)
@@ -181,6 +191,7 @@ namespace SashaRX.UnityMeshLab
             target.points = unique.ToArray();
             target.bounds = bounds;
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
+            target.swapped.AddRange(PivotConsumers.Swapped(instance, model));
             target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
             return target;
         }
