@@ -214,12 +214,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var sill = At(ProbeCandidatePurpose.CornerLow, 1.5f, 1.15f, -.05f);
             var frame = At(ProbeCandidatePurpose.FurnitureTop, 1.5f, 2.3f, .05f);
             var jamb = At(ProbeCandidatePurpose.ProtrusionLow, 1f, .15f, .15f);
-            var desk = At(ProbeCandidatePurpose.FurnitureTop, 1.5f, .9f, .45f);
+            var desk = At(ProbeCandidatePurpose.FurnitureTop, 1.5f, .9f, .6f);
             var corner = At(ProbeCandidatePurpose.CornerLow, .15f, .15f, .15f);
             var beside = At(ProbeCandidatePurpose.CornerHigh, 3f, 2.55f, .15f);
             var own = At(ProbeCandidatePurpose.WindowLow, 1f, 1.15f, .15f);
             var candidates = new List<ProbeCandidate> { sill, frame, jamb, desk, corner, beside, own };
-            ProbeCandidateGenerator.LeaveWindowsToTheirOwnProbes(space, new ProbeCandidateSettings(), candidates);
+            ProbeCandidateGenerator.LeaveWindowsToTheirOwnProbes(space, scene.Build(), new ProbeCandidateSettings(), candidates);
 
             foreach (var gone in new[] { sill, frame, jamb })
             {

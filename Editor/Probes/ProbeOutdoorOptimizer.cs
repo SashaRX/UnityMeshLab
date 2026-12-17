@@ -2666,14 +2666,20 @@ namespace SashaRX.UnityMeshLab
                 // A probe put at the sun's shadow and a place the light differs at (the edge's other side) are no one probe.
                 if (change >= 1f && (AtShadowEdge(units[a]) || AtShadowEdge(units[b])))
                     continue;
+                // The top priority is never given up: a corner, a way in or a support goes into no other probe, and two of
+                // them are two places.
+                bool topA = units[a].Any(ProbeOutdoorPlacement.Pinned), topB = units[b].Any(ProbeOutdoorPlacement.Pinned);
+                if (topA && topB)
+                    continue;
                 bool alike = Mathf.Abs(weightA - weightB) <= .05f * Mathf.Max(weightA, weightB);
-                bool keepA = !alike ? weightA > weightB
+                bool keepA = topA != topB ? topA
+                    : !alike ? weightA > weightB
                     : units[a].Count != units[b].Count ? units[a].Count > units[b].Count
                     : !tried.Contains(units[a][0]) || tried.Contains(units[b][0]);
                 var kept = keepA ? units[a] : units[b];
                 var dropped = keepA ? units[b] : units[a];
                 // A corner stays at its corner; any other moves as the weights say, along a straight run only.
-                float share = kept.Any(ProbeOutdoorPlacement.Pinned) ? 0f : ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, change);
+                float share = topA || topB ? 0f : ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, change);
                 if (tried.Contains(kept[0]) && tried.Contains(dropped[0]))
                     continue;
                 var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * share;

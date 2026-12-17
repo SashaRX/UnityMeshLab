@@ -976,18 +976,19 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ALowShadowRunningOutFromATallOneKeepsItsEdge()
         {
-            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, ClimbHeight = 0f, ShadowEdgeSpacing = 6f };
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, .5f, 0f).normalized, ClimbHeight = 0f, ShadowEdgeSpacing = 6f };
             var scene = Ground(out int ground);
-            // The tower's shadow at a body's height: x 9.5..18, z 18..22. The wall, 2 m tall, runs out of it to the south.
-            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
-            scene.Box(new Vector3(14f, 0f, 10f), new Vector3(14.5f, 2f, 18f), ground);
+            // The sun 27° up. The tower, 6 m tall: its shadow at a body's height x 9..18, lower down x 7..18, z 18..22. The
+            // wall, 1.4 m tall, runs out of it to the south: no shadow at a body's height, x 12.2..14 lower down.
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 6f, 22f), ground);
+            scene.Box(new Vector3(14f, 0f, 10f), new Vector3(14.5f, 1.4f, 18f), ground);
             var surface = Build(scene, settings: settings);
             var geometry = scene.Build();
             surface.MarkCover(geometry, settings, CancellationToken.None);
             surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
             var low = ProbeShadowEdges.Crossings(surface, surface.ColumnOfSpans(), settings, CancellationToken.None).Where(crossing => crossing.low).ToList();
-            Assert.IsTrue(low.Any(crossing => crossing.edge.z < 15f && crossing.edge.x > 11.5f && crossing.edge.x < 14.5f), "along the wall's own shadow");
-            Assert.IsFalse(low.Any(crossing => crossing.edge.z > 18.5f && crossing.edge.z < 21.5f), "none along the tower's");
+            Assert.IsTrue(low.Any(crossing => crossing.edge.z < 15f && crossing.edge.x > 11f && crossing.edge.x < 14.5f), "along the wall's own shadow");
+            Assert.IsFalse(low.Any(crossing => crossing.edge.z > 19f && crossing.edge.z < 21f), "none along the tower's");
         }
 
         // A budget smaller than the sparse start: the start is cut to it, the open ground's probes first, and nothing is added.

@@ -217,7 +217,7 @@ namespace SashaRX.UnityMeshLab
             AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
             AddProtrusions(space, settings, candidates, cancel);
             AddFurniture(space, sources, settings, candidates, leaves);
-            LeaveWindowsToTheirOwnProbes(space, settings, candidates);
+            LeaveWindowsToTheirOwnProbes(space, geometry, settings, candidates);
             // After the supports of the geometry: a corner or a jamb by a lamp's pool stays, the lamp's probe goes.
             AddLamps(geometry, sources, lamps, settings, candidates);
 
@@ -1191,44 +1191,64 @@ namespace SashaRX.UnityMeshLab
         // what its jamb probes are for, and a window whose glass never opens is a wall. A door or an opening down to the floor
         // keeps them: its jambs are corners of the room's floor.
         internal const string InWindow = "In the reveal or on the frame of a window: no corner of the room, no furniture";
-        // Across the wall's plane, to either side: a reveal as deep as a thick wall; a frame standing out of it, and no further,
-        // so a desk under the sill keeps the probes of its corners in the room.
+        // Out of the opening's plane to the outside; and the thickest wall whose room side is looked for.
         private const float RevealDepth = .5f;
-        private const float FrameDepth = .3f;
+        private const float ThickestWall = .6f;
 
-        internal static void LeaveWindowsToTheirOwnProbes(ProbeSpaceAnalysis space, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
+        internal static void LeaveWindowsToTheirOwnProbes(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
         {
-            var windows = space.Leaks.Where(leak => leak.opening).Concat(space.Glazed).Where(leak => leak.window).ToList();
-            if (windows.Count == 0)
-                return;
             // Round the opening: a frame and its trim on the wall, a probe an offset over the frame's top or under its sill.
             float margin = settings.Offset * 2f + space.Grid.CellSize * 3f;
+            // Each with how far its wall's room side stands from its plane: to there and a frame's probe further the window runs.
+            var windows = space.Leaks.Where(leak => leak.opening).Concat(space.Glazed).Where(leak => leak.window)
+                .Select(window => (window, inner: RoomSide(window, geometry, space.Grid.CellSize) + margin)).ToList();
+            if (windows.Count == 0)
+                return;
             foreach (var candidate in candidates.Where(candidate => candidate.status != ProbeCandidateStatus.Rejected && OfTheGeometry(candidate.purpose)))
             {
                 // A jamb's edge is found as a convex corner of the wall and its probes stand at the floor and the ceiling.
                 bool anyHeight = candidate.purpose == ProbeCandidatePurpose.ProtrusionLow || candidate.purpose == ProbeCandidatePurpose.ProtrusionHigh;
-                float depth = OfFurniture(candidate.purpose) ? FrameDepth : RevealDepth;
-                if (windows.Any(window => InReveal(window, candidate.found, margin, depth, anyHeight) || InReveal(window, candidate.position, margin, depth, anyHeight)))
+                if (windows.Any(entry => InReveal(entry.window, candidate.found, margin, entry.inner, anyHeight)
+                    || InReveal(entry.window, candidate.position, margin, entry.inner, anyHeight)))
                     Reject(candidate, InWindow);
             }
+        }
+
+        // How far towards the room the wall's room side stands from the opening's plane, read beside a jamb at the opening's
+        // middle height: through the wall from outside, then back from ThickestWall further in. 0 with no wall met.
+        private static float RoomSide(ProbeSpaceLeak window, ProbeGeometryIndex geometry, float cell)
+        {
+            if (geometry == null)
+                return 0f;
+            float best = 0f;
+            foreach (float side in new[] { -1f, 1f })
+            {
+                var beside = window.center + window.along * (side * (window.width * .5f + cell * 2f));
+                beside.y = (window.bottom + window.top) * .5f;
+                if (!geometry.Ray(beside - window.inward * RevealDepth, window.inward, RevealDepth + ThickestWall, out var outer))
+                    continue;
+                float near = outer.distance - RevealDepth;
+                float far = near + ThickestWall;
+                float inner = geometry.Ray(beside + window.inward * far, -window.inward, ThickestWall, out var back) ? far - back.distance : near;
+                best = Mathf.Max(best, inner);
+            }
+            return best;
         }
 
         private static bool OfTheGeometry(ProbeCandidatePurpose purpose) =>
             purpose == ProbeCandidatePurpose.CornerLow || purpose == ProbeCandidatePurpose.CornerHigh
             || purpose == ProbeCandidatePurpose.ProtrusionLow || purpose == ProbeCandidatePurpose.ProtrusionHigh
-            || OfFurniture(purpose);
+            || purpose == ProbeCandidatePurpose.FurnitureTop || purpose == ProbeCandidatePurpose.FurnitureLow || purpose == ProbeCandidatePurpose.FurnitureEdge;
 
-        private static bool OfFurniture(ProbeCandidatePurpose purpose) =>
-            purpose == ProbeCandidatePurpose.FurnitureTop || purpose == ProbeCandidatePurpose.FurnitureLow || purpose == ProbeCandidatePurpose.FurnitureEdge;
-
-        // Within the window's rectangle in its wall plane, the margin round it, and `depth` off the plane; `anyHeight`: under
-        // and over it too.
-        private static bool InReveal(ProbeSpaceLeak window, Vector3 point, float margin, float depth, bool anyHeight)
+        // Within the window's rectangle in its wall plane and the margin round it, from RevealDepth outside the plane to
+        // `inner` on the room's side; `anyHeight`: under and over it too.
+        private static bool InReveal(ProbeSpaceLeak window, Vector3 point, float margin, float inner, bool anyHeight)
         {
             var off = point - window.center;
+            float depth = Vector3.Dot(off, window.inward);
             return (anyHeight || (point.y > window.bottom - margin && point.y < window.top + margin))
                 && Mathf.Abs(Vector3.Dot(off, window.along)) < window.width * .5f + margin
-                && Mathf.Abs(Vector3.Dot(off, window.inward)) < depth;
+                && depth > -RevealDepth && depth < inner;
         }
 
         // Whether a glazed opening's pane opens in play (ProbeGeometrySource.opens: a breakable pane, a window on its network):
