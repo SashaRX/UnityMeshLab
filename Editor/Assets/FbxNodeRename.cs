@@ -1680,8 +1680,27 @@ namespace SashaRX.UnityMeshLab
 
                 // A scene the user changed since the last look (the frames of the steps above) would lose that change when
                 // its file is rebound and it is opened again: saved now, its file as it was kept in the backup.
+                // Every loaded scene that changed and holds the model or whose file names it, gathered here on its own (not
+                // through OpenWorkRefusal, which stops at an untitled scene or an open prefab and gives no list then).
+                Undo.FlushUndoRecordObjects();
                 var changed = new List<string>();
-                OpenWorkRefusal(modelPath, changed);
+                var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    var scene = SceneManager.GetSceneAt(i);
+                    if (!scene.isLoaded || !scene.isDirty) continue;
+                    bool untitled = string.IsNullOrEmpty(scene.path);
+                    if (!Holds(scene, modelPath) && (untitled || !Uses(scene.path, modelPath, known))) continue;
+                    // An untitled scene has no file the rebind rewrites or reloads: nothing of it is lost, its objects keep what
+                    // the import gives them, and the result says so.
+                    if (untitled)
+                    {
+                        outcome.warnings.Add("an untitled scene holding the model changed while the FBX was written: it has no file to rebind, " +
+                            "so its objects of the model follow the import alone; check its instances of the model");
+                        continue;
+                    }
+                    changed.Add(scene.path);
+                }
                 foreach (string path in changed)
                 {
                     var scene = SceneManager.GetSceneByPath(path);
