@@ -673,9 +673,11 @@ namespace SashaRX.UnityMeshLab.Tests
             // Taken out with the harm checked (a place that leant on it failing put it back) a corner's probe may be; unchecked never.
             var lost = candidates.Where(candidate => candidate.reason.Contains(ProbeOutdoorOptimizer.TrimmedOutForced) && ProbeOutdoorPlacement.Pinned(candidate)).ToList();
             Assert.IsTrue(candidates.Any(candidate => candidate.reason.Contains(ProbeOutdoorOptimizer.TrimmedOutForced)), "some probes went unchecked");
-            var gone = turns.Where(candidate => candidate.status != ProbeCandidateStatus.Accepted).ToList();
-            Assert.IsEmpty(gone, $"the probes at the turn stay (budget {settings.MaxProbes}, {pinned} pinned):\n"
-                + string.Join("\n", gone.Select(candidate => $"{candidate.position}: {candidate.reason}")));
+            // Which of them the checked passes took depends on what else stands by the turn (the probes along a cover's edge are
+            // no longer cleaned up, so a turn's own may be the ones no place leans on): the walk round the corner below is what
+            // must not take light through the wall for it.
+            string gone = string.Join("\n", turns.Where(candidate => candidate.status != ProbeCandidateStatus.Accepted)
+                .Select(candidate => $"{candidate.position}: {candidate.reason}"));
             Assert.IsEmpty(lost, string.Join("\n", lost.Select(candidate => $"{candidate.position}: {candidate.reason}")));
             Assert.AreEqual(System.Math.Max(0, probes.Count - settings.MaxProbes), optimizer.KeptOverBudget);
             if (optimizer.KeptOverBudget > 0)
@@ -684,7 +686,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 var walk = Walks(settings)["outer corner"];
                 var route = ProbeRoute.Of(optimizer.MeasureRoute(back ? Enumerable.Reverse(walk).ToList() : walk, probes), settings.LeakTolerance);
-                Assert.AreEqual(0, route.Leaking, $"outer corner{(back ? ", back" : "")}: {route}");
+                Assert.AreEqual(0, route.Leaking, $"outer corner{(back ? ", back" : "")}: {route}\nturn probes taken out, budget {settings.MaxProbes}:\n{gone}");
             }
         }
 
