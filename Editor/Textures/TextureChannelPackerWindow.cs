@@ -48,16 +48,21 @@ namespace SashaRX.UnityMeshLab
         private void OnDisable() => CancelMigration(OpenTabAndClose);
         private static void ScheduleMigration(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall += callback;
         private static void CancelMigration(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall -= callback;
-        private void OpenTabAndClose()
-        {
-            try
-            {
-                bool restored = textureName != null;
-                if (restored) EditorPrefs.SetString(MeshLabWindowPreferences.Key("TexturePacker"), JsonUtility.ToJson(this));
+        // The old settings go to the tab only once the hub is open. Opening it shows and focuses windows, and the
+        // hub saves the tab's own settings whenever it loses focus: where the focus moved in between (seen on one
+        // CI machine), that save wrote the tab's defaults over the old settings just before they were read back.
+        // Written right before the read, nothing runs between the two.
+        private void OpenTabAndClose() {
+            try {
+                string legacy = textureName != null ? JsonUtility.ToJson(this) : null;
                 var hub = UvToolHub.OpenWithTool("texture_channel_packer");
-                if (restored) hub.RestoreActiveToolPreferences();
+                if (legacy != null) {
+                    EditorPrefs.SetString(MeshLabWindowPreferences.Key("TexturePacker"), legacy);
+                    hub.RestoreActiveToolPreferences();
+                }
+            } finally {
+                Close();
             }
-            finally { Close(); }
         }
     }
 }
