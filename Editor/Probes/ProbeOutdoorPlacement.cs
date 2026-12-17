@@ -53,12 +53,13 @@ namespace SashaRX.UnityMeshLab
         // triangles); null skips the check. A rejected candidate is kept where a place got the low probe of its pair only.
         // walls: the sources a corner's faces may be (walls, not furniture or props); null: every triangle.
         public static List<ProbeCandidate> Place(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            CancellationToken cancel, out Counts counts, Func<int, bool> walls = null, ProbeSourceFilter casts = null)
+            CancellationToken cancel, out Counts counts, Func<int, bool> walls = null, ProbeSourceFilter casts = null,
+            IReadOnlyList<ProbeGeometrySource> objects = null)
         {
             counts = default;
             var columnOf = surface.ColumnOfSpans();
             surface.CornerPoints.Clear();
-            var order = Order(surface, columnOf, geometry, settings, cancel, walls);
+            var order = Order(surface, columnOf, geometry, settings, cancel, walls, objects);
             var sites = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
             // Places where a model took every spot: one rejected probe marks each, no nearer than its kind's spacing.
             var blocked = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
@@ -202,7 +203,7 @@ namespace SashaRX.UnityMeshLab
         // by a hash of where the place stands in the world. The corners' places come after the doorsteps', each with its own
         // reason; the points walked round the corners go to the surface (CornerPoints).
         private static List<(int span, Kind kind, string reason)> Order(ProbeOutdoorSurface surface, int[] columnOf, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, CancellationToken cancel, Func<int, bool> walls)
+            ProbeOutdoorSettings settings, CancellationToken cancel, Func<int, bool> walls, IReadOnlyList<ProbeGeometrySource> objects)
         {
             var order = new List<(int span, Kind kind, uint key, string reason)>();
             // The corners go into the sparse start of the choice by the error too (EdgeSpacing 0): the error is not measured
@@ -216,6 +217,13 @@ namespace SashaRX.UnityMeshLab
                 var taken = new HashSet<int>(order.Select(place => place.span));
                 foreach (var (span, reason) in ProbeWallCorners.Corners(surface, columnOf, geometry, settings,
                     walls == null ? null : new ProbeSourceFilter(walls), taken, cancel))
+                    order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
+            }
+            // The corners of what stands on the ground and is no wall; a place a wall's corner has is the wall's.
+            if (settings.Corners && settings.ObjectCorners)
+            {
+                var taken = new HashSet<int>(order.Select(place => place.span));
+                foreach (var (span, reason) in ProbeObjectCorners.Corners(surface, geometry, objects, settings, walls, taken, cancel))
                     order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
             }
             for (int span = 0; span < surface.Spans.Length; span++)

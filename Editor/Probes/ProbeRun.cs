@@ -986,7 +986,8 @@ namespace SashaRX.UnityMeshLab
                 var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed,
                     source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout),
                     // What throws the baked sun's shadow, as MarkSun takes it.
-                    new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves));
+                    new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves),
+                    sources);
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
             _work = work;

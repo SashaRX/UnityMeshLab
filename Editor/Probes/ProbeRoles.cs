@@ -90,6 +90,8 @@ namespace SashaRX.UnityMeshLab
                 return ProbeRole.Support;
             if (Starts(reason, ProbeOutdoorPlacement.OuterCornerPrefix) || Starts(reason, ProbeOutdoorPlacement.InnerCornerPrefix))
                 return ProbeRole.Corner;
+            if (Starts(reason, ProbeObjectCorners.Prefix))
+                return ProbeRole.ObjectCorner;
             if (Starts(reason, ProbeOutdoorPlacement.EntranceReason))
                 return ProbeRole.Opening;
             if (Starts(reason, ProbeOutdoorPlacement.SunEdgePrefix + ProbeShadowEdges.CornerMark))
@@ -145,8 +147,11 @@ namespace SashaRX.UnityMeshLab
                 return TurnPriority;
             switch (role)
             {
+                // An object's corner with the light's changes: the light turns round a van as it changes at a shadow's edge,
+                // but a van's corner gives way to a wall's.
                 case ProbeRole.ShadowRun:
                 case ProbeRole.CoverEdge:
+                case ProbeRole.ObjectCorner:
                     return ChangePriority;
                 case ProbeRole.Fill:
                 case ProbeRole.Rim:
