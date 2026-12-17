@@ -1313,6 +1313,7 @@ namespace SashaRX.UnityMeshLab
 
         // Probes the start has over MaxProbes, the lowest priority first (ProbeOutdoorPlacement.Priority): the open ground's,
         // then the rim's, then what stands for a change of the light, in an order fixed by where they stand.
+        // Never a pinned one (a corner, a way in, a support): what is still over the budget is Trim's, which measures.
         // The number taken out.
         private int EnforceBudget(List<ProbeCandidate> candidates)
         {
@@ -1321,7 +1322,8 @@ namespace SashaRX.UnityMeshLab
             int over = Positions(candidates).Count - _settings.MaxProbes, removed = 0;
             if (over <= 0)
                 return 0;
-            foreach (var unit in Units(candidates).OrderBy(unit => unit.Max(ProbeOutdoorPlacement.Priority))
+            foreach (var unit in Units(candidates).Where(unit => !unit.Any(ProbeOutdoorPlacement.Pinned))
+                .OrderBy(unit => unit.Max(ProbeOutdoorPlacement.Priority))
                 .ThenBy(unit => unit[0].reason.StartsWith(ProbeOutdoorPlacement.FillPrefix, StringComparison.Ordinal) ? 0 : 1)
                 .ThenBy(unit => Hash(unit[0].position)))
             {
@@ -2666,20 +2668,14 @@ namespace SashaRX.UnityMeshLab
                 // A probe put at the sun's shadow and a place the light differs at (the edge's other side) are no one probe.
                 if (change >= 1f && (AtShadowEdge(units[a]) || AtShadowEdge(units[b])))
                     continue;
-                // The top of the priorities first: a corner or a way in stands where the shape turns, so it goes into no other
-                // probe and two of them are two places; a support of a repair after it, over any other probe.
-                int standA = Stand(units[a]), standB = Stand(units[b]);
-                if (standA == AtATurn && standB == AtATurn)
-                    continue;
                 bool alike = Mathf.Abs(weightA - weightB) <= .05f * Mathf.Max(weightA, weightB);
-                bool keepA = standA != standB ? standA > standB
-                    : !alike ? weightA > weightB
+                bool keepA = !alike ? weightA > weightB
                     : units[a].Count != units[b].Count ? units[a].Count > units[b].Count
                     : !tried.Contains(units[a][0]) || tried.Contains(units[b][0]);
                 var kept = keepA ? units[a] : units[b];
                 var dropped = keepA ? units[b] : units[a];
                 // A corner stays at its corner; any other moves as the weights say, along a straight run only.
-                float share = Mathf.Max(standA, standB) == AtATurn ? 0f : ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, change);
+                float share = kept.Any(ProbeOutdoorPlacement.Pinned) ? 0f : ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, change);
                 if (tried.Contains(kept[0]) && tried.Contains(dropped[0]))
                     continue;
                 var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * share;
@@ -2745,17 +2741,6 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             return units;
-        }
-
-        // How a unit stands in a merge before its weight is asked: with a probe at a turn of the shape (a corner, a way in, a
-        // corner of the sun's shadow), with a support of a repair, or with neither.
-        private const int AtATurn = 2;
-
-        private static int Stand(List<ProbeCandidate> unit)
-        {
-            if (unit.Any(probe => ProbeOutdoorPlacement.Pinned(probe) && !probe.reason.Contains(ProbeOutdoorPlacement.SupportMark)))
-                return AtATurn;
-            return unit.Any(ProbeOutdoorPlacement.Pinned) ? 1 : 0;
         }
 
         // A unit's weight in a merge: its place (ProbeWeights) by the highest priority among its probes.
