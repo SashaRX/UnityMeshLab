@@ -35,36 +35,39 @@ namespace SashaRX.UnityMeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 for (int k = 0; k < polygon.vertices.Count; k++)
-                {
-                    bool end = k == 0 || k == polygon.vertices.Count - 1;
-                    if (end && (!polygon.closed || k != 0 || polygon.vertices.Count < 3))
-                        continue;
-                    int before = k == 0 ? polygon.vertices[polygon.vertices.Count - 2] : polygon.vertices[k - 1];
-                    int after = k == polygon.vertices.Count - 1 ? polygon.vertices[1] : polygon.vertices[k + 1];
-                    int here = polygon.vertices[k];
-                    var vertex = faces[polygon.chain[here]];
-                    if (vertex.turn < ProbeShadowEdges.CornerTurn
-                        || Flat(faces[polygon.chain[before]].edge, vertex.edge) < settings.MinCornerFace * settings.MinCornerFace
-                        || Flat(faces[polygon.chain[after]].edge, vertex.edge) < settings.MinCornerFace * settings.MinCornerFace)
-                        continue;
-                    // Into the walls of the two faces, read a little off the vertex (at it the ray may have met either).
-                    var into = faces[polygon.chain[Step(polygon, here, -FaceStep)]].normal + faces[polygon.chain[Step(polygon, here, FaceStep)]].normal;
-                    if (into.sqrMagnitude < 1e-4f)
-                        continue;
-                    into.Normalize();
-                    var middle = (faces[polygon.chain[before]].edge + faces[polygon.chain[after]].edge) * .5f - vertex.edge;
-                    // The stretch between the neighbours runs through the wall at a corner that juts out, over the open ground at one that goes in.
-                    bool outer = Vector3.Dot(middle, into) > 0f;
-                    var at = vertex.edge - into * (settings.CornerOffset * 1.4142f);
-                    float floor = surface.Spans[vertex.lit].floor;
-                    int column = surface.ColumnAt(at);
-                    int open = column < 0 ? -1 : surface.OpenAtLevel(column, floor, settings.LevelGap);
-                    if (open < 0 || !taken.Add(open))
-                        continue;
-                    places.Add((open, outer ? ProbeOutdoorPlacement.OuterCornerPrefix + ", at the turn of a wall aslant" : ProbeOutdoorPlacement.InnerCornerPrefix + " aslant"));
-                }
+                    if (Corner(surface, settings, faces, polygon, k, out int open, out bool outer) && taken.Add(open))
+                        places.Add((open, outer ? ProbeOutdoorPlacement.OuterCornerPrefix + ", at the turn of a wall aslant" : ProbeOutdoorPlacement.InnerCornerPrefix + " aslant"));
             }
             return places;
+        }
+
+        // Whether a vertex of a polygon is a corner, with the open place its probes stand over and whether it juts out.
+        private static bool Corner(ProbeOutdoorSurface surface, ProbeOutdoorSettings settings, List<ProbeShadowEdges.Crossing> faces,
+            ProbeShadowEdges.Polygon polygon, int k, out int open, out bool outer)
+        {
+            open = -1;
+            outer = false;
+            int last = polygon.vertices.Count - 1;
+            // An open chain's ends are where the wall goes out of sight, and a closed one's last vertex is its first again.
+            if (k == last || (k == 0 && (!polygon.closed || last < 2)))
+                return false;
+            int before = polygon.vertices[k == 0 ? last - 1 : k - 1], after = polygon.vertices[k + 1], here = polygon.vertices[k];
+            var vertex = faces[polygon.chain[here]];
+            float face = settings.MinCornerFace * settings.MinCornerFace;
+            if (vertex.turn < ProbeShadowEdges.CornerTurn || Flat(faces[polygon.chain[before]].edge, vertex.edge) < face
+                || Flat(faces[polygon.chain[after]].edge, vertex.edge) < face)
+                return false;
+            // Into the walls of the two faces, read a little off the vertex (at it the ray may have met either).
+            var into = faces[polygon.chain[Step(polygon, here, -FaceStep)]].normal + faces[polygon.chain[Step(polygon, here, FaceStep)]].normal;
+            if (into.sqrMagnitude < 1e-4f)
+                return false;
+            into.Normalize();
+            var middle = (faces[polygon.chain[before]].edge + faces[polygon.chain[after]].edge) * .5f - vertex.edge;
+            // The stretch between the neighbours runs through the wall at a corner that juts out, over the open ground at one that goes in.
+            outer = Vector3.Dot(middle, into) > 0f;
+            int column = surface.ColumnAt(vertex.edge - into * (settings.CornerOffset * 1.4142f));
+            open = column < 0 ? -1 : surface.OpenAtLevel(column, surface.Spans[vertex.lit].floor, settings.LevelGap);
+            return open >= 0;
         }
 
         // A place of the chain `by` places from one, within the chain (round a closed one).
