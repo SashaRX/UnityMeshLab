@@ -2747,7 +2747,9 @@ namespace SashaRX.UnityMeshLab
         // import cannot be split), and a loaded scene among them opened again from its file.
         static void ImportRewritten(List<string> rewritten)
         {
-            foreach (string file in rewritten) ImportOne(file);
+            // Imported together (one pass with their dependents), then the scenes opened again outside the batch.
+            using (new AssetDatabase.AssetEditingScope())
+                foreach (string file in rewritten) ImportOne(file);
             foreach (var _ in ReloadingScenes(rewritten)) { }
         }
 
