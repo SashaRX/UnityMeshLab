@@ -449,7 +449,8 @@ namespace SashaRX.UnityMeshLab
             indices = null;
             positions = null;
             if (all.Length >= 4)
-                _tetrahedralize(all, out indices, out positions);
+                using (ProbeTimings.Measure(ProbeTimings.OutdoorTetrahedra))
+                    _tetrahedralize(all, out indices, out positions);
             return all.Length;
         }
 
@@ -459,15 +460,20 @@ namespace SashaRX.UnityMeshLab
             if (all < 4 || indices == null)
                 return WithoutTetrahedra(quality);
             quality.Tetrahedra = indices.Length / 4;
-            var lookup = Lookup(indices, positions);
-            MeasurePlaces(indices, positions, lookup, only, ref quality);
-            quality.RoomPlaces = RoomChecks.Count;
-            quality.RoomBad = MeasureChecks(RoomChecks, indices, positions, lookup, only);
-            MeasureCapsules(indices, positions, lookup, only, ref quality);
-            if (_composing)
+            Dictionary<Vector3Int, List<int>> lookup;
+            using (ProbeTimings.Measure(ProbeTimings.OutdoorLookup))
+                lookup = Lookup(indices, positions);
+            using (ProbeTimings.Measure(ProbeTimings.OutdoorPlaces))
             {
-                quality.RoomPoints = RoomPoints.Count;
-                quality.RoomPointsBad = MeasureChecks(RoomPoints, indices, positions, lookup, only);
+                MeasurePlaces(indices, positions, lookup, only, ref quality);
+                quality.RoomPlaces = RoomChecks.Count;
+                quality.RoomBad = MeasureChecks(RoomChecks, indices, positions, lookup, only);
+                MeasureCapsules(indices, positions, lookup, only, ref quality);
+                if (_composing)
+                {
+                    quality.RoomPoints = RoomPoints.Count;
+                    quality.RoomPointsBad = MeasureChecks(RoomPoints, indices, positions, lookup, only);
+                }
             }
             UsersOutside = quality.UsersOutside;
             UsersLeaking = quality.UsersLeaking;
