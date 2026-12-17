@@ -575,7 +575,7 @@ namespace SashaRX.UnityMeshLab
                 if (target.swapped.Count > 0 && UiActions.Button("Use the Model's Meshes",
                         "Puts the model's own mesh back on the nodes that show a copy left in the scene (" +
                         string.Join(", ", target.swapped.Select(f => f.name)) + "), as one Undo step: Undo shows the copies again. " +
-                        "The pivot move needs it; the hierarchy edits do not.", UiRole.Neutral))
+                        "The pivot move, Split, Merge, Bake Scale, Align and Take Out on those nodes need it; the hierarchy edits do not.", UiRole.Neutral))
                 {
                     int changed = PivotConsumers.UseModelMeshes(target.swapped);
                     UvtLog.Info($"[reStruct] The model's own mesh put back on {changed} node(s) of '{target.instance.name}' (Undo takes it back).");
@@ -1038,6 +1038,7 @@ namespace SashaRX.UnityMeshLab
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (EditBlockedBy is string editBlock) return editBlock;
+            if (CopyBlockedBy(new[] { item.source }) is string copyBlock) return copyBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
 #else
@@ -1051,7 +1052,6 @@ namespace SashaRX.UnityMeshLab
             if (target == null || draft == null || source < 0 || source >= target.nodes.Count) return;
             var item = draft.Items.FirstOrDefault(i => i.source == source);
             if (item == null || SplitBlockedBy(item) != null) return;
-            UseModelMeshesOn(new[] { source });
             string modelPath = target.fbxPath;
             // The file's path of the node (escaped names with their ordinals), as the FBX writes look nodes up.
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
@@ -1108,6 +1108,7 @@ namespace SashaRX.UnityMeshLab
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (EditBlockedBy is string editBlock) return editBlock;
+            if (CopyBlockedBy(new[] { edited }) is string copyBlock) return copyBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
 #else
@@ -1119,7 +1120,6 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (target == null || edited <= 0 || edited >= target.nodes.Count || AlignBlockedBy(toWorld) != null) return;
-            UseModelMeshesOn(new[] { edited });
             string modelPath = target.fbxPath, name = Node.name;
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, Node.model);
             string verb = toWorld ? "turned to the model's axes" : "aligned to its least box";
@@ -1177,6 +1177,7 @@ namespace SashaRX.UnityMeshLab
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (EditBlockedBy is string editBlock) return editBlock;
+            if (CopyBlockedBy(new[] { item.source }) is string copyBlock) return copyBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
 #else
@@ -1192,7 +1193,6 @@ namespace SashaRX.UnityMeshLab
             if (target == null || draft == null || source < 0 || source >= target.nodes.Count) return;
             var item = draft.Items.FirstOrDefault(i => i.source == source);
             if (item == null || BakeScaleBlockedBy(item) != null) return;
-            UseModelMeshesOn(new[] { source });
             string modelPath = target.fbxPath, name = target.nodes[source].name;
             string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
             var instance = target.instance;
@@ -1244,6 +1244,7 @@ namespace SashaRX.UnityMeshLab
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (EditBlockedBy is string editBlock) return editBlock;
+            if (CopyBlockedBy(mergePicked.Select(id => draft.Items[id].source).Prepend(item.source)) is string copyBlock) return copyBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             return null;
 #else
@@ -1259,7 +1260,6 @@ namespace SashaRX.UnityMeshLab
             string modelPath = target.fbxPath, name = target.nodes[kept].name;
             string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
             var otherPaths = others.Select(o => CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[o].model)).ToList();
-            UseModelMeshesOn(others.Prepend(kept));
             FbxNodeRename.Outcome outcome = null;
             Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)}",
                     () => FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths), took => outcome = took)
@@ -1301,16 +1301,14 @@ namespace SashaRX.UnityMeshLab
             "Library/MeshLab/Backups (Show Backup; its README says how to put the files back).";
 
         // A change not read yet: every write takes the model's space of the last read, so each waits for the next read.
-        // A node a write changes the mesh of (Split, Merge, Bake Scale, Align, Take Out) that shows a copy left in the
-        // scene takes the model's own mesh back first, with Undo: else the copy would stay on it, apart from the file.
-        void UseModelMeshesOn(IEnumerable<int> nodes)
+        // A node a write changes the mesh of (Split, Merge, Bake Scale, Align, Take Out) that shows a copy kept in the scene:
+        // the copy would stay on it apart from the file. Use the Model's Meshes (one click, Undo) puts the model's back;
+        // it is not done here, since the scene it changes would then stop the write until saved.
+        string CopyBlockedBy(IEnumerable<int> nodes)
         {
             var at = new HashSet<Transform>(nodes.Where(n => n >= 0 && n < target.nodes.Count).Select(n => target.nodes[n].shownAt).Where(t => t != null));
-            var filters = target.swapped.Where(f => f != null && at.Contains(f.transform)).ToList();
-            if (filters.Count == 0) return;
-            int changed = PivotConsumers.UseModelMeshes(filters);
-            if (changed > 0)
-                UvtLog.Warn($"[reStruct] {string.Join(", ", filters.Select(f => f.name))} showed a copy of the mesh left in the scene: the model's own mesh is put back before the write (Undo shows the copy again).");
+            var copy = target.swapped.FirstOrDefault(f => f != null && at.Contains(f.transform));
+            return copy != null ? $"'{copy.name}' shows a copy of its mesh kept in the scene: press Use the Model's Meshes (Model box) first" : null;
         }
 
         string ReadingBlockedBy => stale || maybeStale || pending ? "The model changed: reading it again" : null;

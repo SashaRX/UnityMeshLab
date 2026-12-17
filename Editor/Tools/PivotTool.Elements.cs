@@ -105,6 +105,7 @@ namespace SashaRX.UnityMeshLab
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (EditBlockedBy is string editBlock) return editBlock;
+            if (CopyBlockedBy(elements.lods.Select(l => l.node)) is string copyBlock) return copyBlock;
             if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             if (elements.lods.Exists(l => l.node == 0)) return "The model's root shows this mesh: put the mesh on a child node first";
             return null;
@@ -117,7 +118,6 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (DetachBlockedBy() != null) return;
-            UseModelMeshesOn(elements.lods.Select(l => l.node));
             string modelPath = target.fbxPath;
             var picks = new List<FbxNodeRename.ElementPick>();
             for (int i = 0; i < elements.lods.Count; i++)
