@@ -1212,7 +1212,8 @@ namespace SashaRX.UnityMeshLab
         public int KeptOverBudget { get; private set; }
         public int ForcedTrims { get; private set; }
 
-        // Probes over the budget taken out a few at a time, those the places lean on least first (units PruneSpacing apart),
+        // Probes over the budget taken out a few at a time, the lowest priority first and of those the ones the places lean on
+        // least (units PruneSpacing apart),
         // each time measured again. As in Prune, a unit goes back when a place that leant on it fails now and passed, or fails
         // worse, and is not tried again; when every unit has been tried, the least leant on go whatever they harm, but never
         // a pinned one: with only those left the set stays over the budget (KeptOverBudget).
@@ -1229,7 +1230,7 @@ namespace SashaRX.UnityMeshLab
                 var picked = new List<List<ProbeCandidate>>();
                 var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
                 int taken = 0;
-                var units = Units(candidates).OrderBy(unit => Lean(lean, unit)).ThenBy(unit => Hash(unit[0].position)).ToList();
+                var units = Units(candidates).OrderBy(unit => unit.Max(ProbeOutdoorPlacement.Priority)).ThenBy(unit => Lean(lean, unit)).ThenBy(unit => Hash(unit[0].position)).ToList();
                 foreach (var unit in units)
                 {
                     if (taken >= over)
@@ -1310,7 +1311,8 @@ namespace SashaRX.UnityMeshLab
         private static float Lean(Dictionary<Vector3, float> lean, List<ProbeCandidate> unit) =>
             unit.Max(probe => lean.TryGetValue(probe.position, out float worst) ? worst : 0f);
 
-        // Probes the start has over MaxProbes: the open ground's first, then the rim's, in an order fixed by where they stand.
+        // Probes the start has over MaxProbes, the lowest priority first (ProbeOutdoorPlacement.Priority): the open ground's,
+        // then the rim's, then what stands for a change of the light, in an order fixed by where they stand.
         // The number taken out.
         private int EnforceBudget(List<ProbeCandidate> candidates)
         {
@@ -1319,7 +1321,8 @@ namespace SashaRX.UnityMeshLab
             int over = Positions(candidates).Count - _settings.MaxProbes, removed = 0;
             if (over <= 0)
                 return 0;
-            foreach (var unit in Units(candidates).OrderBy(unit => unit[0].reason.StartsWith(ProbeOutdoorPlacement.FillPrefix, StringComparison.Ordinal) ? 0 : 1)
+            foreach (var unit in Units(candidates).OrderBy(unit => unit.Max(ProbeOutdoorPlacement.Priority))
+                .ThenBy(unit => unit[0].reason.StartsWith(ProbeOutdoorPlacement.FillPrefix, StringComparison.Ordinal) ? 0 : 1)
                 .ThenBy(unit => Hash(unit[0].position)))
             {
                 if (removed >= over)
