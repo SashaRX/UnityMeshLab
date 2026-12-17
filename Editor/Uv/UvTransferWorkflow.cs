@@ -548,25 +548,32 @@ namespace SashaRX.UnityMeshLab
             if (!HasModel) yield break;
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
-            foreach (var e in ctx.MeshEntries.ToArray())
+            // The caches are dropped however the stage ends: a Cancel stops it between meshes already changed.
+            try
             {
-                if (!e.include || e.originalMesh == null) continue;
-                if (e.originalMesh == e.Baseline)
+                foreach (var e in ctx.MeshEntries.ToArray())
                 {
-                    e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
-                    e.originalMesh.name = e.fbxMesh.name + "_wc";
+                    if (!e.include || e.originalMesh == null) continue;
+                    if (e.originalMesh == e.Baseline)
+                    {
+                        e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
+                        e.originalMesh.name = e.fbxMesh.name + "_wc";
+                    }
+                    var optResult = MeshOptimizer.OptimizeUvTriangleOrder(e.originalMesh);
+                    if (optResult.ok)
+                    {
+                        UvtLog.Info($"[MeshOpt] '{e.originalMesh.name}' LOD{e.lodIndex}: "
+                            + $"triangle order optimized ({optResult.originalVertexCount} verts, UV seams preserved)");
+                    }
+                    else UvtLog.Warn($"[MeshOpt] '{e.originalMesh.name}': {optResult.error}");
+                    yield return null;
                 }
-                var optResult = MeshOptimizer.OptimizeUvTriangleOrder(e.originalMesh);
-                if (optResult.ok)
-                {
-                    UvtLog.Info($"[MeshOpt] '{e.originalMesh.name}' LOD{e.lodIndex}: "
-                        + $"triangle order optimized ({optResult.originalVertexCount} verts, UV seams preserved)");
-                }
-                else UvtLog.Warn($"[MeshOpt] '{e.originalMesh.name}': {optResult.error}");
-                yield return null;
             }
-            ctx.ClearAllCaches();
-            RequestRepaint?.Invoke();
+            finally
+            {
+                ctx.ClearAllCaches();
+                RequestRepaint?.Invoke();
+            }
         }
 
         /// <summary>UV-aware false-seam weld via Uv0Analyzer.UvEdgeWeld.
@@ -589,42 +596,49 @@ namespace SashaRX.UnityMeshLab
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
 
-            if (runMeshoptFirst)
-                foreach (var step in MeshOptimizeSteps()) yield return step;
-
-            // UV-aware edge weld for all meshes.
-            foreach (var e in ctx.MeshEntries.ToArray())
+            // The caches are dropped however the stage ends: a Cancel stops it between meshes already changed.
+            try
             {
-                if (!e.include || e.originalMesh == null) continue;
-                // Without Repack the source LOD's own UV2 is what Transfer reads. The weld
-                // compares UV0 only and keeps one vertex's UV2, so it would close a seam
-                // the source has in its UV2 alone.
-                if (ReadsOwnUv2(e))
-                {
-                    UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: not welded; Repack is off and Transfer reads its own UV2");
-                    continue;
-                }
-                // Materialise a working copy if we skipped meshopt (which
-                // is what normally clones the baseline).
-                if (e.originalMesh == e.Baseline)
-                {
-                    e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
-                    e.originalMesh.name = e.fbxMesh.name + "_wc";
-                }
-                var welded = Uv0Analyzer.UvEdgeWeld(e.originalMesh);
-                if (welded != null && welded != e.originalMesh)
-                {
-                    DestroyWorkingMesh(ref e.originalMesh);
-                    e.originalMesh = welded;
-                    e.wasEdgeWelded = true;
-                    UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: edge welded");
-                }
-                yield return null;
-            }
+                if (runMeshoptFirst)
+                    foreach (var step in MeshOptimizeSteps()) yield return step;
 
-            uv0Welded = true;
-            ctx.ClearAllCaches();
-            RequestRepaint?.Invoke();
+                // UV-aware edge weld for all meshes.
+                foreach (var e in ctx.MeshEntries.ToArray())
+                {
+                    if (!e.include || e.originalMesh == null) continue;
+                    // Without Repack the source LOD's own UV2 is what Transfer reads. The weld
+                    // compares UV0 only and keeps one vertex's UV2, so it would close a seam
+                    // the source has in its UV2 alone.
+                    if (ReadsOwnUv2(e))
+                    {
+                        UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: not welded; Repack is off and Transfer reads its own UV2");
+                        continue;
+                    }
+                    // Materialise a working copy if we skipped meshopt (which
+                    // is what normally clones the baseline).
+                    if (e.originalMesh == e.Baseline)
+                    {
+                        e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
+                        e.originalMesh.name = e.fbxMesh.name + "_wc";
+                    }
+                    var welded = Uv0Analyzer.UvEdgeWeld(e.originalMesh);
+                    if (welded != null && welded != e.originalMesh)
+                    {
+                        DestroyWorkingMesh(ref e.originalMesh);
+                        e.originalMesh = welded;
+                        e.wasEdgeWelded = true;
+                        UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: edge welded");
+                    }
+                    yield return null;
+                }
+
+                uv0Welded = true;
+            }
+            finally
+            {
+                ctx.ClearAllCaches();
+                RequestRepaint?.Invoke();
+            }
         }
 
         void ExecSymmetrySplit(bool includeTargets, float separationThreshold = 0.10f)
@@ -639,25 +653,31 @@ namespace SashaRX.UnityMeshLab
             SymmetrySplitShells.CurrentThresholdMode = SymmetrySplitMode;
             lastSymmetrySplitLods.Clear();
 
-            // Phase 1: Split source LOD and capture parameters for coordinated LOD splitting
-            var splitParamsByGroup = new Dictionary<string, List<SymmetrySplitShells.SplitParams>>();
-
-            foreach (var e in ctx.MeshEntries.ToArray())
+            // The caches are dropped however the stage ends: a Cancel stops it between meshes already changed.
+            try
             {
-                if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
-                SplitSourceSymmetry(e, separationThreshold, splitParamsByGroup);
-                yield return null;
-            }
-            if (includeTargets)
+                // Phase 1: Split source LOD and capture parameters for coordinated LOD splitting
+                var splitParamsByGroup = new Dictionary<string, List<SymmetrySplitShells.SplitParams>>();
+
                 foreach (var e in ctx.MeshEntries.ToArray())
                 {
-                    if (!e.include || e.lodIndex == ctx.SourceLodIndex) continue;
-                    SplitTargetSymmetry(e, separationThreshold, splitParamsByGroup);
+                    if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
+                    SplitSourceSymmetry(e, separationThreshold, splitParamsByGroup);
                     yield return null;
                 }
-
-            ctx.ClearAllCaches();
-            RequestRepaint?.Invoke();
+                if (includeTargets)
+                    foreach (var e in ctx.MeshEntries.ToArray())
+                    {
+                        if (!e.include || e.lodIndex == ctx.SourceLodIndex) continue;
+                        SplitTargetSymmetry(e, separationThreshold, splitParamsByGroup);
+                        yield return null;
+                    }
+            }
+            finally
+            {
+                ctx.ClearAllCaches();
+                RequestRepaint?.Invoke();
+            }
         }
 
         void SplitSourceSymmetry(MeshEntry e, float separationThreshold,
