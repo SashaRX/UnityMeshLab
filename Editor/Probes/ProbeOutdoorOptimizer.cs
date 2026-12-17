@@ -2617,9 +2617,10 @@ namespace SashaRX.UnityMeshLab
                 }
                 foreach (var merge in applied)
                 {
+                    string keptNote = merge.InPlace ? MergedInPlaceNote : MergedNote;
                     for (int k = 0; k < merge.kept.Count; k++)
                         merge.kept[k].reason += string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                            k >= merge.kept.Count - merge.Carried ? CarriedNote : merge.InPlace ? MergedInPlaceNote : MergedNote, merge.Distance);
+                            k >= merge.kept.Count - merge.Carried ? CarriedNote : keptNote, merge.Distance);
                     foreach (var probe in merge.dropped)
                         probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, "; merged into a probe {0:0.##} m away", merge.Distance);
                     Merged += merge.dropped.Count;

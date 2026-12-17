@@ -156,9 +156,18 @@ namespace SashaRX.UnityMeshLab
             return added;
         }
 
-        internal static float Spacing(Kind kind, ProbeOutdoorSettings settings) =>
-            kind == Kind.Corner ? CornerSpacing : kind == Kind.Rim || kind == Kind.Fill ? settings.MaxSpacing
-            : kind == Kind.CoverEdge && settings.EdgeSpacing <= 0f ? settings.CoverEdgeSpacing : settings.EdgeSpacing;
+        internal static float Spacing(Kind kind, ProbeOutdoorSettings settings)
+        {
+            switch (kind)
+            {
+                case Kind.Corner: return CornerSpacing;
+                case Kind.Rim:
+                case Kind.Fill: return settings.MaxSpacing;
+                // With the light's other changes left to the check, a cover's edge keeps its own spacing.
+                case Kind.CoverEdge: return settings.EdgeSpacing > 0f ? settings.EdgeSpacing : settings.CoverEdgeSpacing;
+                default: return settings.EdgeSpacing;
+            }
+        }
 
         // The places of one corner stand apart by more than this; two corners' places nearer than it are one.
         private const float CornerSpacing = 1f;
