@@ -2087,7 +2087,15 @@ namespace SashaRX.UnityMeshLab
             var results = new RepackResult[meshCount];
             // Unity objects are read here, on the main thread; the worker parts below use these.
             var names = new string[meshCount];
-            for (int m = 0; m < meshCount; m++) names[m] = meshes[m] ? meshes[m].name : $"mesh#{m}";
+            for (int m = 0; m < meshCount; m++)
+            {
+                if (!meshes[m])
+                {
+                    results[m].error = "No mesh";
+                    return results;
+                }
+                names[m] = meshes[m].name;
+            }
 
             // ── Per-mesh pre-processing data ──
             var allUv0        = new Vector2[meshCount][];

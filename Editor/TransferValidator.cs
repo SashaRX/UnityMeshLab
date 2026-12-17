@@ -523,7 +523,11 @@ namespace SashaRX.UnityMeshLab
                         UvtLog.Warn($"[Validator]{detail}");
                 }
                 if (totalPairs > overlapDetails.Count)
-                    UvtLog.Verbose($"[Validator]  ... and {totalPairs - overlapDetails.Count} more pairs");
+                {
+                    // Beside diff-src warnings the count left out stays in sight; beside same-src lines alone it is as quiet as they are.
+                    string more = $"[Validator]  ... and {totalPairs - overlapDetails.Count} more pairs";
+                    if (overlapPairsDiffSrc > 0) UvtLog.Info(more); else UvtLog.Verbose(more);
+                }
             }
         }
 
