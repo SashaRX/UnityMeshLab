@@ -402,7 +402,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     seed = FindSeed(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
                         && index >= floorOffset && (grid.Solid[index - floorOffset] & (byte)ProbeGeometryClass.Furniture) != 0
-                        && HeightAboveFloor(index) == seedLayer);
+                        && FreeDownTo(index, floorOffset));
                     Zones[zone].floorOnFurniture = seed >= 0;
                 }
                 Zones[zone].hasFreeSeed = seed >= 0;
@@ -1290,6 +1290,18 @@ namespace SashaRX.UnityMeshLab
                     if (Has(index, ProbeCellStates.ReachableStanding)) Zones[reach].standingCells++;
                 }
             }
+        }
+
+        // Nothing solid between the cell and the floor cell floorOffset below it: the cell stands the seed's height over that
+        // floor, whatever the floor is (HeightAboveFloor reads architecture only).
+        private bool FreeDownTo(int index, int floorOffset)
+        {
+            for (int below = index - Grid.LayerStride; below > index - floorOffset; below -= Grid.LayerStride)
+            {
+                if (Grid.Solid[below] != 0)
+                    return false;
+            }
+            return true;
         }
 
         private int HeightAboveFloor(int index)

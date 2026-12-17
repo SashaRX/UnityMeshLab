@@ -210,8 +210,9 @@ namespace SashaRX.UnityMeshLab
             // The leaves that close an opening: a door, no piece of furniture to stand probes round (Level_Plan: 48 such probes).
             // By name and place: instances of one model share a name, and only the one in the opening closes it.
             var leaves = new HashSet<(string group, Vector3 center)>();
-            AddPortalPairs(space, geometry, sources, settings, candidates, leaves, new ProbeGroupSpans(triangles, sources), cancel);
-            AddOutsideOpenings(space, geometry, sources, settings, candidates);
+            var spans = new ProbeGroupSpans(triangles, sources);
+            AddPortalPairs(space, geometry, sources, settings, candidates, leaves, spans, cancel);
+            AddOutsideOpenings(space, geometry, sources, settings, candidates, spans);
             // Before the corners: a corner of the floor at a large piece of furniture is a support, at a chair it is not.
             MeasureFurniture(triangles, sources, settings, cancel);
             AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
@@ -1174,7 +1175,7 @@ namespace SashaRX.UnityMeshLab
         // outer face, through the wall, so the room's probes blend with the light outside the window and not with whatever
         // probe stands far off in the street.
         private static void AddOutsideOpenings(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
-            List<ProbeCandidate> candidates)
+            List<ProbeCandidate> candidates, ProbeGroupSpans spans)
         {
             foreach (var leak in space.Leaks.Where(leak => leak.opening).Concat(space.Glazed))
             {
@@ -1183,7 +1184,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 // So is an opening to the outside that a leaf which never opens fills (a static door in an outer wall: Level_Plan's
                 // Door_08_Static entrances got 4 to 8 probes each, on both faces), as a portal between rooms is.
-                if (!leak.glazed && LeafCloses(leak, geometry, sources))
+                if (!leak.glazed && LeafCloses(leak, geometry, sources, spans))
                     continue;
                 var heights = new[]
                 {
@@ -1299,8 +1300,9 @@ namespace SashaRX.UnityMeshLab
 
         // A leaf that never opens across an opening to the outside: on each of three lines across its width, two of three rays
         // through its plane meet a piece of a leaf's size that is no glass, does not open and stands over half the opening's height.
-        // A sofa in front of the doorway or a wall past it is no leaf: too large, too low, or not met on every line.
-        internal static bool LeafCloses(ProbeSpaceLeak leak, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources)
+        // A sofa or a wardrobe in front of the doorway or a wall past it is no leaf: too large, too low, too deep, off the
+        // opening's plane, or not met on every line.
+        internal static bool LeafCloses(ProbeSpaceLeak leak, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeGroupSpans spans)
         {
             float height = leak.top - leak.bottom;
             if (leak.width <= 0f || height <= 0f)
@@ -1314,7 +1316,9 @@ namespace SashaRX.UnityMeshLab
                     var from = leak.center + leak.along * (u * leak.width) + leak.inward * reach;
                     from.y = Mathf.Lerp(leak.bottom, leak.top, t);
                     if (geometry.Ray(from, -leak.inward, reach * 2f, out var hit, source => sources[source].kind != ProbeGeometryClass.Glass && !sources[source].opens)
-                        && ClosesOpening(sources[hit.source].groupBounds, leak.width + .1f, height))
+                        && ClosesOpening(sources[hit.source].groupBounds, leak.width + .1f, height)
+                        // A panel in the opening's plane, as between two rooms: a wardrobe standing just inside the opening is none.
+                        && spans.Thin(sources[hit.source], leak.inward) && spans.InPlane(sources[hit.source], leak.center, leak.inward))
                         hits++;
                 }
                 if (hits < 2)
