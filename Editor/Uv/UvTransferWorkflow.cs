@@ -495,50 +495,90 @@ namespace SashaRX.UnityMeshLab
         //  Execution Methods
         // ════════════════════════════════════════════════════════════
 
-        void ExecAnalyzeUv0()
+        void ExecAnalyzeUv0() => DrainSteps(AnalyzeUv0Steps());
+
+        // Analyze UV0 a mesh a step: Run Full Pipeline gives the editor its frame between them.
+        IEnumerable<object> AnalyzeUv0Steps()
         {
-            if (!HasModel) return;
+            if (!HasModel) yield break;
             PrepareTransferInputs();
             uv0Reports.Clear();
-            foreach (var e in ctx.MeshEntries)
+            foreach (var e in ctx.MeshEntries.ToArray())
             {
                 if (!e.include || e.originalMesh == null) continue;
                 EnsureTransferWorkingMesh(e);
                 var report = Uv0Analyzer.Analyze(e.originalMesh);
                 uv0Reports[e.originalMesh.GetInstanceID()] = report;
+                yield return null;
             }
             uv0Analyzed = true;
             RequestRepaint?.Invoke();
         }
+
+        // A stage's steps run through in the call: its own button, and the sync path of sweeps and tests.
+        static void DrainSteps(IEnumerable<object> steps)
+        {
+            using var step = steps.GetEnumerator();
+            bool more = true;
+            while (more) more = step.MoveNext();
+        }
+
+        // A stage's steps in the pipeline: with useAsync the editor gets its frame after each one (a mesh's
+        // work), so a run never holds Unity's main thread for the whole stage; else run through in the call.
+        // A Cancel asked for (inside the run's cancelable operation) stops the stage before its next mesh.
+        // True when every step ran; false when a Cancel stopped the stage part-way.
+        static async Task<bool> RunSteps(IEnumerable<object> steps, bool useAsync)
+        {
+            foreach (var _ in steps)
+            {
+                if (!useAsync) continue;
+                await Task.Yield();
+                if (UvProgress.CancelRequested) return false;
+            }
+            return true;
+        }
+
+        // A stage a Cancel stopped part-way is not shown done: it goes back to not run.
+        static StageStatus Ran(bool completed) => completed ? StageStatus.Success : StageStatus.Idle;
 
         /// <summary>meshopt cache/overdraw triangle ordering with original
         /// vertex identity and every vertex channel preserved. Position/UV0
         /// equality alone cannot establish chart connectivity at point contacts.
         /// The semantic UV-aware seam weld is <see cref="ExecWeldUv0"/>.
         /// </summary>
-        void ExecMeshOptimize()
+        internal void ExecMeshOptimize() => DrainSteps(MeshOptimizeSteps());
+
+        IEnumerable<object> MeshOptimizeSteps()
         {
-            if (!HasModel) return;
+            if (!HasModel) yield break;
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
-            foreach (var e in ctx.MeshEntries)
+            // The caches are dropped however the stage ends: a Cancel stops it between meshes already changed.
+            try
             {
-                if (!e.include || e.originalMesh == null) continue;
-                if (e.originalMesh == e.Baseline)
+                foreach (var e in ctx.MeshEntries.ToArray())
                 {
-                    e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
-                    e.originalMesh.name = e.fbxMesh.name + "_wc";
+                    if (!e.include || e.originalMesh == null) continue;
+                    if (e.originalMesh == e.Baseline)
+                    {
+                        e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
+                        e.originalMesh.name = e.fbxMesh.name + "_wc";
+                    }
+                    var optResult = MeshOptimizer.OptimizeUvTriangleOrder(e.originalMesh);
+                    if (optResult.ok)
+                    {
+                        UvtLog.Info($"[MeshOpt] '{e.originalMesh.name}' LOD{e.lodIndex}: "
+                            + $"triangle order optimized ({optResult.originalVertexCount} verts, UV seams preserved)");
+                    }
+                    else UvtLog.Warn($"[MeshOpt] '{e.originalMesh.name}': {optResult.error}");
+                    yield return null;
                 }
-                var optResult = MeshOptimizer.OptimizeUvTriangleOrder(e.originalMesh);
-                if (optResult.ok)
-                {
-                    UvtLog.Info($"[MeshOpt] '{e.originalMesh.name}' LOD{e.lodIndex}: "
-                        + $"triangle order optimized ({optResult.originalVertexCount} verts, UV seams preserved)");
-                }
-                else UvtLog.Warn($"[MeshOpt] '{e.originalMesh.name}': {optResult.error}");
             }
-            ctx.ClearAllCaches();
-            RequestRepaint?.Invoke();
+            finally
+            {
+                ctx.ClearAllCaches();
+                RequestRepaint?.Invoke();
+            }
         }
 
         /// <summary>UV-aware false-seam weld via Uv0Analyzer.UvEdgeWeld.
@@ -552,76 +592,97 @@ namespace SashaRX.UnityMeshLab
         /// default) meshopt triangle ordering runs before the UV weld.
         /// The edge weld decides which vertices may merge. Set false to run the
         /// pure UV weld in isolation.</summary>
-        void ExecWeldUv0(bool runMeshoptFirst = true)
+        void ExecWeldUv0(bool runMeshoptFirst = true) => DrainSteps(WeldUv0Steps(runMeshoptFirst));
+
+        IEnumerable<object> WeldUv0Steps(bool runMeshoptFirst)
         {
-            if (!HasModel) return;
+            if (!HasModel) yield break;
             ClearReverseSummary();
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
 
-            if (runMeshoptFirst)
-                ExecMeshOptimize();
-
-            // UV-aware edge weld for all meshes.
-            foreach (var e in ctx.MeshEntries)
+            // The caches are dropped however the stage ends: a Cancel stops it between meshes already changed.
+            try
             {
-                if (!e.include || e.originalMesh == null) continue;
-                // Without Repack the source LOD's own UV2 is what Transfer reads. The weld
-                // compares UV0 only and keeps one vertex's UV2, so it would close a seam
-                // the source has in its UV2 alone.
-                if (ReadsOwnUv2(e))
-                {
-                    UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: not welded; Repack is off and Transfer reads its own UV2");
-                    continue;
-                }
-                // Materialise a working copy if we skipped meshopt (which
-                // is what normally clones the baseline).
-                if (e.originalMesh == e.Baseline)
-                {
-                    e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
-                    e.originalMesh.name = e.fbxMesh.name + "_wc";
-                }
-                var welded = Uv0Analyzer.UvEdgeWeld(e.originalMesh);
-                if (welded != null && welded != e.originalMesh)
-                {
-                    DestroyWorkingMesh(ref e.originalMesh);
-                    e.originalMesh = welded;
-                    e.wasEdgeWelded = true;
-                    UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: edge welded");
-                }
-            }
+                if (runMeshoptFirst)
+                    foreach (var step in MeshOptimizeSteps()) yield return step;
 
-            uv0Welded = true;
-            ctx.ClearAllCaches();
-            RequestRepaint?.Invoke();
+                // UV-aware edge weld for all meshes.
+                foreach (var e in ctx.MeshEntries.ToArray())
+                {
+                    if (!e.include || e.originalMesh == null) continue;
+                    // Without Repack the source LOD's own UV2 is what Transfer reads. The weld
+                    // compares UV0 only and keeps one vertex's UV2, so it would close a seam
+                    // the source has in its UV2 alone.
+                    if (ReadsOwnUv2(e))
+                    {
+                        UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: not welded; Repack is off and Transfer reads its own UV2");
+                        continue;
+                    }
+                    // Materialise a working copy if we skipped meshopt (which
+                    // is what normally clones the baseline).
+                    if (e.originalMesh == e.Baseline)
+                    {
+                        e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
+                        e.originalMesh.name = e.fbxMesh.name + "_wc";
+                    }
+                    var welded = Uv0Analyzer.UvEdgeWeld(e.originalMesh);
+                    if (welded != null && welded != e.originalMesh)
+                    {
+                        DestroyWorkingMesh(ref e.originalMesh);
+                        e.originalMesh = welded;
+                        e.wasEdgeWelded = true;
+                        UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: edge welded");
+                    }
+                    yield return null;
+                }
+
+                uv0Welded = true;
+            }
+            finally
+            {
+                ctx.ClearAllCaches();
+                RequestRepaint?.Invoke();
+            }
         }
 
         void ExecSymmetrySplit(bool includeTargets, float separationThreshold = 0.10f)
+            => DrainSteps(SymmetrySplitSteps(includeTargets, separationThreshold));
+
+        IEnumerable<object> SymmetrySplitSteps(bool includeTargets, float separationThreshold)
         {
             ClearReverseSummary();
-            if (!HasModel) return;
+            if (!HasModel) yield break;
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
             SymmetrySplitShells.CurrentThresholdMode = SymmetrySplitMode;
             lastSymmetrySplitLods.Clear();
 
-            // Phase 1: Split source LOD and capture parameters for coordinated LOD splitting
-            var splitParamsByGroup = new Dictionary<string, List<SymmetrySplitShells.SplitParams>>();
-
-            foreach (var e in ctx.MeshEntries)
+            // The caches are dropped however the stage ends: a Cancel stops it between meshes already changed.
+            try
             {
-                if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
-                SplitSourceSymmetry(e, separationThreshold, splitParamsByGroup);
-            }
-            if (includeTargets)
-                foreach (var e in ctx.MeshEntries)
-                {
-                    if (!e.include || e.lodIndex == ctx.SourceLodIndex) continue;
-                    SplitTargetSymmetry(e, separationThreshold, splitParamsByGroup);
-                }
+                // Phase 1: Split source LOD and capture parameters for coordinated LOD splitting
+                var splitParamsByGroup = new Dictionary<string, List<SymmetrySplitShells.SplitParams>>();
 
-            ctx.ClearAllCaches();
-            RequestRepaint?.Invoke();
+                foreach (var e in ctx.MeshEntries.ToArray())
+                {
+                    if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
+                    SplitSourceSymmetry(e, separationThreshold, splitParamsByGroup);
+                    yield return null;
+                }
+                if (includeTargets)
+                    foreach (var e in ctx.MeshEntries.ToArray())
+                    {
+                        if (!e.include || e.lodIndex == ctx.SourceLodIndex) continue;
+                        SplitTargetSymmetry(e, separationThreshold, splitParamsByGroup);
+                        yield return null;
+                    }
+            }
+            finally
+            {
+                ctx.ClearAllCaches();
+                RequestRepaint?.Invoke();
+            }
         }
 
         void SplitSourceSymmetry(MeshEntry e, float separationThreshold,
@@ -705,6 +766,9 @@ namespace SashaRX.UnityMeshLab
             TakeModelChanges();
             if (!HasModel) return false;
             if (useAsync) await PrepareTransferInputsAsync();
+            // The click that starts the run returns here: nothing of the run happens inside the button's event.
+            if (useAsync) await Task.Yield();
+            if (!HasModel) return false;
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
             var capture = TransferCaseCapture.Begin(ctx, this, runLabel);
@@ -1026,8 +1090,19 @@ namespace SashaRX.UnityMeshLab
             // pure function of (fbxMesh, settings).
             ResetWorkingMeshesToFbx();
             ctx.DiagnosticCapture?.StageSafe(this, "imported");
+            if (useAsync) await Task.Yield();
 
-            RunInitialPipelineStages();
+            await RunInitialPipelineStages(useAsync);
+            if (UvProgress.CancelRequested)
+            {
+                // Analyze / Weld stopped between meshes: some are welded and some not, so every working
+                // mesh goes back to the file's, as the run found it.
+                ResetWorkingMeshesToFbx();
+                fullPipelineCancelled = true;
+                UvtLog.Warn("[Pipeline] Cancelled by user; the working meshes are the file's again.");
+                RequestRepaint?.Invoke();
+                return false;
+            }
             ctx.DiagnosticCapture?.StageSafe(this, "after-analyze-weld");
 
             // ── Auto-tune: try multiple SymSplit configs, pick best ──
@@ -1076,7 +1151,7 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        void RunInitialPipelineStages()
+        async Task RunInitialPipelineStages(bool useAsync)
         {
             // 1. Analyze (skipped via Setup stage toggle)
             if (stageRunAnalyzeUv0)
@@ -1084,8 +1159,7 @@ namespace SashaRX.UnityMeshLab
                 stageOutcome[1] = StageStatus.Running;
                 try
                 {
-                    using (ForwardPerformance?.Measure("Forward analyze UV0")) ExecAnalyzeUv0();
-                    stageOutcome[1] = StageStatus.Success;
+                    using (ForwardPerformance?.Measure("Forward analyze UV0")) stageOutcome[1] = Ran(await RunSteps(AnalyzeUv0Steps(), useAsync));
                 }
                 catch { stageOutcome[1] = StageStatus.Failed; throw; }
             }
@@ -1101,8 +1175,7 @@ namespace SashaRX.UnityMeshLab
                 stageOutcome[2] = StageStatus.Running;
                 try
                 {
-                    using (ForwardPerformance?.Measure("Forward weld UV0")) ExecWeldUv0(runMeshoptFirst: stageWeldRunMeshopt);
-                    stageOutcome[2] = StageStatus.Success;
+                    using (ForwardPerformance?.Measure("Forward weld UV0")) stageOutcome[2] = Ran(await RunSteps(WeldUv0Steps(stageWeldRunMeshopt), useAsync));
                 }
                 catch { stageOutcome[2] = StageStatus.Failed; throw; }
             }
@@ -1114,13 +1187,13 @@ namespace SashaRX.UnityMeshLab
 
         }
 
-        void RunSymmetryStage(float sepThresh)
+        async Task RunSymmetryStage(float sepThresh, bool useAsync)
         {
             // 3. SymSplit (skipped via diagnostic toggle to isolate xatlas packing)
             if (!skipSymmetrySplitStep)
             {
                 stageOutcome[3] = StageStatus.Running;
-                try { ExecSymmetrySplit(splitTargetsInSymmetryStep, sepThresh); stageOutcome[3] = StageStatus.Success; }
+                try { stageOutcome[3] = Ran(await RunSteps(SymmetrySplitSteps(splitTargetsInSymmetryStep, sepThresh), useAsync)); }
                 catch { stageOutcome[3] = StageStatus.Failed; throw; }
             }
             else
@@ -1314,8 +1387,15 @@ namespace SashaRX.UnityMeshLab
                     using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) RestoreAutoTuneStartingMeshes(savedMeshes);
                 }
 
-                using (ForwardPerformance?.Accumulated("Forward symmetry split")) RunSymmetryStage(sepThresh);
+                using (ForwardPerformance?.Accumulated("Forward symmetry split")) await RunSymmetryStage(sepThresh, useAsync);
                 ctx.DiagnosticCapture?.StageSafe(this, $"attempt-{ci}-symmetry-separation-{sepThresh:R}");
+                if (UvProgress.CancelRequested)
+                {
+                    // The split may have stopped between meshes: every mesh goes back to how the stage found it.
+                    using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) RestoreAutoTuneStartingMeshes(savedMeshes);
+                    UvtLog.Warn("[Pipeline] Auto-tune cancelled by user.");
+                    return true;
+                }
                 string inputs = null;
                 if (reuseIdenticalAutoTuneAttempts && hasTransferTargets && separationConfigs.Length > 1)
                     using (ForwardPerformance?.Accumulated("Forward auto-tune input signature")) inputs = AutoTuneInputSignature();
@@ -1556,6 +1636,8 @@ namespace SashaRX.UnityMeshLab
             try {
                 try {
                     for (int i = 0; i < meshCopies.Count; ++i) {
+                        // A mesh's cuts and joins a step: the editor gets its frame between meshes.
+                        if (useAsync && i > 0) await Task.Yield();
                         var metric = SourceTextureUvMetric.Resolve(validEntries[i].renderer, validEntries[i].previewTexture, meshCopies[i]);
                         if (ctx.CorrectSourceTextureAspect && metric.conflictingAspects)
                             UvtLog.Warn(UvtLog.Category.Repack, $"[TextureAspect] '{meshCopies[i].name}': {metric.reason}");
