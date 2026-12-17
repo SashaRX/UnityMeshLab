@@ -511,7 +511,7 @@ namespace SashaRX.UnityMeshLab
                     };
                     if (shellWalls.Count < 2)
                         Reject(corner, $"Not a corner: walls of the shell or of large furniture nearby {shellWalls.Count} ({string.Join(", ", shellWalls.Select(wall => wall.ToString("F2")))})");
-                    else if (OpenSides(geometry, grid.Rotation, found) is int open && open >= OutsideSides)
+                    else if (OpenSides(geometry, grid.Rotation, found, purpose == ProbeCandidatePurpose.CornerLow ? 1f : 0f) is int open && open >= OutsideSides)
                         Reject(corner, $"Outside the room: {open} of {SidesAsked} level directions meet nothing (a ledge, a cornice or a pilaster of the facade's outer face), not a corner of the room");
                     else if (purpose == ProbeCandidatePurpose.CornerLow && UnderFurniture(geometry, sources, found, settings) is string cover)
                         Reject(corner, $"A gap under the object {cover}, not a corner of the room");
@@ -559,14 +559,20 @@ namespace SashaRX.UnityMeshLab
         internal const int OutsideSides = 5;
         private const float SideReach = 40f;
 
-        // How many of the level directions from a point meet no geometry within SideReach.
-        internal static int OpenSides(ProbeGeometryIndex geometry, Quaternion axes, Vector3 point)
+        // How many of the level directions from a point meet no geometry within SideReach. From a low corner (`up` = 1) a
+        // direction is open only when it is open 0.3 and 0.6 m higher too, as ShellWalls reads it: a modular wall mesh
+        // often starts above the skirting, and a ray under it is no way out of the room.
+        internal static int OpenSides(ProbeGeometryIndex geometry, Quaternion axes, Vector3 point, float up = 0f)
         {
             int open = 0;
             for (int i = 0; i < SidesAsked; i++)
             {
                 float angle = (i + .5f) * 2f * Mathf.PI / SidesAsked;
-                if (!geometry.Ray(point, axes * new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)), SideReach, out _))
+                var direction = axes * new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                bool met = false;
+                for (int level = 0; level < (up > 0f ? 3 : 1) && !met; level++)
+                    met = geometry.Ray(point + Vector3.up * (up * level * .3f), direction, SideReach, out _);
+                if (!met)
                     open++;
             }
             return open;
@@ -608,7 +614,7 @@ namespace SashaRX.UnityMeshLab
                 return null;
             // Walls of the shell, not furniture: under a chair seat the legs would pass for walls.
             var standing = ShellWalls(geometry, shellWalls, space.Grid.Rotation, start, settings.Offset * 3f, settings, up ? 0f : 1f);
-            if (standing.Count < 2 || OpenSides(geometry, space.Grid.Rotation, start) >= OutsideSides)
+            if (standing.Count < 2 || OpenSides(geometry, space.Grid.Rotation, start, up ? 0f : 1f) >= OutsideSides)
                 return null;
             var bounds = standing.Append(new Vector3(0f, up ? -1f : 1f, 0f)).ToList();
             return new ProbeCandidate

@@ -503,6 +503,9 @@ namespace SashaRX.UnityMeshLab
                 state.outdoorShadowEdge = Tune("Along the edge, m",
                     "Before the rounds, probes on both sides of the shadow's edge, low and over the player's head, each at the edge as it stands at that height: "
                     + "this far apart on a straight run, closer at the corners of the shadow. 0: none", state.outdoorShadowEdge, 0f, 12f);
+                state.outdoorCoverEdge = Tune("Under a cover's edge, m",
+                    "Before the rounds, probes under a canopy, a gazebo or an arcade along its edge, low and under the cover, this far apart. 0: none",
+                    state.outdoorCoverEdge, 0f, 12f);
                 state.outdoorSunGapPasses = Tune("Passes", "0: none", state.outdoorSunGapPasses, 0, 6);
                 state.outdoorSunGapSpacing = Tune("Crossings at least, m", "A crossing this close to one that got a pair gets none. 0: no limit",
                     state.outdoorSunGapSpacing, 0f, 3f);

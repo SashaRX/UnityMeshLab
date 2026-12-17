@@ -62,7 +62,7 @@ namespace SashaRX.UnityMeshLab
             var sites = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
             // Places where a model took every spot: one rejected probe marks each, no nearer than its kind's spacing.
             var blocked = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
-            float bucket = Mathf.Max(settings.MaxSpacing, settings.EdgeSpacing, 1f);
+            float bucket = Mathf.Max(Mathf.Max(settings.MaxSpacing, settings.EdgeSpacing), settings.CoverEdgeSpacing, 1f);
             var candidates = new List<ProbeCandidate>();
             var placed = new List<ProbeCandidate>();
             counts.SunEdges += AlongShadows(surface, columnOf, geometry, settings, casts, cancel, candidates, sites, bucket);
@@ -157,7 +157,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static float Spacing(Kind kind, ProbeOutdoorSettings settings) =>
-            kind == Kind.Corner ? CornerSpacing : kind == Kind.Rim || kind == Kind.Fill ? settings.MaxSpacing : settings.EdgeSpacing;
+            kind == Kind.Corner ? CornerSpacing : kind == Kind.Rim || kind == Kind.Fill ? settings.MaxSpacing
+            : kind == Kind.CoverEdge && settings.EdgeSpacing <= 0f ? settings.CoverEdgeSpacing : settings.EdgeSpacing;
 
         // The places of one corner stand apart by more than this; two corners' places nearer than it are one.
         private const float CornerSpacing = 1f;
@@ -353,7 +354,9 @@ namespace SashaRX.UnityMeshLab
         private static readonly (int dx, int dz)[] Diagonals = { (-1, -1), (1, -1), (-1, 1), (1, 1) };
 
         // What a place is: a doorstep; by the edge of what is overhead (a neighbour of its level is on the other side); on the
-        // rim (a neighbour has no open place of its level); or open ground. EdgeSpacing 0: the light's changes are not looked for.
+        // rim (a neighbour has no open place of its level); or open ground. EdgeSpacing 0: the light's changes are not looked for,
+        // but for the covered side of a cover's edge with CoverEdgeSpacing: the ring of probes under a canopy the error's
+        // sparse start never gives it.
         internal static Kind Classify(ProbeOutdoorSurface surface, int[] columnOf, int span, ProbeOutdoorSettings settings)
         {
             var here = surface.Spans[span];
@@ -373,7 +376,7 @@ namespace SashaRX.UnityMeshLab
                     sun |= ProbeOutdoorSurface.Side(surface.Spans[other]) != ProbeOutdoorSurface.Side(here);
                 }
             }
-            if (edge && lightChanges)
+            if (edge && (lightChanges || (here.covered && settings.CoverEdgeSpacing > 0f)))
                 return Kind.CoverEdge;
             if (sun && lightChanges)
                 return Kind.SunEdge;

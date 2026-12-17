@@ -147,6 +147,28 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertSpacing(probes, settings);
         }
 
+        // Level_Plan's gazebo (2026-12-17): the pair of a place under the roof merged into a heavier low probe that stood alone,
+        // and the probe under the roof went with it. A height the unit kept has no probe at is carried over it.
+        [Test]
+        public void APairMergedIntoAProbeAloneLeavesItsHighProbeOverIt()
+        {
+            var settings = Settings();
+            var alone = Probe(0f, reason: ProbeOutdoorPlacement.SunEdgePrefix + ", the side in the sun");
+            var low = Probe(.6f);
+            var high = Probe(.6f, 2.5f, purpose: ProbeCandidatePurpose.OutdoorHigh);
+            var probes = new List<ProbeCandidate> { alone, low, high };
+            var optimizer = Optimizer(settings);
+
+            Merge(optimizer, probes);
+
+            Assert.That(optimizer.Merged, Is.EqualTo(1));
+            Assert.That(low.status, Is.EqualTo(ProbeCandidateStatus.Rejected));
+            Assert.That(high.status, Is.EqualTo(ProbeCandidateStatus.Accepted));
+            CollectionAssert.AreEquivalent(new[] { new Vector3(0f, .5f, 0f), new Vector3(0f, 2.5f, 0f) }, Accepted(probes));
+            StringAssert.Contains("now over that probe", high.reason);
+            AssertSpacing(probes, settings);
+        }
+
         [Test]
         public void DestinationsOfDifferentMergesCannotCoincide()
         {

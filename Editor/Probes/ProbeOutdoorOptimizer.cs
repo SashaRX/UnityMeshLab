@@ -2496,6 +2496,7 @@ namespace SashaRX.UnityMeshLab
         internal static int ComposeBad(Quality quality) => quality.RoomPointsBad + quality.RoomCapsulesLeaking + quality.StreetCapsulesLeaking;
 
         private const string MergedNote = "; merged with a probe {0:0.##} m away, now between them";
+        private const string CarriedNote = "; its place merged with a probe {0:0.##} m away that had none at this height, now over that probe";
         private const string MergedInPlaceNote = "; merged with a probe {0:0.##} m away, kept where it stands: the heavier place of the two";
 
         // Two units that stand close (MergeDistance across, on one level) were put for different places; one between them
@@ -2572,8 +2573,9 @@ namespace SashaRX.UnityMeshLab
                 }
                 foreach (var merge in applied)
                 {
-                    foreach (var probe in merge.kept)
-                        probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, merge.InPlace ? MergedInPlaceNote : MergedNote, merge.Distance);
+                    for (int k = 0; k < merge.kept.Count; k++)
+                        merge.kept[k].reason += string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                            k >= merge.kept.Count - merge.Carried ? CarriedNote : merge.InPlace ? MergedInPlaceNote : MergedNote, merge.Distance);
                     foreach (var probe in merge.dropped)
                         probe.reason += string.Format(System.Globalization.CultureInfo.InvariantCulture, "; merged into a probe {0:0.##} m away", merge.Distance);
                     Merged += merge.dropped.Count;
@@ -2604,6 +2606,8 @@ namespace SashaRX.UnityMeshLab
             public float Distance;
             // The unit kept did not move: it is the heavier of the two, or the two places differ (ProbeWeights).
             public bool InPlace;
+            // The last probes of `kept` came from the other unit: its probes at a height the unit kept had none at.
+            public int Carried;
 
             public void Apply()
             {
@@ -2691,12 +2695,24 @@ namespace SashaRX.UnityMeshLab
                     : !tried.Contains(units[a][0]) || tried.Contains(units[b][0]);
                 var kept = keepA ? units[a] : units[b];
                 var dropped = keepA ? units[b] : units[a];
+                Vector3[] carriedTo = null;
                 // A corner stays at its corner; any other moves as the weights say, along a straight run only.
                 float share = kept.Any(ProbeOutdoorPlacement.Pinned) ? 0f : ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, change);
                 if (tried.Contains(kept[0]) && tried.Contains(dropped[0]))
                     continue;
                 var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * share;
-                var to = kept.Select(probe => probe.position + shift).ToArray();
+                // A height the unit kept has no probe at is not merged away with the unit that goes: a pair's high probe goes
+                // over a probe kept alone (under a gazebo's roof the pair of the place merged into one low probe of the
+                // shadow's edge, and nothing was left under the roof: Level_Plan, 2026-12-17).
+                var carried = dropped.Where(probe => kept.All(other => Mathf.Abs(other.position.y - probe.position.y) >= level)).ToList();
+                if (carried.Count > 0)
+                {
+                    var over = kept[0].position + shift;
+                    dropped = dropped.Except(carried).ToList();
+                    kept = kept.Concat(carried).ToList();
+                    carriedTo = carried.Select(probe => new Vector3(over.x, probe.position.y, over.z)).ToArray();
+                }
+                var to = kept.Take(kept.Count - carried.Count).Select(probe => probe.position + shift).Concat(carried.Count > 0 ? carriedTo : Array.Empty<Vector3>()).ToArray();
                 if (to.Any(point => (_surface != null && _surface.InExcluded(point)) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance))
                     || Occupied(point)))
                     continue;
@@ -2731,6 +2747,7 @@ namespace SashaRX.UnityMeshLab
                     Middle = (pair.Value.at + pair.Value.other) * .5f,
                     Distance = pair.Value.distance,
                     InPlace = share <= 0f,
+                    Carried = carried.Count,
                 });
             }
         }

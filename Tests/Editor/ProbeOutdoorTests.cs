@@ -489,6 +489,33 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, plain.CoverEdges + plain.Entrances);
         }
 
+        // Level_Plan's gazebo (2026-12-17): the probes chosen by the error start sparse (EdgeSpacing 0), and a small cover got
+        // a probe or two. With CoverEdgeSpacing the cover's own side of its edge gets its ring of pairs all the same.
+        [Test]
+        public void ACoverGetsProbesUnderItsEdgeWhenTheLightsOtherChangesAreLeftToTheCheck()
+        {
+            var settings = new ProbeOutdoorSettings { EdgeSpacing = 0f, CoverEdgeSpacing = 3f };
+            var scene = Ground(out int ground);
+            // A gazebo's roof 3 m up over x, z 12.2..16.8.
+            scene.Box(new Vector3(12.2f, 3f, 12.2f), new Vector3(16.8f, 3.2f, 16.8f), ground);
+            var probes = Place(Build(scene, settings: settings), scene.Build(), settings, out var counts);
+            var edge = probes.Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.CoverEdgePrefix)).ToList();
+
+            Assert.AreEqual(edge.Count, counts.CoverEdges);
+            Assert.AreEqual(0, counts.Entrances + counts.SunEdges);
+            Assert.IsTrue(edge.All(probe => probe.reason.Contains("under it")), "the covered side alone");
+            Assert.IsTrue(edge.All(probe => probe.position.y < 3f && Mathf.Max(Mathf.Abs(probe.position.x - 14.5f), Mathf.Abs(probe.position.z - 14.5f)) < 2.3f + .1f));
+            Assert.IsTrue(edge.All(ProbeOutdoorPlacement.ForTheLightsChange));
+            var low = edge.Where(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow).ToList();
+            // A ring round a 4.6 m square, 3 m apart: its sides, not one pair in the middle and not one a column.
+            Assert.That(low.Count, Is.InRange(3, 8));
+            for (int i = 0; i < low.Count; i++)
+                for (int j = i + 1; j < low.Count; j++)
+                    Assert.GreaterOrEqual(Flat(low[i].position, low[j].position), settings.CoverEdgeSpacing - 1e-3f);
+            Assert.IsTrue(edge.Any(probe => probe.purpose == ProbeCandidatePurpose.OutdoorHigh), "and under the roof");
+            StringAssert.Contains("Under what is overhead", ProbeRun.PlacedNote(counts, settings));
+        }
+
         [Test]
         public void CoverInSpecksIsNoEdgeOfLight()
         {

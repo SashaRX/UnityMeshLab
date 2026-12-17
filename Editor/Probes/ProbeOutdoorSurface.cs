@@ -54,6 +54,10 @@ namespace SashaRX.UnityMeshLab
         // Where the light changes (the edge of what is overhead, the ways into the rooms): metres between the probes along
         // it, on each side. 0: the light's changes are not looked for, the open ground gets MaxSpacing alone.
         public float EdgeSpacing = 6f;
+        // With EdgeSpacing 0 (the probes chosen by the error): under what is overhead, along its edge, probes this far apart,
+        // on the covered side alone. A canopy, a gazebo or an arcade is a volume of its own light, and the error's places
+        // under a small one are too few to ask for probes there. 0: none.
+        public float CoverEdgeSpacing;
         // What is overhead within this height shades the place under it: a canopy, an arcade, a balcony, a bridge. Higher
         // things (a tall facade's cornice, a crane) shade softly and are left to the open ground's probes.
         public float CoverHeight = 8f;
