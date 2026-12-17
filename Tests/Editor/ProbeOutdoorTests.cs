@@ -1038,6 +1038,43 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Less(Mathf.Abs(probe.position.x - 19.25f) + Mathf.Abs(probe.position.z - 20f), 6f, probe.position.ToString());
         }
 
+        // Level_Plan's FairStall (2026-12-17): a stall whose calculation put no probe, with a shutter's centre probe in it.
+        // That probe kept the stall's places the room's, and nobody put probes inside.
+        [Test]
+        public void AMovingObjectsCentreIsNoProbeOfTheRoomsCalculation()
+        {
+            var centre = new Vector3(2f, 1.2f, 3f);
+            var kept = new Vector3(8f, 1f, 3f);
+            var corner = new Vector3(4f, .5f, 4f);
+            var own = ProbeRun.RoomsOwnProbes(new[] { centre, corner, kept },
+                new ProbeOutdoorOptimizer.SpatialSet(new[] { centre }, .01f), new ProbeOutdoorOptimizer.SpatialSet(new[] { kept }, .01f));
+            CollectionAssert.AreEqual(new[] { corner }, own);
+        }
+
+        // Sasha's picture (2026-12-17): probes at the vertices of a shadow's outline, nothing made a corner between them.
+        // With the sun off the grid's axes the shadow's sides run aslant over the columns: the steps of a slanting side are
+        // no corners (on Level_Plan 775 of 971 probes at the shadow's edge were "corners").
+        [Test]
+        public void ASlantingShadowHasCornersOnlyAtTheVerticesOfItsOutline()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, .5f).normalized, EdgeSpacing = 0f, ShadowEdgeSpacing = 6f };
+            var scene = Ground(out int ground);
+            // A tower 10 m tall over x, z 24..28: at a body's height its shadow runs 9.5 m to the south-west, a six-sided outline.
+            scene.Box(new Vector3(24f, 0f, 24f), new Vector3(28f, 10f, 28f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var crossings = ProbeShadowEdges.Crossings(surface, surface.ColumnOfSpans(), settings, CancellationToken.None);
+
+            var corners = crossings.Where(crossing => crossing.Corner).ToList();
+            Assert.Greater(crossings.Count, 40, "the outline's crossings");
+            Assert.GreaterOrEqual(corners.Count, 3, "the far end of the shadow has its vertices");
+            Assert.LessOrEqual(corners.Count, 8, "corners: " + string.Join("; ", corners.Select(corner => corner.edge.ToString("F1"))));
+            // The far side of the shadow, the tower's top edges thrown on the ground: its two ends are vertices.
+            Assert.IsTrue(corners.Any(corner => corner.edge.x < 18f && corner.edge.z < 22f), "the far vertex");
+        }
+
         // A tall thing's shadow lower down is the same shadow: its edge gets no second row of probes.
         [Test]
         public void ATallThingsShadowIsNoLowShadowBesides()

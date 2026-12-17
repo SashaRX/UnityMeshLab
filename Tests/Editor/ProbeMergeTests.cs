@@ -199,6 +199,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(Optimizer(settings).SupportsStanding(probes));
         }
 
+        // Sasha's rule (2026-12-17): probes stand only at the important places, the rest is their blend. A place a little
+        // off between them gets no pair of a round; a heavy error, a place outside the probes or light through a slab does.
+        [Test]
+        public void APlaceALittleOffIsLeftToTheBlendOfTheProbesThatStand()
+        {
+            var settings = Settings();
+            settings.RepairFrom = 2f;
+            var optimizer = Optimizer(settings);
+            ProbeOutdoorOptimizer.Place Off(float score, bool inside = true, bool slab = false) =>
+                new ProbeOutdoorOptimizer.Place { score = score, inside = inside, leakSlab = slab };
+
+            Assert.IsTrue(optimizer.LeftToTheBlend(Off(1.5f)), "off by half over the tolerance");
+            Assert.IsFalse(optimizer.LeftToTheBlend(Off(2.5f)), "a heavy error");
+            Assert.IsFalse(optimizer.LeftToTheBlend(Off(1.5f, inside: false)), "outside the probes");
+            Assert.IsFalse(optimizer.LeftToTheBlend(Off(1.5f, slab: true)), "light through a slab");
+            settings.RepairFrom = 1f;
+            Assert.IsFalse(Optimizer(settings).LeftToTheBlend(Off(1.5f)), "every failing place");
+        }
+
         [Test]
         public void DestinationsOfDifferentMergesCannotCoincide()
         {

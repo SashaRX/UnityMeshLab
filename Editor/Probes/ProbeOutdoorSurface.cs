@@ -129,6 +129,13 @@ namespace SashaRX.UnityMeshLab
         // same. 0: none held off.
         public float SupportSpacing;
         public float HeavyLeak = .5f;
+        // A failing place gets a pair of a round only when its error is this many times its tolerance (the sun's, the sky's or
+        // the light from behind a wall, whichever is worst): probes stand where the light's structure is (corners, the
+        // shadow's outline, what is overhead), and a place a little off between them is left to their blend. On Level_Plan
+        // (2026-12-17) the check's own pairs were 1 791 of the open space's 4 242 probes, half of them for an error under
+        // twice the tolerance. A place outside the probes, or with light through a slab, gets its pair all the same.
+        // 1: every failing place.
+        public float RepairFrom = 1f;
         // A place failing by the sun's error gets its pairs on both sides of the nearest edge of the sun's shadow within this.
         // 0: at the place itself, which fixed more places per probe on the police station's street (11.6 % failing with 2 852
         // probes against 18 % with 3 012).
@@ -148,6 +155,9 @@ namespace SashaRX.UnityMeshLab
         // scattered beside it. 0: none (the tab turns it on).
         public float ShadowEdgeSpacing;
         public float ShadowCornerSpacing = 3f;
+        // The shadow's outline is straightened to a polygon that stands no further than this from its edge: the polygon's
+        // vertices are the shadow's corners. Under it the steps of the columns along a slanting edge would be corners.
+        public float ShadowOutlineTolerance = .75f;
         public float ShadowEdgeSide = .75f;
         public int SunGapRounds = 1;
         public float SunGapLength = 3f;
