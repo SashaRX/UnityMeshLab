@@ -871,7 +871,7 @@ namespace SashaRX.UnityMeshLab
                 // each fragment to a different source → unique UV2 regions.
                 if (tgtIsFragmentMerged != null && tgtIsFragmentMerged[tsi])
                 {
-                    UvtLog.Info($"[GroupedTransfer] Rescore: t{tsi} kept merged " +
+                    UvtLog.Verbose($"[GroupedTransfer] Rescore: t{tsi} kept merged " +
                         "(fragment-merged, per-face voting needed)");
                     continue;
                 }
@@ -950,7 +950,7 @@ namespace SashaRX.UnityMeshLab
                     tgtChosenAvg3D[tsi] = bestSurfaceDistSq;
                     rescued++;
 
-                    UvtLog.Info($"[GroupedTransfer] Rescore: t{tsi} rescued from merged " +
+                    UvtLog.Verbose($"[GroupedTransfer] Rescore: t{tsi} rescued from merged " +
                         $"(src{oldSrc}→src{bestSrc}, score={bestScore:F3}, " +
                         $"coverage={bestCoverage:F3})");
                 }
@@ -1855,7 +1855,7 @@ namespace SashaRX.UnityMeshLab
                         // Non-overlapping UV0 fragments sharing a source — allow all
                         // to stay. Each fragment covers a distinct UV0 sub-region,
                         // so standard interpolation produces correct UV2 per fragment.
-                        UvtLog.Info($"[GroupedTransfer] Dedup: src{srcKey} has " +
+                        UvtLog.Verbose($"[GroupedTransfer] Dedup: src{srcKey} has " +
                             $"{claimants.Count} non-overlapping UV0 fragments — allowing shared source");
                         continue;
                     }
@@ -1877,7 +1877,7 @@ namespace SashaRX.UnityMeshLab
                             var foldTrace = trace?.ForShell(c.tsi);
                             if (foldTrace != null) foldTrace.dedupDecision = "Kept shared source: it folds over its own UV0";
                         }
-                        UvtLog.Info($"[GroupedTransfer] Dedup: src{srcKey} folds over its own UV0 — " +
+                        UvtLog.Verbose($"[GroupedTransfer] Dedup: src{srcKey} folds over its own UV0 — " +
                             $"{claimants.Count} fragments overlapping in UV0 share it, projected by 3D");
                         continue;
                     }
@@ -1964,7 +1964,7 @@ namespace SashaRX.UnityMeshLab
                                 {
                                     var dedupTrace = trace?.ForShell(tsi);
                                     if (dedupTrace != null) dedupTrace.dedupDecision = "Kept shared source: alternative surface distance catastrophically worse";
-                                    UvtLog.Info($"[GroupedTransfer] Dedup: t{tsi} keeping src{oldSrc} " +
+                                    UvtLog.Verbose($"[GroupedTransfer] Dedup: t{tsi} keeping src{oldSrc} " +
                                         $"(avg3D={oldAvg3D:F4} — new src{newSrc} avg3D={newAvg3D:F4} " +
                                         $"catastrophically worse, sharing source preferred)");
                                     // Target keeps oldSrc (already in claimed). Transfer will
@@ -2000,7 +2000,7 @@ namespace SashaRX.UnityMeshLab
                                 {
                                     // Use the new (unclaimed) source instead of the
                                     // conflicting old one — merged+3D works from any source.
-                                    UvtLog.Info($"[GroupedTransfer] Dedup: t{tsi} → merged+3D " +
+                                    UvtLog.Verbose($"[GroupedTransfer] Dedup: t{tsi} → merged+3D " +
                                         $"(src{oldSrc}→src{newSrc}, forced merged)");
                                     result.targetShellToSourceShell[tsi] = newSrc;
                                     result.targetShellMatchDistSqr[tsi] = newDistSq;
@@ -2013,7 +2013,7 @@ namespace SashaRX.UnityMeshLab
                                 {
                                     // Accept reassignment within overlap group — different
                                     // UV2 region, partition-aware transfer handles it.
-                                    UvtLog.Info($"[GroupedTransfer] Dedup: t{tsi} " +
+                                    UvtLog.Verbose($"[GroupedTransfer] Dedup: t{tsi} " +
                                         $"reassigned src{oldSrc}→src{newSrc} " +
                                         $"(overlap group, accepted merged)");
                                     result.targetShellToSourceShell[tsi] = newSrc;
@@ -2216,7 +2216,7 @@ namespace SashaRX.UnityMeshLab
                     else
                     {
                         // Non-overlapping UV0 fragments sharing a source — expected
-                        UvtLog.Info($"[GroupedTransfer] Shared source (fragments): src{kv.Key} " +
+                        UvtLog.Verbose($"[GroupedTransfer] Shared source (fragments): src{kv.Key} " +
                             $"used by {string.Join(", ", labels)} — non-overlapping UV0, OK");
 
                         // Build restricted face lists/BVHs so each target only searches
@@ -2268,7 +2268,7 @@ namespace SashaRX.UnityMeshLab
                     if (tgtIsMerged[tsi]) sb.Append("(M)");
                     if (tgtForce3DFallback[tsi]) sb.Append("(3D)");
                 }
-                UvtLog.Info(sb.ToString());
+                UvtLog.Verbose(sb.ToString());
             }
 
             // Log overlap group assignment summary
@@ -2289,7 +2289,7 @@ namespace SashaRX.UnityMeshLab
                         }
                     }
                     if (groupTargets > 0)
-                        UvtLog.Info($"[GroupedTransfer] Overlap group [{string.Join(",", group)}]: " +
+                        UvtLog.Verbose($"[GroupedTransfer] Overlap group [{string.Join(",", group)}]: " +
                             $"{groupTargets} targets → {groupSrcUsed.Count}/{group.Count} unique sources");
                 }
             }
@@ -2752,7 +2752,7 @@ namespace SashaRX.UnityMeshLab
                                 }
                             }
                             if (outlierFacesFixed > 0)
-                                UvtLog.Info($"[GroupedTransfer]   t{tsi}: {outlierFacesFixed} outlier faces " +
+                                UvtLog.Verbose($"[GroupedTransfer]   t{tsi}: {outlierFacesFixed} outlier faces " +
                                     $"replaced with best source UV2 (src{bestOverlapSrc})");
                         }
 
@@ -2784,7 +2784,7 @@ namespace SashaRX.UnityMeshLab
                             {
                                 compositeSpatiallyBroken = true;
                                 result.compositeBrokenCount++;
-                                UvtLog.Info($"[GroupedTransfer]   t{tsi}: composite spatially broken " +
+                                UvtLog.Verbose($"[GroupedTransfer]   t{tsi}: composite spatially broken " +
                                     $"(compArea={compArea:F6} > 2×srcArea={bestSrcUv2Area:F6}), " +
                                     $"falling back to single-source");
 
@@ -2808,7 +2808,7 @@ namespace SashaRX.UnityMeshLab
                             if (compositeIssues > bestOverlapIssues)
                             {
                                 compositeWorse = true;
-                                UvtLog.Info($"[GroupedTransfer]   t{tsi}: composite has {compositeIssues} issues, " +
+                                UvtLog.Verbose($"[GroupedTransfer]   t{tsi}: composite has {compositeIssues} issues, " +
                                     $"src{bestOverlapSrc} alone {bestOverlapIssues}; keeping the single source");
                                 compositeUv2 = bestOverlapUv2;
                                 compositeUsedSources.Clear();
@@ -2968,7 +2968,7 @@ namespace SashaRX.UnityMeshLab
                         string outlierInfo = vertexOutliersFixed > 0
                             ? $", outliersFix={vertexOutliersFixed}"
                             : "";
-                        UvtLog.Info($"[GroupedTransfer]   t{tsi}: overlap unified " +
+                        UvtLog.Verbose($"[GroupedTransfer]   t{tsi}: overlap unified " +
                             $"(best src{bestOverlapSrc}, {bestOverlapCoverage} cov, " +
                             $"{bestOverlapIssues} issues, " +
                             $"vote=src{voteSrc}({voteCount}/{totalVotes}), " +
@@ -3357,7 +3357,7 @@ namespace SashaRX.UnityMeshLab
                             bestMergedConsistencyFixes = 0;
                             bestWasConstrained = true;
 
-                            UvtLog.Info($"[GroupedTransfer]   t{tsi}: overlap fallback " +
+                            UvtLog.Verbose($"[GroupedTransfer]   t{tsi}: overlap fallback " +
                                 $"({bestOverlap.Value.method}, {bestOverlap.Value.issues} issues)");
                         }
 
@@ -3414,7 +3414,7 @@ namespace SashaRX.UnityMeshLab
                                 bestMergedConsistencyFixes = 0;
                                 bestWasConstrained = true;
 
-                                UvtLog.Info($"[GroupedTransfer]   t{tsi}: inverted-normal fallback " +
+                                UvtLog.Verbose($"[GroupedTransfer]   t{tsi}: inverted-normal fallback " +
                                     $"({issuesUv0} issues)");
                             }
                         }
@@ -3519,7 +3519,7 @@ namespace SashaRX.UnityMeshLab
                             }
 
                             if (coherenceFixed > 0)
-                                UvtLog.Info($"[GroupedTransfer]   t{tsi}: coherence fix " +
+                                UvtLog.Verbose($"[GroupedTransfer]   t{tsi}: coherence fix " +
                                     $"({coherenceFixed}/{outsideVerts.Count} outlier verts " +
                                     $"re-projected to src{chosenSrc})");
                         }
@@ -3637,7 +3637,7 @@ namespace SashaRX.UnityMeshLab
                                                     chosenUv2[vi] = uv;
                                                 }
 
-                                                UvtLog.Info($"[GroupedTransfer]   t{tsi}: " +
+                                                UvtLog.Verbose($"[GroupedTransfer]   t{tsi}: " +
                                                     $"edge-based UV2 expansion " +
                                                     $"(height3D={height3D:F4}, " +
                                                     $"uvExpand={targetShort:F6})");
@@ -3669,7 +3669,7 @@ namespace SashaRX.UnityMeshLab
                         if (force3D) mergedLabel = "3D-primary";
                         else if (bestWasConstrained) mergedLabel = "src-constrained";
                         else if (smallShellRescued) mergedLabel = "small-shell rescue";
-                        UvtLog.Info($"[GroupedTransfer]   t{tsi} merged({faceCount}f): " +
+                        UvtLog.Verbose($"[GroupedTransfer]   t{tsi} merged({faceCount}f): " +
                             $"{mergedLabel} ({bestMergedIssues} issues)");
                     }
                 }
@@ -3925,7 +3925,7 @@ namespace SashaRX.UnityMeshLab
                         result.targetShellMethod[tsi] = 1; // xform
                         result.targetShellIssues[tsi] = issuesTransform;
                         if (unclampedSimilarity) {
-                            UvtLog.Info($"[GroupedTransfer] t{tsi}: unclamped similarity of src{chosenSrc} " +
+                            UvtLog.Verbose($"[GroupedTransfer] t{tsi}: unclamped similarity of src{chosenSrc} " +
                                 $"({issuesTransform} issues, interpolation {issuesInterp})");
                         }
                     }
@@ -3937,11 +3937,11 @@ namespace SashaRX.UnityMeshLab
                         result.targetShellIssues[tsi] = issuesInterp;
                         if (alignedInterpolation) {
                             result.shellsUv0Aligned++;
-                            UvtLog.Info($"[GroupedTransfer] t{tsi}: aligned displaced UV0 to src{chosenSrc} ({issuesInterp} issues)");
+                            UvtLog.Verbose($"[GroupedTransfer] t{tsi}: aligned displaced UV0 to src{chosenSrc} ({issuesInterp} issues)");
                         }
                         if (geometricInterpolation) {
                             result.shellsGeometryFallback++;
-                            UvtLog.Info($"[GroupedTransfer] t{tsi}: geometry fallback to src{chosenSrc} ({issuesInterp} issues)");
+                            UvtLog.Verbose($"[GroupedTransfer] t{tsi}: geometry fallback to src{chosenSrc} ({issuesInterp} issues)");
                         }
                     }
 
@@ -4041,7 +4041,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 string overlap = counted ? $"overlaps other shells in {pairs} pairs ({fallbackPairs} without it)"
                     : "overlap scan with other shells did not finish";
-                UvtLog.Info($"[GroupedTransfer] t{tsi}: unclamped similarity {overlap}; " +
+                UvtLog.Verbose($"[GroupedTransfer] t{tsi}: unclamped similarity {overlap}; " +
                     $"kept {(fallback.transform ? "the clamped similarity" : "interpolation")}");
             }
 
@@ -4129,13 +4129,13 @@ namespace SashaRX.UnityMeshLab
                     {
                         foreach (var move in moved) result.uv2[move.vertex] = move.uv;
                         if (indexed)
-                            UvtLog.Info($"[GroupedTransfer] Post-fix declined: t{tsi} — keeps its transferred layout, " +
+                            UvtLog.Verbose($"[GroupedTransfer] Post-fix declined: t{tsi} — keeps its transferred layout, " +
                                 $"no worse than re-projecting {moved.Count} outlier verts to src{src}");
                         continue;
                     }
                     meshStretch.weightedAnisotropy = restWeighted + reprojected.weightedAnisotropy;
                     meshStretch.weightedArea = restArea + reprojected.weightedArea;
-                    UvtLog.Info($"[GroupedTransfer] Post-fix: t{tsi} — {moved.Count} outlier " +
+                    UvtLog.Verbose($"[GroupedTransfer] Post-fix: t{tsi} — {moved.Count} outlier " +
                         $"verts re-projected to src{src} UV2 AABB");
                     totalOutlierVerts += moved.Count;
                 }
@@ -4266,7 +4266,7 @@ namespace SashaRX.UnityMeshLab
                     if (cnt > 0)
                         fpSb.Append($" t{tsi2}={hash:X8}({sumX / cnt:F4},{sumY / cnt:F4})");
                 }
-                UvtLog.Info(fpSb.ToString());
+                UvtLog.Verbose(fpSb.ToString());
             }
 
             if (trace != null)
@@ -4838,7 +4838,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (unsafeMove) continue;
 
-                    UvtLog.Info($"[ShellTopology] iter={iteration} Fixed vertex {vi}: " +
+                    UvtLog.Verbose($"[ShellTopology] iter={iteration} Fixed vertex {vi}: " +
                         $"({uv2[vi].x:F4},{uv2[vi].y:F4}) → ({predicted.x:F4},{predicted.y:F4}) " +
                         $"disp/scale={displacement / avgNeighborEdge:F2}");
 
@@ -5961,7 +5961,7 @@ namespace SashaRX.UnityMeshLab
                 // handles the rest.
                 if (srcHasUv0Overlap[kv.Key])
                 {
-                    UvtLog.Info($"[GroupedTransfer] Fragment merge: skipping src#{kv.Key} group " +
+                    UvtLog.Verbose($"[GroupedTransfer] Fragment merge: skipping src#{kv.Key} group " +
                         $"({group.Count} shells) — UV0 overlap, individual matching preferred");
                     continue;
                 }
@@ -5998,7 +5998,7 @@ namespace SashaRX.UnityMeshLab
 
                 if (srcDiameter > 1e-6f && maxFragDist > srcDiameter * kMaxFragSpreadFactor)
                 {
-                    UvtLog.Info($"[GroupedTransfer] Fragment merge: skipping src#{kv.Key} group " +
+                    UvtLog.Verbose($"[GroupedTransfer] Fragment merge: skipping src#{kv.Key} group " +
                         $"({group.Count} shells) — fragment spread {maxFragDist:F4} > " +
                         $"{kMaxFragSpreadFactor}× source diameter {srcDiameter:F4}");
                     continue;
@@ -6159,22 +6159,27 @@ namespace SashaRX.UnityMeshLab
                 {
                     float bboxAreaUv2 = sz.x * sz.y;
                     double fill = bboxAreaUv2 > 0 ? triAreaUv2 / bboxAreaUv2 : 0;
+                    // An infinite ratio (a triangle with no UV2 area) is written as ∞, not in the editor's locale.
+                    string anisotropy = double.IsInfinity(worstStretch) || double.IsNaN(worstStretch) ? "∞" : worstStretch.ToString("F1");
                     reason = fill < FILL_RATIO_THRESHOLD
-                        ? $"degenerate (fill {fill * 100:F1}%, triangle anisotropy {worstStretch:F1}:1)"
-                        : $"sliver (triangle anisotropy {worstStretch:F1}:1)";
+                        ? $"degenerate (fill {fill * 100:F1}%, triangle anisotropy {anisotropy}:1)"
+                        : $"sliver (triangle anisotropy {anisotropy}:1)";
                 }
 
                 totalCollapsed++;
                 if (reported < MAX_REPORTS)
                 {
-                    UvtLog.Warn(UvtLog.Category.Validation,
+                    UvtLog.Verbose(UvtLog.Category.Validation,
                         $"[CollapseDiag] target shell #{si} ({shell.faceIndices.Count}f, {shell.vertexIndices.Count}v) UV2 bbox=({sz.x:F5}, {sz.y:F5}) area={triAreaUv2:F6} — {reason}");
                     reported++;
                 }
             }
             if (totalCollapsed > 0)
                 UvtLog.Warn(UvtLog.Category.Validation,
-                    $"[CollapseDiag] {totalCollapsed} target shell(s) flagged as collapsed/sliver/degenerate (first {Mathf.Min(totalCollapsed, MAX_REPORTS)} logged above)");
+                    $"[CollapseDiag] {totalCollapsed} target shell(s) flagged as collapsed/sliver/degenerate" +
+                    (UvtLog.Current >= UvtLog.Level.Verbose
+                        ? $" (first {Mathf.Min(totalCollapsed, MAX_REPORTS)} logged above)"
+                        : $"; the log level Verbose lists the first {Mathf.Min(totalCollapsed, MAX_REPORTS)}"));
             return totalCollapsed;
         }
     }

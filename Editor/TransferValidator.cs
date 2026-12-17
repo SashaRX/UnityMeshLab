@@ -518,12 +518,12 @@ namespace SashaRX.UnityMeshLab
                 {
                     bool isSameSrc = detail.Contains("SAME-SRC");
                     if (isSameSrc)
-                        UvtLog.Info($"[Validator]{detail}");
+                        UvtLog.Verbose($"[Validator]{detail}");
                     else
                         UvtLog.Warn($"[Validator]{detail}");
                 }
                 if (totalPairs > overlapDetails.Count)
-                    UvtLog.Info($"[Validator]  ... and {totalPairs - overlapDetails.Count} more pairs");
+                    UvtLog.Verbose($"[Validator]  ... and {totalPairs - overlapDetails.Count} more pairs");
             }
         }
 
