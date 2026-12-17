@@ -1265,12 +1265,56 @@ namespace SashaRX.UnityMeshLab
                 // All of its air inside colliders: nothing to take, and the room is not said to be taken.
                 if (openFaces > ClosedRoomMaxOpen * shellFaces || cells.Count == 0)
                     continue;
+                cells = LargestPiece(cells, cancel);
                 Zones[zone].closedToPlayer = true;
                 foreach (int index in cells)
                 {
                     State[index] |= (byte)ProbeCellStates.Reachable;
                     ReachZone[index] = (short)zone;
                 }
+            }
+
+            // The colliders are rasterized as surfaces, so the inside of a closed one (a blocker with no model, a box collider)
+            // is air with no collider in it too, cut off from the room's by the collider's own cells. The room's air is the
+            // largest piece of it joined face to face; the rest is left out.
+            List<int> LargestPiece(List<int> air, CancellationToken token)
+            {
+                var left = new HashSet<int>(air);
+                var best = new List<int>();
+                var queue = new Queue<int>();
+                foreach (int start in air)
+                {
+                    if (!left.Remove(start))
+                        continue;
+                    token.ThrowIfCancellationRequested();
+                    var piece = new List<int> { start };
+                    queue.Enqueue(start);
+                    while (queue.Count > 0)
+                    {
+                        int index = queue.Dequeue();
+                        Grid.Coordinates(index, out int x, out int y, out int z);
+                        Join(x + 1, y, z);
+                        Join(x - 1, y, z);
+                        Join(x, y + 1, z);
+                        Join(x, y - 1, z);
+                        Join(x, y, z + 1);
+                        Join(x, y, z - 1);
+                    }
+                    if (piece.Count > best.Count)
+                        best = piece;
+
+                    void Join(int x, int y, int z)
+                    {
+                        if (x < 0 || y < 0 || z < 0 || x >= Grid.SizeX || y >= Grid.SizeY || z >= Grid.SizeZ)
+                            return;
+                        int next = Grid.Index(x, y, z);
+                        if (!left.Remove(next))
+                            return;
+                        piece.Add(next);
+                        queue.Enqueue(next);
+                    }
+                }
+                return best;
             }
 
             // The faces of an enclosed cell that open to the outside: a neighbour the flood stopped at.
