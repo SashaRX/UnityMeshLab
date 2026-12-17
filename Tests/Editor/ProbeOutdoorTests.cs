@@ -811,6 +811,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var kept = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
             var edge = kept.Where(candidate => ProbeOutdoorOptimizer.AtShadowEdge(new[] { candidate })).ToList();
             Assume.That(edge.Count, Is.GreaterThan(0), "the tower's shadow has probes at its edge");
+            Assume.That(optimizer.SunGapsAdded + optimizer.SunGapsLeftToTheEdge, Is.GreaterThan(0), "the pass found the shadow crossing an edge");
             // A pair stands SunGapSide either way of its crossing at most.
             float apart = ProbeOutdoorOptimizer.SunGapByAnEdgeProbe - settings.SunGapSide - 1e-3f;
             foreach (var probe in kept.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.SunGapPrefix)))

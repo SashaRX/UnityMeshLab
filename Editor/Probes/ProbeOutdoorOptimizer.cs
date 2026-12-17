@@ -920,15 +920,16 @@ namespace SashaRX.UnityMeshLab
                     var b = positions[gap.to];
                     var along = (b - a).normalized * Mathf.Min(_settings.SunGapSide, gap.length * .25f);
                     var crossing = Crossing(a, b);
+                    // A pair by a crossing within SunGapSpacing of one before it (this pass or an earlier one) repeats it.
+                    if (NearKept(_gapCrossings, crossing, _settings.SunGapSpacing))
+                        continue;
+                    Keep(_gapCrossings, crossing, _settings.SunGapSpacing);
+                    // Kept as a crossing all the same: a later pass counts it no second time.
                     if (atTheEdge.Near(crossing))
                     {
                         SunGapsLeftToTheEdge++;
                         continue;
                     }
-                    // A pair by a crossing within SunGapSpacing of one before it (this pass or an earlier one) repeats it.
-                    if (NearKept(_gapCrossings, crossing, _settings.SunGapSpacing))
-                        continue;
-                    Keep(_gapCrossings, crossing, _settings.SunGapSpacing);
                     ProbeCandidate first = null;
                     foreach (var point in new[] { crossing - along, crossing + along })
                     {
