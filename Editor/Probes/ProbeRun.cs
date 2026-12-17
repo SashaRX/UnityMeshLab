@@ -946,7 +946,7 @@ namespace SashaRX.UnityMeshLab
             // is no sign that the room has its probes (Level_Plan's FairStall, 2026-12-17: a stall with no probe of its own
             // but its shutter's centre, so its inside was nobody's).
             var movingCentres = new ProbeOutdoorOptimizer.SpatialSet(
-                accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).Select(candidate => candidate.position), KeptCentreNear);
+                (_roomCandidates ?? new List<ProbeCandidate>()).Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).Select(candidate => candidate.position), KeptCentreNear);
             var roomProbes = RoomsOwnProbes(_roomProbes, movingCentres, atCentres);
             var token = _cancel.Token;
             var work = Task.Run(() =>
