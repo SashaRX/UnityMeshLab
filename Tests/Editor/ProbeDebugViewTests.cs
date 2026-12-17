@@ -88,6 +88,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnEmptyRoomSaysWhyInTheListOfRooms()
+        {
+            var layout = new ProbeLayoutReport();
+            layout.Notes.Add("FairStall: no probes: the player stands nowhere under its free air (12 standing cells elsewhere).");
+            var rooms = new System.Collections.Generic.List<ProbeRoomRun>
+            {
+                new ProbeRoomRun { Zone = "FairStall", Result = new System.Collections.Generic.List<ProbeCandidate>(), Layout = layout,
+                    Empty = ProbeRun.EmptyReason("FairStall", layout) },
+            };
+            var lines = ProbeDebugView.Stats(new ProbeRunResult { Candidates = new System.Collections.Generic.List<ProbeCandidate>(), Rooms = rooms });
+
+            Assert.IsTrue(lines.Any(line => line == "  FairStall: 0 probes of its own (no probes: the player stands nowhere under its free air (12 standing cells elsewhere))"),
+                string.Join("\n", lines));
+        }
+
+        [Test]
+        public void AnEmptyRoomWithNoNoteStillSaysItGaveNoReason()
+        {
+            StringAssert.StartsWith("Area_Service: no probes, and its calculation gave no reason", ProbeRun.EmptyReason("Area_Service", new ProbeLayoutReport()));
+            StringAssert.StartsWith("Area_Service: no probes, and its calculation gave no reason", ProbeRun.EmptyReason("Area_Service", null));
+        }
+
+        [Test]
         public void ACandidateIsDescribedWithItsCheckAndItsPair()
         {
             var candidate = new ProbeCandidate
