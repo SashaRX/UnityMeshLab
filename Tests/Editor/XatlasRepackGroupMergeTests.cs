@@ -565,6 +565,75 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ChartScaleFloor_StopsAtTheFloor_AndKeepsAChartAtOrUnderIt()
+        {
+            var uv = new[] { new Vector2(0f, 0f), new Vector2(.4f, 0f), new Vector2(0f, .2f) };
+            var vertices = new List<int> { 0, 1, 2 };
+            // 0.4 × 0.2 over a floor of 0.1: the 0.2 side stops the shrink at a half.
+            Assert.That(XatlasRepack.ChartScaleFloor(uv, vertices, new Vector2(.1f, .1f)), Is.EqualTo(.5f).Within(1e-5f));
+            Assert.AreEqual(0f, XatlasRepack.ChartScaleFloor(uv, vertices, Vector2.zero));
+            // A side under the floor already: the chart stays as packed.
+            Assert.AreEqual(1f, XatlasRepack.ChartScaleFloor(uv, vertices, new Vector2(.3f, .3f)));
+
+            // A chart 2 px a side at 512 px: at the floor already, so no shrink at all.
+            var atFloor = new[] { new Vector2(0f, 0f), new Vector2(2f / 512f, 0f), new Vector2(0f, 2f / 512f) };
+            Assert.That(XatlasRepack.ChartScaleFloor(atFloor, vertices, new Vector2(2f / 512f, 2f / 512f)),
+                Is.GreaterThanOrEqualTo(.999f));
+        }
+
+        [Test]
+        public void MinCorrectedChartUv_LeavesTwoPixelsAfterTheBorderInset()
+        {
+            // 512 px with a 64 px border: the inset scales the layout by 0.75, so 2 px after it is 2/0.75 px before.
+            var min = XatlasRepack.MinCorrectedChartUv(512, 512, 64);
+            Assert.That(min.x * .75f * 512f, Is.EqualTo(2f).Within(1e-4f));
+            Assert.That(XatlasRepack.MinCorrectedChartUv(512, 256, 0).y * 256f, Is.EqualTo(2f).Within(1e-4f));
+        }
+
+        [Test]
+        public void PostPackDensityCorrection_LeavesAChartNoSmallerThanTheFloor()
+        {
+            var method = typeof(XatlasRepack).GetMethod(
+                "ApplyPostPackDensityCorrectionToTarget",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.IsNotNull(method);
+
+            float Shrunk(Vector2 floor)
+            {
+                // Two charts at a low density set the median; the third is a hundred times as dense
+                // and would be shrunk to a tenth of its 0.1 side.
+                var uv2 = new[]
+                {
+                    new Vector2(0f, 0f), new Vector2(.01f, 0f), new Vector2(0f, .01f),
+                    new Vector2(.3f, 0f), new Vector2(.31f, 0f), new Vector2(.3f, .01f),
+                    new Vector2(.6f, .6f), new Vector2(.7f, .6f), new Vector2(.6f, .7f),
+                };
+                var positions = new Vector3[uv2.Length];
+                for (int i = 0; i < positions.Length; i += 3)
+                {
+                    positions[i] = Vector3.zero;
+                    positions[i + 1] = Vector3.right;
+                    positions[i + 2] = Vector3.up;
+                }
+                var tris = new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+                var shells = new List<UvShell>
+                {
+                    new UvShell { faceIndices = new List<int> { 0 }, vertexIndices = new HashSet<int> { 0, 1, 2 } },
+                    new UvShell { faceIndices = new List<int> { 1 }, vertexIndices = new HashSet<int> { 3, 4, 5 } },
+                    new UvShell { faceIndices = new List<int> { 2 }, vertexIndices = new HashSet<int> { 6, 7, 8 } },
+                };
+                var chartIds = new uint[] { 1, 1, 1, 2, 2, 2, 3, 3, 3 };
+                int modified = (int)method.Invoke(null, new object[]
+                    { uv2, tris, positions, shells, chartIds, "floor-test", 0d, 0f, null, 0, floor });
+                Assert.AreEqual(1, modified);
+                return uv2[7].x - uv2[6].x;
+            }
+
+            Assert.That(Shrunk(Vector2.zero), Is.EqualTo(.01f).Within(1e-4f));
+            Assert.That(Shrunk(new Vector2(.05f, .05f)), Is.EqualTo(.05f).Within(1e-4f));
+        }
+
+        [Test]
         public void ChartClearance_KeepsAGapAlreadyBelowTheMargin_ButNeverNarrowsIt()
         {
             // 0.01 apart with a margin of 0.02: the packer left less than the margin here.
