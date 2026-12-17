@@ -786,6 +786,39 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(budget.SunGapsAdded, Is.EqualTo(0));
         }
 
+        // Level_Plan, 2026-12-17: 40 pairs of probes closer than 0.6 m were a probe at the edge of the sun's shadow and one the
+        // pass over the edges put beside it. A crossing by a probe at the shadow's edge is left to that probe.
+        [Test]
+        public void ThePassesOverTheEdgesLeaveACrossingByAProbeAtTheShadowsEdge()
+        {
+            var settings = new ProbeOutdoorSettings
+            {
+                SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 1, PairsPerRound = 4, Prune = false, MergeDistance = 0f, ShadowEdgeSpacing = 6f,
+            };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out _);
+
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in optimizer.Run(candidates)) { }
+
+            var kept = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            var edge = kept.Where(candidate => ProbeOutdoorOptimizer.AtShadowEdge(new[] { candidate })).ToList();
+            Assume.That(edge.Count, Is.GreaterThan(0), "the tower's shadow has probes at its edge");
+            Assume.That(optimizer.SunGapsAdded + optimizer.SunGapsLeftToTheEdge, Is.GreaterThan(0), "the pass found the shadow crossing an edge");
+            // A pair stands SunGapSide either way of its crossing at most.
+            float apart = ProbeOutdoorOptimizer.SunGapByAnEdgeProbe - settings.SunGapSide - 1e-3f;
+            foreach (var probe in kept.Where(candidate => candidate.reason.StartsWith(ProbeOutdoorOptimizer.SunGapPrefix)))
+                Assert.That(edge.Min(other => (other.position - probe.position).magnitude), Is.GreaterThanOrEqualTo(apart),
+                    $"a pair's probe at {probe.position} beside a probe at the shadow's edge");
+        }
+
         // A shadow no pair fixes whole: the rounds' pairs stand RoundSpacing apart from the pairs of the rounds before, and the
         // passes' crossings of the shadow SunGapSpacing apart; with both at 0 they stand closer and there are more of them.
         [Test]

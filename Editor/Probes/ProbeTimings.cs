@@ -18,6 +18,10 @@ namespace SashaRX.UnityMeshLab
         public const string Evaluate = "use points: coverage and leaks";
         public const string Diagnose = "edges through walls";
         public const string Space = "rooms' space and triangles";
+        // The open space's measurement of the whole set, made once per round, merge, clean-up pass and support tried.
+        public const string OutdoorTetrahedra = "open space: tetrahedra of the whole set";
+        public const string OutdoorLookup = "open space: tetrahedra filed by cells";
+        public const string OutdoorPlaces = "open space: places measured";
 
         private static readonly object Lock = new object();
         private static readonly Dictionary<string, (long ticks, int calls)> Totals = new Dictionary<string, (long, int)>();

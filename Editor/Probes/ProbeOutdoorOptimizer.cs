@@ -449,7 +449,8 @@ namespace SashaRX.UnityMeshLab
             indices = null;
             positions = null;
             if (all.Length >= 4)
-                _tetrahedralize(all, out indices, out positions);
+                using (ProbeTimings.Measure(ProbeTimings.OutdoorTetrahedra))
+                    _tetrahedralize(all, out indices, out positions);
             return all.Length;
         }
 
@@ -459,15 +460,20 @@ namespace SashaRX.UnityMeshLab
             if (all < 4 || indices == null)
                 return WithoutTetrahedra(quality);
             quality.Tetrahedra = indices.Length / 4;
-            var lookup = Lookup(indices, positions);
-            MeasurePlaces(indices, positions, lookup, only, ref quality);
-            quality.RoomPlaces = RoomChecks.Count;
-            quality.RoomBad = MeasureChecks(RoomChecks, indices, positions, lookup, only);
-            MeasureCapsules(indices, positions, lookup, only, ref quality);
-            if (_composing)
+            Dictionary<Vector3Int, List<int>> lookup;
+            using (ProbeTimings.Measure(ProbeTimings.OutdoorLookup))
+                lookup = Lookup(indices, positions);
+            using (ProbeTimings.Measure(ProbeTimings.OutdoorPlaces))
             {
-                quality.RoomPoints = RoomPoints.Count;
-                quality.RoomPointsBad = MeasureChecks(RoomPoints, indices, positions, lookup, only);
+                MeasurePlaces(indices, positions, lookup, only, ref quality);
+                quality.RoomPlaces = RoomChecks.Count;
+                quality.RoomBad = MeasureChecks(RoomChecks, indices, positions, lookup, only);
+                MeasureCapsules(indices, positions, lookup, only, ref quality);
+                if (_composing)
+                {
+                    quality.RoomPoints = RoomPoints.Count;
+                    quality.RoomPointsBad = MeasureChecks(RoomPoints, indices, positions, lookup, only);
+                }
             }
             UsersOutside = quality.UsersOutside;
             UsersLeaking = quality.UsersLeaking;
@@ -862,6 +868,11 @@ namespace SashaRX.UnityMeshLab
         private const float SunGapReach = 2.6f;
         // Of the last run: probes added across the sun's shadow (SunGapRounds).
         public int SunGapsAdded { get; private set; }
+        // A crossing this close to a probe put at the edge of the sun's shadow (ProbeShadowEdges) is that probe's: the edge has
+        // its probes on both sides there, and a pair more only stands beside them. Twice the edge probes' step off the edge.
+        internal const float SunGapByAnEdgeProbe = 1.5f;
+        // Of the last run: crossings left to the probes at the shadow's edge.
+        public int SunGapsLeftToTheEdge { get; private set; }
 
         // SunGapRounds passes: the probes and the rooms' tetrahedralized, each probe's sun (the error's own rays) as its probe
         // occlusion, the gaps of ProbeBakedPrediction across the sun's shadow over the ground the player reaches, and a pair at
@@ -869,7 +880,7 @@ namespace SashaRX.UnityMeshLab
         // point in a model, by a probe, in an Exclude box or in a collider is left out. None with a budget or no sun.
         internal IEnumerable<string> SunGaps(List<ProbeCandidate> candidates)
         {
-            SunGapsAdded = SunGapsTakenBack = 0;
+            SunGapsAdded = SunGapsTakenBack = SunGapsLeftToTheEdge = 0;
             if (!_sun || _surface == null || _geometry == null || _tetrahedralize == null || _settings.SunGapRounds <= 0 || _settings.MaxProbes > 0)
                 yield break;
             // The rooms' points measured with the set as it stands: a pair that makes one that passed fail is taken back.
@@ -897,6 +908,8 @@ namespace SashaRX.UnityMeshLab
                     }, reached: Reached).Where(gap => gap.sun).ToList();
                 yield return SunGapStage;
                 var existing = new SpatialSet(positions, _settings.DuplicateDistance, _cancel);
+                var atTheEdge = new SpatialSet(candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && AtShadowEdge(new[] { candidate }))
+                    .Select(candidate => candidate.position), SunGapByAnEdgeProbe, _cancel);
                 int added = 0;
                 var passed = guarded ? RoomGuards.Where(check => !check.Fails).ToList() : null;
                 var fresh = new List<ProbeCandidate>();
@@ -911,6 +924,12 @@ namespace SashaRX.UnityMeshLab
                     if (NearKept(_gapCrossings, crossing, _settings.SunGapSpacing))
                         continue;
                     Keep(_gapCrossings, crossing, _settings.SunGapSpacing);
+                    // Kept as a crossing all the same: a later pass counts it no second time.
+                    if (atTheEdge.Near(crossing))
+                    {
+                        SunGapsLeftToTheEdge++;
+                        continue;
+                    }
                     ProbeCandidate first = null;
                     foreach (var point in new[] { crossing - along, crossing + along })
                     {
