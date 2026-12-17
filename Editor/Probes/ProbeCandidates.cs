@@ -511,6 +511,8 @@ namespace SashaRX.UnityMeshLab
                     };
                     if (shellWalls.Count < 2)
                         Reject(corner, $"Not a corner: walls of the shell or of large furniture nearby {shellWalls.Count} ({string.Join(", ", shellWalls.Select(wall => wall.ToString("F2")))})");
+                    else if (OpenSides(geometry, grid.Rotation, found) is int open && open >= OutsideSides)
+                        Reject(corner, $"Outside the room: {open} of {SidesAsked} level directions meet nothing (a ledge, a cornice or a pilaster of the facade's outer face), not a corner of the room");
                     else if (purpose == ProbeCandidatePurpose.CornerLow && UnderFurniture(geometry, sources, found, settings) is string cover)
                         Reject(corner, $"A gap under the object {cover}, not a corner of the room");
                     candidates.Add(corner);
@@ -546,6 +548,28 @@ namespace SashaRX.UnityMeshLab
                     normals.Add(normal);
             }
             return Spread(normals, settings.FeatureAngle);
+        }
+
+        // A corner of a room has the room round it: its two walls close three quarters of the level directions at once, and
+        // the rest run into the room, to its far walls. On the outer face of a facade (under a cornice, by a pilaster, on a
+        // window's pediment: Level_Plan, 2026-12-17) the voxels find the same three surfaces, and most directions meet nothing
+        // at all, since a room's geometry ends a margin past its walls. Of SidesAsked level directions, half a step off the
+        // axes, a true corner of two walls leaves a quarter open at most, and those reach the room's far side.
+        internal const int SidesAsked = 16;
+        internal const int OutsideSides = 5;
+        private const float SideReach = 40f;
+
+        // How many of the level directions from a point meet no geometry within SideReach.
+        internal static int OpenSides(ProbeGeometryIndex geometry, Quaternion axes, Vector3 point)
+        {
+            int open = 0;
+            for (int i = 0; i < SidesAsked; i++)
+            {
+                float angle = (i + .5f) * 2f * Mathf.PI / SidesAsked;
+                if (!geometry.Ray(point, axes * new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)), SideReach, out _))
+                    open++;
+            }
+            return open;
         }
 
         // The sources ShellWalls stops at: the shell and large furniture. Built once for a pass (needs MeasureFurniture first).
@@ -584,7 +608,7 @@ namespace SashaRX.UnityMeshLab
                 return null;
             // Walls of the shell, not furniture: under a chair seat the legs would pass for walls.
             var standing = ShellWalls(geometry, shellWalls, space.Grid.Rotation, start, settings.Offset * 3f, settings, up ? 0f : 1f);
-            if (standing.Count < 2)
+            if (standing.Count < 2 || OpenSides(geometry, space.Grid.Rotation, start) >= OutsideSides)
                 return null;
             var bounds = standing.Append(new Vector3(0f, up ? -1f : 1f, 0f)).ToList();
             return new ProbeCandidate

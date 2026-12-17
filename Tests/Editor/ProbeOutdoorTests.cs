@@ -517,6 +517,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Cover in specks")));
         }
 
+        // Level_Plan, 2026-12-17: probes bunched along a low brick fence. A narrow shadow has little shadow round every
+        // place of its edge, and by the share of shadow its whole straight length was corners, taken first and twice as close.
+        // A corner is where the edge turns or ends: the middle of a long wall's shadow has none.
+        [Test]
+        public void TheStraightEdgeOfANarrowShadowHasNoCorners()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, EdgeSpacing = 0f, ShadowEdgeSpacing = 4f };
+            var scene = Ground(out int ground);
+            // 3 m tall, 24 m long: with the sun 45° up its shadow is a strip 1.5 m wide at a body's height.
+            scene.Box(new Vector3(20f, 0f, 8f), new Vector3(20.5f, 3f, 32f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var probes = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+
+            var edge = probes.Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix)).ToList();
+            var middle = edge.Where(probe => probe.position.z > 14f && probe.position.z < 26f).ToList();
+            Assert.Greater(middle.Count, 0, "the straight run has its probes");
+            Assert.IsFalse(middle.Any(probe => probe.reason.Contains(ProbeShadowEdges.CornerMark)),
+                "a corner on the straight run: " + string.Join("; ", middle.Where(probe => probe.reason.Contains(ProbeShadowEdges.CornerMark)).Select(probe => probe.position.ToString("F1"))));
+            Assert.IsTrue(edge.Any(probe => probe.reason.Contains(ProbeShadowEdges.CornerMark)), "the shadow's ends are corners");
+        }
+
         [Test]
         public void TheShadowsEdgeGetsProbesOnBothSidesAtBothHeightsEachInItsOwnLight()
         {
