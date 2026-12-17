@@ -1194,6 +1194,10 @@ namespace SashaRX.UnityMeshLab
         // Out of the opening's plane to the outside; and the thickest wall whose room side is looked for.
         private const float RevealDepth = .5f;
         private const float ThickestWall = .6f;
+        // How far under a window's sill and over its top a jamb's probes of the same storey stand: to the floor and
+        // the ceiling of its room, never to the storey under or over it.
+        private const float UnderSill = 1.2f;
+        private const float OverLintel = .8f;
 
         internal static void LeaveWindowsToTheirOwnProbes(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
         {
@@ -1241,12 +1245,14 @@ namespace SashaRX.UnityMeshLab
             || purpose == ProbeCandidatePurpose.FurnitureTop || purpose == ProbeCandidatePurpose.FurnitureLow || purpose == ProbeCandidatePurpose.FurnitureEdge;
 
         // Within the window's rectangle in its wall plane and the margin round it, from RevealDepth outside the plane to
-        // `inner` on the room's side; `anyHeight`: under and over it too.
+        // `inner` on the room's side; `anyHeight`: under and over it too, as far as its own storey goes.
         private static bool InReveal(ProbeSpaceLeak window, Vector3 point, float margin, float inner, bool anyHeight)
         {
             var off = point - window.center;
             float depth = Vector3.Dot(off, window.inward);
-            return (anyHeight || (point.y > window.bottom - margin && point.y < window.top + margin))
+            float under = anyHeight ? Mathf.Max(margin, UnderSill) : margin;
+            float over = anyHeight ? Mathf.Max(margin, OverLintel) : margin;
+            return point.y > window.bottom - under && point.y < window.top + over
                 && Mathf.Abs(Vector3.Dot(off, window.along)) < window.width * .5f + margin
                 && depth > -RevealDepth && depth < inner;
         }
