@@ -489,6 +489,33 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, plain.CoverEdges + plain.Entrances);
         }
 
+        // Level_Plan's gazebo (2026-12-17): the probes chosen by the error start sparse (EdgeSpacing 0), and a small cover got
+        // a probe or two. With CoverEdgeSpacing the cover's own side of its edge gets its ring of pairs all the same.
+        [Test]
+        public void ACoverGetsProbesUnderItsEdgeWhenTheLightsOtherChangesAreLeftToTheCheck()
+        {
+            var settings = new ProbeOutdoorSettings { EdgeSpacing = 0f, CoverEdgeSpacing = 3f };
+            var scene = Ground(out int ground);
+            // A gazebo's roof 3 m up over x, z 12.2..16.8.
+            scene.Box(new Vector3(12.2f, 3f, 12.2f), new Vector3(16.8f, 3.2f, 16.8f), ground);
+            var probes = Place(Build(scene, settings: settings), scene.Build(), settings, out var counts);
+            var edge = probes.Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.CoverEdgePrefix)).ToList();
+
+            Assert.AreEqual(edge.Count, counts.CoverEdges);
+            Assert.AreEqual(0, counts.Entrances + counts.SunEdges);
+            Assert.IsTrue(edge.All(probe => probe.reason.Contains("under it")), "the covered side alone");
+            Assert.IsTrue(edge.All(probe => probe.position.y < 3f && Mathf.Max(Mathf.Abs(probe.position.x - 14.5f), Mathf.Abs(probe.position.z - 14.5f)) < 2.3f + .1f));
+            Assert.IsTrue(edge.All(ProbeOutdoorPlacement.ForTheLightsChange));
+            var low = edge.Where(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow).ToList();
+            // A ring round a 4.6 m square, 3 m apart: its sides, not one pair in the middle and not one a column.
+            Assert.That(low.Count, Is.InRange(3, 8));
+            for (int i = 0; i < low.Count; i++)
+                for (int j = i + 1; j < low.Count; j++)
+                    Assert.GreaterOrEqual(Flat(low[i].position, low[j].position), settings.CoverEdgeSpacing - 1e-3f);
+            Assert.IsTrue(edge.Any(probe => probe.purpose == ProbeCandidatePurpose.OutdoorHigh), "and under the roof");
+            StringAssert.Contains("Under what is overhead", ProbeRun.PlacedNote(counts, settings));
+        }
+
         [Test]
         public void CoverInSpecksIsNoEdgeOfLight()
         {
@@ -515,6 +542,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(probes.Any(probe => Flat(probe.position, new Vector3(15f, 0f, 15f)) < 2f), "no edge round the hole");
             Assert.Greater(counts.CoverEdges, 0, "the canopy's own edge");
             Assert.IsTrue(surface.Notes.Any(note => note.StartsWith("Cover in specks")));
+        }
+
+        // Level_Plan, 2026-12-17: probes bunched along a low brick fence. A narrow shadow has little shadow round every
+        // place of its edge, and by the share of shadow its whole straight length was corners, taken first and twice as close.
+        // A corner is where the edge turns or ends: the middle of a long wall's shadow has none.
+        [Test]
+        public void TheStraightEdgeOfANarrowShadowHasNoCorners()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, EdgeSpacing = 0f, ShadowEdgeSpacing = 4f };
+            var scene = Ground(out int ground);
+            // 3 m tall, 24 m long: with the sun 45° up its shadow is a strip 1.5 m wide at a body's height.
+            scene.Box(new Vector3(20f, 0f, 8f), new Vector3(20.5f, 3f, 32f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var probes = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+
+            var edge = probes.Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix)).ToList();
+            var middle = edge.Where(probe => probe.position.z > 14f && probe.position.z < 26f).ToList();
+            Assert.Greater(middle.Count, 0, "the straight run has its probes");
+            Assert.IsFalse(middle.Any(probe => probe.reason.Contains(ProbeShadowEdges.CornerMark)),
+                "a corner on the straight run: " + string.Join("; ", middle.Where(probe => probe.reason.Contains(ProbeShadowEdges.CornerMark)).Select(probe => probe.position.ToString("F1"))));
+            Assert.IsTrue(edge.Any(probe => probe.reason.Contains(ProbeShadowEdges.CornerMark)), "the shadow's ends are corners");
         }
 
         [Test]

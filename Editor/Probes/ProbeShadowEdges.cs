@@ -16,8 +16,13 @@ namespace SashaRX.UnityMeshLab
     {
         // In a reason: the crossing stands at a corner of the shadow's outline.
         internal const string CornerMark = ", a corner of it";
-        // How far the share of shadow round a crossing is from a half before it is a corner (a right angle: a quarter off).
-        internal const float CornerTurn = .15f;
+        // How far the edge turns round a crossing before it is a corner, as a share of a half turn (35 degrees). The turn is
+        // read from the edge's own direction TurnStep either way along it, never from how much shadow lies round the crossing:
+        // a narrow shadow (a fence's, a pole's row) has little shadow round every place of its straight edge, and by that
+        // measure its whole length was corners (Level_Plan, 2026-12-17: 885 of 1019 probes at the shadow's edge).
+        internal const float CornerTurn = 35f / 180f;
+        // The edge's direction is read this far either way along it from a crossing.
+        private const float TurnStep = 1.5f;
         // The shadow round a crossing is read this far.
         private const float TurnReach = 2f;
         // The edge at a probe's height is looked for in steps of this along the crossing's normal.
@@ -81,17 +86,39 @@ namespace SashaRX.UnityMeshLab
             if (shaded < 0)
                 return false;
             shaded = next[shaded];
-            if (!Around(surface, columnOf[span], surface.Spans[span].floor, settings, low, out var normal, out float share)
-                || !Around(surface, columnOf[shaded], surface.Spans[span].floor, settings, low, out _, out float shareBeside))
+            float floor = surface.Spans[span].floor;
+            if (!Around(surface, columnOf[span], floor, settings, low, out var normal, out _)
+                || !Around(surface, columnOf[shaded], floor, settings, low, out _, out _))
                 return false;
             var at = surface.ColumnCenter(columnOf[span]);
-            at.y = surface.Spans[span].floor;
+            at.y = floor;
             crossing = new Crossing
             {
                 lit = span, shaded = shaded, normal = normal, edge = at + normal * (surface.ColumnSize * .5f),
-                turn = Mathf.Abs((share + shareBeside) * .5f - .5f), low = low,
+                turn = Turn(surface, settings, at, floor, normal, low), low = low,
             };
             return true;
+        }
+
+        // How far the shadow's edge turns round a place on it: the direction into the shadow TurnStep either way along the
+        // edge against the place's own, the larger of the two as a share of a half turn; a whole one where the shadow ends
+        // there (open ground with no shadow round it). A side with no open ground (a wall, the level's end) says nothing.
+        private static float Turn(ProbeOutdoorSurface surface, ProbeOutdoorSettings settings, Vector3 at, float floor, Vector3 normal, bool low)
+        {
+            var along = Vector3.Cross(normal, Vector3.up);
+            // A step that leaves the place's own column, whatever the columns' size.
+            float step = Mathf.Max(TurnStep, surface.ColumnSize);
+            float turn = 0f;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                int column = surface.ColumnAt(at + along * (side * step));
+                int open = column < 0 ? -1 : surface.OpenAtLevel(column, floor, settings.LevelGap);
+                // Under a cover the sun's shadow is not looked at: it says nothing of the edge either.
+                if (open < 0 || surface.Spans[open].covered)
+                    continue;
+                turn = Mathf.Max(turn, Around(surface, column, floor, settings, low, out var there, out _) ? Vector3.Angle(normal, there) / 180f : 1f);
+            }
+            return turn;
         }
 
         // Whether a place in the low shadow is a tall thing's shadow lower down: towards the sun, as far as the sun's rays run

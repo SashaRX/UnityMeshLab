@@ -1121,11 +1121,18 @@ namespace SashaRX.UnityMeshLab
             return wider;
         }
 
+        private static string LightsChangesNote(ProbeOutdoorPlacement.Counts placed, ProbeOutdoorSettings settings)
+        {
+            if (settings.EdgeSpacing > 0f)
+                return $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
+                    + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. ";
+            return settings.CoverEdgeSpacing > 0f
+                ? $"Under what is overhead, along its edge, about {settings.CoverEdgeSpacing:0.#} m apart: {placed.CoverEdges}. The light's other changes are left to the check. "
+                : "The light's changes not looked for. ";
+        }
+
         internal static string PlacedNote(ProbeOutdoorPlacement.Counts placed, ProbeOutdoorSettings settings) =>
-            (settings.EdgeSpacing > 0f
-                ? $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
-                    + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. "
-                : "The light's changes not looked for. ")
+            LightsChangesNote(placed, settings)
             + (settings.ShadowEdgeSpacing > 0f && placed.SunEdges > 0 ? $"Along the sun's shadow, on both sides of its edge at the probes' two heights: corners {settings.ShadowCornerSpacing:0.#} m "
                 + $"apart, straight runs {settings.ShadowEdgeSpacing:0.#} m. " : "")
             + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
@@ -1178,6 +1185,9 @@ namespace SashaRX.UnityMeshLab
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
                     + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches."
                     + (optimizer.SunGapsLeftToTheEdge > 0 ? $" Left to the probes at the shadow's edge, within {ProbeOutdoorOptimizer.SunGapByAnEdgeProbe:0.#} m of one: {optimizer.SunGapsLeftToTheEdge} crossings." : ""));
+            if (optimizer.SupportsLeftToANeighbour > 0)
+                report.Notes.Add($"Light from behind a wall, under {settings.HeavyLeak:0.##} of a place's light: left to a support standing within "
+                    + $"{settings.SupportSpacing:0.#} m on the place's side, asked {optimizer.SupportsLeftToANeighbour} times over the rounds.");
             string kinds = KindsNote(optimizer);
             if (kinds != null)
                 report.Notes.Add(kinds);

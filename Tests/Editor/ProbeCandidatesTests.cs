@@ -26,6 +26,19 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertNear(scene, candidates, new Vector3(3.85f, 2.55f, 2.85f), ProbeCandidatePurpose.CornerHigh);
         }
 
+        // Level_Plan, 2026-12-17: corner probes stood on the outer face of a facade, under its cornices and by its window
+        // pediments. A corner of a room has the room round it; by the outer face of a wall half the level directions meet nothing.
+        [TestCaseSource(nameof(Worlds))]
+        public void APlaceOnTheOuterFaceOfAWallIsNoCornerOfTheRoom(Matrix4x4 world)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var geometry = scene.Build();
+            var axes = world.rotation;
+            Assert.Less(ProbeCandidateGenerator.OpenSides(geometry, axes, scene.At(new Vector3(.15f, .15f, .15f))), ProbeCandidateGenerator.OutsideSides, "a floor corner of the room");
+            Assert.Less(ProbeCandidateGenerator.OpenSides(geometry, axes, scene.At(new Vector3(3.85f, 2.55f, .15f))), ProbeCandidateGenerator.OutsideSides, "a ceiling corner of the room");
+            Assert.GreaterOrEqual(ProbeCandidateGenerator.OpenSides(geometry, axes, scene.At(new Vector3(-.4f, 1.5f, 1.5f))), ProbeCandidateGenerator.OutsideSides, "by the outer face of the west wall");
+        }
+
         [TestCaseSource(nameof(Worlds))]
         public void OpenCentreGetsNoCandidate(Matrix4x4 world)
         {
