@@ -1038,6 +1038,35 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Less(Mathf.Abs(probe.position.x - 19.25f) + Mathf.Abs(probe.position.z - 20f), 6f, probe.position.ToString());
         }
 
+        // Level_Plan, 2026-12-17: 56 wall corners over the whole open space. A corner was read from the columns, which show
+        // one only where the walls run along the world's axes. A building turned 30 degrees has its four corners all the same.
+        [Test]
+        public void ABuildingAslantToTheAxesHasItsCorners()
+        {
+            var settings = new ProbeOutdoorSettings { OutlineCorners = true };
+            var scene = Ground(out int ground);
+            var turn = Quaternion.Euler(0f, 30f, 0f);
+            var centre = new Vector3(20f, 0f, 20f);
+            Vector3 Corner(int k) => centre + turn * new Vector3(k == 0 || k == 3 ? -4f : 4f, 0f, k < 2 ? -4f : 4f);
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 a = Corner(k), b = Corner((k + 1) % 4);
+                scene.Quad(a, a + Vector3.up * 4f, b + Vector3.up * 4f, b, ground);
+            }
+            // Solid: slabs a metre apart leave no place to stand inside, and its top is out of a climb's reach.
+            for (float up = 1f; up <= 4f; up += 1f)
+                scene.Quad(Corner(0) + Vector3.up * up, Corner(1) + Vector3.up * up, Corner(2) + Vector3.up * up, Corner(3) + Vector3.up * up, ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+
+            var corners = ProbeWallCorners.Corners(surface, surface.ColumnOfSpans(), geometry, settings, null, new HashSet<int>(), CancellationToken.None);
+            var at = corners.Select(corner => surface.ColumnCenter(surface.ColumnOfSpans()[corner.span])).ToList();
+            for (int k = 0; k < 4; k++)
+                Assert.IsTrue(at.Any(point => Flat(point, Corner(k)) < 2f), "the corner at " + Corner(k).ToString("F1") + " of: " + string.Join("; ", at.Select(point => point.ToString("F1"))));
+            Assert.IsTrue(at.All(point => Enumerable.Range(0, 4).Any(k => Flat(point, Corner(k)) < 2f)), "a corner along a straight wall: " + string.Join("; ", at.Select(point => point.ToString("F1"))));
+            Assert.IsTrue(corners.All(corner => corner.reason.StartsWith(ProbeOutdoorPlacement.OuterCornerPrefix)), "corners that jut out");
+        }
+
         // Level_Plan's FairStall (2026-12-17): a stall whose calculation put no probe, with a shutter's centre probe in it.
         // That probe kept the stall's places the room's, and nobody put probes inside.
         [Test]

@@ -210,6 +210,14 @@ namespace SashaRX.UnityMeshLab
             if (settings.Corners)
                 foreach (var (span, reason) in Corners(surface, columnOf, geometry, settings, cancel, surface.CornerPoints, walls))
                     order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
+            // The corners of walls aslant to the axes, which the columns do not show; a place the columns' corners have is theirs.
+            if (settings.Corners && settings.OutlineCorners)
+            {
+                var taken = new HashSet<int>(order.Select(place => place.span));
+                foreach (var (span, reason) in ProbeWallCorners.Corners(surface, columnOf, geometry, settings,
+                    walls == null ? null : new ProbeSourceFilter(walls), taken, cancel))
+                    order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
+            }
             for (int span = 0; span < surface.Spans.Length; span++)
             {
                 if ((span & 0xFFF) == 0)

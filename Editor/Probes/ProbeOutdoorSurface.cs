@@ -247,6 +247,8 @@ namespace SashaRX.UnityMeshLab
         public float CornerOffset = .75f;
         public float CornerReach = 2f;
         public float MinCornerFace = 1.5f;
+        // Also the corners of walls that stand aslant to the world's axes, read from the walls' outline (ProbeWallCorners).
+        public bool OutlineCorners;
 
         // After the whole set's measure, the final pass over it (ProbeFinalPass): a probe closer than 0.6 m to another of
         // another part of the set, in sight, is merged into it, a probe in a collider is moved out, and whatever makes a place
