@@ -1211,8 +1211,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The least enclosed air, m³, a room the player never stands in must hold to be taken by its air; and the most of its
-        // free cells that may open to the outside (a facade's gap is no room).
-        internal const float ClosedRoomMinVolume = 1f, ClosedRoomMaxLeak = .25f;
+        // shell, the surface of the box round that air, that may stand open to the outside: a window or a counter, not a
+        // missing wall (a facade's gap is no room). The open cells are one layer where the air ends, so they are measured as
+        // an area against the shell's, never as a count against the volume.
+        internal const float ClosedRoomMinVolume = 1f, ClosedRoomMaxOpen = .1f;
 
         // A selected room where the player stands nowhere (Level_Plan's FairStall and the garage: no collider inside, or no room
         // for the pose among the props) still has its interior lit by the probes: the objects in it, what is seen through its
@@ -1238,20 +1240,29 @@ namespace SashaRX.UnityMeshLab
             foreach (int zone in open)
             {
                 var cells = new List<int>();
-                int free = 0, leak = 0;
+                int free = 0, openFaces = 0;
+                // In the grid's own cells: the box stands with the room however it is turned in the world.
+                Vector3Int min = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue), max = new Vector3Int(int.MinValue, int.MinValue, int.MinValue);
                 for (int index = 0; index < Grid.Count; index++)
                 {
                     if ((index & 65535) == 0)
                         cancel.ThrowIfCancellationRequested();
-                    if (!Has(index, ProbeCellStates.Free) || !InRoom(index, zone))
+                    if (!Has(index, ProbeCellStates.Free) || Has(index, ProbeCellStates.Leak) || !InRoom(index, zone))
                         continue;
                     free++;
-                    if (Has(index, ProbeCellStates.Leak))
-                        leak++;
-                    else if (Collision[index] == 0)
+                    Grid.Coordinates(index, out int x, out int y, out int z);
+                    var cell = new Vector3Int(x, y, z);
+                    min = Vector3Int.Min(min, cell);
+                    max = Vector3Int.Max(max, cell);
+                    openFaces += OpenFaces(index);
+                    if (Collision[index] == 0)
                         cells.Add(index);
                 }
-                if (free * cellVolume < ClosedRoomMinVolume || leak > ClosedRoomMaxLeak * free)
+                if (free * cellVolume < ClosedRoomMinVolume)
+                    continue;
+                var size = max - min + Vector3Int.one;
+                int shellFaces = 2 * (size.x * size.y + size.y * size.z + size.z * size.x);
+                if (openFaces > ClosedRoomMaxOpen * shellFaces)
                     continue;
                 Zones[zone].closedToPlayer = true;
                 foreach (int index in cells)
@@ -1260,6 +1271,16 @@ namespace SashaRX.UnityMeshLab
                     ReachZone[index] = (short)zone;
                 }
             }
+
+            // The faces of an enclosed cell that open to the outside: a neighbour the flood stopped at.
+            int OpenFaces(int index)
+            {
+                Grid.Coordinates(index, out int x, out int y, out int z);
+                return Open(x + 1, y, z) + Open(x - 1, y, z) + Open(x, y + 1, z) + Open(x, y - 1, z) + Open(x, y, z + 1) + Open(x, y, z - 1);
+            }
+
+            int Open(int x, int y, int z) =>
+                x >= 0 && y >= 0 && z >= 0 && x < Grid.SizeX && y < Grid.SizeY && z < Grid.SizeZ && Has(Grid.Index(x, y, z), ProbeCellStates.Leak) ? 1 : 0;
 
             // The room's air: over its own floor, or, for a room whose floor is a prop, in its box over no other selected room's floor.
             bool InRoom(int index, int zone)
