@@ -1160,7 +1160,7 @@ namespace SashaRX.UnityMeshLab
                 && (candidate.position - probe.position).magnitude < settings.MinSpacing && geometry.Visible(candidate.position, probe.position));
 
         // Isolation probes stay: each was added for a measured problem and stands in a wall column with its pair.
-        private static bool Removable(ProbeCandidate candidate) => candidate.purpose is ProbeCandidatePurpose.FurnitureEdge or ProbeCandidatePurpose.Coverage;
+        private static bool Removable(ProbeCandidate candidate) => ProbeRoles.Removable(ProbeRoles.Room(candidate.purpose));
 
         // Probes the tetrahedralization is built from: the result plus the neighbours' context.
         private static bool InHull(ProbeCandidate candidate) =>

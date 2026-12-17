@@ -1010,6 +1010,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(ProbeOutdoorPlacement.ForTheLightsChange(new ProbeCandidate { reason = ProbeOutdoorPlacement.RepairPrefix + "x" }));
         }
 
+        // One reader of what a probe stands for: a room's by its purpose, the open ground's by its reason, and from the role
+        // alone what a merge, a thinning and the budget do with it.
+        [Test]
+        public void AProbesRoleIsReadInOnePlace()
+        {
+            Assert.AreEqual(ProbeRole.Support, ProbeRoles.Outdoor(ProbeOutdoorPlacement.RepairPrefix + "the place took light from behind a wall (0.40)" + ProbeOutdoorPlacement.SupportMark));
+            Assert.AreEqual(ProbeRole.Repair, ProbeRoles.Outdoor(ProbeOutdoorPlacement.RepairPrefix + "the place was outside the probes"));
+            Assert.AreEqual(ProbeRole.ShadowVertex, ProbeRoles.Outdoor(ProbeOutdoorPlacement.SunEdgePrefix + ProbeShadowEdges.CornerMark + ", the side in the sun"));
+            Assert.AreEqual(ProbeRole.ShadowRun, ProbeRoles.Outdoor(ProbeOutdoorPlacement.SunEdgePrefix + ", the side in the shadow"));
+            Assert.AreEqual(ProbeRole.Corner, ProbeRoles.Outdoor(ProbeOutdoorPlacement.InnerCornerPrefix));
+            Assert.AreEqual(ProbeRole.Opening, ProbeRoles.Outdoor(ProbeOutdoorPlacement.EntranceReason));
+            Assert.AreEqual(ProbeRole.CoverEdge, ProbeRoles.Outdoor(ProbeOutdoorPlacement.CoverEdgePrefix + ", the side under it"));
+            Assert.AreEqual(ProbeRole.Rim, ProbeRoles.Outdoor(ProbeOutdoorPlacement.RimReason));
+            Assert.AreEqual(ProbeRole.Fill, ProbeRoles.Outdoor((string)null));
+            // Taken out later, a probe is still what it was put for: the words added to its reason change nothing.
+            Assert.AreEqual(ProbeRole.Corner, ProbeRoles.Outdoor(ProbeOutdoorPlacement.OuterCornerPrefix + ProbeOutdoorOptimizer.TrimmedOutForced));
+
+            Assert.AreEqual(ProbeRole.Opening, ProbeRoles.Room(ProbeCandidatePurpose.WindowOutsideHigh));
+            Assert.AreEqual(ProbeRole.Corner, ProbeRoles.Room(ProbeCandidatePurpose.ProtrusionLow));
+            Assert.AreEqual(ProbeRole.Support, ProbeRoles.Room(ProbeCandidatePurpose.Isolation));
+            Assert.IsTrue(ProbeRoles.Removable(ProbeRoles.Room(ProbeCandidatePurpose.Coverage)));
+            Assert.IsTrue(ProbeRoles.Removable(ProbeRoles.Room(ProbeCandidatePurpose.FurnitureEdge)));
+            Assert.IsFalse(ProbeRoles.Removable(ProbeRoles.Room(ProbeCandidatePurpose.Isolation)));
+            Assert.IsFalse(ProbeRoles.Removable(ProbeRoles.Room(ProbeCandidatePurpose.FurnitureTop)));
+            Assert.IsTrue(float.IsPositiveInfinity(ProbeWeights.OfPurpose(ProbeCandidatePurpose.PortalLow)));
+            Assert.Greater(ProbeWeights.OfPurpose(ProbeCandidatePurpose.Corner), ProbeWeights.OfPurpose(ProbeCandidatePurpose.FurnitureTop));
+            Assert.Greater(ProbeWeights.OfPurpose(ProbeCandidatePurpose.FurnitureTop), ProbeWeights.OfPurpose(ProbeCandidatePurpose.FurnitureEdge));
+            Assert.Greater(ProbeWeights.OfPurpose(ProbeCandidatePurpose.FurnitureEdge), ProbeWeights.OfPurpose(ProbeCandidatePurpose.Fill));
+        }
+
         // Level_Plan, 2026-12-17: a barricade's shadow on the road had no probe. The sun's shadow was read at a body's height
         // alone, where a low thing throws none. Its shadow is a volume too: low probes on both sides of its edge, and none
         // over the player's head, where there is only sun.

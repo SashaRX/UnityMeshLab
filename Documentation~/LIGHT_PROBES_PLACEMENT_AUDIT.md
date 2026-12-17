@@ -129,17 +129,20 @@ a source of probes and becomes a referee.
 
 ### 4.1 `ProbeRole`: one typed importance (refactor, no change of result)
 
-`ProbeCandidate.role` set where the probe is made:
+A probe's role:
 
 `Manual`, `MovingCentre`, `Opening` (portal, entrance, window), `Corner`
-(walls, protrusions), `ShadowVertex`, `ShadowRun`, `CoverEdge`, `ObjectCorner`
-(furniture, props), `Support`, `Lamp`, `Fill`, `Repair`.
+(walls, protrusions), `ShadowVertex`, `ShadowRun`, `CoverEdge`, `ObjectCorner`,
+`ObjectEdge` (furniture, props), `Support`, `Lamp`, `Rim`, `Fill`, `Repair`.
 
-`ProbeRoles` holds the one table: weight, whether a clean-up may take it, its
-spacing. `Removable`, `OfPurpose`, `Priority`, `Pinned`, `ForTheLightsChange`
-and the final pass's rank read it; no decision reads a reason again (the reason
-stays as words for the report). First PR: the same numbers as today, so the
-tests stand; then the table is the only place a priority is tuned.
+`ProbeRoles` is the one reader (`Room(purpose)`, `Outdoor(reason)`) and the one
+table: weight, the open ground's priority, whether a clean-up may take it.
+`Removable`, `OfPurpose`, `Priority`, `Pinned`, `ForTheLightsChange` and the
+budget's order read it; no stage reads a reason itself (the reason stays as
+words for the report). The first PR keeps today's numbers, so the tests stand
+and the result is the same; the table still has two columns (a corner is 3 in a
+room's merge and 4 on the open ground) that become one with 4.2–4.3, when a
+site carries its role from where it is made.
 
 ### 4.2 `ProbeSites`: structure once
 
