@@ -1687,8 +1687,12 @@ namespace SashaRX.UnityMeshLab
                     var scene = SceneManager.GetSceneByPath(path);
                     if (!scene.IsValid() || !scene.isLoaded || !scene.isDirty) continue;
                     backup.Add(path);
-                    if (EditorSceneManager.SaveScene(scene))
-                        outcome.warnings.Add($"the scene '{path}' changed while the FBX was written: it was saved before its file was rebound (its file before that save is in the backup)");
+                    // Not saved, its change would be lost to the rebind and the reload: the rebind stops here, the backup
+                    // holds the FBX and every file as it was, and the error says so (FbxExport.PostCommitException).
+                    if (!EditorSceneManager.SaveScene(scene))
+                        throw new InvalidOperationException($"the scene '{path}' changed while the FBX was written and could not be saved, so its file was not rebound; " +
+                            "save it, then put the FBX back from the backup or run the change again");
+                    outcome.warnings.Add($"the scene '{path}' changed while the FBX was written: it was saved before its file was rebound (its file before that save is in the backup)");
                 }
                 if (changed.Count > 0) Timed("scenes changed meanwhile saved");
 
@@ -1696,16 +1700,24 @@ namespace SashaRX.UnityMeshLab
                 outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings,
                     plan.dropped, outcome.warnings));
                 Timed($"{outcome.rebound.Count} file(s) rebound");
-                yield return .55f;
-                // All rewritten references are on disk: each imported in a step of its own, then each scene opened again.
-                for (int i = 0; i < outcome.rebound.Count; i++)
+                // A loaded scene whose file was rewritten is opened again from it: an edit between the rewrite and that
+                // reload would be lost, so then the imports and the reloads follow in this same step, no frame between.
+                bool sceneRebound = outcome.rebound.Any(path => SceneManager.GetSceneByPath(path).isLoaded);
+                if (sceneRebound)
                 {
-                    ImportOne(outcome.rebound[i]);
-                    yield return .55f + .3f * (i + 1) / outcome.rebound.Count;
+                    ImportRewritten(outcome.rebound);
+                    Timed("the rebound files' imports and their scenes opened again");
                 }
-                if (outcome.rebound.Count > 0) Timed("the rebound files' imports");
-                foreach (var _ in ReloadingScenes(outcome.rebound)) yield return .9f;
-                Timed("scenes opened again");
+                else
+                {
+                    // Prefabs and assets alone: each imported in a step of its own, the editor drawing between them.
+                    for (int i = 0; i < outcome.rebound.Count; i++)
+                    {
+                        yield return .55f + .4f * i / outcome.rebound.Count;
+                        ImportOne(outcome.rebound[i]);
+                    }
+                    if (outcome.rebound.Count > 0) Timed("the rebound files' imports");
+                }
                 // Names as taken before the write: the import has replaced the model's objects since.
                 string what = !(plan.moved is null) ? $"'{plan.NameOf(plan.moved)}' moved under '{plan.NameOf(plan.newParent)}'"
                     : !(plan.addedUnder is null) ? $"empty node '{plan.addedName}' added under '{plan.NameOf(plan.addedUnder)}'"
