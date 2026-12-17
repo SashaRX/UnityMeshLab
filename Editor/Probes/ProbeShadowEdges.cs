@@ -52,8 +52,21 @@ namespace SashaRX.UnityMeshLab
             public ProbeSourceFilter casts;
             public Vector3 towards;
             public float reach;
+            // The rays over the sun's disc (ProbeOutdoorSurface.SunRays); null or one for a sun with no size: a hard edge.
+            public Vector3[] disc;
 
             public bool Shaded(Vector3 point) => geometry.Ray(point, towards, reach, out _, casts);
+
+            public bool Soft => disc != null && disc.Length > 1;
+
+            // Whether a point is past the penumbra on a side: no ray over the disc stopped (in the sun), or every one.
+            public bool Past(Vector3 point, bool shaded)
+            {
+                foreach (var ray in disc)
+                    if (geometry.Ray(point, ray, reach, out _, casts) != shaded)
+                        return false;
+                return true;
+            }
         }
 
         // Every crossing of the surface, the corners first (the sharpest of them first), then the rest in the world's order
@@ -77,7 +90,7 @@ namespace SashaRX.UnityMeshLab
                         && !TallShadowLowerDown(surface, columnOf, settings, crossing.shaded)))
                     found.Add(crossing);
             }
-            Outline(surface, columnOf, settings, found);
+            Outline(surface, columnOf, settings, found, Mathf.Max(settings.ShadowOutlineTolerance, surface.ColumnSize * .75f), 0f);
             return found.OrderByDescending(crossing => crossing.Corner).ThenByDescending(crossing => crossing.Corner ? crossing.turn : 0f)
                 .ThenBy(crossing => crossing.edge.z).ThenBy(crossing => crossing.edge.x).ThenBy(crossing => crossing.edge.y).ToList();
         }
@@ -107,14 +120,19 @@ namespace SashaRX.UnityMeshLab
         // shadow), each chain straightened to a polygon no further than ShadowOutlineTolerance from it, and a crossing at a
         // vertex of the polygon given how far the outline turns there as a share of a half turn; a whole one where the edge
         // ends (at a wall, under a cover, at the ground's end). Every other crossing stands on a straight run: no turn.
-        private static void Outline(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, List<Crossing> crossings)
+        // tolerance: how far the polygon may stand from the chain. together: two crossings are of one edge when their
+        // normals' dot is over this. The polygons: each chain (crossings in the edge's order; a closed one ends with its
+        // first again) with the places of it that are vertices. ProbeWallCorners reads the walls' outline the same way.
+        internal static List<Polygon> Outline(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, List<Crossing> crossings,
+            float tolerance, float together)
         {
+            var polygons = new List<Polygon>();
             var at = new Dictionary<int, int>();
             for (int i = 0; i < crossings.Count; i++)
                 at[crossings[i].lit] = i;
             var links = new List<int>[crossings.Count];
             for (int i = 0; i < crossings.Count; i++)
-                links[i] = Linked(surface, columnOf, settings, crossings, at, i);
+                links[i] = Linked(surface, columnOf, settings, crossings, at, i, together);
             var walked = new bool[crossings.Count];
             // From the ends of the edge first: a chain walked from its middle is walked both ways all the same.
             foreach (int start in Enumerable.Range(0, crossings.Count).OrderBy(i => links[i].Count == 1 ? 0 : 1))
@@ -127,7 +145,8 @@ namespace SashaRX.UnityMeshLab
                 bool closed = chain.Count >= LoopLength && links[chain[0]].Contains(chain[chain.Count - 1]);
                 if (closed)
                     chain = FromItsFarEnd(crossings, chain);
-                var vertices = Straightened(crossings, chain, Mathf.Max(settings.ShadowOutlineTolerance, surface.ColumnSize * .75f));
+                var vertices = Straightened(crossings, chain, tolerance);
+                polygons.Add(new Polygon { chain = chain, vertices = vertices, closed = closed });
                 for (int k = 0; k < vertices.Count; k++)
                 {
                     var crossing = crossings[chain[vertices[k]]];
@@ -135,13 +154,20 @@ namespace SashaRX.UnityMeshLab
                     crossings[chain[vertices[k]]] = crossing;
                 }
             }
+            return polygons;
+        }
+
+        internal struct Polygon
+        {
+            public List<int> chain, vertices;
+            public bool closed;
         }
 
         // The crossings beside one along the edge: those of the eight columns round its own, the four that share a side first,
         // that look into the shadow as it does (the normal is read from the shadow within TurnReach, so along one edge it
         // turns little from a column to the next, round a corner too).
         private static List<int> Linked(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, List<Crossing> crossings,
-            Dictionary<int, int> at, int index)
+            Dictionary<int, int> at, int index, float together)
         {
             var linked = new List<int>();
             int column = columnOf[crossings[index].lit], x0 = column % surface.SizeX, z0 = column / surface.SizeX;
@@ -157,7 +183,7 @@ namespace SashaRX.UnityMeshLab
                         // Of one edge: both look into the shadow the same way. Across a strip of sun two columns wide the
                         // crossings of two shadows stand side by side, looking apart, and are no neighbours along either.
                         if (span >= 0 && at.TryGetValue(span, out int other) && crossings[other].low == crossings[index].low
-                            && Vector3.Dot(crossings[other].normal, crossings[index].normal) > 0f)
+                            && Vector3.Dot(crossings[other].normal, crossings[index].normal) > together)
                             linked.Add(other);
                     }
             return linked;
@@ -419,12 +445,14 @@ namespace SashaRX.UnityMeshLab
 
         // The open place ShadowEdgeSide off the edge (moved by `lean` along the normal) on one of its sides, nearer where
         // none of that side stands there; the crossing's own place of the side at the least.
-        private static int Beside(ProbeOutdoorSurface surface, ProbeOutdoorSettings settings, Crossing crossing, bool shaded, float lean)
+        private static int Beside(ProbeOutdoorSurface surface, ProbeOutdoorSettings settings, Crossing crossing, bool shaded, float lean, float side = -1f)
         {
             float floor = surface.Spans[crossing.lit].floor;
-            for (int step = 0; settings.ShadowEdgeSide - step * surface.ColumnSize > 0f; step++)
+            if (side < 0f)
+                side = settings.ShadowEdgeSide;
+            for (int step = 0; side - step * surface.ColumnSize > 0f; step++)
             {
-                float off = settings.ShadowEdgeSide - step * surface.ColumnSize;
+                float off = side - step * surface.ColumnSize;
                 int column = surface.ColumnAt(crossing.edge + crossing.normal * (lean + (shaded ? off : -off)));
                 int span = column < 0 ? -1 : surface.OpenAtLevel(column, floor, settings.LevelGap);
                 if (span >= 0 && !surface.Spans[span].covered && (InShadow(surface.Spans[span], crossing.low) == shaded || Mathf.Abs(lean) > 1e-4f))
@@ -441,10 +469,27 @@ namespace SashaRX.UnityMeshLab
         {
             // Over each place its own floor: on a slope the edge at a height over the ground is not the edge at one level.
             float lean = sun != null ? EdgeAt(sun, crossing, Lean(settings, sun, crossing, height), at => Over(surface, settings, at, floor, height)) : 0f;
-            under = Beside(surface, settings, crossing, shaded, lean);
+            float side = sun != null && sun.Soft
+                ? PastThePenumbra(sun, crossing, lean, shaded, settings, surface.ColumnSize, at => Over(surface, settings, at, floor, height)) : settings.ShadowEdgeSide;
+            under = Beside(surface, settings, crossing, shaded, lean, side);
             var point = surface.ColumnCenter(columnOf[under]);
             point.y = surface.Spans[under].floor + height;
             return sun == null || sun.Shaded(point) == shaded ? point : (Vector3?)null;
+        }
+
+        // How far off the edge a side's probe stands under a sun with a size: where the penumbra ends on that side (in the
+        // full sun, or with all of the sun's disc hidden), half a column further, and ShadowEdgeSide at the least. The
+        // penumbra is as wide as the sun's disc looks from the edge of what throws the shadow: by a wall's foot it is nothing,
+        // 30 m from a roof's edge 2 m with Bakery's shadow spread 0.035, and a probe ShadowEdgeSide off the edge there holds
+        // half a shadow. Where the side has no end within ShadowPenumbraReach (another shadow begins there), ShadowEdgeSide.
+        private static float PastThePenumbra(Sun sun, Crossing crossing, float lean, bool shaded, ProbeOutdoorSettings settings, float column,
+            Func<Vector3, Vector3> over)
+        {
+            float way = shaded ? 1f : -1f;
+            for (float off = 0f; off <= settings.ShadowPenumbraReach + 1e-3f; off += EdgeStep)
+                if (sun.Past(over(crossing.edge + crossing.normal * (lean + way * off)), shaded))
+                    return Mathf.Max(settings.ShadowEdgeSide, off + column * .5f);
+            return settings.ShadowEdgeSide;
         }
 
         // A point at a height over the open place under it (over the crossing's floor where there is none).
