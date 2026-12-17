@@ -846,8 +846,18 @@ namespace SashaRX.UnityMeshLab
                     using (var again = project.CheckScenes())
                         while (again.MoveNext()) yield return .9f * again.Current;
                 }
-                Commit();
-                yield return 1f;
+                if (running == null) yield break;
+                project.whole = true;
+                IEnumerator<float> writing;
+                using (project.Use()) writing = Planned();
+                using (writing)
+                    while (true)
+                    {
+                        bool more;
+                        using (project.Use()) more = writing.MoveNext();
+                        if (!more) break;
+                        yield return .9f + .1f * writing.Current;
+                    }
             }
 
             internal void Commit()
@@ -855,10 +865,12 @@ namespace SashaRX.UnityMeshLab
                 if (running == null) return;
                 project.whole = true;
                 using (project.Use())
-                    CommitPlanned();
+                using (var writing = Planned())
+                    while (writing.MoveNext()) { }
             }
 
-            void CommitPlanned()
+            // The change planned again against the project as it is now, then written in steps (Running.Committing).
+            IEnumerator<float> Planned()
             {
                 // Saved first, and the files changed since they were read read again (one listing of Assets/).
                 SaveAssets();
@@ -893,7 +905,8 @@ namespace SashaRX.UnityMeshLab
                     // The sidecar's data of a removed mesh saved meanwhile leaves with it too.
                     running.plan.sidecarDropped.UnionWith(again.plan.sidecarDropped);
                 }
-                running.Commit();
+                using (var committing = running.Committing())
+                    while (committing.MoveNext()) yield return committing.Current;
                 took(running.outcome);
             }
 
@@ -1551,7 +1564,31 @@ namespace SashaRX.UnityMeshLab
 
             internal void Commit()
             {
-                if (!outcome.Done || document == null) return;
+                using var steps = Committing();
+                while (steps.MoveNext()) { }
+            }
+
+            // How long each step of the write held the editor, for one line at its end: which of Unity's calls to look at next.
+            readonly List<(string what, long ms)> commitTimes = new List<(string, long)>();
+            System.Diagnostics.Stopwatch commitClock;
+
+            void Timed(string what)
+            {
+                commitTimes.Add((what, commitClock.ElapsedMilliseconds));
+                commitClock.Restart();
+            }
+
+            /// <summary>
+            /// The write in steps, the editor drawing between them: the last checks and the FBX saved, the model imported (and
+            /// once more when meshes took new names), each file using the model rebound, each rewritten file imported, each
+            /// scene opened again. Each of Unity's own calls (an import, a scene opened) holds the editor while it runs and
+            /// cannot be split; no two are in one step. Past the save, Cancel waits for the end: the file is changed, and
+            /// what uses it must follow.
+            /// </summary>
+            internal IEnumerator<float> Committing()
+            {
+                if (!outcome.Done || document == null) yield break;
+                commitClock = System.Diagnostics.Stopwatch.StartNew();
                 // Saving assets can run editor callbacks which edit scene references. Check after those callbacks too.
                 SaveAssets();
                 // The editor was the user's while the worker edited: a scene holding the model may have unsaved changes
@@ -1561,14 +1598,14 @@ namespace SashaRX.UnityMeshLab
                 {
                     outcome.refusal = late + "; the FBX is left as it was";
                     Dispose();
-                    return;
+                    yield break;
                 }
                 // The FBX saved from elsewhere since it was read: the edit is of the older file, and would replace the newer one.
                 if (Fingerprint(plan.physicalPath) != source)
                 {
                     outcome.refusal = $"'{plan.modelPath}' was saved by another program while it was edited; run it again. The FBX is left as it was";
                     Dispose();
-                    return;
+                    yield break;
                 }
                 // Every file the write changes is copied as it was the moment before it is written: the FBX with its .meta
                 // (the mesh IDs) and the sidecar here, each scene and prefab the rebind rewrites as it writes it. Undo
@@ -1582,24 +1619,39 @@ namespace SashaRX.UnityMeshLab
                     outcome.refusal = ex.Message;
                     // Nothing was written: no backup to keep.
                     backup.Discard();
-                    return;
+                    yield break;
                 }
                 finally { Dispose(); }
-                // The file is replaced: what fails from here on fails with the FBX already changed.
-                try { Imported(); }
-                catch (Exception ex) when (!(ex is OperationCanceledException) && !(ex is OutOfMemoryException))
-                {
-                    backup.AddNote("The write failed after the FBX was replaced: " + ex.Message);
-                    outcome.backup = backup.Folder;
-                    throw new FbxExport.PostCommitException(ex.Message, ex);
-                }
+                Timed("checks and the FBX saved");
+                // The file is replaced: what fails from here on fails with the FBX already changed, and a Cancel waits.
+                using var hold = UiJob.HoldCancel();
+                yield return .1f;
+                using (var after = AfterSave(backup))
+                    while (true)
+                    {
+                        bool more;
+                        try { more = after.MoveNext(); }
+                        catch (Exception ex) when (!(ex is OperationCanceledException) && !(ex is OutOfMemoryException))
+                        {
+                            backup.AddNote("The write failed after the FBX was replaced: " + ex.Message);
+                            outcome.backup = backup.Folder;
+                            throw new FbxExport.PostCommitException(ex.Message, ex);
+                        }
+                        if (!more) break;
+                        yield return .1f + .9f * after.Current;
+                    }
                 foreach (string file in outcome.rebound) backup.AddNote($"'{file}' rewritten (references to the model's objects rebound)");
                 foreach (string warning in outcome.warnings) backup.AddNote(warning);
                 outcome.backup = backup.Folder;
                 foreach (string failure in backup.CopyFailures()) outcome.warnings.Add($"backup: {failure}");
+                long total = commitTimes.Sum(t => t.ms);
+                if (total > 50)
+                    UvtLog.Info($"[FBX Rename] '{plan.modelPath}': the write's steps held the editor {total} ms: " +
+                        string.Join(", ", commitTimes.Select(t => $"{t.what} {t.ms} ms")));
             }
 
-            void Imported()
+            // After the FBX is saved: the import, the rebind and the reloads, one Unity call a step.
+            IEnumerator<float> AfterSave(FileBackup backup)
             {
                 string modelPath = plan.modelPath;
                 outcome.renamed = plan.hierarchySteps?.Count ?? (plan.changed.Count + (!(plan.moved is null) || !(plan.addedUnder is null) || !(plan.removed is null) || !(plan.mergeInto is null)
@@ -1608,7 +1660,9 @@ namespace SashaRX.UnityMeshLab
                 DropFromSidecar(plan, outcome.warnings);
                 RenameInSidecar(plan, null);
                 var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
-                importer.SaveAndReimport();
+                Reimport(importer);
+                Timed("the model's import");
+                yield return .3f;
                 // Unity names a mesh after a node that shows it: which meshes took a new name is told by the import.
                 // They get their IDs back through the name table, and the sidecar's entries follow, in one more import.
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
@@ -1619,14 +1673,39 @@ namespace SashaRX.UnityMeshLab
                     foreach (var m in meshes.Values) plan.meshNames[m.oldName] = m.newName;
                     RenameInSidecar(plan, plan.meshNames);
                     KeepMeshIds(importer, meshes);
-                    importer.SaveAndReimport();
+                    Reimport(importer);
+                    Timed("the import again for the mesh IDs");
+                    yield return .45f;
                 }
+
+                // A scene the user changed since the last look (the frames of the steps above) would lose that change when
+                // its file is rebound and it is opened again: saved now, its file as it was kept in the backup.
+                var changed = new List<string>();
+                OpenWorkRefusal(modelPath, changed);
+                foreach (string path in changed)
+                {
+                    var scene = SceneManager.GetSceneByPath(path);
+                    if (!scene.IsValid() || !scene.isLoaded || !scene.isDirty) continue;
+                    backup.Add(path);
+                    if (EditorSceneManager.SaveScene(scene))
+                        outcome.warnings.Add($"the scene '{path}' changed while the FBX was written: it was saved before its file was rebound (its file before that save is in the backup)");
+                }
+                if (changed.Count > 0) Timed("scenes changed meanwhile saved");
 
                 var moved = MovedIds(modelPath, oldIds, outcome.warnings);
                 outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings,
                     plan.dropped, outcome.warnings));
-                // All rewritten references are already on disk; import them together before reopening any scene.
-                ImportRewritten(outcome.rebound);
+                Timed($"{outcome.rebound.Count} file(s) rebound");
+                yield return .55f;
+                // All rewritten references are on disk: each imported in a step of its own, then each scene opened again.
+                for (int i = 0; i < outcome.rebound.Count; i++)
+                {
+                    ImportOne(outcome.rebound[i]);
+                    yield return .55f + .3f * (i + 1) / outcome.rebound.Count;
+                }
+                if (outcome.rebound.Count > 0) Timed("the rebound files' imports");
+                foreach (var _ in ReloadingScenes(outcome.rebound)) yield return .9f;
+                Timed("scenes opened again");
                 // Names as taken before the write: the import has replaced the model's objects since.
                 string what = !(plan.moved is null) ? $"'{plan.NameOf(plan.moved)}' moved under '{plan.NameOf(plan.newParent)}'"
                     : !(plan.addedUnder is null) ? $"empty node '{plan.addedName}' added under '{plan.NameOf(plan.addedUnder)}'"
@@ -1637,6 +1716,7 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
                 foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
                 plan.afterImport?.Invoke();
+                yield return 1f;
             }
 
             public void Dispose()
@@ -2642,26 +2722,33 @@ namespace SashaRX.UnityMeshLab
         // import cannot be split), and a loaded scene among them opened again from its file.
         static void ImportRewritten(List<string> rewritten)
         {
-            using (new AssetDatabase.AssetEditingScope())
-                foreach (string file in rewritten)
-                    AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-            ReloadScenes(rewritten);
+            foreach (string file in rewritten) ImportOne(file);
+            foreach (var _ in ReloadingScenes(rewritten)) { }
         }
 
-        // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes).
-        static void ReloadScenes(List<string> rebound)
+        // One rewritten file imported now. The model's own imports and these are the write's only imports: each its own step.
+        static void ImportOne(string file)
+            => AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+
+        static void Reimport(ModelImporter importer) => importer.SaveAndReimport();
+
+        // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes): one scene a
+        // step, since each opening holds the editor while it loads.
+        static IEnumerable<int> ReloadingScenes(List<string> rebound)
         {
             var files = new HashSet<string>(rebound, StringComparer.OrdinalIgnoreCase);
             for (int i = SceneManager.sceneCount - 1; i >= 0; i--)
             {
+                if (i >= SceneManager.sceneCount) continue;
                 var scene = SceneManager.GetSceneAt(i);
                 if (!scene.isLoaded || !files.Contains(scene.path)) continue;
                 string path = scene.path;
                 bool active = SceneManager.GetActiveScene() == scene;
-                if (SceneManager.sceneCount == 1) { EditorSceneManager.OpenScene(path, OpenSceneMode.Single); continue; }
+                if (SceneManager.sceneCount == 1) { EditorSceneManager.OpenScene(path, OpenSceneMode.Single); yield return i; continue; }
                 EditorSceneManager.CloseScene(scene, true);
                 var opened = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
                 if (active) SceneManager.SetActiveScene(opened);
+                yield return i;
             }
         }
     }
