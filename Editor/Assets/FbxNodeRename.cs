@@ -1625,11 +1625,14 @@ namespace SashaRX.UnityMeshLab
                 Timed("checks and the FBX saved");
                 // The file is replaced: what fails from here on fails with the FBX already changed, and a Cancel waits.
                 using var hold = UiJob.HoldCancel();
+                // Only the steps' own time is counted, not the editor's frames between them.
+                commitClock.Stop();
                 yield return .1f;
                 using (var after = AfterSave(backup))
                     while (true)
                     {
                         bool more;
+                        commitClock.Start();
                         try { more = after.MoveNext(); }
                         catch (Exception ex) when (!(ex is OperationCanceledException) && !(ex is OutOfMemoryException))
                         {
@@ -1637,6 +1640,7 @@ namespace SashaRX.UnityMeshLab
                             outcome.backup = backup.Folder;
                             throw new FbxExport.PostCommitException(ex.Message, ex);
                         }
+                        commitClock.Stop();
                         if (!more) break;
                         yield return .1f + .9f * after.Current;
                     }
@@ -1680,6 +1684,9 @@ namespace SashaRX.UnityMeshLab
 
                 // A scene the user changed since the last look (the frames of the steps above) would lose that change when
                 // its file is rebound and it is opened again: saved now, its file as it was kept in the backup.
+                // An asset edited in the frames since the save (a prefab, a ScriptableObject) goes to its file first: the rebind
+                // then rewrites that file and its import keeps the edit.
+                SaveAssets();
                 // Every loaded scene that changed and holds the model or whose file names it, gathered here on its own (not
                 // through OpenWorkRefusal, which stops at an untitled scene or an open prefab and gives no list then).
                 Undo.FlushUndoRecordObjects();
@@ -1719,24 +1726,11 @@ namespace SashaRX.UnityMeshLab
                 outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings,
                     plan.dropped, outcome.warnings));
                 Timed($"{outcome.rebound.Count} file(s) rebound");
-                // A loaded scene whose file was rewritten is opened again from it: an edit between the rewrite and that
-                // reload would be lost, so then the imports and the reloads follow in this same step, no frame between.
-                bool sceneRebound = outcome.rebound.Any(path => SceneManager.GetSceneByPath(path).isLoaded);
-                if (sceneRebound)
-                {
-                    ImportRewritten(outcome.rebound);
-                    Timed("the rebound files' imports and their scenes opened again");
-                }
-                else
-                {
-                    // Prefabs and assets alone: each imported in a step of its own, the editor drawing between them.
-                    for (int i = 0; i < outcome.rebound.Count; i++)
-                    {
-                        yield return .55f + .4f * i / outcome.rebound.Count;
-                        ImportOne(outcome.rebound[i]);
-                    }
-                    if (outcome.rebound.Count > 0) Timed("the rebound files' imports");
-                }
+                // Every rewritten file imported and every loaded scene among them opened again in this same step: an edit of
+                // one of them in a frame between the rewrite and its import or reload (a scene, a ScriptableObject held in
+                // memory) would be lost to it.
+                ImportRewritten(outcome.rebound);
+                if (outcome.rebound.Count > 0) Timed("the rebound files' imports and their scenes opened again");
                 // Names as taken before the write: the import has replaced the model's objects since.
                 string what = !(plan.moved is null) ? $"'{plan.NameOf(plan.moved)}' moved under '{plan.NameOf(plan.newParent)}'"
                     : !(plan.addedUnder is null) ? $"empty node '{plan.addedName}' added under '{plan.NameOf(plan.addedUnder)}'"
