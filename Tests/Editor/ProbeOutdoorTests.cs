@@ -1095,6 +1095,41 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(strip.Any(crossing => crossing.Corner), "corners along the strip: " + string.Join("; ", strip.Where(crossing => crossing.Corner).Select(crossing => crossing.edge.ToString("F1"))));
         }
 
+        // Sasha (2026-12-17): "мягкость учитывается? пенумбра?" Bakery's shadow spread 0.035 is a sun 4 degrees wide: 40 m
+        // from the roof that throws it the shadow's edge is a penumbra about 4 m wide over the ground, and a probe 0.75 m
+        // off the edge holds half a shadow. Each side's probe stands past the penumbra: in the full sun, or with all of the
+        // sun's disc hidden.
+        [Test]
+        public void UnderASunWithASizeTheEdgesProbesStandPastThePenumbra()
+        {
+            var towards = new Vector3(1f, 1f, 0f).normalized;
+            var settings = new ProbeOutdoorSettings { SunDirection = towards, SunAngle = 4f, EdgeSpacing = 0f, ShadowEdgeSpacing = 4f };
+            var scene = Ground(out int ground);
+            // A tower 30 m tall east of the region: the end of its shadow lies about x 21 across the region.
+            scene.Box(new Vector3(50f, 0f, 10f), new Vector3(54f, 30f, 30f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var probes = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+
+            var end = probes.Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix) && probe.position.z > 14f && probe.position.z < 26f
+                && probe.position.x < 28f).ToList();
+            Assert.IsTrue(end.Any(probe => probe.reason.Contains("in the sun")) && end.Any(probe => probe.reason.Contains("in the shadow")), "both sides of the shadow's end");
+            var disc = ProbeOutdoorSurface.SunRays(towards, settings.SunAngle);
+            foreach (var probe in end)
+            {
+                bool shaded = probe.reason.Contains("in the shadow");
+                int stopped = disc.Count(ray => geometry.Ray(probe.position, ray, 300f, out _));
+                Assert.AreEqual(shaded ? disc.Length : 0, stopped, probe.reason + " at " + probe.position.ToString("F2") + ": in the penumbra");
+            }
+            // With no reach for the penumbra the probes stand by the edge as under a sun with no size.
+            settings.ShadowPenumbraReach = 0f;
+            var hard = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _)
+                .Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix) && probe.position.z > 14f && probe.position.z < 26f && probe.position.x < 28f).ToList();
+            Assert.IsTrue(hard.Any(probe => disc.Count(ray => geometry.Ray(probe.position, ray, 300f, out _)) % disc.Length != 0), "by the edge: within the penumbra");
+        }
+
         // A tall thing's shadow lower down is the same shadow: its edge gets no second row of probes.
         [Test]
         public void ATallThingsShadowIsNoLowShadowBesides()

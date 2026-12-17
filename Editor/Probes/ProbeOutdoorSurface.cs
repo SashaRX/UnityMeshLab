@@ -159,6 +159,9 @@ namespace SashaRX.UnityMeshLab
         // vertices are the shadow's corners. Under it the steps of the columns along a slanting edge would be corners.
         public float ShadowOutlineTolerance = .75f;
         public float ShadowEdgeSide = .75f;
+        // Under a sun with a size a side's probe stands past the penumbra, looked for this far off the edge. 0: ShadowEdgeSide
+        // off the edge whatever the sun's size.
+        public float ShadowPenumbraReach = 3f;
         public int SunGapRounds = 1;
         public float SunGapLength = 3f;
         public float SunGapSide = .8f;

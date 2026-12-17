@@ -102,7 +102,8 @@ namespace SashaRX.UnityMeshLab
             if (settings.ShadowEdgeSpacing <= 0f || settings.SunDirection.sqrMagnitude < 1e-6f)
                 return 0;
             var sun = geometry == null ? null
-                : new ProbeShadowEdges.Sun { geometry = geometry, casts = casts, towards = settings.SunDirection.normalized, reach = settings.SunReach };
+                : new ProbeShadowEdges.Sun { geometry = geometry, casts = casts, towards = settings.SunDirection.normalized, reach = settings.SunReach,
+                    disc = settings.ShadowPenumbraReach > 0f ? ProbeOutdoorSurface.SunRays(settings.SunDirection.normalized, settings.SunAngle) : null };
             var placed = new List<ProbeCandidate>();
             var low = new List<int>();
             foreach (var crossing in ProbeShadowEdges.Chosen(ProbeShadowEdges.Crossings(surface, columnOf, settings, cancel), settings))
