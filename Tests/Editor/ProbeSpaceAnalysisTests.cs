@@ -194,6 +194,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(analysis.Zones.First(zone => zone.name == "Area_Low").reachableCells, 0, "The room is walked");
         }
 
+        // Level_Plan's FairStall and the garage's Area_Service: closed rooms with nothing for the player to stand on inside. Their
+        // enclosed air is their volume, so their corners and their fill get probes.
+        [TestCaseSource(nameof(Worlds))]
+        public void ARoomThePlayerNeverStandsInIsTakenByItsEnclosedAir(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int stall = scene.Source("Area_Stall", true, "ShellStall", 12.4f, 3f);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(4.2f, 0f, 3.2f), stall);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), stall);
+            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), stall);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), stall);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), stall);
+            scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(4.2f, 2.9f, 3.2f), stall);
+
+            // No collider at all: the player stands nowhere.
+            var closed = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, new ProbeTriangle[0], new[] { "Area_Stall" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var zone = closed.Zones.First(room => room.name == "Area_Stall");
+
+            Assert.IsTrue(zone.closedToPlayer, "The room is taken by its air");
+            Assert.IsTrue(State(closed, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Reachable), "Its air is its volume");
+            Assert.Greater(zone.reachableCells, 0);
+
+            // With its colliders the room is walked as before and is no closed room.
+            var walked = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stall" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            Assert.IsFalse(walked.Zones.First(room => room.name == "Area_Stall").closedToPlayer);
+        }
+
         // The real scene's clumps: a doorway split by a post into two clusters (Area_2_2_CentralOffice), a vent over a door
         // (Area_0_19_Modern_Entrance), shelves in a jamb leaving 0.1 m gaps (Area_-1_0 ↔ Area_-1_1), each a portal of its own
         // and so each 8 probes. One opening per hole in one wall: the post and the lintel are inside it, the gaps are cracks.

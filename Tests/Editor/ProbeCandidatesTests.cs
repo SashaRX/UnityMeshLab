@@ -197,6 +197,18 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertNear(scene, candidates, new Vector3(2f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
         }
 
+        [Test]
+        public void ADoorsLeafInAWallIsNoFurnitureToStandProbesRound()
+        {
+            // A static door's leaf: 0.9 m wide, 2.1 m tall, 6 cm deep, turned either way.
+            Assert.IsTrue(ProbeCandidateGenerator.IsDoorPanel(new ProbeGeometrySource { groupExtents = new Vector3(.45f, 1.05f, .03f) }));
+            Assert.IsTrue(ProbeCandidateGenerator.IsDoorPanel(new ProbeGeometrySource { groupExtents = new Vector3(.03f, 1.05f, .45f) }));
+            // A wardrobe is deeper, a low panel is no door, a long partition is a wall of its own.
+            Assert.IsFalse(ProbeCandidateGenerator.IsDoorPanel(new ProbeGeometrySource { groupExtents = new Vector3(.45f, 1.05f, .3f) }));
+            Assert.IsFalse(ProbeCandidateGenerator.IsDoorPanel(new ProbeGeometrySource { groupExtents = new Vector3(.45f, .5f, .03f) }));
+            Assert.IsFalse(ProbeCandidateGenerator.IsDoorPanel(new ProbeGeometrySource { groupExtents = new Vector3(2.5f, 1.05f, .03f) }));
+        }
+
         // The user's decision of 2026-12-16: a window whose glass never breaks or opens is a wall and gets no probes; a pane
         // that opens in play keeps the probes on its jambs.
         [TestCase(false)]

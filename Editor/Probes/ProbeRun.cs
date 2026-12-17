@@ -1870,6 +1870,10 @@ namespace SashaRX.UnityMeshLab
                     + "under another room, or the player may have no collider to stand on there.");
             }
 
+            // A room the player never stands in took its enclosed air as its volume: say so, its probes are not where a player goes.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.closedToPlayer))
+                layout.Notes.Add($"{zone.name}: the player stands nowhere in it (no collider to stand on, or no room for the pose); its enclosed air "
+                    + "is taken as its volume, so its interior gets probes" + (zone.floorOnFurniture ? ", its floor read on its props." : "."));
             // A room that could start but still has no probes says why: its air opens to the outside, the player stands
             // nowhere under it, or what its candidates were turned down for.
             foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && zone.hasReachSeed))

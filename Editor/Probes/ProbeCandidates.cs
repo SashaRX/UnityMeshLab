@@ -745,6 +745,7 @@ namespace SashaRX.UnityMeshLab
             // that opens, a prop that moves) shapes no baked light: it gets no probes of its own.
             // A leaf that closes an opening is part of the wall it closes.
             var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && (leaves == null || !leaves.Contains((source.group, source.groupCenter)))
+                    && !IsDoorPanel(source)
                     && source.groupSize >= settings.FurnitureMinSize
                     && source.groupThickness >= settings.FurnitureMinThickness && IsLarge(source, settings))
                 .GroupBy(source => (source.group, source.groupCenter)).Select(group => group.First()).ToList();
@@ -1180,6 +1181,10 @@ namespace SashaRX.UnityMeshLab
                 // Glass that never opens or breaks is a wall, as a door's leaf that never opens: no probes at it.
                 if (leak.glazed && !PaneOpens(leak, geometry, sources))
                     continue;
+                // So is an opening to the outside that a leaf which never opens fills (a static door in an outer wall: Level_Plan's
+                // Door_08_Static entrances got 4 to 8 probes each, on both faces), as a portal between rooms is.
+                if (!leak.glazed && LeafCloses(leak, geometry, sources))
+                    continue;
                 var heights = new[]
                 {
                     (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset),
@@ -1291,6 +1296,43 @@ namespace SashaRX.UnityMeshLab
         // lines across the opening at its middle and its quarters, the glass they meet. With no glass met the opening is taken
         // to open, so a pane the lines miss keeps its probes.
         private static readonly float[] PaneSamples = { 0f, -.2f, .2f, -.4f, .4f };
+
+        // A leaf that never opens across an opening to the outside: on each of three lines across its width, two of three rays
+        // through its plane meet a piece of a leaf's size that is no glass, does not open and stands over half the opening's height.
+        // A sofa in front of the doorway or a wall past it is no leaf: too large, too low, or not met on every line.
+        internal static bool LeafCloses(ProbeSpaceLeak leak, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            float height = leak.top - leak.bottom;
+            if (leak.width <= 0f || height <= 0f)
+                return false;
+            float reach = LeafDepth + .3f;
+            foreach (float u in new[] { -.3f, 0f, .3f })
+            {
+                int hits = 0;
+                foreach (float t in new[] { .25f, .5f, .75f })
+                {
+                    var from = leak.center + leak.along * (u * leak.width) + leak.inward * reach;
+                    from.y = Mathf.Lerp(leak.bottom, leak.top, t);
+                    if (geometry.Ray(from, -leak.inward, reach * 2f, out var hit, source => sources[source].kind != ProbeGeometryClass.Glass && !sources[source].opens)
+                        && ClosesOpening(sources[hit.source].groupBounds, leak.width + .1f, height))
+                        hits++;
+                }
+                if (hits < 2)
+                    return false;
+            }
+            return true;
+        }
+
+        // A door's leaf standing as furniture in a wall (a static door, a panel of one): thin across, as tall as a door, no
+        // wider than a double door. It is part of the wall it stands in and gets no probes of its own round its corners
+        // (Level_Plan: 105 probes over the corners of door models, 90 over their tops).
+        internal static bool IsDoorPanel(ProbeGeometrySource source)
+        {
+            var e = source.groupExtents;
+            return 2f * Mathf.Min(e.x, e.z) <= LeafDepth && 2f * e.y >= DoorPanelMinHeight && 2f * Mathf.Max(e.x, e.z) <= DoorPanelMaxWidth;
+        }
+
+        internal const float DoorPanelMinHeight = 1.7f, DoorPanelMaxWidth = 3f;
 
         internal static bool PaneOpens(ProbeSpaceLeak leak, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources)
         {
