@@ -221,6 +221,28 @@ namespace SashaRX.UnityMeshLab
                 || probe.reason.StartsWith(EntranceReason, StringComparison.Ordinal) || probe.reason.Contains(SupportMark)
                 || probe.reason.StartsWith(SunEdgePrefix + ProbeShadowEdges.CornerMark, StringComparison.Ordinal));
 
+        // What an open-space probe was put for, as its priority: the factor of its weight in a merge (ProbeWeights), and what
+        // the clean-up may take. A corner (of walls, of the sun's shadow), a way into a room and a support stand where the
+        // shape of the light turns; a probe along the edge of a shadow or of a cover where the light changes; one the check
+        // added, where a place of the player's failed; the open ground's fill, where nothing else stood.
+        internal const float CornerPriority = 4f, EdgePriority = 2.5f, RepairPriority = 1.5f, FillPriority = 1f;
+
+        internal static float Priority(ProbeCandidate probe)
+        {
+            if (probe.reason == null)
+                return FillPriority;
+            if (Pinned(probe))
+                return CornerPriority;
+            if (probe.reason.StartsWith(SunEdgePrefix, StringComparison.Ordinal) || probe.reason.StartsWith(CoverEdgePrefix, StringComparison.Ordinal))
+                return EdgePriority;
+            return probe.reason.StartsWith(FillPrefix, StringComparison.Ordinal) || probe.reason.StartsWith(RimReason, StringComparison.Ordinal)
+                ? FillPriority : RepairPriority;
+        }
+
+        // Put for a change of the light, not for a place of the player's: the measure at the places does not see what such a
+        // probe is for (the light between the places), so the clean-up by that measure leaves it.
+        internal static bool ForTheLightsChange(ProbeCandidate probe) => Priority(probe) >= EdgePriority;
+
         // The corners of the walls round the reached ground, read from its columns: at an outer corner a column has open
         // columns of its level on two sides and none on the diagonal between them; at an inner corner it has none on two
         // sides that meet. Each face must run MinCornerFace from the corner with open ground two columns deep in front of it,
