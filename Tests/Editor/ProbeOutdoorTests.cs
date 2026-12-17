@@ -874,6 +874,121 @@ namespace SashaRX.UnityMeshLab.Tests
                 "no more places fail");
         }
 
+        // Level_Plan, 2026-12-17: of 841 probes put along the sun's shadow 276 were taken out as "no place needed it" and 75 more
+        // merged away or moved off the edge. By priority: the clean-up by the places' measure takes none of them, a corner of
+        // the shadow never moves off it, and a probe of the edge goes only into a probe at least as heavy.
+        [Test]
+        public void TheProbesAlongTheSunsShadowAreKeptByTheirPriority()
+        {
+            var settings = new ProbeOutdoorSettings
+            {
+                SunDirection = new Vector3(1f, 1f, 0f).normalized, MaxRounds = 2, PairsPerRound = 20, ShadowEdgeSpacing = 6f,
+            };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            var start = settings.Copy();
+            start.EdgeSpacing = 0f;
+            var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out var counts);
+            Assume.That(counts.SunEdges, Is.GreaterThan(0));
+            var edge = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && ProbeOutdoorOptimizer.AtShadowEdge(new[] { candidate })).ToList();
+            Assert.AreEqual(counts.SunEdges, edge.Count);
+            var optimizer = new ProbeOutdoorOptimizer(surface, geometry, scene.Sources, settings, UnityEditor.Lightmapping.Tetrahedralize, null, CancellationToken.None);
+            foreach (string _ in optimizer.Run(candidates)) { }
+
+            var corners = edge.Where(ProbeOutdoorPlacement.Pinned).ToList();
+            Assume.That(corners, Is.Not.Empty);
+            // A corner of the shadow never moves off its corner; it goes only into a probe as heavy (another corner, a support).
+            foreach (var probe in corners)
+                StringAssert.DoesNotContain("now between them", probe.reason);
+            foreach (var probe in edge)
+                StringAssert.DoesNotContain("taken out", probe.reason);
+            Assert.GreaterOrEqual(edge.Count(probe => probe.status == ProbeCandidateStatus.Accepted) * 2, edge.Count, "most of them stay");
+        }
+
+        [Test]
+        public void AnOpenSpaceProbesPriorityIsWhatItWasPutFor()
+        {
+            float Of(string reason) => ProbeOutdoorPlacement.Priority(new ProbeCandidate { reason = reason });
+            float corner = Of(ProbeOutdoorPlacement.SunEdgePrefix + ProbeShadowEdges.CornerMark + ", the side in the sun");
+            float edge = Of(ProbeOutdoorPlacement.SunEdgePrefix + ", the side in the shadow");
+            float repair = Of(ProbeOutdoorPlacement.RepairPrefix + "the place was outside the probes");
+            float fill = Of(ProbeOutdoorPlacement.FillPrefix + " between the places where the light changes");
+            Assert.Greater(corner, edge);
+            Assert.Greater(edge, repair);
+            Assert.Greater(repair, fill);
+            Assert.AreEqual(corner, Of(ProbeOutdoorPlacement.OuterCornerPrefix), "a corner of walls as a corner of a shadow");
+            Assert.AreEqual(fill, Of(null));
+            Assert.IsTrue(ProbeOutdoorPlacement.ForTheLightsChange(new ProbeCandidate { reason = ProbeOutdoorPlacement.CoverEdgePrefix + ", the side under it" }));
+            Assert.IsFalse(ProbeOutdoorPlacement.ForTheLightsChange(new ProbeCandidate { reason = ProbeOutdoorPlacement.RepairPrefix + "x" }));
+        }
+
+        // Level_Plan, 2026-12-17: a barricade's shadow on the road had no probe. The sun's shadow was read at a body's height
+        // alone, where a low thing throws none. Its shadow is a volume too: low probes on both sides of its edge, and none
+        // over the player's head, where there is only sun.
+        [Test]
+        public void ALowThingsShadowGetsLowProbesAlongItsEdge()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, ClimbHeight = 0f, ShadowEdgeSpacing = 6f, EdgeSpacing = 0f };
+            var scene = Ground(out int ground);
+            // 2 m tall, 3 m long: with the sun 45° up its shadow is half a metre wide at a body's height and 1.5 m at the low probes'.
+            scene.Box(new Vector3(20f, 0f, 18.5f), new Vector3(20.5f, 2f, 21.5f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var inShadow = surface.Spans[surface.SpanAt(new Vector3(19.25f, 0f, 20f), .2f)];
+            Assert.IsFalse(inShadow.shaded, "no shadow of its own at a body's height");
+            Assert.IsTrue(inShadow.shadedLow, "in the wall's shadow low over the ground");
+            Assert.IsFalse(surface.Spans[surface.SpanAt(new Vector3(16f, 0f, 20f), .2f)].shadedLow, "in the sun past it");
+
+            var probes = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out var counts);
+            var edge = probes.Where(probe => probe.status == ProbeCandidateStatus.Accepted && ProbeOutdoorOptimizer.AtShadowEdge(new[] { probe })).ToList();
+            Assert.Greater(counts.SunEdges, 0);
+            Assert.IsTrue(edge.Any(probe => probe.reason.Contains("in the sun")) && edge.Any(probe => probe.reason.Contains("in the shadow")));
+            Assert.IsTrue(edge.All(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow), "over a low shadow there is only sun");
+            foreach (var probe in edge)
+                Assert.Less(Mathf.Abs(probe.position.x - 19.25f) + Mathf.Abs(probe.position.z - 20f), 6f, probe.position.ToString());
+        }
+
+        // A tall thing's shadow lower down is the same shadow: its edge gets no second row of probes.
+        [Test]
+        public void ATallThingsShadowIsNoLowShadowBesides()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, ShadowEdgeSpacing = 6f };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            Assert.IsTrue(surface.Spans.Any(span => span.shaded));
+            Assert.IsTrue(surface.Spans.Where(span => span.shaded).All(span => span.shadedLow), "in the shadow lower down too");
+            Assert.IsFalse(ProbeShadowEdges.Crossings(surface, surface.ColumnOfSpans(), settings, CancellationToken.None).Any(crossing => crossing.low));
+        }
+
+        // A low wall's shadow that runs out from a tower's keeps the crossings of its own edge.
+        [Test]
+        public void ALowShadowRunningOutFromATallOneKeepsItsEdge()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, .5f, 0f).normalized, ClimbHeight = 0f, ShadowEdgeSpacing = 6f };
+            var scene = Ground(out int ground);
+            // The sun 27° up. The tower, 6 m tall: its shadow at a body's height x 9..18, lower down x 7..18, z 18..22. The
+            // wall, 1.4 m tall, runs out of it to the south: no shadow at a body's height, x 12.2..14 lower down.
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 6f, 22f), ground);
+            scene.Box(new Vector3(14f, 0f, 10f), new Vector3(14.5f, 1.4f, 18f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            var low = ProbeShadowEdges.Crossings(surface, surface.ColumnOfSpans(), settings, CancellationToken.None).Where(crossing => crossing.low).ToList();
+            Assert.IsTrue(low.Any(crossing => crossing.edge.z < 15f && crossing.edge.x > 11f && crossing.edge.x < 14.5f), "along the wall's own shadow");
+            Assert.IsFalse(low.Any(crossing => crossing.edge.z > 19f && crossing.edge.z < 21f), "none along the tower's");
+        }
+
         // A budget smaller than the sparse start: the start is cut to it, the open ground's probes first, and nothing is added.
         [Test]
         public void TheBudgetHoldsAgainstTheStartToo()

@@ -1291,7 +1291,10 @@ namespace SashaRX.UnityMeshLab
             // A moving object's probe (its centre in its own model, a leaf's side) is no one's to merge or move: it stays.
             var street = openSpace.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
             set.AddRange(street.Where(candidate => candidate.purpose != ProbeCandidatePurpose.MovingCentre)
-                .Select(candidate => new ProbeFinalPass.Probe { position = candidate.position, candidate = candidate, street = true }));
+                .Select(candidate => new ProbeFinalPass.Probe
+                {
+                    position = candidate.position, candidate = candidate, street = true, priority = ProbeOutdoorPlacement.Priority(candidate),
+                }));
             var taken = new HashSet<Vector3>(set.Select(probe => probe.position));
             var moving = accepted.Concat(street).Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).Select(candidate => candidate.position);
             set.AddRange(fixedProbes.Concat(moving).Where(taken.Add).Select(position => new ProbeFinalPass.Probe { position = position }));

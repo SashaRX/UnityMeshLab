@@ -32,6 +32,8 @@ namespace SashaRX.UnityMeshLab
             // On the edge as the surface marks it (at SunHeight over the floor), and the direction into the shadow.
             public Vector3 edge, normal;
             public float turn;
+            // The shadow of a low thing (a barricade, a car), marked at the low probes' height: at SunHeight there is none.
+            public bool low;
             public bool Corner => turn >= CornerTurn;
         }
 
@@ -48,6 +50,9 @@ namespace SashaRX.UnityMeshLab
 
         // Every crossing of the surface, the corners first (the sharpest of them first), then the rest in the world's order
         // (by z, then x: a run of the edge is walked from its end, so its crossings stand evenly).
+        // The edge of the shadow as it stands at SunHeight, and of the low things' shadows (ProbeOutdoorSpan.shadedLow with no
+        // shadow at that height towards the sun): the edge of a tall thing's shadow lower down is the same edge, found from its crossing by
+        // the rays.
         public static List<Crossing> Crossings(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             var found = new List<Crossing>();
@@ -59,30 +64,65 @@ namespace SashaRX.UnityMeshLab
                 if (!InTheOpen(surface.Spans[span]) || surface.Spans[span].shaded)
                     continue;
                 surface.Neighbours(span, columnOf[span], settings.LevelGap, next);
-                int shaded = Array.FindIndex(next, other => other >= 0 && InTheOpen(surface.Spans[other]) && surface.Spans[other].shaded);
-                if (shaded < 0)
-                    continue;
-                shaded = next[shaded];
-                if (!Around(surface, columnOf[span], surface.Spans[span].floor, settings, out var normal, out float share)
-                    || !Around(surface, columnOf[shaded], surface.Spans[span].floor, settings, out _, out float shareBeside))
-                    continue;
-                var at = surface.ColumnCenter(columnOf[span]);
-                at.y = surface.Spans[span].floor;
-                found.Add(new Crossing
-                {
-                    lit = span, shaded = shaded, normal = normal, edge = at + normal * (surface.ColumnSize * .5f),
-                    turn = Mathf.Abs((share + shareBeside) * .5f - .5f),
-                });
+                if (Crosses(surface, columnOf, settings, span, next, false, out var crossing)
+                    || (!surface.Spans[span].shadedLow && Crosses(surface, columnOf, settings, span, next, true, out crossing)
+                        && !TallShadowLowerDown(surface, columnOf, settings, crossing.shaded)))
+                    found.Add(crossing);
             }
             return found.OrderByDescending(crossing => crossing.Corner).ThenByDescending(crossing => crossing.Corner ? crossing.turn : 0f)
                 .ThenBy(crossing => crossing.edge.z).ThenBy(crossing => crossing.edge.x).ThenBy(crossing => crossing.edge.y).ToList();
         }
 
+        // The crossing at a place in the sun with a neighbour (`next`) in the shadow, the low one or the one at SunHeight.
+        private static bool Crosses(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, int span, int[] next, bool low, out Crossing crossing)
+        {
+            crossing = default;
+            int shaded = Array.FindIndex(next, other => other >= 0 && InTheOpen(surface.Spans[other]) && InShadow(surface.Spans[other], low));
+            if (shaded < 0)
+                return false;
+            shaded = next[shaded];
+            if (!Around(surface, columnOf[span], surface.Spans[span].floor, settings, low, out var normal, out float share)
+                || !Around(surface, columnOf[shaded], surface.Spans[span].floor, settings, low, out _, out float shareBeside))
+                return false;
+            var at = surface.ColumnCenter(columnOf[span]);
+            at.y = surface.Spans[span].floor;
+            crossing = new Crossing
+            {
+                lit = span, shaded = shaded, normal = normal, edge = at + normal * (surface.ColumnSize * .5f),
+                turn = Mathf.Abs((share + shareBeside) * .5f - .5f), low = low,
+            };
+            return true;
+        }
+
+        // Whether a place in the low shadow is a tall thing's shadow lower down: towards the sun, as far as the sun's rays run
+        // between the two heights, stands a place in the shadow at SunHeight. That edge has its crossing there; a low thing's
+        // shadow that runs out from a tall one's has none such and keeps its own.
+        private static bool TallShadowLowerDown(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, int span)
+        {
+            var sun = settings.SunDirection.normalized;
+            var flat = new Vector3(sun.x, 0f, sun.z);
+            if (sun.y <= 1e-3f || flat.sqrMagnitude < 1e-6f)
+                return sun.y <= 1e-3f;
+            float reach = Mathf.Min(MaxLean, Mathf.Abs(settings.SunHeight - settings.LowHeight) * flat.magnitude / sun.y) + surface.ColumnSize;
+            var from = surface.ColumnCenter(columnOf[span]);
+            float floor = surface.Spans[span].floor;
+            for (float off = surface.ColumnSize; off <= reach + 1e-3f; off += surface.ColumnSize)
+            {
+                int column = surface.ColumnAt(from + flat.normalized * off);
+                int there = column < 0 ? -1 : surface.OpenAtLevel(column, floor, settings.LevelGap);
+                if (there >= 0 && surface.Spans[there].shaded)
+                    return true;
+            }
+            return false;
+        }
+
         private static bool InTheOpen(ProbeOutdoorSpan span) => ProbeOutdoorSurface.Open(span) && !span.covered;
 
-        // The shadow round a column at a level: the share of the open places within TurnReach that are in it, and the
+        private static bool InShadow(ProbeOutdoorSpan span, bool low) => low ? span.shadedLow : span.shaded;
+
+        // The shadow (`low`: the low one) round a column at a level: the share of the open places within TurnReach that are in it, and the
         // direction to their middle. False with no shadow there.
-        private static bool Around(ProbeOutdoorSurface surface, int column, float floor, ProbeOutdoorSettings settings, out Vector3 normal, out float share)
+        private static bool Around(ProbeOutdoorSurface surface, int column, float floor, ProbeOutdoorSettings settings, bool low, out Vector3 normal, out float share)
         {
             int open = 0, shaded = 0;
             var sum = Vector2.zero;
@@ -92,7 +132,7 @@ namespace SashaRX.UnityMeshLab
                 if (span < 0 || surface.Spans[span].covered)
                     continue;
                 open++;
-                if (!surface.Spans[span].shaded)
+                if (!InShadow(surface.Spans[span], low))
                     continue;
                 shaded++;
                 sum += new Vector2(dx, dz);
@@ -145,10 +185,11 @@ namespace SashaRX.UnityMeshLab
         private static float Flat(Vector3 a, Vector3 b) => (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
 
         // A crossing's probes: on each side of the edge a low one and one over the player's head. `make`: a probe at a point
-        // with its purpose and reason, rejected where no probe can stand. `low`: the places the low probes went to.
+        // with its purpose and reason, rejected where no probe can stand. `low`: the places both layers went to, taken for the fill.
         public static void Place(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, Sun sun, Crossing crossing,
             Func<Vector3, ProbeCandidatePurpose, string, ProbeCandidate> make, List<ProbeCandidate> into, List<int> low)
         {
+            bool tall = !crossing.low || sun == null || ReachesOverhead(surface, columnOf, settings, sun, crossing);
             foreach (bool shaded in new[] { false, true })
             {
                 var place = surface.Spans[Beside(surface, settings, crossing, shaded, 0f)];
@@ -157,13 +198,28 @@ namespace SashaRX.UnityMeshLab
                 string what = Reason(crossing, shaded);
                 var at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, lowY, out int under);
                 // Each height by itself: the edge runs elsewhere at each, and one may have a place where the other has none.
-                if (Stands(make, at, ProbeCandidatePurpose.OutdoorLow, what + ", low over the ground", into))
+                bool stands = Stands(make, at, ProbeCandidatePurpose.OutdoorLow, what + ", low over the ground", into);
+                bool oneLayer = highY - lowY < settings.MinLayerGap;
+                // A low thing's shadow ends under the player's head: over it there is only sun, on both sides.
+                bool above = false;
+                if (!oneLayer && !(crossing.low && !shaded && !tall))
+                {
+                    at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, highY, out int over);
+                    above = Stands(make, at, ProbeCandidatePurpose.OutdoorHigh, what + Overhead(surface.Spans[over]), into);
+                }
+                // The place is taken for the fill only where both layers stand: by a low probe alone the fill's pair still
+                // comes, or the upper layer would have a hole over every low shadow.
+                if (stands && (above || oneLayer))
                     low.Add(under);
-                if (highY - lowY < settings.MinLayerGap)
-                    continue;
-                at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, highY, out int over);
-                Stands(make, at, ProbeCandidatePurpose.OutdoorHigh, what + Overhead(surface.Spans[over]), into);
             }
+        }
+
+        // Whether the shadow of a low crossing has a side at the high probes' height.
+        private static bool ReachesOverhead(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, Sun sun, Crossing crossing)
+        {
+            var place = surface.Spans[Beside(surface, settings, crossing, true, 0f)];
+            float highY = Mathf.Min(settings.HighHeight, place.ceiling - place.floor - settings.MinClearance);
+            return At(surface, columnOf, settings, sun, crossing, true, place.floor, highY, out _).HasValue;
         }
 
         private static string Reason(Crossing crossing, bool shaded)
@@ -195,7 +251,7 @@ namespace SashaRX.UnityMeshLab
                 float off = settings.ShadowEdgeSide - step * surface.ColumnSize;
                 int column = surface.ColumnAt(crossing.edge + crossing.normal * (lean + (shaded ? off : -off)));
                 int span = column < 0 ? -1 : surface.OpenAtLevel(column, floor, settings.LevelGap);
-                if (span >= 0 && !surface.Spans[span].covered && (surface.Spans[span].shaded == shaded || Mathf.Abs(lean) > 1e-4f))
+                if (span >= 0 && !surface.Spans[span].covered && (InShadow(surface.Spans[span], crossing.low) == shaded || Mathf.Abs(lean) > 1e-4f))
                     return span;
             }
             return shaded ? crossing.shaded : crossing.lit;
@@ -208,7 +264,7 @@ namespace SashaRX.UnityMeshLab
             float floor, float height, out int under)
         {
             // Over each place its own floor: on a slope the edge at a height over the ground is not the edge at one level.
-            float lean = sun != null ? EdgeAt(sun, crossing, Lean(settings, sun, height), at => Over(surface, settings, at, floor, height)) : 0f;
+            float lean = sun != null ? EdgeAt(sun, crossing, Lean(settings, sun, crossing, height), at => Over(surface, settings, at, floor, height)) : 0f;
             under = Beside(surface, settings, crossing, shaded, lean);
             var point = surface.ColumnCenter(columnOf[under]);
             point.y = surface.Spans[under].floor + height;
@@ -224,11 +280,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // How far the edge can stand from the marked one at a probe's height: the shadow's side leans as the sun's rays do.
-        // The marked edge is the one at SunHeight: from there to the probe's height, along the sun's rays, and a metre more.
-        private static float Lean(ProbeOutdoorSettings settings, Sun sun, float height)
+        // The marked edge is the one at SunHeight (a low shadow's at LowHeight): from there to the probe's height, along the sun's rays, and a metre more.
+        private static float Lean(ProbeOutdoorSettings settings, Sun sun, Crossing crossing, float height)
         {
             float flat = new Vector2(sun.towards.x, sun.towards.z).magnitude;
-            float rise = Mathf.Abs(height - settings.SunHeight);
+            float rise = Mathf.Abs(height - (crossing.low ? settings.LowHeight : settings.SunHeight));
             return Mathf.Min(MaxLean, sun.towards.y > 1e-3f ? rise * flat / sun.towards.y + 1f : MaxLean);
         }
 
