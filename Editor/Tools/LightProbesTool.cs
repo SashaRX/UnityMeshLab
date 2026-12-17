@@ -160,6 +160,8 @@ namespace SashaRX.UnityMeshLab
                 SunTolerance = Mathf.Max(.01f, outdoorSunTolerance),
                 SkyTolerance = Mathf.Max(.01f, outdoorSkyTolerance),
                 RoundSpacing = Mathf.Max(0f, outdoorRoundSpacing),
+                // The same distance keeps the supports against light through a wall from standing in a row along it.
+                SupportSpacing = Mathf.Max(0f, outdoorRoundSpacing),
                 MaxRounds = Mathf.Max(1, outdoorMaxRounds),
                 SunGapRounds = Mathf.Max(0, outdoorSunGapPasses),
                 SunGapSpacing = Mathf.Max(0f, outdoorSunGapSpacing),

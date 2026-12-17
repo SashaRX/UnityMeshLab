@@ -1858,12 +1858,19 @@ namespace SashaRX.UnityMeshLab
             var failing = Places.Where(place => (!groundDone || place.corner) && place.Fails && place.user == null).OrderByDescending(place => place.inside ? place.score : float.MaxValue).ToList();
             var wanted = new List<(int span, bool outside, float leak)>();
             var cause = new Dictionary<int, string>();
+            var supports = SupportsStanding(candidates);
             foreach (var place in failing)
             {
                 // Light from behind a wall or a slab leads: the support on the place's side goes first, however close an earlier
                 // round's pair stands (that pair did not stop the light through the slab).
                 if (_settings.Corners && place.inside && place.leak / _settings.LeakTolerance >= place.score - 1e-4f && Support(place, out int support))
                 {
+                    // A light leak by a support that stands already is left to it: no row of supports along one wall.
+                    if (LeftToASupport(supports, place))
+                    {
+                        SupportsLeftToANeighbour++;
+                        continue;
+                    }
                     SetCause(cause, support, Cause(place) + ProbeOutdoorPlacement.SupportMark);
                     wanted.Add((support, false, place.score));
                     continue;
@@ -1914,6 +1921,43 @@ namespace SashaRX.UnityMeshLab
                 Keep(_roundPairs, RoundSite(point), _settings.RoundSpacing);
             return added + nearUsers;
         }
+
+        // The supports that stand (accepted, with the support's mark), by cells of SupportSpacing; null with no spacing.
+        internal Dictionary<Vector2Int, List<Vector3>> SupportsStanding(List<ProbeCandidate> candidates)
+        {
+            if (_settings.SupportSpacing <= 0f)
+                return null;
+            var standing = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
+            foreach (var probe in candidates)
+                if (probe.status == ProbeCandidateStatus.Accepted && probe.reason != null && probe.reason.Contains(ProbeOutdoorPlacement.SupportMark))
+                    Keep(standing, probe.position, _settings.SupportSpacing);
+            return standing;
+        }
+
+        // Whether a place's leak is left to a support that stands: a leak through a wall (never a slab) of less than HeavyLeak,
+        // where its own support would stand within SupportSpacing of that one, at its height, with nothing between the two.
+        internal bool LeftToASupport(Dictionary<Vector2Int, List<Vector3>> supports, Place place)
+        {
+            if (supports == null || place.leakSlab || place.leak >= _settings.HeavyLeak)
+                return false;
+            var own = place.leakHit + place.leakFace * _settings.CornerOffset;
+            var cell = Cell(own, _settings.SupportSpacing);
+            float reach = _settings.SupportSpacing * _settings.SupportSpacing;
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++)
+                    if (supports.TryGetValue(new Vector2Int(cell.x + x, cell.y + z), out var points))
+                        foreach (var other in points)
+                        {
+                            float dx = other.x - own.x, dz = other.z - own.z;
+                            if (dx * dx + dz * dz < reach && Mathf.Abs(other.y - place.position.y) < _settings.LevelGap
+                                && !Separated(new Vector3(own.x, other.y, own.z), other))
+                                return true;
+                        }
+            return false;
+        }
+
+        /// <summary>Places whose light leak through a wall was left to a support standing within SupportSpacing.</summary>
+        public int SupportsLeftToANeighbour { get; private set; }
 
         // A span's reason; a support's mark, once given, stays (a later place's own reason does not take its pin away).
         private static void SetCause(Dictionary<int, string> cause, int span, string reason)

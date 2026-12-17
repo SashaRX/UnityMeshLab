@@ -169,6 +169,36 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertSpacing(probes, settings);
         }
 
+        // Level_Plan's plinth (2026-12-17): each place by a wall asked for its own support, a row of pairs half a metre apart.
+        // A light leak is left to the support that stands by it; a heavy one, a slab's, or one further along gets its own.
+        [Test]
+        public void ALightLeakByASupportThatStandsIsLeftToIt()
+        {
+            var settings = Settings();
+            settings.SupportSpacing = 1.5f;
+            var optimizer = Optimizer(settings);
+            var probes = new List<ProbeCandidate>
+            {
+                Probe(0f, reason: "Added by the check: the place took light from behind a wall (0.25)" + ProbeOutdoorPlacement.SupportMark),
+                Probe(.7f, z: 3f, reason: "Added by the check: the sun's shadow was off by 0.4"),
+            };
+            var supports = optimizer.SupportsStanding(probes);
+            ProbeOutdoorOptimizer.Place By(float x, float z, float leak, bool slab = false) => new ProbeOutdoorOptimizer.Place
+            {
+                position = new Vector3(x, .9f, z + .5f), leakHit = new Vector3(x, .9f, z - settings.CornerOffset), leakFace = Vector3.forward, leak = leak, leakSlab = slab,
+            };
+
+            Assert.IsTrue(optimizer.LeftToASupport(supports, By(.7f, 0f, .25f)), "a light leak 0.7 m along the wall");
+            Assert.IsFalse(optimizer.LeftToASupport(supports, By(.7f, 0f, .6f)), "most of the place's light");
+            Assert.IsFalse(optimizer.LeftToASupport(supports, By(.7f, 0f, .25f, slab: true)), "through a slab");
+            Assert.IsFalse(optimizer.LeftToASupport(supports, By(2f, 0f, .25f)), "further along the wall");
+            Assert.IsFalse(optimizer.LeftToASupport(supports, By(.7f, 3f, .25f)), "by a pair that is no support");
+            probes[0].status = ProbeCandidateStatus.Rejected;
+            Assert.IsFalse(optimizer.LeftToASupport(optimizer.SupportsStanding(probes), By(.7f, 0f, .25f)), "the support went");
+            settings.SupportSpacing = 0f;
+            Assert.IsNull(Optimizer(settings).SupportsStanding(probes));
+        }
+
         [Test]
         public void DestinationsOfDifferentMergesCannotCoincide()
         {

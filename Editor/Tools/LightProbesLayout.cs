@@ -495,7 +495,8 @@ namespace SashaRX.UnityMeshLab
             {
                 state.outdoorMaxRounds = Tune("Max rounds", "The rounds stop earlier at the goal", state.outdoorMaxRounds, 1, 60);
                 state.outdoorRoundSpacing = Tune("New pairs at least, m",
-                    "A pair of a round stands at least this far from the pairs of the rounds before, so a small shadow gets no pile of pairs. 0: no limit",
+                    "A pair of a round stands at least this far from the pairs of the rounds before, so a small shadow gets no pile of pairs, "
+                    + "and a support against light through a wall this far from the supports along that wall, unless the place takes most of its light through it. 0: no limit",
                     state.outdoorRoundSpacing, 0f, 4f);
             }, "Each round puts a pair of probes at the worst wrong places");
             UiSection.Draw("Open ground: 5 Shadow edges", () =>

@@ -1180,6 +1180,9 @@ namespace SashaRX.UnityMeshLab
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
                     + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches."
                     + (optimizer.SunGapsLeftToTheEdge > 0 ? $" Left to the probes at the shadow's edge, within {ProbeOutdoorOptimizer.SunGapByAnEdgeProbe:0.#} m of one: {optimizer.SunGapsLeftToTheEdge} crossings." : ""));
+            if (optimizer.SupportsLeftToANeighbour > 0)
+                report.Notes.Add($"Light from behind a wall, under {settings.HeavyLeak:0.##} of a place's light: left to a support standing within "
+                    + $"{settings.SupportSpacing:0.#} m on the place's side, asked {optimizer.SupportsLeftToANeighbour} times over the rounds.");
             string kinds = KindsNote(optimizer);
             if (kinds != null)
                 report.Notes.Add(kinds);
