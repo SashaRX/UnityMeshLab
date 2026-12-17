@@ -185,7 +185,7 @@ namespace SashaRX.UnityMeshLab
         private static float Flat(Vector3 a, Vector3 b) => (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
 
         // A crossing's probes: on each side of the edge a low one and one over the player's head. `make`: a probe at a point
-        // with its purpose and reason, rejected where no probe can stand. `low`: the places the low probes went to.
+        // with its purpose and reason, rejected where no probe can stand. `low`: the places both layers went to, taken for the fill.
         public static void Place(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, Sun sun, Crossing crossing,
             Func<Vector3, ProbeCandidatePurpose, string, ProbeCandidate> make, List<ProbeCandidate> into, List<int> low)
         {
@@ -198,13 +198,19 @@ namespace SashaRX.UnityMeshLab
                 string what = Reason(crossing, shaded);
                 var at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, lowY, out int under);
                 // Each height by itself: the edge runs elsewhere at each, and one may have a place where the other has none.
-                if (Stands(make, at, ProbeCandidatePurpose.OutdoorLow, what + ", low over the ground", into))
-                    low.Add(under);
+                bool stands = Stands(make, at, ProbeCandidatePurpose.OutdoorLow, what + ", low over the ground", into);
+                bool oneLayer = highY - lowY < settings.MinLayerGap;
                 // A low thing's shadow ends under the player's head: over it there is only sun, on both sides.
-                if (highY - lowY < settings.MinLayerGap || (crossing.low && !shaded && !tall))
-                    continue;
-                at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, highY, out int over);
-                Stands(make, at, ProbeCandidatePurpose.OutdoorHigh, what + Overhead(surface.Spans[over]), into);
+                bool above = false;
+                if (!oneLayer && !(crossing.low && !shaded && !tall))
+                {
+                    at = At(surface, columnOf, settings, sun, crossing, shaded, place.floor, highY, out int over);
+                    above = Stands(make, at, ProbeCandidatePurpose.OutdoorHigh, what + Overhead(surface.Spans[over]), into);
+                }
+                // The place is taken for the fill only where both layers stand: by a low probe alone the fill's pair still
+                // comes, or the upper layer would have a hole over every low shadow.
+                if (stands && (above || oneLayer))
+                    low.Add(under);
             }
         }
 
