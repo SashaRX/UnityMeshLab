@@ -1861,6 +1861,11 @@ namespace SashaRX.UnityMeshLab
             var supports = SupportsStanding(candidates);
             foreach (var place in failing)
             {
+                if (LeftToTheBlend(place))
+                {
+                    PlacesLeftToTheBlend++;
+                    continue;
+                }
                 // Light from behind a wall or a slab leads: the support on the place's side goes first, however close an earlier
                 // round's pair stands (that pair did not stop the light through the slab).
                 if (_settings.Corners && place.inside && place.leak / _settings.LeakTolerance >= place.score - 1e-4f && Support(place, out int support))
@@ -1921,6 +1926,14 @@ namespace SashaRX.UnityMeshLab
                 Keep(_roundPairs, RoundSite(point), _settings.RoundSpacing);
             return added + nearUsers;
         }
+
+        // Whether a failing place is left to the blend of the probes that stand: inside them, its worst error under
+        // RepairFrom times its tolerance, and no light through a slab.
+        internal bool LeftToTheBlend(Place place) =>
+            _settings.RepairFrom > 1f && place.inside && !place.leakSlab && place.score < _settings.RepairFrom;
+
+        // Of the last run: how many times a round left a failing place to the blend.
+        public int PlacesLeftToTheBlend { get; private set; }
 
         // The supports that stand (accepted, with the support's mark), by cells of SupportSpacing; null with no spacing.
         internal Dictionary<Vector2Int, List<Vector3>> SupportsStanding(List<ProbeCandidate> candidates)

@@ -241,6 +241,10 @@ namespace SashaRX.UnityMeshLab
         // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
+
+        // The rooms' probes less those at the centres of moving objects, of this run's rooms and of the draft's kept ones.
+        internal static Vector3[] RoomsOwnProbes(Vector3[] roomProbes, ProbeOutdoorOptimizer.SpatialSet movingCentres, ProbeOutdoorOptimizer.SpatialSet atCentres) =>
+            roomProbes.Where(probe => !movingCentres.Near(probe) && !atCentres.Near(probe)).ToArray();
         private Vector3[] _openingProbes = Array.Empty<Vector3>();
         // The rooms' player capsule centres (their layout's points that are no object's) and their fixed door leaves: every
         // step of the open space keeps the centres that pass from taking light through a wall. They keep the room calculation's
@@ -938,7 +942,12 @@ namespace SashaRX.UnityMeshLab
             var sceneZones = _zones != null && _zones.Length > 0 ? SceneZones(out shapesOf) : null;
             var calculated = sceneZones == null ? new List<ProbeTurnedBox>() : _zones.Where(sceneZones.ContainsKey)
                 .SelectMany(name => shapesOf.TryGetValue(name, out var shape) ? shape : new List<ProbeTurnedBox> { sceneZones[name] }).ToList();
-            var roomProbes = _roomProbes;
+            // What a room's calculation put: a moving object's centre stands in a room whatever the calculation did there, and
+            // is no sign that the room has its probes (Level_Plan's FairStall, 2026-12-17: a stall with no probe of its own
+            // but its shutter's centre, so its inside was nobody's).
+            var movingCentres = new ProbeOutdoorOptimizer.SpatialSet(
+                (_roomCandidates ?? new List<ProbeCandidate>()).Where(candidate => candidate.purpose == ProbeCandidatePurpose.MovingCentre).Select(candidate => candidate.position), KeptCentreNear);
+            var roomProbes = RoomsOwnProbes(_roomProbes, movingCentres, atCentres);
             var token = _cancel.Token;
             var work = Task.Run(() =>
             {
@@ -1185,6 +1194,9 @@ namespace SashaRX.UnityMeshLab
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
                     + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches."
                     + (optimizer.SunGapsLeftToTheEdge > 0 ? $" Left to the probes at the shadow's edge, within {ProbeOutdoorOptimizer.SunGapByAnEdgeProbe:0.#} m of one: {optimizer.SunGapsLeftToTheEdge} crossings." : ""));
+            if (optimizer.PlacesLeftToTheBlend > 0)
+                report.Notes.Add($"Wrong by less than {settings.RepairFrom:0.#} times the tolerance: left to the blend of the probes that stand, "
+                    + $"asked {optimizer.PlacesLeftToTheBlend} times over the rounds.");
             if (optimizer.SupportsLeftToANeighbour > 0)
                 report.Notes.Add($"Light from behind a wall, under {settings.HeavyLeak:0.##} of a place's light: left to a support standing within "
                     + $"{settings.SupportSpacing:0.#} m on the place's side, asked {optimizer.SupportsLeftToANeighbour} times over the rounds.");
