@@ -518,7 +518,9 @@ namespace SashaRX.UnityMeshLab
         // A stage's steps run through in the call: its own button, and the sync path of sweeps and tests.
         static void DrainSteps(IEnumerable<object> steps)
         {
-            foreach (var _ in steps) { }
+            using var step = steps.GetEnumerator();
+            bool more = true;
+            while (more) more = step.MoveNext();
         }
 
         // A stage's steps in the pipeline: with useAsync the editor gets its frame after each one (a mesh's
@@ -534,7 +536,7 @@ namespace SashaRX.UnityMeshLab
         /// equality alone cannot establish chart connectivity at point contacts.
         /// The semantic UV-aware seam weld is <see cref="ExecWeldUv0"/>.
         /// </summary>
-        void ExecMeshOptimize() => DrainSteps(MeshOptimizeSteps());
+        internal void ExecMeshOptimize() => DrainSteps(MeshOptimizeSteps());
 
         IEnumerable<object> MeshOptimizeSteps()
         {

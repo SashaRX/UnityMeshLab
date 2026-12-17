@@ -2028,7 +2028,7 @@ namespace SashaRX.UnityMeshLab
                                         && tsi < tgtIsFragmentMerged.Length
                                         && tgtIsFragmentMerged[tsi];
                                     if (wasMerged)
-                                        UvtLog.Info($"[GroupedTransfer] Dedup: merged t{tsi} " +
+                                        UvtLog.Verbose($"[GroupedTransfer] Dedup: merged t{tsi} " +
                                             $"reassigned src{oldSrc}→src{newSrc} " +
                                             $"(merged={isFragMergedLog || newIsMerged}" +
                                             (isFragMergedLog ? ", fragMerged" : "") + ")");

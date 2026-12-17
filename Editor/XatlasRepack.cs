@@ -1465,9 +1465,7 @@ namespace SashaRX.UnityMeshLab
                 // xatlas. Reveals which shells are sub-pixel risks BEFORE the
                 // pack — so we know whether the remaining density spread is
                 // legitimate (real sub-pixel ribbons) or our own doing.
-                {
-                    LogStageBRisk(uvFlat, shells, tris, internalRes, opts.texelsPerUnit, meshName, "prePack");
-                }
+                LogStageBRisk(uvFlat, shells, tris, internalRes, opts.texelsPerUnit, meshName, "prePack");
                 prepared = true;
             });
             if (!prepared) return result;
@@ -2221,9 +2219,7 @@ namespace SashaRX.UnityMeshLab
                         // Diagnostic: predict xatlas Stage B amplification on
                         // the actual UVs we hand xatlas. See RepackSingle for
                         // the rationale on removing the previous Perturb call.
-                        {
-                            LogStageBRisk(uvFlat, allShells[m], allTris[m], internalResM, opts.texelsPerUnit, names[m], "prePack");
-                        }
+                        LogStageBRisk(uvFlat, allShells[m], allTris[m], internalResM, opts.texelsPerUnit, names[m], "prePack");
 
                         // Every shell is fed to xatlas as its own chart (UV2 is
                         // a unique-per-shell channel; the deleted "merge overlap
