@@ -2052,8 +2052,9 @@ namespace SashaRX.UnityMeshLab
         // PruneSpacing apart, those the places lean on least first. After a measure a unit goes back when a place that had
         // it among its tetrahedron's probes (or, with none of them, the nearest place) fails now and passed, or fails worse
         // than it did. What still fails after a few such put-backs puts the round back. A unit that went back is not tried
-        // again; PruneRounds rounds. A probe at the edge of the sun's shadow is never among them: it stands where the light changes
-        // between the places, and a player's place a few metres off does not ask for it.
+        // again; PruneRounds rounds. By priority (ProbeOutdoorPlacement.Priority): the fill before what the check added, and
+        // a probe put for a change of the light (a corner, the edge of a shadow or of a cover, a way in) is never among them:
+        // it stands for the light between the places, which the measure at the places does not see.
         private IEnumerable<string> Prune(List<ProbeCandidate> candidates)
         {
             var tried = new HashSet<ProbeCandidate>();
@@ -2066,7 +2067,8 @@ namespace SashaRX.UnityMeshLab
                 var lean = Leans();
                 var picked = new List<List<ProbeCandidate>>();
                 var spaced = new SpatialSet(Enumerable.Empty<Vector3>(), _settings.PruneSpacing);
-                foreach (var unit in Units(candidates).Where(unit => !tried.Contains(unit[0]) && !AtShadowEdge(unit)).OrderBy(unit => Lean(lean, unit)).ThenBy(unit => Hash(unit[0].position)))
+                foreach (var unit in Units(candidates).Where(unit => !tried.Contains(unit[0]) && !unit.Any(ProbeOutdoorPlacement.ForTheLightsChange))
+                    .OrderBy(unit => unit.Max(ProbeOutdoorPlacement.Priority)).ThenBy(unit => Lean(lean, unit)).ThenBy(unit => Hash(unit[0].position)))
                 {
                     if (spaced.Near(unit[0].position))
                         continue;
@@ -2649,25 +2651,26 @@ namespace SashaRX.UnityMeshLab
                 int a = pair.Key.a, b = pair.Key.b;
                 if (used.Contains(a) || used.Contains(b))
                     continue;
-                // A probe at the edge of the sun's shadow stays where it stands: it is never the one that goes, the one kept beside
-                // it moves nowhere, and two of them (the edge's two sides, two heights of one side) are no one probe.
-                bool edgeA = AtShadowEdge(units[a]), edgeB = AtShadowEdge(units[b]);
-                if (edgeA && edgeB)
-                    continue;
                 // The unit with more probes stays (a pair over a probe alone); of two alike, the one tried less.
                 // Each place by its weight (ProbeWeights): of two units alike the heavier is kept, and it moves towards the other
                 // only on a straight run of two places of a like weight, by the weights; never to the middle taken blindly.
                 var aroundA = Around(pair.Value.at);
                 var aroundB = Around(pair.Value.other);
-                float weightA = ProbeWeights.Weight(ProbeCandidatePurpose.OutdoorLow, aroundA), weightB = ProbeWeights.Weight(ProbeCandidatePurpose.OutdoorLow, aroundB);
+                // And by what it was put for (ProbeOutdoorPlacement.Priority): a corner over a probe along an edge, that over one
+                // the check added, that over the fill. The weight decides first; the number of probes only between two alike.
+                float weightA = UnitWeight(units[a], aroundA), weightB = UnitWeight(units[b], aroundB);
+                float change = ProbeWeights.Change(aroundA, aroundB);
+                // A probe put at the sun's shadow and a place the light differs at (the edge's other side) are no one probe.
+                if (change >= 1f && (AtShadowEdge(units[a]) || AtShadowEdge(units[b])))
+                    continue;
                 bool alike = Mathf.Abs(weightA - weightB) <= .05f * Mathf.Max(weightA, weightB);
-                bool keepA = edgeA != edgeB ? edgeA
+                bool keepA = !alike ? weightA > weightB
                     : units[a].Count != units[b].Count ? units[a].Count > units[b].Count
-                    : !alike ? weightA > weightB
                     : !tried.Contains(units[a][0]) || tried.Contains(units[b][0]);
-                float share = edgeA || edgeB ? 0f : ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, ProbeWeights.Change(aroundA, aroundB));
                 var kept = keepA ? units[a] : units[b];
                 var dropped = keepA ? units[b] : units[a];
+                // A corner stays at its corner; any other moves as the weights say, along a straight run only.
+                float share = kept.Any(ProbeOutdoorPlacement.Pinned) ? 0f : ProbeWeights.Share(keepA ? weightA : weightB, keepA ? weightB : weightA, change);
                 if (tried.Contains(kept[0]) && tried.Contains(dropped[0]))
                     continue;
                 var shift = ((keepA ? pair.Value.other : pair.Value.at) - (keepA ? pair.Value.at : pair.Value.other)) * share;
@@ -2734,6 +2737,10 @@ namespace SashaRX.UnityMeshLab
             }
             return units;
         }
+
+        // A unit's weight in a merge: its place (ProbeWeights) by the highest priority among its probes.
+        private static float UnitWeight(List<ProbeCandidate> unit, float[] around) =>
+            ProbeWeights.Weight(ProbeCandidatePurpose.OutdoorLow, around) * unit.Max(ProbeOutdoorPlacement.Priority);
 
         // Whether a unit holds a probe put at the edge of the sun's shadow (ProbeShadowEdges), a corner of it or a straight run.
         internal static bool AtShadowEdge(IEnumerable<ProbeCandidate> unit) =>

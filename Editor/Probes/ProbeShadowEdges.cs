@@ -50,8 +50,8 @@ namespace SashaRX.UnityMeshLab
 
         // Every crossing of the surface, the corners first (the sharpest of them first), then the rest in the world's order
         // (by z, then x: a run of the edge is walked from its end, so its crossings stand evenly).
-        // The edge of the shadow as it stands at SunHeight, and of the low things' shadows (ProbeOutdoorSpan.shadedLow), which
-        // are none at that height: the edge of a tall thing's shadow lower down is the same edge, found from its crossing by
+        // The edge of the shadow as it stands at SunHeight, and of the low things' shadows (ProbeOutdoorSpan.shadedLow with no
+        // shadow at that height towards the sun): the edge of a tall thing's shadow lower down is the same edge, found from its crossing by
         // the rays.
         public static List<Crossing> Crossings(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
@@ -65,7 +65,8 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 surface.Neighbours(span, columnOf[span], settings.LevelGap, next);
                 if (Crosses(surface, columnOf, settings, span, next, false, out var crossing)
-                    || (!surface.Spans[span].shadedLow && Crosses(surface, columnOf, settings, span, next, true, out crossing)))
+                    || (!surface.Spans[span].shadedLow && Crosses(surface, columnOf, settings, span, next, true, out crossing)
+                        && !TallShadowLowerDown(surface, columnOf, settings, crossing.shaded)))
                     found.Add(crossing);
             }
             return found.OrderByDescending(crossing => crossing.Corner).ThenByDescending(crossing => crossing.Corner ? crossing.turn : 0f)
@@ -91,6 +92,28 @@ namespace SashaRX.UnityMeshLab
                 turn = Mathf.Abs((share + shareBeside) * .5f - .5f), low = low,
             };
             return true;
+        }
+
+        // Whether a place in the low shadow is a tall thing's shadow lower down: towards the sun, as far as the sun's rays run
+        // between the two heights, stands a place in the shadow at SunHeight. That edge has its crossing there; a low thing's
+        // shadow that runs out from a tall one's has none such and keeps its own.
+        private static bool TallShadowLowerDown(ProbeOutdoorSurface surface, int[] columnOf, ProbeOutdoorSettings settings, int span)
+        {
+            var sun = settings.SunDirection.normalized;
+            var flat = new Vector3(sun.x, 0f, sun.z);
+            if (sun.y <= 1e-3f || flat.sqrMagnitude < 1e-6f)
+                return sun.y <= 1e-3f;
+            float reach = Mathf.Min(MaxLean, Mathf.Abs(settings.SunHeight - settings.LowHeight) * flat.magnitude / sun.y) + surface.ColumnSize;
+            var from = surface.ColumnCenter(columnOf[span]);
+            float floor = surface.Spans[span].floor;
+            for (float off = surface.ColumnSize; off <= reach + 1e-3f; off += surface.ColumnSize)
+            {
+                int column = surface.ColumnAt(from + flat.normalized * off);
+                int there = column < 0 ? -1 : surface.OpenAtLevel(column, floor, settings.LevelGap);
+                if (there >= 0 && surface.Spans[there].shaded)
+                    return true;
+            }
+            return false;
         }
 
         private static bool InTheOpen(ProbeOutdoorSpan span) => ProbeOutdoorSurface.Open(span) && !span.covered;

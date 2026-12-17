@@ -250,8 +250,9 @@ namespace SashaRX.UnityMeshLab
         public bool covered;
         // Out from under cover, in the sun's shadow (MarkSun); false where the sun is not looked at.
         public bool shaded;
-        // In the shadow of a low thing (a barricade, a car, a fence), which at a body's height is no shadow: in the sun's shadow
-        // at the low probes' height, in a piece of it that has no place `shaded` (MarkSun, where probes go along the shadow).
+        // In the sun's shadow at the low probes' height (MarkSun, where probes go along the shadow): every place `shaded`, a
+        // tall thing's shadow a little further out, and the shadow of a low thing (a barricade, a car, a fence), which at a
+        // body's height is none.
         public bool shadedLow;
         // What kind of place it is (Classify): the street, under cover, a room by its walls, raised ground, a roof.
         public ProbePlaceKind kind;
@@ -960,34 +961,12 @@ namespace SashaRX.UnityMeshLab
                 if (specks + flecks > 0)
                     Notes.Add($"The sun's shadow in specks (a pole, a wire) smaller than {settings.MinShadowArea:0.#} m² or narrower than {ColumnSize * 3f:0.#} m: {specks} pieces taken as sun, {flecks} flecks of sun within a shadow taken as shadow.");
             }
-            if (lowToo)
-                KeepTheLowShadows(ColumnOfSpans(), settings.LevelGap, cancel);
             return true;
 
             bool InShadow(Vector3 at, float height)
             {
                 var center = new Vector3(at.x, height, at.z);
                 return rays.Count(ray => geometry.Ray(center, ray, settings.SunReach, out _, casts)) * 2 > rays.Length;
-            }
-        }
-
-        // Of the shadow at the low probes' height only the low things' own stays marked: a piece that holds a place in the
-        // shadow at a body's height is that shadow lower down (a tower's reaches a little further there), the same edge.
-        private void KeepTheLowShadows(int[] columnOf, float gap, CancellationToken cancel)
-        {
-            var seen = new bool[Spans.Length];
-            var piece = new List<int>();
-            for (int first = 0; first < Spans.Length; first++)
-            {
-                if ((first & 0xFFF) == 0)
-                    cancel.ThrowIfCancellationRequested();
-                if (seen[first] || !Counted(first, Mark.LowShadow) || !Spans[first].shadedLow)
-                    continue;
-                Piece(columnOf, first, Mark.LowShadow, true, gap, seen, piece, out _);
-                if (!piece.Exists(span => Spans[span].shaded))
-                    continue;
-                foreach (int span in piece)
-                    Spans[span].shadedLow = false;
             }
         }
 
