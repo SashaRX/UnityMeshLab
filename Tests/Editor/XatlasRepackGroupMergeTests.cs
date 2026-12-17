@@ -582,6 +582,15 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void MinCorrectedChartUv_LeavesTwoPixelsAfterTheBorderInset()
+        {
+            // 512 px with a 64 px border: the inset scales the layout by 0.75, so 2 px after it is 2/0.75 px before.
+            var min = XatlasRepack.MinCorrectedChartUv(512, 512, 64);
+            Assert.That(min.x * .75f * 512f, Is.EqualTo(2f).Within(1e-4f));
+            Assert.That(XatlasRepack.MinCorrectedChartUv(512, 256, 0).y * 256f, Is.EqualTo(2f).Within(1e-4f));
+        }
+
+        [Test]
         public void PostPackDensityCorrection_LeavesAChartNoSmallerThanTheFloor()
         {
             var method = typeof(XatlasRepack).GetMethod(

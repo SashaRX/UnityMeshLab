@@ -495,10 +495,17 @@ namespace SashaRX.UnityMeshLab
         /// it or under it is left as packed, never grown.</summary>
         internal const float MinCorrectedChartPixels = 2f;
 
-        /// <summary>A side of <see cref="MinCorrectedChartPixels"/> in UV of an atlas of the given pixels.</summary>
-        static Vector2 MinCorrectedChartUv(uint widthPx, uint heightPx)
-            => new Vector2(widthPx > 0 ? MinCorrectedChartPixels / widthPx : 0f,
-                heightPx > 0 ? MinCorrectedChartPixels / heightPx : 0f);
+        /// <summary>A side of <see cref="MinCorrectedChartPixels"/> in UV of an atlas of the given pixels, as it
+        /// stands before the border inset (<paramref name="borderPx"/>) scales the layout down.</summary>
+        internal static Vector2 MinCorrectedChartUv(uint widthPx, uint heightPx, uint borderPx)
+            => new Vector2(MinCorrectedSide(widthPx, borderPx), MinCorrectedSide(heightPx, borderPx));
+
+        static float MinCorrectedSide(uint sidePx, uint borderPx)
+        {
+            if (sidePx == 0) return 0f;
+            float inset = 1f - 2f * borderPx / sidePx; // as ApplyBorderInset scales the UV; none when it would not apply
+            return MinCorrectedChartPixels / sidePx / (inset > 0f ? inset : 1f);
+        }
 
         /// <summary>The pack padding as a UV distance: what a post-pack edit must leave between charts.
         /// The padding and the atlas are the internal (oversampled) ones xatlas packed with; the
@@ -578,7 +585,7 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info(UvtLog.Category.Repack,
                 $"[Density:correction] '{meshLabel}' shrunk {modified}/{validShells.Count} over-dense shells toward median={targetDensity:G3} | applied scale: min={appliedScaleMin:F3} max={appliedScaleMax:F3}" +
                 $" | kept clear of neighbours: {limited} chart(s) shrunk less, {blocked} left as packed" +
-                (floored > 0 ? $" | {floored} chart(s) kept at {MinCorrectedChartPixels:0} px a side or more" : ""));
+                (floored > 0 ? $" | {floored} chart(s) shrunk less or not at all by the {MinCorrectedChartPixels:0} px floor" : ""));
             return modified;
         }
 
@@ -2025,7 +2032,8 @@ namespace SashaRX.UnityMeshLab
             {
                 ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d, packPadding,
                     minChartUv: MinCorrectedChartUv(result.resolution > 0 ? result.resolution : result.atlasWidth,
-                        result.resolution > 0 ? result.resolution : result.atlasHeight));
+                        result.resolution > 0 ? result.resolution : result.atlasHeight,
+                        result.atlasWidth > 0 ? opts.borderPadding : 0u));
                 LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postCorrection]");
             }
 
@@ -2433,7 +2441,8 @@ namespace SashaRX.UnityMeshLab
                             if (allUv2[m] == null || !results[m].ok) continue;
                             ApplyPostPackDensityCorrectionToTarget(allUv2[m], allTris[m], allPositions[m], allShells[m],
                                 allChartIds[m], names[m], jointDensity, jointMargin, jointClearance, m,
-                                MinCorrectedChartUv(resolutionM > 0 ? resolutionM : atlasW, resolutionM > 0 ? resolutionM : atlasH));
+                                MinCorrectedChartUv(resolutionM > 0 ? resolutionM : atlasW, resolutionM > 0 ? resolutionM : atlasH,
+                                    atlasW > 0 ? opts.borderPadding : 0u));
                             LogPostPackDensity(allUv2[m], allTris[m], allPositions[m], allShells[m], names[m] + " [postCorrection]");
                         }
                     }
