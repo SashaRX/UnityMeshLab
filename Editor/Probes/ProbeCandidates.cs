@@ -217,7 +217,7 @@ namespace SashaRX.UnityMeshLab
             MeasureFurniture(triangles, sources, settings, cancel);
             AddCorners(space, geometry, sources, distance, nearest, threshold, settings, candidates, cancel);
             AddProtrusions(space, settings, candidates, cancel);
-            AddFurniture(space, sources, settings, candidates, leaves);
+            AddFurniture(space, sources, settings, candidates, leaves, geometry);
             LeaveWindowsToTheirOwnProbes(space, geometry, settings, candidates);
             // After the supports of the geometry: a corner or a jamb by a lamp's pool stays, the lamp's probe goes.
             AddLamps(geometry, sources, lamps, settings, candidates);
@@ -737,7 +737,7 @@ namespace SashaRX.UnityMeshLab
         // triangles and drops those outside the reachable volume (e.g. behind a wardrobe against a wall). A top point pushed into a
         // wall the object stands against comes back over the object, at the offset inside its outline: the back of a sofa.
         private static void AddFurniture(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, List<ProbeCandidate> candidates,
-            ICollection<(string group, Vector3 center)> leaves = null)
+            ICollection<(string group, Vector3 center)> leaves = null, ProbeGeometryIndex geometry = null)
         {
             var tops = new List<ProbeCandidate>();
             var lows = new List<ProbeCandidate>();
@@ -746,7 +746,7 @@ namespace SashaRX.UnityMeshLab
             // that opens, a prop that moves) shapes no baked light: it gets no probes of its own.
             // A leaf that closes an opening is part of the wall it closes.
             var pieces = sources.Where(source => source.kind == ProbeGeometryClass.Furniture && !source.moves && (leaves == null || !leaves.Contains((source.group, source.groupCenter)))
-                    && !IsDoorPanel(source)
+                    && !(geometry != null && IsDoorPanel(source) && InWall(source, geometry, sources))
                     && source.groupSize >= settings.FurnitureMinSize
                     && source.groupThickness >= settings.FurnitureMinThickness && IsLarge(source, settings))
                 .GroupBy(source => (source.group, source.groupCenter)).Select(group => group.First()).ToList();
@@ -1328,7 +1328,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A door's leaf standing as furniture in a wall (a static door, a panel of one): thin across, as tall as a door, no
-        // wider than a double door. It is part of the wall it stands in and gets no probes of its own round its corners
+        // wider than a double door. Standing in a wall (InWall) it is part of that wall and gets no probes of its own round its corners
         // (Level_Plan: 105 probes over the corners of door models, 90 over their tops).
         internal static bool IsDoorPanel(ProbeGeometrySource source)
         {
@@ -1337,6 +1337,28 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal const float DoorPanelMinHeight = 1.7f, DoorPanelMaxWidth = 3f;
+
+        // How far past a panel's end its wall's jamb may stand.
+        internal const float DoorPanelJambReach = .4f;
+
+        // The panel stands in a wall: along its width the shell is met past both of its ends, at a third and two thirds of its
+        // height (the jambs of its opening). A shallow bookcase in the room's middle, or against one wall, has none on a side.
+        internal static bool InWall(ProbeGeometrySource source, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources)
+        {
+            var e = source.groupExtents;
+            bool alongX = e.x >= e.z;
+            var along = source.groupRotation * (alongX ? Vector3.right : Vector3.forward);
+            float reach = (alongX ? e.x : e.z) + DoorPanelJambReach;
+            foreach (float sign in new[] { -1f, 1f })
+            {
+                bool met = false;
+                foreach (float t in new[] { -1f / 3f, 1f / 3f })
+                    met |= geometry.Ray(source.groupCenter + Vector3.up * (t * e.y), along * sign, reach, out _, index => sources[index].kind == ProbeGeometryClass.Architecture);
+                if (!met)
+                    return false;
+            }
+            return true;
+        }
 
         internal static bool PaneOpens(ProbeSpaceLeak leak, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources)
         {
