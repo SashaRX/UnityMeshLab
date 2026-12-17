@@ -34,6 +34,8 @@ namespace SashaRX.UnityMeshLab
             public int rank = Filler;
             /// <summary>A probe of the open space: not merged with another of it.</summary>
             public bool street;
+            /// <summary>A factor of the probe's weight: what an open-space probe was put for (ProbeOutdoorPlacement.Priority).</summary>
+            public float priority = 1f;
         }
 
         internal sealed class Change
@@ -215,7 +217,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             public float WeightOf(int index) => probes[index].candidate == null ? ProbeWeights.Fixed
-                : ProbeWeights.Weight(probes[index].candidate.purpose, Around(index));
+                : ProbeWeights.Weight(probes[index].candidate.purpose, Around(index)) * probes[index].priority;
         }
 
         // A close pair: one of the two goes into the other, the merge returned; null when one is gone already, the one to
