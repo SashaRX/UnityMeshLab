@@ -1083,9 +1083,11 @@ namespace SashaRX.UnityMeshLab
             GlobalObjectId.GetGlobalObjectIdsSlow(batch, ids);
             for (int i = 0; i < batch.Length; i++)
             {
+                // Only a real identity is kept: a place among siblings is taken by Chains when the chains are put together, so a
+                // reorder between two batches cannot give two rooms the same one.
                 var transform = objects[first + i];
-                if (transform != null)
-                    into[transform] = ids[i].identifierType != 0 && ids[i].targetObjectId != 0 ? ids[i].ToString() : "#" + transform.GetSiblingIndex();
+                if (transform != null && ids[i].identifierType != 0 && ids[i].targetObjectId != 0)
+                    into[transform] = ids[i].ToString();
             }
             return into;
         }
