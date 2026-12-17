@@ -955,6 +955,9 @@ namespace SashaRX.UnityMeshLab
                 int flecks = FlipSpecks(columnOf, Mark.Shadow, false, least, settings.LevelGap, cancel);
                 if (lowToo)
                 {
+                    // What the specks' rule made shadow at a body's height is shadow lower down too.
+                    for (int i = 0; i < Spans.Length; i++)
+                        Spans[i].shadedLow |= Spans[i].shaded;
                     FlipSpecks(columnOf, Mark.LowShadow, true, least, settings.LevelGap, cancel);
                     FlipSpecks(columnOf, Mark.LowShadow, false, least, settings.LevelGap, cancel);
                 }
