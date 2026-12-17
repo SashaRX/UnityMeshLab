@@ -567,7 +567,9 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
                 if (filter.sharedMesh != source.sharedMesh)
-                    return $"'{instanceRoot.name}/{filter.name}' shows '{(filter.sharedMesh != null ? filter.sharedMesh.name : "no mesh")}' instead of the model's mesh (an edit not saved into the FBX): save it or revert it first";
+                    return filter.sharedMesh == null
+                        ? $"'{instanceRoot.name}/{filter.name}' shows no mesh where the model has '{source.sharedMesh.name}': Use the Model's Meshes puts it back (Undo takes it back)"
+                        : $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}' instead of the model's mesh (a copy kept in the scene or prefab, not in the FBX): the pivot move would part it from the model. Use the Model's Meshes puts the model's back (Undo takes it back)";
                 // A node moved, turned or scaled against its root otherwise than in the model is kept in
                 // place by KeepNodes (its position takes what the shift made from the model's placement
                 // leaves over); only one scaled to nothing has no way back from its points.
@@ -624,6 +626,49 @@ namespace SashaRX.UnityMeshLab
                         return $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{collider.sharedMesh.name}', whose points do not move with the model's: it would part from the model; regenerate it after the pivot move, or remove it first";
                 }
             return null;
+        }
+
+        /// <summary>
+        /// The mesh nodes of the model in <paramref name="instanceRoot"/> that show another mesh than the model's
+        /// own on that node: copies a scene edit left (the hub's save does not know one it did not make this
+        /// session). Only the pivot move minds them; the hierarchy edits keep them as they are.
+        /// </summary>
+        internal static List<MeshFilter> Swapped(Transform instanceRoot, GameObject model)
+        {
+            var found = new List<MeshFilter>();
+            if (instanceRoot == null || model == null) return found;
+            var modelRoot = model.transform;
+            foreach (var filter in instanceRoot.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter);
+                if (source != null && source.transform.IsChildOf(modelRoot) && filter.sharedMesh != source.sharedMesh) found.Add(filter);
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// Puts the model's own mesh back on each of <paramref name="filters"/>, as one Undo step: the copy each
+        /// showed stays in the scene's undo history, so Undo shows it again. Returns how many changed.
+        /// </summary>
+        internal static int UseModelMeshes(IReadOnlyList<MeshFilter> filters)
+        {
+            int changed = 0;
+            // A group of its own: one Undo takes back this and nothing done before it.
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Use the Model's Meshes");
+            foreach (var filter in filters)
+            {
+                if (filter == null) continue;
+                var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter);
+                if (source == null || filter.sharedMesh == source.sharedMesh) continue;
+                Undo.RecordObject(filter, "Use the Model's Meshes");
+                filter.sharedMesh = source.sharedMesh;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
+                changed++;
+            }
+            Undo.CollapseUndoOperations(group);
+            return changed;
         }
 
         // A MeshCollider on a node of the model that shows the same mesh of the model: it stays with that
