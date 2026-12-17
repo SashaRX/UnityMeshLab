@@ -525,10 +525,15 @@ namespace SashaRX.UnityMeshLab
 
         // A stage's steps in the pipeline: with useAsync the editor gets its frame after each one (a mesh's
         // work), so a run never holds Unity's main thread for the whole stage; else run through in the call.
+        // A Cancel asked for (inside the run's cancelable operation) stops the stage before its next mesh.
         static async Task RunSteps(IEnumerable<object> steps, bool useAsync)
         {
             foreach (var _ in steps)
-                if (useAsync) await Task.Yield();
+            {
+                if (!useAsync) continue;
+                await Task.Yield();
+                if (UvProgress.CancelRequested) return;
+            }
         }
 
         /// <summary>meshopt cache/overdraw triangle ordering with original
@@ -1351,6 +1356,11 @@ namespace SashaRX.UnityMeshLab
 
                 using (ForwardPerformance?.Accumulated("Forward symmetry split")) await RunSymmetryStage(sepThresh, useAsync);
                 ctx.DiagnosticCapture?.StageSafe(this, $"attempt-{ci}-symmetry-separation-{sepThresh:R}");
+                if (UvProgress.CancelRequested)
+                {
+                    UvtLog.Warn("[Pipeline] Auto-tune cancelled by user.");
+                    return true;
+                }
                 string inputs = null;
                 if (reuseIdenticalAutoTuneAttempts && hasTransferTargets && separationConfigs.Length > 1)
                     using (ForwardPerformance?.Accumulated("Forward auto-tune input signature")) inputs = AutoTuneInputSignature();
