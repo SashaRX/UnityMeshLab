@@ -1038,6 +1038,127 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Less(Mathf.Abs(probe.position.x - 19.25f) + Mathf.Abs(probe.position.z - 20f), 6f, probe.position.ToString());
         }
 
+        // Level_Plan, 2026-12-17: 56 wall corners over the whole open space. A corner was read from the columns, which show
+        // one only where the walls run along the world's axes. A building turned 30 degrees has its four corners all the same.
+        [Test]
+        public void ABuildingAslantToTheAxesHasItsCorners()
+        {
+            var settings = new ProbeOutdoorSettings { OutlineCorners = true };
+            var scene = Ground(out int ground);
+            var turn = Quaternion.Euler(0f, 30f, 0f);
+            var centre = new Vector3(20f, 0f, 20f);
+            Vector3 Corner(int k) => centre + turn * new Vector3(k == 0 || k == 3 ? -4f : 4f, 0f, k < 2 ? -4f : 4f);
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 a = Corner(k), b = Corner((k + 1) % 4);
+                scene.Quad(a, a + Vector3.up * 4f, b + Vector3.up * 4f, b, ground);
+            }
+            // Solid: slabs a metre apart leave no place to stand inside, and its top is out of a climb's reach.
+            for (float up = 1f; up <= 4f; up += 1f)
+                scene.Quad(Corner(0) + Vector3.up * up, Corner(1) + Vector3.up * up, Corner(2) + Vector3.up * up, Corner(3) + Vector3.up * up, ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+
+            var corners = ProbeWallCorners.Corners(surface, surface.ColumnOfSpans(), geometry, settings, null, new HashSet<int>(), CancellationToken.None);
+            var at = corners.Select(corner => surface.ColumnCenter(surface.ColumnOfSpans()[corner.span])).ToList();
+            for (int k = 0; k < 4; k++)
+                Assert.IsTrue(at.Any(point => Flat(point, Corner(k)) < 2f), "the corner at " + Corner(k).ToString("F1") + " of: " + string.Join("; ", at.Select(point => point.ToString("F1"))));
+            Assert.IsTrue(at.All(point => Enumerable.Range(0, 4).Any(k => Flat(point, Corner(k)) < 2f)), "a corner along a straight wall: " + string.Join("; ", at.Select(point => point.ToString("F1"))));
+            Assert.IsTrue(corners.All(corner => corner.reason.StartsWith(ProbeOutdoorPlacement.OuterCornerPrefix)), "corners that jut out");
+        }
+
+        // Level_Plan's FairStall (2026-12-17): a stall whose calculation put no probe, with a shutter's centre probe in it.
+        // That probe kept the stall's places the room's, and nobody put probes inside.
+        [Test]
+        public void AMovingObjectsCentreIsNoProbeOfTheRoomsCalculation()
+        {
+            var centre = new Vector3(2f, 1.2f, 3f);
+            var kept = new Vector3(8f, 1f, 3f);
+            var corner = new Vector3(4f, .5f, 4f);
+            var own = ProbeRun.RoomsOwnProbes(new[] { centre, corner, kept },
+                new ProbeOutdoorOptimizer.SpatialSet(new[] { centre }, .01f), new ProbeOutdoorOptimizer.SpatialSet(new[] { kept }, .01f));
+            CollectionAssert.AreEqual(new[] { corner }, own);
+        }
+
+        // Sasha's picture (2026-12-17): probes at the vertices of a shadow's outline, nothing made a corner between them.
+        // With the sun off the grid's axes the shadow's sides run aslant over the columns: the steps of a slanting side are
+        // no corners (on Level_Plan 775 of 971 probes at the shadow's edge were "corners").
+        [Test]
+        public void ASlantingShadowHasCornersOnlyAtTheVerticesOfItsOutline()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, .5f).normalized, EdgeSpacing = 0f, ShadowEdgeSpacing = 6f };
+            var scene = Ground(out int ground);
+            // A tower 10 m tall over x, z 24..28: at a body's height its shadow runs 9.5 m to the south-west, a six-sided outline.
+            scene.Box(new Vector3(24f, 0f, 24f), new Vector3(28f, 10f, 28f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var crossings = ProbeShadowEdges.Crossings(surface, surface.ColumnOfSpans(), settings, CancellationToken.None);
+
+            var corners = crossings.Where(crossing => crossing.Corner).ToList();
+            Assert.Greater(crossings.Count, 40, "the outline's crossings");
+            Assert.GreaterOrEqual(corners.Count, 3, "the far end of the shadow has its vertices");
+            Assert.LessOrEqual(corners.Count, 8, "corners: " + string.Join("; ", corners.Select(corner => corner.edge.ToString("F1"))));
+            // The far side of the shadow, the tower's top edges thrown on the ground: its two ends are vertices.
+            Assert.IsTrue(corners.Any(corner => corner.edge.x < 18f && corner.edge.z < 22f), "the far vertex");
+        }
+
+        // Two walls' shadows with a strip of sun a metre wide between them (Codex, PR 964): the crossings of the two edges
+        // stand in neighbouring columns and look apart. Each edge is its own chain: the strip's length has no corners.
+        [Test]
+        public void TwoShadowsAcrossANarrowStripOfSunKeepTheirOwnOutlines()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(0f, 1f, 0f), EdgeSpacing = 0f, ShadowEdgeSpacing = 6f, MinCoverArea = 1000f };
+            var scene = Ground(out int ground);
+            // Two slabs 5 m up, 6 m wide and 24 m long, a metre apart: the sun overhead leaves a strip x 19.75..20.75 between their shadows (the columns at 20 and 20.5).
+            scene.Box(new Vector3(13.75f, 5f, 8f), new Vector3(19.75f, 5.2f, 32f), ground);
+            scene.Box(new Vector3(20.75f, 5f, 8f), new Vector3(26.75f, 5.2f, 32f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var strip = ProbeShadowEdges.Crossings(surface, surface.ColumnOfSpans(), settings, CancellationToken.None)
+                .Where(crossing => crossing.edge.x > 19f && crossing.edge.x < 21f && crossing.edge.z > 12f && crossing.edge.z < 28f).ToList();
+            Assert.IsTrue(strip.Any(crossing => crossing.normal.x < 0f) && strip.Any(crossing => crossing.normal.x > 0f), "both shadows' edges along the strip");
+            Assert.IsFalse(strip.Any(crossing => crossing.Corner), "corners along the strip: " + string.Join("; ", strip.Where(crossing => crossing.Corner).Select(crossing => crossing.edge.ToString("F1"))));
+        }
+
+        // Sasha (2026-12-17): "мягкость учитывается? пенумбра?" Bakery's shadow spread 0.035 is a sun 4 degrees wide: 40 m
+        // from the roof that throws it the shadow's edge is a penumbra about 4 m wide over the ground, and a probe 0.75 m
+        // off the edge holds half a shadow. Each side's probe stands past the penumbra: in the full sun, or with all of the
+        // sun's disc hidden.
+        [Test]
+        public void UnderASunWithASizeTheEdgesProbesStandPastThePenumbra()
+        {
+            var towards = new Vector3(1f, 1f, 0f).normalized;
+            var settings = new ProbeOutdoorSettings { SunDirection = towards, SunAngle = 4f, EdgeSpacing = 0f, ShadowEdgeSpacing = 4f };
+            var scene = Ground(out int ground);
+            // A tower 30 m tall east of the region: the end of its shadow lies about x 21 across the region.
+            scene.Box(new Vector3(50f, 0f, 10f), new Vector3(54f, 30f, 30f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            Assert.IsTrue(surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None));
+            var probes = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _);
+
+            var end = probes.Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix) && probe.position.z > 14f && probe.position.z < 26f
+                && probe.position.x < 28f).ToList();
+            Assert.IsTrue(end.Any(probe => probe.reason.Contains("in the sun")) && end.Any(probe => probe.reason.Contains("in the shadow")), "both sides of the shadow's end");
+            var disc = ProbeOutdoorSurface.SunRays(towards, settings.SunAngle);
+            foreach (var probe in end)
+            {
+                bool shaded = probe.reason.Contains("in the shadow");
+                int stopped = disc.Count(ray => geometry.Ray(probe.position, ray, 300f, out _));
+                Assert.AreEqual(shaded ? disc.Length : 0, stopped, probe.reason + " at " + probe.position.ToString("F2") + ": in the penumbra");
+            }
+            // With no reach for the penumbra the probes stand by the edge as under a sun with no size.
+            settings.ShadowPenumbraReach = 0f;
+            var hard = ProbeOutdoorPlacement.Place(surface, geometry, settings, CancellationToken.None, out _)
+                .Where(probe => probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix) && probe.position.z > 14f && probe.position.z < 26f && probe.position.x < 28f).ToList();
+            Assert.IsTrue(hard.Any(probe => disc.Count(ray => geometry.Ray(probe.position, ray, 300f, out _)) % disc.Length != 0), "by the edge: within the penumbra");
+        }
+
         // A tall thing's shadow lower down is the same shadow: its edge gets no second row of probes.
         [Test]
         public void ATallThingsShadowIsNoLowShadowBesides()

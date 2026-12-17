@@ -102,7 +102,8 @@ namespace SashaRX.UnityMeshLab
             if (settings.ShadowEdgeSpacing <= 0f || settings.SunDirection.sqrMagnitude < 1e-6f)
                 return 0;
             var sun = geometry == null ? null
-                : new ProbeShadowEdges.Sun { geometry = geometry, casts = casts, towards = settings.SunDirection.normalized, reach = settings.SunReach };
+                : new ProbeShadowEdges.Sun { geometry = geometry, casts = casts, towards = settings.SunDirection.normalized, reach = settings.SunReach,
+                    disc = settings.ShadowPenumbraReach > 0f ? ProbeOutdoorSurface.SunRays(settings.SunDirection.normalized, settings.SunAngle) : null };
             var placed = new List<ProbeCandidate>();
             var low = new List<int>();
             foreach (var crossing in ProbeShadowEdges.Chosen(ProbeShadowEdges.Crossings(surface, columnOf, settings, cancel), settings))
@@ -209,6 +210,14 @@ namespace SashaRX.UnityMeshLab
             if (settings.Corners)
                 foreach (var (span, reason) in Corners(surface, columnOf, geometry, settings, cancel, surface.CornerPoints, walls))
                     order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
+            // The corners of walls aslant to the axes, which the columns do not show; a place the columns' corners have is theirs.
+            if (settings.Corners && settings.OutlineCorners)
+            {
+                var taken = new HashSet<int>(order.Select(place => place.span));
+                foreach (var (span, reason) in ProbeWallCorners.Corners(surface, columnOf, geometry, settings,
+                    walls == null ? null : new ProbeSourceFilter(walls), taken, cancel))
+                    order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
+            }
             for (int span = 0; span < surface.Spans.Length; span++)
             {
                 if ((span & 0xFFF) == 0)

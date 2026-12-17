@@ -498,6 +498,10 @@ namespace SashaRX.UnityMeshLab
                     "A pair of a round stands at least this far from the pairs of the rounds before, so a small shadow gets no pile of pairs, "
                     + "and a support against light through a wall this far from the supports along that wall, unless the place takes most of its light through it. 0: no limit",
                     state.outdoorRoundSpacing, 0f, 4f);
+                state.outdoorRepairFrom = Tune("Pairs from, × tolerance",
+                    "A wrong place gets a pair only when it is off by this many times the tolerance: probes stand at corners, the shadow's outline and "
+                    + "what is overhead, and a place a little off between them is left to their blend. 1: every wrong place gets a pair",
+                    state.outdoorRepairFrom, 1f, 5f);
             }, "Each round puts a pair of probes at the worst wrong places");
             UiSection.Draw("Open ground: 5 Shadow edges", () =>
             {
