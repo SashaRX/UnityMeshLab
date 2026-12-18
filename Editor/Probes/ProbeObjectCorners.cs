@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab
                     var place = corner + away * reach;
                     int column = surface.ColumnAt(place);
                     int open = column < 0 ? -1 : surface.OpenAtLevel(column, foot, settings.ObjectFootGap);
-                    if (open >= 0 && ProbeOutdoorSurface.Open(surface.Spans[open]) && Solid(geometry, place, away, reach, foot, settings) && taken.Add(open))
+                    if (open >= 0 && ProbeOutdoorSurface.Open(surface.Spans[open]) && Solid(geometry, Own(sources, index), place, away, reach, foot, settings) && taken.Add(open))
                         places.Add((open, Prefix + ": " + Name(source)));
                 }
             }
@@ -72,12 +72,22 @@ namespace SashaRX.UnityMeshLab
         // Whether the box's corner is the object's: a tree's box has air at its corners, a round tank's too. Looked at from the
         // place towards the corner at the low probe's height, the object is met no deeper than ObjectCornerDepth past the
         // box's corner.
-        private static bool Solid(ProbeGeometryIndex geometry, Vector3 place, Vector3 away, float reach, float foot, ProbeOutdoorSettings settings)
+        // Only the object's own surfaces answer: a neighbour standing in the tree's empty corner is not the tree.
+        private static bool Solid(ProbeGeometryIndex geometry, Func<int, bool> own, Vector3 place, Vector3 away, float reach, float foot, ProbeOutdoorSettings settings)
         {
             if (geometry == null)
                 return true;
             var from = new Vector3(place.x, foot + settings.LowHeight, place.z);
-            return geometry.Ray(from, -away, reach + settings.ObjectCornerDepth, out _);
+            return geometry.Ray(from, -away, reach + settings.ObjectCornerDepth, out _, own);
+        }
+
+        // The sources of one object: those of its group, or the source alone where it has none.
+        private static Func<int, bool> Own(IReadOnlyList<ProbeGeometrySource> sources, int index)
+        {
+            string group = sources[index].group;
+            if (group == null)
+                return other => other == index;
+            return other => other >= 0 && other < sources.Count && sources[other] != null && sources[other].group == group;
         }
 
         private static string Name(ProbeGeometrySource source)
