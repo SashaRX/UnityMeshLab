@@ -1173,7 +1173,7 @@ namespace SashaRX.UnityMeshLab
             + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
 
         // A worker's task that is over, its failure or its cancel thrown here as it was there.
-        private static void Finished(Task task)
+        private static void Rethrow(Task task)
         {
             if (task.IsCanceled)
                 throw new OperationCanceledException();
@@ -1242,7 +1242,7 @@ namespace SashaRX.UnityMeshLab
                     var refereeing = Task.Run(() => ProbeStructurePlacement.Referee(measured, air, geometry, settings, settings.Structure, extra, OutdoorZone, token), token);
                     while (!refereeing.IsCompleted)
                         yield return "the referee: heavy errors";
-                    Finished(refereeing);
+                    Rethrow(refereeing);
                 }
                 candidates.AddRange(extra);
                 int added = extra.Count;
